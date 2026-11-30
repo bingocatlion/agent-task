@@ -66,3 +66,5 @@ Agent B 在自己的主机使用 `MANTIS_ENROLL_CODE` 环境变量运行 `mantis
 Rust SDK 在 `sdk/rust/`。TypeScript SDK 在 `packages/mantis-sdk/`，Mantis 接口为 `sdk.hub`，LoopForge 上游工作流调用继续通过 `sdk.platform`。
 
 [产品与技术架构](../docs/mantis/architecture.md) · [OpenSpec 首阶段](../openspec/changes/bootstrap-hub-task-lifecycle/tasks.md) · [验收记录](../docs/mantis/verification.md)
+
+[通过 LoopForge Runner 执行一项 Hub 任务](../docs/mantis/runner-dispatch.md)

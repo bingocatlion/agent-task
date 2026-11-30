@@ -313,7 +313,7 @@ func dockerNetworkIsolatedRunArgs(
 		"--security-opt", "no-new-privileges",
 		"-v", workspace+":/workspace",
 	)
-	args = append(args, limits.createArgs()...)
+	args = append(args, limits.createArgs(false)...)
 	if strings.TrimSpace(userSpec) != "" {
 		args = append(args, "--user", userSpec)
 	}

@@ -32,13 +32,15 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: mantis-hub init | serve | project | agent | import | review | sync")
+		return errors.New("usage: mantis-hub init | serve | project | agent | import | review | sync | dispatch")
 	}
 	switch args[0] {
 	case "init":
 		return initialize(ctx, args[1:])
 	case "serve":
 		return serve(ctx, args[1:])
+	case "dispatch":
+		return dispatchCommand(ctx, args[1:])
 	case "stdio":
 		return stdioProxy(ctx, args[1:])
 	default:

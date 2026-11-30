@@ -24,6 +24,11 @@ import (
 //go:embed migrations/001_init.sql
 var initialSQL string
 
+//go:embed migrations/002_dispatches.sql
+var dispatchSQL string
+
+const schemaVersion = 2
+
 const DefaultLease = 30 * time.Minute
 const DefaultPreference = 60 * time.Minute
 const tokenLifetime = 30 * 24 * time.Hour
@@ -92,11 +97,21 @@ func (s *Store) Init(ctx context.Context) error {
 	_, err := inTx(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
 		var version int
 		err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version)
-		if err == nil && version == 0 {
-			_, err = tx.ExecContext(ctx, initialSQL)
+		if err != nil {
+			return struct{}{}, err
 		}
-		if err == nil && version > 1 {
-			err = fmt.Errorf("unsupported Hub schema version %d", version)
+		if version == 0 {
+			if _, err := tx.ExecContext(ctx, initialSQL); err != nil {
+				return struct{}{}, err
+			}
+			version = 1
+		}
+		if version == 1 {
+			_, err := tx.ExecContext(ctx, dispatchSQL)
+			return struct{}{}, err
+		}
+		if version != schemaVersion {
+			return struct{}{}, fmt.Errorf("unsupported Hub schema version %d", version)
 		}
 		return struct{}{}, err
 	})
@@ -108,7 +123,7 @@ func (s *Store) Ready(ctx context.Context) error {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != 1 {
+	if version != schemaVersion {
 		return errors.New("unsupported or uninitialized Hub schema; run init")
 	}
 	return nil

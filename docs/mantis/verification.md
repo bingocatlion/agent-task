@@ -1,6 +1,6 @@
-# Mantis Phase 1 验收记录
+# Mantis 验收记录
 
-## 已验证
+## 第一阶段已验证
 
 | 范围 | 验证方式 |
 | --- | --- |
@@ -41,3 +41,19 @@
 | 跨机恢复 | B 用 A 的备份标识恢复测试用 `AGENTS.md`，恢复文件 SHA-256 与 A 端原件一致 |
 
 [开发步骤和 CLI](../../mantis/README.md) · [OpenSpec 验收任务](../../openspec/changes/bootstrap-hub-task-lifecycle/tasks.md)
+
+## 第二阶段最小闭环（2026-11-30，北京时间）
+
+验收在隔离环境运行，使用独立的 Mantis Hub 进程、LoopForge HTTP API、工作流引擎及真实 Runner 守护进程。Runner 使用其原生沙箱执行确定性终端脚本。
+
+| 场景 | 验收结果 |
+| --- | --- |
+| Hub 派发 | 一项导入的 OpenSpec 任务被认领一次，LoopForge 收到原任务 ID、标题、尝试次数及请求标识，并仅创建一个运行。 |
+| Runner 执行 | 项目配置的 Runner 领取并完成一个 `terminal` 执行任务，返回脚本标准输出 `mantis-actual-terminal-runner-output`。 |
+| 回传及审核 | 原 Hub 任务保留原 ID，收到含运行 ID、Runner ID 和标准输出的笔记，并进入 `review`。待审核时源 `tasks.md` 复选框仍为未勾选。 |
+| 幂等与隔离 | 重放相同请求得到同一运行回执。失去租约的旧运行无法更新新认领。失败运行保存原因并进入 `blocked`。 |
+| 升级 | 显式升级保留既有 Hub 项目，重复初始化安全通过。 |
+
+重现命令见 [Runner 派发与验收说明](runner-dispatch.md)。
+
+本次修正了 LoopForge 网络隔离 Docker 门禁调用的缺失参数，使平台可编译。已有测试 `TestWorkflowAgentNodeDispatchesToRunner` 因等待工作目录清理超时而失败，在仅补齐该编译参数的 `41a4ca68` 隔离基线上也复现。完整 runtime 套件在本机另有沙箱与 Git 工作区测试失败，对应测试同样在隔离基线复现。第二阶段闭环连续通过三轮，受影响的 Docker 门禁、限额相关测试，以及 LoopForge Go 全量构建和 Mantis Go 竞态测试通过。

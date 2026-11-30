@@ -95,6 +95,8 @@ func (a *httpAPI) restRoutes() http.Handler {
 	m.HandleFunc("POST "+APIPrefix+"/tasks/snapshot", action(s.SaveSnapshot))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/handoff", action(s.Handoff))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/review", action(s.Review))
+	m.HandleFunc("POST "+APIPrefix+"/dispatches/reserve", action(s.ReserveDispatch))
+	m.HandleFunc("POST "+APIPrefix+"/dispatches/update", action(s.UpdateDispatch))
 	m.HandleFunc("POST "+APIPrefix+"/openspec/import", action(s.Import))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/changes/{change}/pending", read(func(ctx context.Context, a Actor, r *http.Request) ([]PendingTask, error) {
 		return s.Pending(ctx, a, r.PathValue("project"), r.PathValue("change"))

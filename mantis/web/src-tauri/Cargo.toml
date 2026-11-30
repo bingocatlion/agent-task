@@ -1,0 +1,23 @@
+[package]
+name = "mantis-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+fs2 = "0.4"
+getrandom = "0.3"
+reqwest = { version = "0.12.28", default-features = false }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = true

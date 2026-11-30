@@ -5,9 +5,11 @@
   </picture>
 </p>
 
+**Mantis Hub** provides a standalone task center for external Agents in this fork. See the [Mantis quickstart](mantis/README.md).
+
 <p align="center">
   <a href="https://github.com/Tencent/LoopForge/actions/workflows/platform.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tencent/LoopForge/platform.yml?branch=main&label=CI&style=flat-square" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-7b61ff?style=flat-square" alt="MIT License"></a>
+  <a href="LICENSE.loopforge"><img src="https://img.shields.io/badge/license-MIT-7b61ff?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/self--hosted-Docker-526ce8?style=flat-square&logo=docker&logoColor=white" alt="Self-hosted with Docker">
   <a href="https://github.com/Tencent/LoopForge/stargazers"><img src="https://img.shields.io/github/stars/Tencent/LoopForge?style=flat-square&color=f59e0b" alt="GitHub stars"></a>
 </p>
@@ -258,4 +260,4 @@ If LoopForge is useful to you, a star helps others find it.
 
 ## License
 
-[MIT](LICENSE). Third-party components keep their own licenses and notices; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The original LoopForge code uses [MIT](LICENSE.loopforge). Mantis additions use [GPLv3](LICENSE). See the [licensing boundaries](LICENSES.md). Third-party components keep their own licenses and notices; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

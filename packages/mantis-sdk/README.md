@@ -1,0 +1,86 @@
+# Mantis SDK
+
+供 Mantis 的 Web、Tauri 管理后台及 Node.js 工具使用的 TypeScript 客户端。`sdk.hub` 提供 Mantis 任务中心接口，`sdk.platform` 封装 LoopForge 管理 API。上游平台类型由固定版本的 LoopForge OpenAPI 生成。
+
+参考 miniApp console SDK 的实例隔离、凭证提供器、公共请求处理和业务模块分层。客户端只持有当前服务配置，调用方负责登录和凭证存储。
+
+## 接入浏览器
+
+```ts
+import { createMantisClient } from "@mantis/sdk";
+
+const sdk = createMantisClient({
+  baseUrl: window.location.origin,
+  credentials: { mode: "session" },
+});
+
+const [project] = await sdk.platform.projects.list();
+if (project) {
+  const page = await sdk.platform.issues.list({ projectId: project.id, limit: 30 });
+  renderIssues(page);
+}
+```
+
+`session` 使用同源 Cookie。个人 Token 管理仍依赖已有的登录会话。前后端独立部署时，可以通过同源反向代理转发 API。
+
+## 接入 Tauri 或 Node.js
+
+```ts
+import { createMantisClient } from "@mantis/sdk";
+
+const sdk = createMantisClient({
+  baseUrl: "http://127.0.0.1:7420",
+  credentials: { mode: "bearer", getToken: readAccessToken },
+  // 可注入符合 Fetch 接口的传输。使用 Tauri 插件时配置允许的地址。
+  // fetch: tauriFetch,
+});
+
+await sdk.hub.whoami();
+```
+
+`readAccessToken` 由应用提供，可从原生凭证存储读取，也可返回 Promise。连接其他服务或切换身份时创建新实例。认证、启动 Hub 和访问系统资料仍由宿主负责。数据请求默认不重放，也不会跟随重定向。
+
+## API 模块
+
+| 模块 | 已封装操作 |
+| --- | --- |
+| `system` | 健康状态、能力清单 |
+| `projects`、`repositories` | 项目列表、详情和创建，仓库列表 |
+| `issues`、`tasks` | 需求列表、详情、创建及派发，读取平台执行任务 |
+| `workflows`、`runs` | 工作流列表、发起运行、读取日志和产物、审批、驳回、取消 |
+| `personalTokens` | 基于浏览器会话列出、创建和撤销上游个人 Token |
+
+`sdk.hub` 提供项目、任务、时间线、审核、Agent 在线状态、计划和记忆检索。Hub 请求使用 Hub 的 Owner 或 Agent Token。上游执行任务通过 `sdk.platform.tasks` 管理。其它已上线端点可使用 `sdk.http.json<T>()` 调用。
+
+## 运行事件
+
+```ts
+const abort = new AbortController();
+
+try {
+  for await (const event of sdk.platform.runs.events(runId, {
+    signal: abort.signal,
+    logsAfter: 0,
+    maxReconnects: 3,
+  })) {
+    consumeRunUpdate(event);
+    if (event.run.status === "succeeded") break;
+  }
+} finally {
+  abort.abort();
+}
+```
+
+订阅使用 SSE，断线后按日志和遥测序号尝试重连。上游事件只携带近期增量。需要完整历史或填补序号缺口时，调用 `runs.logs()` 和 `runs.telemetry()` 分页读取。SPA 卸载页面时可通过 AbortSignal 取消订阅。
+
+错误统一为 `MantisSdkError`，其中包含错误种类、HTTP 状态及服务端提供的错误码和请求 ID。生成类型描述接口契约，JSON 由请求层解析，权限与任务约束由服务端判定。
+
+## 构建
+
+```sh
+npm ci
+npm run generate  # 从固定的 LoopForge 提交生成 types；普通构建使用已提交的文件
+npm run build
+```
+
+生成器校验上游 OpenAPI 文件哈希。上游许可见 [LOOPFORGE-LICENSE.txt](./LOOPFORGE-LICENSE.txt)。

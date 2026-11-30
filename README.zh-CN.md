@@ -5,9 +5,11 @@
   </picture>
 </p>
 
+**Mantis Hub** 是此派生项目中供外部 Agent 协作的独立任务中心。参阅 [Mantis 启动和接入说明](mantis/README.md)。
+
 <p align="center">
   <a href="https://github.com/Tencent/LoopForge/actions/workflows/platform.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tencent/LoopForge/platform.yml?branch=main&label=CI&style=flat-square" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-7b61ff?style=flat-square" alt="MIT License"></a>
+  <a href="LICENSE.loopforge"><img src="https://img.shields.io/badge/license-MIT-7b61ff?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/自主部署-Docker-526ce8?style=flat-square&logo=docker&logoColor=white" alt="Docker 自主部署">
   <a href="https://github.com/Tencent/LoopForge/stargazers"><img src="https://img.shields.io/github/stars/Tencent/LoopForge?style=flat-square&color=f59e0b" alt="GitHub stars"></a>
 </p>
@@ -257,4 +259,4 @@ LoopForge 不替代它们，而是编排它们。每个 Agent 步骤和每轮对
 
 ## 许可证
 
-[MIT](LICENSE)。第三方组件保留各自许可证与版权声明，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+LoopForge 原始部分采用 [MIT](LICENSE.loopforge)，Mantis 新增部分采用 [GPLv3](LICENSE)。[许可范围](LICENSES.md)。第三方组件保留各自许可证与版权声明，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

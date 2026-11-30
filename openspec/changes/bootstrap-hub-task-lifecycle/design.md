@@ -14,4 +14,4 @@ Mantis ships in the LoopForge repository. The Hub uses its own SQLite database, 
 
 ## Verification
 
-Use separate MCP credentials and sessions for protocol integration. Check the production lease values using an injected clock and repeat the default two-hour proxy behavior during live acceptance. Cross-machine acceptance requires two networked Agent hosts and a reachable Hub. Record desktop build and launch separately from browser E2E.
+Use separate MCP credentials and sessions for protocol integration. Verify the default lease, reaper, and heartbeat settings. For the shortened acceptance, run the Hub and stdio proxy under real process clocks with those three intervals scaled by the same factor. Observe all twelve heartbeat cycles and record the measured duration and scale. Cross-machine acceptance requires two distinct networked Agent hosts and a reachable TLS Hub. Record desktop build and launch separately from browser E2E.

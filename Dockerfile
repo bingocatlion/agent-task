@@ -9,7 +9,18 @@ COPY chatbot/package.json chatbot/package-lock.json chatbot/
 RUN --mount=type=cache,target=/root/.npm npm --prefix chatbot ci --include=dev --no-audit --no-fund
 COPY chatbot/ chatbot/
 COPY web/app/ web/app/
+COPY web/favicon.svg web/favicon.svg
 RUN npm --prefix chatbot run build && test -f web/native-chat/index.html
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS mantis-execution
+WORKDIR /src
+COPY packages/mantis-sdk/ packages/mantis-sdk/
+COPY mantis/web/ mantis/web/
+COPY web/favicon.svg web/favicon.svg
+COPY web/mantis-execution/.gitignore web/mantis-execution/.gitignore
+RUN --mount=type=cache,target=/root/.npm npm --prefix packages/mantis-sdk ci --no-audit --no-fund \
+ && npm --prefix packages/mantis-sdk run build \
+ && npm --prefix mantis/web ci --no-audit --no-fund \
+ && npm --prefix mantis/web run build:execution
 FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS build
 ARG TARGETOS
 ARG TARGETARCH
@@ -26,6 +37,7 @@ COPY --exclude=.git . .
 # GOARCH pick the architecture of the binaries that run inside this image.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build GOOS=${TARGETOS} GOARCH=${TARGETARCH} bash scripts/build-binaries.sh --helpers /out
 COPY --from=chatbot /src/web/native-chat/ web/native-chat/
+COPY --from=mantis-execution /src/web/mantis-execution/ web/mantis-execution/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build GOOS=${TARGETOS} GOARCH=${TARGETARCH} bash scripts/build-binaries.sh --platform /out
 FROM node:22-bookworm
 ARG CODEBUDDY_PACKAGE=@tencent-ai/codebuddy-code@2.167.0
@@ -58,7 +70,7 @@ COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker:27-cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 WORKDIR /app
 COPY --from=build /out/ /app/bin/
-COPY LICENSE THIRD_PARTY_NOTICES.md /app/
+COPY LICENSE LICENSE.loopforge LICENSES.md THIRD_PARTY_NOTICES.md /app/
 COPY third_party/go/ /app/third_party/go/
 ENV PATH="/app/bin:${PATH}"
 # An explicit LOOPFORGE_COMMIT wins. Otherwise read HEAD from the build context

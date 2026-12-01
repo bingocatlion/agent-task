@@ -54,7 +54,7 @@ test-mysql:
 clean-mysql:
 	-@docker rm -f $(MYSQL_CONTAINER) >/dev/null 2>&1 || true
 
-build: build-chatbot
+build: build-chatbot mantis-execution-web
 	mkdir -p bin
 	GOCACHE=$(GOCACHE) go build -o bin/agentflow ./cmd/agentflow
 	GOCACHE=$(GOCACHE) go build -o bin/agentflow-mcp ./cmd/agentflow-mcp
@@ -80,7 +80,7 @@ MANTIS_SERVE_FLAGS ?=
 MANTIS_TAURI_FLAGS ?= $(if $(filter Darwin,$(shell uname -s)),--bundles app,)
 
 .PHONY: mantis-hub mantis-web-deps mantis-web mantis-build mantis-package mantis-package-desktop \
-        mantis-install mantis-db-init mantis-db-upgrade mantis-db-status mantis-run
+        mantis-install mantis-db-init mantis-db-upgrade mantis-db-status mantis-run mantis-execution-web
 
 mantis-hub:
 	mkdir -p "$(MANTIS_OUT)"
@@ -93,6 +93,9 @@ mantis-web-deps:
 
 mantis-web: mantis-web-deps
 	npm --prefix mantis/web run build
+
+mantis-execution-web: mantis-web-deps
+	npm --prefix mantis/web run build:execution
 
 mantis-build: mantis-hub mantis-web
 

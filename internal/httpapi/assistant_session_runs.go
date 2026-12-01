@@ -233,7 +233,7 @@ func runStartedLabel(t time.Time) string {
 // shortWorkflowName drops the platform suffix so the requirement leads the row.
 func shortWorkflowName(name string) string {
 	name = strings.TrimSpace(name)
-	for _, suffix := range []string{"（LoopForge）", "(LoopForge)"} {
+	for _, suffix := range []string{"（Mantis）", "(Mantis)", "（LoopForge）", "(LoopForge)"} {
 		name = strings.TrimSpace(strings.TrimSuffix(name, suffix))
 	}
 	for _, suffix := range []string{" LOOP", " SOP"} {

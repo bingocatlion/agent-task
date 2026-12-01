@@ -22,9 +22,9 @@ func (e *Engine) platformMCPServer() domain.MCPServerDefinition {
 	e.mu.Unlock()
 	def := domain.MCPServerDefinition{
 		ID:          domain.PlatformMCPServerID,
-		Name:        "LoopForge 平台",
+		Name:        "Mantis 平台",
 		Scope:       "project",
-		Description: "LoopForge 平台侧能力：需求、任务、运行、项目等平台操作以 MCP 工具提供",
+		Description: "Mantis 平台侧能力：需求、任务、运行、项目等平台操作以 MCP 工具提供",
 		Transport:   "http",
 		URL:         base + "/mcp",
 		TimeoutSec:  60,

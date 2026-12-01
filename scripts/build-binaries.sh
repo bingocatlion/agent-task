@@ -18,6 +18,9 @@ if [[ $mode != helpers && ! -f web/native-chat/index.html ]]; then
   npm --prefix chatbot ci --include=dev --no-audit --no-fund
   npm --prefix chatbot run build
 fi
+if [[ $mode != helpers && ! -f web/mantis-execution/execution.html ]]; then
+  make mantis-execution-web
+fi
 
 # One compile job per CPU, but at most one per GiB of memory so small hosts do
 # not run out of memory (a cold build peaks near 1.3 GiB total with 4 jobs).

@@ -1,6 +1,7 @@
 import { Box, Button, Card, CardContent, Chip, Link, Stack, Typography } from "@mui/material";
 import type { HubProjectDispatch } from "@mantis/sdk";
 import { dispatchStatusLabels } from "./TaskDispatchPanel";
+import { muiRunHref } from "./execution/navigation";
 
 export function ExecutionOverview({ runs, openTask }: {
   runs: HubProjectDispatch[];
@@ -8,10 +9,7 @@ export function ExecutionOverview({ runs, openTask }: {
 }) {
   return (
     <Stack component="section" aria-label="执行平台" spacing={1.5}>
-      <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "baseline", flexWrap: "wrap", justifyContent: "space-between" }}>
-        <Typography variant="h6" component="h2">项目运行</Typography>
-        <Link href="https://github.com/Tencent/LoopForge" target="_blank" rel="noopener noreferrer" variant="body2">基于 Tencent LoopForge</Link>
-      </Stack>
+      <Typography variant="h6" component="h2">项目运行</Typography>
       {runs.length === 0 && <Typography variant="body2" color="text.secondary">本项目尚无派发记录。</Typography>}
       {runs.map((run) => (
         <Card key={run.request_id} variant="outlined">
@@ -26,7 +24,10 @@ export function ExecutionOverview({ runs, openTask }: {
               <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
                 <Chip size="small" label={run.release_pending ? "待释放占用" : dispatchStatusLabels[run.status]} />
                 <Button size="small" onClick={() => openTask(run.task_id)}>查看任务</Button>
-                {run.run_url && <Link href={run.run_url} target="_blank" rel="noopener noreferrer" variant="body2">查看运行 {run.run_id}</Link>}
+                {run.run_url && run.run_id && <>
+                  <Link href={muiRunHref(run.run_url, run.run_id, run.platform_project) ?? run.run_url} target="_blank" rel="noopener noreferrer" variant="body2">查看运行 {run.run_id}</Link>
+                  <Link href={run.run_url} target="_blank" rel="noopener noreferrer" variant="body2" color="text.secondary">旧版运行</Link>
+                </>}
               </Stack>
             </Stack>
           </CardContent>

@@ -22,6 +22,8 @@ jobs:
       - run: python3 scripts/test-install.py -v
       - name: Build and test the chatbot frontend embedded by the platform binary
         run: bash scripts/build-chatbot.sh
+      - name: Build the Mantis execution frontend embedded by the platform binary
+        run: make mantis-execution-web
       - name: Let Chromium use its sandbox as an unprivileged user
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Engine and API tests run LOOP nodes in the shared test-native sandbox,

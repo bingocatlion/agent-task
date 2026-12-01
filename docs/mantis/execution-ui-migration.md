@@ -2,7 +2,7 @@
 
 前端迁移设计 · 2026 年 11 月 30 日
 
-**目标是将从 LoopForge 继承的执行平台界面统一迁移到 React、TypeScript 和 Material UI。** Mantis Hub 的 MUI 管理台作为共享主题和通用组件的起点。执行引擎、Worker 和 Runner 沿用 Go，MUI 页面沿用经验证的 HTTP、事件流和认证契约。
+**目标是将执行平台界面统一迁移到 React、TypeScript 和 Material UI。** Mantis Hub 的 MUI 管理台作为共享主题和通用组件的起点。执行引擎、Worker 和 Runner 沿用 Go，MUI 页面沿用经验证的 HTTP、事件流和认证契约。
 
 ## 现在的界面
 
@@ -14,6 +14,29 @@
 | `web/embed.go` | 现有静态资源装配和热切换涉及的入口 | 保留已发布深链、登录回调和静态资源兼容。在对应页面验收后按路由切换 |
 
 [Material UI](https://github.com/mui/material-ui) · [Go 产品与技术架构](architecture.md) · [OpenSpec MVP](../../openspec/changes/complete-mantis-go-mvp/tasks.md)
+
+## 共用界面与执行主路径
+
+Hub 与执行平台使用同一个 MUI 主题、顶部产品导航和加载反馈，执行页面复用统一的表格与表单样式。共用导航支持中文和英文，外观支持浅色、深色和跟随系统。浏览器同源页面读取既有主题和语言偏好。顶栏外观支持各自的浅色和深色预设、即时预览和恢复默认，默认使用 Mantis 绿。可查看 [皮肤 OpenSpec](../../openspec/changes/add-mantis-appearance-skins/tasks.md)。Hub 的派发回执携带原运行及执行项目，点击运行进入执行平台。执行平台以原有 Cookie 校验用户，Hub 凭证留在 Hub。
+
+默认提供自愿进入的 `/execution/` 路由。在旧界面顶栏显示入口。每个新页面提供旧版链接，旧书签使用原路径。设置 `MANTIS_EXECUTION_UI=off` 可关闭新入口和静态路由，旧管理界面继续读取同一套数据。配置 `MANTIS_HUB_WEB_URL` 可从执行平台顶部返回单独部署的 Hub。
+
+| 页面 | MUI 路由 | 旧版兼容路径 | 第一批动作与权限 |
+| --- | --- | --- | --- |
+| 项目列表和详情 | `/execution/#/projects`、`/execution/#/projects/{id}` | `/#/projects`、`/#/projects/{id}` | 搜索、项目详情、新建、编辑、查看成员；负责人及平台管理员可替换成员并带原版本令牌 |
+| 需求 | `/execution/#/issues`、`/execution/#/issues/{id}` | `/#/issues`、`/?issueId={id}#/issues` | 项目、状态、优先级筛选和搜索；写权限人员可新建、编辑、按规则关闭、重开、删除或派发 |
+| 运行 | `/execution/#/runs`、`/execution/#/runs/{id}` | `/#/runs`、`/#/runs/{id}` | 查询、发起、指定 Runner、节点时间线、运行控制。日志和遥测独立按序号续读；产物支持安全文本预览与原文件下载 |
+| 执行审批 | `/execution/#/approvals`、`/execution/#/approvals/{id}` | `/#/approvals`、`/#/runs/{id}` | 查询待处理关卡，按节点尝试版本批准或打回。项目只读人员可以查看，写入由平台授权 |
+
+页面可加 `?project={id}` 于哈希路由后，项目范围可随导航保留。需要修改项目高级配置、关联仓库、需求澄清、外部需求同步或执行工作区时，从同一个对象打开旧版路径。
+
+| 后续页面与服务入口 | 当前兼容入口 | 按原有功能开关和授权处理 |
+| --- | --- | --- |
+| LOOP、流程模板、聊天、工作台 | `/#/sops`、`/#/flow/{id}`、`/#/collaboration/{id}`、`/#/assistant`、`/chatbot/`、`/chatbot/?surface=sop-designer` | 现有项目及会话身份。编辑、发布、执行机、聊天产物和审批随第三批迁移 |
+| 项目高级配置、访问密钥、权限、资产 | `/#/projects/{id}/repos`、`/#/projectCredentials`、`/#/settings`、`/#/guide`、`/#/agents/{id}`、`/#/mcp`、`/#/rules`、`/#/skills`、`/#/sandboxes` | 项目管理员与平台管理员按现有授权操作；规则、技能、MCP、沙箱随第四批迁移 |
+| 执行机器、观测、调度和集成 | `/#/runners`、`/#/observability`、`/#/aiSchedules`、`/#/bots`、`/#/knowledge`、`/#/evolution`、`/#/platform` | 保留功能开关和角色边界，平台管理仅对授权人员开放 |
+| 旧导航别名 | `#/playbooks` 指向流程模板，`#/management` 指向设置，`#/access` 指向密钥，`#/assets`、`#/dockerfiles`、`#/environments` 指向沙箱 | 原页面解释别名，迁移入口沿用当前书签规则 |
+| 独立登录、工具及回调 | `/login.html`、`/vscode.html`、`/bot-bind.html`、`/bot-approve.html`、认证交换、工蜂与知识源 OAuth 回调、Runner 安装和连接端点 | 密码登录能返回受支持的执行深链。回调和 Cookie 使用同源既有服务；机器及协议端点按各自认证处理 |
 
 ## 分批交付
 
@@ -43,3 +66,16 @@ A 批次与现有 MVP 共用工作项。后面的 OpenSpec 变更负责迁移工
 ## 实施清单
 
 OpenSpec 变更 `migrate-mantis-execution-ui-to-mui` 包含 [提案](../../openspec/changes/migrate-mantis-execution-ui-to-mui/proposal.md)、[设计](../../openspec/changes/migrate-mantis-execution-ui-to-mui/design.md) 和 [详细任务](../../openspec/changes/migrate-mantis-execution-ui-to-mui/tasks.md)。迁移进度按实际完成的路由和复验记录更新。
+
+## 复验命令
+
+在仓库根目录构建已嵌入的执行界面。浏览器测试使用独立 SQLite、真实 HTTP 平台、原生 Runner、隔离项目和测试会话。需要本机 Chrome 以及可导入的 Playwright 模块。
+
+```sh
+make build-chatbot mantis-execution-web
+npm --prefix e2e ci
+MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
+  go test -race -count=1 -timeout 100s -run '^TestMantisExecutionUIWithRunner$' -v ./internal/runner
+```
+
+可设置 `MANTIS_EXECUTION_EVIDENCE` 写入旧版和新版截图。复验记录包含实际 Runner、运行编号、日志游标和产物路径。[验收记录](verification.md#执行平台-mui-主路径验收)

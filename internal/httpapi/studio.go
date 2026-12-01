@@ -8,6 +8,7 @@ import (
 	htmlpkg "html"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -22,6 +23,9 @@ var studioHashedChatAsset = regexp.MustCompile(`^assets/[^/]+-[A-Za-z0-9_-]{8}\.
 
 func stampStudioIndex(static fs.FS, raw []byte) []byte {
 	html := string(raw)
+	if executionUIAvailable(static) {
+		html = strings.Replace(html, "<!-- mantis-execution-entry -->", `<a class="button ghost small" href="/execution/">Mantis 执行平台</a>`, 1)
+	}
 	html = studioAssetRef.ReplaceAllStringFunc(html, func(m string) string {
 		sub := studioAssetRef.FindStringSubmatch(m)
 		if len(sub) < 5 {
@@ -109,6 +113,14 @@ func studioFileServer(static fs.FS) http.Handler {
 	native, _ := fs.Sub(static, "native-chat")
 	nativeFiles := http.StripPrefix(chatPath, http.FileServer(http.FS(native)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/execution" || strings.HasPrefix(r.URL.Path, "/execution/") {
+			serveMantisExecution(static, w, r)
+			return
+		}
+		if r.URL.Path == "/mantis-execution" || strings.HasPrefix(r.URL.Path, "/mantis-execution/") {
+			http.NotFound(w, r)
+			return
+		}
 		if name, ok := strings.CutPrefix(r.URL.Path, chatPath); ok {
 			w.Header().Set("Cache-Control", "no-store")
 			if studioHashedChatAsset.MatchString(name) {
@@ -162,4 +174,50 @@ func studioFileServer(static fs.FS) http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+func executionUIAvailable(static fs.FS) bool {
+	if os.Getenv("MANTIS_EXECUTION_UI") == "off" {
+		return false
+	}
+	entry, err := fs.Stat(static, "mantis-execution/execution.html")
+	return err == nil && entry.Mode().IsRegular()
+}
+
+func serveMantisExecution(static fs.FS, w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || !executionUIAvailable(static) {
+		http.NotFound(w, r)
+		return
+	}
+	if r.URL.Path == "/execution" {
+		http.Redirect(w, r, "/execution/", http.StatusTemporaryRedirect)
+		return
+	}
+	if r.URL.Path == "/execution/" {
+		body, err := fs.ReadFile(static, "mantis-execution/execution.html")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if hub, err := url.Parse(strings.TrimSpace(os.Getenv("MANTIS_HUB_WEB_URL"))); err == nil &&
+			(hub.Scheme == "https" || hub.Scheme == "http") && hub.Hostname() != "" && hub.User == nil && hub.RawQuery == "" && hub.Fragment == "" {
+			body = []byte(strings.Replace(string(body), "</head>", `<meta name="mantis-hub-web" content="`+htmlpkg.EscapeString(hub.String())+`"></head>`, 1))
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(body)
+		}
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/execution/")
+	entry, err := fs.Stat(static, "mantis-execution/"+name)
+	if !strings.HasPrefix(name, "assets/") || !fs.ValidPath(name) || err != nil || !entry.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	if studioHashedChatAsset.MatchString(name) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
+	http.ServeFileFS(w, r, static, "mantis-execution/"+name)
 }

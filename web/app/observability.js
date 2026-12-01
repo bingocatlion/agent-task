@@ -1605,7 +1605,7 @@ async function exportObsReport(){
     const scope=obsReportScope();
     const stamp=new Date().toISOString().slice(0,10);
     a.href=URL.createObjectURL(blob);
-    a.download=`${lfT('LoopForge用量报告','LoopForge-usage-report')}-${scope.project}-${scope.who}-${stamp}.html`;
+    a.download=`${lfT('Mantis 用量报告','Mantis-usage-report')}-${scope.project}-${scope.who}-${stamp}.html`;
     document.body.appendChild(a);a.click();a.remove();
     setTimeout(()=>URL.revokeObjectURL(a.href),1500);
     toast('已导出 HTML 报告','ok');
@@ -1663,7 +1663,7 @@ th{text-align:left;color:var(--muted);font-size:11px;padding:8px;border-bottom:1
 @media print{body{background:#fff}.wrap{padding:0}.kpis article,.block{break-inside:avoid}}
 @media(max-width:800px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body><div class="wrap">
-<header><p class="eyebrow">LoopForge</p><h1>${lfT('用量分析报告','Usage report')}</h1><p>${lfT('效果看成功率和一次通过，投入看 Token、成本和执行耗时。交付看 LOOP 是否跑完、PR 是否合入。','Success rate and first-pass rate show quality. Tokens, cost and run time show investment. Delivery shows whether the LOOP finished and the PR merged.')}</p>
+<header><p class="eyebrow">Mantis</p><h1>${lfT('用量分析报告','Usage report')}</h1><p>${lfT('效果看成功率和一次通过，投入看 Token、成本和执行耗时。交付看 LOOP 是否跑完、PR 是否合入。','Success rate and first-pass rate show quality. Tokens, cost and run time show investment. Delivery shows whether the LOOP finished and the PR merged.')}</p>
 <div class="meta"><span>${lfT('项目','Project')} ${escapeHTML(scope.project)}</span><span>${lfT('维度','Dimension')} ${escapeHTML(scope.dim)}</span><span>${obsScope()==='project'?lfT('范围','Scope'):lfT('责任人','Owner')} ${escapeHTML(scope.who)}</span><span>${lfT('来源','Source')} ${escapeHTML(scope.source)}</span><span>${lfT('生成于','Generated')} ${escapeHTML(scope.at)}</span></div></header>
 <section class="kpis">${kpis}</section>
 ${obsReportTable(lfT('LOOP 一览','LOOP overview'),['LOOP','运行','成功率','返工率','Tokens','成本','均执行'].map(h=>lfT(h,{运行:'Runs',成功率:'Success rate',返工率:'Rework rate',成本:'Cost',均执行:'Avg run'}[h]||h)),wfRows)}
@@ -1675,7 +1675,7 @@ ${obsReportTable(lfT('LOOP 版本对比','LOOP versions'),['LOOP','版本','运�
 ${obsReportTable(lfT(obsGrainCaption(),{月:'Month',周:'Week',日:'Day'}[obsGrainCaption()])+lfT('趋势',' trend'),['周期','运行','需求','成功','失败','Tokens','成本','执行耗时'].map(h=>lfT(h,{周期:'Period',运行:'Runs',需求:'Requirements',成功:'Succeeded',失败:'Failed',成本:'Cost',执行耗时:'Run time'}[h]||h)),trendRows)}
 ${projectRows?obsReportTable(lfT('各项目用量','Projects'),['项目','运行','需求','Tokens','成本'].map(h=>lfT(h,{项目:'Project',运行:'Runs',需求:'Requirements',成本:'Cost'}[h]||h)),projectRows):''}
 ${obsReportTable(lfT('交付明细','Delivery details'),['单号','标题','LOOP','流程','责任人','Tokens','成本','PR','交付'].map(h=>lfT(h,{单号:'ID',标题:'Title',流程:'Flow',责任人:'Owner',成本:'Cost',交付:'Delivery'}[h]||h)),deliveryRows)}
-<footer>${lfT('由 LoopForge 用量分析导出。日志与 Trace 请在运行记录中查看。','Exported by LoopForge analytics. Logs and traces live in the run list.')}</footer>
+<footer>${lfT('由 Mantis 用量分析导出。日志与 Trace 请在运行记录中查看。','Exported by Mantis analytics. Logs and traces live in the run list.')}</footer>
 </div></body></html>`;
 }
 

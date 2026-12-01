@@ -4,7 +4,6 @@ import { createRoot } from "react-dom/client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   Alert,
-  AppBar,
   Box,
   Button,
   Card,
@@ -12,7 +11,6 @@ import {
   CardContent,
   Chip,
   CircularProgress,
-  CssBaseline,
   Dialog,
   DialogActions,
   DialogContent,
@@ -23,14 +21,12 @@ import {
   Tab,
   Tabs,
   TextField,
-  ThemeProvider,
-  Toolbar,
   Typography,
-  createTheme,
 } from "@mui/material";
 import { createMantisClient, MantisSdkError } from "@mantis/sdk";
 import { TaskDispatchPanel } from "./TaskDispatchPanel";
 import { ExecutionOverview } from "./ExecutionOverview";
+import { LoadFeedback, MantisTheme, MantisHeader, useShell } from "./Shell";
 import { AgentPanel, presenceLabels } from "./AgentPanel";
 import { DocumentsPanel, RulesPanel } from "./ProjectResources";
 import type {
@@ -47,17 +43,6 @@ import type {
   HubTaskDetail,
 } from "@mantis/sdk";
 
-const theme = createTheme({
-  palette: {
-    primary: { main: "#216248" },
-    background: { default: "#f5f7f5", paper: "#ffffff" },
-  },
-  shape: { borderRadius: 10 },
-  typography: {
-    fontFamily: "Inter, system-ui, -apple-system, sans-serif",
-    button: { textTransform: "none" },
-  },
-});
 const labels: Record<HubStatus, string> = {
   todo: "待办",
   doing: "进行中",
@@ -643,6 +628,7 @@ function MemoryPanel({ api, project }: { api: HubApi; project: string }) {
 }
 
 function App() {
+  const { t } = useShell();
   const [token, setToken] = useState("");
   const [api, setApi] = useState<HubApi | null>(null);
   const [who, setWho] = useState<HubIdentity>();
@@ -719,20 +705,11 @@ function App() {
 
   return (
     <>
-      <AppBar
-        position="static"
-        color="inherit"
-        elevation={0}
-        sx={{ borderBottom: "1px solid #e1e6e1" }}
+      <MantisHeader
+        active={tab === "execution" ? "execution" : "hub"}
+        hubHref="#/hub/tasks"
+        executionHref="#/execution"
       >
-        <Toolbar sx={{ gap: 2, maxWidth: 1720, width: "100%", mx: "auto" }}>
-          <Typography color="primary" sx={{ fontWeight: 850, fontSize: 21 }}>
-            Mantis
-          </Typography>
-          <Divider orientation="vertical" flexItem sx={{ my: 2 }} />
-          <Typography variant="body2" sx={{ flex: 1 }}>
-            {tab === "execution" ? "执行平台" : "任务中心"}
-          </Typography>
           {api && (
             <>
               {endpoint && (
@@ -756,13 +733,12 @@ function App() {
                     setError("");
                   }}
                 >
-                  退出
+                  {t("退出", "Sign out")}
                 </Button>
               )}
             </>
           )}
-        </Toolbar>
-      </AppBar>
+      </MantisHeader>
       {!api ? (
         <Card
           variant="outlined"
@@ -870,19 +846,21 @@ function App() {
                   setTab(next);
                   window.location.hash = viewRoutes[next];
                 }}
-                sx={{ mb: 2, borderBottom: "1px solid #e1e6e1" }}
+                variant="scrollable"
+                scrollButtons="auto"
+                sx={{ mb: 2, borderBottom: 1, borderColor: "divider" }}
                 aria-label="项目视图"
               >
-                <Tab value="tasks" label="任务看板" />
+                <Tab value="tasks" label={t("任务看板", "Task board")} />
                 <Tab value="agents" label="Agent" />
-                <Tab value="plans" label="计划" />
-                <Tab value="rules" label="规则" />
-                <Tab value="documents" label="文档" />
-                <Tab value="memory" label="项目记忆" />
-                <Tab value="execution" label="执行平台" />
+                <Tab value="plans" label={t("计划", "Plans")} />
+                <Tab value="rules" label={t("规则", "Rules")} />
+                <Tab value="documents" label={t("文档", "Documents")} />
+                <Tab value="memory" label={t("项目记忆", "Memory")} />
+                <Tab value="execution" label={t("执行平台", "Execution overview")} />
               </Tabs>
               {loading ? (
-                <CircularProgress size={24} />
+                <LoadFeedback loading />
               ) : (
                 <>
                   {tab === "tasks" && (
@@ -997,8 +975,7 @@ function App() {
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing Mantis application root");
 createRoot(root).render(
-  <ThemeProvider theme={theme}>
-    <CssBaseline />
+  <MantisTheme>
     <App />
-  </ThemeProvider>,
+  </MantisTheme>,
 );

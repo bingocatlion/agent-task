@@ -8,9 +8,17 @@ For an independent service, extract the Hub archive and start `mantis-hub serve`
 
 The execution platform and Runner deploy separately when workflow execution is required. A PostgreSQL backend for the Hub, a cgo host and a shared SaaS deployment are later milestones. The execution platform's full [Material UI migration](mantis/execution-ui-migration.md) follows its own route acceptance and release plan.
 
+## Mantis execution UI rollout
+
+Use `./start.sh dev` to build and run this checkout. It installs the starter catalog and applies `migrations/051_mantis_catalog_display_brand.sql` to rebrand existing built-in entries. Standalone operators can apply the same idempotent SQL to the execution platform MySQL database. The Hub SQLite schema version stays at 9.
+
+The execution platform serves the projects, requirements, runs and approvals workspace at `/execution/`. The legacy dashboard also links to it. Native `make build` and the platform container build embed its bundle. For a focused native build, run `make mantis-execution-web` before building `./cmd/agentflow`.
+
+Set `MANTIS_HUB_WEB_URL` to the Hub's browser URL to show a Hub link in the execution header. Keep the execution UI and its `/api/` requests on the same origin and allow streaming responses through the reverse proxy. The UI uses the execution platform's existing session cookies. Set `MANTIS_EXECUTION_UI=off` on the API process to hide the entry and disable the new routes. Legacy route bookmarks continue to load the same persisted runs and approval state. See the [route map](mantis/execution-ui-migration.md).
+
 ## Native development
 
-`bash scripts/dev.sh` explicitly configures local secrets, starts only this checkout's MySQL service, builds the platform, provisions the `admin` account, installs the missing observability generated columns through an explicit script, applies `migrations/seed/*.sql`, and starts the server on port 8090. Existing catalog definitions are preserved by `INSERT IGNORE`. Keep `.env`, `.local/` and database volumes outside version control.
+`bash scripts/dev.sh` explicitly configures local secrets, starts only this checkout's MySQL service, builds the platform, provisions the `admin` account, installs the missing observability generated columns through an explicit script, applies the starter catalog and migration 051, and starts the server on port 8090. Existing catalog definitions are preserved by `INSERT IGNORE`. Keep `.env`, `.local/` and database volumes outside version control.
 
 For a native installation, use Node.js 22+ on the API host and install the CLI you plan to use. Example with Codex:
 
@@ -67,7 +75,7 @@ MIRROR=ghcr.nju.edu.cn ./start.sh # force that host instead of the speed test
 ./start.sh release                # switch a source build back to the published image
 ```
 
-The installer checks Docker, Compose, Python 3 and curl. It offers to install missing Python/curl packages using apt, dnf or yum on Linux (Homebrew on macOS), Docker using its official installer, and the missing Linux x86_64/arm64 Compose plugin using the pinned official release with SHA-256 verification. A plugin is installed for the active Docker user, or system-wide when Docker requires sudo. macOS Compose comes from Docker Desktop. Set `LOOPFORGE_YES=1` to accept installation prompts; internet access and package-manager/administrator permissions are still required. The installer generates `.env` with unique secrets, pulls and starts the containers, installs the observability columns and applies `migrations/seed/*.sql`. It is safe to re-run. Set `AGENTFLOW_HTTP_PORT` or `LOOPFORGE_MYSQL_PORT` in the environment before the first run (or edit `.env` later) when the default ports are taken.
+The installer checks Docker, Compose, Python 3 and curl. It offers to install missing Python/curl packages using apt, dnf or yum on Linux (Homebrew on macOS), Docker using its official installer, and the missing Linux x86_64/arm64 Compose plugin using the pinned official release with SHA-256 verification. A plugin is installed for the active Docker user, or system-wide when Docker requires sudo. macOS Compose comes from Docker Desktop. Set `LOOPFORGE_YES=1` to accept installation prompts; internet access and package-manager/administrator permissions are still required. The installer generates `.env` with unique secrets, pulls and starts the containers, installs the observability columns and applies the starter catalog and migration 051. It is safe to re-run. Set `AGENTFLOW_HTTP_PORT` or `LOOPFORGE_MYSQL_PORT` in the environment before the first run (or edit `.env` later) when the default ports are taken.
 
 Run it as the installation owner, including an ordinary Linux user. If that user cannot access Docker directly, the installer validates sudo and uses `sudo -n docker` consistently for Compose, schema installation and seeds. Before each operation it checks whether sudo credentials expired during a long build, prompting again in a terminal or failing with instructions in unattended mode. It does not require adding the user to the Docker group or logging out. For unattended installations run `sudo -v` first; `LOOPFORGE_YES=1` accepts installation prompts but does not bypass operating-system permissions. Without sudo or Docker access it fails immediately with instructions. Rootless Docker uses its active context's Unix socket; remote Docker contexts need a separately configured deployment because sandbox workspaces are local bind mounts.
 

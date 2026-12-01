@@ -2,13 +2,13 @@
 
 架构设计 v1.2 · 2026 年 11 月 30 日
 
-**Mantis 是本仓库基于 Tencent LoopForge 二次开发后的产品名称。** Mantis 包含任务中心与从上游继承的工作流执行平台。任务中心称为 **Mantis Hub**，负责 Agent 协作。工作流、Worker 和 Runner 属于 Mantis 执行平台。提到上游项目、来源或上游版本时使用 **Tencent LoopForge**。
+**Mantis 由任务中心和工作流执行平台组成。** Mantis Hub 负责任务计划、Agent 协作和审核。Mantis 执行平台负责 LOOP、Worker 和 Runner。
 
 [独立产品方案](product.md) · [详细设计](detailed-design.md) · [Go 开发指南](development.md) · [OpenSpec MVP 开发任务](../../openspec/changes/complete-mantis-go-mvp/tasks.md)
 
 ## 架构决定
 
-- 服务端以 Go 为主线。Hub 保持独立模块和可部署服务。Mantis 执行平台继续使用继承自 LoopForge 的工作流、Worker、Runner 与 API。
+- 服务端以 Go 为主线。Hub 保持独立模块和可部署服务。Mantis 执行平台继续使用从上游继承的工作流、Worker、Runner 与 API。
 - 团队版目标是在同一产品入口呈现任务与运行。首期通过 HTTP 编排和项目映射接通两个进程，后续按业务需要共享登录入口。Hub 保存协作任务及审核，执行平台保存运行、节点和产物。
 - 本地版沿用 React + MUI 与 Tauri。默认由桌面应用拉起 Go Hub sidecar，SQLite 随应用启动。若未来要求同一进程，评估将 Go Hub 的窄接口封装为 C ABI 供 Rust 宿主调用。
 - ZYMI/ZYMIX 测试工作台保留 Rust 服务，通过 HTTP 接入 Hub 与执行平台。测试、证据和最终签收由 ZYMI 管理。
@@ -19,12 +19,12 @@
 |---|---|
 | Hub 能否独立部署 | 当前已验证为独立 Go 进程。执行平台可按既有 API、Worker 和 Runner 形态部署。 |
 | 打开 Tauri 能否启动本地版 | 已验证 Apple Silicon macOS 安装包自动启动 Go sidecar、创建 SQLite 与 Owner 凭证并进入后台。本地 Hub 开箱仅需桌面安装包。 |
-| LoopForge 能否远端部署 | 上游支持容器部署、远端 Web、多个账号以及独立 Worker 和 Runner，现有生产持久化使用 MySQL。 |
+| 执行平台能否远端部署 | 上游支持容器部署、远端 Web、多个账号以及独立 Worker 和 Runner，现有生产持久化使用 MySQL。 |
 | 能否把一个实例给多个独立团队 | 上游定位为可信团队，其文档说明登录账号可以列出实例内的项目、需求和运行。Mantis 共享 SaaS 需新增并验收租户隔离。 |
 
 小团队要跨网访问、持续接单或避免依赖某台个人电脑时，也可部署到局域网主机、NAS、内网服务器或云主机。部署位置取决于访问和可用性，租户隔离取决于成员间的信任边界。
 
-[LoopForge 部署说明](https://github.com/Tencent/LoopForge/blob/main/docs/deployment.md)　[LoopForge Local 说明](https://github.com/Tencent/LoopForge#loopforge-local)　[Tauri Sidecar 文档](https://v2.tauri.app/develop/sidecar/)
+[上游部署说明](https://github.com/Tencent/LoopForge/blob/main/docs/deployment.md)　[旧版本本地运行说明](https://github.com/Tencent/LoopForge#loopforge-local)　[Tauri Sidecar 文档](https://v2.tauri.app/develop/sidecar/)
 
 ## 产品架构
 
@@ -113,7 +113,7 @@ ZYMI 保存本地项目、任务、外部项目、Hub task_id 和执行 run_id �
 
 桌面默认使用已验收的 Tauri + Go sidecar。若交付明确要求单机且只保留一个应用进程，可将 **Mantis Hub 核心**封装成带 Go runtime 的 C ABI 库，由 Rust/Tauri 宿主通过 FFI 调用。C ABI 从少量稳定入口开始，约定初始化、关闭、错误、缓冲区所有权和执行线程。Rust 宿主负责路由和应用生命周期。Go Hub 继续管理 SQLite、迁移、租约和应用服务，数据仍保存在本机。
 
-此形态仍待验证，需要抽出可重入的 Hub 启停入口，验收内存归属、并发、异常隔离、后台任务关闭和目标平台打包。它覆盖单机 Hub。LoopForge 执行环境、Runner、沙箱和外部 Agent 进程按各自部署形态运行。 [Go 构建模式](https://pkg.go.dev/cmd/go#hdr-Build_modes)
+此形态仍待验证，需要抽出可重入的 Hub 启停入口，验收内存归属、并发、异常隔离、后台任务关闭和目标平台打包。它覆盖单机 Hub。Mantis 执行环境、Runner、沙箱和外部 Agent 进程按各自部署形态运行。 [Go 构建模式](https://pkg.go.dev/cmd/go#hdr-Build_modes)
 
 ## 任务状态与 Agent 协议
 
@@ -158,7 +158,7 @@ ZYMI 保存本地项目、任务、外部项目、Hub task_id 和执行 run_id �
 
 LOOP 执行租约由执行平台管理，任务租约由 Hub 管理。回写时再次核对当前认领。已验收的成功运行提交 review，失败或取消保留证据并进入 blocked，旧租约的结果不能覆盖新认领。后续增加撤销后取消传播、进程重启恢复及明确的重派门槛。
 
-[LoopForge 运行 API 和内部租约边界](https://github.com/Tencent/LoopForge/blob/main/docs/api/README.md)
+[上游运行 API 和内部租约边界](https://github.com/Tencent/LoopForge/blob/main/docs/api/README.md)
 
 ## 身份权限与接口安全
 
@@ -181,7 +181,7 @@ LOOP 执行租约由执行平台管理，任务租约由 Hub 管理。回写时�
 
 现有 Hub 提供按游标读取事件，管理界面可轮询更新。后续长连接按已提交事件游标补读并校验项目权限，游标超出保留期时重新同步。
 
-[LoopForge 认证与个人 Token](https://github.com/Tencent/LoopForge/blob/main/docs/api/README.md#认证)　[上游账户边界](https://github.com/Tencent/LoopForge/blob/main/docs/deployment.md#accounts)
+[上游认证与个人 Token](https://github.com/Tencent/LoopForge/blob/main/docs/api/README.md#认证)　[上游账户边界](https://github.com/Tencent/LoopForge/blob/main/docs/deployment.md#accounts)
 
 ## 多数据库架构与迁移
 
@@ -216,7 +216,7 @@ Mantis 提供 `make mantis-db-init`、`make mantis-db-upgrade` 与 `make mantis-
 
 ### 统一使用 MUI 的前端
 
-当前 Hub 管理台使用 React、TypeScript、Vite、Material UI 和 Emotion，浏览器及 Tauri 共用构建。Mantis 执行平台仍使用上游前端资产，按 [执行平台 MUI 迁移计划](execution-ui-migration.md) 分批切换所有受支持的执行页面，并复用认证、项目和执行接口。
+Hub 管理台使用 React、TypeScript、Vite、Material UI 和 Emotion，浏览器及 Tauri 共用构建。执行平台的 `/execution/` 共用 MUI 主题与导航，项目、需求、运行详情、日志、产物和审批沿用执行平台自身的认证和 API。旧路由与新入口并行发布，其他页面按 [MUI 迁移计划](execution-ui-migration.md) 分批验收。
 
 | 界面范围 | Mantis 实现 |
 |---|---|
@@ -226,6 +226,12 @@ Mantis 提供 `make mantis-db-init`、`make mantis-db-upgrade` 与 `make mantis-
 | 管理和桌面 | 用户、Token、凭证、Runner、备份、首次启动和远端连接均使用同一 MUI 主题和组件。 |
 
 维护一个可独立构建的 MUI Web 应用，按路由加载任务、执行和管理功能。浏览器和桌面应用使用同一套页面和业务接口。桌面通过主进程桥接，浏览器走 HTTP。界面按后端实际提供的能力开放功能。迁移按路由推进，正式入口包含统一的 MUI 登录、错误页和各业务模块。
+
+### 共用外观与皮肤
+
+`mantis/web/src/skins.ts` 注册各皮肤的浅色和深色语义令牌。MUI ThemeProvider 将令牌映射到主色、文字、边框、页面背景和面板。预览卡使用同一份令牌。Mantis 标志和字标保留绿色，运行状态沿用 MUI 的成功、信息、警告和错误语义色。
+
+显示模式沿用现有偏好键，预设用 `mantis.skins.v1` 保存，一次写入浅色与深色的预设 ID。同源页面通过浏览器存储事件同步。独立域名和 Tauri WebView 保存自己的偏好。系统深浅变化即时切换对应皮肤。注册表校验未知 ID，损坏记录回退到 Mantis 绿。
 
 ### 前后端可独立部署
 
@@ -252,7 +258,7 @@ Tauri 打包前端静态资源，由 WebView 加载。桌面壳的进程管理�
 
 后续如需桌面本机自动执行，优先接本机原生 Agent 运行时。对应 CLI、模型凭据和网络由执行功能管理，启用条件在后台展示。完整 LOOP 功能可在本地路径验收后启用，也可由桌面连接现有团队平台。
 
-[LoopForge 管理台](https://github.com/Tencent/LoopForge/blob/main/web/index.html)　[聊天构建配置](https://github.com/Tencent/LoopForge/blob/main/chatbot/vite.config.js)　[Tauri Sidecar](https://v2.tauri.app/develop/sidecar/)
+[上游管理台](https://github.com/Tencent/LoopForge/blob/main/web/index.html)　[聊天构建配置](https://github.com/Tencent/LoopForge/blob/main/chatbot/vite.config.js)　[Tauri Sidecar](https://v2.tauri.app/develop/sidecar/)
 
 ## 团队运维与 SaaS 隔离
 
@@ -275,7 +281,7 @@ Tauri 打包前端静态资源，由 WebView 加载。桌面壳的进程管理�
 
 备份应覆盖数据库、文件产物和必要的密钥恢复材料。恢复演练需验证正在认领的任务、运行关联和回收策略。发布前明确恢复点目标、恢复时间目标和实际演练结果。
 
-[LoopForge 账号与部署边界](https://github.com/Tencent/LoopForge/blob/main/docs/deployment.md)
+[上游账号与部署边界](https://github.com/Tencent/LoopForge/blob/main/docs/deployment.md)
 
 ## 实施阶段与验收
 
@@ -294,9 +300,9 @@ Tauri 打包前端静态资源，由 WebView 加载。桌面壳的进程管理�
 
 ### 上游基线与品牌
 
-上游核验基线主要采用 LoopForge 的公开 main 文档与提交 fd8d99172e4c56c33c81ce30dc2e0bc616b60ad0 的存储源码。Mantis 是产品总名，Mantis Hub 是任务中心模块。现有 CLI、接口路径、环境变量和 SDK 名称沿用兼容约定。新增 Mantis 代码沿用目标仓库 GPLv3，发行版保留 LoopForge MIT 和第三方组件许可及版权声明。 [本仓库许可说明](../../LICENSES.md)
+上游核验基线主要采用上游的公开 main 文档与提交 fd8d99172e4c56c33c81ce30dc2e0bc616b60ad0 的存储源码。Mantis 是产品总名，Mantis Hub 是任务中心模块。现有 CLI、接口路径、环境变量和 SDK 名称沿用兼容约定。新增 Mantis 代码沿用目标仓库 GPLv3，发行版保留 LoopForge MIT 和第三方组件许可及版权声明。 [本仓库许可说明](../../LICENSES.md)
 
-[LoopForge 架构](https://github.com/Tencent/LoopForge/blob/main/docs/architecture.md)　[上游验收范围](https://github.com/Tencent/LoopForge/blob/main/e2e/README.md)　[上游许可](https://github.com/Tencent/LoopForge/blob/main/LICENSE)
+[上游架构](https://github.com/Tencent/LoopForge/blob/main/docs/architecture.md)　[上游验收范围](https://github.com/Tencent/LoopForge/blob/main/e2e/README.md)　[上游许可](https://github.com/Tencent/LoopForge/blob/main/LICENSE)
 
 ## 原文业务场景一至八
 

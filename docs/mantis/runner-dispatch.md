@@ -1,10 +1,10 @@
 # Mantis Hub to Mantis Runner
 
-Mantis Hub can dispatch one eligible task to the Mantis execution platform. The Hub tracks task and review state. The execution platform uses the upstream LoopForge API and Runner and owns detailed run logs. The CLI flags and environment names retain their LoopForge spelling for compatibility.
+Mantis Hub can dispatch one eligible task to the Mantis execution platform. The Hub tracks task and review state. The execution platform uses the Mantis execution API and Runner and owns detailed run logs. The CLI flags and environment names retain their original spelling for compatibility.
 
 ## Run one task
 
-Set up a LoopForge project and workflow, then share an online Runner with that project. Set `MANTIS_LOOPFORGE_URL` and `MANTIS_LOOPFORGE_TOKEN` in the **Hub server** environment before starting `mantis-hub serve`. The dispatch client uses only a project-scoped Hub Agent token.
+Set up a Mantis execution project and workflow, then share an online Runner with that project. Set `MANTIS_LOOPFORGE_URL` and `MANTIS_LOOPFORGE_TOKEN` in the **Hub server** environment before starting `mantis-hub serve`. The dispatch client uses only a project-scoped Hub Agent token.
 
 The Hub audits and migrates its database before listening. To upgrade separately, run `make mantis-db-upgrade MANTIS_DB=/path/to/mantis.db`. Previous run associations are preserved. Existing databases require an explicit binding before their first newly dispatched task.
 

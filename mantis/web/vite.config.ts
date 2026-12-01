@@ -1,8 +1,15 @@
 import { defineConfig } from "vite";
+import { fileURLToPath } from "node:url";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  base: mode === "execution" ? "/execution/" : "/",
   build: {
+    ...(mode === "execution" && {
+      outDir: "../../web/mantis-execution",
+      emptyOutDir: false,
+    }),
     rolldownOptions: {
+      ...(mode === "execution" && { input: fileURLToPath(new URL("./execution.html", import.meta.url)) }),
       // MUI's React Server Components directives do not affect this client-only app.
       onwarn(warning, handler) {
         if (
@@ -17,7 +24,9 @@ export default defineConfig({
   server: {
     host: "127.0.0.1",
     proxy: {
-      "/api/hub/v1": process.env.MANTIS_DEV_HUB_URL ?? "http://127.0.0.1:7420",
+      ...(mode === "execution"
+        ? { "/api": process.env.MANTIS_DEV_PLATFORM_URL ?? "http://127.0.0.1:8080" }
+        : { "/api/hub/v1": process.env.MANTIS_DEV_HUB_URL ?? "http://127.0.0.1:7420" }),
     },
   },
-});
+}));

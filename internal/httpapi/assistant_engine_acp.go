@@ -91,7 +91,7 @@ func newAssistantACP(cwd, prompt, resume string) (*assistantACP, error) {
 	a := &assistantACP{assistantInteractiveInput: input, cwd: cwd, prompt: prompt, resume: resume, finished: make(chan struct{})}
 	a.request(1, "initialize", map[string]any{
 		"protocolVersion": 1, "clientCapabilities": map[string]any{},
-		"clientInfo": map[string]string{"name": "LoopForge", "version": "1"},
+		"clientInfo": map[string]string{"name": "Mantis", "version": "1"},
 	})
 	return a, nil
 }

@@ -17,6 +17,7 @@ type DispatchView struct {
 	RunnerID        string `json:"runner_id,omitempty"`
 	RunID           string `json:"run_id,omitempty"`
 	RunURL          string `json:"run_url,omitempty"`
+	PlatformProject string `json:"platform_project,omitempty"`
 	CancelRequested bool   `json:"cancel_requested,omitempty"`
 	ReleasePending  bool   `json:"release_pending,omitempty"`
 	Automatic       bool   `json:"automatic,omitempty"`
@@ -76,6 +77,7 @@ func (v *DispatchView) setTarget(target *DispatchBinding) {
 		return
 	}
 	v.WorkflowID, v.RunnerID = target.WorkflowID, target.RunnerID
+	v.PlatformProject = target.PlatformProject
 	if v.RunID != "" && dispatchEndpoint(target.BaseURL) {
 		v.RunURL = target.BaseURL + "/#/runs/" + url.PathEscape(v.RunID)
 	}

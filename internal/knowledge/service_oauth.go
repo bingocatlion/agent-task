@@ -466,7 +466,7 @@ func (s *Service) StartOAuth(ctx context.Context, uid int64, connectorID, public
 				clientID = cimdClientID(base)
 				authMethod = OAuthAuthMethodNone
 			case discovered.RegistrationURL != "":
-				reg, rerr := RegisterClient(ctx, discovered.RegistrationURL, redirectURI, "LoopForge Knowledge")
+				reg, rerr := RegisterClient(ctx, discovered.RegistrationURL, redirectURI, "Mantis Knowledge")
 				if rerr != nil {
 					return "", "", apperr.New(apperr.Upstream, truncateRunes(rerr.Error(), 200))
 				}

@@ -306,8 +306,8 @@ func TestMCPSetupInstructionsAreEmbedded(t *testing.T) {
 			t.Fatalf("MCP setup instructions are missing %q", want)
 		}
 	}
-	if strings.Contains(text, "AgentFlow") {
-		t.Fatal("MCP setup instructions should name the product LoopForge, not AgentFlow")
+	if !strings.Contains(text, "Mantis MCP") {
+		t.Fatal("MCP setup instructions should name Mantis MCP")
 	}
 	embedSource, err := os.ReadFile("embed.go")
 	if err != nil {

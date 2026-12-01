@@ -2,7 +2,7 @@
 
 开发指南 v1.2 · 更新于 2026 年 12 月 1 日
 
-Mantis 是由 Tencent LoopForge 二次开发而来的产品。Mantis Hub 管理 Agent 协作任务，Mantis 执行平台管理 LOOP 运行。Go MVP 提供独立 Hub、Tauri 本地版和项目级派发。自动派发必须由项目负责人启用。完整产品边界见 [Go 产品与技术架构](architecture.md)。
+Mantis 包含协作任务中心与执行平台。Mantis Hub 管理 Agent 协作任务，Mantis 执行平台管理 LOOP 运行。Go MVP 提供独立 Hub、Tauri 本地版和项目级派发。自动派发必须由项目负责人启用。完整产品边界见 [Go 产品与技术架构](architecture.md)。
 
 ## 1 开发目录和运行入口
 
@@ -11,12 +11,16 @@ Mantis 是由 Tencent LoopForge 二次开发而来的产品。Mantis Hub 管理 
 | `mantis/cmd/mantis-hub/` | Hub CLI、服务启动、stdio MCP 代理与工作流派发适配 |
 | `mantis/hub/` | 任务、权限、存储、HTTP、MCP、租约和审核。版本化 SQL 位于 `mantis/hub/migrations/` |
 | `mantis/openspecfile/` | 工作区 Markdown 任务解析与回写 |
-| `cmd/agentflow/`、`internal/` | 继承自 LoopForge 的执行平台入口、工作流引擎和 Runner 实现 |
+| `cmd/agentflow/`、`internal/` | 执行平台入口、工作流引擎和 Runner 实现 |
 | `mantis/web/` | MUI 管理台。Tauri 桌面壳位于 `src-tauri/` |
 | `sdk/rust/`、`packages/mantis-sdk/` | 现有 Rust 及 TypeScript HTTP 客户端。TypeScript 使用 `sdk.hub` 和 `sdk.platform` 分别访问两套 API |
 | `openspec/changes/` | Hub 协作和真实 Runner 派发的变更规格、任务与验收 |
 
 根目录与 `mantis/` 分别是独立的 Go module。根模块依赖版本以 [go.mod](../../go.mod) 为准，Hub 模块以 [mantis/go.mod](../../mantis/go.mod) 为准。MUI、SDK 和桌面构建使用各自锁文件。进入执行平台前，按上游目录约定阅读仓库规则和 AI-TDD。
+
+### 扩展预设皮肤
+
+在 [皮肤注册表](../../mantis/web/src/skins.ts) 添加稳定 ID、中英文名称及两种模式的调色盘。检查按钮文字、正文、次级文字在页面和面板上的对比度。预览卡和 MUI 组件使用同一份调色盘。保留已发布 ID，或在解析旧偏好时映射到替代皮肤。执行 [浏览器复验](execution-ui-migration.md#复验命令) 核对主题、导航、运行详情和可达性。
 
 ## 2 构建 打包和启动
 
@@ -31,7 +35,7 @@ Mantis 是由 Tencent LoopForge 二次开发而来的产品。Mantis Hub 管理 
 | `make mantis-install` | 构建 Hub 和 Web 文件并初始化本地数据库 |
 | `make mantis-run` | 使用 `MANTIS_OWNER_TOKEN` 启动本地 Hub 和浏览器后台，默认监听 `127.0.0.1:7420` |
 
-解压后用 `./mantis-hub --version` 核对服务版本。独立归档与桌面应用资源均包含 README、Mantis GPLv3、Tencent LoopForge MIT 原文及第三方声明。macOS 本地验收可用 `make mantis-package-desktop MANTIS_TAURI_FLAGS='--debug --bundles app'` 构建，正式分发需要自己的签名和公证流程。
+解压后用 `./mantis-hub --version` 核对服务版本。独立归档与桌面应用资源均包含 README、Mantis GPLv3、上游 MIT 原文及第三方声明。macOS 本地验收可用 `make mantis-package-desktop MANTIS_TAURI_FLAGS='--debug --bundles app'` 构建，正式分发需要自己的签名和公证流程。
 
 当前本地验收版本为 **0.1.0**。创建 macOS 安装映像时，把 `mantis/web/src-tauri/target/debug/bundle/macos/Mantis.app` 和指向 `/Applications` 的链接放进独立目录，再用 `hdiutil create -volname 'Mantis 0.1.0' -srcfolder <目录> -format UDZO <输出映像>` 创建 DMG。用 `hdiutil verify` 校验映像，并从映像实际复制应用做启动验证。归档、ZIP 和 DMG 的 SHA-256 及验证条件见 [打包与验收记录](verification.md#go-mvp-当前构建打包和发布验收)。
 

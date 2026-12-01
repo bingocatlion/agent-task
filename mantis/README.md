@@ -1,6 +1,6 @@
 # Mantis Hub
 
-Mantis 是基于 Tencent LoopForge 二次开发后的 Go 产品。Mantis Hub 是它的独立任务中心，维护计划、任务租约、审核、任务状态、共享规则、文档和记忆。Mantis 执行平台复用上游工作流和 Runner。Agent 可通过 Streamable HTTP MCP、stdio 代理或 SDK 接入。管理后台使用 React 和 MUI，浏览器和 Tauri 复用同一构建。
+Mantis 是 Go 实现的 Agent 协作与工作流执行平台。Mantis Hub 是它的独立任务中心，维护计划、任务租约、审核、任务状态、共享规则、文档和记忆。Mantis 执行平台复用上游工作流和 Runner。Agent 可通过 Streamable HTTP MCP、stdio 代理或 SDK 接入。管理后台使用 React 和 MUI，浏览器和 Tauri 复用同一构建。
 
 ## macOS 桌面
 
@@ -9,6 +9,10 @@ Mantis 是基于 Tencent LoopForge 二次开发后的 Go 产品。Mantis Hub 是
 顶部展示本地 Hub 地址，外部 CLI 和同一机器上的浏览器可用它访问。浏览器登录所需的 Owner Token 保存在应用数据目录下的 `owner.token`，仅在本机按系统用户权限访问。桌面 WebView 通过原生桥接调用 API。关闭并重开应用后，端口可能改变，数据与 Owner Token 会持续保留。
 
 从仓库根目录运行 `make mantis-package-desktop`。macOS 默认生成 `mantis/web/src-tauri/target/release/bundle/macos/Mantis.app`，构建需要可用的 Xcode 工具链。使用其他 Tauri 打包目标时可覆盖 `MANTIS_TAURI_FLAGS`。安装后的应用运行所需资源都在应用包内。
+
+## 外观
+
+在顶栏打开「外观」，可选浅色、深色、跟随系统和预设皮肤。Mantis 绿为默认，另有海蓝、暮紫和石墨。浅色和深色各自记忆所选皮肤。同源浏览器页面共享设置，独立站点和桌面 WebView 分别保存。点击「恢复默认」可重新启用跟随系统和 Mantis 绿。
 
 ## 构建、安装与数据库管理
 

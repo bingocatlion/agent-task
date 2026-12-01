@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Chip, Link, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { MantisSdkError } from "@mantis/sdk";
 import type { HubApi, HubDispatchAction, HubDispatchStatus, HubTask, HubTaskDispatch } from "@mantis/sdk";
+import { muiRunHref } from "./execution/navigation";
 
 export const dispatchStatusLabels: Record<HubDispatchStatus, string> = {
   submitting: "正在提交",
@@ -110,7 +111,10 @@ export function TaskDispatchPanel({ api, project, task, owner }: {
             <Typography variant="caption">尝试 {d.attempt}{d.automatic ? " · 自动派发" : ""}</Typography>
           </Stack>
           {d.workflow_id && <Typography variant="body2">工作流 {d.workflow_id} · Runner {d.runner_id}</Typography>}
-          {d.run_url && <Link href={d.run_url} target="_blank" rel="noopener noreferrer" variant="body2">查看运行 {d.run_id}</Link>}
+          {d.run_url && d.run_id && <>
+            <Link href={muiRunHref(d.run_url, d.run_id, d.platform_project) ?? d.run_url} target="_blank" rel="noopener noreferrer" variant="body2">查看运行 {d.run_id}</Link>
+            <Link href={d.run_url} target="_blank" rel="noopener noreferrer" variant="body2" color="text.secondary">旧版运行</Link>
+          </>}
           {d.release_pending && <Alert severity="warning">运行已结束，等待负责人释放任务占用。</Alert>}
           {d.evidence && (
             <Box>

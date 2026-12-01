@@ -43,6 +43,7 @@ class InstallerTests(unittest.TestCase):
             '038_generic_sop_host_credentials.sql',
             '041_native_sandbox_inline_assets.sql',
             '043_loop_terminology.sql',
+            '051_mantis_catalog_display_brand.sql',
         ):
             (self.root / 'migrations' / name).write_text((ROOT / 'migrations' / name).read_text())
         artifact_migration = '042_run_artifacts_content_mediumtext.sql'

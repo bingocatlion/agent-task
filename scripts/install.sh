@@ -173,12 +173,12 @@ if [[ "${COMPOSE_FILE:-}" != "$dev_compose" ]]; then
       docker_access compose --profile platform pull --policy "$pull_policy" platform mysql
     fi
   else
-    step "Pulling the published LoopForge image ${LOOPFORGE_IMAGE:-pinned in compose.yaml}"
+    step "Pulling the configured platform image ${LOOPFORGE_IMAGE:-pinned in compose.yaml}"
     docker_access compose --profile platform pull --policy "$pull_policy" platform mysql
   fi
   docker_access compose --profile platform up -d --no-build --wait --wait-timeout 180
 else
-  step 'Building LoopForge from source (first install takes several minutes; frontend, Go and runtime stages build in parallel)'
+  step 'Building Mantis from source (first install takes several minutes; frontend, Go and runtime stages build in parallel)'
   if [[ -z "${LOOPFORGE_COMMIT:-}" ]]; then
     LOOPFORGE_COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
     export LOOPFORGE_COMMIT
@@ -188,7 +188,7 @@ else
   mysql_pull=$!
   docker_access compose --profile platform build platform
   wait "$mysql_pull" || true
-  step 'Starting LoopForge'
+  step 'Starting Mantis'
   docker_access compose --profile platform up -d --no-build --wait --wait-timeout 180
 fi
 step 'Installing the schema extensions and the starter catalog'

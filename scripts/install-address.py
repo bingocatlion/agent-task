@@ -150,7 +150,7 @@ if __name__ == '__main__':
         sys.exit(0)
     detect = not os.environ.get('LOOPFORGE_PUBLIC_URL') and os.environ.get('LOOPFORGE_BIND', '0.0.0.0') in ('0.0.0.0', '::', '[::]') and not container_host()
     addresses, note = access_addresses(sys.argv[1], public_ip=detect_public_ipv4() if detect else '')
-    print('\n✓ LoopForge is running')
+    print('\n✓ Mantis is running')
     width = max((len(label) for label, _ in addresses), default=0)
     for label, address in addresses:
         print(f'  {label + ":":<{width + 1}} {address}')

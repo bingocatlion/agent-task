@@ -1,6 +1,6 @@
 {
   "name": "workspace",
-  "displayName": "LoopForge Run Workspace",
+  "displayName": "Mantis Run Workspace",
   "description": "LOOP run workspace with explicit human takeover for VS Code for the Web",
   "version": "1.5.0",
   "publisher": "agentflow",

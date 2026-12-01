@@ -89,6 +89,11 @@ Owner 发起取消或撤销 Agent 时持久化取消意向。平台按项目和�
 
 ## 5 HTTP MCP 和 UI 合同
 
+### 主题应用
+
+Hub 和执行平台入口都装配 `MantisTheme`。第一次渲染读取当前系统模式、语言与存储偏好，解析出当前模式，再从皮肤注册表获取语义色。选中预设后刷新 MUI ThemeProvider 和浏览器 `theme-color`。两种模式各保存一个允许的 ID。存储不可写时，当前页面仍即时生效。相同来源标签页由 Web Storage 事件同步。恢复默认将两种模式的皮肤重置为绿色，并启用跟随系统。
+
+
 | 接口面 | 现有入口或 MVP 增量 |
 | --- | --- |
 | Hub 查询与协作 | 现有 `/api/hub/v1/projects/{project}/tasks`、任务详情、事件游标、`/tasks/next`、`/tasks/handoff`、`/tasks/review`。新增审核并发保护与派发摘要 |

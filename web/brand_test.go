@@ -9,14 +9,12 @@ import (
 	"testing"
 )
 
-// The product is LoopForge. "AgentFlow" survives only in internal identifiers
-// (AgentFlowHarnessIcons, agentflow-* message types, cookies), never as a word
-// a user can read in the console or chat UI.
-var visibleOldBrand = regexp.MustCompile(`AgentFlow([^A-Za-z0-9_]|$)`)
+// Persisted settings and protocol identifiers can retain their original spelling.
+var visibleOldBrand = regexp.MustCompile(`AgentFlow([^A-Za-z0-9_]|$)|\bLoopForge\b`)
 
-func TestUserFacingFrontendSaysLoopForge(t *testing.T) {
-	roots := []string{"app", "extensions", "../chatbot/src", "../chatbot/public"}
-	files := []string{"../chatbot/index.html", "mcp-setup.txt"}
+func TestUserFacingFrontendSaysMantis(t *testing.T) {
+	roots := []string{"app", "extensions", "../chatbot/src", "../chatbot/public", "../mantis/web/src"}
+	files := []string{"../chatbot/index.html", "../mantis/web/index.html", "../mantis/web/execution.html", "mcp-setup.txt"}
 	for _, pattern := range []string{"*.js", "*.html"} {
 		matches, err := filepath.Glob(pattern)
 		if err != nil {
@@ -33,7 +31,7 @@ func TestUserFacingFrontendSaysLoopForge(t *testing.T) {
 				return filepath.SkipDir
 			}
 			switch filepath.Ext(path) {
-			case ".js", ".jsx", ".html", ".json", ".txt":
+			case ".js", ".jsx", ".ts", ".tsx", ".html", ".json", ".txt":
 				files = append(files, path)
 			}
 			return nil
@@ -52,7 +50,7 @@ func TestUserFacingFrontendSaysLoopForge(t *testing.T) {
 		}
 		for number, line := range strings.Split(string(data), "\n") {
 			if visibleOldBrand.MatchString(line) {
-				t.Errorf("%s:%d still shows the old product name: %s", file, number+1, strings.TrimSpace(line))
+				t.Errorf("%s:%d still shows the old product name: %s", file, number+1, visibleOldBrand.FindString(line))
 			}
 		}
 	}

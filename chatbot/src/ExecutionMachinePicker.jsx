@@ -36,7 +36,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
       : "加载执行机器…"
     : runnerId
       ? machine?.name || runnerId
-      : "LoopForge 云端";
+      : "Mantis 云端";
   const online =
     known &&
     (runnerId
@@ -75,7 +75,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
     ? [
         {
           id: "",
-          label: "LoopForge 云端",
+          label: "Mantis 云端",
           icon: "server",
           description:
             chat.cloudPool?.configured && !chat.cloudPool.online

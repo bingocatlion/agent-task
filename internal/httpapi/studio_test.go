@@ -62,6 +62,36 @@ func TestStudioIndexStampsAssetsWithContentHash(t *testing.T) {
 	}
 }
 
+func TestMantisExecutionBundleUsesItsOwnEntryAndHashedAssets(t *testing.T) {
+	t.Setenv("MANTIS_EXECUTION_UI", "")
+	bundle := fstest.MapFS{
+		"index.html":                              {Data: []byte("legacy studio")},
+		"mantis-execution/execution.html":         {Data: []byte("Mantis execution")},
+		"mantis-execution/assets/run-abcdef12.js": {Data: []byte("execution bundle")},
+	}
+	for _, test := range []struct {
+		path, body, cache string
+		status            int
+	}{
+		{"/execution/", "Mantis execution", "no-store", http.StatusOK},
+		{"/execution/assets/run-abcdef12.js", "execution bundle", "public, max-age=31536000, immutable", http.StatusOK},
+		{"/execution/assets/missing.js", "404 page not found", "no-store", http.StatusNotFound},
+		{"/", "legacy studio", "no-cache", http.StatusOK},
+	} {
+		rec := httptest.NewRecorder()
+		studioFileServer(bundle).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, test.path, nil))
+		if rec.Code != test.status || !strings.Contains(rec.Body.String(), test.body) || rec.Header().Get("Cache-Control") != test.cache {
+			t.Errorf("%s: got status %d, cache %q, body %q", test.path, rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
+		}
+	}
+	t.Setenv("MANTIS_EXECUTION_UI", "off")
+	rec := httptest.NewRecorder()
+	studioFileServer(bundle).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/execution/", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("disabled execution bundle returned %d", rec.Code)
+	}
+}
+
 func TestStudioStylesheetChangesInvalidateURLWithoutEditingIndex(t *testing.T) {
 	const index = `<html><head><link rel="stylesheet" href="/observability.css?v=20261031metrics2"></head></html>`
 	static := fstest.MapFS{

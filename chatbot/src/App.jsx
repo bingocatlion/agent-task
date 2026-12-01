@@ -7,6 +7,7 @@ import React, {
   useState,
 } from "react";
 import { useChat } from "./useChat";
+import mantisMark from "../../web/favicon.svg";
 import NativeApprovalPanel from "./NativeApprovalPanel";
 import { useNativeApprovals } from "./useNativeApprovals";
 import { AgentBrowserLinks } from "./agent-browser-links.js";
@@ -1560,14 +1561,12 @@ export default function App() {
         <button
           className="brand-home"
           onClick={startNewChat}
-          aria-label="LoopForge 首页"
+          aria-label="Mantis 首页"
           inert={!sidebar}
           aria-hidden={!sidebar || undefined}
         >
-          <span className="brand-icon">
-            <HarnessIcon name="workflow" size={20} />
-          </span>
-          <strong>LoopForge</strong>
+          <img className="brand-icon" src={mantisMark} alt="" />
+          <strong>Mantis</strong>
         </button>
         <IconButton
           className="sidebar-toggle"

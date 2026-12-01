@@ -30,10 +30,10 @@
 
 .chat-shell.home-shell .home-welcome-lockup {
   --home-intro-tempo: .45;
-  --home-logo-cyan: #008dcc;
-  --home-logo-blue: #526ce8;
-  --home-logo-violet: #8a4ed9;
-  --home-logo-highlight: #a8efff;
+  --home-logo-cyan: #08774a;
+  --home-logo-blue: #178d58;
+  --home-logo-violet: #205f45;
+  --home-logo-highlight: #a6edc3;
   --wordmark-orbit-size: 48px;
   --wordmark-orbit-start-x: -34px;
   --wordmark-orbit-start-y: 28px;
@@ -48,10 +48,10 @@
 }
 
 [data-theme="dark"] .chat-shell.home-shell .home-welcome-lockup {
-  --home-logo-cyan: #5bd9ff;
-  --home-logo-blue: #94a5ff;
-  --home-logo-violet: #c29aff;
-  --home-logo-highlight: #f0fbff;
+  --home-logo-cyan: #55e3a0;
+  --home-logo-blue: #69cb92;
+  --home-logo-violet: #9cebc0;
+  --home-logo-highlight: #e9fff0;
 }
 
 .chat-shell.home-shell .home-welcome-lockup > .home-logo {

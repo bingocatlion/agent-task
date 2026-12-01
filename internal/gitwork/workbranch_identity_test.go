@@ -10,7 +10,7 @@ func TestWithFallbackIdentity(t *testing.T) {
 	ctx := context.Background()
 	args := []string{"commit", "-q", "-m", "msg"}
 
-	t.Run("missing identity gets LoopForge prefix", func(t *testing.T) {
+	t.Run("missing identity gets Mantis prefix", func(t *testing.T) {
 		workspace := t.TempDir()
 		t.Setenv("HOME", t.TempDir())
 		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -19,7 +19,7 @@ func TestWithFallbackIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := withFallbackIdentity(ctx, workspace, args)
-		want := append([]string{"-c", "user.name=LoopForge", "-c", "user.email=loopforge@local"}, args...)
+		want := append([]string{"-c", "user.name=Mantis", "-c", "user.email=loopforge@local"}, args...)
 		if !slices.Equal(got, want) {
 			t.Fatalf("withFallbackIdentity() = %q, want %q", got, want)
 		}

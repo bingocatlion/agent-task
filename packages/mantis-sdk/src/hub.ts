@@ -139,6 +139,7 @@ export interface HubDispatchSummary {
   runner_id?: string;
   run_id?: string;
   run_url?: string;
+  platform_project?: string;
   cancel_requested?: boolean;
   release_pending?: boolean;
   automatic?: boolean;

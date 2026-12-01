@@ -244,7 +244,7 @@ func RegisterClient(ctx context.Context, regEndpoint, redirectURI, clientName st
 	}
 	name := strings.TrimSpace(clientName)
 	if name == "" {
-		name = "LoopForge Knowledge"
+		name = "Mantis Knowledge"
 	}
 	payload, err := json.Marshal(map[string]any{
 		"client_name":                name,

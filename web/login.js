@@ -65,6 +65,9 @@ $('loginForm').onsubmit = async event => {
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(authErrorMessage(response.status, payload, creating));
-    location.replace('/');
+    const destination = new URL(location.href).searchParams.get('return_url');
+    const executionReturn = destination === '/execution/' ||
+      (destination && /^\/execution\/#\/(projects|issues|runs|approvals)(?:[/?]|$)/.test(destination));
+    location.replace(executionReturn ? destination : '/');
   } catch (err) { error.textContent = err.message; button.disabled = false; }
 };

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { muiRunHref } from "../../mantis/web/src/execution/navigation.ts";
 import { verifyWorkbench } from "./workbench-ui.mjs";
+import { verifyAdministration } from "./admin-ui.mjs";
 
 const env = process.env;
 const base = env.MANTIS_TEST_PLATFORM;
@@ -16,6 +17,7 @@ if (proof) await mkdir(proof, { recursive: true });
 const errors = [];
 const urls = [];
 const runResponses = [];
+let administrationSandbox;
 async function newPage(cookie) {
   const context = await browser.newContext({ viewport: { width: 1350, height: 900 }, acceptDownloads: true, colorScheme: "light" });
   await context.addCookies([{ name: "agentflow_user", value: cookie, url: base }]);
@@ -25,7 +27,10 @@ async function newPage(cookie) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
-  page.on("pageerror", error => errors.push(error.message));
+  page.on("pageerror", error => {
+    errors.push(error.message);
+    console.error("Browser error", error.message);
+  });
   return page;
 }
 const go = (page, hash) => page.goto(base + "/execution/" + hash, { waitUntil: "domcontentloaded" });
@@ -62,6 +67,9 @@ async function start(page, workflow) {
   const run = await result.json();
   assert.equal(run.executionContext.projectId, project);
   assert.equal(run.executionContext.executionRunnerId, env.MANTIS_TEST_RUNNER);
+  if (administrationSandbox && workflow === "MUI gated workflow") {
+    assert.equal(run.workflowSnapshot.sandboxProfileId, administrationSandbox);
+  }
   runResponses.push(run.id);
   await wait(page.getByRole("heading", { name: workflow, exact: true }));
   return run.id;
@@ -73,6 +81,9 @@ try {
   const member = await newPage(env.MANTIS_TEST_MEMBER);
   const admin = await newPage(env.MANTIS_TEST_ADMIN);
   const expired = await newPage(env.MANTIS_TEST_EXPIRED);
+  if (env.MANTIS_TEST_ADMIN_UI) {
+    administrationSandbox = await verifyAdministration({ owner, admin, member, reader, base, project, env, go, wait, confirm, select, capture });
+  }
   if (env.MANTIS_TEST_WORKBENCH) {
     runResponses.push(await verifyWorkbench({ owner, reader, base, project, env, go, wait, select, confirm, capture }));
   }
@@ -277,7 +288,7 @@ try {
   assert.deepEqual(errors, []);
   const finalRuns = await owner.request.get(base + "/api/runs?projectId=" + project);
   assert.deepEqual((await finalRuns.json()).map(run => run.id).sort(), runResponses.sort());
-  console.log(JSON.stringify({ project, runner: env.MANTIS_TEST_RUNNER, run, failedRun, controlledRun, cursors: urls.slice(0, 3), artifact: artifactPath }));
+  console.log(JSON.stringify({ project, runner: env.MANTIS_TEST_RUNNER, run, failedRun, controlledRun, administrationSandbox, cursors: urls.slice(0, 3), artifact: artifactPath }));
 } finally {
   await browser.close();
 }

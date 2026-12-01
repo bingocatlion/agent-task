@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { useCallback, useEffect } from "react";
+import { lazy, Suspense, useCallback, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Box, Button, Container, MenuItem, Paper, Stack, Tabs, Tab, TextField, Typography,
@@ -12,6 +12,8 @@ import { Runs } from "./Runs";
 import { Workflows } from "./Workflows";
 import { legacyHref, routeHref, sections, useRoute } from "./navigation";
 import { errorText, useQuery } from "./query";
+
+const Administration = lazy(() => import("./admin/Administration").then(module => ({ default: module.Administration })));
 
 const hubHref = document.querySelector<HTMLMetaElement>('meta[name="mantis-hub-web"]')?.content;
 const sessionLoad = async (signal: AbortSignal) => {
@@ -36,10 +38,10 @@ function App() {
     ? executionApi.projects.list({ signal }) : Promise.resolve([]), [sessionKey]), sessionKey ? 4000 : 0);
   const nav = {
     projects: t("项目", "Projects"), issues: t("需求", "Requirements"), workflows: t("LOOP 工作流", "LOOPs"),
-    runs: t("运行", "Runs"), approvals: t("审批", "Approvals"),
+    runs: t("运行", "Runs"), approvals: t("审批", "Approvals"), admin: t("管理", "Administration"),
   };
   const project = projects.value?.some(item => item.id === route.project) ? route.project : "";
-  const unavailableScope = Boolean(projects.value && route.project && !project && !route.id && route.section !== "projects");
+  const unavailableScope = Boolean(projects.value && route.project && !project && (!route.id || route.section === "admin") && route.section !== "projects");
   useEffect(() => {
     document.title = nav[route.section] + " · Mantis";
   }, [nav, route.section]);
@@ -75,7 +77,7 @@ function App() {
                     value={project} sx={{ minWidth: 172 }}
                     onChange={event => {
                       const id = event.target.value;
-                      location.hash = routeHref(route.section, route.section === "projects" ? id : "", id);
+                      location.hash = routeHref(route.section, route.section === "projects" ? id : route.section === "admin" ? route.id : "", id);
                     }}>
                     <MenuItem value="">{t("全部项目", "All projects")}</MenuItem>
                     {projects.value.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
@@ -96,6 +98,8 @@ function App() {
                 {unavailableScope && <LoadFeedback error={t("当前账号无法访问该项目。", "This project is no longer available to your account.")} />}
                 {projects.value && session.value && route.section === "projects" &&
                   <Projects id={route.id} session={session.value} projects={projects.value} refresh={projects.refresh} />}
+                {!unavailableScope && projects.value && session.value && route.section === "admin" &&
+                  <Suspense fallback={<LoadFeedback loading />}><Administration id={route.id} scope={{ project, projects: projects.value, session: session.value }} /></Suspense>}
                 {!unavailableScope && projects.value && session.value && route.section === "workflows" &&
                   <Workflows key={sessionKey} id={route.id} project={project} projects={projects.value} session={session.value} />}
                 {!unavailableScope && projects.value && session.value && route.section === "issues" &&

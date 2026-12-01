@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useEffect, useState } from "react";
 
-export const sections = ["projects", "issues", "workflows", "runs", "approvals"] as const;
+export const sections = ["projects", "issues", "workflows", "runs", "approvals", "admin"] as const;
 export type Section = typeof sections[number];
 export type Route = { section: Section; id: string; project: string; };
 
@@ -39,6 +39,16 @@ export function muiRunHref(legacy: string, id: string, project = "") {
 }
 
 export function legacyHref(route: Route) {
+  if (route.section === "admin") {
+    const routes: Record<string, string> = {
+      runners: "runners", sandboxes: "sandboxes", agents: "agents", rules: "rules", skills: "skills", mcp: "mcp",
+      settings: "settings", models: "settings/executors", credentials: "projectCredentials", tokens: "settings",
+      access: "projects", bots: "bots", knowledge: "knowledge", collaboration: "collaboration",
+      integrations: "settings", schedules: "aiSchedules", evolution: "evolution", observability: "observability",
+      usage: "observability", "platform-access": "platform", platform: "platform",
+    };
+    return "/?mantisLegacy=1#/" + (Object.hasOwn(routes, route.id) ? routes[route.id] : "runners");
+  }
   if (route.section === "issues" && route.id) {
     return "/?mantisLegacy=1&issueId=" + encodeURIComponent(route.id) + "#/issues";
   }

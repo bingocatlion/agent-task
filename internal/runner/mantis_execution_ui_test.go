@@ -3,6 +3,7 @@ package runner
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +28,10 @@ func TestMantisExecutionUIWithRunner(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	t.Setenv("MANTIS_EXECUTION_UI", "")
 	t.Setenv("MANTIS_HUB_WEB_URL", "http://127.0.0.1:7420/")
+	adminUI := os.Getenv("MANTIS_TEST_ADMIN_UI") != ""
+	if adminUI {
+		t.Setenv("AGENTFLOW_PROJECT_CREDENTIAL_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	}
 	workbench := os.Getenv("MANTIS_TEST_WORKBENCH") != ""
 	if workbench {
 		t.Setenv("AGENTFLOW_ASSISTANT_SESSION_DIR", t.TempDir())
@@ -183,12 +188,19 @@ func TestMantisExecutionUIWithRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	success, failed := false, false
+	success, failed, configuredSandbox := false, false, false
 	for _, runTask := range store.RunnerTasks() {
 		if runTask.RunnerID == machine.ID {
 			success = success || runTask.Status == domain.RunnerTaskSuccess
 			failed = failed || runTask.Status == domain.RunnerTaskFailed
+			if runTask.Status == domain.RunnerTaskSuccess && runTask.Command != "" && runTask.Sandbox != nil &&
+				runTask.Sandbox.Profile.Name == "Admin proof native sandbox" {
+				configuredSandbox = true
+			}
 		}
+	}
+	if adminUI && !configuredSandbox {
+		t.Fatal("the Runner did not finish a task using the sandbox configured in MUI")
 	}
 	if !success || !failed {
 		t.Fatalf("real Runner did not record success and failure (success=%v failure=%v)", success, failed)

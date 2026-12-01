@@ -35,7 +35,7 @@ Hub 与执行平台使用同一个 MUI 主题、顶部产品导航和加载反�
 | 后续页面与服务入口 | 当前兼容入口 | 按原有功能开关和授权处理 |
 | --- | --- | --- |
 | AI 编排助手 | `/chatbot/?surface=sop-designer` | 新旧画布均可嵌入。MUI 画布仅将用户确认的建议应用到本地草稿，再由用户保存与发布。 |
-| 项目高级配置、访问密钥、权限、资产 | `/#/projects/{id}/repos`、`/#/projectCredentials`、`/#/settings`、`/#/guide`、`/#/agents/{id}`、`/#/mcp`、`/#/rules`、`/#/skills`、`/#/sandboxes` | 项目管理员与平台管理员按现有授权操作；规则、技能、MCP、沙箱随第四批迁移 |
+| 项目高级配置、访问密钥、权限、资产 | `/#/projects/{id}/repos`、`/#/projectCredentials`、`/#/settings`、`/#/guide`、`/#/agents/{id}`、`/#/mcp`、`/#/rules`、`/#/skills`、`/#/sandboxes` | 项目管理员与平台管理员按现有授权操作，常用资产操作已接入第四批管理导航 |
 | 执行机器、观测、调度和集成 | `/#/runners`、`/#/observability`、`/#/aiSchedules`、`/#/bots`、`/#/knowledge`、`/#/evolution`、`/#/platform` | 保留功能开关和角色边界，平台管理仅对授权人员开放 |
 | 旧导航别名 | `#/playbooks` 指向流程模板，`#/management` 指向设置，`#/access` 指向密钥，`#/assets`、`#/dockerfiles`、`#/environments` 指向沙箱 | 原页面解释别名，迁移入口沿用当前书签规则 |
 | 独立登录、工具及回调 | `/login.html`、`/vscode.html`、`/bot-bind.html`、`/bot-approve.html`、认证交换、工蜂与知识源 OAuth 回调、Runner 安装和连接端点 | 密码登录能返回受支持的执行深链。回调和 Cookie 使用同源既有服务；机器及协议端点按各自认证处理 |
@@ -45,6 +45,21 @@ Hub 与执行平台使用同一个 MUI 主题、顶部产品导航和加载反�
 LOOP 设计器沿用平台的定义、模板、修订和发布接口。MUI 提供列表、工具栏、节点检查器和历史对话框。画布保留节点坐标和连线，发布前显示循环或缺失节点。保存会带上服务器修订。未保存修改按登录账号和 LOOP 存在当前标签页，刷新可恢复。若服务端有较新修订，界面展示冲突并保留本地草稿。恢复旧修订会建立新草稿。运行后可进入运行详情和人工关卡。
 
 聊天工作台共用 Mantis 的 ThemeProvider 和现有主题皮肤。MUI 承载导航、输入、选择控件、审批卡与产物抽屉，现有会话流负责排队、重连和历史恢复。Markdown、代码、IDE 和预览继续使用原有渲染器。AI 编排入口使用同源嵌入，角色高级配置可从角色管理打开。现有会话书签仍可打开。
+
+## 运维与高级管理
+
+从执行平台顶部的「管理」进入 `/execution/#/admin/runners`。项目选择会保留当前管理页面。桌面用侧栏导航，窄屏用同一组页面选项。页面沿用 Mantis 绿、浅色与深色皮肤、语言和同源登录。
+
+| 管理页面 | 管理路由 | MUI 操作和读取范围 |
+| --- | --- | --- |
+| Runner | `runners` | 在线状态、运行环境与认证、个人默认机器、项目默认选择和绑定码。机器所有者可以共享、调并发上限、配置特权模式与解绑。平台管理员可以调整平台 Runner 并发和特权策略。 |
+| 执行资产 | `sandboxes`、`agents`、`rules`、`skills`、`mcp` | 配置原生或 Docker 沙箱、维护 Agent 角色和修订、绑定项目规则及能力、维护 Skill 和 MCP 文件、管理项目或个人 MCP。接口检查项目写权限和引用关系。 |
+| 个人设置和访问控制 | `settings`、`models`、`tokens`、`credentials`、`access`、`platform-access` | 配置对话与模型，签发及撤销 API 令牌，管理项目凭证和权限。项目凭证管理权由接口返回。普通成员只看到元数据，项目只读角色在现有凭证接口被拒绝。 |
+| 协作与集成 | `bots`、`knowledge`、`collaboration`、`integrations` | 通知机器人配置、知识源列表与连接检查、协作空间创建、外部同步与授权状态。知识源使用已有 OAuth 回调和跨标签页刷新通知。 |
+| 调度和观测 | `schedules`、`evolution`、`observability`、`usage` | 定时任务创建、编辑、启停与历史，进化待审提案和自动模式状态，按项目及来源读取运行量、Token 消耗和费用。 |
+| 平台管理 | `platform` | 平台管理员可管理本地账号和平台对外访问地址。地址变更显示更新者和时间。 |
+
+进阶操作可从对应管理页面打开旧界面。当前兼容入口覆盖已登录 CLI 的模型和升级、沙箱构建上下文、Agent Hooks 和交付物、资产市场及导入、Git 凭证与信任、机器人租户验证、知识源 OAuth 预设、进化策略和分析趋势。全量交互复验后再切换旧入口。登录书签与 OAuth 回调继续使用同一实例。
 
 ## 分批交付
 
@@ -83,7 +98,7 @@ OpenSpec 变更 `migrate-mantis-execution-ui-to-mui` 包含 [提案](../../opens
 make build-chatbot mantis-execution-web
 npm --prefix e2e ci
 MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
-  MANTIS_TEST_WORKBENCH=1 go test -race -count=1 -timeout 115s -run '^TestMantisExecutionUIWithRunner$' -v ./internal/runner
+  MANTIS_TEST_ADMIN_UI=1 MANTIS_TEST_WORKBENCH=1 go test -race -count=1 -timeout 115s -run '^TestMantisExecutionUIWithRunner$' -v ./internal/runner
 ```
 
-可设置 `MANTIS_EXECUTION_EVIDENCE` 写入旧版和新版截图。复验记录包含实际 Runner、工作流修订、运行编号、日志游标和产物路径。聊天对话使用本地 Codex app-server 协议夹具。[验收记录](verification.md#执行平台-mui-主路径验收)
+可设置 `MANTIS_EXECUTION_EVIDENCE` 写入旧版和新版截图。复验记录包含实际 Runner、工作流修订、运行编号、日志游标和产物路径。聊天对话使用本地 Codex app-server 协议夹具。管理端回归覆盖项目凭证元数据、Runner 所有权、平台管理员入口、调度启停和移动端导航。[验收记录](verification.md#执行平台-mui-主路径验收)

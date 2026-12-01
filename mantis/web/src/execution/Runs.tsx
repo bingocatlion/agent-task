@@ -100,10 +100,10 @@ function ApprovalQueue({ items }: { items: Run[] }) {
   );
 }
 
-function StartRun({ projects, project, close, started }: { projects: Project[]; project: string; close(): void; started(run: Run): void }) {
+export function StartRun({ projects, project, workflowId, close, started }: { projects: Project[]; project: string; workflowId?: string; close(): void; started(run: Run): void }) {
   const { t } = useShell();
   const [projectId, setProject] = useState(project || projects[0]?.id || "");
-  const [workflow, setWorkflow] = useState("");
+  const [workflow, setWorkflow] = useState(workflowId ?? "");
   const [runner, setRunner] = useState("");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -133,7 +133,7 @@ function StartRun({ projects, project, close, started }: { projects: Project[]; 
           <TextField select label={t("项目", "Project")} value={projectId} onChange={e => { setProject(e.target.value); setWorkflow(""); setRunner(""); }}>
             {projects.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
           </TextField>
-          <TextField select label="LOOP" value={workflow} onChange={e => setWorkflow(e.target.value)}>
+          <TextField select label="LOOP" value={available.some(item => item.id === workflow) ? workflow : ""} onChange={e => setWorkflow(e.target.value)}>
             <MenuItem value="">{t("选择工作流", "Choose a workflow")}</MenuItem>
             {available.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
           </TextField>
@@ -145,7 +145,7 @@ function StartRun({ projects, project, close, started }: { projects: Project[]; 
         </DialogContent>
         <DialogActions>
           <Button disabled={busy} onClick={close}>{t("取消", "Cancel")}</Button>
-          <Button disabled={busy || !workflow} type="submit" variant="contained">{t("确认发起", "Start execution")}</Button>
+          <Button disabled={busy || !available.some(item => item.id === workflow)} type="submit" variant="contained">{t("确认发起", "Start execution")}</Button>
         </DialogActions>
       </Stack>
     </Dialog>

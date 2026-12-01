@@ -27,7 +27,9 @@ function save(key: string, value: string) {
 }
 function readAppearance(): Appearance {
   const value = stored(appearanceKey);
-  return value === "light" || value === "dark" ? value : "system";
+  if (value === "light" || value === "dark" || value === "system") return value;
+  const previousChat = stored("agentflow.native-chat.theme");
+  return previousChat === "light" || previousChat === "dark" ? previousChat : "system";
 }
 function readLanguage(): Language {
   return stored(languageKey) === "en" ? "en" : "zh-CN";
@@ -39,8 +41,10 @@ export interface ShellPreferences {
 }
 const Preferences = createContext<ShellPreferences | undefined>(undefined);
 
+export const useOptionalShell = () => useContext(Preferences);
+
 export function useShell() {
-  const preferences = useContext(Preferences);
+  const preferences = useOptionalShell();
   if (!preferences) throw new Error("MantisTheme is required");
   return preferences;
 }

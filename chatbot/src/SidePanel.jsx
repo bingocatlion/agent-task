@@ -1,3 +1,4 @@
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useEffect, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
@@ -279,12 +280,12 @@ export function DraftCard({
       ))}
       {error ? <p className="error">{error}</p> : null}
       {draft.decision === "expired" && !draft.inherited ? (
-        <button type="button" className="quiet-button" disabled>
+        <WorkbenchButton type="button" className="quiet-button" disabled>
           已超时，AI 助手直接执行
-        </button>
+        </WorkbenchButton>
       ) : null}
       {!draft.inherited && !target && onApply && !declined ? (
-        <button
+        <WorkbenchButton
           className={draft.saved ? "quiet-button" : "primary-button"}
           disabled={
             busy || uncertain || draft.saved || draft.resolved || !!validation
@@ -324,33 +325,33 @@ export function DraftCard({
           ) : (
             `确认${summary.title}`
           )}
-        </button>
+        </WorkbenchButton>
       ) : null}
       {answerable ? (
         <div className="proposal-actions">
-          <button
+          <WorkbenchButton
             type="button"
             className="quiet-button"
             disabled={busy}
             onClick={() => decide("declined")}
           >
             {draft.proposal.timing === "start" ? "让 AI 助手自己做" : "不需要"}
-          </button>
-          <button
+          </WorkbenchButton>
+          <WorkbenchButton
             type="button"
             className="proposal-mute"
             disabled={busy}
             onClick={() => decide("muted")}
           >
             本会话不再建议
-          </button>
+          </WorkbenchButton>
         </div>
       ) : null}
       {savedIssue?.id &&
       context.onLinkIssue &&
       !context.runId &&
       (savedIssue.projectId || draft.body?.projectId) === context.projectId ? (
-        <button
+        <WorkbenchButton
           type="button"
           className="quiet-button"
           disabled={context.issueId === savedIssue.id || busy}
@@ -366,7 +367,7 @@ export function DraftCard({
           {context.issueId === savedIssue.id
             ? "已关联到当前会话"
             : "关联到当前会话"}
-        </button>
+        </WorkbenchButton>
       ) : null}
     </div>
   );
@@ -505,7 +506,7 @@ export default function SidePanel({
     <aside className="side-panel" aria-label="产物与 LOOP">
       <header className="panel-tabs">
         <SlidingTabs aria-label="右侧面板">
-          <button
+          <WorkbenchButton
             role="tab"
             aria-selected={tab === "files"}
             onClick={() => {
@@ -518,8 +519,8 @@ export default function SidePanel({
             {artifacts.length ? (
               <span className="count">{artifacts.length}</span>
             ) : null}
-          </button>
-          <button
+          </WorkbenchButton>
+          <WorkbenchButton
             role="tab"
             aria-selected={tab === "sop"}
             onClick={() => {
@@ -529,7 +530,7 @@ export default function SidePanel({
           >
             <GitBranch size={14} />
             LOOP
-          </button>
+          </WorkbenchButton>
         </SlidingTabs>
         <IconButton label="关闭侧边栏" onClick={onClose}>
           <X size={17} />
@@ -538,9 +539,9 @@ export default function SidePanel({
       <div className="panel-content">
         {selected ? (
           <>
-            <button className="back-link" onClick={() => setSelected(null)}>
+            <WorkbenchButton className="back-link" onClick={() => setSelected(null)}>
               ← 所有产物
-            </button>
+            </WorkbenchButton>
             <ArtifactPreview
               artifact={selected}
               knowledgeReads={selected.knowledgeReads || []}
@@ -575,7 +576,7 @@ export default function SidePanel({
             ) : (
               <div className="artifact-list">
                 {artifacts.map((artifact) => (
-                  <button
+                  <WorkbenchButton
                     className="artifact-row"
                     key={artifact.id}
                     onClick={() => setSelected(artifact)}
@@ -597,7 +598,7 @@ export default function SidePanel({
                       </small>
                     </span>
                     <ChevronRight size={15} />
-                  </button>
+                  </WorkbenchButton>
                 ))}
               </div>
             )}
@@ -645,7 +646,7 @@ export default function SidePanel({
               />
             </label>
             {workflowId ? (
-              <button
+              <WorkbenchButton
                 className="definition-link"
                 onClick={() =>
                   setSelected({
@@ -665,24 +666,24 @@ export default function SidePanel({
               >
                 <ChevronRight size={14} />
                 查看 LOOP 定义
-              </button>
+              </WorkbenchButton>
             ) : null}
             <div className="button-row">
-              <button
+              <WorkbenchButton
                 disabled={busy}
                 className="quiet-button"
                 onClick={() => action("clone")}
               >
                 创建 LOOP
-              </button>
-              <button
+              </WorkbenchButton>
+              <WorkbenchButton
                 disabled={busy}
                 className="primary-button"
                 onClick={() => action("dispatch")}
               >
                 <Play size={13} />
                 {busy ? "处理中…" : "派发 LOOP"}
-              </button>
+              </WorkbenchButton>
             </div>
             {error ? (
               <p role="alert" className="error">
@@ -714,7 +715,7 @@ export default function SidePanel({
             <section className="panel-section">
               <h3>项目运行</h3>
               {runs.map((run) => (
-                <button
+                <WorkbenchButton
                   className="run-row"
                   key={run.id}
                   onClick={() => selectRun(run)}
@@ -727,7 +728,7 @@ export default function SidePanel({
                   <small className={`run-status ${run.status}`}>
                     {status[run.status] || run.status}
                   </small>
-                </button>
+                </WorkbenchButton>
               ))}
               {!runs.length ? (
                 <p className="muted">这个项目暂时没有运行。</p>
@@ -748,7 +749,7 @@ export default function SidePanel({
                   </details>
                 ))}
                 {openRun.artifacts?.map((a) => (
-                  <button
+                  <WorkbenchButton
                     key={a.id}
                     className="artifact-row"
                     onClick={() =>
@@ -763,7 +764,7 @@ export default function SidePanel({
                   >
                     <File size={16} />
                     {a.name || a.path}
-                  </button>
+                  </WorkbenchButton>
                 ))}
               </section>
             ) : null}

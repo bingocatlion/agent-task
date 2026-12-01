@@ -1,3 +1,5 @@
+import { Alert, Paper } from "@mui/material";
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useEffect, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import "./native-approval.css";
@@ -86,7 +88,7 @@ export default function NativeApprovalPanel({ approvals, onChange }) {
         const { kind, risk } = approvalKind(item.summary);
         const waited = waitedSeconds(item, now);
         return (
-          <div className="native-approval" key={item.id} data-approval-id={item.id} data-tool={item.tool}>
+          <Paper variant="outlined" className="native-approval" key={item.id} data-approval-id={item.id} data-tool={item.tool}>
             <div className="native-approval-head">
               <span className="native-approval-badge">待审批</span>
               <strong className="native-approval-summary">{item.summary || "外部写入"}</strong>
@@ -109,33 +111,33 @@ export default function NativeApprovalPanel({ approvals, onChange }) {
               {risk}
             </p>
             <div className="native-approval-actions">
-              <button
+              <WorkbenchButton
                 type="button"
                 className="is-deny"
                 disabled={saving === item.id}
                 onClick={() => decide?.(item, "deny")}
               >
                 拒绝
-              </button>
-              <button
+              </WorkbenchButton>
+              <WorkbenchButton
                 type="button"
                 className="primary"
                 disabled={saving === item.id}
                 onClick={() => decide?.(item, "allow")}
               >
                 批准本次操作
-              </button>
+              </WorkbenchButton>
             </div>
             <p className="native-approval-expiry">
               停止回复、调用取消或等待超时后，本次审批会失效。
             </p>
-          </div>
+          </Paper>
         );
       })}
       {error ? (
-        <p role="alert" className="native-approval-error">
+        <Alert severity="error" className="native-approval-error">
           {error}
-        </p>
+        </Alert>
       ) : null}
       {expired ? (
         <p role="status" className="native-approval-expired">

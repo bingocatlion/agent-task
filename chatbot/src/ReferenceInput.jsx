@@ -1,3 +1,5 @@
+import { Box } from "@mui/material";
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, {
   forwardRef,
   useImperativeHandle,
@@ -127,7 +129,7 @@ export default forwardRef(function ReferenceInput(
               )}
               {asset.name || asset.id}
               {!referencesReadOnly ? (
-                <button
+                <WorkbenchButton
                   type="button"
                   aria-label={`移除引用 ${asset.name || asset.id}`}
                   onClick={() => {
@@ -144,13 +146,13 @@ export default forwardRef(function ReferenceInput(
                   }}
                 >
                   <HarnessIcon name="close" size={13} />
-                </button>
+                </WorkbenchButton>
               ) : null}
             </span>
           ))}
         </div>
       ) : null}
-      <textarea
+      <Box component="textarea"
         {...textareaProps}
         ref={editorRef}
         value={text}

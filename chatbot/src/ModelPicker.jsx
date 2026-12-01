@@ -1,3 +1,4 @@
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import HarnessIcon from "./HarnessIcon";
@@ -154,7 +155,7 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
 
   return (
     <div className="menu-anchor model-picker-anchor">
-      <button
+      <WorkbenchButton
         ref={trigger}
         type="button"
         className="model-picker grasp-model-picker"
@@ -174,7 +175,7 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
         <ModelProviderIcon model={current || value} size={20} />
         <span className="model-picker-label">{label || current?.name || "模型"}</span>
         <HarnessIcon name="chevron-down" size={12} />
-      </button>
+      </WorkbenchButton>
       {presence.mounted ? createPortal(
         <div
           ref={panel}
@@ -192,11 +193,11 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
           <label className="grasp-model-search" data-icon-motion-host="">
             <HarnessIcon name="search" size={16} />
             <input ref={search} type="text" aria-label="搜索模型" placeholder="搜索模型" value={query} onChange={(event) => setQuery(event.target.value)} />
-            {query ? <button type="button" className="model-search-clear" aria-label="清空搜索" onClick={() => { setQuery(""); search.current?.focus(); }}><HarnessIcon name="close" size={13} /></button> : null}
+            {query ? <WorkbenchButton type="button" className="model-search-clear" aria-label="清空搜索" onClick={() => { setQuery(""); search.current?.focus(); }}><HarnessIcon name="close" size={13} /></WorkbenchButton> : null}
           </label>
           <div className="grasp-model-options">
             {filtered.length ? filtered.map((model) => (
-              <button
+              <WorkbenchButton
                 type="button"
                 key={model.id}
                 className="grasp-model-option"
@@ -212,7 +213,7 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
                   {[model.family, model.credits].some((item) => item !== undefined && item !== null && String(item).trim()) ? <small>{[model.family, model.credits].filter((item) => item !== undefined && item !== null && String(item).trim()).join(" · ")}</small> : null}
                 </span>
                 <span className="model-option-check">{model.id === value ? <HarnessIcon name="check" size={14} motion="once" /> : null}</span>
-              </button>
+              </WorkbenchButton>
             )) : <p className="model-picker-empty" role="status">没有匹配的模型</p>}
           </div>
         </div>, document.body,

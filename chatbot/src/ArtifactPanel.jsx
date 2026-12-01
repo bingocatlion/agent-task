@@ -1,3 +1,5 @@
+import { Paper } from "@mui/material";
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import { api, messageOffset } from "./api";
@@ -428,7 +430,7 @@ export default function ArtifactPanel({
           onDoubleClick={layout.resetWidth}
         />
       ) : null}
-      <aside
+      <Paper component="aside" square elevation={0}
         ref={root}
         className="side-panel artifact-panel"
         id="conversation-artifacts"
@@ -443,7 +445,7 @@ export default function ArtifactPanel({
       >
         <header className="artifact-panel-header">
           <div className="artifact-panel-tabs" role="tablist" aria-label="侧栏内容">
-            <button
+            <WorkbenchButton
               type="button"
               role="tab"
               aria-selected={listView}
@@ -453,8 +455,8 @@ export default function ArtifactPanel({
               <HarnessIcon name="artifact" size={14} />
               <span>产物</span>
               <small>{count}</small>
-            </button>
-            <button
+            </WorkbenchButton>
+            <WorkbenchButton
               type="button"
               role="tab"
               aria-selected={view === "changes"}
@@ -470,8 +472,8 @@ export default function ArtifactPanel({
               <HarnessIcon name="edit" size={14} />
               <span>改动</span>
               <small>{workspaceChanges?.files?.length || 0}</small>
-            </button>
-            <button
+            </WorkbenchButton>
+            <WorkbenchButton
               type="button"
               role="tab"
               aria-selected={browsing}
@@ -486,8 +488,8 @@ export default function ArtifactPanel({
             >
               <HarnessIcon name="stage-browser" size={14} />
               <span>浏览器</span>
-            </button>
-            <button
+            </WorkbenchButton>
+            <WorkbenchButton
               type="button"
               role="tab"
               aria-selected={coding}
@@ -502,11 +504,11 @@ export default function ArtifactPanel({
             >
               <HarnessIcon name="stage-ide" size={14} />
               <span>IDE</span>
-            </button>
+            </WorkbenchButton>
           </div>
           <div className="artifact-panel-actions">
             {layout.compact ? (
-              <button
+              <WorkbenchButton
                 type="button"
                 className="artifact-panel-back-to-chat"
                 aria-label="返回聊天"
@@ -514,7 +516,7 @@ export default function ArtifactPanel({
               >
                 <HarnessIcon name="arrow-left" size={16} />
                 <span>返回聊天</span>
-              </button>
+              </WorkbenchButton>
             ) : (
               <IconButton label="关闭产物侧栏" onClick={onClose}>
                 <X size={16} />
@@ -524,14 +526,14 @@ export default function ArtifactPanel({
         </header>
         {!listView ? null : selected ? (
           <div className="artifact-preview-toolbar">
-            <button
+            <WorkbenchButton
               type="button"
               className="artifact-preview-back"
               onClick={() => (nodeId ? setNodeId(null) : setSelected(null))}
             >
               <ChevronLeft size={14} />
               <span>{nodeId ? "返回流程节点" : "返回产物列表"}</span>
-            </button>
+            </WorkbenchButton>
             {nodeId ? <span className="artifact-node-title">{nodeDefinition?.name || nodeId}</span> : null}
             {selectedAgent ? (
               <>
@@ -728,7 +730,7 @@ export default function ArtifactPanel({
                 <section className="artifact-section">
                   <h3>LOOP 运行</h3>
                   {visibleRuns.map((run) => (
-                    <button
+                    <WorkbenchButton
                       type="button"
                       className="artifact-row artifact-run-row"
                       key={run.id}
@@ -762,7 +764,7 @@ export default function ArtifactPanel({
                         </small>
                       </span>
                       <ChevronRight className="artifact-row-action" size={13} />
-                    </button>
+                    </WorkbenchButton>
                   ))}
                 </section>
               ) : null}
@@ -773,7 +775,7 @@ export default function ArtifactPanel({
                     const status = subagentStatus(agent, live);
                     const count = agent.dispatches.length;
                     return (
-                      <button
+                      <WorkbenchButton
                         type="button"
                         className="artifact-row artifact-run-row"
                         key={agent.key}
@@ -807,7 +809,7 @@ export default function ArtifactPanel({
                           </small>
                         </span>
                         <ChevronRight className="artifact-row-action" size={13} />
-                      </button>
+                      </WorkbenchButton>
                     );
                   })}
                 </section>
@@ -828,7 +830,7 @@ export default function ArtifactPanel({
           )}
         </div>
         )}
-      </aside>
+      </Paper>
     </>
   );
 }

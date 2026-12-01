@@ -12,7 +12,7 @@ The execution platform and Runner deploy separately when workflow execution is r
 
 Use `./start.sh dev` to build and run this checkout. It installs the starter catalog and applies `migrations/051_mantis_catalog_display_brand.sql` to rebrand existing built-in entries. Standalone operators can apply the same idempotent SQL to the execution platform MySQL database. The Hub SQLite schema version stays at 9.
 
-The execution platform serves the projects, requirements, runs and approvals workspace at `/execution/`. The legacy dashboard also links to it. Native `make build` and the platform container build embed its bundle. For a focused native build, run `make mantis-execution-web` before building `./cmd/agentflow`.
+The execution platform serves the projects, requirements, LOOP design, runs and approvals workspace at `/execution/`. The legacy dashboard also links to it. The chat workbench shares the Mantis theme on `/chatbot/`, including links to existing sessions. Native `make build` and the platform container build embed its bundle. For a focused native build, run `make mantis-execution-web` before building `./cmd/agentflow`.
 
 Set `MANTIS_HUB_WEB_URL` to the Hub's browser URL to show a Hub link in the execution header. Keep the execution UI and its `/api/` requests on the same origin and allow streaming responses through the reverse proxy. The UI uses the execution platform's existing session cookies. Set `MANTIS_EXECUTION_UI=off` on the API process to hide the entry and disable the new routes. Legacy route bookmarks continue to load the same persisted runs and approval state. See the [route map](mantis/execution-ui-migration.md).
 

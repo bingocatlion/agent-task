@@ -1,3 +1,5 @@
+import { Paper } from "@mui/material";
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { credentialHint, openCredentialSettings } from "./credentials";
@@ -16,10 +18,10 @@ export function CredentialAction({ text }) {
   if (!hint) return null;
   return (
     <span className="credential-action">
-      <button type="button" onClick={() => openCredentialSettings(hint.field)}>
+      <WorkbenchButton type="button" onClick={() => openCredentialSettings(hint.field)}>
         <HarnessIcon name="key" size={13} />
         去配置 {hint.label}
-      </button>
+      </WorkbenchButton>
       {hint.owner ? <small>需由责任人本人在个人配置中配置</small> : null}
     </span>
   );
@@ -32,7 +34,7 @@ export function IconButton({
   ...props
 }) {
   return (
-    <button
+    <WorkbenchButton
       type="button"
       className={`icon-button ${className}`.trim()}
       title={label}
@@ -41,7 +43,7 @@ export function IconButton({
       {...props}
     >
       {children}
-    </button>
+    </WorkbenchButton>
   );
 }
 export function Menu({ label, children, className = "", onClose }) {
@@ -86,14 +88,14 @@ export function Menu({ label, children, className = "", onClose }) {
     };
   }, [onClose]);
   return (
-    <div
+    <Paper elevation={0}
       ref={ref}
       className={`menu ${className}`}
       role="menu"
       aria-label={label}
     >
       {children}
-    </div>
+    </Paper>
   );
 }
 export function Dialog({ title, children, onClose, footer }) {
@@ -142,7 +144,7 @@ export function Dialog({ title, children, onClose, footer }) {
         }
       }}
     >
-      <section
+      <Paper component="section" elevation={0}
         className="dialog"
         ref={ref}
         role="dialog"
@@ -158,7 +160,7 @@ export function Dialog({ title, children, onClose, footer }) {
         </header>
         {children}
         {footer ? <footer>{footer}</footer> : null}
-      </section>
+      </Paper>
     </div>
   );
 }
@@ -515,7 +517,7 @@ function SelectPopover({
     const selected = !!option && !!isSelected(option);
     const icon = option ? option.icon : action.icon;
     return (
-      <button
+      <WorkbenchButton
         type="button"
         role="option"
         id={rowId(index)}
@@ -553,7 +555,7 @@ function SelectPopover({
             interactive={false}
           />
         ) : null}
-      </button>
+      </WorkbenchButton>
     );
   };
 

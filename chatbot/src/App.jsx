@@ -1,3 +1,7 @@
+import { Box, Paper } from "@mui/material";
+import { useOptionalShell } from "../../mantis/web/src/Shell";
+import { WorkbenchAppearance } from "./WorkbenchTheme";
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, {
   useCallback,
   useEffect,
@@ -420,10 +424,10 @@ function RenameSessionDialog({ session, rename, onClose }) {
       onClose={onClose}
       footer={
         <>
-          <button className="quiet-button" onClick={onClose}>取消</button>
-          <button className="primary-button" type="submit" form="rename-session" disabled={!title || saving}>
+          <WorkbenchButton className="quiet-button" onClick={onClose}>取消</WorkbenchButton>
+          <WorkbenchButton className="primary-button" type="submit" form="rename-session" disabled={!title || saving}>
             {saving ? "保存中…" : "保存"}
-          </button>
+          </WorkbenchButton>
         </>
       }
     >
@@ -448,6 +452,8 @@ function RenameSessionDialog({ session, rename, onClose }) {
 }
 
 export default function App() {
+  const appearance = useOptionalShell();
+  const sharedTheme = Boolean(appearance);
   const realChat = useChat();
   const chat = useLocalConversations(realChat);
   // One poll feeds the cards, the reply status and the tool rows alike.
@@ -493,7 +499,7 @@ export default function App() {
     [quickAccessOpen, setQuickAccessOpen] = useState(
       () => new URLSearchParams(location.search).get("quickAccess") === "1",
     ),
-    [theme, setTheme] = useState(() => readThemePreference(localStorage)),
+    [theme, setTheme] = useState(() => appearance ? "light" : readThemePreference(localStorage)),
     [environmentVisibility, setEnvironmentVisibility] = useState(() => readJSON(environmentVisibilityKey, {}));
   const environmentPreferenceOwner = String(chat.user?.id || "guest");
   const showEnvironmentPicker = environmentVisibility[environmentPreferenceOwner] === true;
@@ -756,6 +762,7 @@ export default function App() {
     };
   }, []);
   useEffect(() => {
+    if (sharedTheme) return;
     const media = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       document.documentElement.dataset.theme = resolveTheme(
@@ -767,7 +774,7 @@ export default function App() {
     writeThemePreference(localStorage, theme);
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [theme]);
+  }, [theme, sharedTheme]);
   useEffect(() => {
     // The host shell writes the same key; storage events only reach the other documents.
     const onStorage = (event) => {
@@ -1418,7 +1425,7 @@ export default function App() {
       className={`session-row ${s.id === chat.activeId ? "active" : ""}`}
       onContextMenu={(event) => openSessionContext(event, s)}
     >
-      <button
+      <WorkbenchButton
         type="button"
         className="session-link"
         title={sessionTooltip(s, { projectName: options.projectName, replyLabel: status.label })}
@@ -1481,7 +1488,7 @@ export default function App() {
             )}
           </span>
         ) : null}
-      </button>
+      </WorkbenchButton>
       {sessionContext?.id === s.id ? (
         <SessionContextMenu
           key={sessionContext.key}
@@ -1491,12 +1498,12 @@ export default function App() {
           activeSessionId={chat.activeId}
           onClose={() => setSessionContext((current) => current?.key === sessionContext.key ? null : current)}
         >
-          <button role="menuitem" onClick={() => togglePin(s.id)}>
+          <WorkbenchButton role="menuitem" onClick={() => togglePin(s.id)}>
             <HarnessIcon name="pin" size={15} />
             {pinned.includes(s.id) ? "取消置顶" : "置顶"}
-          </button>
+          </WorkbenchButton>
           {!s.shared && !s.readOnly ? (
-            <button
+            <WorkbenchButton
               role="menuitem"
               onClick={() => {
                 setDialog({ type: "rename", session: s });
@@ -1505,11 +1512,11 @@ export default function App() {
             >
               <HarnessIcon name="edit" size={15} />
               重命名
-            </button>
+            </WorkbenchButton>
           ) : null}
           {!s.shared ? (
             <>
-              <button
+              <WorkbenchButton
                 role="menuitem"
                 onClick={() => {
                   void chat.archive(s.id, !archived);
@@ -1518,8 +1525,8 @@ export default function App() {
               >
                 <HarnessIcon name="history" size={15} />
                 {archived ? "恢复会话" : "归档"}
-              </button>
-              <button
+              </WorkbenchButton>
+              <WorkbenchButton
                 role="menuitem"
                 className="danger"
                 onClick={() => {
@@ -1529,7 +1536,7 @@ export default function App() {
               >
                 <HarnessIcon name="trash" size={15} />
                 删除
-              </button>
+              </WorkbenchButton>
             </>
           ) : null}
         </SessionContextMenu>
@@ -1557,17 +1564,19 @@ export default function App() {
       ].filter(Boolean).join(" ")}
       style={{ "--sidebar-width": `${sidebarWidth}px` }}
     >
-      <header className="brand">
-        <button
+      <Box component="header" className="brand">
+        <WorkbenchButton
           className="brand-home"
           onClick={startNewChat}
           aria-label="Mantis 首页"
           inert={!sidebar}
           aria-hidden={!sidebar || undefined}
         >
-          <img className="brand-icon" src={mantisMark} alt="" />
-          <strong>Mantis</strong>
-        </button>
+          {sharedTheme && window.parent === window ? <strong>聊天工作台</strong> : <>
+            <img className="brand-icon" src={mantisMark} alt="" />
+            <strong>Mantis</strong>
+          </>}
+        </WorkbenchButton>
         <IconButton
           className="sidebar-toggle"
           data-hover-ink-control=""
@@ -1578,8 +1587,8 @@ export default function App() {
         >
           <HarnessIcon name="panel-left" size={16} />
         </IconButton>
-      </header>
-      <header className="conversation-header">
+      </Box>
+      <Box component="header" className="conversation-header">
         <div className="conversation-title">
           {chat.session ? (
             <>
@@ -1595,7 +1604,7 @@ export default function App() {
                   待审批
                 </span>
               ) : null}
-              <button
+              <WorkbenchButton
                 disabled={!canRenameSession}
                 title={sessionTitle}
                 aria-label={sessionTitle}
@@ -1627,7 +1636,7 @@ export default function App() {
                       </span>
                     ))
                   : sessionTitle}
-              </button>
+              </WorkbenchButton>
               {canRenameSession ? (
                 <IconButton
                   label="重命名会话"
@@ -1658,6 +1667,7 @@ export default function App() {
           ) : null}
         </div>
         <div className="header-actions">
+          {sharedTheme && window.parent !== window && <WorkbenchAppearance />}
           {chat.session ? (
             <>
               {conversationStarted ? <ExecutionMachinePicker chat={chat} onManage={() => navigate("runners")} /> : null}
@@ -1699,13 +1709,13 @@ export default function App() {
                   />
                 </div>
               ) : null}
-              {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
+              {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <WorkbenchButton className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></WorkbenchButton> : null}
               {showEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
               <Participants session={chat.session} users={chat.users} />
             </>
           ) : null}
           {conversationStarted && workspaceRunId ? (
-            <button
+            <WorkbenchButton
               type="button"
               className={`panel-toggle changes-toggle ${panel && panelView === "changes" ? "active" : ""}`}
               title="查看本次会话的代码改动"
@@ -1730,9 +1740,9 @@ export default function App() {
                     : workspaceChanges.files.length}
                 </span>
               ) : null}
-            </button>
+            </WorkbenchButton>
           ) : null}
-          {conversationStarted ? <button
+          {conversationStarted ? <WorkbenchButton
             type="button"
             className={`panel-toggle ${panel ? "active" : ""}`}
             data-hover-ink-control=""
@@ -1762,11 +1772,11 @@ export default function App() {
             {!panel && artifactUnread ? (
               <span className="sr-only" id="artifact-unread-description">{artifactUnread} 个新产物</span>
             ) : null}
-          </button> : null}
+          </WorkbenchButton> : null}
         </div>
-      </header>
+      </Box>
       {sidebarPresence.mounted ? (
-        <aside
+        <Paper component="aside" square elevation={0}
           id="conversation-navigation"
           className="conversation-sidebar"
           aria-label="会话导航"
@@ -1774,10 +1784,10 @@ export default function App() {
           aria-hidden={!sidebar || undefined}
         >
           <div className="sidebar-create-row">
-            <button className="new-chat-button" onClick={startNewChat} title="新对话 · Ctrl/⌘ ⇧ O">
+            <WorkbenchButton className="new-chat-button" onClick={startNewChat} title="新对话 · Ctrl/⌘ ⇧ O">
               <HarnessIcon name="edit" size={17} />
               <span>新对话</span>
-            </button>
+            </WorkbenchButton>
             <IconButton
               label="搜索会话"
               onClick={() => {
@@ -1800,7 +1810,7 @@ export default function App() {
               </IconButton>
               {menu?.type === "filter" ? (
                 <Menu label="筛选会话" className="sidebar-filter-menu" onClose={closeMenu}>
-                  <button
+                  <WorkbenchButton
                     role="menuitemradio"
                     aria-checked={!archived && !mineOnly}
                     onClick={() => {
@@ -1811,8 +1821,8 @@ export default function App() {
                   >
                     最近的会话
                     {!archived && !mineOnly ? <HarnessIcon name="check" size={14} /> : null}
-                  </button>
-                  <button
+                  </WorkbenchButton>
+                  <WorkbenchButton
                     role="menuitemradio"
                     aria-checked={archived}
                     onClick={() => {
@@ -1823,8 +1833,8 @@ export default function App() {
                   >
                     已归档
                     {archived ? <HarnessIcon name="check" size={14} /> : null}
-                  </button>
-                  <button
+                  </WorkbenchButton>
+                  <WorkbenchButton
                     role="menuitemradio"
                     aria-checked={mineOnly}
                     onClick={() => {
@@ -1835,7 +1845,7 @@ export default function App() {
                   >
                     仅我参与的对话
                     {mineOnly ? <HarnessIcon name="check" size={14} /> : null}
-                  </button>
+                  </WorkbenchButton>
                 </Menu>
               ) : null}
             </div>
@@ -1844,7 +1854,7 @@ export default function App() {
             className="sidebar-bucket-tabs"
             aria-label="会话来源分栏"
           >
-            <button
+            <WorkbenchButton
               type="button"
               role="tab"
               aria-selected={sidebarTab === "personal"}
@@ -1860,8 +1870,8 @@ export default function App() {
                   aria-label={`${sidebarTabBadges.personal.unread} 条未读`}
                 />
               ) : null}
-            </button>
-            <button
+            </WorkbenchButton>
+            <WorkbenchButton
               type="button"
               role="tab"
               aria-selected={sidebarTab === "scheduled"}
@@ -1891,29 +1901,29 @@ export default function App() {
                   aria-label={`${sidebarTabBadges.scheduled.unread} 条未读`}
                 />
               ) : null}
-            </button>
+            </WorkbenchButton>
           </SlidingTabs>
           <div className="session-list">
             {sidebarTab === "scheduled" ? (
               <>
                 <div className="sidebar-subbar">
                   <div className="sidebar-mode-pills" role="group" aria-label="定时会话视图">
-                    <button
+                    <WorkbenchButton
                       type="button"
                       className={scheduledGroupMode === "task" ? "active" : ""}
                       onClick={() => setScheduledGroupMode("task")}
                     >
                       按任务
-                    </button>
-                    <button
+                    </WorkbenchButton>
+                    <WorkbenchButton
                       type="button"
                       className={scheduledGroupMode === "timeline" ? "active" : ""}
                       onClick={() => setScheduledGroupMode("timeline")}
                     >
                       按项目
-                    </button>
+                    </WorkbenchButton>
                   </div>
-                  <button
+                  <WorkbenchButton
                     type="button"
                     className="sidebar-subbar-action"
                     onClick={() =>
@@ -1924,7 +1934,7 @@ export default function App() {
                     }
                   >
                     + 新建
-                  </button>
+                  </WorkbenchButton>
                 </div>
                 {scheduledGroupMode === "task" ? (
                   scheduledTaskGroups.length ? (
@@ -1953,7 +1963,7 @@ export default function App() {
                           aria-label={`定时任务 ${group.title} 的会话`}
                         >
                           <div className="sidebar-task-head">
-                            <button
+                            <WorkbenchButton
                               type="button"
                               className="sidebar-task-toggle"
                               aria-expanded={expanded}
@@ -1974,11 +1984,11 @@ export default function App() {
                               {group.fixedSession ? (
                                 <span className="session-project-tag">同会话</span>
                               ) : null}
-                            </button>
+                            </WorkbenchButton>
                             <div className="sidebar-task-actions">
                               {group.taskId ? (
                                 <>
-                                  <button
+                                  <WorkbenchButton
                                     type="button"
                                     className="sidebar-task-quick is-run"
                                     title="立即执行一次"
@@ -1991,8 +2001,8 @@ export default function App() {
                                       size={12}
                                       motion={runningScheduleId === group.taskId ? "busy" : "idle"}
                                     />
-                                  </button>
-                                  <button
+                                  </WorkbenchButton>
+                                  <WorkbenchButton
                                     type="button"
                                     className="sidebar-task-quick"
                                     title="任务设置"
@@ -2006,7 +2016,7 @@ export default function App() {
                                     }
                                   >
                                     <HarnessIcon name="edit" size={12} />
-                                  </button>
+                                  </WorkbenchButton>
                                 </>
                               ) : null}
                               {group.running ? (
@@ -2029,7 +2039,7 @@ export default function App() {
                                 renderSession(session, { hideScheduledTag: true }),
                               )}
                               {hidden > 0 ? (
-                                <button
+                                <WorkbenchButton
                                   type="button"
                                   className="sidebar-more"
                                   onClick={() =>
@@ -2040,10 +2050,10 @@ export default function App() {
                                   }
                                 >
                                   展开其余 {hidden} 条
-                                </button>
+                                </WorkbenchButton>
                               ) : null}
                               {showAll && group.sessions.length > SCHEDULED_TASK_PREVIEW_LIMIT ? (
-                                <button
+                                <WorkbenchButton
                                   type="button"
                                   className="sidebar-more"
                                   onClick={() =>
@@ -2054,7 +2064,7 @@ export default function App() {
                                   }
                                 >
                                   收起
-                                </button>
+                                </WorkbenchButton>
                               ) : null}
                             </div>
                           </div>
@@ -2160,7 +2170,7 @@ export default function App() {
                         >
                           {sessions.map((session) => renderSession(session))}
                           {hidden > 0 ? (
-                            <button
+                            <WorkbenchButton
                               type="button"
                               className="sidebar-more"
                               onClick={() =>
@@ -2171,10 +2181,10 @@ export default function App() {
                               }
                             >
                               展开其余 {hidden} 条
-                            </button>
+                            </WorkbenchButton>
                           ) : null}
                           {showAll && group.sessions.length > PROJECT_PREVIEW_LIMIT ? (
-                            <button
+                            <WorkbenchButton
                               type="button"
                               className="sidebar-more"
                               onClick={() =>
@@ -2185,7 +2195,7 @@ export default function App() {
                               }
                             >
                               收起
-                            </button>
+                            </WorkbenchButton>
                           ) : null}
                         </SidebarSection>
                       );
@@ -2212,17 +2222,17 @@ export default function App() {
           {sidebarTab === "scheduled" ? (
             <div className="sidebar-bucket-footer">
               <span>{scheduleJobs.filter((j) => j.skipDispatch && j.enabled).length} 个任务启用中</span>
-              <button
+              <WorkbenchButton
                 type="button"
                 onClick={() => navigate("aiSchedules", { projectId: chat.projectId })}
               >
                 管理定时任务 ↗
-              </button>
+              </WorkbenchButton>
             </div>
           ) : null}
-        </aside>
+        </Paper>
       ) : null}
-      <main
+      <Box component="main"
         className={`conversation-main ${!chat.activeId ? "empty-conversation" : ""}`}
       >
         {isViewingScheduled && activeSessionSummary?.taskId ? (
@@ -2238,7 +2248,7 @@ export default function App() {
               {activeScheduleJob?.sessionMode === "fixed" ? <span>· 固定同一会话</span> : null}
             </div>
             <div className="scheduled-context-actions">
-              <button
+              <WorkbenchButton
                 type="button"
                 className="scheduled-action-btn"
                 disabled={runningScheduleId === activeSessionSummary.taskId || activeScheduleJob?.lastStatus === "running"}
@@ -2252,8 +2262,8 @@ export default function App() {
                 {runningScheduleId === activeSessionSummary.taskId || activeScheduleJob?.lastStatus === "running"
                   ? "执行中…"
                   : "立即再跑一次"}
-              </button>
-              <button
+              </WorkbenchButton>
+              <WorkbenchButton
                 type="button"
                 className="scheduled-action-btn"
                 onClick={() =>
@@ -2265,8 +2275,8 @@ export default function App() {
                 }
               >
                 任务设置
-              </button>
-              <button
+              </WorkbenchButton>
+              <WorkbenchButton
                 type="button"
                 className="scheduled-action-btn"
                 onClick={() =>
@@ -2278,7 +2288,7 @@ export default function App() {
                 }
               >
                 执行记录 ↗
-              </button>
+              </WorkbenchButton>
             </div>
           </div>
         ) : null}
@@ -2538,12 +2548,12 @@ export default function App() {
               <div className="credential-notice" role="status">
                 <HarnessIcon name="terminal" size={16} aria-hidden="true" />
                 <span>添加一个执行器即可开始对话</span>
-                <button
+                <WorkbenchButton
                   type="button"
                   onClick={() => openCredentialSettings("executors")}
                 >
                   新增执行器
-                </button>
+                </WorkbenchButton>
               </div>
             ) : null}
             {chat.readOnly ? (
@@ -2568,7 +2578,7 @@ export default function App() {
                   <ExecutionMachinePicker chat={chat} onManage={() => navigate("runners")} />
                   <ChevronRightSmall />
                   <div className="menu-anchor">
-                    <button
+                    <WorkbenchButton
                       ref={projectPicker}
                       className={`context-pill project-picker${chat.projectId ? "" : " is-unset"}`}
                       title="对话所属的项目：需求、仓库、角色和 LOOP 都按项目区分"
@@ -2590,7 +2600,7 @@ export default function App() {
                             : "选择项目"}
                       </span>
                       <HarnessIcon name="chevron-down" size={12} />
-                    </button>
+                    </WorkbenchButton>
                     <SelectMenu
                       open={menu?.type === "project"}
                       label="项目"
@@ -2605,7 +2615,7 @@ export default function App() {
                     />
                   </div>
                   {showEnvironmentPicker && chat.projectId ? <ChevronRightSmall /> : null}
-                  {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
+                  {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <WorkbenchButton className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></WorkbenchButton> : null}
               {showEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
                 </div>
                 ) : null}
@@ -2620,7 +2630,7 @@ export default function App() {
                   onResume={chat.resumeQueue}
                   onSendNow={chat.sendNow}
                 />
-                <div className="composer">
+                <Paper variant="outlined" className="composer">
                   {attachments.length || pendingAttachments.length ? (
                     <div className="composer-attachments">
                       {pendingAttachments.map((a) => (
@@ -2640,7 +2650,7 @@ export default function App() {
                         const url = composerPreviewURL(a);
                         return image ? (
                           <span key={a.id} className="composer-attachment-thumb">
-                            <button
+                            <WorkbenchButton
                               type="button"
                               className="composer-attachment-preview"
                               title={`${a.name} · 点击查看大图`}
@@ -2650,8 +2660,8 @@ export default function App() {
                               }
                             >
                               <img src={attachmentThumbnailURL(url, a.mimeType)} alt={a.name} />
-                            </button>
-                            <button
+                            </WorkbenchButton>
+                            <WorkbenchButton
                               type="button"
                               className="composer-attachment-remove"
                               aria-label={`移除 ${a.name}`}
@@ -2659,7 +2669,7 @@ export default function App() {
                               onClick={() => removeAttachment(a)}
                             >
                               <HarnessIcon name="close" size={11} />
-                            </button>
+                            </WorkbenchButton>
                           </span>
                         ) : (
                           <span
@@ -2673,12 +2683,12 @@ export default function App() {
                             {a.size ? (
                               <small>{formatFileSize(a.size)}</small>
                             ) : null}
-                            <button
+                            <WorkbenchButton
                               aria-label={`移除 ${a.name}`}
                               onClick={() => removeAttachment(a)}
                             >
                               <HarnessIcon name="close" size={13} />
-                            </button>
+                            </WorkbenchButton>
                           </span>
                         );
                       })}
@@ -2729,7 +2739,7 @@ export default function App() {
                       },
                     }}
                   />
-                  <footer className="composer-toolbar">
+                  <Box component="footer" className="composer-toolbar">
                     <div className="menu-anchor">
                       <IconButton
                         label="添加"
@@ -2748,7 +2758,7 @@ export default function App() {
                           className="above"
                           onClose={closeMenu}
                         >
-                          <button
+                          <WorkbenchButton
                             role="menuitem"
                             onClick={() => {
                               fileInput.current.click();
@@ -2757,21 +2767,21 @@ export default function App() {
                           >
                             <HarnessIcon name="paperclip" size={15} />
                             上传图片或文件
-                          </button>
-                          <button role="menuitem" onClick={() => {
+                          </WorkbenchButton>
+                          <WorkbenchButton role="menuitem" onClick={() => {
                             referenceInput.current?.openReferences();
                             closeMenu();
                           }}>
                             <HarnessIcon name="connector" size={15} />
                             引用项目资产
-                          </button>
-                          <button role="menuitem" onClick={() => {
+                          </WorkbenchButton>
+                          <WorkbenchButton role="menuitem" onClick={() => {
                             closeMenu();
                             setDialog({ type: "advanced" });
                           }}>
                             <HarnessIcon name="settings" size={15} />
                             高级设置
-                          </button>
+                          </WorkbenchButton>
                         </Menu>
                       ) : null}
                     </div>
@@ -2840,7 +2850,7 @@ export default function App() {
                       <span className="upload-status">上传中…</span>
                     ) : null}
                     {chat.busy ? (
-                      <button
+                      <WorkbenchButton
                         className="send-button stop"
                         aria-label="停止生成"
                         title="停止并保留已经生成的内容；排队的消息会暂停发送"
@@ -2850,10 +2860,10 @@ export default function App() {
                         onClick={chat.stop}
                       >
                         <HarnessIcon name="chat-stop" size={14} />
-                      </button>
+                      </WorkbenchButton>
                     ) : null}
                     {!chat.busy || text.trim() || attachments.length ? (
-                      <button
+                      <WorkbenchButton
                         className="send-button"
                         aria-label={chat.busy ? "排队发送" : "发送消息"}
                         title={chat.busy ? "当前回复结束后自动发送" : undefined}
@@ -2871,10 +2881,10 @@ export default function App() {
                         onClick={submit}
                       >
                         <HarnessIcon name="chat-send" size={20} />
-                      </button>
+                      </WorkbenchButton>
                     ) : null}
-                  </footer>
-                </div>
+                  </Box>
+                </Paper>
               </div>
             )}
           </div>
@@ -2883,7 +2893,7 @@ export default function App() {
           <section className="home-starters" aria-label="可以这样开始">
             <div className="home-starter-grid">
               {homeStarters.map((starter, index) => (
-                <button
+                <WorkbenchButton
                   type="button"
                   className={`home-starter home-starter-${starter.tone}`}
                   key={starter.id || starter.title}
@@ -2913,12 +2923,12 @@ export default function App() {
                       </span>
                     ))}
                   </span>
-                </button>
+                </WorkbenchButton>
               ))}
             </div>
           </section>
         ) : null}
-      </main>
+      </Box>
       {artifactPresence.mounted ? (
         <ArtifactPanel
           open={artifactPanelVisible}
@@ -2972,10 +2982,10 @@ export default function App() {
           footer={
             ["edit", "delete"].includes(dialog.type) ? (
               <>
-                <button className="quiet-button" onClick={closeDialog}>
+                <WorkbenchButton className="quiet-button" onClick={closeDialog}>
                   取消
-                </button>
-                <button
+                </WorkbenchButton>
+                <WorkbenchButton
                   className={
                     dialog.type === "delete"
                       ? "danger-button"
@@ -3005,10 +3015,10 @@ export default function App() {
                     : dialog.fork
                       ? "创建并继续"
                       : "保存并重新生成"}
-                </button>
+                </WorkbenchButton>
               </>
             ) : dialog.type === "advanced" ? (
-              <button className="primary-button" onClick={closeDialog}>完成</button>
+              <WorkbenchButton className="primary-button" onClick={closeDialog}>完成</WorkbenchButton>
             ) : null
           }
         >
@@ -3032,7 +3042,7 @@ export default function App() {
                   >
                     <div className="date-label">{group.name}</div>
                     {group.sessions.map((s) => (
-                      <button
+                      <WorkbenchButton
                         key={s.id}
                         onClick={() => {
                           chat.open(s.id);
@@ -3048,7 +3058,7 @@ export default function App() {
                             {s.archived ? " · 已归档" : ""}
                           </small>
                         </span>
-                      </button>
+                      </WorkbenchButton>
                     ))}
                   </section>
                 ))}
@@ -3097,26 +3107,26 @@ export default function App() {
               <label className="settings-row">
                 <span>外观</span>
                 <HarnessSelect
-                  value={theme}
+                  value={appearance?.appearance ?? theme}
                   ariaLabel="外观"
-                  onChange={(e) => setTheme(e.target.value)}
+                  onChange={(e) => appearance ? appearance.setAppearance(e.target.value) : setTheme(e.target.value)}
                   options={THEME_OPTIONS}
                 />
               </label>
-              <button
+              <WorkbenchButton
                 className="settings-row"
                 onClick={() => navigate("settings")}
               >
                 <span>个人配置与模型凭据</span>
                 <ChevronRightSmall />
-              </button>
-              <button
+              </WorkbenchButton>
+              <WorkbenchButton
                 className="settings-row"
                 onClick={() => navigate("runners")}
               >
                 <span>执行机器</span>
                 <ChevronRightSmall />
-              </button>
+              </WorkbenchButton>
               <small className="muted">
                 {chat.user?.chineseName || chat.user?.loginName}
               </small>

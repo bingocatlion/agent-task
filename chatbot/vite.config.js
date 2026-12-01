@@ -4,6 +4,7 @@ const api = process.env.LOOPFORGE_API || "http://127.0.0.1:8080";
 export default defineConfig({
   base: "/chatbot/",
   plugins: [react()],
+  resolve: { dedupe: ["react", "react-dom", "@mui/material", "@emotion/react", "@emotion/styled"] },
   build: {
     outDir: "../web/native-chat", emptyOutDir: true,
     rollupOptions: {

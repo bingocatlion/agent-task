@@ -1,3 +1,4 @@
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import HarnessIcon from "./HarnessIcon";
@@ -155,7 +156,7 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
 
   return (
     <div className="permission-picker-anchor">
-      <button
+      <WorkbenchButton
         ref={trigger}
         type="button"
         disabled={disabled}
@@ -180,7 +181,7 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
         {current.glyph || <HarnessIcon name={icon || current.icon} size={16} aria-hidden="true" />}
         <span>{current.label}</span>
         <HarnessIcon name="chevron-down" size={12} aria-hidden="true" />
-      </button>
+      </WorkbenchButton>
       {presence.mounted ? createPortal(
         <div
           ref={panel}
@@ -196,7 +197,7 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
           onKeyDown={keyDown}
         >
           {options.map((mode) => (
-            <button
+            <WorkbenchButton
               type="button"
               key={mode.id}
               className="permission-menu-option"
@@ -216,7 +217,7 @@ export default function PermissionPicker({ value, onSelect, open: requestedOpen,
               <span className="permission-menu-check" aria-hidden="true">
                 {mode.id === current.id ? <HarnessIcon name="check" size={14} interactive={false} aria-hidden="true" /> : null}
               </span>
-            </button>
+            </WorkbenchButton>
           ))}
         </div>, document.body,
       ) : null}

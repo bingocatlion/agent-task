@@ -1,3 +1,6 @@
+import { Box, Paper } from "@mui/material";
+import { useOptionalShell } from "../../mantis/web/src/Shell";
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, write, sessionPath, newId, mergeEvents, restoreStream, parseReply } from "./api.js";
 import { RichContent } from "./RichContent";
@@ -46,7 +49,7 @@ function modelsFor(catalog, engine) {
 
 function DraftNote({ draft, onPlace, onConfigureRole }) {
   return (
-    <div className="sop-designer-draft">
+    <Paper variant="outlined" className="sop-designer-draft">
       <div className="sop-designer-draft-title">
         <HarnessIcon name="workflow" size={14} aria-hidden="true" />
         <span>{draftSummary(draft)}</span>
@@ -57,20 +60,21 @@ function DraftNote({ draft, onPlace, onConfigureRole }) {
         </ul>
       ) : null}
       {onConfigureRole ? (
-        <button type="button" className="sop-designer-place" onClick={() => onConfigureRole(draft)}>
+        <WorkbenchButton type="button" className="sop-designer-place" onClick={() => onConfigureRole(draft)}>
           配置并创建角色
-        </button>
+        </WorkbenchButton>
       ) : null}
       {onPlace ? (
-        <button type="button" className="sop-designer-place" onClick={() => onPlace(draft)}>
+        <WorkbenchButton type="button" className="sop-designer-place" onClick={() => onPlace(draft)}>
           重新放到画布
-        </button>
+        </WorkbenchButton>
       ) : null}
-    </div>
+    </Paper>
   );
 }
 
 export default function SopDesigner({ search = location.search, canvas = window.parent }) {
+  const sharedTheme = Boolean(useOptionalShell());
   const initial = useMemo(() => designerParams(search), [search]);
   const [context, setContext] = useState({ projectId: initial.projectId, workflowId: initial.workflowId });
   const currentContext = useRef(context);
@@ -90,15 +94,16 @@ export default function SopDesigner({ search = location.search, canvas = window.
   const input = useRef(null);
   const busy = starting || generation?.status === "running";
 
-  // Same appearance as the studio around the panel.
+  // Preserve the host appearance for consumers without the shared provider.
   useEffect(() => {
+    if (sharedTheme) return;
     const apply = () => {
       document.documentElement.dataset.theme = resolveTheme(readThemePreference(localStorage), window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
     };
     apply();
     window.addEventListener("storage", apply);
     return () => window.removeEventListener("storage", apply);
-  }, []);
+  }, [sharedTheme]);
 
   // The canvas tells us which LOOP it shows; a different LOOP has its own
   // conversation.
@@ -382,11 +387,11 @@ export default function SopDesigner({ search = location.search, canvas = window.
             <p>描述要创建的流程，或指出现有流程中需要调整的步骤。</p>
             <div className="sop-designer-suggest-head">
               <span>可以试试这些场景：</span>
-              <button type="button" onClick={() => setPage((n) => n + 1)}>换一批</button>
+              <WorkbenchButton type="button" onClick={() => setPage((n) => n + 1)}>换一批</WorkbenchButton>
             </div>
             <div className="sop-designer-suggest">
               {scenarioPage(page).map(([label, prompt]) => (
-                <button key={label} type="button" onClick={() => { setText(prompt); input.current?.focus(); }}>{label}</button>
+                <WorkbenchButton key={label} type="button" onClick={() => { setText(prompt); input.current?.focus(); }}>{label}</WorkbenchButton>
               ))}
             </div>
           </div>
@@ -417,8 +422,8 @@ export default function SopDesigner({ search = location.search, canvas = window.
         {error ? <p role="alert" className="sop-designer-error">{error}</p> : null}
       </div>
       <form className="sop-designer-composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-        <div className="composer">
-          <textarea
+        <Paper variant="outlined" className="composer">
+          <Box component="textarea"
             ref={input}
             rows={3}
             maxLength={2000}
@@ -465,16 +470,16 @@ export default function SopDesigner({ search = location.search, canvas = window.
             />
             <span className="toolbar-spacer" />
             {running ? (
-              <button type="button" className="send-button stop" aria-label="停止生成" disabled={generation.cancelRequested} onClick={stop}>
+              <WorkbenchButton type="button" className="send-button stop" aria-label="停止生成" disabled={generation.cancelRequested} onClick={stop}>
                 <HarnessIcon name="chat-stop" size={14} />
-              </button>
+              </WorkbenchButton>
             ) : (
-              <button type="submit" className="send-button" aria-label="发送编排要求" disabled={busy || !text.trim() || !modelAvailable}>
+              <WorkbenchButton type="submit" className="send-button" aria-label="发送编排要求" disabled={busy || !text.trim() || !modelAvailable}>
                 <HarnessIcon name="chat-send" size={20} />
-              </button>
+              </WorkbenchButton>
             )}
           </footer>
-        </div>
+        </Paper>
         <small>{catalog.engines?.length && !engineList.length ? "请先在个人配置中添加可用的执行器和模型" : "仅生成草稿，确认后在画布上保存 · 切换 CLI 会开启新对话，画布保留"}</small>
       </form>
     </div>

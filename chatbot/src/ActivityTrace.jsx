@@ -1,3 +1,4 @@
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import {
@@ -368,7 +369,7 @@ export function DeferredActivity({ sessionId, index, activityRef, loadActivity }
   }, [sessionId, index, activityRef, loadActivity, attempt]);
   return error ? (
     <p role="alert" className="execution-empty">
-      {error} <button type="button" onClick={() => setAttempt(n => n + 1)}>重试</button>
+      {error} <WorkbenchButton type="button" onClick={() => setAttempt(n => n + 1)}>重试</WorkbenchButton>
     </p>
   ) : <p role="status" className="execution-empty">正在读取执行过程…</p>;
 }

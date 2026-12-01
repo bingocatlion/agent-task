@@ -9,6 +9,7 @@ import { client, executionApi } from "./api";
 import { Projects } from "./Projects";
 import { Issues } from "./Issues";
 import { Runs } from "./Runs";
+import { Workflows } from "./Workflows";
 import { legacyHref, routeHref, sections, useRoute } from "./navigation";
 import { errorText, useQuery } from "./query";
 
@@ -34,7 +35,7 @@ function App() {
   const projects = useQuery(useCallback((signal: AbortSignal) => sessionKey
     ? executionApi.projects.list({ signal }) : Promise.resolve([]), [sessionKey]), sessionKey ? 4000 : 0);
   const nav = {
-    projects: t("项目", "Projects"), issues: t("需求", "Requirements"),
+    projects: t("项目", "Projects"), issues: t("需求", "Requirements"), workflows: t("LOOP 工作流", "LOOPs"),
     runs: t("运行", "Runs"), approvals: t("审批", "Approvals"),
   };
   const project = projects.value?.some(item => item.id === route.project) ? route.project : "";
@@ -79,6 +80,7 @@ function App() {
                     <MenuItem value="">{t("全部项目", "All projects")}</MenuItem>
                     {projects.value.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
                   </TextField>}
+                  <Button href="/chatbot/">{t("聊天工作台", "Chat workbench")}</Button>
                   <Button color="inherit" href={legacyHref(route)}>{t("旧版界面", "Legacy view")}</Button>
                 </Stack>
               </Stack>
@@ -94,6 +96,8 @@ function App() {
                 {unavailableScope && <LoadFeedback error={t("当前账号无法访问该项目。", "This project is no longer available to your account.")} />}
                 {projects.value && session.value && route.section === "projects" &&
                   <Projects id={route.id} session={session.value} projects={projects.value} refresh={projects.refresh} />}
+                {!unavailableScope && projects.value && session.value && route.section === "workflows" &&
+                  <Workflows key={sessionKey} id={route.id} project={project} projects={projects.value} session={session.value} />}
                 {!unavailableScope && projects.value && session.value && route.section === "issues" &&
                   <Issues id={route.id} session={session.value} project={project} projects={projects.value} />}
                 {!unavailableScope && projects.value && session.value && (route.section === "runs" || route.section === "approvals") &&

@@ -1,3 +1,4 @@
+import { WorkbenchButton } from "./WorkbenchControls";
 import HarnessIcon from "./HarnessIcon";
 import { IconButton } from "./ui";
 
@@ -30,13 +31,13 @@ export default function QueuedMessages({
       {held && items.length > 0 && !readOnly ? (
         <div className="queued-messages-note" role="status">
           <span>已暂停自动发送</span>
-          <button
+          <WorkbenchButton
             type="button"
             className="queued-messages-resume"
             onClick={onResume}
           >
             {busy ? "结束后继续发送" : "继续发送"}
-          </button>
+          </WorkbenchButton>
         </div>
       ) : null}
       <ol className="queued-messages-list">
@@ -78,7 +79,7 @@ export default function QueuedMessages({
               ) : null}
               {!readOnly ? (
                 <span className="queued-message-actions">
-                  <button
+                  <WorkbenchButton
                     type="button"
                     className="queued-message-steer"
                     title={steerTitle}
@@ -87,7 +88,7 @@ export default function QueuedMessages({
                   >
                     <HarnessIcon name="redo" size={13} />
                     <span>{steerLabel}</span>
-                  </button>
+                  </WorkbenchButton>
                   <IconButton
                     label="编辑消息"
                     className="queued-message-action"

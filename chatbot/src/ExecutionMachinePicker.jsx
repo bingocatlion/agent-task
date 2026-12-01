@@ -1,3 +1,4 @@
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import { SelectMenu } from "./ui";
@@ -96,7 +97,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
 
   return (
     <span className="menu-anchor machine-context">
-      <button
+      <WorkbenchButton
         ref={trigger}
         type="button"
         className="context-pill machine-picker"
@@ -118,7 +119,7 @@ export default function ExecutionMachinePicker({ chat, onManage }) {
           aria-hidden="true"
         />
         <HarnessIcon name="chevron-down" size={12} interactive={false} />
-      </button>
+      </WorkbenchButton>
       <SelectMenu
         open={open}
         label="会话执行机器"

@@ -1,6 +1,6 @@
 # Mantis 执行平台 MUI 迁移计划
 
-前端迁移设计 · 2026 年 11 月 30 日
+前端迁移与验收 · 2026 年 12 月 1 日
 
 **目标是将执行平台界面统一迁移到 React、TypeScript 和 Material UI。** Mantis Hub 的 MUI 管理台作为共享主题和通用组件的起点。执行引擎、Worker 和 Runner 沿用 Go，MUI 页面沿用经验证的 HTTP、事件流和认证契约。
 
@@ -21,22 +21,30 @@ Hub 与执行平台使用同一个 MUI 主题、顶部产品导航和加载反�
 
 默认提供自愿进入的 `/execution/` 路由。在旧界面顶栏显示入口。每个新页面提供旧版链接，旧书签使用原路径。设置 `MANTIS_EXECUTION_UI=off` 可关闭新入口和静态路由，旧管理界面继续读取同一套数据。配置 `MANTIS_HUB_WEB_URL` 可从执行平台顶部返回单独部署的 Hub。
 
-| 页面 | MUI 路由 | 旧版兼容路径 | 第一批动作与权限 |
+| 页面 | MUI 路由 | 旧版兼容路径 | 动作与权限 |
 | --- | --- | --- | --- |
 | 项目列表和详情 | `/execution/#/projects`、`/execution/#/projects/{id}` | `/#/projects`、`/#/projects/{id}` | 搜索、项目详情、新建、编辑、查看成员；负责人及平台管理员可替换成员并带原版本令牌 |
 | 需求 | `/execution/#/issues`、`/execution/#/issues/{id}` | `/#/issues`、`/?issueId={id}#/issues` | 项目、状态、优先级筛选和搜索；写权限人员可新建、编辑、按规则关闭、重开、删除或派发 |
 | 运行 | `/execution/#/runs`、`/execution/#/runs/{id}` | `/#/runs`、`/#/runs/{id}` | 查询、发起、指定 Runner、节点时间线、运行控制。日志和遥测独立按序号续读；产物支持安全文本预览与原文件下载 |
 | 执行审批 | `/execution/#/approvals`、`/execution/#/approvals/{id}` | `/#/approvals`、`/#/runs/{id}` | 查询待处理关卡，按节点尝试版本批准或打回。项目只读人员可以查看，写入由平台授权 |
+| LOOP 列表与设计 | `/execution/#/workflows`、`/execution/#/workflows/{id}` | `/#/sops`、`/#/flow/{id}` | 按项目浏览与复制模板、编辑节点和连线、保存草稿、发布、查看历史和恢复。写入沿用项目授权与定义修订。 |
+| 聊天工作台 | `/chatbot/`、`/chatbot/?session={id}` | `/#/collaboration/{id}`、`/#/assistant` | 同一个聊天应用承载独立页面与嵌入入口，继续使用原会话、消息流、权限、审批和产物接口。 |
 
 页面可加 `?project={id}` 于哈希路由后，项目范围可随导航保留。需要修改项目高级配置、关联仓库、需求澄清、外部需求同步或执行工作区时，从同一个对象打开旧版路径。
 
 | 后续页面与服务入口 | 当前兼容入口 | 按原有功能开关和授权处理 |
 | --- | --- | --- |
-| LOOP、流程模板、聊天、工作台 | `/#/sops`、`/#/flow/{id}`、`/#/collaboration/{id}`、`/#/assistant`、`/chatbot/`、`/chatbot/?surface=sop-designer` | 现有项目及会话身份。编辑、发布、执行机、聊天产物和审批随第三批迁移 |
+| AI 编排助手 | `/chatbot/?surface=sop-designer` | 新旧画布均可嵌入。MUI 画布仅将用户确认的建议应用到本地草稿，再由用户保存与发布。 |
 | 项目高级配置、访问密钥、权限、资产 | `/#/projects/{id}/repos`、`/#/projectCredentials`、`/#/settings`、`/#/guide`、`/#/agents/{id}`、`/#/mcp`、`/#/rules`、`/#/skills`、`/#/sandboxes` | 项目管理员与平台管理员按现有授权操作；规则、技能、MCP、沙箱随第四批迁移 |
 | 执行机器、观测、调度和集成 | `/#/runners`、`/#/observability`、`/#/aiSchedules`、`/#/bots`、`/#/knowledge`、`/#/evolution`、`/#/platform` | 保留功能开关和角色边界，平台管理仅对授权人员开放 |
 | 旧导航别名 | `#/playbooks` 指向流程模板，`#/management` 指向设置，`#/access` 指向密钥，`#/assets`、`#/dockerfiles`、`#/environments` 指向沙箱 | 原页面解释别名，迁移入口沿用当前书签规则 |
 | 独立登录、工具及回调 | `/login.html`、`/vscode.html`、`/bot-bind.html`、`/bot-approve.html`、认证交换、工蜂与知识源 OAuth 回调、Runner 安装和连接端点 | 密码登录能返回受支持的执行深链。回调和 Cookie 使用同源既有服务；机器及协议端点按各自认证处理 |
+
+## LOOP 设计与聊天工作台
+
+LOOP 设计器沿用平台的定义、模板、修订和发布接口。MUI 提供列表、工具栏、节点检查器和历史对话框。画布保留节点坐标和连线，发布前显示循环或缺失节点。保存会带上服务器修订。未保存修改按登录账号和 LOOP 存在当前标签页，刷新可恢复。若服务端有较新修订，界面展示冲突并保留本地草稿。恢复旧修订会建立新草稿。运行后可进入运行详情和人工关卡。
+
+聊天工作台共用 Mantis 的 ThemeProvider 和现有主题皮肤。MUI 承载导航、输入、选择控件、审批卡与产物抽屉，现有会话流负责排队、重连和历史恢复。Markdown、代码、IDE 和预览继续使用原有渲染器。AI 编排入口使用同源嵌入，角色高级配置可从角色管理打开。现有会话书签仍可打开。
 
 ## 分批交付
 
@@ -75,7 +83,7 @@ OpenSpec 变更 `migrate-mantis-execution-ui-to-mui` 包含 [提案](../../opens
 make build-chatbot mantis-execution-web
 npm --prefix e2e ci
 MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
-  go test -race -count=1 -timeout 100s -run '^TestMantisExecutionUIWithRunner$' -v ./internal/runner
+  MANTIS_TEST_WORKBENCH=1 go test -race -count=1 -timeout 115s -run '^TestMantisExecutionUIWithRunner$' -v ./internal/runner
 ```
 
-可设置 `MANTIS_EXECUTION_EVIDENCE` 写入旧版和新版截图。复验记录包含实际 Runner、运行编号、日志游标和产物路径。[验收记录](verification.md#执行平台-mui-主路径验收)
+可设置 `MANTIS_EXECUTION_EVIDENCE` 写入旧版和新版截图。复验记录包含实际 Runner、工作流修订、运行编号、日志游标和产物路径。聊天对话使用本地 Codex app-server 协议夹具。[验收记录](verification.md#执行平台-mui-主路径验收)

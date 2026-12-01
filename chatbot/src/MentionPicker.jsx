@@ -1,3 +1,4 @@
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, {
   forwardRef,
   useEffect,
@@ -330,12 +331,12 @@ export default forwardRef(function MentionPicker(
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button type="button" onClick={() => { onClose(); if (onRestoreFocus) onRestoreFocus(); else editor.current?.focus({ preventScroll: true }); }} className="mention-close">
+        <WorkbenchButton type="button" onClick={() => { onClose(); if (onRestoreFocus) onRestoreFocus(); else editor.current?.focus({ preventScroll: true }); }} className="mention-close">
           关闭
-        </button>
+        </WorkbenchButton>
       </header>
       {onManageIssue && (type === "issue" || issueId) ? (
-        <button
+        <WorkbenchButton
           type="button"
           className="mention-issue-context"
           disabled={!canManageIssue}
@@ -348,13 +349,13 @@ export default forwardRef(function MentionPicker(
             {issueId ? `已关联 · ${currentIssue?.name || issueId}` : "未关联"}
           </small>
           <HarnessIcon name="chevron-right" size={14} />
-        </button>
+        </WorkbenchButton>
       ) : null}
       <div role="listbox" aria-label="平台对象" className="mention-options">
         {options.map((option, index) => {
           const icon = icons[option.type] || "doc";
           return (
-            <button
+            <WorkbenchButton
               type="button"
               role="option"
               aria-selected={index === active}
@@ -382,7 +383,7 @@ export default forwardRef(function MentionPicker(
               {categories ? (
                 <HarnessIcon name="chevron-right" size={15} />
               ) : null}
-            </button>
+            </WorkbenchButton>
           );
         })}
         {loading ? (
@@ -393,22 +394,22 @@ export default forwardRef(function MentionPicker(
         {error ? (
           <p className="error" role="alert">
             {error}
-            <button className="quiet-button" onClick={() => void load()}>
+            <WorkbenchButton className="quiet-button" onClick={() => void load()}>
               重试
-            </button>
+            </WorkbenchButton>
           </p>
         ) : null}
         {!categories && !loading && !error && !rows.length ? (
           <p className="end-label">没有匹配的对象</p>
         ) : null}
         {next ? (
-          <button
+          <WorkbenchButton
             className="quiet-button"
             disabled={loading}
             onClick={() => void load(next)}
           >
             加载更多
-          </button>
+          </WorkbenchButton>
         ) : null}
       </div>
     </div>

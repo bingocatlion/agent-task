@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useEffect, useState } from "react";
 
-export const sections = ["projects", "issues", "runs", "approvals"] as const;
+export const sections = ["projects", "issues", "workflows", "runs", "approvals"] as const;
 export type Section = typeof sections[number];
 export type Route = { section: Section; id: string; project: string; };
 
@@ -45,6 +45,7 @@ export function legacyHref(route: Route) {
   if (route.section === "approvals" && route.id) {
     return "/?mantisLegacy=1#/runs/" + encodeURIComponent(route.id);
   }
+  if (route.section === "workflows") return route.id ? "/?mantisLegacy=1#/flow/" + encodeURIComponent(route.id) : "/?mantisLegacy=1#/sops";
   const section = route.section === "projects" && route.id ? "projects/" + encodeURIComponent(route.id) : route.section;
   const run = route.section === "runs" && route.id ? "/" + encodeURIComponent(route.id) : "";
   return `/?mantisLegacy=1#/${section}${run}`;

@@ -4,6 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { muiRunHref } from "../../mantis/web/src/execution/navigation.ts";
+import { verifyWorkbench } from "./workbench-ui.mjs";
 
 const env = process.env;
 const base = env.MANTIS_TEST_PLATFORM;
@@ -72,6 +73,9 @@ try {
   const member = await newPage(env.MANTIS_TEST_MEMBER);
   const admin = await newPage(env.MANTIS_TEST_ADMIN);
   const expired = await newPage(env.MANTIS_TEST_EXPIRED);
+  if (env.MANTIS_TEST_WORKBENCH) {
+    runResponses.push(await verifyWorkbench({ owner, reader, base, project, env, go, wait, select, confirm, capture }));
+  }
   await owner.goto(base + "/#/projects", { waitUntil: "domcontentloaded" });
   await wait(owner.getByRole("link", { name: "Mantis 执行平台" }));
   await assertMantis(owner);

@@ -1,3 +1,4 @@
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useEffect, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
@@ -63,22 +64,22 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
     >
       <div className="sop-panel-scroll">
         <SlidingTabs className="node-tabs" aria-label="子 Agent 详情">
-          <button
+          <WorkbenchButton
             role="tab"
             aria-selected={tab === "conversation"}
             onClick={() => setTab("conversation")}
           >
             <HarnessIcon name="chat" size={14} />
             会话过程
-          </button>
-          <button
+          </WorkbenchButton>
+          <WorkbenchButton
             role="tab"
             aria-selected={tab === "artifacts"}
             onClick={() => setTab("artifacts")}
           >
             <HarnessIcon name="doc" size={14} />
             产物 {published.length || ""}
-          </button>
+          </WorkbenchButton>
         </SlidingTabs>
         {tab === "conversation" ? (
           <div className="node-conversation">
@@ -133,7 +134,7 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
           <div className="node-artifacts">
             {published.map(({ title, source, missing, pending, artifact }, index) =>
               artifact ? (
-                <button
+                <WorkbenchButton
                   type="button"
                   className="artifact-row"
                   key={`${title}-${index}`}
@@ -145,7 +146,7 @@ export function SubagentSession({ agent, live = false, artifacts = [], onOpenArt
                     <small>{source}</small>
                   </span>
                   <HarnessIcon name="chevron-right" size={14} />
-                </button>
+                </WorkbenchButton>
               ) : (
                 <div className="artifact-row" key={`${title}-${index}`} data-missing={missing || undefined}>
                   <HarnessIcon name={missing ? "alert" : "doc"} size={17} />

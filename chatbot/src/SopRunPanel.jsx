@@ -1,3 +1,4 @@
+import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
@@ -65,7 +66,7 @@ function NodeArtifact({ run, artifact, onPreview }) {
           onClose={() => setZoom(false)}
         />
       ) : null}
-      <button
+      <WorkbenchButton
         className="node-artifact-open"
         onClick={() => onPreview(file)}
         onDoubleClick={image ? () => setZoom(true) : undefined}
@@ -86,7 +87,7 @@ function NodeArtifact({ run, artifact, onPreview }) {
           </span>
           <ChevronRight size={14} />
         </span>
-      </button>
+      </WorkbenchButton>
       <a
         className="icon-button node-artifact-download"
         href={file.url}
@@ -320,13 +321,13 @@ function NodeConversation({ run, node, definition, onPreview }) {
         ),
       )}
       {more ? (
-        <button
+        <WorkbenchButton
           className="quiet-button"
           disabled={loading}
           onClick={() => void loadRef.current?.()}
         >
           {loading ? "正在读取完整会话…" : "加载更多执行记录"}
-        </button>
+        </WorkbenchButton>
       ) : null}
       {definition?.type === "approval" && node.status !== "pending" ? (
         <article
@@ -445,10 +446,10 @@ export default function SopRunPanel({
         ) : null}
         {artifact ? (
           <>
-            <button className="back-link" onClick={() => setArtifact(null)}>
+            <WorkbenchButton className="back-link" onClick={() => setArtifact(null)}>
               <ChevronLeft size={14} />
               {tab === "conversation" ? "返回会话" : "返回节点产物"}
-            </button>
+            </WorkbenchButton>
             <ArtifactPreview
               artifact={artifact}
               attempt={artifact.attempt}
@@ -458,28 +459,28 @@ export default function SopRunPanel({
         ) : nodeId && node ? (
           <>
             {!embedded ? (
-              <button className="back-link" onClick={() => setNodeId(null)}>
+              <WorkbenchButton className="back-link" onClick={() => setNodeId(null)}>
                 <ChevronLeft size={14} />
                 全部流程节点
-              </button>
+              </WorkbenchButton>
             ) : null}
             <SlidingTabs className="node-tabs" aria-label="节点详情">
-              <button
+              <WorkbenchButton
                 role="tab"
                 aria-selected={tab === "conversation"}
                 onClick={() => setTab("conversation")}
               >
                 <MessageSquare size={14} />
                 会话过程
-              </button>
-              <button
+              </WorkbenchButton>
+              <WorkbenchButton
                 role="tab"
                 aria-selected={tab === "artifacts"}
                 onClick={() => setTab("artifacts")}
               >
                 <FileText size={14} />
                 产物 {artifacts.length || ""}
-              </button>
+              </WorkbenchButton>
             </SlidingTabs>
             {tab === "conversation" ? (
               <NodeConversation
@@ -492,7 +493,7 @@ export default function SopRunPanel({
             ) : (
               <div className="node-artifacts">
                 {artifacts.map((a) => (
-                  <button
+                  <WorkbenchButton
                     className="artifact-row"
                     key={a.id}
                     onClick={() => setArtifact(runArtifact(run, a))}
@@ -505,7 +506,7 @@ export default function SopRunPanel({
                       </small>
                     </span>
                     <ChevronRight size={14} />
-                  </button>
+                  </WorkbenchButton>
                 ))}
                 {!artifacts.length ? (
                   <p className="muted">这个节点尚未生成产物。</p>
@@ -520,7 +521,7 @@ export default function SopRunPanel({
               const Icon = statusIcon(node.status);
               return (
                 <li key={definition.id} className={`status-${node.status}`}>
-                  <button
+                  <WorkbenchButton
                     onClick={() => {
                       setNodeId(definition.id);
                       setTab("conversation");
@@ -540,7 +541,7 @@ export default function SopRunPanel({
                       </small>
                     </span>
                     <ChevronRight size={14} />
-                  </button>
+                  </WorkbenchButton>
                 </li>
               );
             })}

@@ -10,6 +10,7 @@ RUN --mount=type=cache,target=/root/.npm npm --prefix chatbot ci --include=dev -
 COPY chatbot/ chatbot/
 COPY web/app/ web/app/
 COPY web/favicon.svg web/favicon.svg
+COPY mantis/web/src/Shell.tsx mantis/web/src/AppearanceSettings.tsx mantis/web/src/skins.ts mantis/web/src/
 RUN npm --prefix chatbot run build && test -f web/native-chat/index.html
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS mantis-execution
 WORKDIR /src

@@ -1,3 +1,4 @@
+import { WorkbenchButton } from "./WorkbenchControls";
 // Harness UI Selector (MIT, see harness-ui-LICENSE.txt)
 // for React: a controlled replacement for <select>. onChange receives
 // {target: {value}} so handlers written for the native select keep working.
@@ -122,7 +123,7 @@ export default function HarnessSelect({
 
   return (
     <>
-      <button
+      <WorkbenchButton
         ref={trigger}
         type="button"
         className={`harness-select${className ? ` ${className}` : ""}`}
@@ -141,7 +142,7 @@ export default function HarnessSelect({
       >
         <span className={`harness-select-value${current ? "" : " is-placeholder"}`}>{current?.label || placeholder}</span>
         <HarnessIcon name="chevron-down" size={14} className="harness-select-chevron" interactive={false} />
-      </button>
+      </WorkbenchButton>
       {presence.mounted
         ? createPortal(
             <div
@@ -174,7 +175,7 @@ export default function HarnessSelect({
                 {visible.map((option) => {
                   const selected = option.value === current?.value;
                   return (
-                    <button
+                    <WorkbenchButton
                       type="button"
                       key={option.value}
                       role="option"
@@ -189,7 +190,7 @@ export default function HarnessSelect({
                         {option.meta}
                         {selected ? <HarnessIcon name="check" size={14} className="harness-select-check" interactive={false} /> : null}
                       </span>
-                    </button>
+                    </WorkbenchButton>
                   );
                 })}
                 {!visible.length ? <div className="harness-select-empty">没有匹配的选项</div> : null}

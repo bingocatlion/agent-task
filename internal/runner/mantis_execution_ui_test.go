@@ -27,6 +27,15 @@ func TestMantisExecutionUIWithRunner(t *testing.T) {
 	t.Setenv("AGENTFLOW_SESSION_SECRET", secret)
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	t.Setenv("MANTIS_EXECUTION_UI", "")
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT", "")
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT_FILE", "")
+	if os.Getenv("MANTIS_TEST_EXECUTION_CUTOVER") != "" {
+		path := filepath.Join(t.TempDir(), "rollout")
+		if err := os.WriteFile(path, []byte("legacy\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("MANTIS_EXECUTION_ROLLOUT_FILE", path)
+	}
 	t.Setenv("MANTIS_HUB_WEB_URL", "http://127.0.0.1:7420/")
 	adminUI := os.Getenv("MANTIS_TEST_ADMIN_UI") != ""
 	if adminUI {

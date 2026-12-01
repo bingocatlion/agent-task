@@ -6,6 +6,7 @@ import {
   MenuItem, Paper, Stack, TextField, Typography,
 } from "@mui/material";
 import { DataTable, LoadFeedback, useShell } from "../../Shell";
+import { parseRoute } from "../navigation";
 import { errorText, useQuery } from "../query";
 import { asRows, get, object, text } from "./types";
 import type { Row } from "./types";
@@ -89,6 +90,12 @@ export function SettingsCard({ title, children }: { title: string; children: Rea
 }
 
 export function LegacyAction({ href, label }: { href: string; label: string }) {
+  const target = new URL(href, location.origin);
+  const project = parseRoute(location.hash).project;
+  if (project && target.searchParams.get("mantisLegacy") === "1" && !target.searchParams.has("projectId")) {
+    target.searchParams.set("projectId", project);
+    href = target.pathname + target.search + target.hash;
+  }
   return <Link href={href} variant="body2">{label}</Link>;
 }
 

@@ -526,10 +526,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 		}
 		r.WorkspaceCleanedAt = time.Time{}
 		if e.executes() {
-			if err := e.releaseRunEnvironment(runID, false); err != nil {
-				log.Printf("discard run sandbox %s: %v", runID, err)
-			}
-			e.sandboxes.DiscardRunContainer(context.Background(), runID)
+			e.discardRetrySandbox(r)
 		}
 	}
 	for i := range r.WorkflowSnapshot.Nodes {
@@ -558,10 +555,7 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 		// would otherwise survive until the run finally succeeds. Dropping the
 		// handle first releases the workspace flock so the removal is safe;
 		// ensureStarted rebuilds a clean container on the next exec.
-		if err := e.releaseRunEnvironment(runID, false); err != nil {
-			log.Printf("discard run sandbox %s: %v", runID, err)
-		}
-		e.sandboxes.DiscardRunContainer(context.Background(), runID)
+		e.discardRetrySandbox(r)
 	}
 	// Parallel branches stopped together with this one by a cancel are not
 	// failures of their own: resume them as well, or nothing would schedule
@@ -637,6 +631,17 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	}
 	e.cancelLiveChildRuns(stale)
 	return e.persistControlDecision(runID, r, expected...)
+}
+
+func (e *Engine) discardRetrySandbox(run domain.Run) {
+	if err := e.releaseRunEnvironment(run.ID, false); err != nil {
+		log.Printf("discard run sandbox %s: %v", run.ID, err)
+	}
+	// Frozen native runs have no Docker container on the platform.
+	// Keep cleanup by container name for Docker and older runs without a snapshot.
+	if spec := run.WorkflowSnapshot.SandboxSnapshot; spec == nil || spec.Profile.Driver == "docker" {
+		e.sandboxes.DiscardRunContainer(context.Background(), run.ID)
+	}
 }
 
 // labelRetryMessage prefixes a retry note with how the run was resumed. The

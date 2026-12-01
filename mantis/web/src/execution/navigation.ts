@@ -25,20 +25,39 @@ export function routeHref(section: Section, id = "", project = "") {
   return `#/${section}${id ? "/" + encodeURIComponent(id) : ""}${query}`;
 }
 
-export function muiRunHref(legacy: string, id: string, project = "") {
+function runReference(legacy: string, id: string) {
   try {
     const url = new URL(legacy);
     if (!(url.protocol === "https:" || url.protocol === "http:") || url.username || url.password) return undefined;
     const reference = parseRoute(url.hash);
     if (reference.section !== "runs" || reference.id !== id) return undefined;
-    url.pathname = url.pathname.replace(/\/+$/, "") + "/execution/";
-    url.search = "";
-    url.hash = routeHref("runs", id, project);
-    return url.href;
+    return url;
   } catch { return undefined; }
 }
 
+export function muiRunHref(legacy: string, id: string, project = "") {
+  const url = runReference(legacy, id);
+  if (!url) return undefined;
+  url.pathname = url.pathname.replace(/\/+$/, "") + "/execution/";
+  url.search = "";
+  url.hash = routeHref("runs", id, project);
+  return url.href;
+}
+
+export function legacyRunHref(legacy: string, id: string, project = "") {
+  const url = runReference(legacy, id);
+  if (!url) return undefined;
+  url.searchParams.set("mantisLegacy", "1");
+  if (project) url.searchParams.set("projectId", project);
+  return url.href;
+}
+
 export function legacyHref(route: Route) {
+  const query = new URLSearchParams({ mantisLegacy: "1" });
+  if (route.project) query.set("projectId", route.project);
+  if (route.section === "issues" && route.id) query.set("issueId", route.id);
+  const entry = "/?" + query + "#/";
+  const id = encodeURIComponent(route.id);
   if (route.section === "admin") {
     const routes: Record<string, string> = {
       runners: "runners", sandboxes: "sandboxes", agents: "agents", rules: "rules", skills: "skills", mcp: "mcp",
@@ -47,18 +66,12 @@ export function legacyHref(route: Route) {
       integrations: "settings", schedules: "aiSchedules", evolution: "evolution", observability: "observability",
       usage: "observability", "platform-access": "platform", platform: "platform",
     };
-    return "/?mantisLegacy=1#/" + (Object.hasOwn(routes, route.id) ? routes[route.id] : "runners");
+    return entry + (Object.hasOwn(routes, route.id) ? routes[route.id] : "runners");
   }
-  if (route.section === "issues" && route.id) {
-    return "/?mantisLegacy=1&issueId=" + encodeURIComponent(route.id) + "#/issues";
-  }
-  if (route.section === "approvals" && route.id) {
-    return "/?mantisLegacy=1#/runs/" + encodeURIComponent(route.id);
-  }
-  if (route.section === "workflows") return route.id ? "/?mantisLegacy=1#/flow/" + encodeURIComponent(route.id) : "/?mantisLegacy=1#/sops";
-  const section = route.section === "projects" && route.id ? "projects/" + encodeURIComponent(route.id) : route.section;
-  const run = route.section === "runs" && route.id ? "/" + encodeURIComponent(route.id) : "";
-  return `/?mantisLegacy=1#/${section}${run}`;
+  if (route.section === "approvals" && id) return entry + "runs/" + id;
+  if (route.section === "workflows") return entry + (id ? "flow/" + id : "sops");
+  if (id && (route.section === "projects" || route.section === "runs")) return entry + route.section + "/" + id;
+  return entry + route.section;
 }
 
 export function useRoute() {

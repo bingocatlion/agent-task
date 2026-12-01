@@ -84,11 +84,67 @@ func TestMantisExecutionBundleUsesItsOwnEntryAndHashedAssets(t *testing.T) {
 			t.Errorf("%s: got status %d, cache %q, body %q", test.path, rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
 		}
 	}
-	t.Setenv("MANTIS_EXECUTION_UI", "off")
 	rec := httptest.NewRecorder()
+	studioFileServer(bundle).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/execution?code=test-code", nil))
+	if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "/execution/?code=test-code" {
+		t.Fatalf("execution slash redirect dropped the callback: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	t.Setenv("MANTIS_EXECUTION_UI", "off")
+	rec = httptest.NewRecorder()
 	studioFileServer(bundle).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/execution/", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("disabled execution bundle returned %d", rec.Code)
+	}
+}
+
+func TestExecutionRolloutUsesApprovedStagesAndAllowsLiveRollback(t *testing.T) {
+	t.Setenv("MANTIS_EXECUTION_UI", "")
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT", "core")
+	config := filepath.Join(t.TempDir(), "execution-rollout")
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT_FILE", config)
+	bundle := fstest.MapFS{
+		"index.html":                      {Data: []byte("<head><!-- mantis-execution-rollout --></head>")},
+		"execution-entry.js":              {Data: []byte("// routing")},
+		"mantis-execution/execution.html": {Data: []byte("Mantis execution")},
+	}
+	server := studioFileServer(bundle)
+	index := func() string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("root returned %d", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	if html := index(); strings.Contains(html, "execution-entry.js") {
+		t.Fatalf("missing rollout configuration must open legacy: %s", html)
+	}
+	for _, test := range []struct{ configuration, stages string }{
+		{"core, workbench\n", "core,workbench"},
+		{"core,admin", "core,admin"},
+		{"legacy\n", ""},
+		{"core,unexpected", ""},
+	} {
+		if err := os.WriteFile(config, []byte(test.configuration), 0600); err != nil {
+			t.Fatal(err)
+		}
+		html := index()
+		if test.stages == "" {
+			if strings.Contains(html, "execution-entry.js") {
+				t.Errorf("%q must open legacy: %s", test.configuration, html)
+			}
+		} else if !strings.Contains(html, `data-rollout="`+test.stages+`"`) || !strings.Contains(html, `src="/execution-entry.js?v=`) {
+			t.Errorf("%q must load the routing entry with stages %q: %s", test.configuration, test.stages, html)
+		}
+	}
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT_FILE", "")
+	if html := index(); !strings.Contains(html, `data-rollout="core"`) {
+		t.Fatalf("environment rollout stages were lost: %s", html)
+	}
+	t.Setenv("MANTIS_EXECUTION_UI", "off")
+	if html := index(); strings.Contains(html, "execution-entry.js") {
+		t.Fatalf("disabled execution UI must not redirect: %s", html)
 	}
 }
 

@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { muiRunHref } from "../../mantis/web/src/execution/navigation.ts";
+import { legacyRunHref, muiRunHref } from "../../mantis/web/src/execution/navigation.ts";
 import { verifyWorkbench } from "./workbench-ui.mjs";
 import { verifyAdministration } from "./admin-ui.mjs";
+import { verifyCutover } from "./execution-cutover.mjs";
 
 const env = process.env;
 const base = env.MANTIS_TEST_PLATFORM;
@@ -112,6 +113,7 @@ try {
   await owner.getByRole("link", { name: /MUI fixture requirement/ }).click();
   await wait(owner.getByText("Trace the work in the execution workspace"));
   assert.match(await owner.getByRole("link", { name: "Legacy view" }).getAttribute("href"), /issueId=mui-requirement/);
+  assert.match(await owner.getByRole("link", { name: "Legacy view" }).getAttribute("href"), /projectId=mui-proof/);
   await owner.getByRole("button", { name: "Edit requirement" }).click();
   await owner.getByRole("dialog").getByLabel("Description").fill("Requirement saved through the MUI form");
   await owner.getByRole("dialog").getByRole("button", { name: "Save requirement" }).click();
@@ -120,8 +122,22 @@ try {
   const run = await start(owner, "MUI gated workflow");
   const linkFromHub = new URL(muiRunHref(base + "/#/runs/" + run, run, project));
   assert.equal(linkFromHub.pathname, "/execution/");
+  const rollbackFromHub = new URL(legacyRunHref(base + "/#/runs/" + run, run, project));
+  assert.equal(rollbackFromHub.searchParams.get("mantisLegacy"), "1");
+  assert.equal(rollbackFromHub.searchParams.get("projectId"), project);
+  assert.equal(rollbackFromHub.hash, "#/runs/" + run);
   const runURL = linkFromHub.hash;
-  await wait(owner.getByText("Awaiting approval", { exact: true }));
+  try {
+    await wait(owner.getByText("Awaiting approval", { exact: true }));
+  } catch (error) {
+    const detail = await (await owner.request.get(base + "/api/runs/" + run)).json();
+    console.error("Runner did not reach the cutover checkpoint:", detail.status,
+      Object.entries(detail.nodes ?? {}).map(([id, node]) => ({ id, status: node.status, error: node.error })));
+    throw error;
+  }
+  if (env.MANTIS_EXECUTION_ROLLOUT_FILE) {
+    await verifyCutover({ owner, reader, base, project, run, config: env.MANTIS_EXECUTION_ROLLOUT_FILE, capture });
+  }
   await owner.getByRole("link", { name: "Legacy view" }).click();
   await owner.waitForURL(url => url.pathname === "/" && url.hash.endsWith("/" + run));
   await owner.goBack({ waitUntil: "domcontentloaded" });
@@ -201,7 +217,7 @@ try {
   await owner.getByLabel("Notes").fill("Retry the intentional failure");
   const retryResponse = owner.waitForResponse(response =>
     response.request().method() === "POST" && new URL(response.url()).pathname === "/api/runs/" + failedRun + "/retry");
-  await confirm(owner, "Retry node");
+  await confirm(owner, "Retry node", true);
   assert.ok([200, 202].includes((await retryResponse).status()));
   await wait(failed.getByText("Attempt 2", { exact: true }));
   await wait(failed.getByText("Failed", { exact: true }));

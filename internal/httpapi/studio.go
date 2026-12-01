@@ -25,6 +25,10 @@ func stampStudioIndex(static fs.FS, raw []byte) []byte {
 	html := string(raw)
 	if executionUIAvailable(static) {
 		html = strings.Replace(html, "<!-- mantis-execution-entry -->", `<a class="button ghost small" href="/execution/">Mantis 执行平台</a>`, 1)
+		if stages := executionRolloutStages(); stages != "" {
+			entry := `<script src="/execution-entry.js" data-rollout="` + stages + `"></script>`
+			html = strings.Replace(html, "<!-- mantis-execution-rollout -->", entry, 1)
+		}
 	}
 	html = studioAssetRef.ReplaceAllStringFunc(html, func(m string) string {
 		sub := studioAssetRef.FindStringSubmatch(m)
@@ -184,6 +188,29 @@ func executionUIAvailable(static fs.FS) bool {
 	return err == nil && entry.Mode().IsRegular()
 }
 
+// executionRolloutStages is read on each index load so a rollout file can
+// switch entry routes while the engine and Runner keep their connections.
+func executionRolloutStages() string {
+	config := os.Getenv("MANTIS_EXECUTION_ROLLOUT")
+	if file := os.Getenv("MANTIS_EXECUTION_ROLLOUT_FILE"); file != "" {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return ""
+		}
+		config = string(raw)
+	}
+	stages := strings.Split(strings.TrimSpace(config), ",")
+	for i, stage := range stages {
+		switch stage = strings.TrimSpace(stage); stage {
+		case "core", "workbench", "admin":
+			stages[i] = stage
+		default:
+			return ""
+		}
+	}
+	return strings.Join(stages, ",")
+}
+
 func serveMantisExecution(static fs.FS, w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || !executionUIAvailable(static) {
@@ -191,7 +218,8 @@ func serveMantisExecution(static fs.FS, w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if r.URL.Path == "/execution" {
-		http.Redirect(w, r, "/execution/", http.StatusTemporaryRedirect)
+		target := (&url.URL{Path: "/execution/", RawQuery: r.URL.RawQuery}).RequestURI()
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
 		return
 	}
 	if r.URL.Path == "/execution/" {

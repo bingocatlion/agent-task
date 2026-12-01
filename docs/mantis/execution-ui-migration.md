@@ -19,7 +19,7 @@
 
 Hub 与执行平台使用同一个 MUI 主题、顶部产品导航和加载反馈，执行页面复用统一的表格与表单样式。共用导航支持中文和英文，外观支持浅色、深色和跟随系统。浏览器同源页面读取既有主题和语言偏好。顶栏外观支持各自的浅色和深色预设、即时预览和恢复默认，默认使用 Mantis 绿。可查看 [皮肤 OpenSpec](../../openspec/changes/add-mantis-appearance-skins/tasks.md)。Hub 的派发回执携带原运行及执行项目，点击运行进入执行平台。执行平台以原有 Cookie 校验用户，Hub 凭证留在 Hub。
 
-默认提供自愿进入的 `/execution/` 路由。在旧界面顶栏显示入口。每个新页面提供旧版链接，旧书签使用原路径。设置 `MANTIS_EXECUTION_UI=off` 可关闭新入口和静态路由，旧管理界面继续读取同一套数据。配置 `MANTIS_HUB_WEB_URL` 可从执行平台顶部返回单独部署的 Hub。
+默认提供 `/execution/` 路由，在旧界面顶栏显示入口。可按已验收的批次切换旧书签的默认目的地。每个新页面提供带项目范围的旧版链接。配置 `MANTIS_HUB_WEB_URL` 可从执行平台顶部返回单独部署的 Hub。
 
 | 页面 | MUI 路由 | 旧版兼容路径 | 动作与权限 |
 | --- | --- | --- | --- |
@@ -84,6 +84,23 @@ A 批次与现有 MVP 共用工作项。后面的 OpenSpec 变更负责迁移工
 
 先以现有页面建立清单，登记路由和深链、用户动作、权限、前置开关、接口、事件和验收数据。每个批次核对新旧页面在同行为、同数据下的结果，测试加载、空状态、失败、二次确认、重复点击、权限撤销及浏览器刷新。关键页面验证浅色、深色、中英文和键盘操作。
 
+### 默认入口映射
+
+| 批次 | 旧书签 | MUI 目的地 | 验收动作和权限范围 |
+| --- | --- | --- | --- |
+| `core` | `/`、`/#/projects`、`/#/projects/{id}` | `/execution/#/projects[/{id}]` | 无锚点时进入项目列表。项目成员和只读账号可打开授权项目，负责人或平台管理员可编辑成员 |
+| `core` | `/#/issues`、`/?issueId={id}#/issues`、`/#/issues/{id}` | `/execution/#/issues[/{id}]` | 保留需求或项目对象。项目写入者可编辑和派发，只读账号可检查需求 |
+| `core` | `/#/runs`、`/#/runs/{id}` | `/execution/#/runs[/{id}]` | 继续查看同一运行、日志及关卡。只读账号可查看，具备项目写权限的成员可操作 |
+| `workbench` | `/#/sops`、`/#/playbooks`、`/#/flow/{id}` | `/execution/#/workflows[/{id}]` | 成员编辑及发布，读者查看既有定义及版本 |
+| `admin` | `runners`、`sandboxes`、`assets`、`environments`、`dockerfiles`、`agents`、`rules`、`skills`、`mcp` | `/execution/#/admin/{page}`，沙箱别名统一到 `sandboxes` | 所有人按角色与资产归属访问。Runner 更新、资产完整设置和技能市场从页面兼容入口打开 |
+| `admin` | `settings`、`management`、`projectCredentials`、`bots`、`knowledge`、`aiSchedules`、`evolution`、`observability`、`platform` | 保留同名路由项，个人设置别名归入 `settings`，凭证归入 `credentials`，调度归入 `schedules` | 进入对应的 MUI 管理页。通知、OAuth、凭证、角色及平台操作继续由同一套后端权限校验 |
+| 兼容入口 | `/#/approvals`、`/#/collaboration/{session}`、`/#/assistant`、`/#/access`、`/#/guide`、项目及资产高级子路径 | 原地址继续打开相应操作 | 处理跨业务审批、聊天嵌入、访问指南、未替换的高级设置和保留的 URL 参数 |
+| 协议回调 | `/login.html`、`/bot-bind.html`、`/bot-approve.html`、OAuth 回调、Runner、IDE 和 MCP 端点 | 原协议地址 | 按既有会话、挑战、签名和权限校验 |
+
+迁移入口读取明确的 `projectId` 或片段内的 `project`。缺省时读原实例的项目偏好。保留对象 ID。需要在原界面处理的额外参数和高级子路径原样回到兼容页面。显式 `?mantisLegacy=1` 可打开对应旧页面。
+
+通过 `MANTIS_EXECUTION_ROLLOUT=core,workbench,admin` 选中已验收的批次。空值或 `legacy` 使用旧默认入口。需要业务运行期间调整时，设置 `MANTIS_EXECUTION_ROLLOUT_FILE` 指向仅包含批次串的配置文件。文件优先，缺失或无效内容回到旧默认入口。使用同目录临时文件和 `mv` 原子替换。Compose 部署将目录挂载到容器内，变量使用容器路径。调整文件后打开新的页面或刷新入口即可。独立 `/execution/` 仍可用于检查新页面。需要下线整个 MUI 静态入口时，在下次启动设置 `MANTIS_EXECUTION_UI=off`。
+
 迁移期间保留受控的旧页面回退入口。每批完成后，切换对应默认路由。等全部受支持路由通过真实环境验收后，清理已退役页面所依赖的旧 CSS、JS 和模板，保留必要的协议回调。回滚以 UI 路由和构建产物为单位，任务、工作流和运行回执继续留在原服务。
 
 ## 实施清单
@@ -100,5 +117,7 @@ npm --prefix e2e ci
 MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
   MANTIS_TEST_ADMIN_UI=1 MANTIS_TEST_WORKBENCH=1 go test -race -count=1 -timeout 115s -run '^TestMantisExecutionUIWithRunner$' -v ./internal/runner
 ```
+
+在同一命令设置 `MANTIS_TEST_EXECUTION_CUTOVER=1`、将超时调整至 `135s`，可在真实 Runner 仍有待审批节点时切换三批入口，回退再启用，并对照项目运行集合和节点状态。测试使用独立配置文件时会在退出前恢复旧默认入口。
 
 可设置 `MANTIS_EXECUTION_EVIDENCE` 写入旧版和新版截图。复验记录包含实际 Runner、工作流修订、运行编号、日志游标和产物路径。聊天对话使用本地 Codex app-server 协议夹具。管理端回归覆盖项目凭证元数据、Runner 所有权、平台管理员入口、调度启停和移动端导航。[验收记录](verification.md#执行平台-mui-主路径验收)

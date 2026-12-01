@@ -1,7 +1,7 @@
 import { Box, Button, Card, CardContent, Chip, Link, Stack, Typography } from "@mui/material";
 import type { HubProjectDispatch } from "@mantis/sdk";
 import { dispatchStatusLabels } from "./TaskDispatchPanel";
-import { muiRunHref } from "./execution/navigation";
+import { legacyRunHref, muiRunHref } from "./execution/navigation";
 
 export function ExecutionOverview({ runs, openTask }: {
   runs: HubProjectDispatch[];
@@ -26,7 +26,7 @@ export function ExecutionOverview({ runs, openTask }: {
                 <Button size="small" onClick={() => openTask(run.task_id)}>查看任务</Button>
                 {run.run_url && run.run_id && <>
                   <Link href={muiRunHref(run.run_url, run.run_id, run.platform_project) ?? run.run_url} target="_blank" rel="noopener noreferrer" variant="body2">查看运行 {run.run_id}</Link>
-                  <Link href={run.run_url} target="_blank" rel="noopener noreferrer" variant="body2" color="text.secondary">旧版运行</Link>
+                  <Link href={legacyRunHref(run.run_url, run.run_id, run.platform_project) ?? run.run_url} target="_blank" rel="noopener noreferrer" variant="body2" color="text.secondary">旧版运行</Link>
                 </>}
               </Stack>
             </Stack>

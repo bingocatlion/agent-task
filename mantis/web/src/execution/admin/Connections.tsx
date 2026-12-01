@@ -25,21 +25,22 @@ function Bots({ scope }: { scope: Scope }) {
   const [sessions, setSessions] = useState("");
   const project = scope.projects.find(item => item.id === scope.project);
   if (!project) return <Alert severity="info">{t("在顶部选择项目以管理机器人。", "Select a project above to manage bots.")}</Alert>;
+  const userId = scope.session.user?.id;
+  const canMaintain = project.members?.some(member => member.userId === userId && member.role === "maintainer");
   const managed = (row: Row) => canManage(scope.session, project) ||
-    (row.ownerId === scope.session.user?.id && canWrite(scope.session, project));
+    (canWrite(scope.session, project) && (row.ownerId === userId || canMaintain));
   return <Stack spacing={2}>
     <SettingsCard title={t("通知机器人", "Notification bots")}>
       {canWrite(scope.session, project) && <Button variant="contained" onClick={() => setEdit({ channel: "wecom" })}>{t("新建机器人", "Create bot")}</Button>}
       <LoadRows result={list} />
       <RowTable title={t("通知机器人", "Notification bots")} rows={asRows(list.value)} columns={[
         ["name", t("名称", "Name")], ["channel", t("渠道", "Channel")], ["enabled", t("已启用", "Enabled")],
-        ["health", t("健康状态", "Health")], ["tenantState", t("租户状态", "Tenant status")],
-      ]} actions={row => <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: "wrap" }}>
+        ["interactionEnabled", t("对话接收", "Conversation receiving")], ["health", t("健康状态", "Health")],
+        ["tenantState", t("租户状态", "Tenant status")],
+      ]} actions={row => managed(row) && <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: "wrap" }}>
         <Button onClick={() => setSessions(text(row.id))}>{t("目标会话", "Sessions")}</Button>
-        {managed(row) && <>
-          <Button onClick={() => setEdit(row)}>{t("编辑", "Edit")}</Button>
-          <Button color="error" onClick={() => setDelete(row)}>{t("删除", "Delete")}</Button>
-        </>}
+        <Button onClick={() => setEdit(row)}>{t("编辑", "Edit")}</Button>
+        <Button color="error" onClick={() => setDelete(row)}>{t("删除", "Delete")}</Button>
       </Stack>} />
       <LegacyAction href="/?mantisLegacy=1#/bots" label={t("目标验证、租户确认与交互历史", "Target verification, tenant confirmation and interaction history")} />
     </SettingsCard>
@@ -72,9 +73,10 @@ function BotEdit({ row, project, close, refresh }: { row: Row; project: string; 
   const [tenantKey, setTenantKey] = useState(text(row.tenantExpected));
   const [secret, setSecret] = useState("");
   const [enabled, setEnabled] = useState(row.enabled === true);
+  const [interactionEnabled, setInteractionEnabled] = useState(row.interactionEnabled === true);
   return <AdminDialog title={row.id ? t("编辑机器人", "Edit bot") : t("新建机器人", "Create bot")} close={close} secret submit={async () => {
     await send(row.id ? botsPath + "/" + pathId(text(row.id)) : botsPath, row.id ? "PUT" : "POST", {
-      projectId: project, name, channel, botId, secret, enabled, configVersion: row.configVersion,
+      projectId: project, name, channel, botId, secret, enabled, interactionEnabled, configVersion: row.configVersion,
       tenantKey: channel === "dingtalk" && !row.id ? tenantKey : undefined,
     });
     refresh();
@@ -88,6 +90,11 @@ function BotEdit({ row, project, close, refresh }: { row: Row; project: string; 
     <TextField label="Secret" type="password" required={!row.id} value={secret} autoComplete="new-password" onChange={event => setSecret(event.target.value)}
       helperText={row.id ? t("留空保留原值", "Leave blank to keep the stored value") : undefined} />
     <FormControlLabel control={<Switch checked={enabled} onChange={event => setEnabled(event.target.checked)} />} label={t("启用", "Enabled")} />
+    <FormControlLabel control={<Switch checked={interactionEnabled} onChange={event => setInteractionEnabled(event.target.checked)} />}
+      label={t("启用对话", "Enable conversations")} />
+    {channel === "dingtalk" && <Typography variant="body2" color="text.secondary">
+      {t("同时启用机器人和对话即可连接钉钉 Stream。验证连接和绑定账号无需选择模型。", "Enable the bot and conversations to connect to DingTalk Stream. Verifying the connection and linking an account do not require a model.")}
+    </Typography>}
   </AdminDialog>;
 }
 

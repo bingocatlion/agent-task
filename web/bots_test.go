@@ -6,6 +6,59 @@ import (
 	"testing"
 )
 
+func TestDingTalkBotEnablesReceivingWithoutAConfiguredModel(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const requests=[],toasts=[];
+const ctx={
+  state:{projectFilter:'p'},
+  nodeBotCache:new Map(),
+  toast(message){toasts.push(message)},
+  api(path,options){
+    const payload=JSON.parse(options.body);
+    requests.push({path,method:options.method,payload});
+    return {...payload,id:'dt',model:payload.model||'default'};
+  },
+  structuredClone
+};
+ctx.window=ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('app/assistant-models.js','utf8'),ctx);
+vm.runInContext(fs.readFileSync('app/bots.js','utf8'),ctx);
+ctx.renderBots=()=>{};
+ctx.bot={id:'dt',name:'通知',channel:'dingtalk',botId:'app',model:'default',interactionEnabled:false,configVersion:3};
+vm.runInContext('botUI.items=[bot];botUI.selected={...bot};botUI.projectId="p";',ctx);
+const form={
+  isConnected:true,
+  querySelector(selector){return selector==='fieldset'?{disabled:false}:null},
+  elements:{
+    name:{value:'通知'}, channel:{value:'dingtalk'}, botId:{value:'app'}, secret:{value:''},
+    model:{value:''}, enabled:{checked:true}, interactionEnabled:{checked:true}
+  }
+};
+const host={querySelector(selector){return selector==='#botForm'?form:null},querySelectorAll(){return []}};
+ctx.bindBotEditor(host);
+(async()=>{
+  await form.onsubmit({preventDefault(){}});
+  assert.equal(requests.length,1,'DingTalk Stream receiving must save even when the model catalog is empty; toasts: '+toasts.join(','));
+  const [{path,method,payload}]=requests;
+  assert.equal(path,'/api/notification-bots/dt');
+  assert.equal(method,'PUT');
+  assert.equal(payload.interactionEnabled,true);
+  assert.equal(payload.configVersion,3);
+  assert.equal(payload.model,'default');
+  assert.equal(vm.runInContext('botUI.error',ctx),'');
+})().catch(error=>{console.error(error);process.exitCode=1});
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("DingTalk receiving without a model: %v\n%s", err, out)
+	}
+}
+
 func TestBotSessionSearchAndTypes(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

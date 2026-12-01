@@ -526,6 +526,56 @@ func TestSkillhubInstallSnapshotsLatestAndHistoricalVersions(t *testing.T) {
 	}
 }
 
+func TestSkillhubMutationsRequireProjectWriteAccess(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "skillhub-project-authorization")
+	upstream, store, handler := newSkillhubTestServer(t, "")
+	putUser := func(login string) domain.User {
+		t.Helper()
+		if err := store.PutUser(domain.User{LoginName: login}); err != nil {
+			t.Fatal(err)
+		}
+		user, found := store.UserByLoginName(login)
+		if !found {
+			t.Fatalf("missing user %s", login)
+		}
+		return user
+	}
+	member, viewer, admin := putUser("skillhub-member"), putUser("skillhub-viewer"), putUser("skillhub-admin")
+	if _, err := store.GrantPlatformAdmin(admin.LoginName); err != nil {
+		t.Fatal(err)
+	}
+	project, found := store.Project("platform")
+	if !found {
+		t.Fatal("missing fixture project")
+	}
+	project.Members = []domain.ProjectMember{
+		{UserID: member.ID, Role: domain.ProjectRoleMember},
+		{UserID: viewer.ID, Role: domain.ProjectRoleViewer},
+	}
+	if err := store.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+
+	upstream.publish("team", "review", "1.0.0", map[string]string{"SKILL.md": "# first"})
+	upstream.publish("team", "review", "2.0.0", map[string]string{"SKILL.md": "# second"})
+	install := map[string]any{"projectId": project.ID, "namespace": "team", "slug": "review", "version": "1.0.0"}
+	requestJSONAuthed[map[string]any](t, handler, viewer, http.MethodPost, "/api/skillhub/install", install, http.StatusForbidden)
+	if _, exists := store.Skill("review"); exists {
+		t.Fatal("viewer installed a skill")
+	}
+	installed := requestJSONAuthed[domain.SkillDefinition](t, handler, member, http.MethodPost, "/api/skillhub/install", install, http.StatusCreated)
+	update := map[string]any{"skillId": installed.ID, "version": "2.0.0"}
+	requestJSONAuthed[map[string]any](t, handler, viewer, http.MethodPost, "/api/skillhub/update", update, http.StatusForbidden)
+	if content, ok := store.SkillFileContent(installed.ID, "SKILL.md"); !ok || string(content) != "# first" {
+		t.Fatal("viewer changed the stored skill snapshot")
+	}
+	updated := requestJSONAuthed[domain.SkillDefinition](t, handler, admin, http.MethodPost, "/api/skillhub/update", update, http.StatusOK)
+	if updated.ID != installed.ID || updated.Source.Version != "2.0.0" {
+		t.Fatalf("unexpected updated skill %s at %s", updated.ID, updated.Source.Version)
+	}
+}
+
 func TestSkillhubInstallConflicts(t *testing.T) {
 	f, s, h := newSkillhubTestServer(t, "")
 	f.publish("team", "pdf-tools", "1.3.0", map[string]string{"SKILL.md": "# pdf"})

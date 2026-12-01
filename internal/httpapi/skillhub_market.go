@@ -429,6 +429,9 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "项目不存在"})
 		return
 	}
+	if !h.requireProjectWriter(c, projectID) {
+		return
+	}
 	id := strings.TrimSpace(firstNonEmpty(input.ID, slug))
 	if !skillhubSkillIDPattern.MatchString(id) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "技能标识只能包含字母、数字、点、下划线和连字符，且以字母或数字开头（最长 64 位）"})
@@ -477,6 +480,9 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
+	if !h.requireProjectWriter(c, projectID) {
+		return
+	}
 	if err := h.installConflict(projectID, namespace, slug, id); err != nil {
 		respond(c, err)
 		return
@@ -527,6 +533,9 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "skill not found"})
 		return
 	}
+	if !h.allowStoredAsset(c, "skills", skillID) {
+		return
+	}
 	if skill.Source == nil || skill.Source.Provider != domain.SkillSourceSkillHub {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "该技能不是从 SkillHub 安装的，无法更新"})
 		return
@@ -556,8 +565,13 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 	defer h.writeMu.Unlock()
 	// Re-read so concurrent metadata edits (name, sharing) are kept.
 	current, found := h.repo.Skill(skillID)
-	if !found || current.Source == nil {
+	if !found || current.ProjectID != skill.ProjectID || current.Source == nil ||
+		current.Source.Provider != src.Provider || current.Source.Namespace != src.Namespace ||
+		current.Source.Slug != src.Slug || !current.Source.InstalledAt.Equal(src.InstalledAt) {
 		c.JSON(http.StatusConflict, map[string]string{"error": "技能已被删除或修改，请刷新后重试"})
+		return
+	}
+	if !h.allowStoredAsset(c, "skills", skillID) {
 		return
 	}
 	next := *current.Source

@@ -20,6 +20,14 @@
     "targets": "all",
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "externalBin": ["binaries/mantis-hub"],
-    "resources": { "../dist/": "web/" }
+    "resources": {
+      "../dist/": "web/",
+      "../../README.md": "README.md",
+      "../../../LICENSE": "LICENSE",
+      "../../../LICENSE.loopforge": "LICENSE.loopforge",
+      "../../../LICENSES.md": "LICENSES.md",
+      "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../../../packages/mantis-sdk/LOOPFORGE-LICENSE.txt": "packages/mantis-sdk/LOOPFORGE-LICENSE.txt"
+    }
   }
 }

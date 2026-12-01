@@ -70,3 +70,61 @@ build-gate-mcp:
 	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 GOCACHE=$(GOCACHE) go build -o bin/agentflow-gate-mcp-darwin-arm64 ./cmd/agentflow-gate-mcp
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOCACHE=$(GOCACHE) go build -o bin/agentflow-gate-mcp-linux-amd64 ./cmd/agentflow-gate-mcp
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOCACHE=$(GOCACHE) go build -o bin/agentflow-gate-mcp-linux-arm64 ./cmd/agentflow-gate-mcp
+
+# Standalone Mantis build and database lifecycle. LoopForge targets above keep
+# using the upstream build and deployment paths.
+MANTIS_OUT ?= $(CURDIR)/bin/mantis
+MANTIS_DB ?= $(MANTIS_OUT)/data/mantis.db
+MANTIS_LISTEN ?= 127.0.0.1:7420
+MANTIS_SERVE_FLAGS ?=
+MANTIS_TAURI_FLAGS ?= $(if $(filter Darwin,$(shell uname -s)),--bundles app,)
+
+.PHONY: mantis-hub mantis-web-deps mantis-web mantis-build mantis-package mantis-package-desktop \
+        mantis-install mantis-db-init mantis-db-upgrade mantis-db-status mantis-run
+
+mantis-hub:
+	mkdir -p "$(MANTIS_OUT)"
+	out="$$(cd "$(MANTIS_OUT)" && pwd)" && cd mantis && go build -trimpath -o "$$out/mantis-hub" ./cmd/mantis-hub
+
+mantis-web-deps:
+	npm --prefix packages/mantis-sdk ci --no-audit --no-fund
+	npm --prefix packages/mantis-sdk run build
+	npm --prefix mantis/web ci --no-audit --no-fund
+
+mantis-web: mantis-web-deps
+	npm --prefix mantis/web run build
+
+mantis-build: mantis-hub mantis-web
+
+# Produce a standalone package containing the executable, Web assets and license.
+mantis-package: mantis-build
+	@set -eu; out="$$(cd "$(MANTIS_OUT)" && pwd)"; \
+		stage="$$(mktemp -d "$$out/package.XXXXXX")"; \
+		trap 'rm -rf -- "$$stage"' EXIT; \
+		cp "$(MANTIS_OUT)/mantis-hub" mantis/README.md LICENSE LICENSE.loopforge LICENSES.md THIRD_PARTY_NOTICES.md "$$stage/"; \
+		mkdir -p "$$stage/packages/mantis-sdk"; \
+		cp packages/mantis-sdk/LOOPFORGE-LICENSE.txt "$$stage/packages/mantis-sdk/"; \
+		cp -R mantis/web/dist "$$stage/web"; \
+		tar -C "$$stage" -czf "$$stage/mantis-hub.tar.gz" mantis-hub web README.md LICENSE LICENSE.loopforge LICENSES.md THIRD_PARTY_NOTICES.md packages; \
+		mv "$$stage/mantis-hub.tar.gz" "$(MANTIS_OUT)/mantis-hub.tar.gz"
+	@printf '%s\n' "$(MANTIS_OUT)/mantis-hub.tar.gz"
+
+mantis-package-desktop: mantis-web-deps
+	APPLE_SIGNING_IDENTITY="$${APPLE_SIGNING_IDENTITY:--}" npm --prefix mantis/web run desktop -- build $(MANTIS_TAURI_FLAGS)
+
+mantis-install: mantis-build mantis-db-init
+
+mantis-db-init: mantis-hub
+	mkdir -p "$$(dirname "$(MANTIS_DB)")"
+	"$(MANTIS_OUT)/mantis-hub" init -db "$(MANTIS_DB)"
+
+mantis-db-upgrade: mantis-hub
+	test -f "$(MANTIS_DB)"
+	"$(MANTIS_OUT)/mantis-hub" init -db "$(MANTIS_DB)"
+
+mantis-db-status: mantis-hub
+	"$(MANTIS_OUT)/mantis-hub" db-status -db "$(MANTIS_DB)"
+
+mantis-run: mantis-build
+	mkdir -p "$$(dirname "$(MANTIS_DB)")"
+	"$(MANTIS_OUT)/mantis-hub" serve -db "$(MANTIS_DB)" -listen "$(MANTIS_LISTEN)" -web-dir mantis/web/dist $(MANTIS_SERVE_FLAGS)

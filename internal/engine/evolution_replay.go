@@ -126,7 +126,7 @@ func (e *Engine) StartEvolutionReplay(source domain.Run, repositories []domain.R
 			}
 		}
 	}
-	run, err := e.startWorkflowDefinitionSeeded(context.Background(), wf, source.Input, repositories, exec, false, seed)
+	run, err := e.startWorkflowDefinitionSeeded(context.Background(), wf, source.Input, repositories, exec, false, seed, nil)
 	if err != nil {
 		return domain.Run{}, nil, err
 	}

@@ -15,7 +15,10 @@ import (
 	"mantis.local/mantis/hub"
 )
 
-const stdioIdleLimit = 60 * time.Minute
+const (
+	stdioIdleLimit         = 60 * time.Minute
+	stdioHeartbeatInterval = 10 * time.Minute
+)
 
 type bearerTransport struct{ token string }
 
@@ -28,7 +31,12 @@ func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 type proxyLeases struct {
 	mu     sync.Mutex
 	active time.Time
-	leases map[string]hub.LeaseInput
+	leases map[string]proxyLease
+}
+
+type proxyLease struct {
+	hub.LeaseInput
+	attempt int
 }
 
 func (p *proxyLeases) record(name string, arguments []byte, result *mcp.CallToolResult) {
@@ -52,7 +60,7 @@ func (p *proxyLeases) record(name string, arguments []byte, result *mcp.CallTool
 		}
 	case "handoff":
 		var input hub.LeaseInput
-		if json.Unmarshal(arguments, &input) == nil {
+		if json.Unmarshal(arguments, &input) == nil && p.leases[input.TaskID].ClaimToken == input.ClaimToken {
 			delete(p.leases, input.TaskID)
 		}
 		var value struct {
@@ -64,9 +72,15 @@ func (p *proxyLeases) record(name string, arguments []byte, result *mcp.CallTool
 	}
 }
 func (p *proxyLeases) remember(claim *hub.Claim) {
-	p.leases[claim.ID] = hub.LeaseInput{Project: claim.Project, TaskID: claim.ID, ClaimToken: claim.Token}
+	if current, ok := p.leases[claim.ID]; ok && claim.Attempt <= current.attempt {
+		return
+	}
+	p.leases[claim.ID] = proxyLease{
+		LeaseInput: hub.LeaseInput{Project: claim.Project, TaskID: claim.ID, ClaimToken: claim.Token},
+		attempt:    claim.Attempt,
+	}
 }
-func (p *proxyLeases) renew(ctx context.Context, c apiClient) {
+func (p *proxyLeases) renew(ctx context.Context, heartbeat func(context.Context, hub.LeaseInput) error) {
 	p.mu.Lock()
 	if time.Since(p.active) >= stdioIdleLimit {
 		p.mu.Unlock()
@@ -74,12 +88,11 @@ func (p *proxyLeases) renew(ctx context.Context, c apiClient) {
 	}
 	leases := make([]hub.LeaseInput, 0, len(p.leases))
 	for _, lease := range p.leases {
-		leases = append(leases, lease)
+		leases = append(leases, lease.LeaseInput)
 	}
 	p.mu.Unlock()
 	for _, lease := range leases {
-		var out hub.TaskDetail
-		if err := c.call(ctx, http.MethodPost, "/tasks/heartbeat", lease, &out); err != nil {
+		if err := heartbeat(ctx, lease); err != nil {
 			var f *hub.Fault
 			if errors.As(err, &f) && (f.Code == "LEASE_LOST" || f.Code == "UNAUTHORIZED") {
 				p.mu.Lock()
@@ -93,10 +106,25 @@ func (p *proxyLeases) renew(ctx context.Context, c apiClient) {
 	}
 }
 
+// renewPeriodically stops when the proxy session closes. Tool activity controls
+// whether each scheduled tick actually sends a heartbeat.
+func (p *proxyLeases) renewPeriodically(ctx context.Context, interval time.Duration, heartbeat func(context.Context, hub.LeaseInput) error) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			p.renew(ctx, heartbeat)
+		}
+	}
+}
+
 func stdioProxy(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("stdio", flag.ContinueOnError)
 	base := flags.String("url", "http://"+defaultAddr, "Hub URL")
-	heartbeat := flags.Duration("heartbeat", 10*time.Minute, "Automatic heartbeat interval")
+	heartbeat := flags.Duration("heartbeat", stdioHeartbeatInterval, "Automatic heartbeat interval")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -117,7 +145,7 @@ func stdioProxy(ctx context.Context, args []string) error {
 		return err
 	}
 	defer remote.Close()
-	state := &proxyLeases{active: time.Now(), leases: map[string]hub.LeaseInput{}}
+	state := &proxyLeases{active: time.Now(), leases: make(map[string]proxyLease)}
 	server := mcp.NewServer(&mcp.Implementation{Name: "mantis-hub-stdio", Version: "0.1.0"}, nil)
 	cursor := ""
 	for {
@@ -140,18 +168,10 @@ func stdioProxy(ctx context.Context, args []string) error {
 		}
 		cursor = list.NextCursor
 	}
-	go func() {
-		ticker := time.NewTicker(*heartbeat)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				state.renew(ctx, c)
-			}
-		}
-	}()
+	go state.renewPeriodically(ctx, *heartbeat, func(ctx context.Context, lease hub.LeaseInput) error {
+		var out hub.TaskDetail
+		return c.call(ctx, http.MethodPost, "/tasks/heartbeat", lease, &out)
+	})
 	err = server.Run(ctx, &mcp.StdioTransport{})
 	if errors.Is(err, context.Canceled) {
 		return nil

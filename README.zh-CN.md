@@ -1,11 +1,17 @@
+# Mantis
+
+**Mantis** 是本仓库基于 Tencent LoopForge 二次开发后的 Go 产品名称。Mantis Hub 是独立的 Agent 任务中心，Mantis 执行平台沿用上游 LOOP 工作流和 Runner。
+
+[Hub 快速开始](mantis/README.md) · [产品方案](docs/mantis/product.md) · [技术架构](docs/mantis/architecture.md) · [详细设计](docs/mantis/detailed-design.md) · [Go 开发指南](docs/mantis/development.md) · [OpenSpec MVP](openspec/changes/complete-mantis-go-mvp/tasks.md)
+
+## 上游 LoopForge 功能介绍
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-zh-dark.svg">
     <img src="docs/assets/readme/hero-zh.svg" alt="LoopForge —— 从想法，到合入的代码。在沙箱对话工作区里与编码 Agent 协作，用 LOOP 固化交付流程，关键节点由人把关。" width="100%">
   </picture>
 </p>
-
-**Mantis Hub** 是此派生项目中供外部 Agent 协作的独立任务中心。参阅 [Mantis 启动和接入说明](mantis/README.md)。
 
 <p align="center">
   <a href="https://github.com/Tencent/LoopForge/actions/workflows/platform.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tencent/LoopForge/platform.yml?branch=main&label=CI&style=flat-square" alt="CI"></a>

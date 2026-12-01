@@ -456,6 +456,11 @@ func (e *Engine) retryContext(ctx context.Context, runID, nodeID, reason, humanC
 	if !ok {
 		return fmt.Errorf("run not found")
 	}
+	if domain.TerminalRunStatus(r.Status) {
+		if err := e.repo.RequireRunRestartable(runID); err != nil {
+			return err
+		}
+	}
 	if e.executes() && e.workspaceBlocked(r) {
 		return fmt.Errorf("run %s 的工作区绑定在 %s:%s，请在绑定实例上重试（或清理该 run 的 workspace 绑定后重试）", runID, r.WorkspaceHost, r.WorkspaceRoot)
 	}
@@ -717,6 +722,42 @@ func childRunIDs(r domain.Run) []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+// DispatchRunSettled requires both a terminal graph and stopped Runner work.
+// Cancel may set a run flag before the remote process has acknowledged it.
+func (e *Engine) DispatchRunSettled(run domain.Run) (bool, error) {
+	checked := map[string]bool{}
+	var visit func(domain.Run) (bool, error)
+	visit = func(current domain.Run) (bool, error) {
+		if current.ID == "" || !domain.TerminalRunStatus(current.Status) || current.HasActiveNode() {
+			return false, nil
+		}
+		if checked[current.ID] {
+			return true, nil
+		}
+		checked[current.ID] = true
+		outstanding, err := e.repo.OutstandingDispatchRunnerWork(current.ID)
+		if err != nil || outstanding {
+			return false, err
+		}
+		stored, err := e.repo.DispatchChildRunIDs(current.ID)
+		if err != nil {
+			return false, err
+		}
+		for _, childID := range append(childRunIDs(current), stored...) {
+			child, err := e.repo.RunWithNodes(childID)
+			if err != nil {
+				return false, err
+			}
+			settled, err := visit(child)
+			if err != nil || !settled {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	return visit(run)
 }
 
 func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpectation) error {

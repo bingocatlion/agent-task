@@ -1089,9 +1089,13 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 // run) is rolled back and retried with its bucket locked first, so a bucket
 // lock is never awaited while a run row is held.
 func (r *RunsRepo) writeRun(run domain.Run, expectedRevision ...int) error {
+	return r.writeRunWithDispatch(run, nil, expectedRevision...)
+}
+
+func (r *RunsRepo) writeRunWithDispatch(run domain.Run, dispatch *RunDispatch, expectedRevision ...int) error {
 	lockKey := ""
 	for attempt := 0; ; attempt++ {
-		err := r.writeRunOnce(run, lockKey, expectedRevision...)
+		err := r.writeRunOnce(run, lockKey, dispatch, expectedRevision...)
 		var need *admissionLockRequired
 		if errors.As(err, &need) && attempt < 3 {
 			lockKey = need.key
@@ -1101,14 +1105,14 @@ func (r *RunsRepo) writeRun(run domain.Run, expectedRevision ...int) error {
 	}
 }
 
-func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision ...int) error {
+func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *RunDispatch, expectedRevision ...int) error {
 	workspaceAdmission := run.UsesConversationWorkspace() && run.ExecutionContext.ParentRunID == "" &&
 		(run.Status == "running" || run.Status == "queued")
 	var opts []*sql.TxOptions
 	// Under MySQL REPEATABLE READ, a missing run ID takes a gap lock.
 	// A dispatch waiting on the workspace owner could then block the holder's
 	// insert. READ COMMITTED lets the owner row serialize these dispatches.
-	if lockKey != "" || workspaceAdmission {
+	if lockKey != "" || workspaceAdmission || dispatch != nil {
 		opts = r.admissionTxOptions()
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
@@ -1117,8 +1121,24 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, expectedRevision
 				return err
 			}
 		}
+		if dispatch != nil {
+			if err := tx.Create(dispatch).Error; err != nil {
+				if errors.Is(err, gorm.ErrDuplicatedKey) {
+					return errRunDispatchExists
+				}
+				return err
+			}
+		}
 		current, err := r.takeRunForUpdate(tx, run.ID)
 		if err == nil {
+			if dispatch != nil {
+				return fmt.Errorf("new dispatch run ID %q already exists", run.ID)
+			}
+			if domain.TerminalRunStatus(current.Status) && !domain.TerminalRunStatus(run.Status) {
+				if err := r.requireRunRestartable(tx, run.ID); err != nil {
+					return err
+				}
+			}
 			if len(expectedRevision) > 0 && current.Revision != expectedRevision[0] {
 				return ErrRunDecisionStale
 			}

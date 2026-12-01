@@ -12,6 +12,8 @@ export function createMantisClient(options: ClientOptions) {
 export type MantisClient = ReturnType<typeof createMantisClient>;
 export type { components, operations, paths } from "./generated/loopforge.js";
 export type {
+  DispatchedRun,
+  DispatchRunInput,
   Issue,
   IssueFilters,
   LogFilters,
@@ -41,14 +43,28 @@ export type {
 
 export type {
   HubAgent,
+  HubAgentScope,
   HubApi,
+  HubDispatchAction,
+  HubDispatchReceipt,
+  HubDispatchStatus,
+  HubDispatchSummary,
+  HubDispatchTarget,
+  HubDocument,
+  HubDocumentScope,
+  HubEffectiveRules,
   HubEvent,
   HubIdentity,
+  HubIssuedAgent,
   HubMemory,
   HubPlan,
   HubProject,
+  HubProjectDispatch,
   HubReview,
+  HubRuleTarget,
   HubStatus,
   HubTask,
+  HubTaskDependency,
   HubTaskDetail,
+  HubTaskDispatch,
 } from "./hub.js";

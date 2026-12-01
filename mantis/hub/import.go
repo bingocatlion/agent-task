@@ -176,7 +176,7 @@ func (s *Store) Pending(ctx context.Context, actor Actor, project, change string
 	if !validID(change) {
 		return nil, fault("VALIDATION", "A valid change is required.")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,spec_key,fingerprint FROM tasks WHERE project=? AND change_key=?
+	rows, err := s.db.QueryContext(ctx, `SELECT id,spec_key,fingerprint,attempt FROM tasks WHERE project=? AND change_key=?
 		AND status='done' AND spec_synced=0 ORDER BY position,id`, project, change)
 	if err != nil {
 		return nil, err
@@ -185,7 +185,7 @@ func (s *Store) Pending(ctx context.Context, actor Actor, project, change string
 	out := []PendingTask{}
 	for rows.Next() {
 		var p PendingTask
-		if err := rows.Scan(&p.TaskID, &p.Key, &p.Fingerprint); err != nil {
+		if err := rows.Scan(&p.TaskID, &p.Key, &p.Fingerprint, &p.SubmissionRevision); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -194,6 +194,15 @@ func (s *Store) Pending(ctx context.Context, actor Actor, project, change string
 }
 
 func (s *Store) Acknowledge(ctx context.Context, actor Actor, in SyncInput) (int, error) {
+	return s.updateWriteback(ctx, actor, in, false)
+}
+
+// RecordWritebackConflict records a mismatch while leaving the approval and pending writeback intact.
+func (s *Store) RecordWritebackConflict(ctx context.Context, actor Actor, in SyncInput) (int, error) {
+	return s.updateWriteback(ctx, actor, in, true)
+}
+
+func (s *Store) updateWriteback(ctx context.Context, actor Actor, in SyncInput, conflict bool) (int, error) {
 	if err := ownerOnly(actor); err != nil {
 		return 0, err
 	}
@@ -205,17 +214,32 @@ func (s *Store) Acknowledge(ctx context.Context, actor Actor, in SyncInput) (int
 	}
 	return inTx(ctx, s.db, func(tx *sql.Tx) (int, error) {
 		for _, p := range in.Tasks {
-			res, err := tx.ExecContext(ctx, `UPDATE tasks SET spec_synced=1 WHERE project=? AND change_key=?
-				AND id=? AND spec_key=? AND fingerprint=? AND status='done'`, in.Project, in.Change, p.TaskID, p.Key, p.Fingerprint)
+			var synced, recordedConflict bool
+			err := tx.QueryRowContext(ctx, `SELECT spec_synced,spec_sync_conflict FROM tasks
+				WHERE project=? AND change_key=? AND id=? AND spec_key=? AND fingerprint=? AND status='done'
+				AND (attempt=? OR (?=0 AND NOT EXISTS
+					(SELECT 1 FROM task_notes WHERE task_id=tasks.id AND kind='review_reject')))`,
+				in.Project, in.Change, p.TaskID, p.Key, p.Fingerprint, p.SubmissionRevision, p.SubmissionRevision).
+				Scan(&synced, &recordedConflict)
+			if errors.Is(err, sql.ErrNoRows) {
+				return 0, fault("CONFLICT", "The writeback report no longer matches an approved submission.")
+			}
 			if err != nil {
 				return 0, err
 			}
-			n, err := res.RowsAffected()
-			if err != nil {
+			if synced || (conflict && recordedConflict) {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET spec_synced=?,spec_sync_conflict=? WHERE id=?`,
+				!conflict, conflict, p.TaskID); err != nil {
 				return 0, err
 			}
-			if n != 1 {
-				return 0, fault("CONFLICT", "An acknowledgement no longer matches an approved task.")
+			kind := "spec_synced"
+			if conflict {
+				kind = "spec_sync_conflict"
+			}
+			if err := event(ctx, tx, in.Project, p.TaskID, actor.ID, kind, "done", s.now().UnixMilli()); err != nil {
+				return 0, err
 			}
 		}
 		return len(in.Tasks), nil

@@ -25,15 +25,31 @@ type reviewReply struct {
 }
 
 type httpAPI struct {
-	store    *Store
-	ownerKey string
+	store           *Store
+	ownerKey        string
+	managedDispatch bool
+	dispatchStep    DispatchStep
+	dispatchControl DispatchControlStep
 }
 
 func NewHandler(store *Store, ownerKey string) (http.Handler, error) {
-	if !validOwnerKey(ownerKey) {
+	return newHandler(&httpAPI{store: store, ownerKey: ownerKey})
+}
+
+// DispatchStep executes one reconciliation step using server-held platform credentials.
+type DispatchStep func(context.Context, Actor, DispatchInput) (Dispatch, error)
+type DispatchControlStep func(context.Context, Actor, DispatchControlInput) (Dispatch, error)
+
+// NewManagedHandler keeps platform writes and verified results on the server.
+func NewManagedHandler(store *Store, ownerKey string, dispatch DispatchStep, control DispatchControlStep) (http.Handler, error) {
+	return newHandler(&httpAPI{store: store, ownerKey: ownerKey, managedDispatch: true, dispatchStep: dispatch, dispatchControl: control})
+}
+
+func newHandler(api *httpAPI) (http.Handler, error) {
+	if !validOwnerKey(api.ownerKey) {
 		return nil, errors.New("MANTIS_OWNER_TOKEN must have at least 32 non-whitespace characters")
 	}
-	api := &httpAPI{store, ownerKey}
+	store := api.store
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -90,19 +106,53 @@ func (a *httpAPI) restRoutes() http.Handler {
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks/{task}", read(func(ctx context.Context, a Actor, r *http.Request) (TaskDetail, error) {
 		return s.GetTask(ctx, a, r.PathValue("project"), r.PathValue("task"))
 	}))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks/{task}/dispatch", read(func(ctx context.Context, actor Actor, r *http.Request) (TaskDispatchView, error) {
+		return s.TaskDispatch(ctx, actor, r.PathValue("project"), r.PathValue("task"))
+	}))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/dispatches", read(func(ctx context.Context, actor Actor, r *http.Request) ([]ProjectDispatchView, error) {
+		return s.ProjectDispatches(ctx, actor, r.PathValue("project"))
+	}))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/next", action(s.ClaimNext))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/heartbeat", action(s.Heartbeat))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/snapshot", action(s.SaveSnapshot))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/handoff", action(s.Handoff))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/review", action(s.Review))
-	m.HandleFunc("POST "+APIPrefix+"/dispatches/reserve", action(s.ReserveDispatch))
-	m.HandleFunc("POST "+APIPrefix+"/dispatches/update", action(s.UpdateDispatch))
+	m.HandleFunc("POST "+APIPrefix+"/dispatches/bindings", action(s.PutDispatchBinding))
+	m.HandleFunc("POST "+APIPrefix+"/dispatches/auto-policy", action(s.PutAutoDispatchPolicy))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/dispatch-auto", read(func(ctx context.Context, a Actor, r *http.Request) (AutoDispatchPolicy, error) {
+		return s.AutoDispatchPolicy(ctx, a, r.PathValue("project"))
+	}))
+	if !a.managedDispatch {
+		m.HandleFunc("POST "+APIPrefix+"/dispatches/reserve", action(s.ReserveDispatch))
+		m.HandleFunc("POST "+APIPrefix+"/dispatches/update", action(s.UpdateDispatch))
+	}
+	if a.managedDispatch {
+		m.HandleFunc("POST "+APIPrefix+"/dispatches/submit", action(func(ctx context.Context, actor Actor, in DispatchInput) (Dispatch, error) {
+			if a.dispatchStep == nil {
+				return Dispatch{}, fault("CONFLICT", "This Hub has no configured execution platform.")
+			}
+			return a.dispatchStep(ctx, actor, in)
+		}))
+		m.HandleFunc("POST "+APIPrefix+"/dispatches/reconcile", action(func(ctx context.Context, actor Actor, in DispatchControlInput) (Dispatch, error) {
+			if err := ownerOnly(actor); err != nil {
+				return Dispatch{}, err
+			}
+			if a.dispatchControl == nil {
+				return Dispatch{}, fault("CONFLICT", "This Hub has no configured execution platform.")
+			}
+			return a.dispatchControl(ctx, actor, in)
+		}))
+	}
 	m.HandleFunc("POST "+APIPrefix+"/openspec/import", action(s.Import))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/changes/{change}/pending", read(func(ctx context.Context, a Actor, r *http.Request) ([]PendingTask, error) {
 		return s.Pending(ctx, a, r.PathValue("project"), r.PathValue("change"))
 	}))
 	m.HandleFunc("POST "+APIPrefix+"/openspec/ack", action(func(ctx context.Context, a Actor, in SyncInput) (reviewReply, error) {
 		n, err := s.Acknowledge(ctx, a, in)
+		return reviewReply{n}, err
+	}))
+	m.HandleFunc("POST "+APIPrefix+"/openspec/conflict", action(func(ctx context.Context, a Actor, in SyncInput) (reviewReply, error) {
+		n, err := s.RecordWritebackConflict(ctx, a, in)
 		return reviewReply{n}, err
 	}))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/agents", read(func(ctx context.Context, a Actor, r *http.Request) ([]Presence, error) {
@@ -207,7 +257,7 @@ func (a *httpAPI) mcpHandler() http.Handler {
 	tool(srv, "heartbeat", "Renew an active task lease.", s.Heartbeat)
 	tool(srv, "save_snapshot", "Store resumable work and renew its lease.", s.SaveSnapshot)
 	tool(srv, "handoff", "Commit a handoff with a stable request_id; optionally claim another task.", s.Handoff)
-	tool(srv, "review_task", "Approve or reject a task with an Owner credential.", s.Review)
+	tool(srv, "review_task", "Approve or reject a task with an Owner credential, the inspected submission revision, and a stable review request ID.", s.Review)
 	tool(srv, "get_resume_context", "Read a task, the newest snapshot and its notes.", func(ctx context.Context, a Actor, in taskInput) (TaskDetail, error) {
 		return s.GetTask(ctx, a, in.Project, in.TaskID)
 	})

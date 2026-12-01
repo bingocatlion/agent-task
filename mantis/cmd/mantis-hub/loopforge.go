@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -19,10 +20,13 @@ const loopForgeRuns = "/api/runs"
 
 type loopForgeRun struct {
 	ID               string                    `json:"id"`
+	WorkflowID       string                    `json:"workflowId"`
 	Status           string                    `json:"status"`
+	Settled          bool                      `json:"dispatchSettled"`
 	Nodes            map[string]*loopForgeNode `json:"nodes"`
 	ExecutionContext struct {
-		RunnerID string `json:"executionRunnerId"`
+		RunnerID  string `json:"executionRunnerId"`
+		ProjectID string `json:"projectId"`
 	} `json:"executionContext"`
 }
 
@@ -32,25 +36,106 @@ type loopForgeNode struct {
 	Error  string `json:"error"`
 }
 
-// startLoopForgeRun uses the public run API. This endpoint must never be retried automatically.
+// startLoopForgeRun creates or replays the exact project-scoped dispatch key.
 func startLoopForgeRun(ctx context.Context, c apiClient, in hub.DispatchInput, task hub.Dispatch) (loopForgeRun, error) {
+	if !task.KeyedCreation() || task.Target == nil || task.Target.RunnerID == "" ||
+		task.Target.BaseURL != c.base || task.Target.PlatformProject != in.PlatformProject || task.Target.WorkflowID != in.WorkflowID {
+		return loopForgeRun{}, errors.New("Hub returned no matching Runner binding for this dispatch")
+	}
 	payload := struct {
-		WorkflowID string `json:"workflowId"`
-		ProjectID  string `json:"projectId"`
-		Input      string `json:"input"`
+		WorkflowID  string `json:"workflowId"`
+		ProjectID   string `json:"projectId"`
+		Input       string `json:"input"`
+		RunnerID    string `json:"runnerId"`
+		DispatchKey string `json:"dispatchKey"`
 	}{
-		WorkflowID: in.WorkflowID, ProjectID: in.PlatformProject,
-		Input: fmt.Sprintf("Mantis Hub task %s (project %s, attempt %d, dispatch %s)\n\n%s",
-			task.TaskID, in.Project, task.Attempt, in.RequestID, task.Title),
+		WorkflowID: task.Target.WorkflowID, ProjectID: task.Target.PlatformProject,
+		Input: task.Input, RunnerID: task.Target.RunnerID, DispatchKey: task.Key,
 	}
 	var run loopForgeRun
-	if err := callLoopForge(ctx, c, http.MethodPost, loopForgeRuns, payload, http.StatusCreated, &run); err != nil {
+	if err := callLoopForge(ctx, c, http.MethodPost, loopForgeRuns+"/dispatch", payload, http.StatusCreated, &run); err != nil {
 		return run, err
 	}
-	if run.ID == "" {
-		return run, errors.New("LoopForge returned no run ID")
+	if !run.matchesDispatch(task) {
+		return loopForgeRun{}, errors.New("LoopForge returned a run outside the dispatch binding")
 	}
 	return run, nil
+}
+
+var (
+	errLoopForgeDispatchMissing = errors.New("LoopForge has no run for this dispatch key")
+	errLoopForgeDispatchSealed  = errors.New("LoopForge sealed this key before run creation")
+)
+
+func getLoopForgeRunByDispatch(ctx context.Context, c apiClient, d hub.Dispatch) (loopForgeRun, error) {
+	return loopForgeKeyOperation(ctx, c, d, false)
+}
+
+func loopForgeKeyOperation(ctx context.Context, c apiClient, d hub.Dispatch, seal bool) (loopForgeRun, error) {
+	var run loopForgeRun
+	if d.Target == nil || d.Target.BaseURL != c.base {
+		return run, errors.New("dispatch is missing its authorized execution target")
+	}
+	key, project := url.PathEscape(d.Key), url.QueryEscape(d.Target.PlatformProject)
+	method, path := http.MethodGet, loopForgeRuns+"/by-dispatch-key/"+key
+	if seal {
+		method, path = http.MethodPost, loopForgeRuns+"/dispatch/"+key+"/seal"
+	}
+	err := callLoopForge(ctx, c, method, path+"?projectId="+project, nil, http.StatusOK, &run)
+	if err != nil {
+		var status *loopForgeHTTPError
+		if errors.As(err, &status) {
+			if status.status == http.StatusNotFound && status.code == "dispatch_not_found" {
+				return run, errLoopForgeDispatchMissing
+			}
+			if status.status == http.StatusGone && status.code == "dispatch_key_sealed" {
+				return run, errLoopForgeDispatchSealed
+			}
+		}
+		return run, err
+	}
+	if !run.matchesDispatch(d) {
+		return loopForgeRun{}, errors.New("LoopForge returned a run outside the dispatch binding")
+	}
+	return run, nil
+}
+
+func cancelLoopForgeRun(ctx context.Context, c apiClient, runID string) error {
+	var result struct {
+		OK bool `json:"ok"`
+	}
+	if err := callLoopForge(ctx, c, http.MethodPost, loopForgeRuns+"/"+url.PathEscape(runID)+"/cancel", nil, http.StatusOK, &result); err != nil {
+		return err
+	}
+	if !result.OK {
+		return errors.New("LoopForge did not acknowledge the cancellation request")
+	}
+	return nil
+}
+
+func loopForgeRunnerReady(ctx context.Context, c apiClient, target hub.DispatchBinding) (bool, error) {
+	if target.BaseURL != c.base {
+		return false, errors.New("dispatch binding does not match the configured platform")
+	}
+	var runners []struct {
+		ID              string `json:"id"`
+		Status          string `json:"status"`
+		CanUseInProject bool   `json:"canUseInProject"`
+	}
+	if err := callLoopForge(ctx, c, http.MethodGet, "/api/runners?projectId="+url.QueryEscape(target.PlatformProject), nil, http.StatusOK, &runners); err != nil {
+		return false, err
+	}
+	for _, runner := range runners {
+		if runner.ID == target.RunnerID && runner.Status == "online" && runner.CanUseInProject {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (r loopForgeRun) matchesDispatch(d hub.Dispatch) bool {
+	return d.Target != nil && r.ID != "" && r.WorkflowID == d.Target.WorkflowID &&
+		r.ExecutionContext.ProjectID == d.Target.PlatformProject && r.ExecutionContext.RunnerID == d.Target.RunnerID
 }
 
 // getLoopForgeRun reads the exact run previously returned by LoopForge.
@@ -61,6 +146,15 @@ func getLoopForgeRun(ctx context.Context, c apiClient, id string) (loopForgeRun,
 		err = errors.New("LoopForge returned a different run ID")
 	}
 	return run, err
+}
+
+type loopForgeHTTPError struct {
+	status int
+	code   string
+}
+
+func (e *loopForgeHTTPError) Error() string {
+	return fmt.Sprintf("LoopForge returned HTTP %d", e.status)
 }
 
 // callLoopForge sends the platform credential only to the configured base URL.
@@ -85,9 +179,19 @@ func callLoopForge(ctx context.Context, c apiClient, method, path string, input 
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			slog.Debug("LoopForge response body close failed", "error", err)
+		}
+	}()
 	if resp.StatusCode != status {
-		return fmt.Errorf("LoopForge returned HTTP %d", resp.StatusCode)
+		var payload struct {
+			Code string `json:"code"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&payload); err != nil {
+			return &loopForgeHTTPError{status: resp.StatusCode}
+		}
+		return &loopForgeHTTPError{status: resp.StatusCode, code: payload.Code}
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(result)
 }

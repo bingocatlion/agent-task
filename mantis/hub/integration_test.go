@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -74,6 +76,59 @@ func exercise[T any](t *testing.T, client *mcp.ClientSession, name string, input
 	out, err := call[T](t.Context(), client, name, input)
 	requireNoError(t, err)
 	return out
+}
+
+func readEvents(t *testing.T, serverURL, project string, after int64, credential string) hub.EventPage {
+	t.Helper()
+	path := hub.APIPrefix + "/projects/" + url.PathEscape(project) + "/events?after=" + strconv.FormatInt(after, 10)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, serverURL+path, nil)
+	requireNoError(t, err)
+	client := &http.Client{Transport: bearerTransport(credential), Timeout: time.Second}
+	response, err := client.Do(req)
+	requireNoError(t, err)
+	defer func() { requireNoError(t, response.Body.Close()) }()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("event feed HTTP status = %d, want 200", response.StatusCode)
+	}
+	var page hub.EventPage
+	requireNoError(t, json.NewDecoder(response.Body).Decode(&page))
+	return page
+}
+
+func TestReview_RejectsExecutionIdentity_WhenItSubmitsTheTask(t *testing.T) {
+	f := newDispatchFixture(t)
+	owner, err := f.store.Authenticate(t.Context(), dispatchOwner, dispatchOwner)
+	requireNoError(t, err)
+	issued, err := f.store.CreateAgent(t.Context(), owner, hub.AgentInput{Project: "demo", Name: "Admin Agent", Scope: "admin"})
+	requireNoError(t, err)
+	actor, err := f.store.Authenticate(t.Context(), issued.Token, dispatchOwner)
+	requireNoError(t, err)
+	claim, err := f.store.ClaimNext(t.Context(), actor, hub.ClaimInput{Project: "demo"})
+	requireNoError(t, err)
+	if claim == nil {
+		t.Fatal("fixture did not provide a claim")
+	}
+	_, err = f.store.Handoff(t.Context(), actor, hub.HandoffInput{
+		LeaseInput: hub.LeaseInput{Project: claim.Project, TaskID: claim.ID, ClaimToken: claim.Token},
+		ToStatus:   "review", Note: "candidate ready", RequestID: "submit-review",
+	})
+	requireNoError(t, err)
+	server := httptest.NewServer(f.server)
+	t.Cleanup(server.Close)
+	reviewer := connect(t, server.URL, issued.Token)
+
+	_, err = call[hub.TaskDetail](t.Context(), reviewer, "review_task", hub.ReviewInput{
+		Project: claim.Project, TaskID: claim.ID, Verdict: "approve",
+	})
+
+	if hub.PublicFault(err).Code != "FORBIDDEN" {
+		t.Fatalf("review by the execution identity returned %v, want FORBIDDEN", err)
+	}
+	task, err := f.store.GetTask(t.Context(), owner, claim.Project, claim.ID)
+	requireNoError(t, err)
+	if task.Status != "review" {
+		t.Fatalf("task status after denied review = %q, want review", task.Status)
+	}
 }
 
 func TestConcurrentAgentHandoffAndOpenSpecWriteback(t *testing.T) {
@@ -190,6 +245,21 @@ func TestConcurrentAgentHandoffAndOpenSpecWriteback(t *testing.T) {
 	if hub.PublicFault(err).Code != "LEASE_LOST" {
 		t.Fatalf("old heartbeat = %v", err)
 	}
+	beforeStale := readEvents(t, server.URL, "mantis", 0, a.Token)
+	_, err = call[hub.TaskDetail](ctx, first.client, "save_snapshot", hub.SnapshotInput{
+		LeaseInput: oldLease,
+		Snapshot:   hub.Snapshot{NextStep: "obsolete work from a previous attempt"},
+	})
+	if hub.PublicFault(err).Code != "LEASE_LOST" {
+		t.Fatalf("old lease changed a snapshot: %v", err)
+	}
+	unchanged := exercise[hub.TaskDetail](t, parallel.client, "get_resume_context", map[string]string{"project": "mantis", "task_id": resume.ID})
+	if unchanged.Snapshot == nil || unchanged.Snapshot.NextStep != firstSnapshot.NextStep {
+		t.Fatalf("old snapshot write changed the resume context: %+v", unchanged.Snapshot)
+	}
+	if page := readEvents(t, server.URL, "mantis", beforeStale.Next, a.Token); len(page.Items) != 0 || page.Next != beforeStale.Next {
+		t.Fatalf("rejected snapshot published events: %+v", page)
+	}
 	in := hub.HandoffInput{LeaseInput: lease(resume), ToStatus: "review", Note: "candidate ready", ClaimNext: true, RequestID: "first-review"}
 	handoff := exercise[hub.HandoffResult](t, parallel.client, "handoff", in)
 	if handoff.Task.Status != "review" || handoff.Task.Notes[len(handoff.Task.Notes)-1].Body != in.Note || handoff.Next == nil || handoff.Next.SpecKey != "1.2" {
@@ -203,8 +273,25 @@ func TestConcurrentAgentHandoffAndOpenSpecWriteback(t *testing.T) {
 	if replay.Next == nil || replay.Next.Token != handoff.Next.Token {
 		t.Fatal("handoff replay changed the next lease")
 	}
+	if page := readEvents(t, server.URL, "mantis", beforeStale.Next, a.Token); len(page.Items) == 0 || page.Next <= beforeStale.Next {
+		t.Fatalf("event continuation did not expose the committed handoff: %+v", page)
+	}
+	beforeRejection := readEvents(t, server.URL, "mantis", 0, a.Token)
 	_, err = store.Review(ctx, owner, hub.ReviewInput{Project: "mantis", TaskID: resume.ID, Verdict: "reject", Note: "add test"})
 	requireNoError(t, err)
+	downstream := exercise[hub.TaskDetail](t, parallel.client, "get_resume_context", map[string]string{
+		"project": "mantis", "task_id": handoff.Next.ID,
+	})
+	var downstreamNote, downstreamEvent bool
+	for _, note := range downstream.Notes {
+		downstreamNote = downstreamNote || note.Kind == "dependency_reopened"
+	}
+	for _, event := range readEvents(t, server.URL, "mantis", beforeRejection.Next, a.Token).Items {
+		downstreamEvent = downstreamEvent || (event.TaskID == downstream.ID && event.Kind == "dependency_reopened")
+	}
+	if downstream.Status != "doing" || !downstreamNote || !downstreamEvent {
+		t.Fatalf("downstream task did not retain its status and show upstream rework: %+v", downstream)
+	}
 	if exercise[*hub.Claim](t, first.client, "next_task", query) != nil {
 		t.Fatal("different agent claimed a task reserved for rework")
 	}
@@ -213,8 +300,23 @@ func TestConcurrentAgentHandoffAndOpenSpecWriteback(t *testing.T) {
 		t.Fatalf("rework not prioritized: %+v", rework)
 	}
 	exercise[hub.HandoffResult](t, parallel.client, "handoff", hub.HandoffInput{LeaseInput: lease(rework), ToStatus: "review", Note: "fixed", RequestID: "rework-review"})
-	_, err = store.Review(ctx, owner, hub.ReviewInput{Project: "mantis", TaskID: resume.ID, Verdict: "approve"})
+	approval := exercise[hub.TaskDetail](t, connect(t, server.URL, ownerToken), "review_task", hub.ReviewInput{
+		Project: "mantis", TaskID: resume.ID, Verdict: "approve",
+		ExpectedRevision: &rework.Attempt, RequestID: "approve-rework",
+	})
+	if approval.Status != "done" || approval.SubmissionRevision != rework.Attempt {
+		t.Fatalf("wrong submission approved via MCP: %+v", approval.Task)
+	}
+	reimported, err := store.Import(ctx, owner, hub.ImportInput{Project: "mantis", Change: "ada", Entries: entries})
 	requireNoError(t, err)
+	if len(reimported) != 3 || reimported[0].ID != resume.ID || reimported[0].Status != "done" ||
+		reimported[1].ID != handoff.Next.ID || reimported[1].Status != "doing" {
+		t.Fatalf("reimport did not preserve the approval and running task: %+v", reimported)
+	}
+	plans := exercise[[]hub.Plan](t, parallel.client, "list_plans", hub.Project{ID: "mantis"})
+	if len(plans) != 1 || plans[0].Goal != "Plan A" || plans[0].TaskCount != 3 {
+		t.Fatalf("reimport changed the original plan goal or duplicated tasks: %+v", plans)
+	}
 	pending, err := store.Pending(ctx, owner, "mantis", "ada")
 	requireNoError(t, err)
 	if len(pending) != 1 || pending[0].Key != "1.1" {
@@ -257,6 +359,10 @@ func TestConcurrentAgentHandoffAndOpenSpecWriteback(t *testing.T) {
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("revoked bearer returned %d", response.StatusCode)
+	}
+	clock.Add((30 * 24 * time.Hour).Milliseconds())
+	if _, err := store.Authenticate(ctx, b.Token, ownerToken); hub.PublicFault(err).Code != "UNAUTHORIZED" {
+		t.Fatalf("expired credential survived: %v", err)
 	}
 }
 
@@ -335,6 +441,59 @@ func TestProjectRulesMemoryAndCredentials(t *testing.T) {
 	requireNoError(t, err)
 	if len(agents) != 2 || agents[0].LastUsed == nil || agents[1].LastUsed == nil {
 		t.Fatalf("presence missing usage: %+v", agents)
+	}
+	requireNoError(t, store.RevokeAgent(ctx, owner, reader.ID))
+	queryRules := hub.RuleQuery{Project: "a", Target: "claude"}
+	if rules, err := call[hub.EffectiveRules](ctx, readSession, "get_rules", queryRules); err == nil || len(rules.Rules) != 0 {
+		t.Fatalf("revoked Agent received project rules over its existing MCP client: %+v, %v", rules, err)
+	}
+	if rules := exercise[hub.EffectiveRules](t, current, "get_rules", queryRules); len(rules.Rules) != 1 || rules.Rules[0].Version != v1.Version {
+		t.Fatalf("revocation affected another Agent's access: %+v", rules)
+	}
+}
+
+func TestLeaseExpiryBlocksAtRetryLimit(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 11, 30, 4, 0, 0, 0, time.UTC)
+	store, err := hub.Open(filepath.Join(t.TempDir(), "hub.db"), hub.Options{Now: func() time.Time { return now }})
+	requireNoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	requireNoError(t, store.Init(ctx))
+	owner, err := store.Authenticate(ctx, ownerToken, ownerToken)
+	requireNoError(t, err)
+	const project = "retry-limit"
+	_, err = store.CreateProject(ctx, owner, hub.Project{ID: project})
+	requireNoError(t, err)
+	issued, err := store.CreateAgent(ctx, owner, hub.AgentInput{Project: project, Name: "Expiring Agent"})
+	requireNoError(t, err)
+	agent, err := store.Authenticate(ctx, issued.Token, ownerToken)
+	requireNoError(t, err)
+	tasks, err := store.Import(ctx, owner, hub.ImportInput{Project: project, Change: "example", Entries: []hub.ImportEntry{
+		{Key: "1.1", Title: "Retry me", Fingerprint: strings.Repeat("a", 64)},
+	}})
+	requireNoError(t, err)
+	for attempt, status := range []string{"todo", "todo", "todo", "todo", "blocked"} {
+		claim, err := store.ClaimNext(ctx, agent, hub.ClaimInput{Project: project})
+		requireNoError(t, err)
+		if claim == nil || claim.ID != tasks[0].ID || claim.Attempt != attempt+1 {
+			t.Fatalf("missing claim for attempt %d: %+v", attempt+1, claim)
+		}
+		now = now.Add(hub.DefaultLease)
+		reaped, err := store.Reap(ctx)
+		requireNoError(t, err)
+		detail, err := store.GetTask(ctx, owner, project, claim.ID)
+		requireNoError(t, err)
+		if reaped != 1 || detail.Status != status || detail.ClaimedBy != "" || detail.LeaseUntil != nil {
+			t.Fatalf("reap attempt %d: released %d, want status %q and no lease: %+v", attempt+1, reaped, status, detail)
+		}
+		if len(detail.Notes) == 0 || detail.Notes[len(detail.Notes)-1].Kind != "lease_expired" {
+			t.Fatalf("no lease-expiry note on attempt %d: %+v", attempt+1, detail.Notes)
+		}
+	}
+	next, err := store.ClaimNext(ctx, agent, hub.ClaimInput{Project: project})
+	requireNoError(t, err)
+	if next != nil {
+		t.Fatalf("blocked task was offered again: %+v", next)
 	}
 }
 

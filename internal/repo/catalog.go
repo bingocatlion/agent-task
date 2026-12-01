@@ -1148,6 +1148,9 @@ func normalizeSandboxProfile(profile domain.SandboxProfile) domain.SandboxProfil
 }
 
 func normalizeWorkflowDefinition(workflow domain.WorkflowDefinition) domain.WorkflowDefinition {
+	if workflow.Edges == nil {
+		workflow.Edges = []domain.WorkflowEdge{}
+	}
 	if workflow.AutoSelectSandbox {
 		workflow.SandboxProfileID = ""
 	} else if strings.TrimSpace(workflow.SandboxProfileID) == "" {

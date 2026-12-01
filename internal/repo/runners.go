@@ -829,6 +829,8 @@ func (r *RunnersRepo) CancelRunnerTask(id string, now time.Time) error {
 	})
 }
 
+const runnerTaskLeaseExpired = "lease expired"
+
 // ExpireRunnerTasks recovers tasks whose lease was never renewed (runner
 // slept, crashed, or lost network). Retryable tasks go back to QUEUED;
 // exhausted tasks fail. Returns the recovered tasks for observability.
@@ -847,7 +849,7 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 				task.Status = domain.RunnerTaskQueued
 			} else {
 				task.Status = domain.RunnerTaskFailed
-				task.Error = "lease expired"
+				task.Error = runnerTaskLeaseExpired
 				completed := now
 				task.CompletedAt = &completed
 				scrubRunnerTaskCredentials(&task)
@@ -864,6 +866,23 @@ func (r *RunnersRepo) ExpireRunnerTasks(now time.Time) ([]domain.RunnerTask, err
 		return nil
 	})
 	return recovered, err
+}
+
+// OutstandingDispatchRunnerWork includes terminal-looking rows produced by
+// lease expiry. A lost connection is not an acknowledgement from the Runner.
+func (r *RunnersRepo) OutstandingDispatchRunnerWork(runID string) (bool, error) {
+	run, failure := "JSON_EXTRACT(payload, '$.runId')", "JSON_EXTRACT(payload, '$.error')"
+	if r.isMySQL() {
+		run, failure = "JSON_UNQUOTE("+run+")", "JSON_UNQUOTE("+failure+")"
+	}
+	active := []string{domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning}
+	var row struct{ ID string }
+	err := r.DB.Model(&runnerTaskRow{}).Select("id").Where(run+" = ?", runID).
+		Where("(status IN ? OR (status = ? AND "+failure+" = ?))", active, domain.RunnerTaskFailed, runnerTaskLeaseExpired).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // AppendRunnerTaskEvents stores batched runner output. (task_id, seq) is the

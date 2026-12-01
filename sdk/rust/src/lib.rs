@@ -1,4 +1,6 @@
-//! Typed REST client for the Mantis Hub.
+//! Typed REST clients for Mantis Hub and the execution platform.
+
+pub mod platform;
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -9,24 +11,31 @@ const API: &[&str] = &["api", "hub", "v1"];
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("invalid Hub endpoint: {0}")]
+    #[error("invalid Mantis endpoint: {0}")]
     Endpoint(#[from] url::ParseError),
-    #[error("invalid Hub client configuration: {0}")]
+    #[error("invalid Mantis client configuration: {0}")]
     Configuration(&'static str),
-    #[error("Hub transport failed")]
+    #[error("Mantis transport failed")]
     Transport(#[source] reqwest::Error),
-    #[error("Hub {code}, HTTP {status}: {message}")]
+    #[error("Mantis {code}, HTTP {status}: {message}")]
     Api {
         status: u16,
         code: String,
         message: String,
     },
+    #[error("the execution platform returned a run outside the expected project")]
+    ProjectMismatch,
+    #[error("the execution platform returned different run coordinates")]
+    RunMismatch,
+    #[error("the artifact is not listed on the selected run")]
+    ArtifactNotFound,
 }
 
 #[derive(Debug, Deserialize)]
 struct Fault {
-    code: String,
-    message: String,
+    code: Option<String>,
+    #[serde(alias = "error")]
+    message: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -149,6 +158,17 @@ pub struct HandoffResult {
     pub next: Option<Claim>,
 }
 
+/// A verdict tied to the exact task submission the reviewer inspected.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReviewSubmission<'a> {
+    pub project: &'a str,
+    pub task_id: &'a str,
+    pub verdict: &'a str,
+    pub note: &'a str,
+    pub expected_submission_revision: u64,
+    pub review_request_id: &'a str,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Event {
     pub cursor: u64,
@@ -208,15 +228,14 @@ pub struct Memory {
 }
 
 #[derive(Clone)]
-pub struct HubClient {
+struct Transport {
     base: Url,
     token: String,
     http: reqwest::Client,
 }
 
-impl HubClient {
-    /// Creates one client for an HTTP loopback or HTTPS Hub endpoint.
-    pub fn new(base: &str, token: impl Into<String>) -> Result<Self, Error> {
+impl Transport {
+    fn new(base: &str, token: impl Into<String>) -> Result<Self, Error> {
         let base = Url::parse(base)?;
         let loopback = match base.host() {
             Some(Host::Domain(name)) => name == "localhost",
@@ -231,7 +250,7 @@ impl HubClient {
             || base.query().is_some()
             || base.fragment().is_some()
         {
-            return Err(Error::Configuration("use HTTPS for remote Hub URLs"));
+            return Err(Error::Configuration("use HTTPS for remote Mantis URLs"));
         }
         let token = token.into();
         if token.is_empty() || token.chars().any(char::is_whitespace) {
@@ -246,13 +265,13 @@ impl HubClient {
         Ok(Self { base, token, http })
     }
 
-    fn endpoint(&self, fields: &[&str]) -> Result<Url, Error> {
+    fn endpoint(&self, root: &[&str], fields: &[&str]) -> Result<Url, Error> {
         let mut url = self.base.clone();
         {
             let mut path = url
                 .path_segments_mut()
                 .map_err(|_| Error::Configuration("URL has no path"))?;
-            path.pop_if_empty().extend(API);
+            path.pop_if_empty().extend(root);
             for field in fields {
                 if field.is_empty() || *field == "." || *field == ".." {
                     return Err(Error::Configuration("invalid path segment"));
@@ -263,12 +282,12 @@ impl HubClient {
         Ok(url)
     }
 
-    async fn send<T: DeserializeOwned>(
+    async fn request(
         &self,
         method: Method,
         url: Url,
         body: Option<&impl Serialize>,
-    ) -> Result<T, Error> {
+    ) -> Result<reqwest::Response, Error> {
         let mut request = self.http.request(method, url).bearer_auth(&self.token);
         if let Some(body) = body {
             request = request.json(body);
@@ -276,21 +295,51 @@ impl HubClient {
         let response = request.send().await.map_err(Error::Transport)?;
         let status = response.status();
         if !status.is_success() {
-            let fault = response.json::<Fault>().await.unwrap_or_else(|_| Fault {
-                code: "HTTP_ERROR".into(),
-                message: "The Hub returned an unexpected response.".into(),
-            });
+            let fault = response.json::<Fault>().await.ok();
+            let (code, message) = fault.map_or((None, None), |fault| (fault.code, fault.message));
             return Err(Error::Api {
                 status: status.as_u16(),
-                code: fault.code,
-                message: fault.message,
+                code: code.unwrap_or_else(|| "HTTP_ERROR".into()),
+                message: message
+                    .unwrap_or_else(|| "Mantis returned an unexpected response.".into()),
             });
         }
-        response.json().await.map_err(Error::Transport)
+        Ok(response)
+    }
+
+    async fn json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        url: Url,
+        body: Option<&impl Serialize>,
+    ) -> Result<T, Error> {
+        self.request(method, url, body)
+            .await?
+            .json()
+            .await
+            .map_err(Error::Transport)
+    }
+}
+
+pub struct HubClient {
+    transport: Transport,
+}
+
+impl HubClient {
+    /// Creates one client for an HTTP loopback or HTTPS Hub endpoint.
+    pub fn new(base: &str, token: impl Into<String>) -> Result<Self, Error> {
+        Ok(Self {
+            transport: Transport::new(base, token)?,
+        })
+    }
+
+    fn endpoint(&self, fields: &[&str]) -> Result<Url, Error> {
+        self.transport.endpoint(API, fields)
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &[&str]) -> Result<T, Error> {
-        self.send(Method::GET, self.endpoint(path)?, None::<&()>)
+        self.transport
+            .json(Method::GET, self.endpoint(path)?, None::<&()>)
             .await
     }
 
@@ -299,7 +348,8 @@ impl HubClient {
         path: &[&str],
         body: &impl Serialize,
     ) -> Result<T, Error> {
-        self.send(Method::POST, self.endpoint(path)?, Some(body))
+        self.transport
+            .json(Method::POST, self.endpoint(path)?, Some(body))
             .await
     }
 
@@ -378,12 +428,22 @@ impl HubClient {
         .await
     }
 
+    /// Submits or safely retries an independent review of a known task attempt.
+    pub async fn review_submission(
+        &self,
+        input: &ReviewSubmission<'_>,
+    ) -> Result<TaskDetail, Error> {
+        self.post(&["tasks", "review"], input).await
+    }
+
     pub async fn events(&self, project: &str, after: u64) -> Result<EventPage, Error> {
         let mut endpoint = self.endpoint(&["projects", project, "events"])?;
         endpoint
             .query_pairs_mut()
             .append_pair("after", &after.to_string());
-        self.send(Method::GET, endpoint, None::<&()>).await
+        self.transport
+            .json(Method::GET, endpoint, None::<&()>)
+            .await
     }
 
     pub async fn plans(&self, project: &str) -> Result<Vec<Plan>, Error> {

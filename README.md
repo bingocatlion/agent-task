@@ -1,11 +1,17 @@
+# Mantis
+
+**Mantis** is this Go product fork of Tencent LoopForge. Mantis Hub is its standalone Agent task center. The Mantis execution platform uses the upstream LOOP workflows and Runner.
+
+[Hub quickstart](mantis/README.md) · [Product plan](docs/mantis/product.md) · [Go architecture](docs/mantis/architecture.md) · [Detailed design](docs/mantis/detailed-design.md) · [Go development guide](docs/mantis/development.md) · [MVP OpenSpec](openspec/changes/complete-mantis-go-mvp/tasks.md)
+
+## Upstream LoopForge overview
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-en-dark.svg">
     <img src="docs/assets/readme/hero-en.svg" alt="LoopForge — From idea to merged code. Chat with coding agents in sandboxed workspaces, run repeatable LOOPs, and approve what ships." width="100%">
   </picture>
 </p>
-
-**Mantis Hub** provides a standalone task center for external Agents in this fork. See the [Mantis quickstart](mantis/README.md).
 
 <p align="center">
   <a href="https://github.com/Tencent/LoopForge/actions/workflows/platform.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tencent/LoopForge/platform.yml?branch=main&label=CI&style=flat-square" alt="CI"></a>

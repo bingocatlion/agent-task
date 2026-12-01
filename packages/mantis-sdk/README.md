@@ -52,6 +52,8 @@ await sdk.hub.whoami();
 
 `sdk.hub` 提供项目、任务、时间线、审核、Agent 在线状态、计划和记忆检索。Hub 请求使用 Hub 的 Owner 或 Agent Token。上游执行任务通过 `sdk.platform.tasks` 管理。其它已上线端点可使用 `sdk.http.json<T>()` 调用。
 
+服务端集成可用 `sdk.platform.runs.dispatch()` 提交已持久化的派发键与目标，响应丢失后用 `runs.byDispatchKey(projectId, key)` 查询。两项接口均核对响应的项目。Hub 和执行平台分开部署时，用各自地址与凭证初始化独立客户端。
+
 ## 运行事件
 
 ```ts

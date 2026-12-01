@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/engine"
+	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
+	"agentflow/internal/tracker"
+)
+
+func dispatchTestPlatform(t *testing.T) (*repo.Store, func(string) http.Handler) {
+	t.Helper()
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "false")
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if err := store.PutRunner(domain.Runner{ID: "dispatch-runner", OwnerUserID: 1, Status: domain.RunnerStatusOnline,
+		RunnerVersion: "99.0.0", NativeSandboxAvailable: true, OS: "darwin"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRunnerSharedProjects("dispatch-runner", 1, []string{"platform"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutWorkflow(domain.WorkflowDefinition{ID: "dispatch-flow", Name: "Dispatch fixture", ProjectID: "platform", SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "proof", Name: "Proof", Type: "script", ScriptLanguage: "shell", Script: "printf proof", MaxAttempts: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	return store, func(instance string) http.Handler {
+		eng := engine.New(store, runtime.NewManager(t.TempDir()))
+		eng.ConfigureExecution(instance, instance, 30*time.Second, false)
+		return New(store, eng, tracker.NewService(), "", "")
+	}
+}
+
+func TestDispatchRun_ReplaysOriginal_WhenRunnerGoesOffline(t *testing.T) {
+	// given
+	store, platform := dispatchTestPlatform(t)
+	first := doJSON(t, platform("before"), http.MethodPost, "/api/runs", dispatchTestPayload, nil)
+	var original domain.Run
+	if err := json.Unmarshal(first.Body.Bytes(), &original); err != nil || first.Code != http.StatusCreated || original.ID == "" {
+		t.Fatalf("original run: %d %s (%v)", first.Code, first.Body.String(), err)
+	}
+	runner, present := store.Runner("dispatch-runner")
+	if !present {
+		t.Fatal("test runner is missing")
+	}
+	runner.Status = domain.RunnerStatusOffline
+	if err := store.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+
+	// when
+	replayed := doJSON(t, platform("after"), http.MethodPost, "/api/runs", dispatchTestPayload, nil)
+
+	// then
+	var run domain.Run
+	if err := json.Unmarshal(replayed.Body.Bytes(), &run); err != nil || replayed.Code != http.StatusCreated || run.ID != original.ID {
+		t.Fatalf("wanted run %s after restart, received %d %s (%v)", original.ID, replayed.Code, replayed.Body.String(), err)
+	}
+}
+
+func TestDispatchRun_RejectsReplay_WhenInputIsChanged(t *testing.T) {
+	// given
+	store, platform := dispatchTestPlatform(t)
+	h := platform("conflict")
+	if rec := doJSON(t, h, http.MethodPost, "/api/runs", dispatchTestPayload, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("original run: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// when
+	rec := doJSON(t, h, http.MethodPost, "/api/runs", strings.Replace(dispatchTestPayload, "fixed fixture", "changed input", 1), nil)
+
+	// then
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"dispatch_conflict"`) {
+		t.Fatalf("expected dispatch conflict: %d %s", rec.Code, rec.Body.String())
+	}
+	runs, err := store.RunSummariesFor(domain.AnalyticsFilter{ProjectID: "platform"}, "")
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("expected one run after conflict, got %d, err=%v", len(runs), err)
+	}
+}
+
+func TestDispatchLookup_ScopesTheRun_ToAuthorizedProjectReaders(t *testing.T) {
+	// given
+	store, platform := dispatchTestPlatform(t)
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "mantis-dispatch-api-test-session")
+	owner, ok := store.UserByLoginName("demo-owner")
+	if !ok {
+		t.Fatal("test project owner is missing")
+	}
+	for _, user := range []domain.User{{ID: 2, LoginName: "dispatch-viewer"}, {ID: 3, LoginName: "dispatch-outsider"}} {
+		if err := store.PutUser(user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project, ok := store.Project("platform")
+	if !ok {
+		t.Fatal("test project is missing")
+	}
+	project.Members = append(project.Members, domain.ProjectMember{UserID: 2, Role: "viewer"})
+	if err := store.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutProject(domain.Project{ID: "other", Key: "OTHER", Name: "Other", OwnerID: owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	h := platform("lookup")
+	first := doJSONAsUser(t, h, owner, http.MethodPost, "/api/runs", dispatchTestPayload)
+	var original domain.Run
+	if err := json.Unmarshal(first.Body.Bytes(), &original); err != nil || first.Code != http.StatusCreated || original.ID == "" {
+		t.Fatalf("original run: %d %s (%v)", first.Code, first.Body.String(), err)
+	}
+	const lookup = "/api/runs/by-dispatch-key/d_concurrent?projectId="
+	for _, tc := range []struct {
+		name, login, project string
+		status               int
+	}{
+		{"authorized viewer", "dispatch-viewer", "platform", http.StatusOK},
+		{"outsider", "dispatch-outsider", "platform", http.StatusForbidden},
+		{"wrong project", "demo-owner", "other", http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user, exists := store.UserByLoginName(tc.login)
+			if !exists {
+				t.Fatal("test user is missing")
+			}
+			// when
+			rec := doJSONAsUser(t, h, user, http.MethodGet, lookup+tc.project, "")
+			// then
+			if rec.Code != tc.status || strings.Contains(rec.Body.String(), original.ID) != (tc.status == http.StatusOK) {
+				t.Fatalf("expected %d for %s, got %d %s", tc.status, tc.name, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestDispatchRun_PreservesLegacyCreation_WhenNoKeyIsSent(t *testing.T) {
+	// given
+	_, platform := dispatchTestPlatform(t)
+	h := platform("legacy")
+	payload := `{"projectId":"platform","workflowId":"dispatch-flow","input":"legacy fixture"}`
+	// when
+	var ids []string
+	for range 2 {
+		rec := doJSON(t, h, http.MethodPost, "/api/runs", payload, nil)
+		var run domain.Run
+		if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil || rec.Code != http.StatusCreated || run.ID == "" {
+			t.Fatalf("legacy run: %d %s (%v)", rec.Code, rec.Body.String(), err)
+		}
+		ids = append(ids, run.ID)
+	}
+	// then
+	if ids[0] == ids[1] {
+		t.Fatalf("keyless calls unexpectedly share run %s", ids[0])
+	}
+}
+
+const dispatchTestPayload = `{"projectId":"platform","workflowId":"dispatch-flow","runnerId":"dispatch-runner","input":"fixed fixture","dispatchKey":"d_concurrent"}`
+
+func TestDispatchSeal_PreventsCreation_WhenNoRunHasCommitted(t *testing.T) {
+	// given
+	store, platform := dispatchTestPlatform(t)
+	h := platform("seal")
+	// when
+	rec := doJSON(t, h, http.MethodPost, "/api/runs/dispatch/d_concurrent/seal?projectId=platform", "", nil)
+	// then
+	if rec.Code != http.StatusGone || !strings.Contains(rec.Body.String(), `"code":"dispatch_key_sealed"`) {
+		t.Fatalf("expected stable proof that the key cannot create a run: %d %s", rec.Code, rec.Body.String())
+	}
+	for range 2 {
+		created := doJSON(t, h, http.MethodPost, "/api/runs/dispatch", dispatchTestPayload, nil)
+		if created.Code != http.StatusGone || !strings.Contains(created.Body.String(), `"code":"dispatch_key_sealed"`) {
+			t.Fatalf("sealed key could still start a run: %d %s", created.Code, created.Body.String())
+		}
+	}
+	runs, err := store.RunSummariesFor(domain.AnalyticsFilter{ProjectID: "platform"}, "")
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("sealed key published work: %+v (%v)", runs, err)
+	}
+}
+
+func TestDispatchLookup_KeepsExecutionUnconfirmed_WhenRunnerLeaseExpiredWithoutReply(t *testing.T) {
+	// given
+	store, platform := dispatchTestPlatform(t)
+	h := platform("unknown-runner")
+	created := doJSON(t, h, http.MethodPost, "/api/runs/dispatch", dispatchTestPayload, nil)
+	var createdRun domain.Run
+	if err := json.Unmarshal(created.Body.Bytes(), &createdRun); err != nil || created.Code != http.StatusCreated || createdRun.ID == "" {
+		t.Fatalf("start fixture: HTTP %d %s (%v)", created.Code, created.Body.String(), err)
+	}
+	run, exists := store.RunState(createdRun.ID)
+	if !exists {
+		t.Fatal("run is missing")
+	}
+	run.Status = "failed"
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutRunnerTask(domain.RunnerTask{ID: "unknown", RunID: run.ID, Provider: "terminal", Status: domain.RunnerTaskFailed, Error: "lease expired"}); err != nil {
+		t.Fatal(err)
+	}
+	// when
+	rec := doJSON(t, h, http.MethodGet, "/api/runs/by-dispatch-key/d_concurrent?projectId=platform", "", nil)
+	// then
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"dispatchSettled":false`) {
+		t.Fatalf("runner lease expiration alone was accepted as stopped: HTTP %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDispatchedRun_RemainsTerminal_WhenPlatformAttemptsInPlaceRestart(t *testing.T) {
+	// given
+	store, platform := dispatchTestPlatform(t)
+	h := platform("closed-run")
+	created := doJSON(t, h, http.MethodPost, "/api/runs/dispatch", dispatchTestPayload, nil)
+	var run domain.Run
+	if err := json.Unmarshal(created.Body.Bytes(), &run); err != nil || created.Code != http.StatusCreated {
+		t.Fatalf("start fixture: HTTP %d %s (%v)", created.Code, created.Body.String(), err)
+	}
+	run.Status = "failed"
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	// when
+	run.Status = "running"
+	err := store.PutRun(run)
+	// then
+	if err == nil || !strings.Contains(err.Error(), "dispatch") {
+		t.Fatalf("platform reopened a terminal dispatch in place: %v", err)
+	}
+	current, ok := store.RunState(run.ID)
+	if !ok || current.Status != "failed" {
+		t.Fatalf("terminal dispatch changed: %+v", current)
+	}
+	child := domain.Run{ID: "detached-child", Status: "failed", ExecutionContext: domain.TelemetryContext{ParentRunID: run.ID}}
+	if err := store.PutRun(child); err != nil {
+		t.Fatal(err)
+	}
+	child.Status = "running"
+	if err := store.PutRun(child); err == nil || !strings.Contains(err.Error(), "dispatch") {
+		t.Fatalf("a detached child of a terminal dispatch could restart: %v", err)
+	}
+}
+
+func TestDispatchRun_OneRun_WhenTwoPlatformInstancesSubmitSameKey(t *testing.T) {
+	// given
+	store, platform := dispatchTestPlatform(t)
+	a, b := platform("dispatch-a"), platform("dispatch-b")
+	start := make(chan struct{})
+	responses := make(chan *httptest.ResponseRecorder, 2)
+	// when
+	for _, instance := range []http.Handler{a, b} {
+		go func(h http.Handler) {
+			<-start
+			responses <- doJSON(t, h, http.MethodPost, "/api/runs/dispatch", dispatchTestPayload, nil)
+		}(instance)
+	}
+	close(start)
+	// then
+	var id string
+	for range 2 {
+		rec := <-responses
+		var response domain.Run
+		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.ID == "" {
+			t.Fatalf("create returned %d: %s", rec.Code, rec.Body.String())
+		}
+		if id != "" && id != response.ID {
+			t.Fatalf("same dispatch returned two runs: %s and %s", id, response.ID)
+		}
+		id = response.ID
+	}
+	runs, err := store.RunSummariesFor(domain.AnalyticsFilter{ProjectID: "platform"}, "")
+	if err != nil || len(runs) != 1 || runs[0].ID != id {
+		t.Fatalf("expected one durable, Worker-visible run (%s), got %+v, err=%v", id, runs, err)
+	}
+}

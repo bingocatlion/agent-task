@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -32,23 +33,18 @@ func dispatchCommand(ctx context.Context, args []string) error {
 		return errors.New("provide a request ID and positive timeout and polling interval")
 	}
 	hubToken := os.Getenv("MANTIS_TOKEN")
-	platformToken := os.Getenv("MANTIS_LOOPFORGE_TOKEN")
-	if hubToken == "" || platformToken == "" {
-		return errors.New("set MANTIS_TOKEN and MANTIS_LOOPFORGE_TOKEN")
+	if hubToken == "" {
+		return errors.New("set MANTIS_TOKEN to the Hub Agent credential")
 	}
 	client, err := newClient(*base, hubToken)
 	if err != nil {
 		return err
 	}
-	loop, err := newClient(*platform, platformToken)
-	if err != nil {
-		return fmt.Errorf("invalid LoopForge base URL: %w", err)
-	}
 	input := hub.DispatchInput{ClaimInput: hub.ClaimInput{Project: *project, Change: *change}, RequestID: *request,
-		BaseURL: loop.base, WorkflowID: *workflow, PlatformProject: *platformProject}
+		BaseURL: strings.TrimRight(*platform, "/"), WorkflowID: *workflow, PlatformProject: *platformProject}
 	ctx, cancel := context.WithTimeout(ctx, *wait)
 	defer cancel()
-	result, err := executeDispatch(ctx, client, loop, input, *poll)
+	result, err := executeDispatch(ctx, client, input, *poll)
 	if err != nil {
 		return err
 	}
@@ -61,54 +57,153 @@ func dispatchCommand(ctx context.Context, args []string) error {
 	return nil
 }
 
-// executeDispatch reserves a lease, starts one run, and polls that run until it can be reconciled.
-func executeDispatch(ctx context.Context, client, loop apiClient, in hub.DispatchInput, poll time.Duration) (hub.Dispatch, error) {
-	var current *hub.Dispatch
-	if err := client.call(ctx, "POST", "/dispatches/reserve", in, &current); err != nil {
-		return hub.Dispatch{}, err
-	}
-	if current == nil {
-		return hub.Dispatch{}, errors.New("no eligible Hub task in the selected project or change")
-	}
-	update := hub.DispatchUpdate{Project: in.Project, RequestID: in.RequestID, RunID: current.RunID, Status: "running"}
-	switch current.Status {
-	case "submitting":
-		if !current.Start {
-			return *current, errors.New("previous submission has no recorded run ID; inspect LoopForge before retrying work")
-		}
-		run, err := startLoopForgeRun(ctx, loop, in, *current)
-		if err != nil {
-			update.Status = "unresolved"
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			var blocked hub.Dispatch
-			recordErr := client.call(cleanup, "POST", "/dispatches/update", update, &blocked)
-			return blocked, errors.Join(fmt.Errorf("LoopForge submission could not be confirmed for request %q: %w", in.RequestID, err), recordErr)
-		}
-		update.RunID = run.ID
-	case "running":
-		// The request ID resolves to a durable run ID. Only polling is allowed.
-	default:
-		return *current, nil
-	}
+// executeDispatch asks the Hub to advance one authenticated server-side dispatch at a time.
+func executeDispatch(ctx context.Context, client apiClient, in hub.DispatchInput, poll time.Duration) (hub.Dispatch, error) {
 	for {
-		var linked hub.Dispatch
-		if err := client.call(ctx, "POST", "/dispatches/update", update, &linked); err != nil {
-			return linked, fmt.Errorf("could not link or renew LoopForge run %s: %w", update.RunID, err)
+		var current hub.Dispatch
+		if err := client.call(ctx, "POST", "/dispatches/submit", in, &current); err != nil {
+			return current, err
 		}
-		run, err := getLoopForgeRun(ctx, loop, update.RunID)
-		if err != nil {
-			return linked, fmt.Errorf("could not poll LoopForge run %s; resume with the same request ID: %w", update.RunID, err)
-		}
-		if run.terminal() {
-			update.Status, update.Result = run.outcome()
-			err = client.call(ctx, "POST", "/dispatches/update", update, &linked)
-			return linked, err
+		if current.Status != "running" || current.CancelRequested {
+			return current, nil
 		}
 		select {
 		case <-ctx.Done():
-			return linked, fmt.Errorf("LoopForge run %s is pending; resume with the same request ID: %w", update.RunID, ctx.Err())
+			return current, fmt.Errorf("LoopForge run %s is pending; resume with the same request ID: %w", current.RunID, ctx.Err())
 		case <-time.After(poll):
 		}
 	}
+}
+
+// managedDispatchStep never accepts a platform credential or a reconciliation verdict from a caller.
+func managedDispatchStep(store *hub.Store, platform apiClient) hub.DispatchStep {
+	return func(ctx context.Context, actor hub.Actor, in hub.DispatchInput) (hub.Dispatch, error) {
+		if in.Resume {
+			current, err := store.ResumeManualDispatch(ctx, actor, in.Project, in.RequestID)
+			if err != nil || current.Terminal() || current.CancelRequested {
+				return current, err
+			}
+			if current.Target == nil || current.Target.BaseURL != platform.base {
+				return current, &hub.Fault{Code: "CONFLICT", Message: "The saved dispatch binding does not match the configured platform."}
+			}
+			in.BaseURL, in.PlatformProject, in.WorkflowID = current.Target.BaseURL, current.Target.PlatformProject, current.Target.WorkflowID
+			return advanceManagedDispatch(ctx, store, platform, actor, in, current)
+		}
+		if strings.TrimRight(in.BaseURL, "/") != platform.base {
+			slog.Warn("Hub dispatch denied for an unconfigured execution instance", "project", in.Project, "agent", actor.ID)
+			return hub.Dispatch{}, &hub.Fault{Code: "FORBIDDEN", Message: "The Hub has no server credential for that LoopForge instance."}
+		}
+		current, err := store.ReserveKeyedDispatch(ctx, actor, in)
+		if err != nil {
+			return hub.Dispatch{}, err
+		}
+		if current == nil {
+			return hub.Dispatch{}, &hub.Fault{Code: "CONFLICT", Message: "No eligible Hub task in the selected project or change."}
+		}
+		return advanceManagedDispatch(ctx, store, platform, actor, in, *current)
+	}
+}
+
+func advanceManagedDispatch(ctx context.Context, store *hub.Store, platform apiClient, actor hub.Actor, in hub.DispatchInput, current hub.Dispatch) (hub.Dispatch, error) {
+	if current.CancelRequested {
+		return current, nil
+	}
+	update := hub.DispatchUpdate{Project: in.Project, RequestID: in.RequestID, RunID: current.RunID, Status: "running"}
+	switch current.Status {
+	case "submitting", "unresolved":
+		if !current.KeyedCreation() {
+			return current, &hub.Fault{Code: "CONFLICT", Message: "A legacy submission has no safe replay path. Verify it on the execution platform."}
+		}
+		run, err := getLoopForgeRunByDispatch(ctx, platform, current)
+		if errors.Is(err, errLoopForgeDispatchMissing) {
+			if current.Automatic {
+				ready, err := loopForgeRunnerReady(ctx, platform, *current.Target)
+				if err != nil || !ready {
+					return current, err
+				}
+				allowed, err := store.AutomaticDispatchPermitted(ctx, actor, *current.Target)
+				if err != nil || !allowed {
+					return current, err
+				}
+			}
+			run, err = startLoopForgeRun(ctx, platform, in, current)
+		}
+		if err != nil {
+			slog.Warn("Hub could not confirm platform dispatch", "project", in.Project, "request", in.RequestID, "error", err)
+			update.Status = "unresolved"
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			recorded, recordErr := store.UpdateDispatch(cleanup, actor, update)
+			if recordErr != nil {
+				return recorded, errors.Join(err, recordErr)
+			}
+			return recorded, nil
+		}
+		update.RunID = run.ID
+	case "running":
+		// Continue from the durable upstream run ID.
+	default:
+		return current, nil
+	}
+	linked, err := store.UpdateDispatch(ctx, actor, update)
+	if err != nil || linked.Status != "running" || linked.CancelRequested {
+		return linked, err
+	}
+	run, err := getLoopForgeRun(ctx, platform, linked.RunID)
+	if err != nil {
+		return linked, err
+	}
+	if (linked.KeyedCreation() && !run.matchesDispatch(linked)) ||
+		(!linked.KeyedCreation() && linked.Target != nil && run.ExecutionContext.RunnerID != linked.Target.RunnerID) {
+		return linked, &hub.Fault{Code: "CONFLICT", Message: "The platform run does not match the Hub's authorized Runner."}
+	}
+	if run.terminal() {
+		if linked.KeyedCreation() {
+			confirmed, err := getLoopForgeRunByDispatch(ctx, platform, linked)
+			if err != nil {
+				return linked, err
+			}
+			if confirmed.ID != linked.RunID {
+				return linked, &hub.Fault{Code: "CONFLICT", Message: "The platform run does not match the Hub's dispatch key."}
+			}
+			if !confirmed.Settled || !confirmed.terminal() {
+				return linked, nil
+			}
+			update.Status, update.Result = confirmed.outcome()
+			return store.ApplyVerifiedDispatchResult(ctx, actor, update)
+		}
+		update.Status, update.Result = run.outcome()
+		return store.UpdateDispatch(ctx, actor, update)
+	}
+	return linked, nil
+}
+
+// dispatchBindingCommand configures the execution placement using an Owner credential.
+func dispatchBindingCommand(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("dispatch-bind", flag.ContinueOnError)
+	base := flags.String("url", "http://"+defaultAddr, "Hub base URL")
+	project := flags.String("project", "", "Hub project ID")
+	platform := flags.String("loopforge-url", os.Getenv("MANTIS_LOOPFORGE_URL"), "LoopForge base URL")
+	platformProject := flags.String("loopforge-project", "", "LoopForge project ID")
+	workflow := flags.String("workflow", "", "LoopForge workflow ID")
+	runner := flags.String("runner", "", "Exact LoopForge Runner ID")
+	disable := flags.Bool("disable", false, "Disable this target binding")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	token := os.Getenv("MANTIS_OWNER_TOKEN")
+	if token == "" {
+		return errors.New("set MANTIS_OWNER_TOKEN to configure dispatch bindings")
+	}
+	client, err := newClient(*base, token)
+	if err != nil {
+		return err
+	}
+	input := hub.DispatchBinding{Project: *project, BaseURL: *platform, PlatformProject: *platformProject,
+		WorkflowID: *workflow, RunnerID: *runner, Enabled: !*disable}
+	var result hub.DispatchBinding
+	if err := client.call(ctx, "POST", "/dispatches/bindings", input, &result); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(result)
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -94,6 +95,8 @@ func command(ctx context.Context, name string, args []string) error {
 	version := flags.Int("version", 0, "Pin a rule version; use 0 for latest")
 	priority := flags.Int("priority", 0, "Rule priority; earlier rules have smaller values")
 	verdict := flags.String("verdict", "approve", "Approve or reject")
+	reviewRevision := flags.Int("expected-submission-revision", 0, "Review the inspected submission revision")
+	reviewRequest := flags.String("review-request-id", "", "Stable request ID for retrying a review")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -144,7 +147,11 @@ func command(ctx context.Context, name string, args []string) error {
 	case "list":
 		err = c.call(ctx, http.MethodGet, "/projects/"+p+"/tasks", nil, &result)
 	case "review":
-		err = c.call(ctx, http.MethodPost, "/tasks/review", hub.ReviewInput{Project: *project, TaskID: *id, Verdict: *verdict, Note: *note}, &result)
+		input := hub.ReviewInput{Project: *project, TaskID: *id, Verdict: *verdict, Note: *note, RequestID: *reviewRequest}
+		if *reviewRevision != 0 {
+			input.ExpectedRevision = reviewRevision
+		}
+		result, err = reviewTask(ctx, c, input)
 	case "import":
 		buf, readErr := os.ReadFile(*file)
 		if readErr != nil {
@@ -170,6 +177,28 @@ func command(ctx context.Context, name string, args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(result)
 }
 
+// reviewTask binds a CLI decision to the inspected revision and a repeatable request ID.
+func reviewTask(ctx context.Context, c apiClient, input hub.ReviewInput) (hub.TaskDetail, error) {
+	if input.ExpectedRevision == nil {
+		var task hub.TaskDetail
+		path := "/projects/" + url.PathEscape(input.Project) + "/tasks/" + url.PathEscape(input.TaskID)
+		if err := c.call(ctx, http.MethodGet, path, nil, &task); err != nil {
+			return hub.TaskDetail{}, err
+		}
+		input.ExpectedRevision = &task.Attempt
+	}
+	if input.RequestID == "" {
+		payload, err := json.Marshal(input)
+		if err != nil {
+			return hub.TaskDetail{}, err
+		}
+		input.RequestID = fmt.Sprintf("review-%x", sha256.Sum256(payload))
+	}
+	var result hub.TaskDetail
+	err := c.call(ctx, http.MethodPost, "/tasks/review", input, &result)
+	return result, err
+}
+
 func synchronize(ctx context.Context, c apiClient, project, change, file string, interval time.Duration) error {
 	sync := func() error {
 		var pending []hub.PendingTask
@@ -179,6 +208,12 @@ func synchronize(ctx context.Context, c apiClient, project, change, file string,
 		}
 		changed, err := openspecfile.Writeback(file, pending)
 		if err != nil {
+			var conflict *openspecfile.Conflict
+			if errors.As(err, &conflict) {
+				var result any
+				report := hub.SyncInput{Project: project, Change: change, Tasks: conflict.Tasks}
+				return errors.Join(err, c.call(ctx, http.MethodPost, "/openspec/conflict", report, &result))
+			}
 			return err
 		}
 		if len(pending) > 0 {

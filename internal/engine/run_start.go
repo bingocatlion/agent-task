@@ -60,6 +60,14 @@ func (e *Engine) StartWithRepositoriesContext(workflowID, input string, reposito
 // StartWithRepositories allows cancellation while resolving an automatic
 // sandbox. Once admitted, the run continues independently of the caller.
 func (e *Engine) StartWithRepositories(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext) (domain.Run, error) {
+	return e.startWithRepositories(ctx, workflowID, input, repositories, executionContext, nil)
+}
+
+func (e *Engine) StartDispatchedRun(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch repo.RunDispatch) (domain.Run, error) {
+	return e.startWithRepositories(ctx, workflowID, input, repositories, executionContext, &dispatch)
+}
+
+func (e *Engine) startWithRepositories(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch *repo.RunDispatch) (domain.Run, error) {
 	wf, ok := e.repo.Workflow(workflowID)
 	if !ok {
 		return domain.Run{}, fmt.Errorf("workflow not found")
@@ -88,18 +96,18 @@ func (e *Engine) StartWithRepositories(ctx context.Context, workflowID, input st
 			return domain.Run{}, fmt.Errorf("LOOP 不在共享任务的引用范围内")
 		}
 	}
-	return e.startWorkflowDefinition(ctx, wf, input, repositories, executionContext, false)
+	return e.startWorkflowDefinitionSeeded(ctx, wf, input, repositories, executionContext, false, nil, dispatch)
 }
 
 // startWorkflowDefinition also accepts a run-only conversation workspace definition.
 // It never writes a template to the catalog.
 func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool) (domain.Run, error) {
-	return e.startWorkflowDefinitionSeeded(ctx, wf, input, repositories, executionContext, workspace, nil)
+	return e.startWorkflowDefinitionSeeded(ctx, wf, input, repositories, executionContext, workspace, nil, nil)
 }
 
 // startWorkflowDefinitionSeeded lets seed adjust the new run (node states,
 // artifacts) after every node is initialized and before it is persisted.
-func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run)) (domain.Run, error) {
+func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run), dispatch *repo.RunDispatch) (domain.Run, error) {
 	if executionContext.IsEvolutionReplay() {
 		if err := e.validateEvolutionReplayDefinition(wf, repositories); err != nil {
 			return domain.Run{}, err
@@ -314,7 +322,13 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	// Control plane persists an unowned running row. The worker claims it
 	// through ResumeInterruptedRuns. Combined instances still insert already
 	// leased so another process cannot start a second execute() on the same run.
-	if autoAssign {
+	if dispatch != nil {
+		var created bool
+		r, created, err = e.repo.CreateDispatchedRun(r, *dispatch)
+		if err != nil || !created {
+			return r, err
+		}
+	} else if autoAssign {
 		err = e.submitAutoAssignRun(r, candidates)
 	} else {
 		err = e.repo.PutRun(r)

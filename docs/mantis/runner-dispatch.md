@@ -1,14 +1,26 @@
-# Mantis Hub → LoopForge Runner
+# Mantis Hub to Mantis Runner
 
-Mantis can dispatch one eligible Hub task to an existing LoopForge workflow. The Hub tracks the task and review state. LoopForge schedules the workflow on its configured Runner and remains the source for detailed run logs.
+Mantis Hub can dispatch one eligible task to the Mantis execution platform. The Hub tracks task and review state. The execution platform uses the upstream LoopForge API and Runner and owns detailed run logs. The CLI flags and environment names retain their LoopForge spelling for compatibility.
 
 ## Run one task
 
-Set up a LoopForge project and workflow for the personal access token used below. Share the Runner with the LoopForge project and select it in that project’s execution settings. The Hub dispatcher uses an Agent token with write access to the Hub project.
+Set up a LoopForge project and workflow, then share an online Runner with that project. Set `MANTIS_LOOPFORGE_URL` and `MANTIS_LOOPFORGE_TOKEN` in the **Hub server** environment before starting `mantis-hub serve`. The dispatch client uses only a project-scoped Hub Agent token.
 
-For a Hub database from Phase 1, stop the Hub and run `mantis-hub init -db /path/to/mantis.db` before restarting it. The explicit migration adds the dispatch records and preserves existing tasks.
+The Hub audits and migrates its database before listening. To upgrade separately, run `make mantis-db-upgrade MANTIS_DB=/path/to/mantis.db`. Previous run associations are preserved. Existing databases require an explicit binding before their first newly dispatched task.
 
-Set `MANTIS_TOKEN` to the Hub Agent token and `MANTIS_LOOPFORGE_TOKEN` to the LoopForge personal access token in the CLI environment.
+Use an Owner credential to authorize a project, workflow and exact Runner:
+
+```sh
+mantis-hub dispatch-bind \
+  -url http://127.0.0.1:7420 -project demo \
+  -loopforge-url https://loopforge.example \
+  -loopforge-project platform-demo -workflow build-and-test \
+  -runner runner-id
+```
+
+Use the same target flags with `-disable` to block new reservations. Existing requests retain their original binding version and can continue reconciliation.
+
+Use `MANTIS_TOKEN` for the Hub Agent credential, then dispatch:
 
 ```sh
 mantis-hub dispatch \
@@ -19,18 +31,44 @@ mantis-hub dispatch \
   -request-id demo-search-1
 ```
 
-The command reserves the next eligible task in the selected project and optional change. It submits the title, task ID, attempt and request ID as workflow input. When the assigned Runner succeeds, the Hub adds a note with the run ID, Runner ID and bounded node output to the original task. The existing review flow handles the human verdict and any OpenSpec writeback.
+The Hub matches the execution instance to its configured credential, resolves the enabled binding and records the dispatch key, input digest, task attempt and binding snapshot in the same transaction as the lease. The Hub sends the bound Runner ID to the platform. An invalid, unauthorized or offline Runner is rejected before a platform run is created. On success, the Hub attaches the result to the original task and sends it to human review.
 
-Use the same request ID and target values to resume polling if you close the command or its timeout elapses. The command can poll the existing run while the original Hub lease is still valid. Each successful round of polling renews that lease. A completed request returns its recorded receipt. Failed or cancelled runs attach their outcome and move the task to blocked. If submission has no recorded run ID, inspect the LoopForge runs using the request ID in the run input before taking further action. The CLI does not repeat the upstream start request.
+Retry with the same request and target values while the original lease is valid. The Hub looks up the original run by key, submits through the keyed endpoint only when the platform confirms that no association exists, and resumes polling linked runs. A completed request returns its recorded result. Pending keyed dispatches keep the task occupied if the Agent lease expires. An unresolved record created before the keyed endpoint requires inspection in the execution platform.
+
+Apply execution migration `050_mantis_run_dispatch_keys.sql` and deploy the keyed platform API before upgrading the Hub. The platform commits the association and run together. The Hub uses `POST /api/runs/dispatch` for keyed creation and `GET /api/runs/by-dispatch-key/{key}?projectId=...` for lookup. Run lookup requires project read access. A key stays reserved if its run is deleted.
+
+Use the Owner credential to cancel or reconcile an existing request:
+
+```sh
+mantis-hub dispatch-reconcile -project demo -request-id demo-search-1 -action cancel
+mantis-hub dispatch-reconcile -project demo -request-id demo-search-1 -action inspect
+```
+
+Repeat `inspect` until the platform confirms the run and its Runner tasks have stopped. If cancellation happened before creation, the platform seals the key to prevent later creation. After a stale attempt reaches a confirmed terminal state, `release` moves the task to blocked. For a failed or cancelled dispatch, `retry` rechecks the platform evidence and restores the task's eligibility. A fresh dispatch request gets a new key and task attempt. A stale request cannot change a later attempt.
 
 ## Hub endpoints
 
-Both endpoints require the original Agent identity and a project-scoped write token.
+| Endpoint | Authorization and behavior |
+| --- | --- |
+| `POST /api/hub/v1/dispatches/bindings` | Owner only. Writes `project`, `base_url`, `platform_project`, `workflow_id`, `runner_id` and `enabled`. Returns the binding ID and version. |
+| `POST /api/hub/v1/dispatches/submit` | Project Agent credential with write access. Sends `project`, optional `change`, `request_id`, `base_url`, `platform_project` and `workflow_id`. Advances the dispatch using server-held credentials and returns the current receipt. |
+| `POST /api/hub/v1/dispatches/reconcile` | Owner only. Sends `project`, `request_id` and `action` (`inspect`, `cancel`, `release`, `retry`). The server resolves the target and verifies its execution state. |
+| `POST /api/hub/v1/dispatches/auto-policy` | Owner only. Enables or disables the project policy. Enabling requires `project`, `binding_id`, `agent_id` and `enabled: true`. |
+| `GET /api/hub/v1/projects/{project}/dispatch-auto` | Owner only. Reads the configured policy. The default is disabled. |
 
-| Endpoint | JSON input | Effect |
-| --- | --- | --- |
-| `POST /api/hub/v1/dispatches/reserve` | `project`, optional `change`, `request_id`, `base_url`, `platform_project`, `workflow_id` | Claims one eligible task and records the dispatch. Returns `task_id`, `attempt`, `title`, `status`, optional `run_id` and `start`. Only the initial reservation returns `start: true`. Returns `null` when no task is available. |
-| `POST /api/hub/v1/dispatches/update` | `project`, `request_id`, `status`, `run_id` except on `unresolved`, optional `result` | Links or renews a `running` run, or records `succeeded`, `failed`, `cancelled` or `unresolved`. Returns `LEASE_LOST` when a live update refers to an expired or superseded attempt. |
+Update the CLI alongside the Hub for dispatch. The regular `serve` process uses the managed endpoint. It does not expose the former reserve and update endpoints that accepted execution status from the client.
+
+## Enable automatic dispatch for a project
+
+Use the binding ID returned by `dispatch-bind` and the ID of an active write Agent in that Hub project. The server acts under that Agent's project identity and uses the stored binding version.
+
+```sh
+mantis-hub dispatch-auto -project demo -action enable -binding BINDING_ID -agent AGENT_ID
+mantis-hub dispatch-auto -project demo -action status
+mantis-hub dispatch-auto -project demo -action disable
+```
+
+The server checks the bound Runner before claiming a task. One automatic attempt may be in flight per project. Disabling prevents new claims and new upstream creation for unresolved attempts. Previously committed runs can still be reconciled while their original Agent and lease remain active. Reauthorize a binding after its version changes. A failed or cancelled execution requires the Owner retry action before the task is eligible again.
 
 ## Repeat the integration acceptance
 
@@ -42,7 +80,9 @@ npm --prefix chatbot run build
 bin_dir="$(mktemp -d)"
 (cd mantis && go build -o "$bin_dir/mantis-hub" ./cmd/mantis-hub)
 MANTIS_HUB_BIN="$bin_dir/mantis-hub" go test ./internal/runner \
-  -run '^TestMantisHubDispatchThroughRunner$' -count=1 -v
+  -run '^TestMantisHub(AutomaticDispatchRecoversAfterRestart|Dispatch(ThroughRunner|RecoversRunnerAfterLostReceipt|BlocksAfterRunner(Failure|ConfirmsCancellation)))$' -count=1 -v
 ```
 
-The acceptance uses a temporary LoopForge control-plane store, the real Runner daemon with a native terminal workflow, and a separate Mantis Hub process. It verifies one upstream execution, a repeatable dispatch receipt, execution evidence on the original Hub task, and the transition to review.
+The acceptance uses a temporary execution-platform control-plane store, the real Runner daemon with a native terminal workflow, and a separate Mantis Hub process. It verifies one upstream execution, a repeatable dispatch receipt, execution evidence on the original Hub task, and the transition to review. The fault-injection case discards a committed platform response and restarts the Hub before retrying the same request.
+
+[Go architecture](architecture.md) · [Go development guide](development.md)

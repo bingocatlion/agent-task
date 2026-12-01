@@ -88,6 +88,14 @@ func Parse(data []byte, sequential bool) ([]Item, error) {
 	return out, nil
 }
 
+// Conflict identifies approved entries that no longer match their working copy.
+type Conflict struct {
+	Tasks   []hub.PendingTask
+	message string
+}
+
+func (c *Conflict) Error() string { return c.message }
+
 func Writeback(path string, pending []hub.PendingTask) (int, error) {
 	if len(pending) == 0 {
 		return 0, nil
@@ -105,7 +113,7 @@ func Writeback(path string, pending []hub.PendingTask) (int, error) {
 	}
 	items, err := Parse(original, false)
 	if err != nil {
-		return 0, err
+		return 0, &Conflict{Tasks: pending, message: err.Error()}
 	}
 	byKey := map[string]Item{}
 	for _, i := range items {
@@ -113,15 +121,20 @@ func Writeback(path string, pending []hub.PendingTask) (int, error) {
 	}
 	output := bytes.Clone(original)
 	changed := 0
+	var mismatched []hub.PendingTask
 	for _, p := range pending {
 		i, ok := byKey[p.Key]
 		if !ok || i.Entry.Fingerprint != p.Fingerprint {
-			return 0, fmt.Errorf("source changed for %s; no checkboxes were written", p.Key)
+			mismatched = append(mismatched, p)
+			continue
 		}
 		if output[i.marker] == ' ' {
 			output[i.marker] = 'x'
 			changed++
 		}
+	}
+	if len(mismatched) > 0 {
+		return 0, &Conflict{Tasks: mismatched, message: fmt.Sprintf("source changed for %s; no checkboxes were written", mismatched[0].Key)}
 	}
 	if changed == 0 {
 		return 0, nil
@@ -144,12 +157,19 @@ func Writeback(path string, pending []hub.PendingTask) (int, error) {
 	if err := tmp.Close(); err != nil {
 		return 0, err
 	}
+	currentStat, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	if !currentStat.Mode().IsRegular() || !os.SameFile(stat, currentStat) {
+		return 0, &Conflict{Tasks: pending, message: "tasks.md was replaced during writeback; retry after inspecting the file"}
+	}
 	current, err := os.ReadFile(path)
 	if err != nil {
 		return 0, err
 	}
 	if !bytes.Equal(original, current) {
-		return 0, errors.New("tasks.md changed during writeback; retry after inspecting the file")
+		return 0, &Conflict{Tasks: pending, message: "tasks.md changed during writeback; retry after inspecting the file"}
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return 0, err

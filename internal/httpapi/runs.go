@@ -155,9 +155,15 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			WorkflowID    string                 `json:"workflowId"`
 			Input         string                 `json:"input"`
 			ProjectID     string                 `json:"projectId"`
+			RunnerID      *string                `json:"runnerId,omitempty"`
+			DispatchKey   *string                `json:"dispatchKey,omitempty"`
 			KnowledgeRefs *[]domain.KnowledgeRef `json:"knowledgeRefs,omitempty"`
 		}
 		if !decode(c, &req) {
+			return
+		}
+		if c.FullPath() == "/api/runs/dispatch" && req.DispatchKey == nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "dispatchKey is required"})
 			return
 		}
 		req.ProjectID = strings.TrimSpace(req.ProjectID)
@@ -195,6 +201,45 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			c.JSON(http.StatusConflict, map[string]string{"error": "手动运行需要登录用户或已配置 Owner 的项目"})
 			return
 		}
+		var dispatch repo.RunDispatch
+		if req.DispatchKey != nil {
+			if req.ProjectID == "" || req.RunnerID == nil || strings.TrimSpace(*req.RunnerID) == "" ||
+				!runDispatchKeyPattern.MatchString(*req.DispatchKey) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "projectId, runnerId and a valid dispatchKey are required"})
+				return
+			}
+			req.WorkflowID = strings.TrimSpace(req.WorkflowID)
+			fingerprint, err := dispatchFingerprint(executionContext.ResponsibleUserID, req.WorkflowID, req.Input, strings.TrimSpace(*req.RunnerID), req.KnowledgeRefs)
+			if err != nil {
+				respond(c, err)
+				return
+			}
+			dispatch = repo.RunDispatch{ProjectID: req.ProjectID, DispatchKey: *req.DispatchKey, Fingerprint: fingerprint}
+			existing, err := h.repo.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
+			if err == nil {
+				c.JSON(http.StatusCreated, publicRun(existing, false))
+				return
+			}
+			if !errors.Is(err, repo.ErrRunDispatchNotFound) {
+				respondDispatchRun(c, err)
+				return
+			}
+		}
+		if req.RunnerID != nil {
+			id := strings.TrimSpace(*req.RunnerID)
+			runner, found := h.repo.Runner(id)
+			if req.ProjectID == "" || id == "" || !found || !h.repo.CanUseRunner(runner, req.ProjectID, executionContext.ResponsibleUserID) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "项目无权使用指定的执行机器", "code": "runner_denied"})
+				return
+			}
+			if runner.Status != domain.RunnerStatusOnline {
+				c.JSON(http.StatusConflict, gin.H{"error": "指定的执行机器未在线", "code": "runner_offline"})
+				return
+			}
+			executionContext.ExecutionRunnerID = runner.ID
+			executionContext.ExecutionPinned = true
+			executionContext.WorkspaceRunID = ""
+		}
 		var runKnowledgeRefs *[]domain.KnowledgeRef
 		if req.KnowledgeRefs != nil {
 			if err := h.validateUserKnowledgeRefs(executionContext.ResponsibleUserID, *req.KnowledgeRefs); err != nil {
@@ -219,8 +264,18 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		if scopedWorkflow {
 			executionContext.SharedScheduleID, executionContext.SharedScheduleVersion = scope.Version.ID, scope.Version.Version
 		}
-		v, err := h.engine.StartWithRepositories(r.Context(), req.WorkflowID, req.Input, repositories, executionContext)
+		var v domain.Run
+		var err error
+		if dispatch.DispatchKey != "" {
+			v, err = h.engine.StartDispatchedRun(r.Context(), req.WorkflowID, req.Input, repositories, executionContext, dispatch)
+		} else {
+			v, err = h.engine.StartWithRepositories(r.Context(), req.WorkflowID, req.Input, repositories, executionContext)
+		}
 		if err != nil {
+			if errors.Is(err, repo.ErrRunDispatchConflict) || errors.Is(err, repo.ErrRunDispatchDeleted) || errors.Is(err, repo.ErrRunDispatchSealed) {
+				respondDispatchRun(c, err)
+				return
+			}
 			if errors.Is(err, repo.ErrWorkspaceInUse) {
 				respond(c, HTTPError{http.StatusConflict, err.Error()})
 				return

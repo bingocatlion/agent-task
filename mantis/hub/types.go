@@ -47,16 +47,28 @@ type IssuedAgent struct {
 	Expires time.Time `json:"expires_at"`
 }
 type Task struct {
-	ID         string     `json:"id"`
-	Project    string     `json:"project"`
-	Change     string     `json:"change"`
-	SpecKey    string     `json:"spec_key"`
-	Title      string     `json:"title"`
-	Status     string     `json:"status"`
-	Attempt    int        `json:"attempt"`
-	Priority   int        `json:"priority"`
-	ClaimedBy  string     `json:"claimed_by,omitempty"`
-	LeaseUntil *time.Time `json:"lease_until,omitempty"`
+	ID                 string           `json:"id"`
+	Project            string           `json:"project"`
+	Change             string           `json:"change"`
+	SpecKey            string           `json:"spec_key"`
+	Title              string           `json:"title"`
+	Status             string           `json:"status"`
+	Attempt            int              `json:"attempt"`
+	SubmissionRevision int              `json:"submission_revision,omitempty"`
+	SpecSyncStatus     string           `json:"spec_sync_status,omitempty"`
+	Priority           int              `json:"priority"`
+	ClaimedBy          string           `json:"claimed_by,omitempty"`
+	LeaseUntil         *time.Time       `json:"lease_until,omitempty"`
+	Dependencies       []TaskDependency `json:"dependencies,omitempty"`
+}
+
+type TaskDependency struct {
+	ID        string `json:"id"`
+	Change    string `json:"change"`
+	SpecKey   string `json:"spec_key"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+	Satisfied bool   `json:"satisfied"`
 }
 type Snapshot struct {
 	NextStep  string   `json:"next_step"`
@@ -111,10 +123,12 @@ type HandoffResult struct {
 	Next *Claim     `json:"next"`
 }
 type ReviewInput struct {
-	Project string `json:"project"`
-	TaskID  string `json:"task_id"`
-	Verdict string `json:"verdict"`
-	Note    string `json:"note,omitempty"`
+	Project          string `json:"project"`
+	TaskID           string `json:"task_id"`
+	Verdict          string `json:"verdict"`
+	Note             string `json:"note,omitempty"`
+	ExpectedRevision *int   `json:"expected_submission_revision,omitempty"`
+	RequestID        string `json:"review_request_id,omitempty"`
 }
 type ImportEntry struct {
 	Key          string   `json:"key"`
@@ -131,9 +145,10 @@ type ImportInput struct {
 	Entries []ImportEntry `json:"entries"`
 }
 type PendingTask struct {
-	TaskID      string `json:"task_id"`
-	Key         string `json:"key"`
-	Fingerprint string `json:"fingerprint"`
+	TaskID             string `json:"task_id"`
+	Key                string `json:"key"`
+	Fingerprint        string `json:"fingerprint"`
+	SubmissionRevision int    `json:"submission_revision,omitempty"`
 }
 type SyncInput struct {
 	Project string        `json:"project"`

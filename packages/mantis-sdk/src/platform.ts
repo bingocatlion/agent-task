@@ -21,6 +21,13 @@ export type IssueFilters = Params<"listIssues">;
 export type LogFilters = Params<"listRunLogs">;
 export type TelemetryFilters = Params<"listRunTelemetry">;
 export type StartRunInput = Body<"startRun">;
+export type DispatchRunInput = StartRunInput & {
+  readonly dispatchKey: string;
+  readonly projectId: string;
+  readonly workflowId: string;
+  readonly runnerId: string;
+};
+export type DispatchedRun = Run & { readonly dispatchSettled?: boolean };
 
 export interface RunStreamOptions extends CallOptions {
   /** Last seen telemetry sequence. */
@@ -40,6 +47,13 @@ export interface RunEvent {
 
 const issuePath = (id: string) => `/api/issues/${encodePathSegment(id)}`;
 const runPath = (id: string) => `/api/runs/${encodePathSegment(id)}`;
+
+function requireDispatchProject(run: DispatchedRun, project: string): DispatchedRun {
+  if (run.executionContext?.projectId !== project) {
+    throw new MantisSdkError("protocol", "The execution returned a different project.", { code: "PROJECT_MISMATCH" });
+  }
+  return run;
+}
 
 function decodeRun(data: string, id: string): RunEvent {
   let event: Partial<RunEvent> | null;
@@ -157,6 +171,14 @@ export function createPlatformApi(http: HttpClient) {
       get: (id: string, options?: CallOptions) => http.json<Reply<"getRun", 200>>(runPath(id), options),
       start: (input: StartRunInput, options?: CallOptions) =>
         http.json<Reply<"startRun", 201>>("/api/runs", { ...options, method: "POST", json: input }),
+      dispatch: async (input: DispatchRunInput, options?: CallOptions) =>
+        requireDispatchProject(await http.json<DispatchedRun>("/api/runs/dispatch", {
+          ...options, method: "POST", json: input,
+        }), input.projectId),
+      byDispatchKey: async (project: string, key: string, options?: CallOptions) =>
+        requireDispatchProject(await http.json<DispatchedRun>(`/api/runs/by-dispatch-key/${encodePathSegment(key)}`, {
+          ...options, query: { projectId: project },
+        }), project),
       logs: (id: string, query?: LogFilters, options?: CallOptions) =>
         http.json<Reply<"listRunLogs", 200>>(`${runPath(id)}/logs`, { ...options, query }),
       telemetry: (id: string, query?: TelemetryFilters, options?: CallOptions) =>

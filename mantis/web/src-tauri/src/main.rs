@@ -170,6 +170,16 @@ async fn local_request(
     let method = match method.as_str() {
         "GET" => reqwest::Method::GET,
         "POST" => reqwest::Method::POST,
+        "DELETE"
+            if path.strip_prefix("/api/hub/v1/agents/").is_some_and(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            }) =>
+        {
+            reqwest::Method::DELETE
+        }
         _ => return Err("无效的 Hub API 方法".into()),
     };
     let url: reqwest::Url = format!("http://{}{path}", hub.address)

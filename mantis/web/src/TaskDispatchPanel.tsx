@@ -1,0 +1,149 @@
+import { useEffect, useRef, useState } from "react";
+import { Alert, Box, Button, Chip, Link, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import { MantisSdkError } from "@mantis/sdk";
+import type { HubApi, HubDispatchAction, HubDispatchStatus, HubTask, HubTaskDispatch } from "@mantis/sdk";
+
+export const dispatchStatusLabels: Record<HubDispatchStatus, string> = {
+  submitting: "正在提交",
+  unresolved: "待对账",
+  running: "执行中",
+  succeeded: "运行成功",
+  failed: "运行失败",
+  cancelled: "已取消",
+};
+
+const terminal = (status: HubDispatchStatus) => ["succeeded", "failed", "cancelled"].includes(status);
+const describe = (error: unknown) => error instanceof Error ? error.message : "操作未完成，请重试。";
+
+export function TaskDispatchPanel({ api, project, task, owner }: {
+  api: HubApi;
+  project: string;
+  task: HubTask;
+  owner: boolean;
+}) {
+  const [view, setView] = useState<HubTaskDispatch>();
+  const [selected, setSelected] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const request = useRef<{ target: string; id: string }>(undefined);
+  const working = useRef(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    let refreshing = false;
+    async function refresh() {
+      if (refreshing || working.current) return;
+      refreshing = true;
+      try {
+        const next = await api.taskDispatch(project, task.id, options);
+        if (controller.signal.aborted) return;
+        setView(next);
+        if (next.dispatch?.can_resume && next.dispatch.status === "running") {
+          await api.resumeDispatch(project, next.dispatch.request_id, options);
+          const updated = await api.taskDispatch(project, task.id, options);
+          if (!controller.signal.aborted) setView(updated);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          if (err instanceof MantisSdkError && (err.status === 401 || err.status === 403)) setView(undefined);
+          setError(describe(err));
+        }
+      } finally {
+        refreshing = false;
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 3000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [api, project, task.id]);
+
+  async function respond(action: () => Promise<unknown>) {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      setView(await api.taskDispatch(project, task.id));
+    } catch (err) {
+      setError(describe(err));
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+
+  const d = view?.dispatch;
+  const targets = view?.targets ?? [];
+  const target = targets.find((item) => item.id === selected) ?? targets[0];
+  const canDispatch = task.status === "todo" && target && (!d || terminal(d.status));
+  if (!d && !canDispatch && !error) return null;
+
+  function dispatch() {
+    if (!target) return;
+    const key = `${target.id}:${target.version}:${task.attempt}`;
+    if (request.current?.target !== key) {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      const id = Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+      request.current = { target: key, id: `web-${id}` };
+    }
+    const { id } = request.current;
+    return respond(() => api.dispatchTask(project, task.id, id, target));
+  }
+
+  function control(action: HubDispatchAction) {
+    if (d) return respond(() => api.controlDispatch(project, d.request_id, action));
+  }
+
+  return (
+    <Stack component="section" spacing={1} aria-label="执行派发">
+      <Typography variant="subtitle2">执行派发</Typography>
+      {error && <Alert severity="error">{error}</Alert>}
+      {d && (
+        <>
+          <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
+            <Chip size="small" label={d.cancel_requested && !terminal(d.status) ? "正在取消" : dispatchStatusLabels[d.status]} />
+            <Typography variant="caption">尝试 {d.attempt}{d.automatic ? " · 自动派发" : ""}</Typography>
+          </Stack>
+          {d.workflow_id && <Typography variant="body2">工作流 {d.workflow_id} · Runner {d.runner_id}</Typography>}
+          {d.run_url && <Link href={d.run_url} target="_blank" rel="noopener noreferrer" variant="body2">查看运行 {d.run_id}</Link>}
+          {d.release_pending && <Alert severity="warning">运行已结束，等待负责人释放任务占用。</Alert>}
+          {d.evidence && (
+            <Box>
+              <Typography variant="caption" color="text.secondary">执行证据</Typography>
+              <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 160, overflowY: "auto" }}>
+                {d.evidence}
+              </Typography>
+            </Box>
+          )}
+          <Stack direction="row" useFlexGap spacing={1} sx={{ flexWrap: "wrap" }}>
+            {d.can_resume && d.status !== "running" && (
+              <Button size="small" disabled={busy} onClick={() => respond(() => api.resumeDispatch(project, d.request_id))}>继续对账</Button>
+            )}
+            {owner && !terminal(d.status) && <Button size="small" disabled={busy} onClick={() => control("inspect")}>检查平台状态</Button>}
+            {owner && !terminal(d.status) && !d.cancel_requested && (
+              <Button size="small" color="error" disabled={busy} onClick={() => control("cancel")}>取消运行</Button>
+            )}
+            {owner && d.release_pending && <Button size="small" disabled={busy} onClick={() => control("release")}>释放占用</Button>}
+            {owner && !d.release_pending && d.attempt === task.attempt && task.status === "blocked" &&
+              (d.status === "failed" || d.status === "cancelled") && (
+                <Button size="small" disabled={busy} onClick={() => control("retry")}>恢复待领</Button>
+            )}
+          </Stack>
+        </>
+      )}
+      {canDispatch && (
+        <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { sm: "center" } }}>
+          <TextField select fullWidth size="small" label="工作流与 Runner" value={target.id} disabled={busy} onChange={(event) => setSelected(event.target.value)}>
+            {targets.map((binding) => <MenuItem key={binding.id} value={binding.id}>{binding.workflow_id} · {binding.runner_id}</MenuItem>)}
+          </TextField>
+          <Button variant="contained" disabled={busy} sx={{ whiteSpace: "nowrap" }} onClick={dispatch}>派发此任务</Button>
+        </Stack>
+      )}
+    </Stack>
+  );
+}

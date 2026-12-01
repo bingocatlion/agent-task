@@ -32,15 +32,26 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: mantis-hub init | serve | project | agent | import | review | sync | dispatch")
+		return errors.New("usage: mantis-hub version | init | db-status | serve | project | agent | import | review | sync | dispatch | dispatch-bind | dispatch-reconcile | dispatch-auto")
 	}
 	switch args[0] {
+	case "version", "--version":
+		_, err := fmt.Fprintln(os.Stdout, "Mantis Hub 0.1.0")
+		return err
 	case "init":
 		return initialize(ctx, args[1:])
+	case "db-status":
+		return databaseStatus(ctx, args[1:])
 	case "serve":
 		return serve(ctx, args[1:])
 	case "dispatch":
 		return dispatchCommand(ctx, args[1:])
+	case "dispatch-bind":
+		return dispatchBindingCommand(ctx, args[1:])
+	case "dispatch-reconcile":
+		return dispatchControlCommand(ctx, args[1:])
+	case "dispatch-auto":
+		return automaticDispatchCommand(ctx, args[1:])
 	case "stdio":
 		return stdioProxy(ctx, args[1:])
 	default:
@@ -59,7 +70,7 @@ func initialize(ctx context.Context, args []string) error {
 		return err
 	}
 	defer store.Close()
-	return store.Init(ctx)
+	return auditDatabase(ctx, store)
 }
 
 func serve(ctx context.Context, args []string) error {
@@ -68,8 +79,10 @@ func serve(ctx context.Context, args []string) error {
 	addr := flags.String("listen", defaultAddr, "Listen address")
 	lease := flags.Duration("lease", hub.DefaultLease, "Task lease duration")
 	reap := flags.Duration("reap-interval", 30*time.Second, "Expired lease scan interval")
+	autoEvery := flags.Duration("dispatch-interval", 2*time.Second, "Automatic dispatch scan interval")
 	cert := flags.String("tls-cert", "", "TLS certificate for network access")
 	key := flags.String("tls-key", "", "TLS private key for network access")
+	platform := flags.String("loopforge-url", os.Getenv("MANTIS_LOOPFORGE_URL"), "Authorized LoopForge server base URL")
 	web := flags.String("web-dir", "", "Optional Mantis Web build directory")
 	announce := flags.Bool("print-address", false, "Print the bound address to stdout")
 	parent := flags.Bool("parent-stdin", false, "Stop when the desktop parent closes stdin")
@@ -84,18 +97,30 @@ func serve(ctx context.Context, args []string) error {
 	if (ip == nil || !ip.IsLoopback()) && (*cert == "" || *key == "") {
 		return errors.New("non-loopback listeners require -tls-cert and -tls-key")
 	}
-	if (*cert == "") != (*key == "") || *reap <= 0 {
-		return errors.New("supply both TLS paths and a positive reap interval")
+	if (*cert == "") != (*key == "") || *reap <= 0 || *autoEvery <= 0 {
+		return errors.New("supply both TLS paths and positive service intervals")
 	}
 	store, err := hub.Open(*db, hub.Options{Lease: *lease})
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	if err := store.Ready(ctx); err != nil {
-		return err
+	var dispatch hub.DispatchStep
+	var control hub.DispatchControlStep
+	var endpoint apiClient
+	if *platform != "" {
+		token := os.Getenv("MANTIS_LOOPFORGE_TOKEN")
+		if token == "" {
+			return errors.New("set MANTIS_LOOPFORGE_TOKEN on the Hub server to enable platform dispatch")
+		}
+		endpoint, err = newClient(*platform, token)
+		if err != nil {
+			return fmt.Errorf("invalid Hub execution platform: %w", err)
+		}
+		dispatch = managedDispatchStep(store, endpoint)
+		control = managedDispatchControl(store, endpoint)
 	}
-	handler, err := hub.NewHandler(store, os.Getenv("MANTIS_OWNER_TOKEN"))
+	handler, err := hub.NewManagedHandler(store, os.Getenv("MANTIS_OWNER_TOKEN"), dispatch, control)
 	if err != nil {
 		return err
 	}
@@ -104,6 +129,9 @@ func serve(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+	}
+	if err := auditDatabase(ctx, store); err != nil {
+		return err
 	}
 	if *parent {
 		watched, cancel := context.WithCancel(ctx)
@@ -126,6 +154,18 @@ func serve(ctx context.Context, args []string) error {
 		}
 	}
 	slog.Info("Hub listening", "address", listener.Addr().String(), "tls", *cert != "")
+	if dispatch != nil {
+		scheduler, stopScheduler := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runAutomaticDispatch(scheduler, store, endpoint, min(*autoEvery, *lease/3))
+		}()
+		defer func() {
+			stopScheduler()
+			<-done
+		}()
+	}
 	finished := make(chan error, 1)
 	go func() {
 		if *cert != "" {

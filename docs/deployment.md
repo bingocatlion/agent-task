@@ -1,5 +1,13 @@
 # Deployment
 
+## Mantis single-machine installation
+
+The Mantis 0.1.0 Apple Silicon desktop package opens the MUI dashboard and starts the Go Hub on a loopback address. Install `Mantis.app` from the DMG and open it to initialize the local SQLite database. Enter the address shown in the desktop header to open the dashboard in a browser on the same machine. Local Hub installation needs no external database, container runtime or message queue. The current desktop package uses an ad hoc signature for local verification. Production distribution requires a Developer ID signature and notarization.
+
+For an independent service, extract the Hub archive and start `mantis-hub serve` with `-db` and `-web-dir` pointing to its data file and bundled Web directory. Provide `MANTIS_OWNER_TOKEN` through a protected service environment. The Hub checks migration numbers, filenames and SQL checksums on startup before accepting requests. For version 0.1.0, verify that `mantis-hub db-status -db <path>` reports SQLite schema 9. Use an isolated backup to rehearse an upgrade and recovery. See the [Mantis build and recovery guide](mantis/development.md) and [package checksums](mantis/verification.md#go-mvp-当前构建打包和发布验收).
+
+The execution platform and Runner deploy separately when workflow execution is required. A PostgreSQL backend for the Hub, a cgo host and a shared SaaS deployment are later milestones. The execution platform's full [Material UI migration](mantis/execution-ui-migration.md) follows its own route acceptance and release plan.
+
 ## Native development
 
 `bash scripts/dev.sh` explicitly configures local secrets, starts only this checkout's MySQL service, builds the platform, provisions the `admin` account, installs the missing observability generated columns through an explicit script, applies `migrations/seed/*.sql`, and starts the server on port 8090. Existing catalog definitions are preserved by `INSERT IGNORE`. Keep `.env`, `.local/` and database volumes outside version control.
@@ -299,6 +307,12 @@ and preserves existing data, character set, collation and nullability. Larger
 files use separate chunk tables added at platform startup.
 For a deployment using an external MySQL server and no Compose startup, run this
 SQL file in the deployment's database upgrade step before starting the new binary.
+
+### Mantis Hub integration upgrade
+
+For a platform release that supports Hub dispatch, pause new dispatches and back up the execution database. Apply [migration 050](../migrations/050_mantis_run_dispatch_keys.sql) to the execution platform's MySQL database through the release's SQL upgrade step. Check that `run_dispatch_keys` has the `(project_id, dispatch_key)` primary key and that a known pre-upgrade run still loads. Deploy the keyed platform API and verify authorized key lookup before upgrading or enabling dispatch in the Hub.
+
+The Hub audits and upgrades its own SQLite database when it starts. It does not apply migration 050 or connect to the execution platform's database. During a rollback, pause dispatch and keep the MySQL key associations so an unresolved Hub request can still reconcile. Follow the [Mantis Hub backup and restore procedure](mantis/development.md) for the SQLite database.
 If the Compose migration fails, review `docker compose --profile platform logs
 artifact-migration`, resolve the database error and rerun the upgrade.
 

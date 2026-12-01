@@ -6,10 +6,8 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	_ "embed"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,14 +18,6 @@ import (
 
 	_ "modernc.org/sqlite"
 )
-
-//go:embed migrations/001_init.sql
-var initialSQL string
-
-//go:embed migrations/002_dispatches.sql
-var dispatchSQL string
-
-const schemaVersion = 2
 
 const DefaultLease = 30 * time.Minute
 const DefaultPreference = 60 * time.Minute
@@ -91,43 +81,6 @@ func Open(path string, options Options) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
-
-// Init explicitly applies the initial schema before the server is started.
-func (s *Store) Init(ctx context.Context) error {
-	_, err := inTx(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
-		var version int
-		err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version)
-		if err != nil {
-			return struct{}{}, err
-		}
-		if version == 0 {
-			if _, err := tx.ExecContext(ctx, initialSQL); err != nil {
-				return struct{}{}, err
-			}
-			version = 1
-		}
-		if version == 1 {
-			_, err := tx.ExecContext(ctx, dispatchSQL)
-			return struct{}{}, err
-		}
-		if version != schemaVersion {
-			return struct{}{}, fmt.Errorf("unsupported Hub schema version %d", version)
-		}
-		return struct{}{}, err
-	})
-	return err
-}
-
-func (s *Store) Ready(ctx context.Context) error {
-	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	if version != schemaVersion {
-		return errors.New("unsupported or uninitialized Hub schema; run init")
-	}
-	return nil
-}
 
 func inTx[T any](ctx context.Context, db *sql.DB, run func(*sql.Tx) (T, error)) (T, error) {
 	var zero T
@@ -259,18 +212,22 @@ func (s *Store) RevokeAgent(ctx context.Context, actor Actor, agentID string) er
 	if err := ownerOnly(actor); err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE agents SET revoked=? WHERE id=?`, s.now().UnixMilli(), agentID)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return fault("NOT_FOUND", "Agent not found.")
-	}
-	return nil
+	_, err := inTx(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
+		now := s.now().UnixMilli()
+		res, err := tx.ExecContext(ctx, `UPDATE agents SET revoked=? WHERE id=?`, now, agentID)
+		if err != nil {
+			return struct{}{}, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return struct{}{}, err
+		}
+		if n == 0 {
+			return struct{}{}, fault("NOT_FOUND", "Agent not found.")
+		}
+		return struct{}{}, recordDispatchRevocation(ctx, tx, actor.ID, agentID, now)
+	})
+	return err
 }
 
 func requireProject(ctx context.Context, tx *sql.Tx, project string) error {

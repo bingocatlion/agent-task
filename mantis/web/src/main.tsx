@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -28,7 +28,11 @@ import {
   Typography,
   createTheme,
 } from "@mui/material";
-import { createMantisClient } from "@mantis/sdk";
+import { createMantisClient, MantisSdkError } from "@mantis/sdk";
+import { TaskDispatchPanel } from "./TaskDispatchPanel";
+import { ExecutionOverview } from "./ExecutionOverview";
+import { AgentPanel, presenceLabels } from "./AgentPanel";
+import { DocumentsPanel, RulesPanel } from "./ProjectResources";
 import type {
   HubAgent,
   HubApi,
@@ -37,6 +41,7 @@ import type {
   HubMemory,
   HubPlan,
   HubProject,
+  HubProjectDispatch,
   HubStatus,
   HubTask,
   HubTaskDetail,
@@ -68,18 +73,22 @@ const timelineLabels: Record<string, string> = {
   review_approve: "审核通过",
   review_reject: "打回返工",
   dependency_reopened: "依赖重新打开",
+  dispatch_unresolved: "派发待对账",
+  dispatch_cancel_requested: "已请求取消",
+  dispatch_authority_revoked: "执行授权已撤销",
+  dispatch_occupancy_released: "已释放派发占用",
+  dispatch_retry_enabled: "任务恢复待领",
 };
-const presenceLabels: Record<string, string> = {
-  online: "在线",
-  doing: "执行中",
-  offline: "离线",
-  disabled: "已停用",
+const syncLabels = {
+  pending: "等待回写 tasks.md",
+  synced: "已同步 tasks.md",
+  conflict: "回写冲突",
 };
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "连接 Hub 失败";
 const dateTime = (time?: string) =>
   time ? new Date(time).toLocaleString("zh-CN") : "—";
-const taskTitle = (task: HubTask) =>
+const taskTitle = (task: Pick<HubTask, "title" | "spec_key">) =>
   task.title.startsWith(`${task.spec_key} `)
     ? task.title.slice(task.spec_key.length + 1)
     : task.title;
@@ -118,56 +127,93 @@ type View = {
   agents: HubAgent[];
   plans: HubPlan[];
   events: HubEvent[];
+  runs: HubProjectDispatch[];
 };
-const emptyView: View = { tasks: [], agents: [], plans: [], events: [] };
+const emptyView: View = { tasks: [], agents: [], plans: [], events: [], runs: [] };
+
+const viewRoutes = {
+  tasks: "#/hub/tasks",
+  agents: "#/hub/agents",
+  plans: "#/hub/plans",
+  rules: "#/hub/rules",
+  documents: "#/hub/documents",
+  memory: "#/hub/memory",
+  execution: "#/execution",
+} as const;
+
+type ProjectView = keyof typeof viewRoutes;
+
+function currentView(): ProjectView {
+  return (Object.keys(viewRoutes) as ProjectView[]).find((view) => viewRoutes[view] === window.location.hash) ?? "tasks";
+}
 
 function useProject(api: HubApi | null, id: string) {
-  const [snapshot, setSnapshot] = useState<{ id: string; view: View }>({
-    id: "",
-    view: emptyView,
-  });
-  const [error, setError] = useState("");
+  const [snapshot, setSnapshot] = useState<{ api: HubApi; id: string; view: View; error: string; denied: boolean }>();
   useEffect(() => {
     if (!api || !id) return;
+    const client = api;
     const controller = new AbortController();
     const signal = controller.signal;
     let timer: number | undefined;
+    let pending = false;
     let cursor = 0;
     const events: HubEvent[] = [];
     async function poll() {
-      if (!api) return;
+      if (signal.aborted || pending) return;
+      window.clearTimeout(timer);
+      pending = true;
       try {
-        const [tasks, agents, plans, page] = await Promise.all([
-          api.tasks(id, { signal }),
-          api.agents(id, { signal }),
-          api.plans(id, { signal }),
-          api.events(id, cursor, { signal }),
+        const page = await client.events(id, cursor, { signal });
+        const [tasks, agents, plans, runs] = await Promise.all([
+          client.tasks(id, { signal }),
+          client.agents(id, { signal }),
+          client.plans(id, { signal }),
+          client.projectDispatches(id, { signal }),
         ]);
         if (signal.aborted) return;
         events.push(...page.items);
         cursor = page.next_cursor;
         setSnapshot({
+          api: client,
           id,
-          view: { tasks, agents, plans, events: [...events] },
+          view: { tasks, agents, plans, events: [...events], runs },
+          error: "",
+          denied: false,
         });
-        setError("");
         timer = window.setTimeout(poll, page.items.length === 200 ? 0 : 2500);
       } catch (err) {
         if (signal.aborted) return;
-        setError(message(err));
+        const denied = err instanceof MantisSdkError && (err.status === 401 || err.status === 403);
+        if (denied) {
+          cursor = 0;
+          events.length = 0;
+        }
+        setSnapshot((old) => ({
+          api: client,
+          id,
+          view: !denied && old?.api === client && old.id === id ? old.view : emptyView,
+          error: message(err),
+          denied,
+        }));
         timer = window.setTimeout(poll, 5000);
+      } finally {
+        pending = false;
       }
     }
     void poll();
+    window.addEventListener("online", poll);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      window.removeEventListener("online", poll);
     };
   }, [api, id]);
+  const current = snapshot?.api === api && snapshot.id === id ? snapshot : undefined;
   return {
-    view: snapshot.id === id ? snapshot.view : emptyView,
-    loading: !!id && snapshot.id !== id && !error,
-    error,
+    view: current?.view ?? emptyView,
+    loading: !!api && !!id && !current,
+    error: current?.error ?? "",
+    denied: current?.denied ?? false,
   };
 }
 
@@ -175,6 +221,7 @@ function TaskDialog({
   api,
   project,
   task,
+  plan,
   timeline,
   canReview,
   agents,
@@ -184,6 +231,7 @@ function TaskDialog({
   api: HubApi;
   project: string;
   task: HubTask;
+  plan?: HubPlan;
   timeline: HubEvent[];
   canReview: boolean;
   agents: HubAgent[];
@@ -197,12 +245,20 @@ function TaskDialog({
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const reviewRequest = useRef<{ input: string; id: string }>(undefined);
   const lastEvent = timeline.at(-1)?.cursor;
   const detail =
-    detailState?.version === lastEvent ? detailState?.value : undefined;
+    detailState?.version === lastEvent &&
+    detailState?.value.id === task.id &&
+    detailState.value.attempt === task.attempt
+      ? detailState.value
+      : undefined;
+  const submissionRevision =
+    detail?.status === "review" ? detail.submission_revision : undefined;
   const authorName = (id: string) =>
     agents.find((agent) => agent.agent_id === id)?.name ??
     (id === "system" ? "系统" : id);
+  const claimant = agents.find((item) => item.agent_id === task.claimed_by);
   useEffect(() => {
     const controller = new AbortController();
     api
@@ -212,8 +268,16 @@ function TaskDialog({
         if (!controller.signal.aborted) setError(message(err));
       });
     return () => controller.abort();
-  }, [api, project, task.id, lastEvent]);
+  }, [api, project, task.id, task.attempt, task.status, lastEvent]);
   async function review(verdict: "approve" | "reject") {
+    if (!submissionRevision) return;
+    const feedback = note.trim();
+    const input = JSON.stringify([project, task.id, submissionRevision, verdict, feedback]);
+    if (reviewRequest.current?.input !== input) {
+      const random = crypto.getRandomValues(new Uint8Array(16));
+      const id = Array.from(random, (value) => value.toString(16).padStart(2, "0")).join("");
+      reviewRequest.current = { input, id: `review-${id}` };
+    }
     setSaving(true);
     setError("");
     try {
@@ -221,7 +285,9 @@ function TaskDialog({
         project,
         task_id: task.id,
         verdict,
-        note: note.trim(),
+        note: feedback,
+        expected_submission_revision: submissionRevision,
+        review_request_id: reviewRequest.current.id,
       });
       onReview();
     } catch (err) {
@@ -242,18 +308,71 @@ function TaskDialog({
       <DialogContent dividers>
         <Stack spacing={2}>
           {error && <Alert severity="error">{error}</Alert>}
+          {task.spec_sync_status === "conflict" && (
+            <Alert severity="warning">tasks.md 与已批准的任务不匹配。请核对工作区后重新同步。</Alert>
+          )}
           <Box>
             <Chip label={labels[task.status]} size="small" />{" "}
             <Typography component="span" variant="body2">
               {task.change} · {task.spec_key} · 尝试 {task.attempt}
             </Typography>
           </Box>
+          {plan?.goal && (
+            <Box>
+              <Typography variant="subtitle2">计划目标</Typography>
+              <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>{plan.goal}</Typography>
+            </Box>
+          )}
+          {task.claimed_by && (
+            <Box>
+              <Typography variant="subtitle2">当前认领</Typography>
+              <Typography variant="body2">
+                {authorName(task.claimed_by)}
+                {claimant && ` · ${presenceLabels[claimant.state] ?? claimant.state}`}
+              </Typography>
+              {task.lease_until && <Typography variant="caption">租约截止 {dateTime(task.lease_until)}</Typography>}
+            </Box>
+          )}
+          {!!task.dependencies?.length && (
+            <Box>
+              <Typography variant="subtitle2">前置任务</Typography>
+              <Stack component="ul" spacing={0.5} sx={{ listStyle: "none", p: 0, my: 0.5 }}>
+                {task.dependencies.map((dep) => (
+                  <Stack component="li" key={dep.id} direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
+                    <Typography variant="body2">{dep.spec_key} · {taskTitle(dep)}</Typography>
+                    <Chip size="small" label={labels[dep.status]} />
+                    <Typography variant="caption" color="text.secondary">{dep.satisfied ? "依赖已满足" : "等待依赖"}</Typography>
+                  </Stack>
+                ))}
+              </Stack>
+            </Box>
+          )}
+          {task.spec_sync_status === "pending" && <Typography variant="body2">等待回写 tasks.md</Typography>}
+          {task.spec_sync_status === "synced" && <Typography variant="body2">已同步 tasks.md</Typography>}
+          <TaskDispatchPanel api={api} project={project} task={task} owner={canReview} />
+          {detail?.documents?.some((doc) => doc.task_id === task.id) && (
+            <Stack spacing={1}>
+              <Typography variant="subtitle2">任务文档</Typography>
+              <DocumentsPanel api={api} project={project} initialTask={task.id} plans={[]} tasks={[]} />
+            </Stack>
+          )}
           {detail?.snapshot && (
             <Box>
-              <Typography variant="subtitle2">下一步</Typography>
-              <Typography sx={{ whiteSpace: "pre-wrap" }}>
+              <Typography variant="subtitle2">交接快照{detail.snapshot_author && ` · ${authorName(detail.snapshot_author)}`}</Typography>
+              {detail.snapshot.summary && <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>{detail.snapshot.summary}</Typography>}
+              <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>
+                下一步 · {" "}
                 {detail.snapshot.next_step}
               </Typography>
+              {detail.snapshot.repo && <Typography variant="caption" sx={{ display: "block", overflowWrap: "anywhere" }}>{detail.snapshot.repo}</Typography>}
+              {(detail.snapshot.branch || detail.snapshot.commit) && (
+                <Typography variant="caption" sx={{ display: "block", overflowWrap: "anywhere" }}>
+                  {[detail.snapshot.branch, detail.snapshot.commit].filter(Boolean).join(" · ")}
+                </Typography>
+              )}
+              {detail.snapshot.artifacts?.map((path, index) => (
+                <Typography key={`${index}:${path}`} variant="caption" sx={{ display: "block", overflowWrap: "anywhere" }}>{path}</Typography>
+              ))}
             </Box>
           )}
           {!!detail?.notes.length && (
@@ -313,14 +432,14 @@ function TaskDialog({
           <>
             <Button
               color="error"
-              disabled={saving || !note.trim()}
+              disabled={saving || !submissionRevision || !note.trim()}
               onClick={() => void review("reject")}
             >
               打回
             </Button>
             <Button
               variant="contained"
-              disabled={saving}
+              disabled={saving || !submissionRevision}
               onClick={() => void review("approve")}
             >
               审核通过
@@ -334,14 +453,28 @@ function TaskDialog({
 
 function Board({
   tasks,
+  plans,
   onSelect,
   agents,
 }: {
   tasks: HubTask[];
+  plans: HubPlan[];
   onSelect(id: string): void;
   agents: HubAgent[];
 }) {
+  const [filter, setFilter] = useState("");
+  const plan = plans.find((item) => item.change === filter);
   return (
+    <>
+      {plans.length > 0 && (
+        <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25} sx={{ mb: 2, alignItems: { sm: "center" } }}>
+          <TextField select size="small" label="计划筛选" value={plan?.change ?? ""} onChange={(event) => setFilter(event.target.value)} sx={{ minWidth: 192 }}>
+            <MenuItem value="">全部计划</MenuItem>
+            {plans.map((item) => <MenuItem value={item.change} key={item.change}>{item.change} · {item.task_count} 项任务</MenuItem>)}
+          </TextField>
+          {plan?.goal && <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>{plan.goal}</Typography>}
+        </Stack>
+      )}
     <Box
       sx={{
         display: "grid",
@@ -354,7 +487,7 @@ function Board({
       }}
     >
       {(Object.keys(labels) as HubStatus[]).map((status) => {
-        const group = tasks.filter((task) => task.status === status);
+        const group = tasks.filter((task) => task.status === status && (!plan || task.change === plan.change));
         return (
           <Box
             key={status}
@@ -400,11 +533,17 @@ function Board({
                         {taskTitle(task)}
                       </Typography>
                       {task.claimed_by && (
-                        <Typography variant="caption" color="primary">
+                        <Typography variant="caption" color="primary" sx={{ display: "block" }}>
                           {agents.find((a) => a.agent_id === task.claimed_by)
                             ?.name ?? task.claimed_by}
                         </Typography>
                       )}
+                      {task.dependencies?.some((dep) => !dep.satisfied) && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                          等待 {task.dependencies.filter((dep) => !dep.satisfied).length} 项依赖
+                        </Typography>
+                      )}
+                      {task.spec_sync_status && <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{syncLabels[task.spec_sync_status]}</Typography>}
                     </CardContent>
                   </CardActionArea>
                 </Card>
@@ -414,6 +553,7 @@ function Board({
         );
       })}
     </Box>
+    </>
   );
 }
 
@@ -422,12 +562,26 @@ function MemoryPanel({ api, project }: { api: HubApi; project: string }) {
   const [entries, setEntries] = useState<HubMemory[] | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [history, setHistory] = useState<{ key: string; items: HubMemory[] }>();
   async function search(event: FormEvent) {
     event.preventDefault();
     setError("");
+    setHistory(undefined);
     setPending(true);
     try {
       setEntries(await api.searchMemory(project, query));
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setPending(false);
+    }
+  }
+  async function openHistory(entry: HubMemory) {
+    setError("");
+    setPending(true);
+    try {
+      const items = await api.memoryHistory(project, entry);
+      setHistory({ key: entry.key, items: items.filter((item) => item.owner === entry.owner && item.task_id === entry.task_id) });
     } catch (err) {
       setError(message(err));
     } finally {
@@ -454,7 +608,7 @@ function MemoryPanel({ api, project }: { api: HubApi; project: string }) {
       {entries?.map((entry) => (
         <Card
           variant="outlined"
-          key={`${entry.scope}/${entry.key}/${entry.author}`}
+          key={`${entry.scope}/${entry.task_id}/${entry.key}/${entry.owner}`}
         >
           <CardContent>
             <Typography variant="subtitle2">{entry.key}</Typography>
@@ -466,9 +620,24 @@ function MemoryPanel({ api, project }: { api: HubApi; project: string }) {
             >
               {entry.body}
             </Typography>
+            <Button size="small" disabled={pending} sx={{ mt: 0.5 }} onClick={() => openHistory(entry)}>查看历史</Button>
           </CardContent>
         </Card>
       ))}
+      <Dialog open={!!history} onClose={() => setHistory(undefined)} fullWidth maxWidth="sm" aria-labelledby="memory-history-title">
+        <DialogTitle id="memory-history-title">记忆历史 · {history?.key}</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={1.5}>
+            {history?.items.map((item) => (
+              <Box key={item.version}>
+                <Typography variant="subtitle2">v{item.version} · {item.author}</Typography>
+                <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.body}</Typography>
+              </Box>
+            ))}
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setHistory(undefined)}>关闭</Button></DialogActions>
+      </Dialog>
     </Stack>
   );
 }
@@ -482,13 +651,18 @@ function App() {
   const [connecting, setConnecting] = useState(desktop);
   const [endpoint, setEndpoint] = useState("");
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("tasks");
+  const [tab, setTab] = useState(currentView);
+  useEffect(() => {
+    const update = () => setTab(currentView());
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
   const [selected, setSelected] = useState("");
   const [add, setAdd] = useState(false);
   const [id, setID] = useState("");
   const [unblock, setUnblock] = useState<HubProject["deps_unblock_on"]>("done");
   const [creating, setCreating] = useState(false);
-  const { view, loading, error: syncError } = useProject(api, project);
+  const { view, loading, error: syncError, denied } = useProject(api, project);
   const task = view.tasks.find((entry) => entry.id === selected);
   const owner = who?.owner ?? false;
   const taskEvents = useMemo(
@@ -509,6 +683,7 @@ function App() {
       setWho(identity);
       setProjects(visible);
       setProject(visible[0]?.id ?? "");
+      setSelected("");
       setApi(next);
       setToken("");
     } catch (err) {
@@ -556,7 +731,7 @@ function App() {
           </Typography>
           <Divider orientation="vertical" flexItem sx={{ my: 2 }} />
           <Typography variant="body2" sx={{ flex: 1 }}>
-            任务中心
+            {tab === "execution" ? "执行平台" : "任务中心"}
           </Typography>
           {api && (
             <>
@@ -687,18 +862,24 @@ function App() {
             )}
           </Stack>
           {!project && <Alert severity="info">暂无可访问项目</Alert>}
-          {project && (
+          {project && !denied && (
             <>
               <Tabs
                 value={tab}
-                onChange={(_event, next: string) => setTab(next)}
+                onChange={(_event, next: ProjectView) => {
+                  setTab(next);
+                  window.location.hash = viewRoutes[next];
+                }}
                 sx={{ mb: 2, borderBottom: "1px solid #e1e6e1" }}
                 aria-label="项目视图"
               >
                 <Tab value="tasks" label="任务看板" />
                 <Tab value="agents" label="Agent" />
                 <Tab value="plans" label="计划" />
+                <Tab value="rules" label="规则" />
+                <Tab value="documents" label="文档" />
                 <Tab value="memory" label="项目记忆" />
+                <Tab value="execution" label="执行平台" />
               </Tabs>
               {loading ? (
                 <CircularProgress size={24} />
@@ -706,58 +887,14 @@ function App() {
                 <>
                   {tab === "tasks" && (
                     <Board
+                      key={project}
                       tasks={view.tasks}
+                      plans={view.plans}
                       agents={view.agents}
                       onSelect={setSelected}
                     />
                   )}
-                  {tab === "agents" && (
-                    <Stack spacing={1.25}>
-                      {view.agents.length === 0 && (
-                        <Typography color="text.secondary">
-                          暂无 Agent
-                        </Typography>
-                      )}
-                      {view.agents.map((agent) => (
-                        <Card variant="outlined" key={agent.agent_id}>
-                          <CardContent>
-                            <Stack
-                              direction="row"
-                              spacing={1}
-                              sx={{ alignItems: "center" }}
-                            >
-                              <Typography variant="subtitle2">
-                                {agent.name}
-                              </Typography>
-                              <Chip
-                                label={
-                                  presenceLabels[agent.state] ?? agent.state
-                                }
-                                size="small"
-                              />
-                            </Stack>
-                            <Typography variant="body2" color="text.secondary">
-                              {agent.machine || "未知机器"} ·{" "}
-                              {agent.model || "未知模型"} · {agent.scope}
-                            </Typography>
-                            <Typography variant="body2">
-                              当前任务{" "}
-                              {view.tasks.find(
-                                (entry) => entry.id === agent.task_id,
-                              )?.title ?? "—"}
-                            </Typography>
-                            <Typography
-                              variant="caption"
-                              color="text.secondary"
-                            >
-                              最后心跳 {dateTime(agent.last_heartbeat_at)} ·
-                              最近访问 {dateTime(agent.last_used_at)}
-                            </Typography>
-                          </CardContent>
-                        </Card>
-                      ))}
-                    </Stack>
-                  )}
+                  {tab === "agents" && <AgentPanel key={project} api={api} project={project} owner={owner} agents={view.agents} tasks={view.tasks} />}
                   {tab === "plans" && (
                     <Stack spacing={1.25}>
                       {view.plans.length === 0 && (
@@ -791,6 +928,9 @@ function App() {
                   {tab === "memory" && (
                     <MemoryPanel key={project} api={api} project={project} />
                   )}
+                  {tab === "rules" && <RulesPanel key={project} api={api} project={project} />}
+                  {tab === "documents" && <DocumentsPanel key={project} api={api} project={project} plans={view.plans} tasks={view.tasks} />}
+                  {tab === "execution" && <ExecutionOverview runs={view.runs} openTask={setSelected} />}
                 </>
               )}
             </>
@@ -801,9 +941,10 @@ function App() {
               api={api}
               project={project}
               task={task}
+              plan={view.plans.find((entry) => entry.change === task.change)}
               timeline={taskEvents}
               agents={view.agents}
-              canReview={owner || who?.scope === "admin"}
+              canReview={owner}
               onClose={() => setSelected("")}
               onReview={() => setSelected("")}
             />

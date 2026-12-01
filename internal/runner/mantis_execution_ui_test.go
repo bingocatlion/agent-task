@@ -27,7 +27,7 @@ func TestMantisExecutionUIWithRunner(t *testing.T) {
 	t.Setenv("AGENTFLOW_SESSION_SECRET", secret)
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	t.Setenv("MANTIS_EXECUTION_UI", "")
-	t.Setenv("MANTIS_EXECUTION_ROLLOUT", "")
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT", "legacy")
 	t.Setenv("MANTIS_EXECUTION_ROLLOUT_FILE", "")
 	if os.Getenv("MANTIS_TEST_EXECUTION_CUTOVER") != "" {
 		path := filepath.Join(t.TempDir(), "rollout")

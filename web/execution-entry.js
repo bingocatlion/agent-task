@@ -3,24 +3,33 @@
   const url = new URL(location.href);
   if (url.pathname !== "/" && url.pathname !== "/index.html") return;
   if (url.searchParams.get("mantisLegacy") === "1") return;
-  const stages = new Set(document.currentScript.dataset.rollout.split(","));
-  const [fragment, query] = url.hash.replace(/^#\/?/, "").split("?", 2);
+  const rollout = document.currentScript.dataset.rollout;
+  if (!rollout) return;
+  const stages = new Set(rollout.split(","));
+  const legacy = () => {
+    url.searchParams.set("mantisLegacy", "1");
+    location.replace(url.pathname + url.search + url.hash);
+  };
+  const normalized = url.hash.replace(/^#\/?/, "");
+  const question = normalized.indexOf("?");
+  const fragment = question === -1 ? normalized : normalized.slice(0, question);
+  const query = question === -1 ? "" : normalized.slice(question + 1);
   const parts = fragment.split("/");
-  if (parts.length > 2 || (parts.length === 2 && !parts[1])) return;
+  if (parts.length > 2 || (parts.length === 2 && !parts[1])) return legacy();
   const [page, encodedId] = parts;
   const scope = new URLSearchParams(query);
-  if ([...scope.keys()].some(key => key !== "project")) return;
+  if ([...scope.keys()].some(key => key !== "project")) return legacy();
   if ([...url.searchParams.keys()].some(key => key !== "code" && key !== "projectId" &&
-    (key !== "issueId" || page !== "issues"))) return;
+    (key !== "issueId" || page !== "issues"))) return legacy();
 
   const validSegment = value => value && value !== "." && value !== ".." && !/[/\\\x00-\x1f\x7f]/.test(value);
   let id = "";
   try {
     id = encodedId ? decodeURIComponent(encodedId) : url.searchParams.get("issueId") || "";
   } catch {
-    return;
+    return legacy();
   }
-  if (id && !validSegment(id)) return;
+  if (id && !validSegment(id)) return legacy();
 
   let destination;
   if (stages.has("core")) {
@@ -39,7 +48,7 @@
     };
     if (Object.hasOwn(admin, page)) destination = "admin/" + admin[page];
   }
-  if (!destination) return;
+  if (!destination) return legacy();
 
   let project = scope.get("project") || url.searchParams.get("projectId") || "";
   if (destination === "projects" && id) project ||= id;

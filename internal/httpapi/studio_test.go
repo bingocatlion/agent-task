@@ -21,6 +21,8 @@ import (
 )
 
 func TestStudioIndexStampsAssetsWithContentHash(t *testing.T) {
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT", "legacy")
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT_FILE", "")
 	static, err := fs.Sub(webassets.Files, ".")
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +105,8 @@ func TestExecutionRolloutUsesApprovedStagesAndAllowsLiveRollback(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "execution-rollout")
 	t.Setenv("MANTIS_EXECUTION_ROLLOUT_FILE", config)
 	bundle := fstest.MapFS{
-		"index.html":                      {Data: []byte("<head><!-- mantis-execution-rollout --></head>")},
+		"index.html":                      {Data: []byte("legacy studio")},
+		"execution-routing.html":          {Data: []byte("<head><!-- mantis-execution-rollout --></head>")},
 		"execution-entry.js":              {Data: []byte("// routing")},
 		"mantis-execution/execution.html": {Data: []byte("Mantis execution")},
 	}
@@ -145,6 +148,35 @@ func TestExecutionRolloutUsesApprovedStagesAndAllowsLiveRollback(t *testing.T) {
 	t.Setenv("MANTIS_EXECUTION_UI", "off")
 	if html := index(); strings.Contains(html, "execution-entry.js") {
 		t.Fatalf("disabled execution UI must not redirect: %s", html)
+	}
+}
+
+func TestDefaultExecutionEntryDoesNotLoadLegacyStudioAssets(t *testing.T) {
+	t.Setenv("MANTIS_EXECUTION_UI", "")
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT", "")
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT_FILE", "")
+	bundle := fstest.MapFS{
+		"index.html":                      {Data: []byte(`<script src="/app.js"></script>legacy studio`)},
+		"execution-routing.html":          {Data: []byte(`<!-- mantis-execution-rollout -->Mantis routing`)},
+		"app.js":                          {Data: []byte("// legacy")},
+		"execution-entry.js":              {Data: []byte("// routing")},
+		"mantis-execution/execution.html": {Data: []byte("Mantis execution")},
+	}
+	server := studioFileServer(bundle)
+	for _, target := range []string{"/", "/index.html"} {
+		request := httptest.NewRequest(http.MethodGet, target, nil)
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, request)
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, `data-rollout="core,workbench,admin"`) ||
+			!strings.Contains(body, "Mantis routing") || strings.Contains(body, "/app.js") {
+			t.Errorf("default %s loaded the legacy page instead of the routing entry: %d %s", target, rec.Code, body)
+		}
+	}
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/?mantisLegacy=1", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/app.js?v=") {
+		t.Fatalf("legacy compatibility page is unavailable: %d %s", rec.Code, rec.Body)
 	}
 }
 

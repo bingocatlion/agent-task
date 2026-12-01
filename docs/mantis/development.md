@@ -30,6 +30,8 @@ Mantis 包含协作任务中心与执行平台。Mantis Hub 管理 Agent 协作�
 | --- | --- |
 | `make mantis-hub` | 构建 `bin/mantis/mantis-hub`，适合 API 和 CLI 开发 |
 | `make mantis-build` | 构建 Hub、TypeScript SDK 和 MUI 前端 |
+| `make mantis-execution-web` | 构建将嵌入执行平台的 MUI 前端 |
+| `make build` | 构建执行平台、Runner 和内嵌的聊天与 MUI 执行界面 |
 | `make mantis-package` | 生成 `bin/mantis/mantis-hub.tar.gz`，包含 Hub 与 Web 文件 |
 | `make mantis-package-desktop` | 构建 Tauri 包。macOS 默认使用 app bundle，可用 `MANTIS_TAURI_FLAGS` 选择安装包目标 |
 | `make mantis-install` | 构建 Hub 和 Web 文件并初始化本地数据库 |
@@ -40,6 +42,26 @@ Mantis 包含协作任务中心与执行平台。Mantis Hub 管理 Agent 协作�
 当前本地验收版本为 **0.1.0**。创建 macOS 安装映像时，把 `mantis/web/src-tauri/target/debug/bundle/macos/Mantis.app` 和指向 `/Applications` 的链接放进独立目录，再用 `hdiutil create -volname 'Mantis 0.1.0' -srcfolder <目录> -format UDZO <输出映像>` 创建 DMG。用 `hdiutil verify` 校验映像，并从映像实际复制应用做启动验证。归档、ZIP 和 DMG 的 SHA-256 及验证条件见 [打包与验收记录](verification.md#go-mvp-当前构建打包和发布验收)。
 
 Hub 与执行平台可独立调试。需要完整工作流时按 [执行平台部署说明](../deployment.md) 启动平台和 Runner，再使用 [单项任务派发指南](runner-dispatch.md)。当前本地桌面包启动的是 Go Hub sidecar。执行平台的标准部署有自己的 MySQL 与执行环境。
+
+### 执行平台入口发布和回退
+
+发布前构建执行平台和桌面包，保留发布前构建的 SHA 或镜像摘要。Tauri 的「团队工作台」接收团队站点 HTTPS 地址，在独立窗口使用团队账号登录。回环团队测试地址也可使用 HTTP。本地 Hub 窗口继续通过随包安装的 sidecar 工作。
+
+包含执行界面的平台构建默认接管核心、LOOP 和管理入口。高级操作按 [默认入口映射](execution-ui-migration.md#默认入口映射) 进入兼容页。升级应用二进制及已嵌入前端时，沿用当前平台数据库及会话配置，核对同一个运行的详情、日志和审批状态。
+
+需要逐批启用或实时回退时，在启动服务前配置 `MANTIS_EXECUTION_ROLLOUT_FILE`。如用 Compose，挂载整个配置目录并传入容器内的文件路径。可按下面的方式打开待验收批次或恢复旧默认入口。文件替换后刷新入口，Runner 与平台服务继续运行。
+
+```sh
+# rollout 指向已配置的本机文件路径
+printf '%s\n' 'core,workbench,admin' > "${rollout}.next"
+mv "${rollout}.next" "$rollout"
+
+# 回退默认入口，同时保留 /execution/ 供排查
+printf '%s\n' 'legacy' > "${rollout}.next"
+mv "${rollout}.next" "$rollout"
+```
+
+新版默认模板加载独立客户端路由和当前 MUI 资源。部署健康检查使用 `/api/health`。打包许可和发布验证见 [验收记录](verification.md)。
 
 ## 3 数据库初始化 升级和核对
 

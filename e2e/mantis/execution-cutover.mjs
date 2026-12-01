@@ -28,6 +28,17 @@ export async function verifyCutover({ owner, reader, base, project, run, config,
 
   try {
     await activate("core");
+    const entry = await owner.request.get(base + "/");
+    assert.equal(entry.status(), 200);
+    const entrySource = await entry.text();
+    assert.match(entrySource, /execution-entry\.js/);
+    assert.doesNotMatch(entrySource, /\/app\.js|\/styles\.css/);
+    for (const callback of ["/login.html", "/bot-bind.html", "/bot-approve.html",
+      "/gongfeng-oauth-done.html", "/knowledge-oauth-done.html", "/vscode.html"]) {
+      const response = await owner.request.get(base + callback);
+      assert.equal(response.status(), 200, callback);
+      assert.match(response.headers()["content-type"], /^text\/html/, callback);
+    }
     await owner.goto(base + "/execution/#/projects");
     await owner.getByRole("heading", { name: "Projects", exact: true }).waitFor();
     await owner.goto(base + legacy);
@@ -46,7 +57,8 @@ export async function verifyCutover({ owner, reader, base, project, run, config,
     await reader.getByRole("heading", { name: "Release gate" }).waitFor();
     assert.equal(await reader.getByRole("button", { name: "Approve node" }).count(), 0);
     await owner.goto(base + "/#/projects/" + project + "/repos");
-    assert.equal(new URL(owner.url()).pathname, "/");
+    await owner.waitForURL(url => url.pathname === "/" && url.searchParams.get("mantisLegacy") === "1" &&
+      url.hash === "#/projects/" + project + "/repos");
 
     await activate("core,workbench,admin");
     await owner.goto(base + "/?projectId=" + project + "#/flow/mui-gated");

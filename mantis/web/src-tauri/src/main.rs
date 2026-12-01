@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
-use tauri::{Manager, State};
+use tauri::{Manager, State, WebviewWindow};
+
+mod team;
 
 type LaunchError = Box<dyn std::error::Error>;
 
@@ -151,18 +153,24 @@ impl Hub {
 }
 
 #[tauri::command]
-fn local_address(hub: State<'_, Result<Hub, String>>) -> Result<String, String> {
+fn local_address(
+    window: WebviewWindow,
+    hub: State<'_, Result<Hub, String>>,
+) -> Result<String, String> {
+    team::require_local_window(&window)?;
     let hub = hub.inner().as_ref().map_err(Clone::clone)?;
     Ok(format!("http://{}", hub.address))
 }
 
 #[tauri::command]
 async fn local_request(
+    window: WebviewWindow,
     hub: State<'_, Result<Hub, String>>,
     path: String,
     method: String,
     body: Option<String>,
 ) -> Result<Reply, String> {
+    team::require_local_window(&window)?;
     let hub = hub.inner().as_ref().map_err(Clone::clone)?;
     if !path.starts_with("/api/hub/v1/") || path.contains(['\\', '\r', '\n', '#']) {
         return Err("无效的 Hub API 路径".into());
@@ -227,7 +235,11 @@ fn main() {
             app.manage(Hub::launch(&dir, &resources).map_err(|error| error.to_string()));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![local_request, local_address])
+        .invoke_handler(tauri::generate_handler![
+            local_request,
+            local_address,
+            team::open_team_workspace
+        ])
         .run(tauri::generate_context!())
         .expect("cannot run Mantis desktop");
 }

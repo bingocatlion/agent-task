@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Alert,
   Box,
@@ -26,6 +27,7 @@ import {
 import { createMantisClient, MantisSdkError } from "@mantis/sdk";
 import { TaskDispatchPanel } from "./TaskDispatchPanel";
 import { ExecutionOverview } from "./ExecutionOverview";
+import { TeamWorkspace } from "./TeamWorkspace";
 import { LoadFeedback, MantisTheme, MantisHeader, useShell } from "./Shell";
 import { AgentPanel, presenceLabels } from "./AgentPanel";
 import { DocumentsPanel, RulesPanel } from "./ProjectResources";
@@ -78,7 +80,7 @@ const taskTitle = (task: Pick<HubTask, "title" | "spec_key">) =>
     ? task.title.slice(task.spec_key.length + 1)
     : task.title;
 
-const desktop = isTauri();
+const desktop = isTauri() && getCurrentWindow().label === "main";
 function clientFor(token: string) {
   if (!desktop) {
     return createMantisClient({
@@ -710,6 +712,7 @@ function App() {
         hubHref="#/hub/tasks"
         executionHref="#/execution"
       >
+          {desktop && <TeamWorkspace />}
           {api && (
             <>
               {endpoint && (

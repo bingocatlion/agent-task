@@ -18,6 +18,10 @@ var studioReleaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Z
 
 var studioAssetRef = regexp.MustCompile(`((?:href|src)=")(/[^"]+\.(?:js|css))(\?v=[^"]*)?(")`)
 
+// The default covers released routes. The routing page retains explicit
+// compatibility paths for the actions that still need the legacy shell.
+const defaultExecutionRollout = "core,workbench,admin"
+
 // Vite emits content-hashed files in assets/ using eight-character URL-safe hashes.
 var studioHashedChatAsset = regexp.MustCompile(`^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
 
@@ -25,10 +29,6 @@ func stampStudioIndex(static fs.FS, raw []byte) []byte {
 	html := string(raw)
 	if executionUIAvailable(static) {
 		html = strings.Replace(html, "<!-- mantis-execution-entry -->", `<a class="button ghost small" href="/execution/">Mantis 执行平台</a>`, 1)
-		if stages := executionRolloutStages(); stages != "" {
-			entry := `<script src="/execution-entry.js" data-rollout="` + stages + `"></script>`
-			html = strings.Replace(html, "<!-- mantis-execution-rollout -->", entry, 1)
-		}
 	}
 	html = studioAssetRef.ReplaceAllStringFunc(html, func(m string) string {
 		sub := studioAssetRef.FindStringSubmatch(m)
@@ -160,10 +160,17 @@ func studioFileServer(static fs.FS) http.Handler {
 			if r.URL.Path == "/vscode.html" {
 				name = "vscode.html"
 			}
-			raw, err := fs.ReadFile(static, name)
-			if err != nil {
-				files.ServeHTTP(w, r)
-				return
+			var raw []byte
+			if name == "index.html" && r.URL.Query().Get("mantisLegacy") != "1" {
+				raw = executionRoutingPage(static)
+			}
+			if raw == nil {
+				var err error
+				raw, err = fs.ReadFile(static, name)
+				if err != nil {
+					files.ServeHTTP(w, r)
+					return
+				}
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-cache")
@@ -192,6 +199,9 @@ func executionUIAvailable(static fs.FS) bool {
 // switch entry routes while the engine and Runner keep their connections.
 func executionRolloutStages() string {
 	config := os.Getenv("MANTIS_EXECUTION_ROLLOUT")
+	if strings.TrimSpace(config) == "" {
+		config = defaultExecutionRollout
+	}
 	if file := os.Getenv("MANTIS_EXECUTION_ROLLOUT_FILE"); file != "" {
 		raw, err := os.ReadFile(file)
 		if err != nil {
@@ -209,6 +219,22 @@ func executionRolloutStages() string {
 		}
 	}
 	return strings.Join(stages, ",")
+}
+
+func executionRoutingPage(static fs.FS) []byte {
+	if !executionUIAvailable(static) {
+		return nil
+	}
+	stages := executionRolloutStages()
+	if stages == "" {
+		return nil
+	}
+	raw, err := fs.ReadFile(static, "execution-routing.html")
+	if err != nil {
+		return nil
+	}
+	entry := `<script src="/execution-entry.js" data-rollout="` + stages + `"></script>`
+	return []byte(strings.Replace(string(raw), "<!-- mantis-execution-rollout -->", entry, 1))
 }
 
 func serveMantisExecution(static fs.FS, w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,102 @@
+package hub
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/sqlite"
+)
+
+func validateOptionalCommandRequestID(id string) error {
+	if id != "" && !validID(id) {
+		return fault("VALIDATION", "Supply a valid request ID.")
+	}
+	return nil
+}
+
+// commandTx classifies an uncertain commit only when the client can reconcile
+// it via a durable identifier. Validation and operation errors retain their
+// original code.
+func commandTx[T any](ctx context.Context, db *sql.DB, requestID string, run func(*sql.Tx) (T, error)) (T, error) {
+	value, err := inTx(ctx, db, run)
+	var commit *transactionCommitError
+	if requestID != "" && errors.As(err, &commit) {
+		return value, fault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
+	}
+	return value, err
+}
+
+// executeTaskCommand runs commands whose replies contain no lease credentials.
+// The authenticated principal is fenced before either replay or mutation.
+func executeTaskCommand[T any](ctx context.Context, s *Store, actor Actor, key storage.CommandKey, payload []byte,
+	run func(*sql.Tx, int64) (T, error)) (T, error) {
+	return executeTaskCommandWithReplay(ctx, s, actor, key, payload, nil, run)
+}
+
+func executeTaskCommandWithReplay[T any](ctx context.Context, s *Store, actor Actor, key storage.CommandKey, payload []byte,
+	replay func(*sql.Tx) (T, bool, error), run func(*sql.Tx, int64) (T, error)) (T, error) {
+	var fingerprint string
+	if key.RequestID != "" {
+		fingerprint = hash(string(payload))
+		saved, err := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (taskCommandReceipt[T], error) {
+			return readTaskCommandReceipt[T](ctx, sqlite.Receipts(tx), key, fingerprint)
+		})
+		if err != nil || saved.found {
+			return saved.result, err
+		}
+	}
+	return commandTx(ctx, s.db, key.RequestID, func(tx *sql.Tx) (T, error) {
+		var zero T
+		now := s.now().UnixMilli()
+		if err := authorizeTaskWrite(ctx, tx, actor, now); err != nil {
+			return zero, err
+		}
+		if key.RequestID == "" {
+			return run(tx, now)
+		}
+		receipts := sqlite.Receipts(tx)
+		// A peer may have committed the same key since the read-only lookup.
+		saved, err := readTaskCommandReceipt[T](ctx, receipts, key, fingerprint)
+		if err != nil || saved.found {
+			return saved.result, err
+		}
+		if replay != nil {
+			out, found, err := replay(tx)
+			if err != nil || found {
+				return out, err
+			}
+		}
+		out, err := run(tx, now)
+		if err != nil {
+			return zero, err
+		}
+		body, err := json.Marshal(out)
+		if err != nil {
+			return zero, err
+		}
+		err = receipts.Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, Body: body})
+		return out, err
+	})
+}
+
+type taskCommandReceipt[T any] struct {
+	result T
+	found  bool
+}
+
+func readTaskCommandReceipt[T any](ctx context.Context, receipts storage.ReceiptWriter, key storage.CommandKey, fingerprint string) (taskCommandReceipt[T], error) {
+	var out taskCommandReceipt[T]
+	prior, found, err := receipts.Find(ctx, key)
+	if err != nil || !found {
+		return out, err
+	}
+	if prior.Fingerprint != fingerprint {
+		return out, fault("CONFLICT", "Request ID was already used with different command parameters.")
+	}
+	out.found = true
+	err = json.Unmarshal(prior.Body, &out.result)
+	return out, err
+}

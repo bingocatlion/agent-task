@@ -1,0 +1,53 @@
+## ADDED Requirements
+
+### Requirement: Consistent domain commands and compatibility
+
+The Go Hub SHALL use typed domain commands and reads with engine adapters, while preserving published API and SQLite data compatibility. Each protected commit SHALL enforce the applicable task, grant, dependency and lease conditions.
+
+#### Scenario: Claim with a stale candidate view
+
+- **WHEN** a candidate index reports ready work whose dependency or authorization has changed
+- **THEN** the command consults the authoritative conditions and cannot publish an ineligible claim
+
+#### Scenario: Run multiple clients against one task
+
+- **WHEN** clients concurrently request the same eligible task
+- **THEN** exactly one active lease is issued and all accepted results respect a consistent task version
+
+### Requirement: Durable idempotency and side effects
+
+The selected authority SHALL commit the applicable state, receipt, event and outbox together. An ambiguous commit SHALL preserve the stable request key for reconciliation and prevent duplicate effects.
+
+#### Scenario: Retry a request after a transport disconnect
+
+- **WHEN** storage commits a request and the API loses its response
+- **THEN** the same request and payload return the original authorized receipt, and a different payload on that key is rejected
+
+#### Scenario: Retry an already superseded claim
+
+- **WHEN** an Agent replays a receipt key after its original lease has expired, been released, or been replaced
+- **THEN** Hub returns the identifiable lease failure without claiming more work or returning an obsolete lease credential
+
+#### Scenario: Retry a memory write after its original revision was deleted
+
+- **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired
+- **THEN** Hub rejects the replay without returning the retired content or creating another revision
+
+#### Scenario: Retry a command after a canceled commit with an unknown outcome
+
+- **WHEN** a keyed command reaches commit and the database driver reports no definitive outcome
+- **THEN** Hub reports an unknown commit, and replay with the original key and input either returns the committed result or safely commits the command once
+
+#### Scenario: Restart during external dispatch
+
+- **WHEN** a process terminates after the business commit and before it records the Runner response
+- **THEN** recovery reconciles the original dispatch key with the Runner before attempting another dispatch
+
+### Requirement: Engine-neutral domain and protected projections
+
+The storage contract SHALL define authoritative reads, projection lag, event order, headers and errors without exposing driver types. Search and delivery adapters SHALL recheck visibility as required.
+
+#### Scenario: Pause an asynchronous projection
+
+- **WHEN** event or search projections are delayed but state and receipts are committed
+- **THEN** authoritative reads see the current state and projection lag cannot permit invalid commands or expose a protected record

@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package scylladb
+
+import (
+	"context"
+
+	"mantis.local/mantis/hub/storage"
+)
+
+type credentialReceipts struct{ tx *runtimeMutation }
+
+// credentialReceiptKey preserves the command family, immutable home and request ID.
+func credentialReceiptKey(key storage.CommandKey) string {
+	return key.Kind + "/" + key.Project + "/" + key.RequestID
+}
+
+// Find reads the receipt visible at the transaction's original tenant root.
+func (r credentialReceipts) Find(ctx context.Context, key storage.CommandKey) (storage.Receipt, bool, error) {
+	return record[storage.Receipt](ctx, r.tx.snapshot, credentialReceiptKey(key))
+}
+
+// Save adds the encrypted receipt to the same tenant-root publication as the token.
+func (r credentialReceipts) Save(_ context.Context, key storage.CommandKey, receipt storage.Receipt) error {
+	return r.tx.put(credentialReceiptKey(key), receipt)
+}

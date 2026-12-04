@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "version": 5,
+  "indexes": [
+    {"collection": "projects", "name": "project_tenant_order", "keys": ["_id.tenant", "_id.project"]},
+    {"collection": "project_grants", "name": "project_grant_presence", "keys": ["_id.tenant", "_id.project", "active", "_id.actor"]},
+    {"collection": "tasks", "name": "task_project_display_order", "keys": ["_id.tenant", "_id.project", "value.change", "position", "ordinal", "_id.task"], "non_unique": true},
+    {"collection": "tasks", "name": "task_active_holder", "keys": ["_id.tenant", "_id.project", "value.holder", "value.status", "value.leaseuntil", "_id.task"], "non_unique": true}
+  ]
+}

@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+func readRuntimeRuleVariables(ctx context.Context, tx pgx.Tx, key storage.ProjectKey) (storage.ProjectRuleVariables, error) {
+	out := storage.ProjectRuleVariables{Project: key.Project}
+	var name []byte
+	var raw string
+	err := tx.QueryRow(ctx, `SELECT rule_display_name,rule_variables,rule_variables_revision FROM mantis.projects
+		WHERE tenant_id=$1 AND id=$2`, key.Tenant, key.Project).Scan(&name, &raw, &out.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = claimFault("NOT_FOUND", "Project not found.")
+	}
+	if err != nil {
+		return out, err
+	}
+	out.Name = string(name)
+	if out.Name == "" {
+		out.Name = key.Project
+	}
+	return out, json.Unmarshal([]byte(raw), &out.Variables)
+}
+
+func (s *Schema) ReadRuntimeRuleVariables(ctx context.Context, key storage.ProjectKey, token string) (storage.ProjectRuleVariables, error) {
+	var out storage.ProjectRuleVariables
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := requireRuntimeOwner(ctx, tx, key.Tenant, token); err != nil {
+			return err
+		}
+		var err error
+		out, err = readRuntimeRuleVariables(ctx, tx, key)
+		return err
+	})
+	return out, err
+}
+
+func (s *Schema) WriteRuntimeRuleVariables(ctx context.Context, key storage.ProjectKey, token string, in storage.ProjectRuleVariablesInput, raw string) (storage.ProjectRuleVariables, error) {
+	var out storage.ProjectRuleVariables
+	if in.ExpectedRevision == nil {
+		return out, claimFault("VALIDATION", "Supply an expected revision for the project variables.")
+	}
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		actor, err := requireRuntimeOwner(ctx, tx, key.Tenant, token)
+		if err != nil {
+			return err
+		}
+		_, now, err := lockTaskProject(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		updated, err := tx.Exec(ctx, `UPDATE mantis.projects SET rule_display_name=$3,rule_variables=$4,rule_variables_revision=rule_variables_revision+1
+			WHERE tenant_id=$1 AND id=$2 AND rule_variables_revision=$5`, key.Tenant, key.Project, []byte(in.Name), raw, *in.ExpectedRevision)
+		if err != nil {
+			return err
+		}
+		if updated.RowsAffected() != 1 {
+			return claimFault("VERSION_CONFLICT", "Project rule variables changed. Read their current revision.")
+		}
+		out, err = readRuntimeRuleVariables(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "project.rules_changed", "variables", now)
+		return err
+	})
+	return out, err
+}
+
+func (s *Schema) ReadRuntimeRuleOverride(ctx context.Context, key storage.ProjectKey, token string, in storage.RuleOverrideQuery) (storage.RuleOverride, error) {
+	var out storage.RuleOverride
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := authorizeRuntimeRuleGrant(ctx, tx, key, token, storage.ProjectRuleResource, key.Project, storage.EditRuleOverride); err != nil {
+			return err
+		}
+		if err := requireRuntimeRuleRepository(ctx, tx, key, in.RepositoryID); err != nil {
+			return err
+		}
+		var raw string
+		err := tx.QueryRow(ctx, `SELECT payload FROM mantis.project_rule_overrides
+			WHERE tenant_id=$1 AND project_id=$2 AND repository_id=$3 AND logical_path=$4 AND target=$5`,
+			key.Tenant, key.Project, in.RepositoryID, in.LogicalPath, in.Target).Scan(&raw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return claimFault("NOT_FOUND", "Project rule override not found.")
+		}
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			return err
+		}
+		out.ExpectedVersion = &out.Version
+		return nil
+	})
+	return out, err
+}
+
+func (s *Schema) WriteRuntimeRuleOverride(ctx context.Context, key storage.ProjectKey, token string, in storage.RuleOverrideInput, template bool) (storage.RuleOverride, error) {
+	out := storage.RuleOverride{RuleOverrideInput: in}
+	if in.ExpectedVersion == nil {
+		return out, claimFault("VALIDATION", "Supply an expected override version.")
+	}
+	out.Project, out.Version = key.Project, *in.ExpectedVersion+1
+	body := out
+	body.ExpectedVersion, body.Template = nil, &template
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return out, err
+	}
+	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		actor, err := authorizeRuntimeRuleGrant(ctx, tx, key, token, storage.ProjectRuleResource, key.Project, storage.EditRuleOverride)
+		if err != nil {
+			return err
+		}
+		_, now, err := lockTaskProject(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		if err := requireRuntimeRuleRepository(ctx, tx, key, in.RepositoryID); err != nil {
+			return err
+		}
+		args := []any{key.Tenant, key.Project, in.RepositoryID, in.LogicalPath, in.Target, out.Version, actor.ID, now, string(payload)}
+		query := `INSERT INTO mantis.project_rule_overrides(tenant_id,project_id,repository_id,logical_path,target,version,author,modified_at,payload)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`
+		if *in.ExpectedVersion > 0 {
+			query = `UPDATE mantis.project_rule_overrides SET version=$6,author=$7,modified_at=$8,payload=$9
+				WHERE tenant_id=$1 AND project_id=$2 AND repository_id=$3 AND logical_path=$4 AND target=$5 AND version=$6-1`
+		}
+		changed, err := tx.Exec(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		if changed.RowsAffected() != 1 {
+			return claimFault("VERSION_CONFLICT", "The rule override changed. Read its current version before editing.")
+		}
+		_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "project.rules_changed", in.LogicalPath, now)
+		return err
+	})
+	return out, err
+}
+
+func readRuntimeRuleOverrides(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, repo, target string) ([]storage.RuntimeRuleBlock, error) {
+	rows, err := tx.Query(ctx, `SELECT payload FROM mantis.project_rule_overrides
+		WHERE tenant_id=$1 AND project_id=$2 AND repository_id IN ('',$3) AND target IN ('all',$4)
+		ORDER BY (repository_id<>''),logical_path COLLATE "C",(target<>'all')`, key.Tenant, key.Project, repo, target)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []storage.RuntimeRuleBlock
+	for rows.Next() {
+		var raw string
+		var override storage.RuleOverride
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(raw), &override); err != nil {
+			return nil, err
+		}
+		file := storage.RuleFileVersion{RuleDelivery: override.RuleDelivery, LogicalPath: override.LogicalPath, Target: override.Target,
+			MergeMode: override.MergeMode, Version: override.Version, Body: override.Body, Template: override.Template != nil && *override.Template}
+		out = append(out, storage.RuntimeRuleBlock{File: file, Layer: 3, Defaults: "{}", Selection: storage.RuleSetSelection{RepositoryID: override.RepositoryID}})
+	}
+	return out, rows.Err()
+}

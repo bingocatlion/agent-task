@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package mongodb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"mantis.local/mantis/hub/storage"
+)
+
+const (
+	planStageCollection      = "plan_stages"
+	planBundlePartCollection = "plan_bundle_parts"
+	planContentKeyCollection = "plan_content_keys"
+	maxPlanManifestBytes     = 4 << 20
+	planPartStageFile        = "stage-file"
+)
+
+type planResourceID struct {
+	Plan      planID `bson:",inline"`
+	Reference string `bson:"reference"`
+}
+
+type planStageDocument struct {
+	ID              planResourceID `bson:"_id"`
+	ExpectedVersion int64          `bson:"expected_version"`
+	Manifest        []byte         `bson:"manifest"`
+	PreviewID       string         `bson:"preview_id,omitempty"`
+}
+
+type planBundlePartID struct {
+	Resource planResourceID `bson:",inline"`
+	Kind     string         `bson:"kind"`
+	Part     string         `bson:"part"`
+}
+
+type planBundlePart struct {
+	ID      planBundlePartID `bson:"_id"`
+	Path    string           `bson:"path,omitempty"`
+	Content []byte           `bson:"content"`
+}
+
+// StartRuntimePlanStage publishes an immutable encrypted description of an upload.
+func (s *Store) StartRuntimePlanStage(ctx context.Context, key storage.ProjectKey, credential string, in storage.PlanStageInput) (storage.PlanStage, error) {
+	var empty storage.PlanStage
+	if !validProjectKey(key) || in.Bundle.Project != key.Project {
+		return empty, fault("VALIDATION", "Supply a valid project.")
+	}
+	if err := storage.ValidatePlanStage(in); err != nil {
+		return empty, err
+	}
+	encoded, err := json.Marshal(in)
+	if err != nil {
+		return empty, err
+	}
+	if len(encoded) > maxPlanManifestBytes {
+		return empty, fault("TOO_LARGE", "OpenSpec stage manifest exceeds four MiB.")
+	}
+	return planDraftCommand(ctx, s, key, credential, in.Bundle.Change, func(ctx context.Context, _ storage.RuntimeActor, project projectState) (storage.PlanStage, error) {
+		base := planID{Scope: project.ID, Change: in.Bundle.Change}
+		plan, err := s.readChecklistPlan(ctx, base)
+		if err != nil {
+			return empty, err
+		}
+		ref := "stage_" + digestCredential(strconv.FormatInt(plan.ImportVersion, 10)+"\n"+string(encoded))
+		id := planResourceID{Plan: base, Reference: ref}
+		sealed, err := s.sealPlanBytes(id, "manifest", "", encoded)
+		if err != nil {
+			return empty, err
+		}
+		fields := bson.D{{Key: "expected_version", Value: plan.ImportVersion}, {Key: "manifest", Value: sealed}}
+		update := bson.D{{Key: "$setOnInsert", Value: fields}}
+		_, err = s.db.Collection(planStageCollection).UpdateByID(ctx, id, update, options.UpdateOne().SetUpsert(true))
+		return storage.PlanStage{StageID: ref}, err
+	})
+}
+
+// PutRuntimePlanStageFile accepts one exact file and preserves a completed stage on retries.
+func (s *Store) PutRuntimePlanStageFile(ctx context.Context, key storage.ProjectKey, credential string,
+	ref storage.PlanStageRef, path string, body []byte, proof storage.PlanStageFileProof) error {
+	id, err := checkedPlanStageID(key, ref)
+	if err != nil {
+		return err
+	}
+	if storage.PlanBundleDocumentName(path) == "" || len(body) > storage.MaxPlanFileBytes {
+		return fault("VALIDATION", "Supply a supported OpenSpec file at most one MiB.")
+	}
+	_, err = planDraftCommand(ctx, s, key, credential, ref.StageID, func(ctx context.Context, _ storage.RuntimeActor, _ projectState) (bool, error) {
+		stage, manifest, err := s.readPlanStage(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		expected, found := manifest.FileProofs[path]
+		if !found || expected != proof || !matchesPlanFileProof(body, proof) {
+			return false, fault("CONFLICT", "File content does not match the staged manifest.")
+		}
+		if stage.PreviewID != "" {
+			return true, nil
+		}
+		part, err := s.newPlanFilePart(id, planPartStageFile, path, body)
+		if err != nil {
+			return false, err
+		}
+		fields := bson.D{{Key: "path", Value: part.Path}, {Key: "content", Value: part.Content}}
+		_, err = s.db.Collection(planBundlePartCollection).UpdateByID(ctx, part.ID,
+			bson.D{{Key: "$setOnInsert", Value: fields}}, options.UpdateOne().SetUpsert(true))
+		return err == nil, err
+	})
+	return err
+}
+
+func checkedPlanStageID(key storage.ProjectKey, ref storage.PlanStageRef) (planResourceID, error) {
+	if !validProjectKey(key) || ref.Project != key.Project || !identifier.MatchString(ref.Change) || !identifier.MatchString(ref.StageID) {
+		return planResourceID{}, fault("VALIDATION", "Supply a valid project, change and stage ID.")
+	}
+	return planResourceID{Plan: planID{Scope: keyForProject(key), Change: ref.Change}, Reference: ref.StageID}, nil
+}
+
+func (s *Store) readPlanStage(ctx context.Context, id planResourceID) (planStageDocument, storage.PlanStageInput, error) {
+	var row planStageDocument
+	var manifest storage.PlanStageInput
+	err := s.db.Collection(planStageCollection).FindOne(ctx, bson.D{{Key: "_id", Value: id}}).Decode(&row)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return row, manifest, fault("NOT_FOUND", "OpenSpec stage not found in the requested change.")
+	}
+	if err != nil {
+		return row, manifest, err
+	}
+	if row.ID != id || row.ExpectedVersion < 0 || len(row.Manifest) > maxPlanManifestBytes+128 ||
+		(row.PreviewID != "" && !identifier.MatchString(row.PreviewID)) {
+		return row, manifest, errors.New("MongoDB plan stage metadata has invalid coordinates")
+	}
+	body, err := s.openPlanBytes(id, "manifest", "", row.Manifest)
+	if err != nil {
+		return row, manifest, err
+	}
+	defer clear(body)
+	if err := json.Unmarshal(body, &manifest); err != nil {
+		return row, manifest, err
+	}
+	want := "stage_" + digestCredential(strconv.FormatInt(row.ExpectedVersion, 10)+"\n"+string(body))
+	if id.Reference != want || manifest.Bundle.Project != id.Plan.Scope.Project || manifest.Bundle.Change != id.Plan.Change {
+		return row, manifest, errors.New("MongoDB plan stage manifest has invalid coordinates")
+	}
+	return row, manifest, storage.ValidatePlanStage(manifest)
+}
+
+func matchesPlanFileProof(body []byte, proof storage.PlanStageFileProof) bool {
+	return len(body) == proof.Size && bytesDigest(body) == proof.SHA256
+}
+
+func (s *Store) newPlanFilePart(id planResourceID, kind, path string, body []byte) (planBundlePart, error) {
+	key := planBundlePartID{Resource: id, Kind: kind, Part: digestCredential(path)}
+	ciphertext, err := s.sealPlanBytes(id, kind, path, body)
+	return planBundlePart{ID: key, Path: path, Content: ciphertext}, err
+}
+
+func planPartFilter(id planResourceID, kind string) bson.D {
+	return append(projectTaskFilter(id.Plan.Scope), bson.E{Key: "_id.change", Value: id.Plan.Change},
+		bson.E{Key: "_id.reference", Value: id.Reference}, bson.E{Key: "_id.kind", Value: kind})
+}

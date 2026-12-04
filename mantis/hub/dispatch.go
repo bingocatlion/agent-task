@@ -9,6 +9,9 @@ import (
 	"net"
 	"net/url"
 	"strings"
+
+	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/sqlite"
 )
 
 // MaxDispatchResult limits how much Runner output can be attached to a Hub task.
@@ -16,7 +19,7 @@ const MaxDispatchResult = 12000
 
 // Older reservations may have reached a platform that ignored dispatch keys.
 // Only this namespace can be replayed when the platform has no association.
-const keyedDispatchPrefix = "d1_"
+const keyedDispatchPrefix = storage.KeyedDispatchPrefix
 
 // DispatchInput pins the target LoopForge installation, project and workflow for a request.
 type DispatchInput struct {
@@ -31,24 +34,7 @@ type DispatchInput struct {
 	Resume          bool   `json:"resume,omitempty"`
 }
 
-// Dispatch identifies one task attempt and its associated upstream run.
-type Dispatch struct {
-	TaskID          string           `json:"task_id"`
-	Attempt         int              `json:"attempt"`
-	RunID           string           `json:"run_id,omitempty"`
-	Status          string           `json:"status"`
-	Title           string           `json:"title"`
-	Start           bool             `json:"start"`
-	Key             string           `json:"dispatch_key,omitempty"`
-	Target          *DispatchBinding `json:"target,omitempty"`
-	Input           string           `json:"execution_input,omitempty"`
-	InputDigest     string           `json:"input_digest,omitempty"`
-	CancelRequested bool             `json:"cancel_requested,omitempty"`
-	ReleasePending  bool             `json:"release_pending,omitempty"`
-	Automatic       bool             `json:"automatic,omitempty"`
-}
-
-func (d Dispatch) KeyedCreation() bool { return strings.HasPrefix(d.Key, keyedDispatchPrefix) }
+type Dispatch = storage.Dispatch
 
 // DispatchUpdate records the upstream run, keeps its lease active or reconciles an outcome.
 type DispatchUpdate struct {
@@ -60,23 +46,25 @@ type DispatchUpdate struct {
 }
 
 type storedDispatch struct {
-	Dispatch
-	agent       string
-	fingerprint string
+	sqlite.RunnerDispatchRecord
 }
 
 // getDispatch loads the immutable reservation and current reconciliation state.
 func getDispatch(ctx context.Context, tx *sql.Tx, project, request string) (storedDispatch, error) {
-	var d storedDispatch
-	var snapshot string
-	err := tx.QueryRowContext(ctx, `SELECT d.task_id,d.attempt,d.run_id,d.status,d.agent_id,d.fingerprint,t.title,
-		d.dispatch_key,d.target_snapshot,d.execution_input,d.input_digest,d.cancel_requested,d.release_pending,d.automatic
-		FROM dispatches d JOIN tasks t ON t.id=d.task_id WHERE d.project=? AND d.request_id=?`, project, request).
-		Scan(&d.TaskID, &d.Attempt, &d.RunID, &d.Status, &d.agent, &d.fingerprint, &d.Title, &d.Key, &snapshot, &d.Input, &d.InputDigest, &d.CancelRequested, &d.ReleasePending, &d.Automatic)
-	if err == nil && snapshot != "" {
-		err = json.Unmarshal([]byte(snapshot), &d.Target)
+	row, err := sqlite.ReadRunnerDispatch(ctx, tx, project, request)
+	return storedDispatch{row}, err
+}
+
+func (d storedDispatch) acceptsCredential(actor Actor) bool {
+	return d.ReturnTenant == "" || (d.CredentialHash.Valid && d.CredentialHash.String == actor.credentialHash)
+}
+
+func (d storedDispatch) requestMatches(in DispatchInput, sqliteFingerprint string) (bool, error) {
+	if d.ReturnTenant == "" {
+		return d.Fingerprint == sqliteFingerprint, nil
 	}
-	return d, err
+	fingerprint, err := storage.RunnerReservationFingerprint(runnerReservation(storage.ProjectKey{Tenant: d.ReturnTenant, Project: in.Project}, in))
+	return d.Fingerprint == fingerprint, err
 }
 
 // dispatchEndpoint validates the target label before it is used in a request fingerprint.
@@ -102,11 +90,8 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 	if err := workerAccess(actor, in.Project); err != nil {
 		return nil, err
 	}
-	if !validID(in.RequestID) || !validID(in.WorkflowID) || !validID(in.PlatformProject) ||
-		(in.Change != "" && !validID(in.Change)) || (in.TaskID != "" && !validID(in.TaskID)) || in.Resume ||
-		(in.BindingID != "" && (!validID(in.BindingID) || in.BindingVersion < 1)) ||
-		(in.BindingID == "" && in.BindingVersion != 0) || !dispatchEndpoint(in.BaseURL) {
-		return nil, fault("VALIDATION", "A request ID, LoopForge URL, workflow and project are required.")
+	if err := validateDispatchReservation(in); err != nil {
+		return nil, err
 	}
 	payload, err := json.Marshal(in)
 	if err != nil {
@@ -115,14 +100,18 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 	fingerprint := hash(string(payload))
 	automatic := automaticTarget != nil
 	var denied bool
-	dispatch, err := inTx(ctx, s.db, func(tx *sql.Tx) (*Dispatch, error) {
+	dispatch, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (*Dispatch, error) {
 		now := s.now().UnixMilli()
 		if err := requireActive(ctx, tx, actor, now); err != nil {
 			return nil, err
 		}
 		existing, err := getDispatch(ctx, tx, in.Project, in.RequestID)
 		if err == nil {
-			if existing.agent != actor.ID || existing.fingerprint != fingerprint || existing.Automatic != automatic {
+			matching, err := existing.requestMatches(in, fingerprint)
+			if err != nil {
+				return nil, err
+			}
+			if existing.AgentID != actor.ID || !matching || !existing.acceptsCredential(actor) || existing.Automatic != automatic {
 				return nil, fault("CONFLICT", "This dispatch request is associated with another Agent or target.")
 			}
 			if existing.KeyedCreation() && !existing.CancelRequested && (existing.Status == "submitting" || existing.Status == "unresolved") {
@@ -136,12 +125,11 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 			return nil, err
 		}
 		if automatic {
-			allowed, err := automaticDispatchPermitted(ctx, tx, actor, *automaticTarget, now)
+			allowed, err := sqlite.AutomaticRunnerPermitted(ctx, tx, actor.ID, actor.credentialHash, *automaticTarget, now)
 			if err != nil || !allowed {
 				return nil, err
 			}
-			var pending bool
-			err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM dispatches d WHERE d.project=? AND `+pendingAutomaticDispatch+`)`, in.Project).Scan(&pending)
+			pending, err := sqlite.AutomaticRunnerDispatchPending(ctx, tx, in.Project)
 			if err != nil || pending {
 				return nil, err
 			}
@@ -169,15 +157,17 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 		result.Input = fmt.Sprintf("Mantis Hub task %s (project %s, attempt %d, dispatch %s)\n\n%s",
 			claim.ID, in.Project, claim.Attempt, in.RequestID, claim.Title)
 		result.InputDigest = hash(result.Input)
-		snapshot, err := json.Marshal(target)
-		if err != nil {
+		ref := sqlite.RunnerOutboxRef{Project: in.Project, RequestID: in.RequestID}
+		reservation := sqlite.RunnerReservationInsert{
+			RunnerOutboxRef: ref, Dispatch: *result, AgentID: actor.ID, Fingerprint: fingerprint, CredentialHash: actor.credentialHash,
+		}
+		if err := sqlite.InsertRunnerReservation(ctx, tx, reservation); err != nil {
 			return nil, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO dispatches
-			(project,request_id,fingerprint,task_id,attempt,agent_id,status,dispatch_key,target_snapshot,execution_input,input_digest,automatic)
-			VALUES(?,?,?,?,?,?,'submitting',?,?,?,?,?)`, in.Project, in.RequestID, fingerprint, claim.ID, claim.Attempt, actor.ID,
-			result.Key, string(snapshot), result.Input, result.InputDigest, automatic); err != nil {
-			return nil, err
+		if result.KeyedCreation() {
+			if err := sqlite.InsertRunnerOutbox(ctx, tx, ref, target.BaseURL); err != nil {
+				return nil, err
+			}
 		}
 		return result, nil
 	})
@@ -185,6 +175,16 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 		return nil, fault("FORBIDDEN", "No enabled binding for the requested execution target.")
 	}
 	return dispatch, err
+}
+
+func validateDispatchReservation(in DispatchInput) error {
+	if !validID(in.RequestID) || !validID(in.WorkflowID) || !validID(in.PlatformProject) ||
+		(in.Change != "" && !validID(in.Change)) || (in.TaskID != "" && !validID(in.TaskID)) || in.Resume ||
+		(in.BindingID != "" && (!validID(in.BindingID) || in.BindingVersion < 1)) ||
+		(in.BindingID == "" && in.BindingVersion != 0) || !dispatchEndpoint(in.BaseURL) {
+		return fault("VALIDATION", "A request ID, LoopForge URL, workflow and project are required.")
+	}
+	return nil
 }
 
 // UpdateDispatch attaches a run, renews its lease, or publishes a terminal result atomically.
@@ -199,13 +199,13 @@ func (s *Store) UpdateDispatch(ctx context.Context, actor Actor, in DispatchUpda
 	if in.Status != "running" && in.Status != "succeeded" && in.Status != "failed" && in.Status != "cancelled" && in.Status != "unresolved" {
 		return Dispatch{}, fault("VALIDATION", "Unrecognized dispatch status.")
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (Dispatch, error) {
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (Dispatch, error) {
 		now := s.now().UnixMilli()
 		if err := requireActive(ctx, tx, actor, now); err != nil {
 			return Dispatch{}, err
 		}
 		d, err := getDispatch(ctx, tx, in.Project, in.RequestID)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && d.agent != actor.ID) {
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && d.AgentID != actor.ID) {
 			return Dispatch{}, fault("NOT_FOUND", "Dispatch not found for this Agent.")
 		}
 		if err != nil {
@@ -237,10 +237,7 @@ func (s *Store) UpdateDispatch(ctx context.Context, actor Actor, in DispatchUpda
 			return Dispatch{}, err
 		}
 		if in.Status == "running" {
-			if err := s.renew(ctx, tx, d.TaskID, now); err != nil {
-				return Dispatch{}, err
-			}
-			if err := recordHeartbeat(ctx, tx, actor.ID, now); err != nil {
+			if err := s.renew(ctx, tx, d.TaskID, actor.ID, now, PresenceInput{}); err != nil {
 				return Dispatch{}, err
 			}
 			if d.Status == "running" {
@@ -257,17 +254,17 @@ func (s *Store) UpdateDispatch(ctx context.Context, actor Actor, in DispatchUpda
 				return Dispatch{}, err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE dispatches SET status=?,run_id=? WHERE project=? AND request_id=?`,
-			in.Status, in.RunID, in.Project, in.RequestID)
+		err = sqlite.UpdateRunnerStatus(ctx, tx, in.Project, in.RequestID, in.Status, in.RunID)
 		d.Status, d.RunID = in.Status, in.RunID
+		if err == nil && keyed && d.Terminal() {
+			err = sqlite.CompleteRunnerOutbox(ctx, tx, in.Project, in.RequestID)
+		}
 		return d.Dispatch, err
 	})
 }
 
 func requireDispatchLease(ctx context.Context, tx *sql.Tx, dispatch storedDispatch, now int64) error {
-	var live int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM tasks WHERE id=? AND status='doing'
-		AND claimed_by=? AND attempt=? AND lease_until>?`, dispatch.TaskID, dispatch.agent, dispatch.Attempt, now).Scan(&live)
+	err := sqlite.CheckRunnerTaskLease(ctx, tx, dispatch.RunnerDispatchRecord, now)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fault("LEASE_LOST", "This dispatch no longer holds the task lease.")
 	}
@@ -283,8 +280,7 @@ func finishDispatch(ctx context.Context, tx *sql.Tx, actor Actor, d Dispatch, in
 	if err := note(ctx, tx, d.TaskID, actor.ID, "runner_result", dispatchEvidence(in), now); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status=?,submitted_by=?,claimed_by=NULL,claim_token=NULL,lease_until=NULL WHERE id=?`,
-		taskStatus, actor.ID, d.TaskID); err != nil {
+	if err := sqlite.FinishTaskAttempt(ctx, tx, d.TaskID, actor.ID, taskStatus); err != nil {
 		return err
 	}
 	return event(ctx, tx, in.Project, d.TaskID, actor.ID, "task_handoff", taskStatus, now)
@@ -301,4 +297,15 @@ func dispatchEvidence(in DispatchUpdate) string {
 		body += "\n\n" + result
 	}
 	return body
+}
+
+// VerifiedRunnerObservation formats evidence from the managed platform client
+// before the storage authority applies it to a task.
+func VerifiedRunnerObservation(in DispatchUpdate) storage.RunnerObservation {
+	out := storage.RunnerObservation{RunID: in.RunID, Status: in.Status}
+	if (Dispatch{Status: in.Status}).Terminal() {
+		in.Result = strings.ReplaceAll(in.Result, "\x00", "")
+		out.Evidence = dispatchEvidence(in)
+	}
+	return out
 }

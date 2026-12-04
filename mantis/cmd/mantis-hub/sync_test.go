@@ -2,10 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"mantis.local/mantis/hub"
@@ -151,5 +157,189 @@ func TestSynchronize_RecordsSourceConflict_WhenApprovedChecklistWasEdited(t *tes
 	}
 	if counts["spec_sync_conflict"] != 1 || counts["spec_synced"] != 1 {
 		t.Fatalf("unexpected writeback transition counts: %+v", counts)
+	}
+}
+
+// TestSyncPreview_reportsExactChangesWithoutWriting inspects the normal CLI
+// entry point and rejects an acknowledgement during preview.
+func TestSyncPreview_reportsExactChangesWithoutWriting(t *testing.T) {
+	const before = "# Checklist\r\n\r\n- [ ] 1.1 Ready\r\n- [ ] 1.2 Unrelated\r\n"
+	file := filepath.Join(t.TempDir(), "tasks.md")
+	if err := os.WriteFile(file, []byte(before), 0600); err != nil {
+		t.Fatal(err)
+	}
+	items, err := openspecfile.Parse([]byte(before), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/pending") {
+			t.Errorf("preview made an unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode([]hub.PendingTask{{
+			TaskID: "approved", Key: items[0].Entry.Key, Fingerprint: items[0].Entry.Fingerprint, SubmissionRevision: 1,
+		}}); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("MANTIS_TOKEN", "synthetic-preview-owner-token")
+	stdout, err := os.CreateTemp(t.TempDir(), "preview-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldOut := os.Stdout
+	os.Stdout = stdout
+	defer func() { os.Stdout = oldOut }()
+	err = command(t.Context(), "sync", []string{"-url", server.URL, "-project", "demo", "-change", "test", "-file", file, "-dry-run"})
+	if closeErr := stdout.Close(); err != nil || closeErr != nil {
+		t.Fatal(errors.Join(err, closeErr))
+	}
+	data, err := os.ReadFile(stdout.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Before  string `json:"before_sha256"`
+		After   string `json:"after_sha256"`
+		Changes []struct {
+			Line   int    `json:"line"`
+			Before string `json:"before"`
+			After  string `json:"after"`
+		} `json:"changes"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Before == "" || result.Before == result.After || len(result.Changes) != 1 ||
+		result.Changes[0].Line != 3 || result.Changes[0].Before != "- [ ] 1.1 Ready" || result.Changes[0].After != "- [x] 1.1 Ready" {
+		t.Fatalf("unexpected preview: %s", data)
+	}
+	read, err := os.ReadFile(file)
+	if err != nil || string(read) != before {
+		t.Fatal("preview changed the checklist", err)
+	}
+}
+
+// TestSynchronize_ReusesReceiptAfterResponseLoss verifies a real socket abort
+// after the server receives the successful write confirmation.
+func TestSynchronize_ReusesReceiptAfterResponseLoss(t *testing.T) {
+	const original = "- [ ] 1.1 Verified\r\n- [ ] 1.2 Unchanged\r\n"
+	file := filepath.Join(t.TempDir(), "tasks.md")
+	if err := os.WriteFile(file, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	items, err := openspecfile.Parse([]byte(original), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports := make(chan hub.SyncInput, 2)
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			if err := json.NewEncoder(w).Encode([]hub.PendingTask{{
+				TaskID: "approved", Key: items[0].Entry.Key, Fingerprint: items[0].Entry.Fingerprint, SubmissionRevision: 1,
+			}}); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/openspec/ack") {
+			t.Errorf("unexpected confirmation request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var input hub.SyncInput
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		reports <- input
+		if attempts.Add(1) == 1 {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if err := conn.Close(); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if err := json.NewEncoder(w).Encode(hub.SyncReceipt{
+			Acknowledged: len(input.Tasks), ConfirmationID: input.ConfirmationID, FileSHA256: input.FileSHA256,
+		}); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := newClient(server.URL, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := synchronize(t.Context(), client, "demo", "change", file, 0); err != nil {
+		t.Fatal(err)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("wanted one bounded retry, got %d reports", attempts.Load())
+	}
+	first, second := <-reports, <-reports
+	const expected = "- [x] 1.1 Verified\r\n- [ ] 1.2 Unchanged\r\n"
+	data, err := os.ReadFile(file)
+	if err != nil || string(data) != expected {
+		t.Fatal("retry altered the expected source image", err)
+	}
+	if first.ConfirmationID == "" || first.ConfirmationID != second.ConfirmationID ||
+		first.FileSHA256 != second.FileSHA256 || first.FileSHA256 != fmt.Sprintf("%x", sha256.Sum256(data)) {
+		t.Fatal("confirmation did not replay the verified image and request identity")
+	}
+}
+
+func TestReportWriteback_ReplaysOriginalReportWhenCommitOutcomeIsUnknown(t *testing.T) {
+	var first atomic.Pointer[json.RawMessage]
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if attempts.Add(1) == 1 {
+			first.Store(&body)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			if err := json.NewEncoder(w).Encode(hub.Fault{Code: "COMMIT_UNKNOWN", Message: "Replay the confirmation."}); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if previous := first.Load(); previous == nil || string(body) != string(*previous) {
+			t.Error("the retry changed the original report")
+		}
+		var report hub.SyncInput
+		if err := json.Unmarshal(body, &report); err != nil || report.ConfirmationID == "" {
+			t.Errorf("missing replayable report: %v", err)
+		}
+		if err := json.NewEncoder(w).Encode(hub.SyncReceipt{
+			Acknowledged: len(report.Tasks), ConfirmationID: report.ConfirmationID, FileSHA256: report.FileSHA256,
+		}); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := newClient(server.URL, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = reportWriteback(t.Context(), client, "/openspec/ack", hub.SyncInput{
+		Project: "demo", Change: "change", FileSHA256: strings.Repeat("a", 64),
+		Tasks: []hub.PendingTask{{TaskID: "approved", Key: "1.1", Fingerprint: strings.Repeat("b", 64), SubmissionRevision: 2}},
+	})
+	if err != nil || attempts.Load() != 2 {
+		t.Fatalf("expected one exact retry after COMMIT_UNKNOWN, attempts=%d: %v", attempts.Load(), err)
 	}
 }

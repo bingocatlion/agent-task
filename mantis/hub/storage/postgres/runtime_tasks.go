@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+const runtimeTaskColumns = `id,project_id,change_key,spec_key,title,status,source,description,COALESCE(holder_id,''),
+CASE WHEN spec_sync_conflict THEN 'conflict' WHEN spec_synced THEN 'synced' ELSE 'pending' END,
+priority,attempt,version,lease_generation,submission_revision,human_only,lease_until,labels`
+
+func scanRuntimeTask(row pgx.Row) (storage.RuntimeTask, error) {
+	var out storage.RuntimeTask
+	err := row.Scan(&out.ID, &out.Project, &out.Change, &out.Key, &out.Title, &out.Status, &out.Source, &out.Description,
+		&out.Holder, &out.SyncStatus, &out.Priority, &out.Attempt, &out.Version, &out.Generation, &out.Revision, &out.HumanOnly, &out.LeaseUntil, &out.Labels)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, claimFault("NOT_FOUND", "Task not found.")
+	}
+	return out, err
+}
+
+func runtimeReadAccess(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) (int64, error) {
+	_, cursor, err := runtimeProjectReader(ctx, tx, key, token)
+	return cursor, err
+}
+
+func runtimeProjectReader(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) (storage.RuntimeActor, int64, error) {
+	actor, expires, err := authorizedRuntimeReader(ctx, tx, key, token)
+	if err != nil {
+		return actor, 0, err
+	}
+	cursor, _, err := lockRuntimeReadProject(ctx, tx, key, expires)
+	return actor, cursor, err
+}
+
+func authorizedRuntimeReader(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) (storage.RuntimeActor, time.Time, error) {
+	actor, expires, err := lookupRuntimeActor(ctx, tx, key.Tenant, token)
+	if err != nil {
+		return actor, expires, err
+	}
+	if !actor.Owner && actor.Project != key.Project {
+		return actor, expires, claimFault("FORBIDDEN", "Project access denied.")
+	}
+	return actor, expires, nil
+}
+
+func lockRuntimeReadProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, expires time.Time) (int64, time.Time, error) {
+	var cursor int64
+	err := tx.QueryRow(ctx, `SELECT event_cursor FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR SHARE`, key.Tenant, key.Project).Scan(&cursor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, time.Time{}, claimFault("NOT_FOUND", "Project not found.")
+	}
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	var now time.Time
+	if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+		return 0, time.Time{}, err
+	}
+	if !expires.After(now) {
+		return 0, time.Time{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	return cursor, now, nil
+}
+
+func (s *Schema) CheckRuntimeProjectRead(ctx context.Context, key storage.ProjectKey, credential string) error {
+	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		_, err := runtimeReadAccess(ctx, tx, key, credential)
+		return err
+	})
+}
+
+func (s *Schema) ReadRuntimeTask(ctx context.Context, in storage.TaskAccess) (storage.RuntimeTask, error) {
+	var out storage.RuntimeTask
+	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskRead)
+	// The task, notes and dependencies share an MVCC snapshot. Keep the
+	// credential/grant locks, without waiting on the project's writer lock.
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		_, expiry, err := authorizedRuntimeReader(ctx, tx, in.ProjectKey, in.Credential)
+		if err != nil {
+			return err
+		}
+		var now time.Time
+		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+			return err
+		}
+		if !expiry.After(now) {
+			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+		}
+		out, err = readTaskInTx(ctx, tx, in)
+		return err
+	})
+	return out, err
+}
+
+const readRuntimeTaskSQL = `SELECT ` + runtimeTaskColumns + ` FROM mantis.tasks t WHERE ` + taskPointPredicate
+
+func runtimeTaskInTx(ctx context.Context, tx pgx.Tx, in storage.TaskAccess) (storage.RuntimeTask, error) {
+	return scanRuntimeTask(tx.QueryRow(ctx, readRuntimeTaskSQL, in.Tenant, in.Project, in.TaskID))
+}
+
+func readTaskInTx(ctx context.Context, tx pgx.Tx, in storage.TaskAccess) (storage.RuntimeTask, error) {
+	// The caller owns authorization and the transaction boundary.
+	// Batch the independent projections without changing their limits or order.
+	var out storage.RuntimeTask
+	var err error
+	args := []any{in.Tenant, in.Project, in.TaskID}
+	var batch pgx.Batch
+	batch.Queue(readRuntimeTaskSQL, args...).QueryRow(func(row pgx.Row) error {
+		out, err = scanRuntimeTask(row)
+		return err
+	})
+	batch.Queue(readTaskCheckpointSQL, args...).QueryRow(func(row pgx.Row) error {
+		out.Checkpoint, err = scanTaskCheckpoint(row)
+		return err
+	})
+	batch.Queue(`SELECT `+runtimeDependencyFields+runtimeDependencySource+` AND d.task_id=$3 ORDER BY t.position,t.id`, args...).Query(func(rows pgx.Rows) error {
+		out.Dependencies, err = pgx.CollectRows(rows, pgx.RowToStructByPos[storage.RuntimeDependency])
+		return err
+	})
+	batch.Queue(runtimeTaskNotesSQL, in.Tenant, in.Project, in.TaskID, 100).Query(func(rows pgx.Rows) error {
+		out.Notes, err = collectRuntimeTaskNotes(rows)
+		return err
+	})
+	err = tx.SendBatch(ctx, &batch).Close()
+	return out, err
+}
+
+const runtimeTaskNotesSQL = `SELECT note_id,author,kind,body,created_at FROM (SELECT note_id,author,kind,body,created_at
+	FROM mantis.task_note_timeline WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3 ORDER BY note_id DESC LIMIT $4) n ORDER BY note_id`
+
+func runtimeTaskNotes(ctx context.Context, tx pgx.Tx, in storage.TaskAccess, limit int) ([]storage.RuntimeNote, error) {
+	rows, err := tx.Query(ctx, runtimeTaskNotesSQL, in.Tenant, in.Project, in.TaskID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return collectRuntimeTaskNotes(rows)
+}
+
+func collectRuntimeTaskNotes(rows pgx.Rows) ([]storage.RuntimeNote, error) {
+	notes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[storage.RuntimeNote])
+	for i := range notes {
+		notes[i].Created = notes[i].Created.UTC()
+	}
+	return notes, err
+}
+
+const runtimeDependencyFields = `t.id,t.change_key,t.spec_key,t.title,t.status,t.status='done' OR (p.deps_unblock_on='review' AND t.status='review')`
+
+const runtimeDependencySource = ` FROM mantis.task_dependencies d
+	JOIN mantis.tasks t ON (t.tenant_id,t.project_id,t.id)=(d.tenant_id,d.project_id,d.prerequisite_id)
+	JOIN mantis.projects p ON (p.tenant_id,p.id)=(d.tenant_id,d.project_id)
+	WHERE d.tenant_id=$1 AND d.project_id=$2 AND d.enabled`
+
+func (s *Schema) ListRuntimeTasks(ctx context.Context, key storage.ProjectKey, token, change string) ([]storage.RuntimeTask, error) {
+	var out []storage.RuntimeTask
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := runtimeReadAccess(ctx, tx, key, token); err != nil {
+			return err
+		}
+		var err error
+		out, err = listRuntimeTasks(ctx, tx, key, change)
+		return err
+	})
+	return out, err
+}
+
+func listRuntimeTasks(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, change string) ([]storage.RuntimeTask, error) {
+	rows, err := tx.Query(ctx, `SELECT `+runtimeTaskColumns+` FROM mantis.tasks WHERE tenant_id=$1 AND project_id=$2
+		AND ($3='' OR change_key=$3) ORDER BY change_key,position,id`, key.Tenant, key.Project, change)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storage.RuntimeTask, error) { return scanRuntimeTask(row) })
+}

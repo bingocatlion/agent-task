@@ -1,6 +1,14 @@
 //! Typed REST clients for Mantis Hub and the execution platform.
 
+pub mod credentials;
+pub mod documents;
+pub mod leases;
+pub mod memory;
 pub mod platform;
+pub mod task_commands;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_support;
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -45,6 +53,23 @@ pub struct Identity {
     pub name: String,
     pub owner: bool,
     pub scope: Option<String>,
+}
+
+/// The authenticated Hub API negotiation response.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Capabilities {
+    pub api_version: String,
+    pub mcp_path: String,
+    pub mcp_transports: Vec<String>,
+    pub mcp_tools: Vec<String>,
+    #[serde(default)]
+    pub independent_credentials: bool,
+    #[serde(default)]
+    pub credential_channels: bool,
+    #[serde(default)]
+    pub agent_project_grants: bool,
+    #[serde(default)]
+    pub credential_permissions: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -120,9 +145,15 @@ pub struct Claim {
     #[serde(flatten)]
     pub detail: TaskDetail,
     claim_token: String,
+    lease_generation: Option<u64>,
 }
 
 impl Claim {
+    /// Returns the generation when the connected Hub supports lease recovery.
+    pub fn lease_generation(&self) -> Option<u64> {
+        self.lease_generation
+    }
+
     /// Returns a lease reference for use by this Agent.
     pub fn lease(&self) -> Lease<'_> {
         Lease {
@@ -353,6 +384,20 @@ impl HubClient {
             .await
     }
 
+    /// Reads the API version, advertised transports and caller-visible tools.
+    pub async fn capabilities(&self) -> Result<Capabilities, Error> {
+        self.get(&["capabilities"]).await
+    }
+
+    /// Claims an exact task ID within a project.
+    pub async fn claim_task(&self, project: &str, task_id: &str) -> Result<Claim, Error> {
+        self.post(
+            &["tasks", "claim"],
+            &serde_json::json!({ "project": project, "task_id": task_id }),
+        )
+        .await
+    }
+
     pub async fn whoami(&self) -> Result<Identity, Error> {
         self.get(&["whoami"]).await
     }
@@ -398,14 +443,49 @@ impl HubClient {
         lease: Lease<'_>,
         snapshot: &Snapshot,
     ) -> Result<TaskDetail, Error> {
+        self.save_snapshot_request(lease, snapshot, None, None)
+            .await
+    }
+
+    /// Saves a checkpoint with a stable ID and lease generation for safe retry.
+    pub async fn save_snapshot_with_request_id(
+        &self,
+        lease: Lease<'_>,
+        lease_generation: u64,
+        snapshot: &Snapshot,
+        request_id: &str,
+    ) -> Result<TaskDetail, Error> {
+        self.save_snapshot_request(lease, snapshot, Some(lease_generation), Some(request_id))
+            .await
+    }
+
+    async fn save_snapshot_request(
+        &self,
+        lease: Lease<'_>,
+        snapshot: &Snapshot,
+        lease_generation: Option<u64>,
+        request_id: Option<&str>,
+    ) -> Result<TaskDetail, Error> {
         #[derive(Serialize)]
         struct Input<'a> {
             #[serde(flatten)]
             lease: Lease<'a>,
             snapshot: &'a Snapshot,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            lease_generation: Option<u64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_id: Option<&'a str>,
         }
-        self.post(&["tasks", "snapshot"], &Input { lease, snapshot })
-            .await
+        self.post(
+            &["tasks", "snapshot"],
+            &Input {
+                lease,
+                snapshot,
+                lease_generation,
+                request_id,
+            },
+        )
+        .await
     }
 
     pub async fn handoff(&self, handoff: &Handoff<'_>) -> Result<HandoffResult, Error> {
@@ -462,6 +542,48 @@ impl HubClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn should_discover_capabilities_and_claim_the_selected_task() {
+        use crate::test_support::serve_once;
+
+        let (base, server) = serve_once(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                r#"{"api_version":"v1","mcp_path":"/mcp","mcp_transports":["streamable-http","stdio"],"mcp_tools":["claim_task"]}"#,
+            ),
+            |line, headers, _| {
+                assert_eq!(line, "GET /mantis/api/hub/v1/capabilities HTTP/1.1");
+                assert!(headers.contains("authorization: Bearer hub-fixture-token\r\n"));
+            },
+        );
+        let hub = HubClient::new(&format!("{base}/mantis"), "hub-fixture-token").unwrap();
+        let capabilities = hub.capabilities().await.unwrap();
+        server.join().unwrap();
+        assert_eq!(capabilities.api_version, "v1");
+        assert_eq!(capabilities.mcp_path, "/mcp");
+        assert_eq!(capabilities.mcp_tools, ["claim_task"]);
+
+        let (base, server) = serve_once(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                r#"{"id":"t_2","project":"demo","change":"feature","spec_key":"1.2","title":"Task","status":"doing","attempt":1,"priority":0,"notes":[],"claim_token":"fixture-lease"}"#,
+            ),
+            |line, _, body| {
+                assert_eq!(line, "POST /mantis/api/hub/v1/tasks/claim HTTP/1.1");
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(body).unwrap(),
+                    serde_json::json!({"project": "demo", "task_id": "t_2"}),
+                );
+            },
+        );
+        let hub = HubClient::new(&format!("{base}/mantis"), "hub-fixture-token").unwrap();
+        let claim = hub.claim_task("demo", "t_2").await.unwrap();
+        server.join().unwrap();
+        assert_eq!(claim.lease().task_id, "t_2");
+        assert_eq!(claim.lease().claim_token, "fixture-lease");
+    }
 
     #[test]
     fn should_encode_path_segments_when_using_a_deployment_prefix() {

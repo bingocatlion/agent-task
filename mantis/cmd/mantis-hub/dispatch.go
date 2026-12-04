@@ -64,7 +64,8 @@ func executeDispatch(ctx context.Context, client apiClient, in hub.DispatchInput
 		if err := client.call(ctx, "POST", "/dispatches/submit", in, &current); err != nil {
 			return current, err
 		}
-		if current.Status != "running" || current.CancelRequested {
+		pending := current.Status == "running" || current.Status == "submitting" || current.Reconciling
+		if !pending || current.CancelRequested {
 			return current, nil
 		}
 		select {
@@ -86,8 +87,7 @@ func managedDispatchStep(store *hub.Store, platform apiClient) hub.DispatchStep 
 			if current.Target == nil || current.Target.BaseURL != platform.base {
 				return current, &hub.Fault{Code: "CONFLICT", Message: "The saved dispatch binding does not match the configured platform."}
 			}
-			in.BaseURL, in.PlatformProject, in.WorkflowID = current.Target.BaseURL, current.Target.PlatformProject, current.Target.WorkflowID
-			return advanceManagedDispatch(ctx, store, platform, actor, in, current)
+			return processRunnerDispatch(ctx, store, platform, hub.RunnerDispatchRef{Project: in.Project, RequestID: in.RequestID})
 		}
 		if strings.TrimRight(in.BaseURL, "/") != platform.base {
 			slog.Warn("Hub dispatch denied for an unconfigured execution instance", "project", in.Project, "agent", actor.ID)
@@ -100,8 +100,32 @@ func managedDispatchStep(store *hub.Store, platform apiClient) hub.DispatchStep 
 		if current == nil {
 			return hub.Dispatch{}, &hub.Fault{Code: "CONFLICT", Message: "No eligible Hub task in the selected project or change."}
 		}
-		return advanceManagedDispatch(ctx, store, platform, actor, in, *current)
+		return processRunnerDispatch(ctx, store, platform, hub.RunnerDispatchRef{Project: in.Project, RequestID: in.RequestID})
 	}
+}
+
+func processRunnerDispatch(ctx context.Context, store *hub.Store, platform apiClient, ref hub.RunnerDispatchRef) (hub.Dispatch, error) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	work, err := store.ClaimRunnerDispatch(ctx, platform.base, ref)
+	if err != nil || work.ClaimID == "" {
+		return work.Dispatch, err
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := store.ReleaseRunnerDispatch(cleanup, ref, work.ClaimID); err != nil {
+			slog.Warn("Hub could not release Runner outbox claim", "project", ref.Project, "request", ref.RequestID, "error", err)
+		}
+	}()
+	if !work.CanAdvance {
+		return reconcileRunnerDispatch(ctx, platform, work.Dispatch, func(observed hub.DispatchUpdate) (hub.Dispatch, error) {
+			return store.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observed)
+		})
+	}
+	in := hub.DispatchInput{ClaimInput: hub.ClaimInput{Project: ref.Project}, RequestID: ref.RequestID,
+		BaseURL: work.Dispatch.Target.BaseURL, PlatformProject: work.Dispatch.Target.PlatformProject, WorkflowID: work.Dispatch.Target.WorkflowID}
+	return advanceManagedDispatch(ctx, store, platform, work.Actor, in, work.Dispatch)
 }
 
 func advanceManagedDispatch(ctx context.Context, store *hub.Store, platform apiClient, actor hub.Actor, in hub.DispatchInput, current hub.Dispatch) (hub.Dispatch, error) {

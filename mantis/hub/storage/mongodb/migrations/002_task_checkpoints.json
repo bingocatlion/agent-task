@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "version": 2,
+  "collections": [
+    {
+      "name": "task_checkpoints",
+      "id": {"tenant": "string", "project": "string", "task": "string", "version": "integer"},
+      "required": {"author": "string", "snapshot": "object", "saved_at": "date"}
+    }
+  ],
+  "indexes": [
+    {"collection": "task_checkpoints", "name": "task_checkpoint_version", "keys": ["_id.tenant", "_id.project", "_id.task", "_id.version"]},
+    {"collection": "task_dependencies", "name": "task_dependency_lookup", "keys": ["_id.tenant", "_id.project", "_id.task", "_id.prerequisite"]},
+    {"collection": "tasks", "name": "task_candidate_filter", "keys": ["_id.tenant", "_id.project", "value.status", "value.humanonly", "value.priority"], "non_unique": true},
+    {"collection": "tasks", "name": "task_lease_expiry", "keys": ["_id.tenant", "_id.project", "value.status", "value.leaseuntil", "_id.task"], "non_unique": true}
+  ]
+}

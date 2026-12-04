@@ -2,6 +2,8 @@
 
 This crate provides typed access to the Mantis Hub for native Rust clients. It supports isolated client credentials, projects, task details, leases, snapshots, handoff, review, plans, events and memory. Remote endpoints use HTTPS. Local development accepts HTTP on loopback. Supply the credential from the caller's environment or credential store.
 
+For independent credential issuance, keep one request ID per intended token. Reuse it with the original inputs via `issue_agent_credential_with_request_id` or `issue_agent_resource_credential_with_request_id` after an interrupted response. Hub returns the original token while it remains active and the original Owner can authenticate.
+
 ```toml
 [dependencies]
 mantis-sdk = { path = "path/to/LoopForge/sdk/rust" }
@@ -14,6 +16,8 @@ let task = hub.next_task("demo", None).await?;
 ```
 
 Use the lease returned by `claim.lease()` for heartbeat, snapshot and handoff. Set a stable `request_id` when submitting a handoff that may be retried. If the Hub returns `LEASE_LOST`, stop writing with that lease.
+
+The `memory` module provides typed coordinates for a project, task, or Agent memory. Pass a `MemoryRef` with `version: Some(n)` when a token grants only revision `n`. Use `save_memory` to append a revision. For `delete_memory`, persist the request ID and the expected version, then replay the same request if the receipt is lost. Include the active lease fields for task-scoped deletion when the Agent performs it.
 
 `PlatformClient` uses separate execution credentials and a configured project. Use `dispatch` with a persisted key and frozen inputs. If the reply is lost, `lookup_dispatch` reconciles the same key in that project. `get_run` checks the run's project, and `artifact` opens a download only for an artifact listed on that checked run. The host service owns local project authorization, operation persistence and the formal test verdict.
 

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use tauri::{Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const TEAM_WINDOW: &str = "team";
 
@@ -20,6 +24,64 @@ fn team_url(address: &str) -> Result<Url, String> {
         return Err(invalid());
     }
     Ok(url)
+}
+
+fn stored_team_url(url: &Url) -> Url {
+    let mut address = url.clone();
+    address.set_query(None);
+    address.set_fragment(None);
+    address
+}
+
+pub(crate) struct TeamSettings {
+    directory: PathBuf,
+    writes: Mutex<()>,
+}
+
+impl TeamSettings {
+    pub(crate) fn new(directory: &Path) -> Self {
+        Self {
+            directory: directory.to_path_buf(),
+            writes: Mutex::new(()),
+        }
+    }
+
+    fn load(&self) -> Result<Option<String>, String> {
+        let path = self.directory.join("team-workspace.json");
+        let saved = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("无法读取团队工作台设置".into()),
+        };
+        let address: String =
+            serde_json::from_slice(&saved).map_err(|_| "团队工作台设置格式无效")?;
+        Ok(Some(stored_team_url(&team_url(&address)?).to_string()))
+    }
+
+    fn save(&self, url: &Url) -> Result<(), String> {
+        let _guard = self.writes.lock().map_err(|_| "无法更新团队工作台设置")?;
+        let result = (|| -> io::Result<()> {
+            fs::create_dir_all(&self.directory)?;
+            let bytes = serde_json::to_vec(stored_team_url(url).as_str())?;
+            let temp = self
+                .directory
+                .join(format!("team-workspace.{}.new", std::process::id()));
+            let mut options = OpenOptions::new();
+            options.create(true).truncate(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&temp)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(temp, self.directory.join("team-workspace.json"))?;
+            Ok(())
+        })();
+        result.map_err(|_| "无法保存团队工作台地址".into())
+    }
 }
 
 pub(crate) fn require_local_window(window: &WebviewWindow) -> Result<(), String> {
@@ -48,12 +110,23 @@ pub(crate) fn require_local_window(window: &WebviewWindow) -> Result<(), String>
 }
 
 #[tauri::command]
+pub(crate) fn stored_team_workspace(
+    window: WebviewWindow,
+    settings: State<'_, TeamSettings>,
+) -> Result<Option<String>, String> {
+    require_local_window(&window)?;
+    settings.load()
+}
+
+#[tauri::command]
 pub(crate) async fn open_team_workspace(
     window: WebviewWindow,
+    settings: State<'_, TeamSettings>,
     address: String,
 ) -> Result<(), String> {
     require_local_window(&window)?;
     let url = team_url(&address)?;
+    settings.save(&url)?;
     if let Some(team) = window.get_webview_window(TEAM_WINDOW) {
         team.navigate(url).map_err(|error| error.to_string())?;
         return team.set_focus().map_err(|error| error.to_string());
@@ -69,7 +142,8 @@ pub(crate) async fn open_team_workspace(
 
 #[cfg(test)]
 mod tests {
-    use super::team_url;
+    use super::{TeamSettings, stored_team_url, team_url};
+    use std::fs;
 
     #[test]
     fn team_url_retains_supported_routes_and_rejects_credentials_or_untrusted_schemes() {
@@ -86,5 +160,34 @@ mod tests {
         ] {
             assert!(team_url(address).is_err(), "{address} should not open");
         }
+    }
+
+    #[test]
+    fn remembers_the_deployment_path_without_session_query_or_fragment() {
+        let address = "https://mantis.example/mantis/?session=synthetic#task/42";
+        let requested = team_url(address).unwrap();
+        assert_eq!(requested.as_str(), address);
+        assert_eq!(
+            stored_team_url(&requested).as_str(),
+            "https://mantis.example/mantis/"
+        );
+        let mut nonce = [0_u8; 8];
+        getrandom::fill(&mut nonce).unwrap();
+        let directory = std::env::temp_dir().join(format!(
+            "mantis-team-fixture-{:016x}",
+            u64::from_ne_bytes(nonce)
+        ));
+        fs::create_dir(&directory).unwrap();
+        let settings = TeamSettings::new(&directory);
+        assert_eq!(settings.load().unwrap(), None);
+        settings.save(&requested).unwrap();
+        assert_eq!(
+            TeamSettings::new(&directory).load().unwrap().as_deref(),
+            Some("https://mantis.example/mantis/")
+        );
+        let saved = directory.join("team-workspace.json");
+        assert!(!fs::read_to_string(&saved).unwrap().contains("synthetic"));
+        fs::remove_file(saved).unwrap();
+        fs::remove_dir(directory).unwrap();
     }
 }

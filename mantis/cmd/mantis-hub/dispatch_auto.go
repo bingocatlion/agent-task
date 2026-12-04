@@ -28,6 +28,21 @@ func runAutomaticDispatch(ctx context.Context, store *hub.Store, platform apiCli
 }
 
 func automaticDispatchCycle(ctx context.Context, store *hub.Store, platform apiClient) {
+	pending, err := store.PendingRunnerDispatches(ctx, platform.base)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("Hub could not load Runner outbox", "error", err)
+		}
+	} else {
+		for _, ref := range pending {
+			if ctx.Err() != nil {
+				return
+			}
+			if _, err := processRunnerDispatch(ctx, store, platform, ref); err != nil && ctx.Err() == nil {
+				slog.Warn("Hub Runner outbox is waiting", "project", ref.Project, "request", ref.RequestID, "code", hub.PublicFault(err).Code)
+			}
+		}
+	}
 	work, err := store.AutomaticDispatchWork(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -39,7 +54,7 @@ func automaticDispatchCycle(ctx context.Context, store *hub.Store, platform apiC
 		if ctx.Err() != nil {
 			return
 		}
-		if job.Target.BaseURL != platform.base {
+		if job.Recovery || job.Target.BaseURL != platform.base {
 			continue
 		}
 		step, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -53,17 +68,15 @@ func automaticDispatchCycle(ctx context.Context, store *hub.Store, platform apiC
 }
 
 func automaticDispatchStep(ctx context.Context, store *hub.Store, platform apiClient, job hub.AutomaticDispatchWork) error {
-	if !job.Recovery {
-		ready, err := loopForgeRunnerReady(ctx, platform, job.Target)
-		if err != nil || !ready {
-			return err
-		}
+	ready, err := loopForgeRunnerReady(ctx, platform, job.Target)
+	if err != nil || !ready {
+		return err
 	}
 	current, err := store.ReserveAutomaticDispatch(ctx, job)
 	if err != nil || current == nil {
 		return err
 	}
-	_, err = advanceManagedDispatch(ctx, store, platform, job.Actor, job.Input, *current)
+	_, err = processRunnerDispatch(ctx, store, platform, hub.RunnerDispatchRef{Project: job.Input.Project, RequestID: job.Input.RequestID})
 	return err
 }
 

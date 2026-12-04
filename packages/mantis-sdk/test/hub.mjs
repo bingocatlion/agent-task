@@ -2,6 +2,28 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMantisClient, MantisSdkError } from "../dist/index.js";
 
+test("uses the original request ID when issuing independent and scoped credentials", async () => {
+  const drafts = [];
+  const client = createMantisClient({
+    baseUrl: "https://example.test",
+    credentials: { mode: "bearer", getToken: () => "fixture-owner" },
+    fetch: async (url, options) => {
+      assert.equal(url, "https://example.test/api/hub/v1/agents/worker/credentials");
+      assert.equal(options.method, "POST");
+      drafts.push(JSON.parse(options.body));
+      return Response.json({ token_id: "fixture-issued-token-id" });
+    },
+  }).hub;
+  await client.issueAgentCredential("worker", "Workstation", 600, "mcp", "demo", "issue-worker");
+  const permissions = [{ resource: "task", resource_id: "task-a", action: "read", channel: "mcp" }];
+  await client.issueResourceCredential("worker", { label: "Workstation", project: "demo", channel: "mcp",
+    lifetime_seconds: 600, permissions, request_id: "scoped-issue-worker" });
+  assert.deepEqual(drafts, [
+    { label: "Workstation", lifetime_seconds: 600, channel: "mcp", project: "demo", request_id: "issue-worker" },
+    { label: "Workstation", lifetime_seconds: 600, channel: "mcp", project: "demo", permissions, request_id: "scoped-issue-worker" },
+  ]);
+});
+
 test("uses isolated credentials and a resumable Hub event cursor", async () => {
   const requests = [];
   const fetch = async (url, options) => {
@@ -58,4 +80,138 @@ test("propagates a rejection with the original Hub fault code", async () => {
       error.status === 409 &&
       error.code === "CONFLICT",
   );
+});
+
+test("discovers versioned Hub capabilities and claims the selected task", async () => {
+  const types = {
+    api_version: "v1",
+    mcp_path: "/mcp",
+    mcp_transports: ["streamable-http", "stdio"],
+    mcp_tools: ["claim_task", "whoami"],
+  };
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test/team",
+    fetch: async (url, options) => {
+      if (url === "https://example.test/team/api/hub/v1/capabilities") {
+        assert.equal(options.method, "GET");
+        return Response.json(types);
+      }
+      assert.equal(url, "https://example.test/team/api/hub/v1/tasks/claim");
+      assert.equal(options.method, "POST");
+      assert.deepEqual(JSON.parse(options.body), { project: "demo", task_id: "t_2" });
+      return Response.json({ id: "t_2", project: "demo", claim_token: "fixture-lease" });
+    },
+  });
+  assert.deepEqual(await hub.capabilities(), types);
+  const claim = await hub.claimTask("demo", "t_2");
+  assert.equal(claim.id, "t_2");
+  assert.equal(claim.claim_token, "fixture-lease");
+});
+
+test("preserves stable task creation IDs and optimistic dependency commands", async () => {
+  const calls = [];
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      calls.push([new URL(url).pathname, options.method, JSON.parse(options.body)]);
+      return Response.json({
+        id: "t_2", version: 2, tasks: [{ ref: "prepare", task: { id: "t_2", version: 1 } }],
+      });
+    },
+  });
+  const batch = {
+    project: "demo",
+    request_id: "create-1",
+    tasks: [{ ref: "prepare", title: "Prepare", priority: 3 }],
+  };
+  const edge = { project: "demo", task_id: "t_2", expected_version: 1, prerequisite_id: "t_1" };
+  assert.equal((await hub.createTasks(batch)).tasks[0].task.version, 1);
+  assert.equal((await hub.addTaskDependency(edge)).version, 2);
+  assert.deepEqual(calls, [
+    ["/api/hub/v1/tasks/create-batch", "POST", batch],
+    ["/api/hub/v1/tasks/dependencies/add", "POST", edge],
+  ]);
+});
+
+test("recovers an exact lease generation using the authenticated ticket", async () => {
+  const requests = [];
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      const path = new URL(url).pathname;
+      requests.push([path, options.method, JSON.parse(options.body)]);
+      if (path.endsWith("/prepare")) {
+        return Response.json({ recovery_token: "fixture-recovery", expires_at: "2026-12-01T07:00:00Z" });
+      }
+      return Response.json({ id: "task", attempt: 4, lease_generation: 5, claim_token: "fixture-claim" });
+    },
+  });
+  const task = { project: "demo", task_id: "task", lease_generation: 4 };
+  const ticket = await hub.prepareTaskResume(task);
+  const resumed = await hub.resumeTask({ project: task.project, task_id: task.task_id, recovery_token: ticket.recovery_token });
+  assert.equal(resumed.attempt, 4);
+  assert.equal(resumed.lease_generation, 5);
+  assert.deepEqual(requests, [
+    ["/api/hub/v1/tasks/resume/prepare", "POST", task],
+    ["/api/hub/v1/tasks/resume", "POST", { project: "demo", task_id: "task", recovery_token: "fixture-recovery" }],
+  ]);
+});
+
+test("opens an authenticated Hub event stream after the board snapshot", async () => {
+  const requested = [];
+  const client = createMantisClient({
+    baseUrl: "https://example.test/hub",
+    credentials: { mode: "bearer", getToken: () => "project-reader" },
+    fetch: async (url, init) => {
+      const headers = new Headers(init.headers);
+      requested.push([new URL(url).pathname, headers.get("authorization"), headers.get("last-event-id")]);
+      if (new URL(url).pathname.endsWith("/snapshot")) return Response.json({ tasks: [], event_cursor: 12 });
+      assert.equal(headers.get("accept"), "text/event-stream");
+      assert.equal(new URL(url).searchParams.get("after"), "12");
+      return new Response([
+        ": keepalive\r\n\r\n",
+        'id: 13\r\ndata: {"cursor":13,"kind":"plan_imported","actor":"owner","at":"2026-12-01T00:00:00Z"}\r\n\r\n',
+        'id: 13\r\ndata: {"cursor":13,"kind":"plan_imported","actor":"owner","at":"2026-12-01T00:00:00Z"}\r\n\r\n',
+        'id: 15\r\ndata: {"cursor":15,"kind":"review_approve","actor":"owner","at":"2026-12-01T00:00:01Z"}\r\n\r\n',
+      ].join(""), { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const snapshot = await client.hub.projectSnapshot("demo");
+  const received = [];
+  for await (const item of client.hub.streamProjectEvents("demo", snapshot.event_cursor)) received.push(item.cursor);
+  assert.deepEqual(received, [13, 15]);
+  assert.deepEqual(requested, [
+    ["/hub/api/hub/v1/projects/demo/snapshot", "Bearer project-reader", null],
+    ["/hub/api/hub/v1/projects/demo/events/stream", "Bearer project-reader", "12"],
+  ]);
+});
+
+test("reads exact memory revisions and preserves idempotent delete coordinates", async () => {
+  const key = { project: "demo", scope: "task", task_id: "t_a", key: "bugfix/retry" };
+  const read = { ...key, version: 2 };
+  const write = { ...key, body: "Atomic retry", expected_version: 2, claim_token: "lease" };
+  const remove = { ...key, expected_version: 3, request_id: "delete-retry", claim_token: "lease", lease_generation: 7 };
+  const requests = [];
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test/team",
+    credentials: { mode: "bearer", getToken: () => "fixture-token" },
+    fetch: async (url, options) => {
+      const path = new URL(url).pathname;
+      assert.equal(options.method, "POST");
+      assert.equal(new Headers(options.headers).get("authorization"), "Bearer fixture-token");
+      const body = JSON.parse(options.body);
+      requests.push([path, body]);
+      if (path.endsWith("/get")) return Response.json({ ...read, body: "Before fix", author: "fixture" });
+      if (path.endsWith("/delete")) return Response.json({ ...key, deleted_through_version: 3, deleted_at: "2026-12-02T00:00:00Z" });
+      return Response.json({ ...key, version: 3, body: write.body, author: "fixture" });
+    },
+  });
+  assert.equal((await hub.memory(read)).body, "Before fix");
+  assert.equal((await hub.putMemory(write)).version, 3);
+  assert.equal((await hub.deleteMemory(remove)).deleted_through_version, 3);
+  assert.deepEqual(requests, [
+    ["/team/api/hub/v1/memory/get", read],
+    ["/team/api/hub/v1/memory", write],
+    ["/team/api/hub/v1/memory/delete", remove],
+  ]);
 });

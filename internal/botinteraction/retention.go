@@ -94,6 +94,6 @@ func (s *Service) retentionTick(ctx context.Context, now time.Time) {
 		log.Printf("bot retention: cleanup failed: %v", err)
 	}
 	if res.Total() > 0 || logs > 0 {
-		log.Printf("bot retention: interaction bodies=%d interactions=%d notification bodies=%d notifications=%d drafts expired=%d draft bodies=%d drafts=%d native mappings=%d native logs handled=%d", res.InteractionBodies, res.Interactions, res.DeliveryBodies, res.Deliveries, res.DraftsExpired, res.DraftBodies, res.Drafts, res.NativeMappings, logs)
+		log.Printf("bot retention: interaction bodies=%d interactions=%d notification bodies=%d notifications=%d hub receipts archived=%d drafts expired=%d draft bodies=%d drafts=%d native mappings=%d native logs handled=%d", res.InteractionBodies, res.Interactions, res.DeliveryBodies, res.Deliveries, res.HubReceiptsArchived, res.DraftsExpired, res.DraftBodies, res.Drafts, res.NativeMappings, logs)
 	}
 }

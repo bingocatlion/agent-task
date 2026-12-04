@@ -75,12 +75,19 @@ build-gate-mcp:
 # using the upstream build and deployment paths.
 MANTIS_OUT ?= $(CURDIR)/bin/mantis
 MANTIS_DB ?= $(MANTIS_OUT)/data/mantis.db
+MANTIS_DB_DRIVER ?= sqlite
+MANTIS_DB_FLAGS = -driver "$(MANTIS_DB_DRIVER)" $(if $(filter sqlite,$(MANTIS_DB_DRIVER)),-db "$(MANTIS_DB)")
+MANTIS_BACKUP_DIR ?=
+MANTIS_RESTORE_DIR ?=
+MANTIS_SCYLLADB_TENANT ?=
+MANTIS_SCYLLADB_BACKUP_OPERATION ?=
 MANTIS_LISTEN ?= 127.0.0.1:7420
 MANTIS_SERVE_FLAGS ?=
 MANTIS_TAURI_FLAGS ?= $(if $(filter Darwin,$(shell uname -s)),--bundles app,)
 
 .PHONY: mantis-hub mantis-web-deps mantis-web mantis-build mantis-package mantis-package-desktop \
-        mantis-install mantis-db-init mantis-db-upgrade mantis-db-status mantis-run mantis-execution-web
+        mantis-install mantis-db-init mantis-db-upgrade mantis-db-status mantis-db-backup mantis-db-restore \
+        mantis-storage-contract mantis-run mantis-execution-web
 
 mantis-hub:
 	mkdir -p "$(MANTIS_OUT)"
@@ -104,11 +111,12 @@ mantis-package: mantis-build
 	@set -eu; out="$$(cd "$(MANTIS_OUT)" && pwd)"; \
 		stage="$$(mktemp -d "$$out/package.XXXXXX")"; \
 		trap 'rm -rf -- "$$stage"' EXIT; \
-		cp "$(MANTIS_OUT)/mantis-hub" mantis/README.md LICENSE LICENSE.loopforge LICENSES.md THIRD_PARTY_NOTICES.md "$$stage/"; \
-		mkdir -p "$$stage/packages/mantis-sdk"; \
+		cp "$(MANTIS_OUT)/mantis-hub" mantis/README.md mantis/database-operations.md LICENSE LICENSE.loopforge LICENSES.md THIRD_PARTY_NOTICES.md "$$stage/"; \
+		mkdir -p "$$stage/packages/mantis-sdk" "$$stage/deploy/postgres"; \
 		cp packages/mantis-sdk/LOOPFORGE-LICENSE.txt "$$stage/packages/mantis-sdk/"; \
+		cp mantis/deploy/postgres/roles.sql "$$stage/deploy/postgres/"; \
 		cp -R mantis/web/dist "$$stage/web"; \
-		tar -C "$$stage" -czf "$$stage/mantis-hub.tar.gz" mantis-hub web README.md LICENSE LICENSE.loopforge LICENSES.md THIRD_PARTY_NOTICES.md packages; \
+		tar -C "$$stage" -czf "$$stage/mantis-hub.tar.gz" mantis-hub web README.md database-operations.md LICENSE LICENSE.loopforge LICENSES.md THIRD_PARTY_NOTICES.md packages deploy; \
 		mv "$$stage/mantis-hub.tar.gz" "$(MANTIS_OUT)/mantis-hub.tar.gz"
 	@printf '%s\n' "$(MANTIS_OUT)/mantis-hub.tar.gz"
 
@@ -118,16 +126,25 @@ mantis-package-desktop: mantis-web-deps
 mantis-install: mantis-build mantis-db-init
 
 mantis-db-init: mantis-hub
-	mkdir -p "$$(dirname "$(MANTIS_DB)")"
-	"$(MANTIS_OUT)/mantis-hub" init -db "$(MANTIS_DB)"
+	if [ "$(MANTIS_DB_DRIVER)" = "sqlite" ]; then mkdir -p "$$(dirname "$(MANTIS_DB)")"; fi
+	"$(MANTIS_OUT)/mantis-hub" init $(MANTIS_DB_FLAGS)
 
 mantis-db-upgrade: mantis-hub
-	test -f "$(MANTIS_DB)"
-	"$(MANTIS_OUT)/mantis-hub" init -db "$(MANTIS_DB)"
+	if [ "$(MANTIS_DB_DRIVER)" = "sqlite" ]; then test -f "$(MANTIS_DB)"; fi
+	"$(MANTIS_OUT)/mantis-hub" init $(MANTIS_DB_FLAGS)
 
 mantis-db-status: mantis-hub
-	"$(MANTIS_OUT)/mantis-hub" db-status -db "$(MANTIS_DB)"
+	"$(MANTIS_OUT)/mantis-hub" db-status $(MANTIS_DB_FLAGS)
+
+mantis-db-backup: mantis-hub
+	"$(MANTIS_OUT)/mantis-hub" db-backup $(MANTIS_DB_FLAGS) -out "$(MANTIS_BACKUP_DIR)" $(if $(filter scylladb,$(MANTIS_DB_DRIVER)),-tenant "$(MANTIS_SCYLLADB_TENANT)" -operation "$(MANTIS_SCYLLADB_BACKUP_OPERATION)")
+
+mantis-db-restore: mantis-hub
+	"$(MANTIS_OUT)/mantis-hub" db-restore -driver "$(MANTIS_DB_DRIVER)" -backup "$(MANTIS_BACKUP_DIR)" $(if $(filter scylladb,$(MANTIS_DB_DRIVER)),-tenant "$(MANTIS_SCYLLADB_TENANT)",$(if $(filter-out mongodb,$(MANTIS_DB_DRIVER)),-out "$(MANTIS_RESTORE_DIR)"))
+
+mantis-storage-contract: mantis-hub
+	node e2e/mantis/storage-contract.mjs "$(MANTIS_OUT)/mantis-hub"
 
 mantis-run: mantis-build
-	mkdir -p "$$(dirname "$(MANTIS_DB)")"
-	"$(MANTIS_OUT)/mantis-hub" serve -db "$(MANTIS_DB)" -listen "$(MANTIS_LISTEN)" -web-dir mantis/web/dist $(MANTIS_SERVE_FLAGS)
+	if [ "$(MANTIS_DB_DRIVER)" = "sqlite" ]; then mkdir -p "$$(dirname "$(MANTIS_DB)")"; fi
+	"$(MANTIS_OUT)/mantis-hub" serve $(MANTIS_DB_FLAGS) -listen "$(MANTIS_LISTEN)" -web-dir mantis/web/dist $(MANTIS_SERVE_FLAGS)

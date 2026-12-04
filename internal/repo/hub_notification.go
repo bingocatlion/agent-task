@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package repo
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"agentflow/internal/domain"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+var (
+	ErrHubNoticeEvent    = errors.New("unsupported Hub notification event")
+	ErrHubNoticeTarget   = errors.New("Hub notification target is unavailable")
+	ErrHubNoticeConflict = errors.New("Hub notification event has different data for the same source cursor")
+	hubNoticeCoordinate  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+)
+
+// QueueHubEventNotice saves one delivery per destination and Hub event cursor.
+// Retries return the original receipt even after delivery or target changes.
+func (r *NotificationsRepo) QueueHubEventNotice(ctx context.Context, platformProject, botID string, notice domain.HubEventNotice) (domain.NotificationDelivery, error) {
+	var delivery domain.NotificationDelivery
+	var eventType, content string
+	switch {
+	case notice.Kind == "task_handoff" && notice.Status == "review":
+		eventType, content = "hub_review_requested", "Mantis Hub 有 1 项任务待审核。"
+	case notice.Kind == "lease_expired" && notice.Status == "todo":
+		eventType, content = "hub_lease_expired", "Mantis Hub 有 1 项任务在租约到期后可重新领取。"
+	case notice.Kind == "lease_expired" && notice.Status == "blocked":
+		eventType, content = "hub_lease_blocked", "Mantis Hub 有 1 项任务在租约到期后需要人工处理。"
+	case notice.Kind == "registration_pending" && notice.Status == "pending":
+		eventType, content = "hub_registration_pending", "Mantis Hub 有 1 项 Agent 注册待审核。"
+	default:
+		return delivery, ErrHubNoticeEvent
+	}
+	if !hubNoticeCoordinate.MatchString(notice.Source) || !hubNoticeCoordinate.MatchString(notice.Project) || notice.Cursor <= 0 {
+		return delivery, ErrHubNoticeEvent
+	}
+
+	deliveryID := hexSHA256(strings.Join([]string{
+		domain.NotificationSourceHub, platformProject, botID, notice.Source, notice.Project, strconv.FormatInt(notice.Cursor, 10),
+	}, "\x00"))
+	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row notificationBotRow
+		if err := r.locking(tx).First(&row, "id = ? AND project_id = ?", botID, platformProject).Error; err != nil {
+			return err
+		}
+		if row.ID != botID || row.ProjectID != platformProject {
+			return gorm.ErrRecordNotFound
+		}
+
+		err := r.locking(tx).First(&delivery, "id = ?", deliveryID).Error
+		if err == nil {
+			if delivery.EventType != eventType {
+				return ErrHubNoticeConflict
+			}
+			return nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+
+		bot, err := row.bot()
+		if err != nil {
+			return err
+		}
+		if !bot.Enabled || !bot.SecretConfigured || bot.Target == nil || bot.Target.ID == "" {
+			return ErrHubNoticeTarget
+		}
+		now := time.Now().UTC()
+		delivery = domain.NotificationDelivery{
+			ID: deliveryID, ProjectID: platformProject, BotID: botID,
+			SourceType: domain.NotificationSourceHub, SourceID: notice.Source, SourceName: notice.Project,
+			ContentSource: "hub", EventType: eventType, Content: content,
+			TargetID: bot.Target.ID, TargetType: bot.Target.Type, TargetName: bot.Target.Name,
+			Status: "pending", CreatedAt: now, NextAttemptAt: now,
+		}
+		// MySQL takes a bot row lock. SQLite can return BUSY to a competing
+		// writer, which can retry with the same cursor.
+		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&delivery)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			if err := r.locking(tx).First(&delivery, "id = ?", deliveryID).Error; err != nil {
+				return err
+			}
+			if delivery.EventType != eventType {
+				return ErrHubNoticeConflict
+			}
+		}
+		return nil
+	})
+	return delivery, err
+}

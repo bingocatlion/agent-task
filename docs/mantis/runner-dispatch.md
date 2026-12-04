@@ -31,20 +31,26 @@ mantis-hub dispatch \
   -request-id demo-search-1
 ```
 
-The Hub matches the execution instance to its configured credential, resolves the enabled binding and records the dispatch key, input digest, task attempt and binding snapshot in the same transaction as the lease. The Hub sends the bound Runner ID to the platform. An invalid, unauthorized or offline Runner is rejected before a platform run is created. On success, the Hub attaches the result to the original task and sends it to human review.
+The Hub matches the execution instance to its configured credential and resolves the enabled binding. It commits the task lease, dispatch key, input digest, binding snapshot and outbox entry together. The Hub sends the bound Runner ID to the platform. An invalid, unauthorized or offline Runner is rejected before a platform run is created. On success, the Hub attaches the result to the original task and sends it to human review.
 
-Retry with the same request and target values while the original lease is valid. The Hub looks up the original run by key, submits through the keyed endpoint only when the platform confirms that no association exists, and resumes polling linked runs. A completed request returns its recorded result. Pending keyed dispatches keep the task occupied if the Agent lease expires. An unresolved record created before the keyed endpoint requires inspection in the execution platform.
+Retry with the same request and target values while the original lease is valid. The Hub looks up the original run by key, submits through the keyed endpoint only when the platform confirms that no association exists, and resumes polling linked runs. A completed request returns its recorded result. Any Hub instance using the same SQLite file and configured execution endpoint can recover pending work after a restart. The foreground request and background worker share a short per-dispatch lease. A receipt with `reconciling: true` means another worker is processing that dispatch and the CLI continues polling. Pending keyed dispatches keep the task occupied if the Agent lease expires. An unresolved record created before the keyed endpoint requires inspection in the execution platform.
 
 Apply execution migration `050_mantis_run_dispatch_keys.sql` and deploy the keyed platform API before upgrading the Hub. The platform commits the association and run together. The Hub uses `POST /api/runs/dispatch` for keyed creation and `GET /api/runs/by-dispatch-key/{key}?projectId=...` for lookup. Run lookup requires project read access. A key stays reserved if its run is deleted.
 
-Use the Owner credential to cancel or reconcile an existing request:
+Use the Owner credential to cancel or reconcile an existing request.
 
 ```sh
 mantis-hub dispatch-reconcile -project demo -request-id demo-search-1 -action cancel
 mantis-hub dispatch-reconcile -project demo -request-id demo-search-1 -action inspect
 ```
 
-Repeat `inspect` until the platform confirms the run and its Runner tasks have stopped. If cancellation happened before creation, the platform seals the key to prevent later creation. After a stale attempt reaches a confirmed terminal state, `release` moves the task to blocked. For a failed or cancelled dispatch, `retry` rechecks the platform evidence and restores the task's eligibility. A fresh dispatch request gets a new key and task attempt. A stale request cannot change a later attempt.
+The Hub resumes a committed cancellation after a restart. Use `inspect` to read the latest verified outcome. If cancellation happened before creation, the platform seals the key to prevent later creation. After a stale attempt reaches a confirmed terminal state, `release` moves the task to blocked. For a failed or cancelled dispatch, `retry` rechecks the platform evidence and restores the task's eligibility. A fresh dispatch request gets a new key and task attempt. A stale request cannot change a later attempt.
+
+## PostgreSQL team Hub
+
+Use `serve -driver postgres` with the same execution platform variables. Hub instances sharing a tenant and database can recover pending dispatches and cancellation requests by the original key. PostgreSQL verifies the terminal platform state before an Owner releases or retries an attempt. Read the associated run and review evidence at `/api/hub/v1/projects/{project}/tasks/{task}/dispatch`.
+
+Run `MANTIS_VERIFY_REAL_RUNNER=1 bash e2e/mantis/postgres-schema.sh` to exercise the real terminal Runner with PostgreSQL and TLS. The fixture covers lost responses, approval and checklist writeback, failure, cancellation recovery, release and retry. [Acceptance record](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-013-runner-取消释放与重派)
 
 ## Hub endpoints
 
@@ -60,6 +66,8 @@ Update the CLI alongside the Hub for dispatch. The regular `serve` process uses 
 
 ## Enable automatic dispatch for a project
 
+SQLite and PostgreSQL support automatic task selection.
+
 Use the binding ID returned by `dispatch-bind` and the ID of an active write Agent in that Hub project. The server acts under that Agent's project identity and uses the stored binding version.
 
 ```sh
@@ -68,7 +76,9 @@ mantis-hub dispatch-auto -project demo -action status
 mantis-hub dispatch-auto -project demo -action disable
 ```
 
-The server checks the bound Runner before claiming a task. One automatic attempt may be in flight per project. Disabling prevents new claims and new upstream creation for unresolved attempts. Previously committed runs can still be reconciled while their original Agent and lease remain active. Reauthorize a binding after its version changes. A failed or cancelled execution requires the Owner retry action before the task is eligible again.
+The server checks the bound Runner before claiming a task. One automatic attempt may be in flight per project. Disabling prevents new claims and new upstream creation for unresolved attempts. Previously committed runs can still be reconciled. A result observed after its task lease expires is recorded as late evidence, with occupancy held for Owner release. Reauthorize a binding after its version changes. A failed or cancelled execution requires the Owner retry action before the task is eligible again.
+
+PostgreSQL stores the authorization version with each automatic attempt. Re-enabling a policy authorizes new selections. An earlier reserved attempt without a platform run can be inspected and cancelled by the Owner. [PostgreSQL automatic dispatch acceptance](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-014-runner-自动选单)
 
 ## Repeat the integration acceptance
 
@@ -80,7 +90,7 @@ npm --prefix chatbot run build
 bin_dir="$(mktemp -d)"
 (cd mantis && go build -o "$bin_dir/mantis-hub" ./cmd/mantis-hub)
 MANTIS_HUB_BIN="$bin_dir/mantis-hub" go test ./internal/runner \
-  -run '^TestMantisHub(AutomaticDispatchRecoversAfterRestart|Dispatch(ThroughRunner|RecoversRunnerAfterLostReceipt|BlocksAfterRunner(Failure|ConfirmsCancellation)))$' -count=1 -v
+  -run '^TestMantisHub(AutomaticDispatchRecoversAfterRestart|Dispatch(ThroughRunner|RecoversRunnerAfterLostReceipt|BlocksAfterRunner(Failure|ConfirmsCancellation)|RecordsLateRunnerResultAfterLeaseExpiry))$' -count=1 -v
 ```
 
 The acceptance uses a temporary execution-platform control-plane store, the real Runner daemon with a native terminal workflow, and a separate Mantis Hub process. It verifies one upstream execution, a repeatable dispatch receipt, execution evidence on the original Hub task, and the transition to review. The fault-injection case discards a committed platform response and restarts the Hub before retrying the same request.

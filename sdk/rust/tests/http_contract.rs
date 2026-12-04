@@ -1,5 +1,11 @@
+use mantis_sdk::credentials::{
+    CredentialChannel, CredentialPermission, CredentialState, ProjectGrantDraft,
+    ResourceCredentialDraft,
+};
+use mantis_sdk::documents::{DocumentRef, DocumentScope, DocumentWrite};
+use mantis_sdk::memory::{MemoryDelete, MemoryKey, MemoryRef, MemoryScope};
 use mantis_sdk::platform::{DispatchRequest, PlatformClient};
-use mantis_sdk::{Error, HubClient};
+use mantis_sdk::{Error, HubClient, MemoryQuery, SaveMemory};
 use std::env;
 use std::time::Duration;
 
@@ -38,6 +44,293 @@ async fn rust_client_matches_the_live_mantis_http_contract() {
     );
     let expired = HubClient::new(&hub_url, setting("MANTIS_WIRE_EXPIRED_TOKEN")).unwrap();
     fault(expired.whoami().await.unwrap_err(), 401, "UNAUTHORIZED");
+
+    let owner = HubClient::new(&hub_url, setting("MANTIS_WIRE_OWNER_TOKEN")).unwrap();
+    assert!(owner.capabilities().await.unwrap().credential_channels);
+    let participant = hub.whoami().await.unwrap();
+    let scope = DocumentScope {
+        project: &hub_project,
+        change: None,
+        task_id: None,
+    };
+    let manual = DocumentWrite {
+        scope,
+        name: "rust-manual.md",
+        media_type: Some("text/markdown"),
+        content: "U0RLIGRvY3VtZW50",
+        claim_token: None,
+    };
+    assert_eq!(owner.put_document(&manual).await.unwrap().version, 1);
+    assert_eq!(owner.put_document(&manual).await.unwrap().version, 2);
+    let permissions = [CredentialPermission {
+        resource: "document".into(),
+        resource_id: "project/rust-manual.md/versions/1".into(),
+        action: "read".into(),
+        channel: CredentialChannel::Rest,
+    }];
+    let pinned = owner
+        .issue_agent_resource_credential(
+            &participant.agent_id,
+            &ResourceCredentialDraft {
+                label: "Versioned Rust document",
+                lifetime_seconds: None,
+                channel: None,
+                project: None,
+                permissions: &permissions,
+            },
+        )
+        .await
+        .unwrap();
+    let doc_reader = HubClient::new(&hub_url, pinned.token).unwrap();
+    let reference = DocumentRef {
+        scope,
+        name: manual.name,
+        version: Some(1),
+    };
+    assert_eq!(
+        doc_reader.document(&reference).await.unwrap().content,
+        manual.content
+    );
+    let latest = DocumentRef {
+        version: None,
+        ..reference
+    };
+    fault(
+        doc_reader
+            .document(&latest)
+            .await
+            .err()
+            .expect("latest document should be denied"),
+        403,
+        "FORBIDDEN",
+    );
+    owner
+        .revoke_agent_credential(&participant.agent_id, &pinned.token_id)
+        .await
+        .unwrap();
+    let memory_key = MemoryKey {
+        project: &hub_project,
+        key: "sdk/rust/pinned",
+        scope: Some(MemoryScope::Project),
+        task_id: None,
+        owner: None,
+    };
+    for (previous, body) in [(0, "Rust revision 1"), (1, "Rust revision 2")] {
+        assert_eq!(
+            owner
+                .save_memory(&SaveMemory {
+                    query: MemoryQuery {
+                        project: &hub_project,
+                        scope: Some("project"),
+                        task_id: None,
+                        key: Some(memory_key.key),
+                        text: None
+                    },
+                    body,
+                    expected_version: Some(previous),
+                    claim_token: None,
+                })
+                .await
+                .unwrap()
+                .version,
+            previous + 1,
+        );
+    }
+    let permission = CredentialPermission {
+        resource: "memory".into(),
+        resource_id: format!("project:{}:version:1", memory_key.key),
+        action: "read".into(),
+        channel: CredentialChannel::Rest,
+    };
+    let pinned_memory = owner
+        .issue_agent_resource_credential(
+            &participant.agent_id,
+            &ResourceCredentialDraft {
+                label: "Versioned Rust memory",
+                lifetime_seconds: Some(600),
+                channel: Some(CredentialChannel::Rest),
+                project: Some(&hub_project),
+                permissions: &[permission],
+            },
+        )
+        .await
+        .unwrap();
+    let memory_reader = HubClient::new(&hub_url, pinned_memory.token).unwrap();
+    let pinned_ref = MemoryRef {
+        key: memory_key,
+        version: Some(1),
+    };
+    assert_eq!(
+        memory_reader.memory(&pinned_ref).await.unwrap().body,
+        "Rust revision 1"
+    );
+    for version in [None, Some(2)] {
+        fault(
+            memory_reader
+                .memory(&MemoryRef {
+                    key: memory_key,
+                    version,
+                })
+                .await
+                .unwrap_err(),
+            403,
+            "FORBIDDEN",
+        );
+    }
+    let remove = MemoryDelete {
+        key: memory_key,
+        expected_version: 2,
+        request_id: "rust-sdk-remove-memory",
+        claim_token: None,
+        lease_generation: None,
+    };
+    let receipt = owner.delete_memory(&remove).await.unwrap();
+    assert_eq!(receipt.deleted_through_version, 2);
+    assert_eq!(owner.delete_memory(&remove).await.unwrap(), receipt);
+    fault(
+        memory_reader.memory(&pinned_ref).await.unwrap_err(),
+        404,
+        "NOT_FOUND",
+    );
+
+    let issued = owner
+        .issue_agent_credential_for_channel(
+            &participant.agent_id,
+            "Rust SDK",
+            Some(600),
+            CredentialChannel::Rest,
+        )
+        .await
+        .unwrap();
+    assert_eq!(issued.identity.agent_id, participant.agent_id);
+    assert_eq!(issued.channel, Some(CredentialChannel::Rest));
+    let sibling = HubClient::new(&hub_url, issued.token).unwrap();
+    assert_eq!(
+        sibling.whoami().await.unwrap().agent_id,
+        participant.agent_id
+    );
+    let records = owner
+        .agent_credentials(&participant.agent_id, None)
+        .await
+        .unwrap();
+    assert!(
+        records
+            .items
+            .iter()
+            .any(|record| record.token_id == issued.token_id
+                && record.state == CredentialState::Active
+                && record.last_used_at.is_some())
+    );
+    owner
+        .revoke_agent_credential(&participant.agent_id, &issued.token_id)
+        .await
+        .unwrap();
+    fault(sibling.whoami().await.unwrap_err(), 401, "UNAUTHORIZED");
+    assert_eq!(hub.whoami().await.unwrap().agent_id, participant.agent_id);
+
+    let task_id = hub.tasks(&hub_project).await.unwrap().remove(0).id;
+    let permissions = [CredentialPermission {
+        resource: "task".into(),
+        resource_id: task_id.clone(),
+        action: "read".into(),
+        channel: CredentialChannel::Rest,
+    }];
+    let exact = owner
+        .issue_agent_resource_credential(
+            &participant.agent_id,
+            &ResourceCredentialDraft {
+                label: "Exact Rust task",
+                lifetime_seconds: Some(600),
+                channel: None,
+                project: None,
+                permissions: &permissions,
+            },
+        )
+        .await
+        .unwrap();
+    let exact_reader = HubClient::new(&hub_url, exact.token).unwrap();
+    assert_eq!(
+        exact_reader
+            .task(&hub_project, &task_id)
+            .await
+            .unwrap()
+            .task
+            .id,
+        task_id
+    );
+    fault(
+        exact_reader.tasks(&hub_project).await.unwrap_err(),
+        403,
+        "FORBIDDEN",
+    );
+    let list = owner
+        .agent_credentials(&participant.agent_id, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        list.items
+            .iter()
+            .find(|item| item.token_id == exact.token_id)
+            .unwrap()
+            .permissions,
+        permissions
+    );
+    owner
+        .revoke_agent_credential(&participant.agent_id, &exact.token_id)
+        .await
+        .unwrap();
+    fault(
+        exact_reader.task(&hub_project, &task_id).await.unwrap_err(),
+        401,
+        "UNAUTHORIZED",
+    );
+
+    let secondary = outsider.whoami().await.unwrap().project.unwrap();
+    let grants = owner
+        .agent_project_grants(&participant.agent_id)
+        .await
+        .unwrap();
+    let prior = grants.items.iter().find(|grant| grant.project == secondary);
+    let grant = owner
+        .put_agent_project_grant(
+            &participant.agent_id,
+            &secondary,
+            &ProjectGrantDraft {
+                scope: "read",
+                reviewer: true,
+                expected_version: prior.map_or(0, |grant| grant.version),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(grant.enabled && grant.reviewer);
+    let issued = owner
+        .issue_agent_credential_for_project(
+            &participant.agent_id,
+            &secondary,
+            "Rust SDK reviewer",
+            Some(600),
+            None,
+        )
+        .await
+        .unwrap();
+    let reviewer = HubClient::new(&hub_url, issued.token).unwrap();
+    assert_eq!(
+        reviewer.whoami().await.unwrap().project.as_deref(),
+        Some(secondary.as_str())
+    );
+    fault(
+        reviewer.events(&hub_project, 0).await.unwrap_err(),
+        403,
+        "FORBIDDEN",
+    );
+    let removed = owner
+        .revoke_agent_project_grant(&participant.agent_id, &secondary, grant.version)
+        .await
+        .unwrap();
+    assert!(!removed.enabled);
+    fault(reviewer.whoami().await.unwrap_err(), 401, "UNAUTHORIZED");
+    assert_eq!(hub.whoami().await.unwrap().agent_id, participant.agent_id);
 
     let platform = PlatformClient::new(
         &setting("MANTIS_WIRE_PLATFORM_URL"),

@@ -8,34 +8,50 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
+	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/graphblob"
+	"mantis.local/mantis/hub/storage/sqlite"
 )
 
-const DefaultLease = 30 * time.Minute
-const DefaultPreference = 60 * time.Minute
-const tokenLifetime = 30 * 24 * time.Hour
+const DefaultLease = storage.DefaultTaskLease
+const DefaultPreference = storage.DefaultTaskPreference
+const tokenLifetime = storage.AgentCredentialLifetime
 
 type Store struct {
-	db         *sql.DB
-	lease      time.Duration
-	preference time.Duration
-	now        func() time.Time
+	db                   *sql.DB
+	schema               storage.SchemaOps
+	lease                time.Duration
+	preference           time.Duration
+	now                  func() time.Time
+	graphBlobs           graphblob.Store
+	graphMaintenancePath string
+	publicURL            string
+	contentKeys          func() (*storage.ContentKeyring, error)
 }
 type Options struct {
-	Lease      time.Duration
-	Preference time.Duration
-	Now        func() time.Time
+	Lease          time.Duration
+	Preference     time.Duration
+	Now            func() time.Time
+	PublicURL      string
+	ContentKeyFile string
 }
 
 func Open(path string, options Options) (*Store, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	publicURL, err := canonicalRuleBaseURL(options.PublicURL)
+	if err != nil {
+		return nil, err
+	}
 	if options.Lease == 0 {
 		options.Lease = DefaultLease
 	}
@@ -48,43 +64,27 @@ func Open(path string, options Options) (*Store, error) {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	abs, err := filepath.Abs(path)
+	if options.ContentKeyFile == "" {
+		options.ContentKeyFile = os.Getenv("MANTIS_CONTENT_KEY_FILE")
+	}
+	db, err := sqlite.Open(absolute)
 	if err != nil {
 		return nil, err
 	}
-	file, createErr := os.OpenFile(abs, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if createErr == nil {
-		if err := file.Close(); err != nil {
-			return nil, err
-		}
-	} else if !errors.Is(createErr, os.ErrExist) {
-		return nil, createErr
-	}
-	info, err := os.Lstat(abs)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
-		return nil, errors.New("Hub database must be a private regular file (chmod 600)")
-	}
-	uriPath := filepath.ToSlash(abs)
-	if runtime.GOOS == "windows" && !strings.HasPrefix(uriPath, "/") {
-		uriPath = "/" + uriPath
-	}
-	dsn := url.URL{Scheme: "file", Path: uriPath, RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate"}
-	db, err := sql.Open("sqlite", dsn.String())
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	return &Store{db: db, lease: options.Lease, preference: options.Preference, now: options.Now}, nil
+	return &Store{db: db, schema: sqlite.NewSchema(db, options.Now), lease: options.Lease, preference: options.Preference, now: options.Now,
+		graphBlobs: graphblob.Local{Directory: absolute + ".graphs"}, graphMaintenancePath: absolute + ".graph-maintenance.sqlite", publicURL: publicURL,
+		contentKeys: sync.OnceValues(func() (*storage.ContentKeyring, error) { return storage.LoadContentKeys(options.ContentKeyFile) })}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
 
 func inTx[T any](ctx context.Context, db *sql.DB, run func(*sql.Tx) (T, error)) (T, error) {
+	return inTxOptions(ctx, db, nil, run)
+}
+
+func inTxOptions[T any](ctx context.Context, db *sql.DB, options *sql.TxOptions, run func(*sql.Tx) (T, error)) (T, error) {
 	var zero T
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, options)
 	if err != nil {
 		return zero, err
 	}
@@ -94,10 +94,44 @@ func inTx[T any](ctx context.Context, db *sql.DB, run func(*sql.Tx) (T, error)) 
 		return zero, err
 	}
 	if err := tx.Commit(); err != nil {
-		return zero, err
+		return zero, &transactionCommitError{cause: err}
 	}
 	return value, nil
 }
+
+// authorizedRead checks the presented credential in the same snapshot that
+// supplies the result. A deferred WAL reader does not claim the writer slot.
+func authorizedRead[T any](ctx context.Context, s *Store, actor Actor, run func(*sql.Tx) (T, error)) (T, error) {
+	return inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (T, error) {
+		if err := s.authorizeReadIdentity(ctx, tx, actor); err != nil {
+			var zero T
+			return zero, err
+		}
+		return run(tx)
+	})
+}
+
+func (s *Store) authorizeReadIdentity(ctx context.Context, tx *sql.Tx, actor Actor) error {
+	if actor.Owner {
+		return nil
+	}
+	return requireActive(ctx, tx, actor, s.now().UnixMilli())
+}
+
+func (s *Store) authorizeReadProjectTx(ctx context.Context, tx *sql.Tx, actor Actor, project string) error {
+	if err := projectAccess(actor, project); err != nil {
+		return err
+	}
+	if err := s.authorizeReadIdentity(ctx, tx, actor); err != nil {
+		return err
+	}
+	return requireProject(ctx, tx, project)
+}
+
+type transactionCommitError struct{ cause error }
+
+func (e *transactionCommitError) Error() string { return e.cause.Error() }
+func (e *transactionCommitError) Unwrap() error { return e.cause }
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
@@ -140,14 +174,16 @@ func (s *Store) Authenticate(ctx context.Context, key, ownerKey string) (Actor, 
 	}
 	digest := hash(key)
 	if subtle.ConstantTimeCompare([]byte(digest), []byte(hash(ownerKey))) == 1 {
-		return Actor{ID: "owner", Name: "Owner", Owner: true}, nil
+		return Actor{ID: "owner", Name: "Owner", Owner: true, rotationReceiptKey: storage.CredentialRotationKey(key)}, nil
 	}
-	a := Actor{credentialHash: digest}
-	now := s.now().UnixMilli()
-	err := s.db.QueryRowContext(ctx, `UPDATE agents SET last_used=? WHERE token_hash=? AND revoked IS NULL AND expires>?
-		RETURNING id,project,name,scope`, now, digest, now).Scan(&a.ID, &a.Project, &a.Name, &a.Scope)
+	identity, err := sqlite.ReadAgentIdentity(ctx, s.db, digest, s.now().UnixMilli())
+	a := runtimeActor(identity.RuntimeActor, "")
+	a.credentialHash, a.claimReceiptKey = digest, claimReceiptKey(key)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = fault("UNAUTHORIZED", "The credential is invalid, expired or revoked.")
+	}
+	if err == nil && !storage.AllowsCredentialChannel(ctx, identity.Channel) {
+		return Actor{}, fault("FORBIDDEN", "This credential is not allowed on the requested channel.")
 	}
 	return a, err
 }
@@ -165,35 +201,28 @@ func (s *Store) CreateProject(ctx context.Context, actor Actor, p Project) (Proj
 	if p.UnblockOn != "review" && p.UnblockOn != "done" {
 		return Project{}, fault("VALIDATION", "Unknown dependency policy.")
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO projects(id,unblock_on) VALUES(?,?) ON CONFLICT(id) DO NOTHING`, p.ID, p.UnblockOn)
+	inserted, err := sqlite.InsertProject(ctx, s.db, storage.RuntimeProject(p))
 	if err != nil {
 		return Project{}, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return Project{}, err
-	}
-	if n == 0 {
+	if !inserted {
 		return Project{}, fault("CONFLICT", "Project already exists.")
 	}
 	return p, nil
 }
 
 func (s *Store) Projects(ctx context.Context, actor Actor) ([]Project, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,unblock_on FROM projects WHERE ? OR id=? ORDER BY id`, actor.Owner, actor.Project)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Project{}
-	for rows.Next() {
-		var p Project
-		if err := rows.Scan(&p.ID, &p.UnblockOn); err != nil {
+	return authorizedRead(ctx, s, actor, func(tx *sql.Tx) ([]Project, error) {
+		rows, err := sqlite.ListProjects(ctx, tx, actor.Owner, actor.Project)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+		out := make([]Project, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, Project(row))
+		}
+		return out, nil
+	})
 }
 
 func (s *Store) CreateAgent(ctx context.Context, actor Actor, in AgentInput) (IssuedAgent, error) {
@@ -204,7 +233,7 @@ func (s *Store) CreateAgent(ctx context.Context, actor Actor, in AgentInput) (Is
 		return IssuedAgent{}, err
 	}
 	return inTx(ctx, s.db, func(tx *sql.Tx) (IssuedAgent, error) {
-		return s.issueInTx(ctx, tx, in)
+		return s.issueInTx(ctx, tx, in, false)
 	})
 }
 
@@ -214,37 +243,39 @@ func (s *Store) RevokeAgent(ctx context.Context, actor Actor, agentID string) er
 	}
 	_, err := inTx(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
 		now := s.now().UnixMilli()
-		res, err := tx.ExecContext(ctx, `UPDATE agents SET revoked=? WHERE id=?`, now, agentID)
-		if err != nil {
+		project, changed, err := sqlite.DeactivateAgent(ctx, tx, agentID, now)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = fault("NOT_FOUND", "Agent not found.")
+		}
+		if err != nil || !changed {
 			return struct{}{}, err
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
+		if err := sqlite.RevokeAgentRunnerDispatches(ctx, tx, actor.ID, agentID, now); err != nil {
 			return struct{}{}, err
 		}
-		if n == 0 {
-			return struct{}{}, fault("NOT_FOUND", "Agent not found.")
-		}
-		return struct{}{}, recordDispatchRevocation(ctx, tx, actor.ID, agentID, now)
+		return struct{}{}, event(ctx, tx, project, "", agentID, "agent_revoked", "disabled", now)
 	})
 	return err
 }
 
 func requireProject(ctx context.Context, tx *sql.Tx, project string) error {
-	var x int
-	err := tx.QueryRowContext(ctx, "SELECT 1 FROM projects WHERE id=?", project).Scan(&x)
+	err := sqlite.CheckProjectExists(ctx, tx, project)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fault("NOT_FOUND", "Project not found.")
 	}
 	return err
 }
 
-// Re-check the actor inside mutation transactions to serialize against revocation.
+// Re-check the actor inside mutation transactions to serialize against
+// revocation, credential rotation and scope changes.
 func requireActive(ctx context.Context, tx *sql.Tx, actor Actor, now int64) error {
-	var x int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM agents WHERE id=? AND project=? AND token_hash=? AND revoked IS NULL AND expires>?`, actor.ID, actor.Project, actor.credentialHash, now).Scan(&x)
+	authority := storage.RuntimeActor{ID: actor.ID, Project: actor.Project, Scope: actor.Scope, Reviewer: actor.Reviewer}
+	policy, err := sqlite.ReadAgentCredentialPolicy(ctx, tx, authority, actor.credentialHash, now)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fault("UNAUTHORIZED", "The Agent credential is no longer valid.")
+	}
+	if err == nil && !storage.AllowsCredentialOperation(ctx, policy, actor.Project) {
+		return credentialPermissionDenied()
 	}
 	return err
 }

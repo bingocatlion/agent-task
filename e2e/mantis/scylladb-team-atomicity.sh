@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+mode=${1:-}
+case "$mode" in
+  ''|--storage-contract) ;;
+  --compare-hotspot)
+    if [[ $# != 3 || ! -f "$2" || ! -x "$2" || ! -d "$3" ]]; then
+      printf 'Usage: %s --compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY\n' "$0" >&2
+      exit 2
+    fi
+    command -v jq >/dev/null
+    baseline=$(cd "$(dirname "$2")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$2")")
+    report_dir=$(cd "$3" && pwd -P)
+    compare_order=(baseline-a candidate-a candidate-b baseline-b)
+    for trial in "${compare_order[@]}"; do
+      if [[ -e "$report_dir/$trial.json" || -L "$report_dir/$trial.json" ]]; then
+        printf 'Report already exists: %s\n' "$report_dir/$trial.json" >&2
+        exit 2
+      fi
+    done
+    ;;
+  --browser-board)
+    web_dir=${MANTIS_CAPACITY_WEB_DIR:-$root/mantis/web/dist}
+    test -f "$web_dir/index.html"
+    : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
+    ;;
+  *) printf 'Usage: %s [--storage-contract|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
+esac
+work=$(mktemp -d /tmp/mantis-scylla-atomicity.XXXXXX)
+work=$(cd "$work" && pwd -P)
+network=$(basename "$work")
+image=scylladb/scylla:2025.1.17
+containers=()
+network_created=false
+browser_network=
+
+cleanup() {
+  local result=$?
+  if ((${#containers[@]})); then
+    if ((result != 0)); then
+      for container in "${containers[@]}"; do docker logs --tail 16 "$container" >&2 || true; done
+    fi
+    docker stop --timeout 5 "${containers[@]}" >/dev/null 2>&1 || true
+    docker rm -v "${containers[@]}" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "$browser_network" ]]; then docker network rm "$browser_network" >/dev/null 2>&1 || true; fi
+  if [[ "$network_created" == true ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
+  local name
+  for name in atomicity.test mantis-hub storage-contract.json content-keys.json topology.json scylla.yaml ca.key ca.crt ca.srl node.key node.crt node.csr node.ext web.key web.crt web.csr web.ext rack-1 rack-2 rack-3; do
+    if [[ -f "$work/$name" ]]; then rm -- "$work/$name"; fi
+  done
+  rmdir "$work"
+}
+trap cleanup EXIT
+
+case "$(docker info --format '{{.Architecture}}')" in
+  aarch64|arm64) arch=arm64 ;;
+  x86_64|amd64) arch=amd64 ;;
+  *) printf 'Unsupported Docker host architecture\n' >&2; exit 1 ;;
+esac
+if [[ -n "$mode" ]]; then
+  GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" build -o "$work/mantis-hub" ./cmd/mantis-hub
+else
+  GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" test -c -tags=scylladb_integration \
+    -o "$work/atomicity.test" ./hub/storage/scylladb
+fi
+docker run --rm --entrypoint cat "$image" /etc/scylla/scylla.yaml > "$work/scylla.yaml"
+
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/ca.key" -out "$work/ca.crt" \
+  -days 1 -subj '/CN=Mantis Scylla Test CA' 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -keyout "$work/node.key" -out "$work/node.csr" \
+  -subj '/CN=mantis-scylla-fixture' 2>/dev/null
+printf 'subjectAltName=DNS:mantis-scylla-fixture\nextendedKeyUsage=serverAuth\n' > "$work/node.ext"
+openssl x509 -req -in "$work/node.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -CAcreateserial \
+  -out "$work/node.crt" -days 1 -extfile "$work/node.ext" 2>/dev/null
+chmod 644 "$work/node.key"
+cat >> "$work/scylla.yaml" <<'EOF'
+
+client_encryption_options:
+    enabled: true
+    certificate: /mantis-test-node.crt
+    keyfile: /mantis-test-node.key
+EOF
+
+docker network create --internal "$network" >/dev/null
+network_created=true
+seed_ip=
+for rack in 1 2 3; do
+  name="$network-$rack"
+  printf 'dc=mantis_dc\nrack=rack-%s\n' "$rack" > "$work/rack-$rack"
+  seeds=()
+  if [[ -n "$seed_ip" ]]; then seeds+=(--seeds "$seed_ip"); fi
+  docker run -d --network "$network" --name "$name" \
+    -v "$work/scylla.yaml:/etc/scylla/scylla.yaml:ro" \
+    -v "$work/rack-$rack:/etc/scylla/cassandra-rackdc.properties:ro" \
+    -v "$work/node.crt:/mantis-test-node.crt:ro" -v "$work/node.key:/mantis-test-node.key:ro" \
+    -v "$work/ca.crt:/mantis-test-ca.crt:ro" \
+    "$image" --smp=1 --memory=1280M --developer-mode=1 --overprovisioned=1 \
+    --reactor-backend=epoll --endpoint-snitch GossipingPropertyFileSnitch \
+    ${seeds[@]+"${seeds[@]}"} >/dev/null
+  containers+=("$name")
+  if [[ -z "$seed_ip" ]]; then
+    seed_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
+  fi
+  ready=false
+  for ((attempt = 0; attempt < 30; attempt++)); do
+    if docker logs "$name" 2>&1 | grep -F 'Starting listening for CQL clients' >/dev/null; then
+      ready=true
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$ready" != true ]]; then printf 'ScyllaDB node %s did not start CQL\n' "$name" >&2; exit 1; fi
+done
+
+ring=$(docker exec "${containers[0]}" nodetool status)
+printf '%s\n' "$ring"
+normal=$(awk '$1 == "UN" {count++} END {print count+0}' <<< "$ring")
+if [[ "$normal" != 3 ]]; then printf 'Expected three healthy ScyllaDB members\n' >&2; exit 1; fi
+docker exec "${containers[0]}" scylla --version
+
+team_env=(
+  -e MANTIS_SCYLLADB_HOSTS="$seed_ip" -e MANTIS_SCYLLADB_PORT=9042 -e MANTIS_SCYLLADB_DATACENTER=mantis_dc
+  -e MANTIS_SCYLLADB_DEV_MODE=0 -e MANTIS_SCYLLADB_KEYSPACE="mantis_test_team_$$"
+  -e MANTIS_SCYLLADB_CA_FILE=/fixture/ca.crt -e MANTIS_SCYLLADB_TLS_SERVER_NAME=mantis-scylla-fixture
+)
+
+run_storage_contract() {
+  local binary=$1 keyspace=$2 report=$3 hotspot=$4 result=0
+  docker run --rm --network "$network" \
+    -v "$binary:/fixture/mantis-hub:ro" -v "$work/ca.crt:/fixture/ca.crt:ro" \
+    -v "$root/e2e/mantis/storage-contract.mjs:/fixture/storage-contract.mjs:ro" \
+    "${team_env[@]}" -e MANTIS_SCYLLADB_KEYSPACE="$keyspace" \
+    -e MANTIS_SCYLLADB_HTTP_HOTSPOT="$hotspot" \
+    node:22-bookworm-slim node /fixture/storage-contract.mjs --scylladb-team /fixture/mantis-hub \
+    > "$work/storage-contract.json" || result=$?
+  cat "$work/storage-contract.json" || return 2
+  if [[ -n "$report" && -s "$work/storage-contract.json" ]]; then
+    (set -o noclobber; umask 077; cat "$work/storage-contract.json" > "$report") || return 2
+  fi
+  return "$result"
+}
+
+if [[ "$mode" == --storage-contract ]]; then
+  run_storage_contract "$work/mantis-hub" "mantis_test_team_$$" \
+    "${MANTIS_CONTRACT_REPORT:-}" "${MANTIS_SCYLLADB_HTTP_HOTSPOT:-0}"
+  exit
+fi
+
+if [[ "$mode" == --compare-hotspot ]]; then
+  sequence=0
+  compare_result=0
+  for trial in "${compare_order[@]}"; do
+    sequence=$((sequence + 1))
+    binary="$work/mantis-hub"
+    if [[ "$trial" == baseline-* ]]; then binary="$baseline"; fi
+    report="$report_dir/$trial.json"
+    result=0
+    printf '%s\n' "$trial"
+    run_storage_contract "$binary" "mantis_test_team_$(( $$ * 10 + sequence ))" "$report" 1 || result=$?
+    if ((result > 1)) || ! jq -e '.passed == 7 and .failed == 0 and .skipped == 0 and .write_capacity.attempted == 80' "$report" >/dev/null; then
+      compare_result=1
+    fi
+    if [[ "$trial" == candidate-* ]] && ((result != 0)); then
+      compare_result=1
+    fi
+  done
+  exit "$compare_result"
+fi
+
+if [[ "$mode" == --browser-board ]]; then
+  # Only the Hub receives a host loopback port. CQL stays on its private network.
+  browser_network="$network-browser"
+  docker network create "$browser_network" >/dev/null
+  hub_name="$network-hub"
+  fixture_owner=$(openssl rand -hex 32)
+  openssl req -newkey rsa:2048 -nodes -keyout "$work/web.key" -out "$work/web.csr" -subj '/CN=Mantis Hub Fixture' 2>/dev/null
+  printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$work/web.ext"
+  openssl x509 -req -in "$work/web.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" \
+    -set_serial "0x$(openssl rand -hex 16)" -out "$work/web.crt" -days 1 -extfile "$work/web.ext"
+  spki=$(openssl x509 -in "$work/web.crt" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)
+  (umask 077; printf '{"active":"fixture","keys":{"fixture":"%s"}}\n' "$(openssl rand -base64 32)" > "$work/content-keys.json")
+  MANTIS_OWNER_TOKEN="$fixture_owner" docker run -d --network "$network" --network "$browser_network" --name "$hub_name" \
+    -p 127.0.0.1::8080 -v "$work/mantis-hub:/fixture/mantis-hub:ro" -v "$work/ca.crt:/fixture/ca.crt:ro" \
+    -v "$work/web.crt:/fixture/web.crt:ro" -v "$work/web.key:/fixture/web.key:ro" \
+    -v "$web_dir:/fixture/web:ro" -v "$work/content-keys.json:/fixture/content-keys.json:ro" \
+    "${team_env[@]}" -e MANTIS_OWNER_TOKEN -e MANTIS_CONTENT_KEY_FILE=/fixture/content-keys.json \
+    -e MANTIS_TENANT_ID=capacity-fixture --entrypoint /fixture/mantis-hub node:22-bookworm-slim \
+    serve -driver scylladb -listen 0.0.0.0:8080 -web-dir /fixture/web -tls-cert /fixture/web.crt -tls-key /fixture/web.key >/dev/null
+  containers+=("$hub_name")
+  board_endpoint="https://$(docker port "$hub_name" 8080/tcp)"
+  curl --silent --show-error --fail --retry 30 --retry-all-errors --retry-delay 1 --max-time 2 \
+    --cacert "$work/ca.crt" "$board_endpoint/healthz" >/dev/null
+  docker exec "$hub_name" /fixture/mantis-hub db-probe -driver scylladb > "$work/topology.json"
+  NODE_EXTRA_CA_CERTS="$work/ca.crt" MANTIS_CAPACITY_TLS_SPKI="$spki" \
+    MANTIS_CAPACITY_SCYLLA_ENDPOINT="$board_endpoint" MANTIS_CAPACITY_SCYLLA_OWNER="$fixture_owner" \
+    MANTIS_CAPACITY_SCYLLA_TOPOLOGY="$work/topology.json" node "$root/e2e/mantis/hub-capacity.mjs" \
+    --scylla-board "$work/mantis-hub" "$web_dir" "$MANTIS_CAPACITY_REPORT"
+  exit 0
+fi
+
+docker cp "$work/atomicity.test" "${containers[0]}:/mantis-atomicity.test"
+
+run_suite() {
+  docker exec \
+    -e MANTIS_SCYLLADB_TEST_TEAM_HOSTS="$seed_ip" \
+    -e MANTIS_SCYLLADB_TEST_TEAM_DC=mantis_dc \
+    -e MANTIS_SCYLLADB_TEST_TEAM_TLS_NAME=mantis-scylla-fixture \
+    -e MANTIS_SCYLLADB_TEST_TEAM_CA_FILE=/mantis-test-ca.crt \
+    -e MANTIS_SCYLLADB_TEST_REPLICA_GATE="${2:-}" \
+    "${containers[0]}" /mantis-atomicity.test -test.run "$1" -test.v -test.timeout="${3:-2m}"
+}
+
+if [[ "${MANTIS_SCYLLADB_TEST_BOARD:-}" == only ]]; then
+  run_suite '^TestLiveScyllaBoardTenThousandTasks$' '' 5m30s
+  exit 0
+fi
+
+if [[ "${MANTIS_SCYLLADB_TEST_HOTSPOT:-}" == only ]]; then
+  run_suite '^TestLiveScylla(Quiet|Hot)TenantWriteSample$'
+  exit 0
+fi
+
+wait_for_gate() {
+  local marker=$1 test_pid=$2 attempt
+  for ((attempt = 0; attempt < 45; attempt++)); do
+    if docker exec "${containers[0]}" test -f "$marker"; then return; fi
+    if ! kill -0 "$test_pid" 2>/dev/null; then break; fi
+    sleep 1
+  done
+  printf 'The fixture did not reach %s\n' "$marker" >&2
+  return 1
+}
+
+run_with_replica_outage() {
+  local case_name=$1 gate="/tmp/mantis-replica-$2" test_pid stopped_at joined=false attempt ring normal
+  docker exec "${containers[0]}" mkdir "$gate"
+  run_suite "^${case_name}$" "$gate" &
+  test_pid=$!
+  wait_for_gate "$gate/ready" "$test_pid"
+  docker stop --timeout 3 "${containers[2]}" >/dev/null
+  if [[ "$(docker inspect -f '{{.State.Running}}' "${containers[2]}")" != false ]]; then
+    printf 'The fixture replica is still running\n' >&2
+    return 1
+  fi
+  printf 'Stopped the third member for %s\n' "$case_name"
+  docker exec "${containers[0]}" touch "$gate/replica-stopped"
+  wait_for_gate "$gate/checks-complete" "$test_pid"
+
+  stopped_at=$(docker inspect -f '{{.State.FinishedAt}}' "${containers[2]}")
+  docker start "${containers[2]}" >/dev/null
+  for ((attempt = 0; attempt < 35; attempt++)); do
+    ring=$(docker exec "${containers[0]}" nodetool status)
+    normal=$(awk '$1 == "UN" {count++} END {print count+0}' <<< "$ring")
+    if [[ "$normal" == 3 ]] && docker logs --since "$stopped_at" "${containers[2]}" 2>&1 | grep -F 'Starting listening for CQL clients' >/dev/null; then
+      joined=true
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$joined" != true ]]; then printf 'The third replica did not rejoin\n' >&2; return 1; fi
+  printf 'The third replica rejoined before keyspace cleanup\n'
+  docker exec "${containers[0]}" touch "$gate/replica-rejoined"
+  wait "$test_pid"
+}
+
+if [[ "${MANTIS_SCYLLADB_TEST_FILE_RETENTION:-}" == only ]]; then
+  run_with_replica_outage TestLiveScyllaTenantMemoryFileRetentionWithAvailableQuorum memory-file-retention
+  exit 0
+fi
+
+if [[ "${MANTIS_SCYLLADB_TEST_KNOWLEDGE_RETENTION:-}" == only ]]; then
+  run_with_replica_outage TestLiveScyllaTenantResumesKnowledgeRetentionWithAvailableQuorum knowledge-retention
+  exit 0
+fi
+
+# Each contract creates its own keyspace and waits for schema agreement.
+run_suite '^TestLiveScyllaTenant' '' 5m
+
+run_with_replica_outage TestLiveScyllaTenantRecoversExpiredLeaseAndFencesOldGeneration leases
+run_with_replica_outage TestLiveScyllaTenantRestoresFrozenArchiveWithAvailableQuorum archives
+run_with_replica_outage TestLiveScyllaTenantPrunesGraphObjectsWithAvailableQuorum graph-retention
+run_with_replica_outage TestLiveScyllaTenantMemoryCatalogWithAvailableQuorum memory-catalog
+run_with_replica_outage TestLiveScyllaTenantMemoryFileRetentionWithAvailableQuorum memory-file-retention
+run_with_replica_outage TestLiveScyllaTenantResumesKnowledgeRetentionWithAvailableQuorum knowledge-retention
+
+if [[ "${MANTIS_SCYLLADB_TEST_HOTSPOT:-}" == 1 ]]; then
+  run_suite '^TestLiveScylla(Quiet|Hot)TenantWriteSample$'
+fi

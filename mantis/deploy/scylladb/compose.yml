@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: mantis-scylladb-fixture
+
+services:
+  development:
+    image: ${MANTIS_SCYLLADB_FIXTURE_IMAGE:-scylladb/scylla:2025.1.17}
+    profiles: [dev]
+    init: true
+    command:
+      - --smp=1
+      - --memory=1536M
+      - --overprovisioned=1
+      - --developer-mode=1
+      - --broadcast-rpc-address=127.0.0.1
+    ports:
+      - "127.0.0.1:9042:9042"
+    volumes:
+      - development-data:/var/lib/scylla
+    healthcheck:
+      test: [CMD, cqlsh, -e, "SELECT data_center FROM system.local;"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+volumes:
+  development-data:

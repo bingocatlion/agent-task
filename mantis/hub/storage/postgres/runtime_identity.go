@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+var _ storage.RuntimeCatalog = (*Schema)(nil)
+
+func (s *Schema) BootstrapRuntimeOwner(ctx context.Context, tenant, credential string) error {
+	if !identifier.MatchString(tenant) || len(credential) < storage.MinScyllaOwnerCredentialLength {
+		return claimFault("VALIDATION", "A tenant identifier and Owner credential are required.")
+	}
+	if len(credential) < 32 {
+		stage, err := s.CutoverTarget(ctx)
+		if err != nil {
+			return err
+		}
+		if stage.Tenant == tenant && stage.Phase == "staged" && stage.MongoSource != nil {
+			return s.authenticateFrozenRuntimeOwner(ctx, tenant, credential)
+		}
+		if stage.ScyllaSeal == nil || stage.Phase != "active" || stage.Tenant != tenant {
+			return claimFault("VALIDATION", "A tenant identifier and Owner credential are required.")
+		}
+		return requireScyllaCutoverOwner(ctx, s.pool, tenant, credential)
+	}
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		return bootstrapRuntimeOwner(ctx, tx, tenant, credential)
+	})
+	if !returnIsFrozen(err) {
+		var frozen *storage.TaskClaimError
+		if !errors.As(err, &frozen) || frozen.Code != "STORAGE_FROZEN" || frozen.Message != stagedTargetFrozenMessage {
+			return err
+		}
+		stage, auditErr := s.CutoverTarget(ctx)
+		if auditErr != nil {
+			return auditErr
+		}
+		if stage.Tenant != tenant || stage.MongoSource == nil || (stage.Phase != "staged" && stage.Phase != "copy-frozen") {
+			return err
+		}
+	}
+	return s.authenticateFrozenRuntimeOwner(ctx, tenant, credential)
+}
+
+func (s *Schema) authenticateFrozenRuntimeOwner(ctx context.Context, tenant, credential string) error {
+	return authenticateFrozenRuntimeOwner(ctx, s.pool, tenant, credential)
+}
+
+func authenticateFrozenRuntimeOwner(ctx context.Context, db catalog, tenant, credential string) error {
+	// A frozen database may serve only its existing Owner and Agent grants.
+	digest, err := readRuntimeOwnerDigest(ctx, db, tenant)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(digest), []byte(credentialDigest(credential))) != 1 {
+		return claimFault("FORBIDDEN", "Configured Owner credential does not match this frozen tenant.")
+	}
+	return nil
+}
+
+func readRuntimeOwnerDigest(ctx context.Context, db catalog, tenant string) (string, error) {
+	var digest string
+	err := db.QueryRow(ctx, `SELECT t.token_hash FROM mantis.runtime_owners o
+	JOIN mantis.agents a ON a.tenant_id=o.tenant_id AND a.id=o.agent_id
+	JOIN mantis.agent_tokens t ON t.tenant_id=o.tenant_id AND t.token_id=o.token_id AND t.agent_id=o.agent_id
+	WHERE o.tenant_id=$1 AND a.disabled_at IS NULL AND t.revoked_at IS NULL AND t.expires_at>clock_timestamp()`, tenant).
+		Scan(&digest)
+	return digest, err
+}
+
+func bootstrapRuntimeOwner(ctx context.Context, tx pgx.Tx, tenant, credential string) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO mantis.tenants(id) VALUES($1) ON CONFLICT DO NOTHING`, tenant); err != nil {
+		return err
+	}
+	var locked string
+	if err := tx.QueryRow(ctx, `SELECT id FROM mantis.tenants WHERE id=$1 FOR NO KEY UPDATE`, tenant).Scan(&locked); err != nil {
+		return err
+	}
+	existing, err := readRuntimeOwnerDigest(ctx, tx, tenant)
+	digest := credentialDigest(credential)
+	if err == nil {
+		if subtle.ConstantTimeCompare([]byte(existing), []byte(digest)) != 1 {
+			return claimFault("FORBIDDEN", "Configured Owner credential does not match this tenant.")
+		}
+		return nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	var configured bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.runtime_owners WHERE tenant_id=$1)`, tenant).Scan(&configured); err != nil {
+		return err
+	}
+	if configured {
+		return claimFault("FORBIDDEN", "The configured tenant Owner credential is inactive.")
+	}
+	owner, err := provisionRuntimeOwnerAgent(ctx, tx, tenant)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO mantis.agent_tokens(tenant_id,token_id,agent_id,token_hash,expires_at)
+		VALUES($1,$2,$2,$3,TIMESTAMPTZ '9999-12-31 00:00:00+00')`, tenant, owner, digest); err != nil {
+		return errors.New("could not provision the tenant Owner credential")
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO mantis.runtime_owners(tenant_id,agent_id,token_id) VALUES($1,$2,$2)`, tenant, owner); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO mantis.project_grants(tenant_id,project_id,agent_id,scope,is_owner)
+		SELECT tenant_id,id,$2,'admin',true FROM mantis.projects WHERE tenant_id=$1`, tenant, owner)
+	return err
+}
+
+func provisionRuntimeOwnerAgent(ctx context.Context, tx pgx.Tx, tenant string) (string, error) {
+	// Staging reserves the source Owner ID without any credential or project
+	// grant. Preserve it so private memories and receipts retain their owner.
+	const sourceOwner = "owner"
+	var available bool
+	err := tx.QueryRow(ctx, `SELECT name='Owner' AND disabled_at IS NULL
+		AND NOT EXISTS(SELECT 1 FROM mantis.agent_tokens WHERE tenant_id=$1 AND agent_id=$2)
+		AND NOT EXISTS(SELECT 1 FROM mantis.project_grants WHERE tenant_id=$1 AND agent_id=$2)
+		FROM mantis.agents WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenant, sourceOwner).Scan(&available)
+	if err == nil {
+		if !available {
+			return "", errors.New("the reserved cutover Owner identity is not available")
+		}
+		return sourceOwner, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	owner := generateTaskToken("hub-owner-")
+	_, err = tx.Exec(ctx, `INSERT INTO mantis.agents(tenant_id,id,name) VALUES($1,$2,'Owner')`, tenant, owner)
+	return owner, err
+}
+
+func lookupRuntimeActor(ctx context.Context, tx pgx.Tx, tenant, raw string) (storage.RuntimeActor, time.Time, error) {
+	return findRuntimeActor(ctx, tx, tenant, raw, false)
+}
+
+func findRuntimeActor(ctx context.Context, tx pgx.Tx, tenant, raw string, authenticationOnly bool) (storage.RuntimeActor, time.Time, error) {
+	id, project, policy, expiry, err := lockAgentCredential(ctx, tx, tenant, credentialDigest(raw), authenticationOnly)
+	if err != nil {
+		return storage.RuntimeActor{}, time.Time{}, err
+	}
+	out := storage.RuntimeActor{ID: id, CredentialPolicy: policy}
+	if err := tx.QueryRow(ctx, `SELECT a.name,EXISTS(SELECT 1 FROM mantis.runtime_owners o JOIN mantis.agent_tokens t
+		ON t.tenant_id=o.tenant_id AND t.token_id=o.token_id AND t.agent_id=o.agent_id
+		WHERE o.tenant_id=a.tenant_id AND o.agent_id=a.id AND t.token_hash=$3)
+		FROM mantis.agents a WHERE a.tenant_id=$1 AND a.id=$2`, tenant, id, credentialDigest(raw)).Scan(&out.Name, &out.Owner); err != nil {
+		return out, expiry, err
+	}
+	if out.Owner {
+		out.Scope = "admin"
+		return out, expiry, nil
+	}
+	out.Project = project
+	err = tx.QueryRow(ctx, `SELECT scope,reviewer FROM mantis.project_grants
+		WHERE tenant_id=$1 AND agent_id=$2 AND project_id=$3 AND enabled AND NOT is_owner FOR SHARE`,
+		tenant, id, project).Scan(&out.Scope, &out.Reviewer)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, expiry, claimFault("UNAUTHORIZED", "An active project grant is required.")
+	}
+	return out, expiry, err
+}
+
+func (s *Schema) AuthenticateRuntime(ctx context.Context, tenant, token string) (storage.RuntimeActor, error) {
+	// Transport authentication needs one consistent snapshot. Domain commands
+	// still revalidate and lock the token and grant in their own transactions.
+	var actor storage.RuntimeActor
+	var channel string
+	err := s.pool.QueryRow(ctx, `SELECT a.id,a.name,COALESCE(t.project_id,a.home_project,''),t.channel,t.permission_policy,
+		EXISTS(SELECT 1 FROM mantis.runtime_owners o
+			WHERE (o.tenant_id,o.agent_id,o.token_id)=(t.tenant_id,t.agent_id,t.token_id)),
+		COALESCE(g.scope,''),COALESCE(g.reviewer,false)
+		FROM mantis.agent_tokens t JOIN mantis.agents a ON (a.tenant_id,a.id)=(t.tenant_id,t.agent_id)
+		LEFT JOIN mantis.project_grants g ON (g.tenant_id,g.agent_id,g.project_id)=(a.tenant_id,a.id,COALESCE(t.project_id,a.home_project))
+			AND g.enabled AND NOT g.is_owner
+		WHERE t.tenant_id=$1 AND t.token_hash=$2 AND t.revoked_at IS NULL AND a.disabled_at IS NULL
+			AND t.expires_at>clock_timestamp()`, tenant, credentialDigest(token)).
+		Scan(&actor.ID, &actor.Name, &actor.Project, &channel, &actor.CredentialPolicy, &actor.Owner, &actor.Scope, &actor.Reviewer)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.RuntimeActor{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	if err != nil {
+		return storage.RuntimeActor{}, err
+	}
+	if !storage.AllowsCredentialChannel(ctx, channel) {
+		return storage.RuntimeActor{}, claimFault("FORBIDDEN", "This credential is not allowed on the requested channel.")
+	}
+	if actor.Owner {
+		actor.Project, actor.Scope, actor.Reviewer = "", "admin", false
+	} else if actor.Scope == "" {
+		return storage.RuntimeActor{}, claimFault("UNAUTHORIZED", "An active project grant is required.")
+	}
+	return actor, nil
+}
+
+func requireRuntimeOwner(ctx context.Context, tx pgx.Tx, tenant, token string) (storage.RuntimeActor, error) {
+	actor, _, err := lookupRuntimeActor(ctx, tx, tenant, token)
+	if err == nil && !actor.Owner {
+		err = claimFault("FORBIDDEN", "Owner permission is required.")
+	}
+	return actor, err
+}
+
+func (s *Schema) CreateRuntimeProject(ctx context.Context, key storage.ProjectKey, token, unblock string) (storage.RuntimeProject, error) {
+	out := storage.RuntimeProject{ID: key.Project, UnblockOn: unblock}
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		owner, err := requireRuntimeOwner(ctx, tx, key.Tenant, token)
+		if err != nil {
+			return err
+		}
+		insert, err := tx.Exec(ctx, `INSERT INTO mantis.projects(tenant_id,id,deps_unblock_on) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, key.Tenant, key.Project, unblock)
+		if err != nil {
+			return err
+		}
+		if insert.RowsAffected() == 0 {
+			return claimFault("CONFLICT", "Project already exists.")
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO mantis.project_grants(tenant_id,project_id,agent_id,scope,is_owner) VALUES($1,$2,$3,'admin',true)`, key.Tenant, key.Project, owner.ID)
+		return err
+	})
+	return out, err
+}
+
+func (s *Schema) RuntimeProjects(ctx context.Context, tenant, token string) ([]storage.RuntimeProject, error) {
+	var out []storage.RuntimeProject
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		actor, _, err := lookupRuntimeActor(ctx, tx, tenant, token)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT id,deps_unblock_on FROM mantis.projects WHERE tenant_id=$1 AND ($2 OR id=$3) ORDER BY id`, tenant, actor.Owner, actor.Project)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, pgx.RowToStructByPos[storage.RuntimeProject])
+		return err
+	})
+	return out, err
+}
+
+func (s *Schema) CreateRuntimeAgent(ctx context.Context, in storage.RuntimeAgentDraft) (storage.RuntimeActor, time.Time, error) {
+	var out storage.RuntimeActor
+	var expires time.Time
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := requireRuntimeOwner(ctx, tx, in.Tenant, in.OwnerCredential); err != nil {
+			return err
+		}
+		if _, _, err := lockTaskProject(ctx, tx, in.ProjectKey); err != nil {
+			return err
+		}
+		var err error
+		out, expires, err = insertRuntimeAgent(ctx, tx, in)
+		return err
+	})
+	return out, expires, err
+}
+
+// insertRuntimeAgent records the identity, first credential and project grant together.
+func insertRuntimeAgent(ctx context.Context, tx pgx.Tx, in storage.RuntimeAgentDraft) (storage.RuntimeActor, time.Time, error) {
+	out := storage.RuntimeActor{ID: in.ID, Project: in.Project, Name: in.Name, Scope: in.Scope, Reviewer: in.Reviewer}
+	if _, err := tx.Exec(ctx, `INSERT INTO mantis.agents(tenant_id,id,name) VALUES($1,$2,$3)`, in.Tenant, in.ID, in.Name); err != nil {
+		return storage.RuntimeActor{}, time.Time{}, err
+	}
+	var expires time.Time
+	if err := tx.QueryRow(ctx, `INSERT INTO mantis.agent_tokens(tenant_id,token_id,agent_id,token_hash,expires_at)
+		VALUES($1,$2,$2,$3,clock_timestamp()+make_interval(secs => $4)) RETURNING expires_at`,
+		in.Tenant, in.ID, credentialDigest(in.Credential), storage.AgentCredentialLifetime.Seconds()).Scan(&expires); err != nil {
+		return storage.RuntimeActor{}, time.Time{}, err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO mantis.project_grants(tenant_id,project_id,agent_id,scope,reviewer) VALUES($1,$2,$3,$4,$5)`,
+		in.Tenant, in.Project, in.ID, in.Scope, in.Reviewer)
+	return out, expires.UTC(), err
+}
+
+func (s *Schema) ListRuntimeAgents(ctx context.Context, key storage.ProjectKey, credential string) ([]storage.RuntimeProjectAgent, error) {
+	var out []storage.RuntimeProjectAgent
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := runtimeReadAccess(ctx, tx, key, credential); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at)
+			SELECT a.id,a.name,g.scope,g.reviewer,COALESCE(p.machine,''),COALESCE(p.model,''),COALESCE(task.id,''),
+				NULLIF(p.last_heartbeat_at,to_timestamp(0)),COALESCE(token.expires_at,to_timestamp(0)),
+				CASE WHEN a.disabled_at IS NOT NULL OR NOT COALESCE(token.active,false) THEN 'disabled'
+					WHEN task.id IS NOT NULL THEN 'doing'
+					WHEN p.last_heartbeat_at>observed.at-interval '5 minutes' THEN 'online' ELSE 'offline' END
+			FROM mantis.project_grants g
+			JOIN mantis.agents a ON (a.tenant_id,a.id)=(g.tenant_id,g.agent_id)
+			CROSS JOIN observed
+			LEFT JOIN mantis.agent_presence p ON (p.tenant_id,p.agent_id)=(a.tenant_id,a.id)
+			LEFT JOIN LATERAL (
+				SELECT t.expires_at,(t.revoked_at IS NULL AND t.expires_at>observed.at) AS active
+				FROM mantis.agent_tokens t WHERE (t.tenant_id,t.agent_id)=(a.tenant_id,a.id)
+					AND COALESCE(t.project_id,a.home_project)=g.project_id
+				ORDER BY active DESC,t.generation DESC,t.token_id LIMIT 1
+			) token ON true
+			LEFT JOIN LATERAL (
+				SELECT t.id FROM mantis.tasks t WHERE t.tenant_id=g.tenant_id AND t.project_id=g.project_id
+					AND t.holder_id=a.id AND t.status='doing' AND t.lease_until>observed.at ORDER BY t.lease_until DESC,t.id LIMIT 1
+			) task ON true
+			WHERE g.tenant_id=$1 AND g.project_id=$2 AND g.enabled AND NOT g.is_owner ORDER BY a.name,a.id`, key.Tenant, key.Project)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, pgx.RowToStructByPos[storage.RuntimeProjectAgent])
+		return err
+	})
+	return out, err
+}

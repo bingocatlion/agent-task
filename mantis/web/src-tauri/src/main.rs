@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -9,12 +9,16 @@ use std::sync::mpsc;
 use std::time::Duration;
 use tauri::{Manager, State, WebviewWindow};
 
+mod desktop_credentials;
+mod desktop_monitor;
+mod mcp;
 mod team;
 
 type LaunchError = Box<dyn std::error::Error>;
 
 struct Hub {
     address: SocketAddr,
+    data_dir: PathBuf,
     token: String,
     client: reqwest::Client,
     _process: Sidecar,
@@ -44,29 +48,6 @@ struct Reply {
     body: String,
 }
 
-fn owner_token(dir: &Path) -> Result<String, LaunchError> {
-    let path = dir.join("owner.token");
-    if path.exists() {
-        return Ok(std::fs::read_to_string(path)?.trim().to_owned());
-    }
-    let mut random = [0; 32];
-    getrandom::fill(&mut random).map_err(|error| error.to_string())?;
-    let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let temp = dir.join("owner.token.new");
-    let mut options = OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temp)?;
-    file.write_all(token.as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(temp, path)?;
-    Ok(token)
-}
-
 fn sidecar_path() -> Result<PathBuf, LaunchError> {
     let exe = std::env::current_exe()?;
     let name = format!("mantis-hub{}", std::env::consts::EXE_SUFFIX);
@@ -94,7 +75,7 @@ impl Hub {
             .write(true)
             .open(dir.join("desktop.lock"))?;
         fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| "Mantis 已在运行")?;
-        let token = owner_token(dir)?;
+        let token = desktop_credentials::owner_token(dir)?;
         let db = dir.join("mantis.db");
         let binary = sidecar_path()?;
         let init = new_command(&binary)
@@ -144,6 +125,7 @@ impl Hub {
             .build()?;
         Ok(Self {
             address,
+            data_dir: dir.canonicalize()?,
             token,
             client,
             _process: sidecar,
@@ -162,6 +144,39 @@ fn local_address(
     Ok(format!("http://{}", hub.address))
 }
 
+#[derive(serde::Serialize)]
+struct LocalConnectionInfo {
+    address: String,
+    data_dir: String,
+    credential_store: &'static str,
+}
+
+#[tauri::command]
+fn local_connection_info(
+    window: WebviewWindow,
+    hub: State<'_, Result<Hub, String>>,
+) -> Result<LocalConnectionInfo, String> {
+    team::require_local_window(&window)?;
+    let hub = hub.inner().as_ref().map_err(Clone::clone)?;
+    Ok(LocalConnectionInfo {
+        address: format!("http://{}", hub.address),
+        data_dir: hub.data_dir.display().to_string(),
+        credential_store: desktop_credentials::STORAGE_KIND,
+    })
+}
+
+#[tauri::command]
+fn local_access_token(
+    window: WebviewWindow,
+    hub: State<'_, Result<Hub, String>>,
+) -> Result<String, String> {
+    team::require_local_window(&window)?;
+    hub.inner()
+        .as_ref()
+        .map(|hub| hub.token.clone())
+        .map_err(Clone::clone)
+}
+
 #[tauri::command]
 async fn local_request(
     window: WebviewWindow,
@@ -175,21 +190,7 @@ async fn local_request(
     if !path.starts_with("/api/hub/v1/") || path.contains(['\\', '\r', '\n', '#']) {
         return Err("无效的 Hub API 路径".into());
     }
-    let method = match method.as_str() {
-        "GET" => reqwest::Method::GET,
-        "POST" => reqwest::Method::POST,
-        "DELETE"
-            if path.strip_prefix("/api/hub/v1/agents/").is_some_and(|id| {
-                !id.is_empty()
-                    && id
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-            }) =>
-        {
-            reqwest::Method::DELETE
-        }
-        _ => return Err("无效的 Hub API 方法".into()),
-    };
+    let method = local_hub_method(&method, &path)?;
     let url: reqwest::Url = format!("http://{}{path}", hub.address)
         .parse()
         .map_err(|_| "无效的 Hub API 路径")?;
@@ -212,8 +213,35 @@ async fn local_request(
     Ok(Reply { status, body })
 }
 
+fn local_hub_method(method: &str, path: &str) -> Result<reqwest::Method, String> {
+    match (method, path) {
+        ("GET", _) => Ok(reqwest::Method::GET),
+        ("POST", _) => Ok(reqwest::Method::POST),
+        (
+            "PUT",
+            "/api/hub/v1/rule-sets/files"
+            | "/api/hub/v1/rule-sets/bindings"
+            | "/api/hub/v1/rule-overrides"
+            | "/api/hub/v1/rule-variables",
+        ) => Ok(reqwest::Method::PUT),
+        ("DELETE", "/api/hub/v1/rule-sets/bindings") => Ok(reqwest::Method::DELETE),
+        ("DELETE", path)
+            if path.strip_prefix("/api/hub/v1/agents/").is_some_and(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            }) =>
+        {
+            Ok(reqwest::Method::DELETE)
+        }
+        _ => Err("无效的 Hub API 方法".into()),
+    }
+}
+
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = if let Some(directory) = std::env::var_os("MANTIS_DESKTOP_DATA_DIR") {
                 PathBuf::from(directory)
@@ -232,14 +260,72 @@ fn main() {
             } else {
                 app.path().resource_dir()?.join("web")
             };
+            app.manage(team::TeamSettings::new(&dir));
             app.manage(Hub::launch(&dir, &resources).map_err(|error| error.to_string()));
+            app.manage(desktop_monitor::DesktopMonitor::open(&dir));
+            desktop_monitor::start(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main"
+                && desktop_monitor::has_tray(window.app_handle())
+                && let tauri::WindowEvent::CloseRequested { api, .. } = event
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             local_request,
             local_address,
-            team::open_team_workspace
+            local_connection_info,
+            local_access_token,
+            desktop_monitor::desktop_selected_project,
+            desktop_monitor::select_desktop_project,
+            desktop_monitor::desktop_notification_enabled,
+            desktop_monitor::set_desktop_notification,
+            mcp::local_mcp_probe,
+            mcp::local_cli_path,
+            team::open_team_workspace,
+            team::stored_team_workspace
         ])
-        .run(tauri::generate_context!())
-        .expect("cannot run Mantis desktop");
+        .build(tauri::generate_context!())
+        .expect("cannot build Mantis desktop")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                desktop_monitor::show_main(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
+}
+
+#[cfg(test)]
+mod local_hub_tests {
+    use super::local_hub_method;
+    use reqwest::Method;
+
+    #[test]
+    fn permits_only_exact_rule_mutation_routes_on_the_local_hub() {
+        for (method, path) in [
+            (Method::PUT, "/api/hub/v1/rule-sets/files"),
+            (Method::PUT, "/api/hub/v1/rule-sets/bindings"),
+            (Method::PUT, "/api/hub/v1/rule-overrides"),
+            (Method::PUT, "/api/hub/v1/rule-variables"),
+            (Method::DELETE, "/api/hub/v1/rule-sets/bindings"),
+        ] {
+            assert_eq!(local_hub_method(method.as_str(), path).unwrap(), method);
+        }
+        for (method, path) in [
+            ("PUT", "/api/hub/v1/rule-sets"),
+            ("PUT", "/api/hub/v1/rule-overrides?bypass=1"),
+            ("PUT", "/api/hub/v1/rule-sets/../rule-overrides"),
+            ("DELETE", "/api/hub/v1/rule-sets/bindings/other"),
+            ("DELETE", "/api/hub/v1/rule-overrides"),
+        ] {
+            assert!(local_hub_method(method, path).is_err(), "{method} {path}");
+        }
+        assert!(local_hub_method("DELETE", "/api/hub/v1/agents/a_fixture").is_ok());
+    }
 }

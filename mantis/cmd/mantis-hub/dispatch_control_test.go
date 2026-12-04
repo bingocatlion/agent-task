@@ -16,13 +16,22 @@ import (
 )
 
 func TestManagedControl_HoldsExpiredTask_UntilOwnerConfirmsRunnerStopped(t *testing.T) {
+	testManagedExpiredCancellation(t, false)
+}
+
+func TestRunnerOutbox_RecoversCancellation_WhenHubRestartsAfterLeaseExpiry(t *testing.T) {
+	testManagedExpiredCancellation(t, true)
+}
+
+func testManagedExpiredCancellation(t *testing.T, background bool) {
+	t.Helper()
 	// given
 	ctx := t.Context()
 	var timestamp atomic.Int64
 	timestamp.Store(time.Now().UnixMilli())
-	store, err := hub.Open(filepath.Join(t.TempDir(), "hub.sqlite"), hub.Options{Now: func() time.Time {
-		return time.UnixMilli(timestamp.Load())
-	}})
+	path := filepath.Join(t.TempDir(), "hub.sqlite")
+	options := hub.Options{Now: func() time.Time { return time.UnixMilli(timestamp.Load()) }}
+	store, err := hub.Open(path, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +145,32 @@ func TestManagedControl_HoldsExpiredTask_UntilOwnerConfirmsRunnerStopped(t *test
 	if cancels.Load() != 0 {
 		t.Fatal("unprivileged request reached the Runner")
 	}
-	requested := request(ownerToken, "cancel", http.StatusOK)
+	var requested hub.Dispatch
+	var resumed *hub.Store
+	inspect := hub.DispatchControlInput{Project: in.Project, RequestID: in.RequestID, Action: "inspect"}
+	if background {
+		cancel := inspect
+		cancel.Action = "cancel"
+		if _, err := store.BeginDispatchControl(ctx, owner, cancel); err != nil {
+			t.Fatal(err)
+		}
+		resumed, err = hub.Open(path, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := resumed.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		automaticDispatchCycle(ctx, resumed, endpoint)
+		requested, err = resumed.BeginDispatchControl(ctx, owner, inspect)
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		requested = request(ownerToken, "cancel", http.StatusOK)
+	}
 	assertTask("doing")
 	if requested.Status != "running" || !requested.CancelRequested || requested.ReleasePending || cancels.Load() != 1 {
 		t.Fatalf("an accepted cancellation must keep the task occupied: %+v", requested)
@@ -147,7 +181,16 @@ func TestManagedControl_HoldsExpiredTask_UntilOwnerConfirmsRunnerStopped(t *test
 		t.Fatalf("unsettled Runner could be reaped: %d (%v)", reaped, err)
 	}
 	settled.Store(true)
-	observed := request(ownerToken, "inspect", http.StatusOK)
+	var observed hub.Dispatch
+	if background {
+		automaticDispatchCycle(ctx, resumed, endpoint)
+		observed, err = resumed.BeginDispatchControl(ctx, owner, inspect)
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		observed = request(ownerToken, "inspect", http.StatusOK)
+	}
 	if observed.Status != "cancelled" || observed.RunID != "run-original" || !observed.ReleasePending || len(assertTask("doing").Notes) != 1 {
 		t.Fatalf("terminal stale evidence changed or was not recorded on the original task: %+v", observed)
 	}

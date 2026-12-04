@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "version": 17,
+  "collections": [
+    {
+      "name": "memory_file_conflicts",
+      "id": {"tenant": "string", "project": "string", "id": "string"},
+      "required": {"machine": "string", "path": "string", "base_version": "integer", "observed_version": "integer", "incoming": "binData", "digest": "string", "created_by": "string", "created_at": "date", "resolution": "string"}
+    }
+  ],
+  "indexes": [
+    {"collection": "memory_file_conflicts", "name": "pending_memory_files", "keys": ["_id.tenant", "_id.project", "resolution", "_id.id"], "non_unique": true},
+    {"collection": "memory_file_conflicts", "name": "pending_memory_files_by_machine", "keys": ["_id.tenant", "_id.project", "resolution", "machine", "_id.id"], "non_unique": true}
+  ]
+}

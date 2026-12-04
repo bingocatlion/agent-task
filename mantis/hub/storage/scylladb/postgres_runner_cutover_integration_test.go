@@ -1,0 +1,252 @@
+//go:build postgres_integration && scylladb_integration
+
+// SPDX-License-Identifier: GPL-3.0-only
+package scylladb
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"mantis.local/mantis/hub/storage"
+)
+
+func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
+	ctx := t.Context()
+	backend, source, peer := liveRuntimeStores(t)
+	const dsn = "MANTIS_POSTGRES_SCYLLA_RUNNER_TEST_DSN"
+	const instance = "scylla-runner-cutover"
+	query, target := postgresStageFixture(t, dsn, instance)
+	key, neighbour := setupRuntimeFixture(t, source)
+	binding, input := createScyllaRunnerPolicyFixture(t, source, key)
+	failedTask := createLeaseTask(t, source, key)
+	failedRequest := runnerCutoverReservation(key, failedTask.ID, "failed-run", testAgentBearer, binding)
+	failedRef := storage.RunnerDispatchRef{ProjectKey: key, RequestID: failedRequest.RequestID}
+	original, err := source.ReserveRunnerDispatch(ctx, failedRequest)
+	if err != nil || original == nil || !original.Start {
+		t.Fatalf("reserve manual Runner attempt: %+v, %v", original, err)
+	}
+	failed := observeCutoverRun(t, peer, binding.BaseURL, failedRef,
+		storage.RunnerObservation{RunID: "failed-platform-run", Status: "failed", Evidence: "original failure evidence"})
+	failedAccess := storage.TaskAccess{ProjectKey: key, TaskID: failedTask.ID, Credential: testOwnerBearer}
+	blocked, err := source.ReadRuntimeTask(ctx, failedAccess)
+	if err != nil || blocked.Status != "blocked" || !blocked.RunnerRetry {
+		t.Fatalf("source failed task is missing its retry guard: %+v, %v", blocked, err)
+	}
+	rename := "Title after the failed run"
+	renamed, err := source.UpdateRuntimeTask(ctx, storage.RuntimeTaskUpdate{RuntimeTaskEdit: storage.RuntimeTaskEdit{
+		TaskAccess: failedAccess, ExpectedVersion: blocked.Version}, Title: &rename})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	automaticRows, err := source.CreateRuntimeTasks(ctx, taskBatch(key, testOwnerBearer, "automatic-task"))
+	if err != nil || len(automaticRows) != 1 {
+		t.Fatalf("create automatic Runner task: %+v, %v", automaticRows, err)
+	}
+	automaticTask := automaticRows[0]
+	job, err := source.AutomaticRunnerWork(ctx, key.Tenant, binding.BaseURL, "")
+	if err != nil || len(job) != 1 {
+		t.Fatalf("discover automatic Runner work: %+v, %v", job, err)
+	}
+	automaticRef, err := peer.ReserveAutomaticRunnerDispatch(ctx, job[0])
+	if err != nil || automaticRef.RequestID == "" {
+		t.Fatalf("reserve automatic Runner attempt: %+v, %v", automaticRef, err)
+	}
+	succeeded := observeCutoverRun(t, source, binding.BaseURL, automaticRef,
+		storage.RunnerObservation{RunID: "automatic-platform-run", Status: "succeeded", Evidence: "original automatic evidence"})
+	if succeeded.TaskID != automaticTask.ID || !succeeded.Automatic {
+		t.Fatalf("unexpected automatic Runner origin: %+v", succeeded)
+	}
+	changed := binding
+	changed.ID, changed.Version, changed.RunnerID = "", 0, "replacement-runner"
+	current, err := peer.PutRunnerBinding(ctx, key, testOwnerBearer, changed)
+	if err != nil || current.ID != binding.ID || current.Version != binding.Version+1 {
+		t.Fatalf("update source binding: %+v, %v", current, err)
+	}
+	if _, err := source.CreateRuntimeTasks(ctx, taskBatch(key, testOwnerBearer, "waiting-automatic-task")); err != nil {
+		t.Fatal(err)
+	}
+	second := storage.RuntimeAgentDraft{ProjectKey: neighbour, OwnerCredential: testOwnerBearer, Credential: "isolated-cutover-agent",
+		ID: "isolated-agent", Name: "Isolated Worker", Scope: "write"}
+	if _, _, err := source.CreateRuntimeAgent(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	changed.Project = neighbour.Project
+	other, err := source.PutRunnerBinding(ctx, neighbour, testOwnerBearer, changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsettledTask := createLeaseTask(t, source, neighbour)
+	pendingInput := runnerCutoverReservation(neighbour, unsettledTask.ID, "unsettled-run", second.Credential, other)
+	pendingRef := storage.RunnerDispatchRef{ProjectKey: neighbour, RequestID: pendingInput.RequestID}
+	if pending, err := source.ReserveRunnerDispatch(ctx, pendingInput); err != nil || pending == nil {
+		t.Fatalf("reserve unsettled Runner attempt: %+v, %v", pending, err)
+	}
+	assertUnsettled := func(operation string) {
+		t.Helper()
+		freeze, image := exportRunnerCutoverFixture(t, source, key.Tenant, operation)
+		if image.Unmapped[storage.RuntimeArchiveUnsettledRunner] != 1 || len(image.Runner.Dispatches) != 2 {
+			t.Fatalf("unsettled work was projected as settled history: %+v", image.Unmapped)
+		}
+		if _, err := target.StageScyllaCutover(ctx, freeze.ID, image); err == nil || !strings.Contains(err.Error(), "settle Runner executions") {
+			t.Fatalf("PostgreSQL did not report the unsettled Runner barrier: %v", err)
+		}
+		var tenantCount int
+		if err := query.QueryRow(ctx, "SELECT count(*) FROM mantis.tenants").Scan(&tenantCount); err != nil || tenantCount != 0 {
+			t.Fatalf("rejected cutover left a target tenant: %d, %v", tenantCount, err)
+		}
+		if err := source.EndTenantWriteFreeze(ctx, freeze); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertUnsettled("runner-active-transfer")
+	if err := source.RevokeRuntimeAgent(ctx, key.Tenant, testOwnerBearer, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	late := observeCutoverRun(t, peer, other.BaseURL, pendingRef,
+		storage.RunnerObservation{RunID: "late-platform-run", Status: "failed", Evidence: "late Runner result"})
+	if !late.ReleasePending {
+		t.Fatal("late result lost the active task occupation")
+	}
+	assertUnsettled("runner-release-transfer")
+	if released, err := source.ApplySettledRunnerControl(ctx, pendingRef, testOwnerBearer, "release", late); err != nil || released.ReleasePending {
+		t.Fatalf("verify release before cutover: %+v, %v", released, err)
+	}
+
+	t.Setenv("MANTIS_POSTGRES_DSN", os.Getenv(dsn))
+	t.Setenv("MANTIS_INSTANCE_ID", instance)
+	t.Setenv("MANTIS_OWNER_TOKEN", testOwnerBearer)
+	binary := buildGraphFixtureCLI(t)
+	runCLI := func(args ...string) []byte {
+		t.Helper()
+		return runGraphBackupCLI(t, binary, backend.config, "", "", args...)
+	}
+	backupKey := filepath.Join(t.TempDir(), "backup-keys.json")
+	if err := os.WriteFile(backupKey, []byte(`{"active":"runner-fixture","keys":{"runner-fixture":"YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmI="}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const operation = "runner-history-transfer"
+	bundle := filepath.Join(t.TempDir(), "archive")
+	runCLI("db-backup", "-driver", "scylladb", "-tenant", key.Tenant, "-operation", operation, "-backup-key-file", backupKey, "-out", bundle)
+	var inspected struct {
+		Bindings   int            `json:"runner_bindings"`
+		Policies   int            `json:"runner_policies"`
+		Dispatches int            `json:"settled_runner_dispatches"`
+		Unmapped   map[string]int `json:"unmapped"`
+	}
+	if err := json.Unmarshal(runCLI("db-scylla-inspect", "-tenant", key.Tenant, "-backup", bundle, "-backup-key-file", backupKey), &inspected); err != nil ||
+		inspected.Bindings != 2 || inspected.Policies != 1 || inspected.Dispatches != 3 || len(inspected.Unmapped) != 0 {
+		t.Fatalf("CLI preflight lost Runner counts: %+v, %v", inspected, err)
+	}
+	stageArgs := []string{"db-scylla-stage", "-tenant", key.Tenant, "-operation", operation, "-backup", bundle, "-backup-key-file", backupKey}
+	var stage, again storage.CutoverStage
+	if err := json.Unmarshal(runCLI(stageArgs...), &stage); err != nil || stage.Phase != "staged" || stage.Copied["runner_bindings"] != 2 ||
+		stage.Copied["runner_auto_policies"] != 1 || stage.Copied["runner_dispatches"] != 3 {
+		t.Fatalf("stage Runner source: %+v, %v", stage.Copied, err)
+	}
+	if err := json.Unmarshal(runCLI(stageArgs...), &again); err != nil || again.TargetID != stage.TargetID || !maps.Equal(again.Copied, stage.Copied) {
+		t.Fatalf("repeating stage changed the original rows: %+v, %v", again.Copied, err)
+	}
+	freeze, err := peer.CurrentTenantWriteFreeze(ctx, key.Tenant)
+	if err != nil || freeze == nil || freeze.ID != operation {
+		t.Fatalf("independent source session did not see the CLI freeze: %+v, %v", freeze, err)
+	}
+	coords := []string{"-tenant", key.Tenant, "-operation", operation, "-generation", strconv.FormatInt(freeze.Generation, 10), "-target-id", stage.TargetID}
+	runCLI(append([]string{"db-scylla-cutover", "seal"}, coords...)...)
+	runCLI(append([]string{"db-scylla-cutover", "activate"}, coords...)...)
+
+	prior, err := target.ReserveRunnerDispatch(ctx, failedRequest)
+	if err != nil || prior == nil || prior.Start || prior.Title != original.Title || prior.Key != failed.Key || prior.RunID != failed.RunID ||
+		prior.Input != original.Input || prior.InputDigest != original.InputDigest || *prior.Target != binding {
+		t.Fatalf("manual replay lost its original association: %+v, %v", prior, err)
+	}
+	failedRequest.BindingVersion++
+	_, err = target.ReserveRunnerDispatch(ctx, failedRequest)
+	assertRuntimeFault(t, err, "CONFLICT")
+	for _, expected := range []struct {
+		task, request, run, evidence string
+		automatic                    bool
+	}{
+		{failedTask.ID, failedRef.RequestID, failed.RunID, "original failure evidence", false},
+		{automaticTask.ID, automaticRef.RequestID, succeeded.RunID, "original automatic evidence", true},
+	} {
+		view, err := target.ReadRunnerTaskDispatch(ctx, storage.TaskAccess{ProjectKey: key, TaskID: expected.task, Credential: testAgentBearer})
+		if err != nil || view.Dispatch == nil || view.RequestID != expected.request || view.Dispatch.RunID != expected.run ||
+			view.Evidence != expected.evidence || view.Dispatch.Automatic != expected.automatic ||
+			view.CanResume || len(view.Targets) != 1 || view.Targets[0] != current {
+			t.Fatalf("task dispatch lost evidence or current binding: %+v, %v", view, err)
+		}
+	}
+	_, err = target.ResumeRunnerDispatch(ctx, automaticRef, testAgentBearer)
+	assertRuntimeFault(t, err, "NOT_FOUND")
+	if auto, err := target.ReadRunnerAutoPolicy(ctx, key, testOwnerBearer); err != nil || !auto.Enabled ||
+		auto.BindingVersion != binding.Version || auto.BindingID != input.BindingID {
+		t.Fatalf("target changed the pinned automatic policy: %+v, %v", auto, err)
+	}
+	if jobs, err := target.AutomaticRunnerWork(ctx, key.Tenant, binding.BaseURL, ""); err != nil || len(jobs) != 0 {
+		t.Fatalf("superseded binding allowed scheduling after cutover: %+v, %v", jobs, err)
+	}
+	if _, err := target.PutRunnerAutoPolicy(ctx, key, testOwnerBearer, input); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := target.AutomaticRunnerWork(ctx, key.Tenant, binding.BaseURL, ""); err != nil || len(jobs) != 1 ||
+		jobs[0].Target != current || jobs[0].PolicyVersion <= job[0].PolicyVersion {
+		t.Fatalf("refreshed binding could not resume scheduling: %+v, %v", jobs, err)
+	}
+	var outbox, occupancy int
+	err = query.QueryRow(ctx, "SELECT (SELECT count(*) FROM mantis.runner_dispatch_outbox),(SELECT count(*) FROM mantis.task_dispatch_occupancy)").Scan(&outbox, &occupancy)
+	if err != nil || outbox != 0 || occupancy != 0 {
+		t.Fatalf("history created new executable work: outbox=%d occupancy=%d, %v", outbox, occupancy, err)
+	}
+	reopened := "todo"
+	_, err = target.UpdateRuntimeTask(ctx, storage.RuntimeTaskUpdate{RuntimeTaskEdit: storage.RuntimeTaskEdit{
+		TaskAccess: failedAccess, ExpectedVersion: renamed.Version}, Status: &reopened})
+	assertRuntimeFault(t, err, "NOT_CLAIMABLE")
+	if _, err := target.ApplySettledRunnerControl(ctx, failedRef, testOwnerBearer, "retry", failed); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := target.ReadRuntimeTask(ctx, failedAccess); err != nil || task.Status != reopened {
+		t.Fatalf("verified retry failed after cutover: %+v, %v", task, err)
+	}
+}
+
+func runnerCutoverReservation(key storage.ProjectKey, task, request, credential string, binding storage.DispatchBinding) storage.RunnerDispatchReservation {
+	return storage.RunnerDispatchReservation{TaskClaimCommand: storage.TaskClaimCommand{ProjectKey: key, TaskID: task, RequestID: request,
+		Credential: credential}, BaseURL: binding.BaseURL, PlatformProject: binding.PlatformProject,
+		WorkflowID: binding.WorkflowID, BindingID: binding.ID, BindingVersion: binding.Version}
+}
+
+func observeCutoverRun(t *testing.T, store *TenantStore, base string, ref storage.RunnerDispatchRef, outcome storage.RunnerObservation) storage.Dispatch {
+	t.Helper()
+	work, err := store.ClaimRunnerDispatch(t.Context(), base, ref)
+	if err != nil || work.ClaimID == "" {
+		t.Fatalf("claim Runner result slot: %+v, %v", work, err)
+	}
+	result, err := store.ObserveRunnerDispatch(t.Context(), ref, work.ClaimID, outcome)
+	if err != nil || result.Status != outcome.Status || result.RunID != outcome.RunID {
+		t.Fatalf("submit Runner result: %+v, %v", result, err)
+	}
+	return result
+}
+
+func exportRunnerCutoverFixture(t *testing.T, source *TenantStore, tenant, operation string) (TenantPin, storage.RuntimeArchive) {
+	t.Helper()
+	freeze, err := source.BeginTenantWriteFreeze(t.Context(), tenant, operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := source.ExportFrozenTenantArchive(t.Context(), freeze)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := ProjectRuntimeArchive(t.Context(), archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return freeze, image
+}

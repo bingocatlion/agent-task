@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -46,7 +47,8 @@ func TestServeAutomaticallyAuditsLegacyDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	// The fixture upgrades from SQL 002 through the current catalog under -race.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, []string{"serve", "-db", path, "-listen", addr}) }()
@@ -89,5 +91,21 @@ func TestServeAutomaticallyAuditsLegacyDatabase(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDatabaseDriver_RejectsSQLiteFlagsAndDoesNotStartUnsupportedPostgresRuntime(t *testing.T) {
+	t.Setenv("MANTIS_DB_DRIVER", "postgres")
+	t.Setenv("MANTIS_POSTGRES_DSN", "")
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "must-not-be-created.sqlite")
+	for _, operation := range []string{"init", "db-status", "serve"} {
+		err := run(ctx, []string{operation, "-db", path})
+		if err == nil || !strings.Contains(err.Error(), "postgres") {
+			t.Fatalf("%s did not reject the unsupported PostgreSQL path: %v", operation, err)
+		}
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("explicit PostgreSQL selection created a SQLite database: %v", err)
 	}
 }

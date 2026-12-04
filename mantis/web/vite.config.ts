@@ -26,7 +26,10 @@ export default defineConfig(({ mode }) => ({
     proxy: {
       ...(mode === "execution"
         ? { "/api": process.env.MANTIS_DEV_PLATFORM_URL ?? "http://127.0.0.1:8080" }
-        : { "/api/hub/v1": process.env.MANTIS_DEV_HUB_URL ?? "http://127.0.0.1:7420" }),
+        : {
+          "/api/hub/v1": process.env.MANTIS_DEV_HUB_URL ?? "http://127.0.0.1:7420",
+          "/mcp": process.env.MANTIS_DEV_HUB_URL ?? "http://127.0.0.1:7420",
+        }),
     },
   },
 }));

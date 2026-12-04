@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -21,6 +22,10 @@ func TestManagedDispatch_RecoversAcrossOtherDurableBoundaries(t *testing.T) {
 	for _, stage := range []string{"before-submit", "before-link", "after-link"} {
 		t.Run(stage, func(t *testing.T) { testDispatchRecovery(t, stage) })
 	}
+}
+
+func TestManagedDispatch_BackgroundResumesManualReservation_WhenHubReopens(t *testing.T) {
+	testDispatchRecovery(t, "worker-restart")
 }
 
 func TestManagedDispatch_RecordsLateEvidence_WhenAgentIsRevokedDuringPoll(t *testing.T) {
@@ -150,7 +155,7 @@ func testDispatchRecovery(t *testing.T, stage string) {
 			t.Fatalf("expected unresolved receipt after platform commit: %+v, launches=%d, err=%v", first, starts.Load(), err)
 		}
 		key = first.Key
-	case "before-submit", "before-link":
+	case "before-submit", "before-link", "worker-restart":
 		reserved, err := store.ReserveKeyedDispatch(ctx, actor, in)
 		if err != nil || reserved == nil || reserved.Status != "submitting" {
 			t.Fatalf("expected a stored reservation, got %+v (%v)", reserved, err)
@@ -182,7 +187,26 @@ func testDispatchRecovery(t *testing.T, stage string) {
 	}
 
 	// when
-	recovered, err := managedDispatchStep(store, client)(ctx, actor, in)
+	var recovered hub.Dispatch
+	if stage == "worker-restart" {
+		peer, openErr := hub.Open(db, hub.Options{})
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		t.Cleanup(func() {
+			if err := peer.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		var workers sync.WaitGroup
+		for _, instance := range []*hub.Store{store, peer} {
+			workers.Go(func() { automaticDispatchCycle(ctx, instance, client) })
+		}
+		workers.Wait()
+		recovered, err = store.ResumeManualDispatch(ctx, actor, in.Project, in.RequestID)
+	} else {
+		recovered, err = managedDispatchStep(store, client)(ctx, actor, in)
+	}
 
 	// then
 	if err != nil || recovered.Key != key || recovered.RunID != "run-original" || recovered.Status != "succeeded" || starts.Load() != 1 {

@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "version": 11,
+  "collections": [
+    {
+      "name": "agent_enrollments",
+      "id": {"tenant": "string", "digest": "string"},
+      "required": {"project": "string", "scope": "string", "approval_required": "bool", "expires_at": "date"}
+    },
+    {
+      "name": "agent_registrations",
+      "id": {"tenant": "string", "registration": "string"},
+      "required": {"value": "object", "proof_digest": "string", "needs_review": "bool"}
+    }
+  ],
+  "indexes": [
+    {"collection": "agent_registrations", "name": "registration_inbox", "keys": ["_id.tenant", "value.project", "needs_review", "value.created", "_id.registration"], "non_unique": true},
+    {"collection": "agent_registrations", "name": "registration_due", "keys": ["_id.tenant", "value.state", "value.expires", "_id.registration"], "non_unique": true},
+    {"collection": "agent_registrations", "name": "registration_project_due", "keys": ["_id.tenant", "value.project", "value.state", "value.expires", "_id.registration"], "non_unique": true}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "version": 3,
+  "collections": [
+    {
+      "name": "task_writebacks",
+      "id": {"tenant": "string", "project": "string", "change": "string", "task": "string"},
+      "required": {"spec_key": "string", "revision": "integer"}
+    }
+  ],
+  "indexes": [
+    {"collection": "task_writebacks", "name": "task_writeback_pending", "keys": ["_id.tenant", "_id.project", "_id.change", "_id.task"]},
+    {"collection": "task_dependencies", "name": "task_dependents_lookup", "keys": ["_id.tenant", "_id.project", "_id.prerequisite", "_id.task"]},
+    {"collection": "credentials", "name": "credential_project_agent", "keys": ["_id.tenant", "project", "actor", "active", "expires_at"], "non_unique": true}
+  ]
+}

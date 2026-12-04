@@ -250,6 +250,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.DELETE("/api/notification-bots/:id", api.notifications.bot)
 	g.GET("/api/notification-bots/:id/sessions", api.notifications.sessions)
 	g.POST("/api/notification-bots/:id/test", api.notifications.test)
+	g.POST("/api/notification-bots/:id/hub-events", api.notifications.hubEvent)
 	g.POST("/api/notification-bots/:id/targets/verify", api.notifications.verifyTarget)
 	g.POST("/api/notification-preview", api.notifications.preview)
 	g.GET("/api/notification-deliveries", api.notifications.deliveries)

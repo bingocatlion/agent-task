@@ -50,12 +50,18 @@ jobs:
             echo "Release tag ${TAG} is not on main" >&2
             exit 1
           fi
-          ci="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow platform.yml --commit "${tag_commit}" \
-            --json event,conclusion --jq '[.[] | select(.event == "push")][0].conclusion // ""')"
-          if [[ "${ci}" != "success" ]]; then
-            echo "The platform workflow has not succeeded on ${tag_commit} (status: ${ci:-not run})" >&2
+          ci_run_id="$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow platform.yml \
+            --commit "${tag_commit}" --branch main --event push --limit 1 \
+            --json databaseId,conclusion --jq '.[0] | select(.conclusion == "success").databaseId // empty')"
+          if [[ ! "${ci_run_id}" =~ ^[0-9]+$ ]]; then
+            echo "The latest main push platform workflow has not succeeded on ${tag_commit}" >&2
             exit 1
           fi
+          evidence_dir="$(mktemp -d "$RUNNER_TEMP/mantis-storage-contracts.XXXXXX")"
+          gh run download "$ci_run_id" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'mantis-*-storage-contract' --dir "$evidence_dir"
+          MANTIS_EXPECTED_SOURCE_SHA="$tag_commit" MANTIS_EXPECTED_RUN_ID="$ci_run_id" \
+            bash scripts/verify-mantis-storage-contract.sh "$evidence_dir"
           version="${TAG#v}"
           if [[ "$(grep -cF "/loopforge:${version}}" compose.yaml)" != 2 ]]; then
             echo "compose.yaml must pin loopforge:${version} (platform image and AGENTFLOW_ISOLATED_IMAGE) before tagging ${TAG}" >&2

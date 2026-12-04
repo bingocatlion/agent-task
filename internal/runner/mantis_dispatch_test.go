@@ -34,6 +34,47 @@ func TestMantisHubDispatchRecoversRunnerAfterLostReceipt(t *testing.T) {
 	testMantisHubDispatchThroughRunner(t, "lost-receipt")
 }
 
+func TestMantisPostgresDispatchRecoversRunnerAfterLostReceipt(t *testing.T) {
+	testMantisHubDispatch(t, "lost-receipt", postgresRunnerFixture(t))
+}
+
+func TestMantisPostgresDispatchBlocksAfterRunnerFailure(t *testing.T) {
+	testMantisHubDispatch(t, "failure", postgresRunnerFixture(t))
+}
+
+func TestMantisPostgresDispatchFencesResultAfterAgentRevocation(t *testing.T) {
+	testMantisHubDispatch(t, "revoked-agent", postgresRunnerFixture(t))
+}
+
+func TestMantisPostgresDispatchRecoversCancellationAfterRestart(t *testing.T) {
+	testMantisHubDispatch(t, "cancel", postgresRunnerFixture(t))
+}
+
+func TestMantisPostgresDispatchSealsCancellationBeforeCreation(t *testing.T) {
+	testMantisHubDispatch(t, "seal-before-create", postgresRunnerFixture(t))
+}
+
+func TestMantisPostgresDispatchAutomaticRecoversAcrossWorkers(t *testing.T) {
+	testMantisHubDispatch(t, "automatic", postgresRunnerFixture(t))
+}
+
+func postgresRunnerFixture(t *testing.T) string {
+	t.Helper()
+	dsn := os.Getenv("MANTIS_POSTGRES_RUNNER_E2E_DSN")
+	if dsn == "" {
+		t.Skip("run the isolated PostgreSQL acceptance with MANTIS_VERIFY_REAL_RUNNER=1")
+	}
+	fixture, err := url.Parse(dsn)
+	if err != nil || fixture.Hostname() != "127.0.0.1" || fixture.Path != "/mantis_test_runner_e2e" || fixture.Query().Get("sslmode") != "verify-full" {
+		t.Fatal("the real Runner test requires its isolated loopback TLS PostgreSQL fixture")
+	}
+	return dsn
+}
+
+func TestMantisHubDispatchRecordsLateRunnerResultAfterLeaseExpiry(t *testing.T) {
+	testMantisHubDispatchThroughRunner(t, "late-outcome")
+}
+
 func TestMantisHubDispatchBlocksAfterRunnerFailure(t *testing.T) {
 	testMantisHubDispatchThroughRunner(t, "failure")
 }
@@ -48,7 +89,26 @@ func TestMantisHubAutomaticDispatchRecoversAfterRestart(t *testing.T) {
 
 func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 	t.Helper()
-	loseReceipt := scenario == "lost-receipt"
+	testMantisHubDispatch(t, scenario, "")
+}
+
+func testMantisHubDispatch(t *testing.T, scenario, postgresDSN string) {
+	t.Helper()
+	driver := "sqlite"
+	if postgresDSN != "" {
+		driver = "postgres"
+	}
+	testMantisHubDispatchBackend(t, scenario, driver, postgresDSN)
+}
+
+func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN string) {
+	managed := driver != "sqlite"
+
+	t.Helper()
+	late := scenario == "late-outcome" || scenario == "revoked-agent"
+	loseReceipt := scenario == "lost-receipt" || late
+	restartCancel := managed && scenario == "cancel"
+	sealBeforeCreate := scenario == "seal-before-create"
 	automatic := scenario == "automatic"
 	binary := os.Getenv("MANTIS_HUB_BIN")
 	if binary == "" {
@@ -68,6 +128,8 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 	const marker = "mantis-actual-terminal-runner-output"
 	script, wantRun, wantTask, wantRunner := "printf '%s\\n' "+marker, "succeeded", "review", domain.RunnerTaskSuccess
 	switch scenario {
+	case "late-outcome", "revoked-agent":
+		wantTask = "doing"
 	case "failure":
 		script += "\nexit 3"
 		wantRun, wantTask, wantRunner = "failed", "blocked", domain.RunnerTaskFailed
@@ -78,12 +140,13 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 	if err := store.PutProject(domain.Project{ID: project, Key: project, Name: "Mantis acceptance", OwnerID: user.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutWorkflow(domain.WorkflowDefinition{
+	definition := domain.WorkflowDefinition{
 		ID: workflow, Name: "Mantis acceptance", ProjectID: project, SandboxProfileID: "test-native",
 		Nodes: []domain.WorkflowNode{
 			{ID: "proof", Name: "Run proof", Type: "script", ScriptLanguage: "shell", Script: script, MaxAttempts: 1},
 		},
-	}); err != nil {
+	}
+	if err := store.PutWorkflow(definition); err != nil {
 		t.Fatal(err)
 	}
 	const platformToken = "afp_mantis_runner_acceptance_test_token"
@@ -107,8 +170,8 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 		t.Fatal(err)
 	}
 
-	verifySDK := scenario == "success" && os.Getenv("MANTIS_SDK_CONTRACT") == "1"
-	verifyZYMI := scenario == "success" && os.Getenv("MANTIS_ZYMI_WORKSPACE_BIN") != ""
+	verifySDK := !managed && scenario == "success" && os.Getenv("MANTIS_SDK_CONTRACT") == "1"
+	verifyZYMI := !managed && scenario == "success" && os.Getenv("MANTIS_ZYMI_WORKSPACE_BIN") != ""
 	timeout := 45 * time.Second
 	if verifySDK || verifyZYMI {
 		timeout = 3 * time.Minute
@@ -141,9 +204,12 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 	var discarded atomic.Bool
 	var createRequests atomic.Int32
 	var ready atomic.Bool
+	var allowLateObservation atomic.Bool
 	var readinessChecks atomic.Int32
 	var schedulerKey atomic.Pointer[string]
-	if loseReceipt || automatic {
+	var allowCancel atomic.Bool
+	var allowCreation atomic.Bool
+	if loseReceipt || automatic || restartCancel || sealBeforeCreate {
 		upstream, err := url.Parse(platform.URL)
 		if err != nil {
 			t.Fatal(err)
@@ -161,7 +227,7 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 			forward(r)
 		}
 		proxy.ModifyResponse = func(r *http.Response) error {
-			if r.Request.Method == http.MethodPost && r.Request.URL.Path == "/api/runs/dispatch" &&
+			if (loseReceipt || automatic) && r.Request.Method == http.MethodPost && r.Request.URL.Path == "/api/runs/dispatch" &&
 				r.StatusCode == http.StatusCreated && discarded.CompareAndSwap(false, true) {
 				return errors.New("fixture discarded a committed run response")
 			}
@@ -171,9 +237,22 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 			w.WriteHeader(http.StatusBadGateway)
 		}
 		var gatewayHandler http.Handler = proxy
-		if automatic {
+		if automatic || late || restartCancel || sealBeforeCreate {
 			gatewayHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodGet && r.URL.Path == "/api/runners" {
+				if sealBeforeCreate && !allowCreation.Load() && r.Method == http.MethodPost && r.URL.Path == "/api/runs/dispatch" {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				if restartCancel && !allowCancel.Load() && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cancel") {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				if (late || (automatic && managed)) && discarded.Load() && !allowLateObservation.Load() && r.Method == http.MethodGet &&
+					strings.HasPrefix(r.URL.Path, "/api/runs/by-dispatch-key/") {
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				if automatic && r.Method == http.MethodGet && r.URL.Path == "/api/runners" {
 					readinessChecks.Add(1)
 					if !ready.Load() {
 						if _, err := w.Write([]byte(`[]`)); err != nil {
@@ -190,9 +269,20 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 		platformURL = gateway.URL
 	}
 	root := t.TempDir()
-	const ownerKey = "mantis-runner-acceptance-hub-owner-key"
-	env := append(os.Environ(), "MANTIS_OWNER_TOKEN="+ownerKey, "MANTIS_TOKEN=", "MANTIS_LOOPFORGE_TOKEN=")
+	ownerKey := "mantis-runner-acceptance-hub-owner-key"
+	env := append(os.Environ(), "MANTIS_TOKEN=", "MANTIS_LOOPFORGE_TOKEN=")
 	db := filepath.Join(root, "hub.sqlite")
+	dbArgs := []string{"-db", db}
+	if managed {
+		dbArgs = []string{"-driver", driver}
+		seed := sha256.Sum256([]byte(root))
+		ownerKey = "mantis-runner-test-owner-" + hex.EncodeToString(seed[:])
+		env = append(env, "MANTIS_TENANT_ID=runner-"+hex.EncodeToString(seed[:8]))
+		if driver == "postgres" {
+			env = append(env, "MANTIS_POSTGRES_DSN="+postgresDSN)
+		}
+	}
+	env = append(env, "MANTIS_OWNER_TOKEN="+ownerKey)
 	runHub := func(token string, args ...string) []byte {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, binary, args...)
@@ -215,10 +305,23 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 		}
 		return out
 	}
-	runHub("", "init", "-db", db)
+	runHub("", append([]string{"init"}, dbArgs...)...)
+	starts := 0
 	startHub := func() (string, func()) {
 		t.Helper()
-		hub := exec.CommandContext(ctx, binary, "serve", "-db", db, "-listen", "127.0.0.1:0", "-print-address", "-parent-stdin")
+		starts++
+		args := append([]string{"serve", "-listen", "127.0.0.1:0", "-print-address", "-parent-stdin"}, dbArgs...)
+		if managed {
+			interval := "1h"
+			if starts > 1 || automatic {
+				interval = "200ms"
+			}
+			args = append(args, "-dispatch-interval", interval)
+		}
+		if late && !managed {
+			args = append(args, "-lease", "3s")
+		}
+		hub := exec.CommandContext(ctx, binary, args...)
 		hub.Env = append(append([]string(nil), env...), "MANTIS_LOOPFORGE_URL="+platformURL, "MANTIS_LOOPFORGE_TOKEN="+platformToken)
 		hub.Stderr = os.Stderr
 		stdin, err := hub.StdinPipe()
@@ -280,8 +383,9 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 		RunID  string `json:"run_id"`
 		Status string `json:"status"`
 		Key    string `json:"dispatch_key"`
+		Cancel bool   `json:"cancel_requested"`
 	}
-	callHub := func(method, endpoint, token string, payload any, result any) {
+	callHubStatus := func(want int, method, endpoint, token string, payload any, result any) {
 		t.Helper()
 		input, err := json.Marshal(payload)
 		if err != nil {
@@ -297,21 +401,73 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		decodeErr := json.NewDecoder(res.Body).Decode(result)
+		var decodeErr error
+		if result != nil {
+			decodeErr = json.NewDecoder(res.Body).Decode(result)
+		}
 		if err := res.Body.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if decodeErr != nil || res.StatusCode != http.StatusOK {
+		if decodeErr != nil || res.StatusCode != want {
 			t.Fatalf("unexpected Hub response for %s: HTTP %d, %+v, %v", endpoint, res.StatusCode, result, decodeErr)
 		}
 	}
+	callHub := func(method, endpoint, token string, payload any, result any) {
+		callHubStatus(http.StatusOK, method, endpoint, token, payload, result)
+	}
+	input := map[string]string{"project": "demo", "change": "runner", "request_id": "physical-runner", "base_url": platformURL, "platform_project": project, "workflow_id": workflow}
+	if managed {
+		callHubStatus(http.StatusForbidden, http.MethodPost, "/dispatches/submit", ownerKey, input, nil)
+		wrong := make(map[string]string, len(input))
+		for key, value := range input {
+			wrong[key] = value
+		}
+		wrong["base_url"] = "https://unconfigured.invalid"
+		callHubStatus(http.StatusForbidden, http.MethodPost, "/dispatches/submit", agent.Token, wrong, nil)
+		callHubStatus(http.StatusNotFound, http.MethodPost, "/dispatches/update", agent.Token, nil, nil)
+	}
 	submit := func() {
 		t.Helper()
-		input := map[string]string{"project": "demo", "change": "runner", "request_id": "physical-runner", "base_url": platformURL, "platform_project": project, "workflow_id": workflow}
 		callHub(http.MethodPost, "/dispatches/submit", agent.Token, input, &receipt)
 		if receipt.Key == "" {
 			t.Fatalf("dispatch receipt omitted its key: %+v", receipt)
 		}
+	}
+	if sealBeforeCreate {
+		submit()
+		if receipt.Status != "unresolved" || receipt.RunID != "" {
+			t.Fatalf("expected a reserved request without a platform run: %+v", receipt)
+		}
+		key := receipt.Key
+		control := map[string]string{"project": "demo", "request_id": "physical-runner", "action": "inspect"}
+		allowCreation.Store(true)
+		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, control, &receipt)
+		if receipt.Status != "unresolved" || receipt.Key != key || receipt.RunID != "" || createRequests.Load() != 0 {
+			t.Fatalf("Owner inspection must not create an upstream run: %+v", receipt)
+		}
+		control["action"] = "cancel"
+		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, control, &receipt)
+		if receipt.Status != "cancelled" || receipt.Key != key || receipt.RunID != "" || !receipt.Cancel {
+			t.Fatalf("expected the original dispatch key to settle without a run: %+v", receipt)
+		}
+		var task struct {
+			Status string `json:"status"`
+			Notes  []struct {
+				Body string `json:"body"`
+			} `json:"notes"`
+		}
+		callHub(http.MethodGet, "/projects/demo/tasks/"+receipt.TaskID, ownerKey, nil, &task)
+		if task.Status != "blocked" || len(task.Notes) != 1 || !strings.Contains(task.Notes[0].Body, "sealed") {
+			t.Fatalf("sealed dispatch did not block the original attempt with evidence: %+v", task)
+		}
+		control["action"] = "retry"
+		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, control, &receipt)
+		callHub(http.MethodGet, "/projects/demo/tasks/"+receipt.TaskID, ownerKey, nil, &task)
+		runs, err := store.RunSummariesFor(domain.AnalyticsFilter{ProjectID: project}, "")
+		if err != nil || len(runs) != 0 || task.Status != "todo" || createRequests.Load() != 0 {
+			t.Fatalf("sealed key must requeue without any platform run: task=%+v runs=%d (%v)", task, len(runs), err)
+		}
+		return
 	}
 	var lostKey, committedID string
 	if loseReceipt {
@@ -324,8 +480,36 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 			t.Fatalf("expected one committed execution before Hub restart, got %d (%v)", len(runs), err)
 		}
 		lostKey, committedID = receipt.Key, runs[0].ID
+		var task struct {
+			LeaseUntil *time.Time `json:"lease_until"`
+		}
+		if late && !managed {
+			callHub(http.MethodGet, "/projects/demo/tasks/"+receipt.TaskID, ownerKey, nil, &task)
+			if task.LeaseUntil == nil {
+				t.Fatal("expected current lease before simulating the interruption")
+			}
+		}
+		if scenario == "revoked-agent" {
+			callHub(http.MethodDelete, "/agents/"+agent.ID, ownerKey, nil, nil)
+			callHubStatus(http.StatusUnauthorized, http.MethodPost, "/dispatches/submit", agent.Token, input, nil)
+		}
 		stopHub()
+		if late {
+			if !managed {
+				waitFor(t, 8*time.Second, "Hub task lease to expire", func() bool { return !time.Now().Before(*task.LeaseUntil) })
+			}
+			allowLateObservation.Store(true)
+		}
 		hubURL, stopHub = startHub()
+		if managed && !late {
+			waitFor(t, 10*time.Second, "restarted team Hub to apply the result without a client dispatch retry", func() bool {
+				var received struct {
+					Status string `json:"status"`
+				}
+				callHub(http.MethodGet, "/projects/demo/tasks/"+receipt.TaskID, ownerKey, nil, &received)
+				return received.Status == "review"
+			})
+		}
 	}
 	args := []string{"dispatch", "-url", hubURL, "-project", "demo", "-change", "runner", "-request-id", "physical-runner",
 		"-loopforge-url", platformURL, "-loopforge-project", project, "-workflow", workflow, "-poll-interval", "200ms", "-timeout", "30s"}
@@ -346,6 +530,11 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 		callHub(http.MethodPost, "/dispatches/auto-policy", ownerKey, map[string]any{
 			"project": "demo", "binding_id": binding.ID, "agent_id": agent.ID, "enabled": true,
 		}, &policy)
+		var stopContender func()
+		if managed {
+			_, stopContender = startHub()
+			callHubStatus(http.StatusForbidden, http.MethodPost, "/dispatches/auto-policy", agent.Token, map[string]any{"project": "demo", "enabled": false}, nil)
+		}
 		waitFor(t, 5*time.Second, "automatic dispatcher to check unavailable Runner", func() bool { return readinessChecks.Load() > 0 })
 		checkTask()
 		if task.Status != "todo" || task.Attempt != 0 || createRequests.Load() != 0 {
@@ -366,6 +555,10 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 			t.Fatalf("could not import a waiting task: %+v (%v)", next, err)
 		}
 		stopHub()
+		if stopContender != nil {
+			stopContender()
+			allowLateObservation.Store(true)
+		}
 		hubURL, stopHub = startHub()
 		waitFor(t, 8*time.Second, "automatic reconciliation after Hub restart", func() bool { checkTask(); return task.Status == "review" })
 		receipt.Status, receipt.TaskID, receipt.RunID, receipt.Key = "succeeded", imported[0].ID, before[0].ID, *key
@@ -373,6 +566,35 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 		if task.Status != "todo" || task.Attempt != 0 || createRequests.Load() != 1 {
 			t.Fatalf("disabled scheduling started another task or duplicated a request: %+v, starts=%d", task, createRequests.Load())
 		}
+		if managed {
+			var view struct {
+				Dispatch struct {
+					Automatic bool   `json:"automatic"`
+					RunID     string `json:"run_id"`
+					CanResume bool   `json:"can_resume"`
+				} `json:"dispatch"`
+			}
+			callHub(http.MethodGet, "/projects/demo/tasks/"+receipt.TaskID+"/dispatch", agent.Token, nil, &view)
+			if !view.Dispatch.Automatic || view.Dispatch.RunID != receipt.RunID || view.Dispatch.CanResume {
+				t.Fatalf("the recovered run lost its automatic dispatch identity: %+v", view.Dispatch)
+			}
+		}
+	} else if late {
+		var view struct {
+			Dispatch struct {
+				RunID          string `json:"run_id"`
+				Status         string `json:"status"`
+				ReleasePending bool   `json:"release_pending"`
+			} `json:"dispatch"`
+		}
+		waitFor(t, 10*time.Second, "outbox to observe the late physical Runner result", func() bool {
+			callHub(http.MethodGet, "/projects/demo/tasks/"+imported[0].ID+"/dispatch", ownerKey, nil, &view)
+			return view.Dispatch.Status == "succeeded"
+		})
+		if !view.Dispatch.ReleasePending {
+			t.Fatal("a late result released the task occupancy without Owner confirmation")
+		}
+		receipt.Status, receipt.RunID = view.Dispatch.Status, view.Dispatch.RunID
 	} else if wantRun == "succeeded" {
 		first := runHub(agent.Token, args...)
 		if err := json.Unmarshal(first, &receipt); err != nil {
@@ -391,6 +613,23 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 			}
 			return false
 		})
+		if restartCancel {
+			var claimed struct {
+				Version         int64 `json:"version"`
+				LeaseGeneration int64 `json:"lease_generation"`
+			}
+			callHub(http.MethodGet, "/projects/demo/tasks/"+receipt.TaskID, ownerKey, nil, &claimed)
+			var rejected struct {
+				Code string `json:"code"`
+			}
+			callHubStatus(http.StatusConflict, http.MethodPost, "/tasks/release", ownerKey, map[string]any{
+				"project": "demo", "task_id": receipt.TaskID, "expected_version": claimed.Version, "lease_generation": claimed.LeaseGeneration,
+				"request_id": "release-active-runner", "reason": "Verify Runner occupancy",
+			}, &rejected)
+			if rejected.Code != "NOT_CLAIMABLE" {
+				t.Fatalf("release of Runner-owned task returned %+v", rejected)
+			}
+		}
 		requestControl := func(action string) {
 			out := runHub("", "dispatch-reconcile", "-url", hubURL, "-project", "demo", "-request-id", "physical-runner", "-action", action)
 			if err := json.Unmarshal(out, &receipt); err != nil {
@@ -400,6 +639,26 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 		requestControl("cancel")
 		if receipt.Status != "running" {
 			t.Fatalf("initial cancellation response must remain pending until Runner stops: %+v", receipt)
+		}
+		if restartCancel {
+			if !receipt.Cancel {
+				t.Fatal("pending cancellation lost the durable intent")
+			}
+			payload := func(action string) map[string]string {
+				return map[string]string{"project": "demo", "request_id": "physical-runner", "action": action}
+			}
+			callHubStatus(http.StatusForbidden, http.MethodPost, "/dispatches/reconcile", agent.Token, payload("cancel"), nil)
+			callHubStatus(http.StatusConflict, http.MethodPost, "/dispatches/reconcile", ownerKey, payload("retry"), nil)
+			stopHub()
+			allowCancel.Store(true)
+			hubURL, stopHub = startHub()
+			waitFor(t, 10*time.Second, "restarted Hub to finish the pending cancellation without another control request", func() bool {
+				var task struct {
+					Status string `json:"status"`
+				}
+				callHub(http.MethodGet, "/projects/demo/tasks/"+receipt.TaskID, ownerKey, nil, &task)
+				return task.Status == "blocked"
+			})
 		}
 		waitFor(t, 10*time.Second, "Runner cancellation confirmation", func() bool {
 			requestControl("inspect")
@@ -451,16 +710,95 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 		}
 	}()
 	var result struct {
-		ID     string `json:"id"`
-		Status string `json:"status"`
-		Notes  []struct {
+		ID      string `json:"id"`
+		Status  string `json:"status"`
+		Version int64  `json:"version"`
+		Notes   []struct {
 			Body string `json:"body"`
+			Kind string `json:"kind"`
 		} `json:"notes"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || resp.StatusCode != http.StatusOK || result.ID != receipt.TaskID ||
 		result.Status != wantTask || len(result.Notes) != 1 || (wantTask == "review" && !strings.Contains(result.Notes[0].Body, marker)) ||
 		!strings.Contains(result.Notes[0].Body, receipt.RunID) {
 		t.Fatalf("original task did not receive the Runner evidence in %s: %+v, %v", wantTask, result, err)
+	}
+	if late && (result.Notes[0].Kind != "runner_result_stale" || !strings.Contains(result.Notes[0].Body, marker)) {
+		t.Fatalf("expired task did not preserve the actual Runner result as late evidence: %+v", result.Notes[0])
+	}
+	if managed {
+		var list []struct {
+			TaskID     string `json:"task_id"`
+			RunID      string `json:"run_id"`
+			Status     string `json:"status"`
+			WorkflowID string `json:"workflow_id"`
+		}
+		callHub(http.MethodGet, "/projects/demo/dispatches", ownerKey, nil, &list)
+		if len(list) != 1 || list[0].TaskID != result.ID || list[0].RunID != receipt.RunID ||
+			list[0].Status != wantRun || list[0].WorkflowID != workflow {
+			t.Fatalf("project execution list lost the actual run: %+v", list)
+		}
+	}
+	if managed && result.Status == "blocked" {
+		var rejected struct {
+			Code string `json:"code"`
+		}
+		callHubStatus(http.StatusConflict, http.MethodPost, "/tasks/update", ownerKey, map[string]any{
+			"project": "demo", "task_id": result.ID, "expected_version": result.Version,
+			"status": "todo", "request_id": "bypass-runner-control",
+		}, &rejected)
+		if rejected.Code != "NOT_CLAIMABLE" {
+			t.Fatalf("manual task edit bypassed Runner control: %+v", rejected)
+		}
+	}
+	if managed && late {
+		control := map[string]string{"project": "demo", "request_id": "physical-runner", "action": "release"}
+		var released struct {
+			ReleasePending bool `json:"release_pending"`
+		}
+		allowLateObservation.Store(false)
+		callHubStatus(http.StatusConflict, http.MethodPost, "/dispatches/reconcile", ownerKey, control, nil)
+		allowLateObservation.Store(true)
+		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, control, &released)
+		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, control, &released)
+		var task struct {
+			Status string `json:"status"`
+		}
+		callHub(http.MethodGet, "/projects/demo/tasks/"+receipt.TaskID, ownerKey, nil, &task)
+		if released.ReleasePending || task.Status != "blocked" {
+			t.Fatalf("Owner did not release the original attempt: dispatch=%+v task=%+v", released, task)
+		}
+		control["action"] = "retry"
+		callHubStatus(http.StatusConflict, http.MethodPost, "/dispatches/reconcile", ownerKey, control, nil)
+	}
+	if restartCancel {
+		retry := map[string]string{"project": "demo", "request_id": "physical-runner", "action": "retry"}
+		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, retry, &receipt)
+		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, retry, &receipt)
+		revised, ok := store.Workflow(workflow)
+		if !ok {
+			t.Fatal("could not read the current workflow revision for the retry fixture")
+		}
+		revised.Nodes[0].Script = "printf '%s\\n' mantis-retry-terminal-output"
+		if err := store.PutWorkflow(revised); err != nil {
+			t.Fatal(err)
+		}
+		var next struct {
+			Attempt int    `json:"attempt"`
+			Status  string `json:"status"`
+			Key     string `json:"dispatch_key"`
+			RunID   string `json:"run_id"`
+			TaskID  string `json:"task_id"`
+		}
+		input["request_id"] = "physical-runner-next"
+		waitFor(t, 10*time.Second, "the next physical Runner attempt to succeed", func() bool {
+			callHub(http.MethodPost, "/dispatches/submit", agent.Token, input, &next)
+			return next.Status == "succeeded"
+		})
+		if next.Attempt != 2 || next.TaskID != receipt.TaskID || next.Key == "" || next.Key == receipt.Key || next.RunID == "" || next.RunID == receipt.RunID {
+			t.Fatalf("confirmed cancellation did not let a new run advance on the same task: %+v", next)
+		}
+		callHubStatus(http.StatusConflict, http.MethodPost, "/dispatches/reconcile", ownerKey, retry, nil)
 	}
 	final, err := os.ReadFile(checklist)
 	if err != nil || string(final) != content {
@@ -473,7 +811,7 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 		}
 		wantRuns := 1
 		if verifySDK {
-			verifyMantisSDKContract(t, ctx, db, hubURL, runHub, target)
+			verifyMantisSDKContract(t, ctx, db, hubURL, ownerKey, runHub, target)
 			wantRuns++
 		}
 		if verifyZYMI {
@@ -484,6 +822,69 @@ func testMantisHubDispatchThroughRunner(t *testing.T, scenario string) {
 		if err != nil || len(runs) != wantRuns {
 			t.Fatalf("expected %d runs after replay checks, got %d (%v)", wantRuns, len(runs), err)
 		}
+	}
+	if wantTask == "review" {
+		if !managed {
+			runHub("", "review", "-url", hubURL, "-project", "demo", "-id", receipt.TaskID, "-verdict", "approve")
+		} else {
+			var reviewer struct {
+				Token string `json:"token"`
+			}
+			callHub(http.MethodPost, "/reviewers", ownerKey, map[string]string{"project": "demo", "name": "Independent Reviewer"}, &reviewer)
+			callHub(http.MethodPost, "/tasks/review", reviewer.Token, map[string]any{"project": "demo", "task_id": receipt.TaskID,
+				"verdict": "approve", "expected_submission_revision": 1, "review_request_id": "independent-runner-review"}, &struct{}{})
+		}
+		var approved struct {
+			Status string `json:"status"`
+		}
+		var view struct {
+			Dispatch struct {
+				RequestID string `json:"request_id"`
+				RunID     string `json:"run_id"`
+				Status    string `json:"status"`
+				Evidence  string `json:"evidence"`
+			} `json:"dispatch"`
+		}
+		path := "/projects/demo/tasks/" + receipt.TaskID
+		callHub(http.MethodGet, path, ownerKey, nil, &approved)
+		callHub(http.MethodGet, path+"/dispatch", ownerKey, nil, &view)
+		if approved.Status != "done" || view.Dispatch.RequestID == "" || view.Dispatch.RunID != receipt.RunID ||
+			view.Dispatch.Status != "succeeded" || !strings.Contains(view.Dispatch.Evidence, marker) {
+			t.Fatalf("approval lost the original Runner association: task=%+v dispatch=%+v", approved, view.Dispatch)
+		}
+		if managed {
+			var resumed, unauthorized struct {
+				TaskID string `json:"task_id"`
+				RunID  string `json:"run_id"`
+				Key    string `json:"dispatch_key"`
+			}
+			resume := map[string]any{"project": "demo", "request_id": view.Dispatch.RequestID, "resume": true}
+			if automatic {
+				callHubStatus(http.StatusNotFound, http.MethodPost, "/dispatches/submit", agent.Token, resume, &unauthorized)
+			} else {
+				callHub(http.MethodPost, "/dispatches/submit", agent.Token, resume, &resumed)
+				another := runHub("", "agent", "-url", hubURL, "-project", "demo", "-name", "Other worker")
+				var other struct {
+					Token string `json:"token"`
+				}
+				if err := json.Unmarshal(another, &other); err != nil || other.Token == "" {
+					t.Fatalf("could not issue a different Worker credential: %v", err)
+				}
+				callHubStatus(http.StatusNotFound, http.MethodPost, "/dispatches/submit", other.Token, resume, &unauthorized)
+				if resumed.TaskID != receipt.TaskID || resumed.RunID != receipt.RunID || resumed.Key != receipt.Key {
+					t.Fatal("resume changed the original manual dispatch association")
+				}
+			}
+			if unauthorized.Key != "" {
+				t.Fatal("manual resume exposed a dispatch outside its authorized scope")
+			}
+			runHub("", "sync", "-url", hubURL, "-project", "demo", "-change", "runner", "-file", checklist)
+			written, err := os.ReadFile(checklist)
+			if err != nil || string(written) != strings.Replace(content, "[ ]", "[x]", 1) {
+				t.Fatalf("approved team Hub task was not written back to tasks.md: %q (%v)", written, err)
+			}
+		}
+		t.Logf("approval preserved original run %s and its evidence", receipt.RunID)
 	}
 	t.Logf("one terminal Runner task executed on %s; dispatch %s, run %s (%s) and Hub task %s (%s): %s", machine.Name, receipt.Key, receipt.RunID, wantRun, receipt.TaskID, wantTask, result.Notes[0].Body)
 }

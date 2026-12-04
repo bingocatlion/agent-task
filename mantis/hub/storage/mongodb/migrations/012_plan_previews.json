@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "version": 12,
+  "collections": [
+    {
+      "name": "plan_content_keys",
+      "id": {"tenant": "string", "project": "string", "key_id": "string"},
+      "required": {"tag": "binData"}
+    },
+    {
+      "name": "plan_stages",
+      "id": {"tenant": "string", "project": "string", "change": "string", "reference": "string"},
+      "required": {"expected_version": "integer", "manifest": "binData"}
+    },
+    {
+      "name": "plan_previews",
+      "id": {"tenant": "string", "project": "string", "change": "string", "reference": "string"},
+      "required": {"expected_version": "integer", "digest": "string", "view_size": "integer", "view_digest": "string", "manifest": "binData", "created_at": "date", "repository_id": "string", "source_commit": "string"}
+    },
+    {
+      "name": "plan_bundle_parts",
+      "id": {"tenant": "string", "project": "string", "change": "string", "reference": "string", "kind": "string", "part": "string"},
+      "required": {"content": "binData"}
+    }
+  ],
+  "indexes": [
+    {"collection": "plan_content_keys", "name": "plan_project_keys", "keys": ["_id.tenant", "_id.project", "_id.key_id"]},
+    {"collection": "plan_previews", "name": "plan_preview_expected", "keys": ["_id.tenant", "_id.project", "_id.change", "digest", "expected_version"], "non_unique": true},
+    {"collection": "plan_previews", "name": "plan_preview_published", "keys": ["_id.tenant", "_id.project", "_id.change", "digest", "published_version"], "non_unique": true},
+    {"collection": "plan_previews", "name": "plan_preview_history", "keys": ["_id.tenant", "_id.project", "_id.change", "created_at", "_id.reference"], "non_unique": true},
+    {"collection": "plan_bundle_parts", "name": "plan_parts_order", "keys": ["_id.tenant", "_id.project", "_id.change", "_id.reference", "_id.kind", "_id.part"]}
+  ]
+}

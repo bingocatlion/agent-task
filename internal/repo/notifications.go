@@ -939,11 +939,33 @@ func (r *NotificationsRepo) PurgeBotNotifications(ctx context.Context, now time.
 	}
 	if p.Record > 0 {
 		cut := now.Add(-p.Record)
+		ordinary := func() *gorm.DB {
+			return notificationsFinishedBefore(db, cut).Where("(source_type IS NULL OR source_type <> ?)", domain.NotificationSourceHub)
+		}
 		run.step(&out.Deliveries, func(limit int) ([]string, error) {
 			var ids []string
-			return ids, notificationsFinishedBefore(db, cut).Order("created_at").Limit(limit).Pluck("id", &ids).Error
+			return ids, ordinary().Order("created_at").Limit(limit).Pluck("id", &ids).Error
 		}, func(ids []string) (int64, error) {
-			res := notificationsFinishedBefore(db, cut).Where("id IN ?", ids).Delete(&domain.NotificationDelivery{})
+			res := ordinary().Where("id IN ?", ids).Delete(&domain.NotificationDelivery{})
+			return res.RowsAffected, res.Error
+		})
+
+		// Keep the event receipt even if a Hub checkpoint is restored from
+		// before this delivery. Scrub content and recipient metadata on the
+		// same schedule as ordinary notification records.
+		hubReceipts := func() *gorm.DB {
+			return notificationsFinishedBefore(db, cut).
+				Where("source_type = ? AND target_id <> ''", domain.NotificationSourceHub)
+		}
+		run.step(&out.HubReceiptsArchived, func(limit int) ([]string, error) {
+			var ids []string
+			return ids, hubReceipts().Order("created_at").Limit(limit).Pluck("id", &ids).Error
+		}, func(ids []string) (int64, error) {
+			res := hubReceipts().Where("id IN ?", ids).UpdateColumns(map[string]any{
+				"content": "", "report_request": "", "content_source": "purged", "source_id": "", "source_name": "",
+				"target_id": "", "target_name": "", "target_type": "", "last_error": "", "send_key": "",
+				"platform_message_id": "", "confirmed_by": 0, "confirmed_at": nil,
+			})
 			return res.RowsAffected, res.Error
 		})
 	}

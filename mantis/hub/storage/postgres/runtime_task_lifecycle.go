@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+func (s *Schema) ReleaseRuntimeTask(ctx context.Context, in storage.RuntimeTaskRelease) (storage.RuntimeTask, error) {
+	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskRelease)
+	if !identifier.MatchString(in.RequestID) || !validTaskText(in.Reason) || strings.TrimSpace(in.Reason) == "" ||
+		len(in.Reason) > 16*1024 || in.ExpectedVersion < 0 || in.LeaseGeneration < 0 {
+		return storage.RuntimeTask{}, claimFault("VALIDATION", "Supply a task, request ID and valid release reason.")
+	}
+	command := runtimeTaskWrite{TaskAccess: in.TaskAccess, requestID: in.RequestID, fingerprint: in.InputSHA256, kind: "release-task"}
+	return s.writeRuntimeTask(ctx, command, func(tx pgx.Tx, actor storage.RuntimeActor, now time.Time) error {
+		if err := validateRuntimeRelease(ctx, tx, actor, in, now); err != nil {
+			return err
+		}
+		updated, err := tx.Exec(ctx, `UPDATE mantis.tasks t SET status='todo',holder_id=NULL,claim_digest=NULL,lease_until=NULL,version=version+1
+			WHERE t.tenant_id=$1 AND t.project_id=$2 AND t.id=$3 AND `+noOccupation, in.Tenant, in.Project, in.TaskID)
+		if err != nil {
+			return err
+		}
+		if updated.RowsAffected() == 0 {
+			return claimFault("NOT_CLAIMABLE", "Reconcile the active execution before moving this task.")
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM mantis.task_lease_recoveries WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3`,
+			in.Tenant, in.Project, in.TaskID); err != nil {
+			return err
+		}
+		kind := "task_released"
+		if actor.Owner {
+			kind = "task_force_released"
+		}
+		return publishLifecycleNote(ctx, tx, in.TaskAccess, actor.ID, kind, "todo", kind, in.Reason, now)
+	})
+}
+
+func validateRuntimeRelease(ctx context.Context, tx pgx.Tx, actor storage.RuntimeActor, in storage.RuntimeTaskRelease, now time.Time) error {
+	if actor.Owner {
+		if in.ExpectedVersion == 0 || in.LeaseGeneration == 0 {
+			return claimFault("VALIDATION", "Owner releases require the inspected version and lease generation.")
+		}
+	} else if err := requireActiveTask(ctx, tx, in.ProjectKey, in.TaskID, actor.ID, in.ClaimToken, in.LeaseGeneration, now); err != nil {
+		return err
+	}
+	current, err := runtimeTaskInTx(ctx, tx, in.TaskAccess)
+	if err != nil {
+		return err
+	}
+	if in.ExpectedVersion != 0 && current.Version != in.ExpectedVersion {
+		return claimFault("VERSION_CONFLICT", "Task changed since it was inspected.")
+	}
+	if current.Status != "doing" || (in.LeaseGeneration != 0 && current.Generation != in.LeaseGeneration) {
+		return claimFault("LEASE_LOST", "This inspected lease is no longer current.")
+	}
+	return nil
+}
+
+func (s *Schema) AddRuntimeTaskNote(ctx context.Context, in storage.RuntimeTaskNoteInput) (storage.RuntimeTask, error) {
+	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskNote)
+	if in.RequestID != "" && (!identifier.MatchString(in.RequestID) || len(in.InputSHA256) != 64) {
+		return storage.RuntimeTask{}, claimFault("VALIDATION", "Supply a valid request ID and input digest.")
+	}
+	if !validTaskText(in.Body) || strings.TrimSpace(in.Body) == "" || len(in.Body) > 16*1024 {
+		return storage.RuntimeTask{}, claimFault("VALIDATION", "Supply a valid, non-empty note up to 16 KiB.")
+	}
+	switch in.Kind {
+	case "progress", "decision", "question", "review":
+	default:
+		return storage.RuntimeTask{}, claimFault("VALIDATION", "Use a progress, decision, question or review note.")
+	}
+	command := runtimeTaskWrite{TaskAccess: in.TaskAccess, requestID: in.RequestID, fingerprint: in.InputSHA256, kind: storage.TaskNoteCommand}
+	return s.writeRuntimeTask(ctx, command, func(tx pgx.Tx, actor storage.RuntimeActor, now time.Time) error {
+		current, err := runtimeTaskInTx(ctx, tx, in.TaskAccess)
+		if err != nil {
+			return err
+		}
+		if current.HumanOnly && !actor.Owner {
+			return claimFault("FORBIDDEN", "Only the Owner can annotate a human-only task.")
+		}
+		if in.ClaimToken != "" || in.LeaseGeneration != 0 || (!actor.Owner && (current.Status == "doing" || in.Kind == "progress")) {
+			if err := requireActiveTask(ctx, tx, in.ProjectKey, in.TaskID, actor.ID, in.ClaimToken, in.LeaseGeneration, now); err != nil {
+				return err
+			}
+			if err := extendTaskLease(ctx, tx, in.TaskAccess, now); err != nil {
+				return err
+			}
+			if err := updateAgentPresence(ctx, tx, in.Tenant, actor.ID, "", "", now); err != nil {
+				return err
+			}
+		}
+		return publishLifecycleNote(ctx, tx, in.TaskAccess, actor.ID, "task_note_added", current.Status, in.Kind, in.Body, now)
+	})
+}
+
+// SaveRuntimeTaskCheckpoint commits the version, lease, presence, event and request receipt together.
+func (s *Schema) SaveRuntimeTaskCheckpoint(ctx context.Context, in storage.RuntimeTaskCheckpoint) (storage.RuntimeTask, error) {
+	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskSnapshot)
+	if !identifier.MatchString(in.RequestID) || len(in.InputSHA256) != 64 {
+		return storage.RuntimeTask{}, claimFault("VALIDATION", "Supply a valid request ID and input digest.")
+	}
+	if err := validateActiveTask(in.ActiveTaskLease); err != nil {
+		return storage.RuntimeTask{}, err
+	}
+	payload, err := encodeCheckpoint(in.Snapshot)
+	if err != nil {
+		return storage.RuntimeTask{}, err
+	}
+	leaseFingerprint, err := in.LeaseReceiptFingerprint()
+	if err != nil {
+		return storage.RuntimeTask{}, err
+	}
+	command := runtimeTaskWrite{TaskAccess: in.TaskAccess, requestID: in.RequestID, fingerprint: in.InputSHA256,
+		kind: storage.TaskCheckpointCommand, leaseFingerprint: leaseFingerprint}
+	return s.writeRuntimeTask(ctx, command, func(tx pgx.Tx, actor storage.RuntimeActor, now time.Time) error {
+		if err := requireActiveTask(ctx, tx, in.ProjectKey, in.TaskID, actor.ID, in.ClaimToken, in.LeaseGeneration, now); err != nil {
+			return err
+		}
+		var batch pgx.Batch
+		batch.Queue(extendTaskLeaseSQL, in.Tenant, in.Project, in.TaskID, now.Add(storage.DefaultTaskLease))
+		batch.Queue(saveTaskCheckpointSQL, in.Tenant, in.Project, in.TaskID, actor.ID, payload, now)
+		batch.Queue(updateAgentPresenceSQL, in.Tenant, actor.ID, now, "", "")
+		if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+			return err
+		}
+		_, err := appendTaskEvent(ctx, tx, in.ProjectKey, in.TaskID, actor.ID, "snapshot_saved", "doing", now)
+		return err
+	})
+}
+
+// HeartbeatRuntimeTask commits one explicit lease renewal and its progress receipt.
+func (s *Schema) HeartbeatRuntimeTask(ctx context.Context, in storage.RuntimeTaskHeartbeat) (storage.RuntimeTask, error) {
+	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskHeartbeat)
+	if !identifier.MatchString(in.RequestID) || len(in.InputSHA256) != 64 {
+		return storage.RuntimeTask{}, claimFault("VALIDATION", "Supply a valid request ID and input digest.")
+	}
+	if err := validateActiveTask(in.ActiveTaskLease); err != nil {
+		return storage.RuntimeTask{}, err
+	}
+	if err := validateTaskHeartbeat(in.TaskHeartbeat); err != nil {
+		return storage.RuntimeTask{}, err
+	}
+	progress := strings.TrimSpace(in.Progress)
+	command := runtimeTaskWrite{TaskAccess: in.TaskAccess, requestID: in.RequestID, fingerprint: in.InputSHA256, kind: storage.TaskHeartbeatCommand}
+	return s.writeRuntimeTask(ctx, command, func(tx pgx.Tx, actor storage.RuntimeActor, now time.Time) error {
+		if err := requireActiveTask(ctx, tx, in.ProjectKey, in.TaskID, actor.ID, in.ClaimToken, in.LeaseGeneration, now); err != nil {
+			return err
+		}
+		var batch pgx.Batch
+		batch.Queue(extendTaskLeaseSQL, in.Tenant, in.Project, in.TaskID, now.Add(storage.DefaultTaskLease))
+		batch.Queue(updateAgentPresenceSQL, in.Tenant, actor.ID, now, in.Machine, in.Model)
+		if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+			return err
+		}
+		return recordHeartbeatProgress(ctx, tx, in.TaskAccess, actor.ID, progress, now)
+	})
+}

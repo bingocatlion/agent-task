@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+var _ storage.RuntimeRegistrations = (*Schema)(nil)
+
+const (
+	registrationPending  = "pending"
+	registrationApproved = "approved"
+	registrationRejected = "rejected"
+	registrationExpired  = "expired"
+	registrationClaimed  = "claimed"
+)
+
+// CreateRuntimeEnrollment issues a project-scoped direct or approval invitation.
+func (s *Schema) CreateRuntimeEnrollment(ctx context.Context, in storage.RuntimeEnrollmentDraft) (time.Time, error) {
+	var expires time.Time
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := requireRuntimeOwner(ctx, tx, in.Tenant, in.OwnerCredential); err != nil {
+			return err
+		}
+		_, now, err := lockTaskProject(ctx, tx, in.ProjectKey)
+		if err != nil {
+			return err
+		}
+		expires = now.Add(storage.EnrollmentLifetime)
+		_, err = tx.Exec(ctx, `INSERT INTO mantis.agent_enrollments
+			(tenant_id,project_id,code_hash,scope,approval_required,expires_at) VALUES($1,$2,$3,$4,$5,$6)`,
+			in.Tenant, in.Project, credentialDigest(in.Code), in.Scope, in.Approval, expires)
+		return err
+	})
+	return expires, err
+}
+
+// EnrollRuntimeAgent consumes a direct invitation and activates its identity.
+func (s *Schema) EnrollRuntimeAgent(ctx context.Context, in storage.RuntimeEnrollmentUse) (storage.RuntimeActor, time.Time, error) {
+	var actor storage.RuntimeActor
+	var expires time.Time
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		draft, _, err := consumeRuntimeEnrollment(ctx, tx, in, false)
+		if err != nil {
+			return err
+		}
+		actor, expires, err = insertRuntimeAgent(ctx, tx, draft)
+		return err
+	})
+	return actor, expires, err
+}
+
+// BeginRuntimeRegistration consumes an approval invitation and reserves an Agent ID.
+func (s *Schema) BeginRuntimeRegistration(ctx context.Context, in storage.RuntimeRegistrationSubmission) (storage.RegistrationReference, error) {
+	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
+		return storage.RegistrationReference{}, claimFault("VALIDATION", "Supply a valid request ID.")
+	}
+	var ref storage.RegistrationReference
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		digest := credentialDigest(in.Code)
+		draft, now, err := lockRuntimeEnrollment(ctx, tx, in.RuntimeEnrollmentUse, digest, true, in.RequestID != "")
+		if err != nil {
+			return err
+		}
+		proofDigest := credentialDigest(in.Proof)
+		key := storage.RegistrationSubmissionKey(draft.Project, digest, in.RequestID)
+		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
+		if in.RequestID != "" {
+			prior, found, err := receipts.Find(ctx, key)
+			if err != nil {
+				return err
+			}
+			if found {
+				ref, err = storage.RecoverRegistrationSubmission(prior, proofDigest, credentialDigest(in.Name))
+				return err
+			}
+		}
+		if err := useRuntimeEnrollment(ctx, tx, &draft, digest, true, now); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO mantis.agent_registrations
+			(tenant_id,project_id,registration_id,name,scope,proof_hash,state,created_at,expires_at,updated_at)
+			VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8,$7)`, draft.Tenant, draft.Project, draft.ID, draft.Name,
+			draft.Scope, proofDigest, now, now.Add(storage.EnrollmentLifetime))
+		if err != nil {
+			return err
+		}
+		ref = storage.RegistrationReference{ID: draft.ID}
+		if err := appendRegistrationEvent(ctx, tx, draft.ProjectKey, draft.ID, registrationPending, now); err != nil || in.RequestID == "" {
+			return err
+		}
+		body, err := json.Marshal(ref)
+		if err != nil {
+			return err
+		}
+		return receipts.Save(ctx, key, storage.Receipt{
+			Fingerprint: credentialDigest(in.Name), CredentialFingerprint: proofDigest, Body: body,
+		})
+	})
+	return ref, keyedCommandError(in.RequestID, err)
+}
+
+// consumeRuntimeEnrollment checks expiry after acquiring the project's commit lock.
+func consumeRuntimeEnrollment(ctx context.Context, tx pgx.Tx, in storage.RuntimeEnrollmentUse, approval bool) (storage.RuntimeAgentDraft, time.Time, error) {
+	digest := credentialDigest(in.Code)
+	draft, now, err := lockRuntimeEnrollment(ctx, tx, in, digest, approval, false)
+	if err != nil {
+		return draft, now, err
+	}
+	err = useRuntimeEnrollment(ctx, tx, &draft, digest, approval, now)
+	return draft, now, err
+}
+
+func lockRuntimeEnrollment(ctx context.Context, tx pgx.Tx, in storage.RuntimeEnrollmentUse, digest string, approval, replay bool) (storage.RuntimeAgentDraft, time.Time, error) {
+	draft := storage.RuntimeAgentDraft{ProjectKey: storage.ProjectKey{Tenant: in.Tenant}, ID: in.ID, Name: in.Name, Credential: in.Credential}
+	err := tx.QueryRow(ctx, `SELECT project_id FROM mantis.agent_enrollments
+		WHERE tenant_id=$1 AND code_hash=$2 AND approval_required=$3
+			AND ($4 OR (used_at IS NULL AND expires_at>clock_timestamp()))`,
+		in.Tenant, digest, approval, replay).Scan(&draft.Project)
+	if err != nil {
+		return draft, time.Time{}, runtimeEnrollmentError(err)
+	}
+	_, now, err := lockTaskProject(ctx, tx, draft.ProjectKey)
+	return draft, now, err
+}
+
+func useRuntimeEnrollment(ctx context.Context, tx pgx.Tx, draft *storage.RuntimeAgentDraft, digest string, approval bool, now time.Time) error {
+	err := tx.QueryRow(ctx, `UPDATE mantis.agent_enrollments SET used_at=$4
+		WHERE tenant_id=$1 AND code_hash=$2 AND project_id=$3 AND used_at IS NULL AND expires_at>$4 AND approval_required=$5
+		RETURNING scope`, draft.Tenant, digest, draft.Project, now, approval).Scan(&draft.Scope)
+	return runtimeEnrollmentError(err)
+}
+
+// runtimeEnrollmentError uses one public fault for invalid, wrong-flow and consumed codes.
+func runtimeEnrollmentError(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return claimFault("UNAUTHORIZED", "Enrollment code is invalid or already used.")
+	}
+	return err
+}
+
+// runtimeRegistrationColumns omits the proof hash from the inbox and audit response.
+const runtimeRegistrationColumns = `registration_id,project_id,name,scope,state,created_at,expires_at,updated_at`
+
+// ListRuntimeRegistrations reads one project's inbox under the Owner credential fence.
+func (s *Schema) ListRuntimeRegistrations(ctx context.Context, key storage.ProjectKey, token string) ([]storage.RuntimeRegistration, error) {
+	var result []storage.RuntimeRegistration
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := requireRuntimeOwner(ctx, tx, key.Tenant, token); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT `+runtimeRegistrationColumns+` FROM mantis.agent_registrations
+			WHERE tenant_id=$1 AND project_id=$2 ORDER BY state<>'pending',created_at DESC,registration_id LIMIT $3`,
+			key.Tenant, key.Project, storage.RegistrationPageSize)
+		if err != nil {
+			return err
+		}
+		result, err = pgx.CollectRows(rows, pgx.RowToStructByPos[storage.RuntimeRegistration])
+		return err
+	})
+	return result, err
+}
+
+// DecideRuntimeRegistration records one unexpired decision by the tenant Owner.
+func (s *Schema) DecideRuntimeRegistration(ctx context.Context, key storage.ProjectKey, token string, in storage.RegistrationDecisionCommand) (storage.RuntimeRegistration, error) {
+	if !identifier.MatchString(in.ID) || (in.RequestID != "" && !identifier.MatchString(in.RequestID)) {
+		return storage.RuntimeRegistration{}, claimFault("VALIDATION", "Supply a valid registration and request ID.")
+	}
+	if in.State != registrationApproved && in.State != registrationRejected {
+		return storage.RuntimeRegistration{}, claimFault("VALIDATION", "Choose approve or reject.")
+	}
+	var result storage.RuntimeRegistration
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := requireRuntimeOwner(ctx, tx, key.Tenant, token); err != nil {
+			return err
+		}
+		_, now, err := lockTaskProject(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		if in.RequestID == "" {
+			result, err = decideRuntimeRegistration(ctx, tx, key, in, now)
+			return err
+		}
+
+		receiptKey := in.ReceiptKey(key.Project)
+		receipts := commandReceipts{tx: tx, tenant: key.Tenant}
+		fingerprint := credentialDigest(string(in.ReceiptPayload()))
+		prior, found, err := receipts.Find(ctx, receiptKey)
+		if err != nil {
+			return err
+		}
+		if found {
+			if prior.Fingerprint != fingerprint {
+				return claimFault("CONFLICT", "Request ID was already used with different command parameters.")
+			}
+			if err := json.Unmarshal(prior.Body, &result); err != nil {
+				return err
+			}
+			if result.ID != in.ID || result.Project != key.Project {
+				return errors.New("registration decision receipt has different coordinates")
+			}
+			return nil
+		}
+		result, err = decideRuntimeRegistration(ctx, tx, key, in, now)
+		if err != nil {
+			return err
+		}
+		body, err := json.Marshal(result)
+		if err != nil {
+			return err
+		}
+		return receipts.Save(ctx, receiptKey, storage.Receipt{Fingerprint: fingerprint, Body: body})
+	})
+	if err == nil && result.State == registrationExpired {
+		err = registrationNotAvailable()
+	}
+	return result, keyedCommandError(in.RequestID, err)
+}
+
+func decideRuntimeRegistration(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, in storage.RegistrationDecisionCommand, now time.Time) (storage.RuntimeRegistration, error) {
+	result, err := readRuntimeRegistration(ctx, tx, key, in.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return result, claimFault("NOT_FOUND", "Registration not found.")
+	}
+	if err != nil {
+		return result, err
+	}
+	if registrationHasExpired(result, now) {
+		err := updateRuntimeRegistration(ctx, tx, key, &result, registrationExpired, now)
+		return result, err
+	}
+	if result.State != registrationPending {
+		return result, registrationNotAvailable()
+	}
+	err = updateRuntimeRegistration(ctx, tx, key, &result, in.State, now)
+	return result, err
+}
+
+// ClaimRuntimeRegistration commits the approved identity, token and event as one write.
+func (s *Schema) ClaimRuntimeRegistration(ctx context.Context, in storage.RuntimeRegistrationClaim) (storage.RuntimeRegistrationCredential, error) {
+	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
+		return storage.RuntimeRegistrationCredential{}, claimFault("VALIDATION", "Supply a valid request ID.")
+	}
+	var result storage.RuntimeRegistrationCredential
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		key := storage.ProjectKey{Tenant: in.Tenant}
+		err := tx.QueryRow(ctx, `SELECT project_id FROM mantis.agent_registrations
+			WHERE tenant_id=$1 AND registration_id=$2 AND proof_hash=$3`, in.Tenant, in.ID, credentialDigest(in.Proof)).Scan(&key.Project)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return claimFault("UNAUTHORIZED", "Registration proof is invalid.")
+		}
+		if err != nil {
+			return err
+		}
+		_, now, err := lockTaskProject(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		item, err := readRuntimeRegistration(ctx, tx, key, in.ID)
+		if err != nil {
+			return err
+		}
+		if item.State == registrationClaimed && in.RequestID != "" && item.Expires.After(now) {
+			result, err = replayRuntimeRegistrationClaim(ctx, tx, key, item, in, now)
+			return err
+		}
+		if registrationHasExpired(item, now) {
+			return updateRuntimeRegistration(ctx, tx, key, &item, registrationExpired, now)
+		}
+		if item.State != registrationApproved {
+			return registrationNotAvailable()
+		}
+		draft := storage.RuntimeAgentDraft{ProjectKey: key, ID: item.ID, Name: item.Name, Scope: item.Scope, Credential: in.Credential}
+		result.Actor, result.Expires, err = insertRuntimeAgent(ctx, tx, draft)
+		if err != nil {
+			return err
+		}
+		result.Token = in.Credential
+		if err := updateRuntimeRegistration(ctx, tx, key, &item, registrationClaimed, now); err != nil || in.RequestID == "" {
+			return err
+		}
+		receiptKey := storage.RegistrationClaimReceiptKey(key.Project, item.ID, in.RequestID)
+		receipt, err := storage.SealRegistrationClaim(in.Proof, receiptKey, result)
+		if err != nil {
+			return err
+		}
+		return (commandReceipts{tx: tx, tenant: key.Tenant}).Save(ctx, receiptKey, receipt)
+	})
+	if err != nil {
+		return storage.RuntimeRegistrationCredential{}, keyedCommandError(in.RequestID, err)
+	}
+	if result.Token == "" {
+		return storage.RuntimeRegistrationCredential{}, registrationNotAvailable()
+	}
+	return result, nil
+}
+
+func replayRuntimeRegistrationClaim(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, item storage.RuntimeRegistration,
+	in storage.RuntimeRegistrationClaim, now time.Time) (storage.RuntimeRegistrationCredential, error) {
+	var zero storage.RuntimeRegistrationCredential
+	receiptKey := storage.RegistrationClaimReceiptKey(key.Project, item.ID, in.RequestID)
+	receipt, found, err := (commandReceipts{tx: tx, tenant: key.Tenant}).Find(ctx, receiptKey)
+	if err != nil {
+		return zero, err
+	}
+	if !found {
+		return zero, registrationNotAvailable()
+	}
+	// Read the newest primary even if a predecessor can still authenticate during grace.
+	var active bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM mantis.agents a
+		JOIN mantis.project_grants g ON (g.tenant_id,g.agent_id)=(a.tenant_id,a.id)
+		CROSS JOIN LATERAL (
+			SELECT token_hash,project_id,expires_at,revoked_at,channel FROM mantis.agent_tokens t
+			WHERE (t.tenant_id,t.agent_id)=(a.tenant_id,a.id) AND NOT independent
+			ORDER BY generation DESC LIMIT 1
+		) latest
+		WHERE a.tenant_id=$1 AND a.id=$2 AND a.disabled_at IS NULL
+			AND g.project_id=$3 AND g.scope=$4 AND g.enabled AND NOT g.reviewer AND NOT g.is_owner
+			AND COALESCE(latest.project_id,a.home_project)=$3 AND latest.token_hash=$5
+			AND latest.revoked_at IS NULL AND latest.expires_at>$6 AND latest.channel='both'
+	)`, key.Tenant, item.ID, key.Project, item.Scope, receipt.CredentialFingerprint, now).Scan(&active)
+	if err != nil {
+		return zero, err
+	}
+	if !active {
+		return zero, registrationNotAvailable()
+	}
+	return storage.OpenRegistrationClaim(in.Proof, receiptKey, receipt)
+}
+
+// readRuntimeRegistration is called after locking the project that owns the record.
+func readRuntimeRegistration(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, id string) (storage.RuntimeRegistration, error) {
+	var item storage.RuntimeRegistration
+	err := tx.QueryRow(ctx, `SELECT `+runtimeRegistrationColumns+` FROM mantis.agent_registrations
+		WHERE tenant_id=$1 AND project_id=$2 AND registration_id=$3`, key.Tenant, key.Project, id).
+		Scan(&item.ID, &item.Project, &item.Name, &item.Scope, &item.State, &item.Created, &item.Expires, &item.Updated)
+	return item, err
+}
+
+// registrationHasExpired ignores states that are already terminal.
+func registrationHasExpired(item storage.RuntimeRegistration, at time.Time) bool {
+	return (item.State == registrationPending || item.State == registrationApproved) && !item.Expires.After(at)
+}
+
+// registrationNotAvailable describes a stale action without exposing credentials.
+func registrationNotAvailable() error {
+	return claimFault("CONFLICT", "Registration is pending, decided, expired, or already claimed.")
+}
+
+// updateRuntimeRegistration publishes the change under the same project commit lock.
+func updateRuntimeRegistration(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, item *storage.RuntimeRegistration, state string, at time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE mantis.agent_registrations SET state=$4,updated_at=$5
+		WHERE tenant_id=$1 AND project_id=$2 AND registration_id=$3`, key.Tenant, key.Project, item.ID, state, at)
+	if err != nil {
+		return err
+	}
+	item.State, item.Updated = state, at
+	return appendRegistrationEvent(ctx, tx, key, item.ID, state, at)
+}
+
+// appendRegistrationEvent records only opaque attribution and a status transition.
+func appendRegistrationEvent(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, id, state string, at time.Time) error {
+	_, err := appendTaskEvent(ctx, tx, key, "", id, "registration_"+state, state, at)
+	return err
+}
+
+// ExpireRuntimeRegistrations closes one bounded batch for the oldest pending project.
+func (s *Schema) ExpireRuntimeRegistrations(ctx context.Context, tenant string) (int64, error) {
+	key := storage.ProjectKey{Tenant: tenant}
+	err := s.pool.QueryRow(ctx, `SELECT project_id FROM mantis.agent_registrations
+		WHERE tenant_id=$1 AND state IN ('pending','approved') AND expires_at<=clock_timestamp()
+		ORDER BY expires_at,registration_id LIMIT 1`, tenant).Scan(&key.Project)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		_, now, err := lockTaskProject(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `UPDATE mantis.agent_registrations SET state='expired',updated_at=$3
+			WHERE tenant_id=$1 AND project_id=$2 AND registration_id IN (
+				SELECT registration_id FROM mantis.agent_registrations WHERE tenant_id=$1 AND project_id=$2
+				AND state IN ('pending','approved') AND expires_at<=$3 ORDER BY expires_at,registration_id LIMIT $4
+			) RETURNING registration_id`, key.Tenant, key.Project, now, storage.RegistrationPageSize)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := appendRegistrationEvent(ctx, tx, key, id, registrationExpired, now); err != nil {
+				return err
+			}
+		}
+		count = int64(len(ids))
+		return nil
+	})
+	return count, err
+}

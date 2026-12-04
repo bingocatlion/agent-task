@@ -22,7 +22,7 @@ type mantisAcceptancePlatform struct {
 	url, token, project, workflow, runner, existingRun, existingKey string
 }
 
-func verifyMantisSDKContract(t *testing.T, ctx context.Context, path, hubURL string,
+func verifyMantisSDKContract(t *testing.T, ctx context.Context, path, hubURL, ownerToken string,
 	runHub func(string, ...string) []byte, platform mantisAcceptancePlatform,
 ) {
 	t.Helper()
@@ -77,6 +77,7 @@ func verifyMantisSDKContract(t *testing.T, ctx context.Context, path, hubURL str
 	env := append(os.Environ(),
 		"MANTIS_WIRE_HUB_URL="+hubURL,
 		"MANTIS_WIRE_HUB_PROJECT="+hubProject,
+		"MANTIS_WIRE_OWNER_TOKEN="+ownerToken,
 		"MANTIS_WIRE_READER_TOKEN="+reader.Token,
 		"MANTIS_WIRE_OUTSIDER_TOKEN="+outsider.Token,
 		"MANTIS_WIRE_EXPIRED_TOKEN="+expired.Token,

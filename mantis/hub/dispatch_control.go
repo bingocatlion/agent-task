@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"mantis.local/mantis/hub/storage/sqlite"
 )
 
 // DispatchControlInput identifies an existing dispatch. The execution server,
@@ -14,10 +16,6 @@ type DispatchControlInput struct {
 	Project   string `json:"project"`
 	RequestID string `json:"request_id"`
 	Action    string `json:"action"`
-}
-
-func (d Dispatch) Terminal() bool {
-	return d.Status == "succeeded" || d.Status == "failed" || d.Status == "cancelled"
 }
 
 // BeginDispatchControl records cancellation intent before any platform write.
@@ -30,7 +28,7 @@ func (s *Store) BeginDispatchControl(ctx context.Context, owner Actor, in Dispat
 		if err != nil || d.Terminal() || d.CancelRequested || in.Action != "cancel" {
 			return d.Dispatch, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE dispatches SET cancel_requested=1 WHERE project=? AND request_id=?`, in.Project, in.RequestID); err != nil {
+		if err := sqlite.RequestRunnerCancellation(ctx, tx, in.Project, in.RequestID); err != nil {
 			return d.Dispatch, err
 		}
 		d.CancelRequested = true
@@ -78,7 +76,7 @@ func (s *Store) ApplyVerifiedDispatchResult(ctx context.Context, actor Actor, in
 		if err != nil {
 			return Dispatch{}, err
 		}
-		if d.agent != actor.ID || d.RunID != in.RunID {
+		if d.AgentID != actor.ID || d.RunID != in.RunID {
 			return Dispatch{}, fault("CONFLICT", "The observed run does not belong to this dispatch Agent.")
 		}
 		if d.Terminal() {
@@ -115,9 +113,8 @@ func (s *Store) RequeueSettledDispatch(ctx context.Context, owner Actor, in Disp
 			d.Key != verified.Key || d.RunID != verified.RunID || d.Status != verified.Status {
 			return Dispatch{}, fault("CONFLICT", "Retry requires verified failed or cancelled execution and released occupancy.")
 		}
-		var status string
-		var attempt int
-		if err := tx.QueryRowContext(ctx, `SELECT status,attempt FROM tasks WHERE id=?`, d.TaskID).Scan(&status, &attempt); err != nil {
+		status, attempt, err := sqlite.ReadRunnerTaskState(ctx, tx, d.TaskID)
+		if err != nil {
 			return Dispatch{}, err
 		}
 		if attempt != d.Attempt || (status != "blocked" && status != "todo") {
@@ -126,7 +123,7 @@ func (s *Store) RequeueSettledDispatch(ctx context.Context, owner Actor, in Disp
 		if status == "todo" {
 			return d.Dispatch, nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status='todo' WHERE id=?`, d.TaskID); err != nil {
+		if err := sqlite.RequeueRunnerTask(ctx, tx, d.TaskID); err != nil {
 			return Dispatch{}, err
 		}
 		return d.Dispatch, event(ctx, tx, in.Project, d.TaskID, owner.ID, "dispatch_retry_enabled", "todo", s.now().UnixMilli())
@@ -167,16 +164,13 @@ func recordDispatchObservation(ctx context.Context, tx *sql.Tx, actor Actor, d *
 		return fault("VALIDATION", "Platform observation must identify a live or terminal run.")
 	}
 	if d.Terminal() {
-		var current, active bool
-		err := tx.QueryRowContext(ctx, `SELECT status='doing' AND attempt=? AND coalesce(claimed_by,'')=?,
-			coalesce(lease_until>?,0) AND EXISTS(SELECT 1 FROM agents WHERE id=? AND revoked IS NULL AND expires>?)
-			FROM tasks WHERE id=?`, d.Attempt, d.agent, now, d.agent, now, d.TaskID).Scan(&current, &active)
+		current, active, err := sqlite.ReadRunnerObservationAuthority(ctx, tx, in.Project, d.RunnerDispatchRecord, now)
 		if err != nil {
 			return err
 		}
 		observed.Project = in.Project
 		if current && active && !authorityLost {
-			if err := finishDispatch(ctx, tx, Actor{ID: d.agent}, d.Dispatch, observed, now); err != nil {
+			if err := finishDispatch(ctx, tx, Actor{ID: d.AgentID}, d.Dispatch, observed, now); err != nil {
 				return err
 			}
 		} else {
@@ -190,38 +184,24 @@ func recordDispatchObservation(ctx context.Context, tx *sql.Tx, actor Actor, d *
 			}
 		}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE dispatches SET status=?,run_id=?,release_pending=? WHERE project=? AND request_id=?`,
-		d.Status, d.RunID, d.ReleasePending, in.Project, in.RequestID)
+	err := sqlite.UpdateRunnerObservation(ctx, tx, in.Project, in.RequestID, d.Dispatch)
+	if err == nil && d.Terminal() {
+		err = sqlite.CompleteRunnerOutbox(ctx, tx, in.Project, in.RequestID)
+	}
 	return err
 }
 
 func releaseDispatchOccupancy(ctx context.Context, tx *sql.Tx, owner Actor, d *storedDispatch, in DispatchControlInput, now int64) error {
-	result, err := tx.ExecContext(ctx, `UPDATE tasks SET status='blocked',claimed_by=NULL,claim_token=NULL,lease_until=NULL
-		WHERE id=? AND status='doing' AND attempt=? AND claimed_by=?`, d.TaskID, d.Attempt, d.agent)
+	changed, err := sqlite.ReleaseRunnerTaskOccupancy(ctx, tx, d.RunnerDispatchRecord)
 	if err != nil {
 		return err
 	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if changed == 1 {
+	if changed {
 		if err := event(ctx, tx, in.Project, d.TaskID, owner.ID, "dispatch_occupancy_released", "blocked", now); err != nil {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE dispatches SET release_pending=0 WHERE project=? AND request_id=?`, in.Project, in.RequestID)
+	err = sqlite.ResolveRunnerRelease(ctx, tx, in.Project, in.RequestID)
 	d.ReleasePending = false
-	return err
-}
-
-func recordDispatchRevocation(ctx context.Context, tx *sql.Tx, owner, agent string, now int64) error {
-	const pending = `agent_id=? AND dispatch_key GLOB '` + keyedDispatchPrefix + `*'
-		AND status IN ('submitting','running','unresolved') AND cancel_requested=0`
-	if _, err := tx.ExecContext(ctx, `INSERT INTO events(project,task_id,actor,kind,status,created)
-		SELECT project,task_id,?,'dispatch_authority_revoked',status,? FROM dispatches WHERE `+pending, owner, now, agent); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE dispatches SET cancel_requested=1 WHERE `+pending, agent)
 	return err
 }

@@ -331,6 +331,9 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	if pushChannel(bot) {
 		return s.processPush(ctx, item, bot, content, beforeSend)
 	}
+	if item.SourceType == domain.NotificationSourceHub {
+		return s.processHubWeCom(ctx, *item, bot, content)
+	}
 	if item.Origin == domain.NotificationOriginChat {
 		err = s.sendWeComOrigin(ctx, bot, *item, content, beforeSend)
 	} else {

@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "version": 7,
+  "collections": [
+    {
+      "name": "runner_bindings",
+      "id": {"tenant": "string", "project": "string", "binding": "string"},
+      "required": {"value": "object"}
+    },
+    {
+      "name": "runner_dispatches",
+      "id": {"tenant": "string", "project": "string", "request": "string"},
+      "required": {"value": "object", "agent": "string", "credential_digest": "string", "fingerprint": "string", "generation": "integer"}
+    }
+  ],
+  "indexes": [
+    {"collection": "runner_bindings", "name": "runner_binding_target", "keys": ["_id.tenant", "_id.project", "value.baseurl", "value.platformproject", "value.workflowid"]},
+    {"collection": "runner_dispatches", "name": "runner_task_attempt", "keys": ["_id.tenant", "_id.project", "value.taskid", "value.attempt"]},
+    {"collection": "runner_dispatches", "name": "runner_dispatch_key", "keys": ["_id.tenant", "value.key"]},
+    {"collection": "runner_dispatches", "name": "runner_outbox_due", "keys": ["_id.tenant", "value.target.baseurl", "work.until", "_id.project", "_id.request"], "non_unique": true}
+  ]
+}

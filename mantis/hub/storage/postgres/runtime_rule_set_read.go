@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+type runtimeRuleSelection struct {
+	storage.RuleSetSelection
+	layer int
+}
+
+func requireRuntimeRuleRepository(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, repo string) error {
+	if repo == "" {
+		return nil
+	}
+	if !identifier.MatchString(repo) {
+		return claimFault("VALIDATION", "Use a valid repository binding ID.")
+	}
+	var found bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.repository_bindings WHERE tenant_id=$1 AND project_id=$2 AND id=$3)`,
+		key.Tenant, key.Project, repo).Scan(&found)
+	if err == nil && !found {
+		return claimFault("NOT_FOUND", "Repository not found in this project.")
+	}
+	return err
+}
+
+func authorizeRuntimeRuleScope(ctx context.Context, tx pgx.Tx, tenant, token string, scope storage.RuleSetScope) (storage.RuntimeActor, error) {
+	if scope.Project == "" {
+		if scope.RepositoryID != "" {
+			return storage.RuntimeActor{}, claimFault("VALIDATION", "Supply the project for the selected repository.")
+		}
+		return requireRuntimeOwner(ctx, tx, tenant, token)
+	}
+	key := storage.ProjectKey{Tenant: tenant, Project: scope.Project}
+	actor, _, err := runtimeProjectReader(ctx, tx, key, token)
+	if err != nil {
+		return actor, err
+	}
+	return actor, requireRuntimeRuleRepository(ctx, tx, key, scope.RepositoryID)
+}
+
+func readRuntimeRuleSelections(ctx context.Context, tx pgx.Tx, tenant string, scope storage.RuleSetScope, slug string) ([]runtimeRuleSelection, error) {
+	const latest = `(SELECT MAX(r.release) FROM mantis.rule_set_releases r WHERE r.tenant_id=s.tenant_id AND r.slug=s.slug)`
+	query := `SELECT s.slug,s.name,'',s.is_global,0,COALESCE(` + latest + `,0),0
+		FROM mantis.rule_sets s WHERE s.tenant_id=$1 AND ($2='' OR s.slug=$2) ORDER BY s.slug COLLATE "C"`
+	args := []any{tenant, slug}
+	if scope.Project != "" {
+		query = `WITH selected AS (
+			SELECT s.slug,s.name,'' AS repository_id,s.is_global,COALESCE(b.priority,0) AS priority,
+				COALESCE(b.pinned_release,` + latest + `) AS release,0 AS layer
+			FROM mantis.rule_sets s LEFT JOIN mantis.project_rule_sets b
+				ON b.tenant_id=s.tenant_id AND b.slug=s.slug AND b.project_id=$2 AND b.repository_id=''
+			WHERE s.tenant_id=$1 AND s.is_global AND ($4='' OR s.slug=$4)
+			UNION ALL
+			SELECT s.slug,s.name,b.repository_id,s.is_global,b.priority,COALESCE(b.pinned_release,` + latest + `),
+				CASE WHEN b.repository_id='' THEN 1 ELSE 2 END
+			FROM mantis.project_rule_sets b JOIN mantis.rule_sets s ON s.tenant_id=b.tenant_id AND s.slug=b.slug
+			WHERE b.tenant_id=$1 AND b.project_id=$2 AND ($4='' OR s.slug=$4)
+				AND ((b.repository_id='' AND NOT s.is_global) OR (b.repository_id<>'' AND b.repository_id=$3))
+			)
+			SELECT slug,name,repository_id,is_global,priority,release,layer FROM selected
+			WHERE release IS NOT NULL ORDER BY layer,priority,slug COLLATE "C"`
+		args = []any{tenant, scope.Project, scope.RepositoryID, slug}
+	}
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []runtimeRuleSelection
+	for rows.Next() {
+		var r runtimeRuleSelection
+		if err := rows.Scan(&r.RuleSet, &r.Name, &r.RepositoryID, &r.Global, &r.Priority, &r.Release, &r.layer); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Schema) ListRuntimeRuleSets(ctx context.Context, tenant, token string, scope storage.RuleSetScope) ([]storage.RuleSetSelection, error) {
+	var out []storage.RuleSetSelection
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		if _, err := authorizeRuntimeRuleScope(ctx, tx, tenant, token, scope); err != nil {
+			return err
+		}
+		selected, err := readRuntimeRuleSelections(ctx, tx, tenant, scope, "")
+		if err != nil {
+			return err
+		}
+		out = ruleSelections(selected)
+		return nil
+	})
+	return out, err
+}
+
+func readRuntimeRuleFiles(ctx context.Context, tx pgx.Tx, tenant, slug string, release int, draft, includeLabels bool) ([]storage.RuleFileVersion, error) {
+	query := `SELECT v.payload FROM mantis.rule_file_versions v
+		JOIN mantis.rule_set_release_files f USING(tenant_id,slug,logical_path,target,selector,version)
+		WHERE v.tenant_id=$1 AND v.slug=$2 AND ($3 OR v.selector='[]') AND f.release=$4`
+	args := []any{tenant, slug, includeLabels, release}
+	if draft {
+		query = `SELECT v.payload FROM mantis.rule_file_versions v
+			WHERE v.tenant_id=$1 AND v.slug=$2 AND ($3 OR v.selector='[]') AND v.version=(
+				SELECT MAX(d.version) FROM mantis.rule_file_versions d WHERE
+					(d.tenant_id,d.slug,d.logical_path,d.target,d.selector)=(v.tenant_id,v.slug,v.logical_path,v.target,v.selector))`
+		args = args[:3]
+	}
+	rows, err := tx.Query(ctx, query+` ORDER BY v.logical_path COLLATE "C",v.target COLLATE "C",v.selector COLLATE "C"`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []storage.RuleFileVersion{}
+	for rows.Next() {
+		var raw string
+		var file storage.RuleFileVersion
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(raw), &file); err != nil {
+			return nil, err
+		}
+		out = append(out, file)
+	}
+	return out, rows.Err()
+}
+
+func readRuntimeRuleDefaults(ctx context.Context, tx pgx.Tx, tenant, slug string, release int) (string, error) {
+	var raw string
+	err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT default_vars FROM mantis.rule_set_releases r
+		WHERE r.tenant_id=s.tenant_id AND r.slug=s.slug AND r.release=$3),s.default_vars)
+		FROM mantis.rule_sets s WHERE s.tenant_id=$1 AND s.slug=$2`, tenant, slug, release).Scan(&raw)
+	return raw, err
+}
+
+func authorizeRuntimeRuleSetQuery(ctx context.Context, tx pgx.Tx, tenant, token string, in storage.RuleSetQuery) (storage.RuntimeActor, storage.RuleSetScope, error) {
+	if !in.Draft {
+		actor, err := authorizeRuntimeRuleScope(ctx, tx, tenant, token, in.RuleSetScope)
+		return actor, in.RuleSetScope, err
+	}
+	key := storage.ProjectKey{Tenant: tenant, Project: in.Project}
+	actor, err := authorizeRuntimeRuleGrant(ctx, tx, key, token, storage.RuleSetResource, in.RuleSet, storage.EditRuleDraft)
+	if err != nil {
+		return actor, in.RuleSetScope, err
+	}
+	if actor.Owner {
+		actor, err := authorizeRuntimeRuleScope(ctx, tx, tenant, token, in.RuleSetScope)
+		return actor, in.RuleSetScope, err
+	}
+	if key.Project == "" {
+		key.Project = actor.Project
+	}
+	err = requireRuntimeRuleRepository(ctx, tx, key, in.RepositoryID)
+	return actor, storage.RuleSetScope{}, err
+}
+
+func (s *Schema) ReadRuntimeRuleSet(ctx context.Context, tenant, token string, in storage.RuleSetQuery) (storage.RuleSetDetails, error) {
+	var out storage.RuleSetDetails
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		actor, scope, err := authorizeRuntimeRuleSetQuery(ctx, tx, tenant, token, in)
+		if err != nil {
+			return err
+		}
+		selected, err := readRuntimeRuleSelections(ctx, tx, tenant, scope, in.RuleSet)
+		if err != nil {
+			return err
+		}
+		if len(selected) == 0 {
+			return claimFault("NOT_FOUND", "Rule set not found in the requested scope.")
+		}
+		selection := selected[len(selected)-1].RuleSetSelection
+		if !in.Draft && (selection.Release == 0 || in.Release > selection.Release) {
+			return claimFault("NOT_FOUND", "Rule set release not found in the requested scope.")
+		}
+		if in.Release > 0 {
+			selection.Release = in.Release
+		}
+		files, err := readRuntimeRuleFiles(ctx, tx, tenant, selection.RuleSet, selection.Release, in.Draft, actor.Owner || in.Draft)
+		if err != nil {
+			return err
+		}
+		out = storage.RuleSetDetails{RuleSetSelection: selection, Draft: in.Draft, Files: files}
+		if in.Draft {
+			out.DraftDigest, err = storage.RuleDraftDigest(files)
+			if err != nil {
+				return err
+			}
+		}
+		raw, err := readRuntimeRuleDefaults(ctx, tx, tenant, selection.RuleSet, selection.Release)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(raw), &out.DefaultVars)
+	})
+	return out, err
+}
+
+func (s *Schema) ReadRuntimeRuleRendering(ctx context.Context, key storage.ProjectKey, token, repo, task, target string) (storage.RuntimeRuleRendering, error) {
+	var out storage.RuntimeRuleRendering
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		actor, _, err := runtimeProjectReader(ctx, tx, key, token)
+		if err != nil {
+			return err
+		}
+		out, err = readRuntimeRuleRenderingInTx(ctx, tx, key, actor, repo, task, target)
+		return err
+	})
+	return out, err
+}
+
+func readRuntimeRuleRenderingInTx(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, actor storage.RuntimeActor, repo, task, target string) (storage.RuntimeRuleRendering, error) {
+	var out storage.RuntimeRuleRendering
+	selectedRepo, labels, err := readRuntimeRuleTaskContext(ctx, tx, key, repo, task)
+	if err != nil {
+		return out, err
+	}
+	if err := requireRuntimeRuleRepository(ctx, tx, key, selectedRepo); err != nil {
+		return out, err
+	}
+	out.LegacyRules, err = readRuntimeLegacyRules(ctx, tx, key)
+	if err != nil {
+		return out, err
+	}
+	out.Variables, err = readRuntimeRuleVariables(ctx, tx, key)
+	if err != nil {
+		return out, err
+	}
+	out.DefaultBranch, err = readRuntimeRuleDefaultBranch(ctx, tx, key, actor, selectedRepo)
+	if err != nil {
+		return out, err
+	}
+	out.Blocks, err = readRuntimeEffectiveRuleBlocks(ctx, tx, key, selectedRepo, target, labels)
+	return out, err
+}
+
+func readRuntimeRuleTaskContext(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, repo, task string) (string, []string, error) {
+	if task == "" {
+		return repo, nil, nil
+	}
+	var sourceRepo string
+	var labels []string
+	err := tx.QueryRow(ctx, `SELECT t.labels,COALESCE(p.repository_id,'')
+		FROM mantis.tasks t LEFT JOIN mantis.plan_sources p USING(tenant_id,project_id,change_key)
+		WHERE t.tenant_id=$1 AND t.project_id=$2 AND t.id=$3`, key.Tenant, key.Project, task).Scan(&labels, &sourceRepo)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, claimFault("NOT_FOUND", "Task not found.")
+	}
+	if sourceRepo != "" {
+		if repo != "" && repo != sourceRepo {
+			return "", nil, claimFault("VALIDATION", "The selected task belongs to a different repository.")
+		}
+		repo = sourceRepo
+	}
+	return repo, labels, err
+}
+
+func readRuntimeRuleDefaultBranch(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, actor storage.RuntimeActor, repo string) (string, error) {
+	if repo == "" {
+		return "", nil
+	}
+	ref := storage.RuntimeRepositoryRef{ProjectKey: key, RepositoryID: repo}
+	access, err := readRuntimeRefVisibility(ctx, tx, ref, actor)
+	if err != nil {
+		return "", err
+	}
+	inventory, err := readRuntimeBranchInventory(ctx, tx, ref)
+	if err != nil || (access.restricted && !access.branches[inventory.DefaultBranch]) {
+		return "", err
+	}
+	return inventory.DefaultBranch, nil
+}
+
+func readRuntimeEffectiveRuleBlocks(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, repo, target string, labels []string) ([]storage.RuntimeRuleBlock, error) {
+	catalog, err := readRuntimeRuleSelections(ctx, tx, key.Tenant, storage.RuleSetScope{Project: key.Project, RepositoryID: repo}, "")
+	if err != nil {
+		return nil, err
+	}
+	var phases [4][]storage.RuntimeRuleBlock
+	for _, set := range catalog {
+		files, err := readRuntimeRuleFiles(ctx, tx, key.Tenant, set.RuleSet, set.Release, false, len(labels) > 0)
+		if err != nil {
+			return nil, err
+		}
+		defaults, err := readRuntimeRuleDefaults(ctx, tx, key.Tenant, set.RuleSet, set.Release)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			if file.Target != "all" && file.Target != target {
+				continue
+			}
+			phase := 0
+			if len(file.AppliesToLabels) > 0 {
+				if !slices.ContainsFunc(file.AppliesToLabels, func(label string) bool { return slices.Contains(labels, label) }) {
+					continue
+				}
+				phase = 3
+			} else if file.Target != "all" {
+				phase = 1
+			}
+			phases[phase] = append(phases[phase], storage.RuntimeRuleBlock{File: file, Selection: set.RuleSetSelection, Layer: set.layer, Defaults: defaults})
+		}
+	}
+	phases[2], err = readRuntimeRuleOverrides(ctx, tx, key, repo, target)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(phases[:]...), nil
+}

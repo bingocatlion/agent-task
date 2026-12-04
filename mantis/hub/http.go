@@ -12,17 +12,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"mantis.local/mantis/hub/storage"
 )
 
+const hubAPIVersion = "v1"
+
 // APIPrefix selects the Hub API without colliding with LoopForge platform tasks.
-const APIPrefix = "/api/hub/v1"
+const APIPrefix = "/api/hub/" + hubAPIVersion
 
 type actorContext struct{}
 type empty struct{}
-type reviewReply struct {
-	Acknowledged int `json:"acknowledged"`
-}
 
 type httpAPI struct {
 	store           *Store
@@ -50,17 +49,35 @@ func newHandler(api *httpAPI) (http.Handler, error) {
 		return nil, errors.New("MANTIS_OWNER_TOKEN must have at least 32 non-whitespace characters")
 	}
 	store := api.store
+	registry := registerHubTools(store)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	mux.Handle("/mcp", api.withActor(api.mcpHandler()))
-	mux.HandleFunc("POST "+APIPrefix+"/agents/enroll", action(func(ctx context.Context, _ Actor, in EnrollInput) (IssuedAgent, error) { return store.Enroll(ctx, in) }))
-	mux.Handle(APIPrefix+"/", api.withActor(api.restRoutes()))
+	mux.Handle(hubMCPPath, api.withActor(accessMCP, registry.handler()))
+	mux.Handle("GET "+APIPrefix+"/capabilities", api.withActor(accessREST, readResponse(func(ctx context.Context, actor Actor, _ *http.Request) (Capabilities, error) {
+		capabilities, err := registry.capabilities(ctx, actor)
+		capabilities.RegistrationApproval = actor.Owner
+		capabilities.CredentialLifecycle = actor.Owner
+		capabilities.IndependentCredentials = actor.Owner
+		capabilities.CredentialChannels = actor.Owner
+		capabilities.AgentProjectGrants = actor.Owner
+		capabilities.CredentialPermissions = actor.Owner
+		return capabilities, err
+	})))
+	rest := api.restRoutes()
+	registerEnrollmentRoutes(mux, rest, store)
+	mux.Handle(APIPrefix+"/", api.withActor(accessREST, rest))
 	return mux, nil
 }
 
-func (a *httpAPI) withActor(next http.Handler) http.Handler {
+func (a *httpAPI) withActor(channel string, next http.Handler) http.Handler {
+	return withHubActor(channel, next, func(ctx context.Context, token string) (Actor, error) {
+		return a.store.Authenticate(ctx, token, a.ownerKey)
+	})
+}
+
+func withHubActor(channel string, next http.Handler, authenticate func(context.Context, string) (Actor, error)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		defer func() {
@@ -71,12 +88,26 @@ func (a *httpAPI) withActor(next http.Handler) http.Handler {
 			writeFault(w, fault("UNAUTHORIZED", "Bearer authentication is required."))
 			return
 		}
-		actor, err := a.store.Authenticate(r.Context(), token, a.ownerKey)
+		ctx := storage.WithCredentialRequestChannel(r.Context(), channel)
+		actor, err := authenticate(ctx, token)
+		if r.Context().Err() != nil {
+			return
+		}
 		if err != nil {
 			writeFault(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), actorContext{}, actor)))
+		releaseCredential, permitted := permitHubCredential(w, r, token)
+		if !permitted {
+			return
+		}
+		defer releaseCredential()
+		if channel == accessMCP && !boundMCPBody(w, r) {
+			return
+		}
+		actor.accessChannel = channel
+		r = r.WithContext(context.WithValue(ctx, actorContext{}, actor))
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -85,38 +116,66 @@ func getActor(ctx context.Context) Actor {
 	return actor
 }
 
-func (a *httpAPI) restRoutes() http.Handler {
+func (a *httpAPI) restRoutes() *http.ServeMux {
 	s := a.store
 	m := http.NewServeMux()
-	m.HandleFunc("GET "+APIPrefix+"/whoami", read(func(_ context.Context, a Actor, _ *http.Request) (Actor, error) { return a, nil }))
-	m.HandleFunc("POST "+APIPrefix+"/whoami", action(s.Identify))
-	m.HandleFunc("POST "+APIPrefix+"/agents/enrollment", action(s.CreateEnrollment))
+	m.HandleFunc("GET "+APIPrefix+"/storage/identity", read(func(ctx context.Context, actor Actor, _ *http.Request) (storage.Identity, error) {
+		return s.StorageIdentity(ctx, actor)
+	}))
+	m.HandleFunc("GET "+APIPrefix+"/whoami", readResponse(func(ctx context.Context, actor Actor, _ *http.Request) (IdentityReport, error) {
+		return s.ReportIdentity(ctx, actor, PresenceInput{})
+	}))
+	m.HandleFunc("POST "+APIPrefix+"/whoami", action(s.ReportIdentity))
 	m.HandleFunc("POST "+APIPrefix+"/agents/{id}/rotate", read(func(ctx context.Context, a Actor, r *http.Request) (IssuedAgent, error) {
 		return s.RotateAgent(ctx, a, r.PathValue("id"))
 	}))
+	registerAgentCredentialRoutes(m, s.RotateCredentials, s.RenewCredentials)
+	registerIndependentCredentials(m, s)
+	registerProjectGrantRoutes(m, s)
 	m.HandleFunc("GET "+APIPrefix+"/projects", read(func(ctx context.Context, a Actor, _ *http.Request) ([]Project, error) { return s.Projects(ctx, a) }))
 	m.HandleFunc("POST "+APIPrefix+"/projects", action(s.CreateProject))
+	m.HandleFunc("POST "+APIPrefix+"/repositories", action(s.LinkRepository))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/repositories", read(func(ctx context.Context, actor Actor, r *http.Request) ([]RepositoryBinding, error) {
+		return s.ListRepositories(ctx, actor, r.PathValue("project"))
+	}))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/repositories/{id}", read(func(ctx context.Context, actor Actor, r *http.Request) (RepositoryBinding, error) {
+		return s.GetRepository(ctx, actor, r.PathValue("project"), r.PathValue("id"))
+	}))
+	registerRepositoryBranchRoutes(m, s)
+	registerRepositoryGraphRoutes(m, s)
+
 	m.HandleFunc("POST "+APIPrefix+"/agents", action(s.CreateAgent))
+	m.HandleFunc("POST "+APIPrefix+"/reviewers", action(s.CreateReviewer))
 	m.HandleFunc("DELETE "+APIPrefix+"/agents/{id}", read(func(ctx context.Context, a Actor, r *http.Request) (empty, error) {
 		return empty{}, s.RevokeAgent(ctx, a, r.PathValue("id"))
 	}))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks", read(func(ctx context.Context, a Actor, r *http.Request) ([]Task, error) {
 		return s.ListTasks(ctx, a, r.PathValue("project"))
 	}))
-	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks/{task}", read(func(ctx context.Context, a Actor, r *http.Request) (TaskDetail, error) {
-		return s.GetTask(ctx, a, r.PathValue("project"), r.PathValue("task"))
-	}))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks/{task}", readCredentialTask(s.GetTask))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks/{task}/dispatch", read(func(ctx context.Context, actor Actor, r *http.Request) (TaskDispatchView, error) {
 		return s.TaskDispatch(ctx, actor, r.PathValue("project"), r.PathValue("task"))
 	}))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/dispatches", read(func(ctx context.Context, actor Actor, r *http.Request) ([]ProjectDispatchView, error) {
 		return s.ProjectDispatches(ctx, actor, r.PathValue("project"))
 	}))
-	m.HandleFunc("POST "+APIPrefix+"/tasks/next", action(s.ClaimNext))
-	m.HandleFunc("POST "+APIPrefix+"/tasks/heartbeat", action(s.Heartbeat))
-	m.HandleFunc("POST "+APIPrefix+"/tasks/snapshot", action(s.SaveSnapshot))
-	m.HandleFunc("POST "+APIPrefix+"/tasks/handoff", action(s.Handoff))
-	m.HandleFunc("POST "+APIPrefix+"/tasks/review", action(s.Review))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/next", action(s.claimNextWithRules))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/claim", credentialAction("claim_task", s.ClaimTask))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/create", action(s.CreateTask))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/create-batch", action(s.CreateTasks))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/update", credentialAction("update_task", s.UpdateTask))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/reorder", action(s.ReorderTask))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/dependencies/add", action(s.AddTaskDependency))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/dependencies/remove", action(s.RemoveTaskDependency))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/resume/prepare", credentialAction("prepare_resume", s.PrepareResume))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/resume", credentialAction("resume_task", s.ResumeTask))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/heartbeat", credentialAction("heartbeat", s.heartbeatWithRules))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/notes", credentialAction("add_note", s.AddTaskNote))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/snapshot", credentialAction("save_snapshot", s.SaveSnapshot))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/release", credentialAction("release_task", s.ReleaseTask))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/handoff", credentialAction("handoff", s.Handoff))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/review", credentialAction("review_task", s.Review))
+	m.HandleFunc("POST "+APIPrefix+"/tasks/review-batch", action(s.ReviewBatch))
 	m.HandleFunc("POST "+APIPrefix+"/dispatches/bindings", action(s.PutDispatchBinding))
 	m.HandleFunc("POST "+APIPrefix+"/dispatches/auto-policy", action(s.PutAutoDispatchPolicy))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/dispatch-auto", read(func(ctx context.Context, a Actor, r *http.Request) (AutoDispatchPolicy, error) {
@@ -144,49 +203,111 @@ func (a *httpAPI) restRoutes() http.Handler {
 		}))
 	}
 	m.HandleFunc("POST "+APIPrefix+"/openspec/import", action(s.Import))
-	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/changes/{change}/pending", read(func(ctx context.Context, a Actor, r *http.Request) ([]PendingTask, error) {
-		return s.Pending(ctx, a, r.PathValue("project"), r.PathValue("change"))
+	m.HandleFunc("POST "+APIPrefix+"/openspec/import/preview", action(s.PreviewPlanBundle))
+	m.HandleFunc("POST "+APIPrefix+"/openspec/import/apply", action(s.ApplyPlanBundle))
+	m.HandleFunc("POST "+APIPrefix+"/openspec/stages", action(s.StartPlanStage))
+	m.HandleFunc("POST "+APIPrefix+"/openspec/stages/files", action(s.PutPlanStageFile))
+	m.HandleFunc("POST "+APIPrefix+"/openspec/stages/preview", action(s.PreviewPlanStage))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/changes/{change}/imports", read(func(ctx context.Context, actor Actor, r *http.Request) ([]PlanImportHistoryEntry, error) {
+		return s.PlanImportHistory(ctx, actor, PlanImportHistoryInput{Project: r.PathValue("project"), Change: r.PathValue("change")})
 	}))
-	m.HandleFunc("POST "+APIPrefix+"/openspec/ack", action(func(ctx context.Context, a Actor, in SyncInput) (reviewReply, error) {
-		n, err := s.Acknowledge(ctx, a, in)
-		return reviewReply{n}, err
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/changes/{change}/import-conflicts", read(func(ctx context.Context, actor Actor, r *http.Request) ([]PlanImportConflict, error) {
+		return s.PlanImportConflicts(ctx, actor, PlanImportHistoryInput{Project: r.PathValue("project"), Change: r.PathValue("change")})
 	}))
-	m.HandleFunc("POST "+APIPrefix+"/openspec/conflict", action(func(ctx context.Context, a Actor, in SyncInput) (reviewReply, error) {
-		n, err := s.RecordWritebackConflict(ctx, a, in)
-		return reviewReply{n}, err
-	}))
+	m.HandleFunc("POST "+APIPrefix+"/openspec/import/conflicts/review", action(s.ReviewPlanImportConflict))
+	registerWritebackRoutes(m, s)
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/agents", read(func(ctx context.Context, a Actor, r *http.Request) ([]Presence, error) {
 		return s.Agents(ctx, a, r.PathValue("project"))
 	}))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/plans", read(func(ctx context.Context, a Actor, r *http.Request) ([]Plan, error) {
 		return s.Plans(ctx, a, r.PathValue("project"))
 	}))
-	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/events", read(func(ctx context.Context, a Actor, r *http.Request) (EventPage, error) {
-		var after int64
-		if query := r.URL.Query().Get("after"); query != "" {
-			value, err := strconv.ParseInt(query, 10, 64)
-			if err != nil {
-				return EventPage{}, fault("VALIDATION", "Invalid event cursor.")
-			}
-			after = value
-		}
-		return s.Events(ctx, a, r.PathValue("project"), after)
-	}))
-	m.HandleFunc("POST "+APIPrefix+"/documents", action(s.PutDocument))
+	registerProjectEventRoutes(m, s.SnapshotProject, s.Events, s.streamEventPage)
+	m.HandleFunc("POST "+APIPrefix+"/documents", credentialAction("put_document", s.PutDocument))
 	m.HandleFunc("POST "+APIPrefix+"/documents/list", action(s.ListDocuments))
-	m.HandleFunc("POST "+APIPrefix+"/documents/get", action(s.GetDocument))
+	m.HandleFunc("POST "+APIPrefix+"/documents/get", credentialAction("get_document", s.GetDocument))
 	m.HandleFunc("POST "+APIPrefix+"/rules", action(s.PublishRule))
 	m.HandleFunc("POST "+APIPrefix+"/rules/bind", action(s.BindRule))
 	m.HandleFunc("POST "+APIPrefix+"/rules/resolve", action(s.Rules))
-	m.HandleFunc("POST "+APIPrefix+"/memory", action(s.PutMemory))
+	m.HandleFunc("POST "+APIPrefix+"/rules/workspaces/status", action(s.GetRuleSyncStatus))
+	m.HandleFunc("POST "+APIPrefix+"/rules/workspaces/sync", action(s.ReportRuleSync))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/rule-sync-receipts", read(func(ctx context.Context, actor Actor, r *http.Request) ([]RuleSyncReceipt, error) {
+		return s.ListRuleSyncReceipts(ctx, actor, projectRef{Project: r.PathValue("project")})
+	}))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/rule-sync-statuses", read(func(ctx context.Context, actor Actor, r *http.Request) ([]RuleSyncOverview, error) {
+		return s.ListRuleSyncStatuses(ctx, actor, r.PathValue("project"))
+	}))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/rule-management", read(func(ctx context.Context, actor Actor, r *http.Request) (RuleManagement, error) {
+		return s.ReadRuleManagement(ctx, actor, RuleSetScope{Project: r.PathValue("project"), RepositoryID: r.URL.Query().Get("repository_id")})
+	}))
+	m.HandleFunc("GET "+APIPrefix+"/rule-sets", read(func(ctx context.Context, actor Actor, r *http.Request) ([]RuleSetSelection, error) {
+		return s.ListRuleSets(ctx, actor, ruleSetScopeFromQuery(r))
+	}))
+	m.HandleFunc("POST "+APIPrefix+"/rule-sets", action(s.CreateRuleSet))
+	m.HandleFunc("PUT "+APIPrefix+"/rule-sets/files", action(s.PutRuleFile))
+	m.HandleFunc("POST "+APIPrefix+"/rule-sets/releases", action(s.ReleaseRuleSet))
+	m.HandleFunc("PUT "+APIPrefix+"/rule-sets/bindings", action(s.BindRuleSet))
+	m.HandleFunc("DELETE "+APIPrefix+"/rule-sets/bindings", action(s.UnbindRuleSet))
+	m.HandleFunc("PUT "+APIPrefix+"/rule-overrides", action(s.PutProjectRuleOverride))
+	m.HandleFunc("POST "+APIPrefix+"/rule-overrides/get", action(s.GetProjectRuleOverride))
+	m.HandleFunc("PUT "+APIPrefix+"/rule-grants", action(s.PutRuleGrant))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/agents/{agent}/rule-grants", read(func(ctx context.Context, actor Actor, r *http.Request) ([]RuleGrant, error) {
+		return s.ListRuleGrants(ctx, actor, RuleGrantActor{Project: r.PathValue("project"), AgentID: r.PathValue("agent")})
+	}))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/rule-variables", read(func(ctx context.Context, actor Actor, r *http.Request) (ProjectRuleVariables, error) {
+		return s.GetProjectRuleVariables(ctx, actor, projectRef{Project: r.PathValue("project")})
+	}))
+	m.HandleFunc("PUT "+APIPrefix+"/rule-variables", action(s.SetProjectRuleVariables))
+	m.HandleFunc("GET "+APIPrefix+"/rule-sets/{slug}", read(func(ctx context.Context, actor Actor, r *http.Request) (RuleSetDetails, error) {
+		in, err := ruleSetQueryFromRequest(r)
+		if err != nil {
+			return RuleSetDetails{}, err
+		}
+		return s.GetRuleSet(ctx, actor, in)
+	}))
+	m.HandleFunc("POST "+APIPrefix+"/memory", credentialAction("memory_put", s.PutMemory))
+	m.HandleFunc("POST "+APIPrefix+"/memory/get", credentialAction("memory_get", s.GetMemory))
+	m.HandleFunc("POST "+APIPrefix+"/memory/list", action(s.ListMemory))
+	m.HandleFunc("POST "+APIPrefix+"/memory/export", action(s.ExportMemory))
+	m.HandleFunc("POST "+APIPrefix+"/memory/delete", credentialAction("memory_delete", s.DeleteMemory))
+	m.HandleFunc("POST "+APIPrefix+"/memory/files", action(s.PutMemoryFile))
+	m.HandleFunc("POST "+APIPrefix+"/memory/files/get", action(s.GetMemoryFile))
+	m.HandleFunc("POST "+APIPrefix+"/memory/files/pin", action(s.PinMemoryFile))
+	m.HandleFunc("POST "+APIPrefix+"/memory/files/retention", action(s.RetainMemoryFiles))
+	m.HandleFunc("POST "+APIPrefix+"/knowledge/retention", action(s.RetainKnowledge))
+	m.HandleFunc("POST "+APIPrefix+"/memory/files/head", action(s.GetMemoryFileHead))
+	m.HandleFunc("POST "+APIPrefix+"/memory/files/sync", action(s.SyncMemoryFile))
+	m.HandleFunc("POST "+APIPrefix+"/memory/files/conflicts/list", action(s.ListMemoryFileConflicts))
+	m.HandleFunc("POST "+APIPrefix+"/memory/files/conflicts/get", action(s.GetMemoryFileConflict))
+	m.HandleFunc("POST "+APIPrefix+"/memory/files/conflicts/resolve", action(s.ResolveMemoryFileConflict))
 	m.HandleFunc("POST "+APIPrefix+"/memory/search", action(s.SearchMemory))
-	m.HandleFunc("POST "+APIPrefix+"/memory/history", action(s.MemoryHistory))
+	m.HandleFunc("POST "+APIPrefix+"/memory/search/rebuild", action(s.RebuildMemorySearch))
+	m.HandleFunc("POST "+APIPrefix+"/memory/history", credentialAction("memory_history", s.MemoryHistory))
 	return m
 }
 
+func ruleSetScopeFromQuery(r *http.Request) RuleSetScope {
+	query := r.URL.Query()
+	return RuleSetScope{Project: query.Get("project"), RepositoryID: query.Get("repository_id")}
+}
+
 func read[T any](fn func(context.Context, Actor, *http.Request) (T, error)) http.HandlerFunc {
+	return readResponse(func(ctx context.Context, actor Actor, r *http.Request) (T, error) {
+		if actor.credentialPolicy != "" {
+			var zero T
+			return zero, credentialPermissionDenied()
+		}
+		return fn(ctx, actor, r)
+	})
+}
+
+// readResponse is also used by routes that enforce an explicit credential operation.
+func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		res, err := fn(r.Context(), getActor(r.Context()), r)
+		if r.Context().Err() != nil {
+			return
+		}
 		if err != nil {
 			writeFault(w, err)
 			return
@@ -196,20 +317,44 @@ func read[T any](fn func(context.Context, Actor, *http.Request) (T, error)) http
 }
 
 func action[In, Out any](fn func(context.Context, Actor, In) (Out, error)) http.HandlerFunc {
+	return limitedAction((4<<20)+1, fn)
+}
+
+// registrationBodyLimit bounds the public invitation and proof endpoints.
+const registrationBodyLimit = 4 << 10
+
+// limitedAction uses the same JSON contract with an endpoint-specific size limit.
+func limitedAction[In, Out any](limit int64, fn func(context.Context, Actor, In) (Out, error)) http.HandlerFunc {
 	return read(func(ctx context.Context, actor Actor, r *http.Request) (Out, error) {
 		var input In
 		var zero Out
-		dec := json.NewDecoder(io.LimitReader(r.Body, (4<<20)+1))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&input); err != nil {
-			return zero, fault("VALIDATION", "Request body must match the Hub JSON contract.")
-		}
-		var extra any
-		if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-			return zero, fault("VALIDATION", "Expected exactly one JSON object.")
+		if err := decodeActionBody(r.Body, limit, &input); err != nil {
+			return zero, err
 		}
 		return fn(ctx, actor, input)
 	})
+}
+
+func decodeActionBody(body io.Reader, limit int64, input any) error {
+	limited := &io.LimitedReader{R: body, N: limit + 1}
+	dec := json.NewDecoder(limited)
+	dec.DisallowUnknownFields()
+	err := dec.Decode(input)
+	if limited.N == 0 {
+		return fault("TOO_LARGE", "Request body exceeds the Hub limit.")
+	}
+	if err != nil {
+		return fault("VALIDATION", "Request body must match the Hub JSON contract.")
+	}
+	var extra any
+	err = dec.Decode(&extra)
+	if limited.N == 0 {
+		return fault("TOO_LARGE", "Request body exceeds the Hub limit.")
+	}
+	if !errors.Is(err, io.EOF) {
+		return fault("VALIDATION", "Expected exactly one JSON object.")
+	}
+	return nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -234,7 +379,17 @@ func writeFault(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	case "VALIDATION":
 		status = http.StatusBadRequest
-	case "CONFLICT", "LEASE_LOST":
+	case "RULE_TEMPLATE":
+		status = http.StatusUnprocessableEntity
+	case "TOO_LARGE":
+		status = http.StatusRequestEntityTooLarge
+	case "UNSUPPORTED_MEDIA_TYPE":
+		status = http.StatusUnsupportedMediaType
+	case "RATE_LIMITED":
+		status = http.StatusTooManyRequests
+	case "COMMIT_UNKNOWN":
+		status = http.StatusServiceUnavailable
+	case "CONFLICT", "LEASE_LOST", "DEPS_UNMET", "NOT_CLAIMABLE", "VERSION_CONFLICT", "DEPENDENCY_CYCLE", "CURSOR_RESET", "STORAGE_FROZEN":
 		status = http.StatusConflict
 	default:
 		status = http.StatusInternalServerError
@@ -243,52 +398,22 @@ func writeFault(w http.ResponseWriter, err error) {
 	writeJSON(w, status, f)
 }
 
-type taskInput struct {
-	Project string `json:"project"`
-	TaskID  string `json:"task_id"`
-}
-
-func (a *httpAPI) mcpHandler() http.Handler {
-	s := a.store
-	srv := mcp.NewServer(&mcp.Implementation{Name: "mantis-hub", Version: "0.1.0"}, nil)
-	tool(srv, "whoami", "Return the current Hub identity.", s.Identify)
-	tool(srv, "list_projects", "List projects visible to the current identity.", func(ctx context.Context, a Actor, _ empty) ([]Project, error) { return s.Projects(ctx, a) })
-	tool(srv, "next_task", "Atomically claim the next ready task and return its resume context.", s.ClaimNext)
-	tool(srv, "heartbeat", "Renew an active task lease.", s.Heartbeat)
-	tool(srv, "save_snapshot", "Store resumable work and renew its lease.", s.SaveSnapshot)
-	tool(srv, "handoff", "Commit a handoff with a stable request_id; optionally claim another task.", s.Handoff)
-	tool(srv, "review_task", "Approve or reject a task with an Owner credential, the inspected submission revision, and a stable review request ID.", s.Review)
-	tool(srv, "get_resume_context", "Read a task, the newest snapshot and its notes.", func(ctx context.Context, a Actor, in taskInput) (TaskDetail, error) {
-		return s.GetTask(ctx, a, in.Project, in.TaskID)
-	})
-	tool(srv, "put_document", "Store a versioned project, change or task document.", s.PutDocument)
-	tool(srv, "list_documents", "List accessible document metadata.", s.ListDocuments)
-	tool(srv, "get_document", "Read a version of an accessible document.", s.GetDocument)
-	tool(srv, "get_rules", "Get the effective rules for codex, claude or cursor.", s.Rules)
-	tool(srv, "memory_put", "Save versioned project, task or private Agent memory.", s.PutMemory)
-	tool(srv, "memory_search", "Search the latest visible memory entries.", s.SearchMemory)
-	tool(srv, "memory_history", "Read the accessible versions of a memory key.", s.MemoryHistory)
-	tool(srv, "list_plans", "List imported plans in one project.", func(ctx context.Context, a Actor, in Project) ([]Plan, error) { return s.Plans(ctx, a, in.ID) })
-	tool(srv, "list_tasks", "List tasks in one project.", func(ctx context.Context, a Actor, in ClaimInput) ([]Task, error) {
-		return s.ListTasks(ctx, a, in.Project)
-	})
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-}
-
-func tool[In, Out any](srv *mcp.Server, name, description string, fn func(context.Context, Actor, In) (Out, error)) {
-	mcp.AddTool(srv, &mcp.Tool{Name: name, Description: description}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, map[string]any, error) {
-		out, err := fn(ctx, getActor(ctx), in)
-		if err == nil {
-			return nil, map[string]any{"data": out}, nil
+func ruleSetQueryFromRequest(r *http.Request) (RuleSetQuery, error) {
+	query := r.URL.Query()
+	in := RuleSetQuery{RuleSetScope: ruleSetScopeFromQuery(r), RuleSet: r.PathValue("slug")}
+	if raw := query.Get("release"); raw != "" {
+		var err error
+		in.Release, err = strconv.Atoi(raw)
+		if err != nil || in.Release < 1 {
+			return RuleSetQuery{}, fault("VALIDATION", "Release must be a positive integer.")
 		}
-		f := PublicFault(err)
-		if f.Code == "INTERNAL" {
-			slog.Error("Hub tool failed", "tool", name, "stack", string(debug.Stack()))
+	}
+	if raw := query.Get("draft"); raw != "" {
+		var err error
+		in.Draft, err = strconv.ParseBool(raw)
+		if err != nil {
+			return RuleSetQuery{}, fault("VALIDATION", "Draft must be true or false.")
 		}
-		b, encodeErr := json.Marshal(f)
-		if encodeErr != nil {
-			return nil, nil, encodeErr
-		}
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}, nil, nil
-	})
+	}
+	return in, nil
 }

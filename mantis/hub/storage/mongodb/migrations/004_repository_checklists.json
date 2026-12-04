@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "version": 4,
+  "collections": [
+    {
+      "name": "repository_bindings",
+      "id": {"tenant": "string", "project": "string", "repository": "string"},
+      "required": {"remote": "string", "openspec_root": "string"}
+    }
+  ],
+  "indexes": [
+    {"collection": "repository_bindings", "name": "repository_coordinate", "keys": ["_id.tenant", "_id.project", "remote", "openspec_root"]},
+    {"collection": "repository_bindings", "name": "repository_project_order", "keys": ["_id.tenant", "_id.project", "_id.repository"]},
+    {"collection": "plans", "name": "plan_project_change", "keys": ["_id.tenant", "_id.project", "_id.change"]},
+    {"collection": "tasks", "name": "task_checklist_lookup", "keys": ["_id.tenant", "_id.project", "value.change", "value.source", "value.key"], "non_unique": true}
+  ]
+}

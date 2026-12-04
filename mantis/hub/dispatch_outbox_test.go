@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSQLiteManualDispatchResumeReadsWhilePeerWrites(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "resume.sqlite")
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() *Store {
+		t.Helper()
+		s, err := Open(path, Options{})
+		check(err)
+		t.Cleanup(func() { check(s.Close()) })
+		return s
+	}
+	writer, peer := open(), open()
+	check(writer.Init(ctx))
+	_, err := peer.db.ExecContext(ctx, "PRAGMA busy_timeout=100")
+	check(err)
+	owner := Actor{ID: "owner", Owner: true}
+	const project = "demo"
+	_, err = writer.CreateProject(ctx, owner, Project{ID: project})
+	check(err)
+	_, err = writer.Import(ctx, owner, ImportInput{Project: project, Change: "release", Entries: []ImportEntry{
+		{Key: "1.1", Title: "Validate Runner", Fingerprint: strings.Repeat("a", 64)},
+	}})
+	check(err)
+	issued, err := writer.CreateAgent(ctx, owner, AgentInput{Project: project, Name: "Runner Agent", Scope: "write"})
+	check(err)
+	actor, err := writer.Authenticate(ctx, issued.Token, "")
+	check(err)
+	binding, err := writer.PutDispatchBinding(ctx, owner, DispatchBinding{Project: project, BaseURL: "http://127.0.0.1:7412",
+		PlatformProject: "workflows", WorkflowID: "build", RunnerID: "runner-one", Enabled: true})
+	check(err)
+	const request = "original-dispatch"
+	reserved, err := writer.ReserveKeyedDispatch(ctx, actor, DispatchInput{ClaimInput: ClaimInput{Project: project},
+		RequestID: request, BaseURL: binding.BaseURL, PlatformProject: binding.PlatformProject, WorkflowID: binding.WorkflowID})
+	check(err)
+	if reserved == nil || !reserved.KeyedCreation() {
+		t.Fatalf("expected a keyed dispatch, got %+v", reserved)
+	}
+	lock, err := writer.db.BeginTx(ctx, nil)
+	check(err)
+	defer func() { _ = lock.Rollback() }()
+	_, err = lock.ExecContext(ctx, "UPDATE dispatches SET status='unresolved' WHERE project=? AND request_id=?", project, request)
+	check(err)
+	readCtx, cancel := context.WithTimeout(ctx, time.Second)
+	resumed, err := peer.ResumeManualDispatch(readCtx, actor, project, request)
+	cancel()
+	if err != nil || resumed.Key != reserved.Key || resumed.Status != "submitting" || resumed.Start || resumed.Attempt != reserved.Attempt {
+		t.Fatalf("resume did not return the committed dispatch: %+v, %v", resumed, err)
+	}
+}
+
+func TestRunnerOutbox_PreservesPendingKeyAndFencesStaleWorker_WhenUpgradingSQL21(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "upgrade.sqlite")
+	now := time.Now()
+	options := Options{Now: func() time.Time { return now }}
+	open := func() *Store {
+		t.Helper()
+		s, err := Open(path, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := s.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return s
+	}
+	store := open()
+	scripts, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.applyMigrations(ctx, scripts[:21])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const project = "test"
+	const request = "old-request"
+	const key = "d1_old"
+	const platform = "https://platform.example"
+	const agent = "old-agent"
+	target, err := json.Marshal(DispatchBinding{Project: project, BaseURL: platform, WorkflowID: "build",
+		PlatformProject: "remote-project", RunnerID: "local-runner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := func(query string, args ...any) {
+		t.Helper()
+		if _, err := store.db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(`INSERT INTO projects(id) VALUES(?)`, project)
+	seed(`INSERT INTO agents(id,project,name,token_hash,expires) VALUES(?,?,?,?,?)`,
+		agent, project, "Existing agent", hash("synthetic-agent-secret"), now.Add(time.Hour).UnixMilli())
+	for i, status := range []string{"unresolved", "succeeded", "submitting"} {
+		suffix := strconv.Itoa(i)
+		task, id, dispatchKey := "task-"+suffix, request+"-"+suffix, key+"-"+suffix
+		if i == 2 {
+			dispatchKey = "d_legacy"
+		}
+		seed(`INSERT INTO tasks(id,project,change_key,spec_key,title,fingerprint,position,status,attempt,claimed_by,claim_token,lease_until)
+			VALUES(?,?,'old-change',?,'Pending run','old-content',?,'doing',1,?,'synthetic-lease',?)`,
+			task, project, suffix, i, agent, now.Add(runnerOutboxLease+time.Second).UnixMilli())
+		seed(`INSERT INTO dispatches(project,request_id,fingerprint,task_id,attempt,agent_id,status,dispatch_key,target_snapshot)
+			VALUES(?,?,'old-fingerprint',?,1,?,?,?,?)`, project, id, task, agent, status, dispatchKey, string(target))
+	}
+
+	upgraded, err := store.Migrate(ctx)
+	if err != nil || upgraded.Version != len(scripts) || upgraded.History[20] != before.History[20] {
+		t.Fatalf("expected an append-only migration: version=%d, err=%v", upgraded.Version, err)
+	}
+	peer := open()
+	refs, err := peer.PendingRunnerDispatches(ctx, platform)
+	if err != nil || len(refs) != 1 || refs[0].RequestID != request+"-0" {
+		t.Fatalf("expected only the ongoing keyed dispatch after upgrade: %+v, %v", refs, err)
+	}
+	ref := refs[0]
+	first, err := store.ClaimRunnerDispatch(ctx, platform, ref)
+	if err != nil || first.ClaimID == "" || first.Dispatch.Key != key+"-0" {
+		t.Fatalf("expected the original key in the first claim: %+v, %v", first.Dispatch, err)
+	}
+	if other, err := peer.ClaimRunnerDispatch(ctx, platform, ref); err != nil || other.ClaimID != "" {
+		t.Fatalf("another Hub took active outbox lease: %q, %v", other.ClaimID, err)
+	}
+	now = now.Add(runnerOutboxLease)
+	second, err := peer.ClaimRunnerDispatch(ctx, platform, ref)
+	if err != nil || second.ClaimID == "" || second.ClaimID == first.ClaimID || second.Dispatch.Key != first.Dispatch.Key {
+		t.Fatalf("peer could not reclaim the same dispatch after worker expiry: %+v, %v", second.Dispatch, err)
+	}
+	if err := store.ReleaseRunnerDispatch(ctx, ref, first.ClaimID); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Second) // The task lease has expired, but the second outbox claim is still current.
+	observation := DispatchUpdate{RunID: "original-run", Status: "succeeded"}
+	if _, err := store.ObserveRunnerDispatch(ctx, ref, first.ClaimID, observation); PublicFault(err).Code != "LEASE_LOST" {
+		t.Fatalf("the expired worker mutated execution state: %v", err)
+	}
+	if completed, err := peer.ObserveRunnerDispatch(ctx, ref, second.ClaimID, observation); err != nil || completed.Status != "succeeded" || !completed.ReleasePending {
+		t.Fatalf("the current worker could not close the dispatch: %+v, %v", completed, err)
+	}
+	var status string
+	if err := peer.db.QueryRowContext(ctx, `SELECT status FROM tasks WHERE id=?`, first.Dispatch.TaskID).Scan(&status); err != nil || status != "doing" {
+		t.Fatalf("late Runner result changed an expired task's status: %q, %v", status, err)
+	}
+	var remaining int
+	if err := peer.db.QueryRowContext(ctx, `SELECT count(*) FROM runner_dispatch_outbox`).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("terminal dispatch left a pending outbox row: %d, %v", remaining, err)
+	}
+}

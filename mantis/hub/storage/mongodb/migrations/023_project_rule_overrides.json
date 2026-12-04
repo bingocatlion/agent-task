@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "version": 23,
+  "collections": [
+    {
+      "name": "project_rule_overrides",
+      "id": {"tenant": "string", "project": "string", "repository": "string", "path": "string", "target": "string"},
+      "required": {"author": "string", "modified_at": "date", "version": "integer", "value": "object"}
+    }
+  ],
+  "indexes": [
+    {"collection": "project_rule_overrides", "name": "project_override_coordinate", "keys": ["_id.tenant", "_id.project", "_id.repository", "_id.path", "_id.target"]}
+  ]
+}

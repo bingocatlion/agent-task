@@ -3,6 +3,11 @@ package hub
 import (
 	"errors"
 	"time"
+
+	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/scylladb"
+	"mantis.local/mantis/hub/storage/sqlite"
+	"mantis.local/mantis/openspecfile/codec"
 )
 
 type Fault struct {
@@ -19,16 +24,35 @@ func PublicFault(err error) *Fault {
 	if errors.As(err, &e) {
 		return e
 	}
+	var command *storage.TaskClaimError
+	if errors.As(err, &command) {
+		return &Fault{Code: command.Code, Message: command.Message}
+	}
+	if sqlite.IsCutoverWriteBlocked(err) || errors.Is(err, scylladb.ErrTenantWriteFrozen) {
+		return &Fault{"STORAGE_FROZEN", "The Hub source database is frozen for cutover."}
+	}
+	if errors.Is(err, scylladb.ErrCommitUnknown) {
+		return &Fault{"COMMIT_UNKNOWN", "The Hub could not confirm the commit. Reuse the original request ID when retrying."}
+	}
+	if errors.Is(err, scylladb.ErrCollectionActive) || errors.Is(err, scylladb.ErrHeadChanged) {
+		return &Fault{"CONFLICT", "The tenant changed or is being maintained. Retry the request."}
+	}
 	return &Fault{"INTERNAL", "The Hub could not complete the request."}
 }
 
 type Actor struct {
-	ID             string `json:"agent_id"`
-	Project        string `json:"project,omitempty"`
-	Name           string `json:"name"`
-	Owner          bool   `json:"owner"`
-	Scope          string `json:"scope,omitempty"`
-	credentialHash string
+	ID                 string `json:"agent_id"`
+	Project            string `json:"project,omitempty"`
+	Name               string `json:"name"`
+	Owner              bool   `json:"owner"`
+	Reviewer           bool   `json:"reviewer,omitempty"`
+	Scope              string `json:"scope,omitempty"`
+	credentialHash     string
+	accessChannel      string
+	claimReceiptKey    [32]byte
+	rotationReceiptKey [32]byte
+	runtimeCredential  string
+	credentialPolicy   string
 }
 
 type Project struct {
@@ -59,7 +83,13 @@ type Task struct {
 	Priority           int              `json:"priority"`
 	ClaimedBy          string           `json:"claimed_by,omitempty"`
 	LeaseUntil         *time.Time       `json:"lease_until,omitempty"`
+	LeaseGeneration    int64            `json:"lease_generation,omitempty"`
 	Dependencies       []TaskDependency `json:"dependencies,omitempty"`
+	Version            int64            `json:"version,omitempty"`
+	Source             string           `json:"source,omitempty"`
+	Description        string           `json:"description,omitempty"`
+	Labels             []string         `json:"labels,omitempty"`
+	HumanOnly          bool             `json:"human_only,omitempty"`
 }
 
 type TaskDependency struct {
@@ -70,14 +100,7 @@ type TaskDependency struct {
 	Status    string `json:"status"`
 	Satisfied bool   `json:"satisfied"`
 }
-type Snapshot struct {
-	NextStep  string   `json:"next_step"`
-	Summary   string   `json:"summary,omitempty"`
-	Repo      string   `json:"repo,omitempty"`
-	Branch    string   `json:"branch,omitempty"`
-	Commit    string   `json:"commit,omitempty"`
-	Artifacts []string `json:"artifacts,omitempty"`
-}
+type Snapshot = storage.TaskSnapshot
 type Note struct {
 	ID      int64     `json:"id"`
 	Author  string    `json:"author"`
@@ -87,28 +110,41 @@ type Note struct {
 }
 type TaskDetail struct {
 	Task
-	SnapshotAuthor string         `json:"snapshot_author,omitempty"`
-	Snapshot       *Snapshot      `json:"snapshot,omitempty"`
-	Notes          []Note         `json:"notes"`
-	ReviewFeedback string         `json:"review_feedback,omitempty"`
-	Documents      []DocumentMeta `json:"documents,omitempty"`
+	SnapshotAuthor          string         `json:"snapshot_author,omitempty"`
+	Snapshot                *Snapshot      `json:"snapshot,omitempty"`
+	Notes                   []Note         `json:"notes"`
+	ReviewFeedback          string         `json:"review_feedback,omitempty"`
+	Documents               []DocumentMeta `json:"documents,omitempty"`
+	WorkspaceRevisionStatus string         `json:"workspace_revision_status,omitempty"`
 }
 type Claim struct {
 	TaskDetail
 	Token string `json:"claim_token"`
 }
 type ClaimInput struct {
-	Project string `json:"project"` // Project identifier.
-	Change  string `json:"change,omitempty"`
+	Project   string   `json:"project"` // Project identifier.
+	Change    string   `json:"change,omitempty"`
+	Labels    []string `json:"labels,omitempty"`
+	RequestID string   `json:"request_id,omitempty"`
 }
+
+// ClaimTaskInput selects one task in an authorized project.
+type ClaimTaskInput struct {
+	Project   string `json:"project"`
+	TaskID    string `json:"task_id"`
+	RequestID string `json:"request_id,omitempty"`
+}
+
 type LeaseInput struct {
-	Project    string `json:"project"`
-	TaskID     string `json:"task_id"`
-	ClaimToken string `json:"claim_token"`
+	Project         string `json:"project"`
+	TaskID          string `json:"task_id"`
+	ClaimToken      string `json:"claim_token"`
+	LeaseGeneration int64  `json:"lease_generation,omitempty"`
 }
 type SnapshotInput struct {
 	LeaseInput
-	Snapshot Snapshot `json:"snapshot"`
+	Snapshot  Snapshot `json:"snapshot"`
+	RequestID string   `json:"request_id,omitempty"`
 }
 type HandoffInput struct {
 	LeaseInput
@@ -119,39 +155,31 @@ type HandoffInput struct {
 	RequestID string    `json:"request_id"`
 }
 type HandoffResult struct {
-	Task TaskDetail `json:"task"`
-	Next *Claim     `json:"next"`
+	Task          TaskDetail `json:"task"`
+	Next          *Claim     `json:"next"`
+	NextLeaseLost bool       `json:"next_lease_lost,omitempty"`
 }
-type ReviewInput struct {
-	Project          string `json:"project"`
-	TaskID           string `json:"task_id"`
-	Verdict          string `json:"verdict"`
-	Note             string `json:"note,omitempty"`
-	ExpectedRevision *int   `json:"expected_submission_revision,omitempty"`
-	RequestID        string `json:"review_request_id,omitempty"`
-}
-type ImportEntry struct {
-	Key          string   `json:"key"`
-	Title        string   `json:"title"`
-	Fingerprint  string   `json:"fingerprint"`
-	Done         bool     `json:"done"`
-	Priority     int      `json:"priority,omitempty"`
-	Dependencies []string `json:"depends_on,omitempty"`
-}
+type ReviewInput = storage.ReviewRequest
+type ImportEntry = codec.Entry
 type ImportInput struct {
-	Project string        `json:"project"`
-	Change  string        `json:"change"`
-	Goal    string        `json:"goal,omitempty"`
-	Entries []ImportEntry `json:"entries"`
+	Project          string        `json:"project"`
+	Change           string        `json:"change"`
+	Goal             string        `json:"goal,omitempty"`
+	Entries          []ImportEntry `json:"entries"`
+	RepositoryID     string        `json:"repository_id,omitempty"`
+	SourceSHA256     string        `json:"source_sha256,omitempty"`
+	allowCrossChange bool
 }
-type PendingTask struct {
-	TaskID             string `json:"task_id"`
-	Key                string `json:"key"`
-	Fingerprint        string `json:"fingerprint"`
-	SubmissionRevision int    `json:"submission_revision,omitempty"`
-}
-type SyncInput struct {
-	Project string        `json:"project"`
-	Change  string        `json:"change"`
-	Tasks   []PendingTask `json:"tasks"`
+type PendingTask = storage.PendingTask
+type SyncInput = storage.SyncInput
+
+// WritebackMismatch locates a changed or missing approved entry without
+// uploading unsynchronized workspace content.
+type WritebackMismatch = storage.TaskWritebackMismatch
+
+// SyncReceipt acknowledges the reported image and approval coordinates.
+type SyncReceipt struct {
+	Acknowledged   int    `json:"acknowledged"`
+	ConfirmationID string `json:"confirmation_id,omitempty"`
+	FileSHA256     string `json:"file_sha256,omitempty"`
 }

@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "version": 13,
+  "collections": [
+    {
+      "name": "plan_documents",
+      "id": {"tenant": "string", "project": "string", "change": "string", "task": "string", "name": "string", "version": "integer"},
+      "required": {"meta": "object", "content": "binData"}
+    }
+  ],
+  "indexes": [
+    {"collection": "plan_documents", "name": "plan_document_revisions", "keys": ["_id.tenant", "_id.project", "_id.change", "_id.task", "_id.name", "_id.version"]}
+  ]
+}

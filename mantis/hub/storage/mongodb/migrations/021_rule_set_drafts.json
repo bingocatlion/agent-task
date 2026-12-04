@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "version": 21,
+  "collections": [
+    {
+      "name": "rule_sets",
+      "id": {"tenant": "string", "slug": "string"},
+      "required": {"name": "string", "global": "bool", "author": "string", "created_at": "date", "defaults": "string", "latest_release": "integer"}
+    },
+    {
+      "name": "rule_file_versions",
+      "id": {"tenant": "string", "slug": "string", "path": "string", "target": "string", "selector": "string", "version": "integer"},
+      "required": {"value": "object"}
+    }
+  ],
+  "indexes": [
+    {"collection": "rule_sets", "name": "ruleset_tenant_slug", "keys": ["_id.tenant", "_id.slug"]},
+    {"collection": "rule_file_versions", "name": "ruleset_file_revision", "keys": ["_id.tenant", "_id.slug", "_id.path", "_id.target", "_id.selector", "_id.version"], "descending": ["_id.version"]}
+  ]
+}

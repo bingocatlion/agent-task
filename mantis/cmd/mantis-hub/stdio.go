@@ -51,18 +51,17 @@ func (p *proxyLeases) record(name string, arguments []byte, result *mcp.CallTool
 		return
 	}
 	switch name {
-	case "next_task":
+	case "next_task", "claim_task", "resume_task":
 		var value struct {
 			Data *hub.Claim `json:"data"`
 		}
 		if json.Unmarshal(data, &value) == nil && value.Data != nil {
 			p.remember(value.Data)
 		}
+	case "release_task":
+		p.forget(arguments)
 	case "handoff":
-		var input hub.LeaseInput
-		if json.Unmarshal(arguments, &input) == nil && p.leases[input.TaskID].ClaimToken == input.ClaimToken {
-			delete(p.leases, input.TaskID)
-		}
+		p.forget(arguments)
 		var value struct {
 			Data hub.HandoffResult `json:"data"`
 		}
@@ -71,12 +70,26 @@ func (p *proxyLeases) record(name string, arguments []byte, result *mcp.CallTool
 		}
 	}
 }
+
+// forget removes only the returned lease generation. Replayed release or
+// handoff results cannot remove a newer lease on the same task.
+func (p *proxyLeases) forget(arguments []byte) {
+	var input hub.LeaseInput
+	if json.Unmarshal(arguments, &input) != nil || input.ClaimToken == "" {
+		return
+	}
+	if current, ok := p.leases[input.TaskID]; ok && current.ClaimToken == input.ClaimToken {
+		delete(p.leases, input.TaskID)
+	}
+}
+
 func (p *proxyLeases) remember(claim *hub.Claim) {
-	if current, ok := p.leases[claim.ID]; ok && claim.Attempt <= current.attempt {
+	if current, ok := p.leases[claim.ID]; ok &&
+		(claim.Attempt < current.attempt || (claim.Attempt == current.attempt && claim.LeaseGeneration <= current.LeaseGeneration)) {
 		return
 	}
 	p.leases[claim.ID] = proxyLease{
-		LeaseInput: hub.LeaseInput{Project: claim.Project, TaskID: claim.ID, ClaimToken: claim.Token},
+		LeaseInput: hub.LeaseInput{Project: claim.Project, TaskID: claim.ID, ClaimToken: claim.Token, LeaseGeneration: claim.LeaseGeneration},
 		attempt:    claim.Attempt,
 	}
 }
@@ -146,35 +159,83 @@ func stdioProxy(ctx context.Context, args []string) error {
 	}
 	defer remote.Close()
 	state := &proxyLeases{active: time.Now(), leases: make(map[string]proxyLease)}
-	server := mcp.NewServer(&mcp.Implementation{Name: "mantis-hub-stdio", Version: "0.1.0"}, nil)
-	cursor := ""
-	for {
-		list, err := remote.ListTools(ctx, &mcp.ListToolsParams{Cursor: cursor})
-		if err != nil {
-			return err
-		}
-		for _, tool := range list.Tools {
-			name := tool.Name
-			server.AddTool(tool, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				result, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: r.Params.Arguments})
-				if err == nil {
-					state.record(name, r.Params.Arguments, result)
-				}
-				return result, err
-			})
-		}
-		if list.NextCursor == "" {
-			break
-		}
-		cursor = list.NextCursor
+	initialized := remote.InitializeResult()
+	capabilities := &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}
+	if initialized.Capabilities.Prompts != nil {
+		capabilities.Prompts = &mcp.PromptCapabilities{}
 	}
-	go state.renewPeriodically(ctx, *heartbeat, func(ctx context.Context, lease hub.LeaseInput) error {
-		var out hub.TaskDetail
-		return c.call(ctx, http.MethodPost, "/tasks/heartbeat", lease, &out)
+	if initialized.Capabilities.Resources != nil {
+		capabilities.Resources = &mcp.ResourceCapabilities{}
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: "mantis-hub-stdio", Version: "0.1.0"}, &mcp.ServerOptions{
+		Instructions: initialized.Instructions,
+		Capabilities: capabilities,
+	})
+	server.AddReceivingMiddleware(forwardStdioRequests(remote, state))
+	renewCtx, stopRenewing := context.WithCancel(ctx)
+	defer stopRenewing()
+	go func() {
+		defer stopRenewing()
+		_ = remote.Wait()
+	}()
+	go state.renewPeriodically(renewCtx, *heartbeat, func(ctx context.Context, lease hub.LeaseInput) error {
+		return renewMCPLease(ctx, remote, lease)
 	})
 	err = server.Run(ctx, &mcp.StdioTransport{})
 	if errors.Is(err, context.Canceled) {
 		return nil
 	}
 	return err
+}
+
+func renewMCPLease(ctx context.Context, remote *mcp.ClientSession, lease hub.LeaseInput) error {
+	reply, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "heartbeat", Arguments: lease})
+	if err != nil {
+		return err
+	}
+	if !reply.IsError {
+		return nil
+	}
+	for _, content := range reply.Content {
+		if entry, ok := content.(*mcp.TextContent); ok {
+			var fault hub.Fault
+			if json.Unmarshal([]byte(entry.Text), &fault) == nil && fault.Code != "" {
+				return &fault
+			}
+		}
+	}
+	return errors.New("Hub rejected MCP lease renewal")
+}
+
+// forwardStdioRequests delegates discovery and authorization to the Hub on each
+// request while preserving local tracking of successful lease operations.
+func forwardStdioRequests(remote *mcp.ClientSession, state *proxyLeases) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			switch method {
+			case "prompts/list":
+				return remote.ListPrompts(ctx, req.(*mcp.ListPromptsRequest).Params)
+			case "prompts/get":
+				return remote.GetPrompt(ctx, req.(*mcp.GetPromptRequest).Params)
+			case "resources/list":
+				return remote.ListResources(ctx, req.(*mcp.ListResourcesRequest).Params)
+			case "resources/templates/list":
+				return remote.ListResourceTemplates(ctx, req.(*mcp.ListResourceTemplatesRequest).Params)
+			case "resources/read":
+				return remote.ReadResource(ctx, req.(*mcp.ReadResourceRequest).Params)
+			case "tools/list":
+				return remote.ListTools(ctx, req.(*mcp.ListToolsRequest).Params)
+			case "tools/call":
+				in := req.(*mcp.CallToolRequest).Params
+				result, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: in.Name, Arguments: in.Arguments})
+				if err != nil {
+					return nil, err
+				}
+				state.record(in.Name, in.Arguments, result)
+				return result, nil
+			default:
+				return next(ctx, method, req)
+			}
+		}
+	}
 }

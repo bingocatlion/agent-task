@@ -102,3 +102,27 @@ func TestProxyLeases_RenewsForTwoHoursAndStopsAfterIdle_WhenUsingDefaultHeartbea
 		}
 	})
 }
+
+// TestProxyLeases_UsesResumedGeneration proves stale replay cannot erase a
+// recovered lease that retained the original attempt number.
+func TestProxyLeases_UsesResumedGeneration(t *testing.T) {
+	state := &proxyLeases{active: time.Now(), leases: make(map[string]proxyLease)}
+	initial := hub.Claim{TaskDetail: hub.TaskDetail{Task: hub.Task{
+		ID: "task", Project: "project", Attempt: 1, LeaseGeneration: 1,
+	}}, Token: "initial-token"}
+	state.record("claim_task", nil, &mcp.CallToolResult{StructuredContent: map[string]any{"data": initial}})
+	resumed := initial
+	resumed.LeaseGeneration++
+	resumed.Token = "recovered-token"
+	state.record("resume_task", nil, &mcp.CallToolResult{StructuredContent: map[string]any{"data": resumed}})
+	state.record("claim_task", nil, &mcp.CallToolResult{StructuredContent: map[string]any{"data": initial}})
+
+	old, err := json.Marshal(hub.LeaseInput{Project: "project", TaskID: "task", ClaimToken: initial.Token, LeaseGeneration: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.record("release_task", old, &mcp.CallToolResult{})
+	if lease := state.leases["task"]; lease.ClaimToken != resumed.Token || lease.LeaseGeneration != 2 || lease.attempt != 1 {
+		t.Fatal("proxy retained a stale lease or lost the recovered lease")
+	}
+}

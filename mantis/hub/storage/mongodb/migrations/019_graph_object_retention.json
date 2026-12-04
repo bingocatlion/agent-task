@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "version": 19,
+  "indexes": [
+    {"collection": "repository_graph_snapshots", "name": "graph_snapshot_object", "keys": ["_id.tenant", "_id.project", "_id.repository", "object.digest"], "non_unique": true}
+  ]
+}

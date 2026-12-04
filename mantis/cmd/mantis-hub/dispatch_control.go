@@ -28,43 +28,56 @@ func managedDispatchControl(store *hub.Store, platform apiClient) hub.DispatchCo
 			return current, nil
 		}
 
-		run, err := loopForgeKeyOperation(ctx, platform, current, current.CancelRequested)
-		if errors.Is(err, errLoopForgeDispatchSealed) && current.CancelRequested && current.RunID == "" {
-			return store.ApplyDispatchObservation(ctx, actor, in, hub.DispatchUpdate{Status: "cancelled"})
-		}
-		if errors.Is(err, errLoopForgeDispatchMissing) && current.RunID == "" && !current.CancelRequested {
-			return current, nil
-		}
-		if err != nil || (current.RunID != "" && current.RunID != run.ID) {
-			slog.Warn("Hub could not verify dispatch control target", "project", in.Project, "request", in.RequestID, "error", err)
-			return current, &hub.Fault{Code: "CONFLICT", Message: "The platform could not verify the dispatch. Occupancy is retained."}
-		}
-		if run.Settled && run.terminal() {
-			status, result := run.outcome()
-			return store.ApplyDispatchObservation(ctx, actor, in, hub.DispatchUpdate{RunID: run.ID, Status: status, Result: result})
-		}
-		linked, err := store.ApplyDispatchObservation(ctx, actor, in, hub.DispatchUpdate{RunID: run.ID, Status: "running"})
-		if err != nil || linked.Terminal() || !linked.CancelRequested || run.terminal() {
-			return linked, err
-		}
-		if err := cancelLoopForgeRun(ctx, platform, run.ID); err != nil {
-			slog.Warn("Hub has not confirmed the platform cancellation request", "project", in.Project, "request", in.RequestID, "error", err)
-		}
-		return linked, nil
+		return reconcileRunnerDispatch(ctx, platform, current, func(observed hub.DispatchUpdate) (hub.Dispatch, error) {
+			return store.ApplyDispatchObservation(ctx, actor, in, observed)
+		})
 	}
+}
+
+func reconcileRunnerDispatch(ctx context.Context, platform apiClient, current hub.Dispatch, apply func(hub.DispatchUpdate) (hub.Dispatch, error)) (hub.Dispatch, error) {
+	run, err := loopForgeKeyOperation(ctx, platform, current, current.CancelRequested)
+	if errors.Is(err, errLoopForgeDispatchSealed) && current.CancelRequested && current.RunID == "" {
+		return apply(hub.DispatchUpdate{Status: "cancelled"})
+	}
+	if errors.Is(err, errLoopForgeDispatchMissing) && current.RunID == "" && !current.CancelRequested {
+		return current, nil
+	}
+	if err != nil || (current.RunID != "" && current.RunID != run.ID) {
+		slog.Warn("Hub could not verify dispatch control target", "dispatch_key", current.Key, "error", err)
+		return current, &hub.Fault{Code: "CONFLICT", Message: "The platform could not verify the dispatch. Occupancy is retained."}
+	}
+	if run.Settled && run.terminal() {
+		status, result := run.outcome()
+		return apply(hub.DispatchUpdate{RunID: run.ID, Status: status, Result: result})
+	}
+	linked, err := apply(hub.DispatchUpdate{RunID: run.ID, Status: "running"})
+	if err != nil || linked.Terminal() || !linked.CancelRequested || run.terminal() {
+		return linked, err
+	}
+	if err := cancelLoopForgeRun(ctx, platform, run.ID); err != nil {
+		slog.Warn("Hub has not confirmed the platform cancellation request", "dispatch_key", current.Key, "error", err)
+	}
+	return linked, nil
 }
 
 func retrySettledDispatch(ctx context.Context, store *hub.Store, platform apiClient, owner hub.Actor, in hub.DispatchControlInput, current hub.Dispatch) (hub.Dispatch, error) {
 	if current.ReleasePending || (current.Status != "failed" && current.Status != "cancelled") {
 		return current, &hub.Fault{Code: "CONFLICT", Message: "Only a settled failed or cancelled attempt can be retried after releasing occupancy."}
 	}
+	if err := verifySettledDispatch(ctx, platform, current); err != nil {
+		return current, err
+	}
+	return store.RequeueSettledDispatch(ctx, owner, in, current)
+}
+
+func verifySettledDispatch(ctx context.Context, platform apiClient, current hub.Dispatch) error {
 	run, err := getLoopForgeRunByDispatch(ctx, platform, current)
 	sealed := current.RunID == "" && current.Status == "cancelled" && errors.Is(err, errLoopForgeDispatchSealed)
 	confirmed := err == nil && current.RunID != "" && run.ID == current.RunID && run.Settled && run.terminal() && run.Status == current.Status
 	if !sealed && !confirmed {
-		return current, &hub.Fault{Code: "CONFLICT", Message: "The platform did not confirm that the old execution has stopped."}
+		return &hub.Fault{Code: "CONFLICT", Message: "The platform did not confirm that the old execution has stopped."}
 	}
-	return store.RequeueSettledDispatch(ctx, owner, in, current)
+	return nil
 }
 
 func dispatchControlCommand(ctx context.Context, args []string) error {

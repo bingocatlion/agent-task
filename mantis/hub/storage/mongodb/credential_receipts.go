@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package mongodb
+
+import (
+	"context"
+
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"mantis.local/mantis/hub/storage"
+)
+
+type credentialReceipts struct {
+	store  *Store
+	tenant string
+}
+
+func (r credentialReceipts) coordinates(key storage.CommandKey) receiptID {
+	return receiptID{Scope: projectID{Tenant: r.tenant, Project: key.Project}, Principal: key.Principal,
+		Kind: key.Kind, Request: key.RequestID}
+}
+
+func (r credentialReceipts) Find(ctx context.Context, key storage.CommandKey) (storage.Receipt, bool, error) {
+	row, found, err := r.store.findTaskResultReceipt(ctx, r.coordinates(key))
+	return storage.Receipt{Fingerprint: row.Fingerprint, CredentialFingerprint: row.CredentialFingerprint, Body: row.Body}, found, err
+}
+
+func (r credentialReceipts) Save(ctx context.Context, key storage.CommandKey, receipt storage.Receipt) error {
+	_, err := r.store.db.Collection(receiptCollection).InsertOne(ctx, taskResultReceipt{
+		ID: r.coordinates(key), Fingerprint: receipt.Fingerprint, CredentialFingerprint: receipt.CredentialFingerprint,
+		Count: 1, Body: receipt.Body})
+	if mongo.IsDuplicateKeyError(err) {
+		return fault("CONFLICT", "Request ID was already used with different command parameters.")
+	}
+	return err
+}

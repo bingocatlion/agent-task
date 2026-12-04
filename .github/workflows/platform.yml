@@ -258,12 +258,91 @@ jobs:
           name: first-run-results
           path: e2e/test-results/
           if-no-files-found: ignore
+  mantis-hub-storage:
+    name: Mantis Hub storage (${{ matrix.engine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: sqlite
+          - engine: postgres
+          - engine: mongodb
+            engine_version: '8.0.32'
+            package_sha256: a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
+          - engine: scylladb
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: mantis/go.mod
+          cache-dependency-path: mantis/go.sum
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Set storage contract report path
+        env:
+          MANTIS_EXPECTED_ENGINE: ${{ matrix.engine }}
+        run: printf 'MANTIS_CONTRACT_REPORT=%s/mantis-%s-storage-contract.json\n' "$RUNNER_TEMP" "$MANTIS_EXPECTED_ENGINE" >> "$GITHUB_ENV"
+      - name: Verify SQLite Hub storage contracts
+        if: matrix.engine == 'sqlite'
+        run: |
+          go test -race -count=1 ./...
+          go build -trimpath -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+          node ../e2e/mantis/storage-contract.mjs "$RUNNER_TEMP/mantis-hub"
+          node ../e2e/mantis/sqlite-cutover.mjs "$RUNNER_TEMP/mantis-hub"
+          node ../e2e/mantis/hub-ingress.mjs "$RUNNER_TEMP/mantis-hub"
+          node ../e2e/mantis/hub-independent-credentials.mjs "$RUNNER_TEMP/mantis-hub"
+        working-directory: mantis
+      - name: Install PostgreSQL 16 server and client tools
+        if: matrix.engine == 'postgres' || matrix.engine == 'mongodb'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - name: Verify PostgreSQL TLS migrations and Hub storage contracts
+        if: matrix.engine == 'postgres'
+        run: bash e2e/mantis/postgres-schema.sh
+      - name: Verify MongoDB TLS failover, PostgreSQL staging and Hub storage contracts
+        if: matrix.engine == 'mongodb'
+        env:
+          MONGODB_VERSION: ${{ matrix.engine_version }}
+          MONGODB_PACKAGE_SHA256: ${{ matrix.package_sha256 }}
+        run: |
+          package="mongodb-org-server_${MONGODB_VERSION}_amd64.deb"
+          download="$RUNNER_TEMP/$package"
+          mongo_dir="$RUNNER_TEMP/mantis-mongodb"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            --output "$download" "https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multiverse/binary-amd64/$package"
+          printf '%s  %s\n' "$MONGODB_PACKAGE_SHA256" "$download" | sha256sum --check
+          dpkg-deb --extract "$download" "$mongo_dir"
+          go -C mantis build -trimpath -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+          bash e2e/mantis/postgres-schema.sh --mongodb-stage "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
+      - name: Verify ScyllaDB single-node Hub storage contracts
+        if: matrix.engine == 'scylladb'
+        env:
+          MANTIS_SCYLLADB_FIXTURE_IMAGE: scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
+        run: bash e2e/mantis/scylladb-runtime.sh --storage-contract
+      - name: Require a complete report from the expected backend
+        env:
+          MANTIS_EXPECTED_ENGINE: ${{ matrix.engine }}
+          MANTIS_EXPECTED_SOURCE_SHA: ${{ github.sha }}
+          MANTIS_EXPECTED_RUN_ID: ${{ github.run_id }}
+        run: bash scripts/verify-mantis-storage-contract.sh "$MANTIS_EXPECTED_ENGINE" "$MANTIS_CONTRACT_REPORT"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-${{ matrix.engine }}-storage-contract
+          path: ${{ env.MANTIS_CONTRACT_REPORT }}
+          if-no-files-found: error
+          overwrite: true
   platform-required:
     # Stable check name for branch protection. An admin marks this required
     # in GitHub; the workflow does not change repository settings.
     name: platform-required
     if: always()
-    needs: [core, webtest, browser, first-run]
+    needs: [core, webtest, browser, first-run, mantis-hub-storage]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform job to pass
@@ -272,8 +351,23 @@ jobs:
           if [[ "${{ needs.core.result }}" != "success" ||
                 "${{ needs.webtest.result }}" != "success" ||
                 "${{ needs.browser.result }}" != "success" ||
-                "${{ needs.first-run.result }}" != "success" ]]; then
+                "${{ needs.first-run.result }}" != "success" ||
+                "${{ needs.mantis-hub-storage.result }}" != "success" ]]; then
             echo "core=${{ needs.core.result }} webtest=${{ needs.webtest.result }}" \
-                 "browser=${{ needs.browser.result }} first-run=${{ needs.first-run.result }}" >&2
+                 "browser=${{ needs.browser.result }} first-run=${{ needs.first-run.result }}" \
+                 "mantis-hub-storage=${{ needs.mantis-hub-storage.result }}" >&2
             exit 1
           fi
+      - uses: actions/checkout@v7.0.1
+      - name: Check storage evidence rejection cases
+        run: python3 scripts/test-mantis-storage-contract.py -v
+      - name: Download this run's storage contract reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: mantis-*-storage-contract
+          path: ${{ runner.temp }}/mantis-storage-contracts
+      - name: Require evidence for every storage backend
+        env:
+          MANTIS_EXPECTED_SOURCE_SHA: ${{ github.sha }}
+          MANTIS_EXPECTED_RUN_ID: ${{ github.run_id }}
+        run: bash scripts/verify-mantis-storage-contract.sh "$RUNNER_TEMP/mantis-storage-contracts"

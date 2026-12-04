@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"errors"
+	"math"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"mantis.local/mantis/hub/storage"
+)
+
+const returnFrozenMessage = "PostgreSQL source is frozen for return cutover"
+
+func returnIsFrozen(err error) bool {
+	var command *storage.TaskClaimError
+	return errors.As(err, &command) && command.Code == "STORAGE_FROZEN" && command.Message == returnFrozenMessage
+}
+
+// ChangeReturnCutover changes the write authority of the original activated database.
+func (s *Schema) ChangeReturnCutover(ctx context.Context, tenant, targetID, id string, epoch int64, freeze bool) (storage.CutoverStage, error) {
+	if !identifier.MatchString(tenant) || !identifier.MatchString(id) || targetID == "" || epoch < 2 || epoch == math.MaxInt64 ||
+		(freeze && epoch == math.MaxInt64-1) {
+		return storage.CutoverStage{}, errors.New("supply the PostgreSQL tenant, target ID, return cutover ID and current epoch")
+	}
+	var out storage.CutoverStage
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLock); err != nil {
+			return err
+		}
+		status, err := s.inspect(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if status.Version < cutoverReturnVersion || status.Version != status.TargetVersion {
+			return errors.New("apply the current PostgreSQL migrations before changing the return cutover")
+		}
+		stage, err := readCutoverTarget(ctx, tx, status.Version)
+		if err != nil {
+			return err
+		}
+		if stage.Activation == nil || stage.Tenant != tenant || stage.TargetID != targetID || stage.Activation.TargetID != targetID {
+			return errors.New("return cutover requires the original activated PostgreSQL target")
+		}
+		if stage.Source == nil {
+			return errors.New("the SQLite return protocol requires a target staged from SQLite")
+		}
+		if stage.ReturnSeal != nil {
+			return errors.New("the PostgreSQL return source epoch is sealed and cannot change write authority")
+		}
+		currentEpoch := stage.Source.Epoch
+		phase := "frozen"
+		if !freeze {
+			phase = "aborted"
+		}
+		if last := stage.PostgresReturn; last != nil {
+			currentEpoch = last.Epoch
+			if last.Phase == phase && last.CutoverID == id && currentEpoch-1 == epoch {
+				out = stage
+				return nil
+			}
+		}
+		if currentEpoch != epoch || (stage.Phase == "return-frozen") == freeze ||
+			(!freeze && (stage.PostgresReturn == nil || stage.PostgresReturn.CutoverID != id)) {
+			return errors.New("the return cutover phase, id or epoch does not match")
+		}
+		if err := lockGraphCleanup(ctx, tx); err != nil {
+			return err
+		}
+		if err := lockReturnBusinessWrites(ctx, tx, freeze); err != nil {
+			return err
+		}
+		if freeze {
+			if err := requireDrainedReturnCutover(ctx, tx); err != nil {
+				return err
+			}
+			if err := installCutoverTargetFences(ctx, tx); err != nil {
+				return err
+			}
+		} else if err := removeCutoverTargetFences(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE mantis.cutover_target_stage SET return_source_id=target_id,
+			return_id=$1, return_epoch=$2, return_phase=$3, return_changed_at=clock_timestamp(), return_actor=session_user WHERE id=1`,
+			id, epoch+1, phase); err != nil {
+			return err
+		}
+		out, err = readCutoverTarget(ctx, tx, status.Version)
+		if err != nil {
+			return err
+		}
+		return checkCutoverTarget(ctx, tx)
+	})
+	return out, cutoverDatabaseError(keyedCommandError(id, err))
+}
+
+func lockReturnBusinessWrites(ctx context.Context, tx pgx.Tx, freeze bool) error {
+	names, err := cutoverRelationNames(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for i, table := range names {
+		names[i] = pgx.Identifier{"mantis", table}.Sanitize()
+	}
+	mode := "SHARE ROW EXCLUSIVE"
+	if !freeze {
+		mode = "ACCESS EXCLUSIVE"
+	}
+	_, err = tx.Exec(ctx, `LOCK TABLE `+strings.Join(names, ",")+` IN `+mode+` MODE NOWAIT`)
+	var conflict *pgconn.PgError
+	if errors.As(err, &conflict) && conflict.Code == "55P03" {
+		return claimFault("CONFLICT", "PostgreSQL business tables are busy. Retry when in-flight writes finish.")
+	}
+	return err
+}
+
+func requireDrainedReturnCutover(ctx context.Context, tx pgx.Tx) error {
+	var oneTenant, unsettled bool
+	err := tx.QueryRow(ctx, `SELECT (SELECT count(*)=1 FROM mantis.tenants),
+		EXISTS(SELECT 1 FROM mantis.tasks WHERE status='doing')
+		OR EXISTS(SELECT 1 FROM mantis.runner_dispatches WHERE status IN ('submitting','unresolved','running') OR release_pending)
+		OR EXISTS(SELECT 1 FROM mantis.runner_dispatch_outbox)
+		OR EXISTS(SELECT 1 FROM mantis.task_dispatch_occupancy)`).Scan(&oneTenant, &unsettled)
+	if err != nil {
+		return err
+	}
+	if !oneTenant {
+		return errors.New("the PostgreSQL return cutover requires a dedicated single-tenant database")
+	}
+	if unsettled {
+		return errors.New("drain live task leases and unsettled Runner dispatches before freezing PostgreSQL")
+	}
+	return requireCompletedKnowledgeRetention(ctx, tx)
+}
+
+func requireReturnWritable(ctx context.Context, db catalog) error {
+	var frozen bool
+	err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.cutover_target_stage s WHERE to_jsonb(s)->>'return_phase'='frozen')`).Scan(&frozen)
+	if err == nil && frozen {
+		return claimFault("STORAGE_FROZEN", returnFrozenMessage)
+	}
+	return err
+}

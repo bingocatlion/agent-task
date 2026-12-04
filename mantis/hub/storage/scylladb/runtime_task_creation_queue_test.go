@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package scylladb
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"mantis.local/mantis/hub/storage"
+)
+
+func testQueuedTaskCreation(t *testing.T, ctx context.Context, input storage.RuntimeTaskBatch) *queuedTaskCreation {
+	t.Helper()
+	if err := storage.ValidateRuntimeTaskBatch(input); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, _, err := input.CreationReceiptFingerprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := input.CreationInputDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &queuedTaskCreation{ctx: ctx, done: make(chan taskCreationOutcome, 1),
+		command: taskCreationCommand{input: input, receipt: taskReceipt{Fingerprint: fingerprint, ContentDigest: digest, Count: len(input.Drafts)}}}
+}
+
+func TestScyllaGroupedTaskCreationsKeepAuthorityReceiptsAndOrder(t *testing.T) {
+	ctx := t.Context()
+	db := newProtectionTestBackend()
+	store := &TenantStore{db: nativeMutationProtectionFixture{protectionTestBackend: db, group: t.Name()}}
+	key, neighbor := setupRuntimeFixture(t, store)
+	if _, err := store.ImportRuntimePlan(ctx, checklistImport(t, key, "group", "- [ ] 1.1 Initial task\n", false)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runRuntimeMutation(ctx, store, key.Tenant, func(tx *runtimeMutation) (bool, error) {
+		coordinate := credentialKey(testAgentBearer)
+		token, _, err := record[runtimeCredential](ctx, tx.snapshot, coordinate)
+		token.Channel = storage.CredentialChannelMCP
+		if err != nil {
+			return false, err
+		}
+		return true, tx.put(coordinate, token)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mcp := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelMCP)
+	rest := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelREST)
+	first := taskBatch(key, testAgentBearer, "same-command")
+	first.Change = "group"
+	first.Drafts = append(first.Drafts, storage.RuntimeTaskDraft{Ref: "followup", Title: "Followup", DependsRefs: []string{"task"}})
+	modified := first
+	modified.Drafts = []storage.RuntimeTaskDraft{{Ref: "task", Title: "Different content for the same key"}}
+	missing := taskBatch(key, testOwnerBearer, "bad-prerequisite")
+	missing.Change = "group"
+	missing.Drafts[0].DependsOn = []string{"missing-task"}
+	last := taskBatch(key, testOwnerBearer, "owner-command")
+	last.Change = "group"
+	other := taskBatch(neighbor, testOwnerBearer, "neighbor-command")
+	calls := []*queuedTaskCreation{
+		testQueuedTaskCreation(t, mcp, first),
+		testQueuedTaskCreation(t, rest, first),
+		testQueuedTaskCreation(t, mcp, first),
+		testQueuedTaskCreation(t, mcp, modified),
+		testQueuedTaskCreation(t, rest, missing),
+		testQueuedTaskCreation(t, rest, last),
+		testQueuedTaskCreation(t, rest, other),
+	}
+	before, err := store.Read(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := projectRecord(ctx, before, key.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.publishTaskCreations(key.Tenant, calls)
+	results := make([]taskCreationOutcome, len(calls))
+	for i, call := range calls {
+		results[i] = <-call.done
+	}
+	if first := results[0]; first.err != nil || len(first.tasks) != 2 || len(first.tasks[1].Dependencies) != 1 ||
+		first.tasks[1].Dependencies[0].ID != first.tasks[0].ID {
+		t.Fatalf("first command lost its dependency: %+v", first)
+	}
+	assertRuntimeFault(t, results[1].err, "FORBIDDEN")
+	if results[2].err != nil || !reflect.DeepEqual(results[2].tasks, results[0].tasks) {
+		t.Fatalf("duplicate was not replayed against the staged receipt: %+v", results[2])
+	}
+	assertRuntimeFault(t, results[3].err, "CONFLICT")
+	assertRuntimeFault(t, results[4].err, "NOT_FOUND")
+	for _, position := range []int{5, 6} {
+		if len(results[position].tasks) != 1 || results[position].err != nil {
+			t.Fatalf("legitimate command %d failed: %+v", position, results[position])
+		}
+	}
+
+	after, err := store.Read(ctx, key.Tenant)
+	if err != nil || after.head.revision != before.head.revision+1 {
+		t.Fatalf("expected one shared publication: %+v, %v", after.head, err)
+	}
+	plan, found, err := record[runtimePlan](ctx, after, runtimePlanKey(key.Project, "group"))
+	if err != nil || !found || plan.TaskCount != 4 {
+		t.Fatalf("a rejected child changed the plan count: %+v, %t, %v", plan, found, err)
+	}
+	events, err := store.ReadRuntimeProjectEvents(ctx, key, testOwnerBearer, original.Cursor, true)
+	if err != nil || len(events.Items) != 3 || events.Items[0].TaskID != results[0].tasks[0].ID ||
+		events.Items[1].TaskID != results[0].tasks[1].ID || events.Items[2].TaskID != results[5].tasks[0].ID {
+		t.Fatalf("grouped events lost task order or uniqueness: %+v, %v", events, err)
+	}
+	board, err := store.SnapshotRuntimeProject(mcp, key, testAgentBearer)
+	if err != nil || len(board.Tasks) != 4 {
+		t.Fatalf("grouped publication lost directory positions: %+v, %v", board, err)
+	}
+}
+
+func TestScyllaGroupedTaskCreationSkipsCanceledQueuedRequest(t *testing.T) {
+	key := storage.ProjectKey{Tenant: "tenant", Project: "project"}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	skipped := testQueuedTaskCreation(t, ctx, taskBatch(key, testAgentBearer, "canceled"))
+	active := testQueuedTaskCreation(t, t.Context(), taskBatch(key, testAgentBearer, "active"))
+	queue := taskCreationQueue{pending: map[string][]*queuedTaskCreation{key.Tenant: {skipped, active}}}
+	calls := queue.take(key.Tenant)
+	if len(calls) != 1 || calls[0] != active || active.status.Load() != taskCreationAdmitted || skipped.status.Load() != taskCreationCanceled {
+		t.Fatalf("unexpected admission for canceled request: %v", calls)
+	}
+}
+
+func TestScyllaGroupedTaskCreationCanReplayAfterAcceptedCallerDisconnects(t *testing.T) {
+	store, db, key := runtimeMutationScopeFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	release := make(chan struct{})
+	var once sync.Once
+	resume := func() { once.Do(func() { close(release) }) }
+	defer resume()
+	var invoke sync.Once
+	db.beforeCAS = func() {
+		invoke.Do(cancel)
+		<-release
+	}
+	input := taskBatch(key, testOwnerBearer, "accepted-disconnect")
+	done := make(chan error, 1)
+	go func() {
+		_, err := store.CreateRuntimeTasks(ctx, input)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+	case <-time.After(5 * time.Second):
+		t.Fatal("caller was not released during the shared publication")
+	}
+	resume()
+	rows, err := store.CreateRuntimeTasks(t.Context(), input)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("unable to replay the accepted request: %+v, %v", rows, err)
+	}
+	board, err := store.SnapshotRuntimeProject(t.Context(), key, testOwnerBearer)
+	if err != nil || len(board.Tasks) != 1 || board.Tasks[0].ID != rows[0].ID {
+		t.Fatalf("canceled caller caused a duplicate publication: %+v, %v", board, err)
+	}
+}
+
+type taskCreationDelayFixture struct {
+	nativeMutationProtectionFixture
+	pause atomic.Bool
+	until time.Time
+}
+
+func (db *taskCreationDelayFixture) insertNode(ctx context.Context, tenant, ref string, body []byte) error {
+	if db.pause.CompareAndSwap(true, false) {
+		select {
+		case <-time.After(time.Until(db.until)):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return db.protectionTestBackend.insertNode(ctx, tenant, ref, body)
+}
+
+func TestScyllaGroupedTaskCreationReplansAfterOneCredentialExpires(t *testing.T) {
+	store, backend, key := runtimeMutationScopeFixture(t)
+	ctx := t.Context()
+	expiry := time.Now().Add(180 * time.Millisecond)
+	coordinate := credentialKey(testAgentBearer)
+	if _, err := runRuntimeMutation(ctx, store, key.Tenant, func(tx *runtimeMutation) (bool, error) {
+		token, _, err := record[runtimeCredential](ctx, tx.snapshot, coordinate)
+		if err != nil {
+			return false, err
+		}
+		token.Expires = expiry
+		return true, tx.put(coordinate, token)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	delayed := &taskCreationDelayFixture{nativeMutationProtectionFixture: nativeMutationProtectionFixture{
+		protectionTestBackend: backend, group: t.Name(),
+	}, until: expiry.Add(10 * time.Millisecond)}
+	delayed.pause.Store(true)
+	store.db = delayed
+	expiring := testQueuedTaskCreation(t, ctx, taskBatch(key, testAgentBearer, "cannot-survive-staging"))
+	owner := testQueuedTaskCreation(t, ctx, taskBatch(key, testOwnerBearer, "survives-staging"))
+	store.publishTaskCreations(key.Tenant, []*queuedTaskCreation{expiring, owner})
+	assertRuntimeFault(t, (<-expiring.done).err, "UNAUTHORIZED")
+	result := <-owner.done
+	if result.err != nil || len(result.tasks) != 1 {
+		t.Fatalf("one expired credential invalidated another command: %+v", result)
+	}
+	board, err := store.SnapshotRuntimeProject(ctx, key, testOwnerBearer)
+	if err != nil || len(board.Tasks) != 1 || board.Tasks[0].ID != result.tasks[0].ID {
+		t.Fatalf("an expired command was published: %+v, %v", board, err)
+	}
+}
+
+func TestScyllaGroupedTaskCreationCanceledBeforeEnqueue(t *testing.T) {
+	store, _, key := runtimeMutationScopeFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := store.CreateRuntimeTasks(ctx, taskBatch(key, testOwnerBearer, "pre-canceled")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("already canceled command returned %v", err)
+	}
+}

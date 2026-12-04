@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "version": 22,
+  "collections": [
+    {
+      "name": "rule_set_releases",
+      "id": {"tenant": "string", "slug": "string", "release": "integer"},
+      "required": {"request": "string", "fingerprint": "string", "defaults": "string", "file_count": "integer", "value": "object"}
+    },
+    {
+      "name": "rule_set_release_files",
+      "id": {"tenant": "string", "slug": "string", "release": "integer", "path": "string", "target": "string", "selector": "string"},
+      "required": {"version": "integer"}
+    },
+    {
+      "name": "project_rule_sets",
+      "id": {"tenant": "string", "project": "string", "repository": "string", "slug": "string"},
+      "required": {"priority": "integer"}
+    }
+  ],
+  "indexes": [
+    {"collection": "rule_set_releases", "name": "rule_set_release_request", "keys": ["_id.tenant", "_id.slug", "request"]},
+    {"collection": "rule_set_releases", "name": "rule_set_release_version", "keys": ["_id.tenant", "_id.slug", "_id.release"]},
+    {"collection": "rule_set_release_files", "name": "rule_set_release_manifest", "keys": ["_id.tenant", "_id.slug", "_id.release", "_id.path", "_id.target", "_id.selector"]},
+    {"collection": "project_rule_sets", "name": "rule_set_binding_scope", "keys": ["_id.tenant", "_id.project", "_id.repository", "_id.slug"]},
+    {"collection": "project_rule_sets", "name": "rule_set_release_audience", "keys": ["_id.tenant", "_id.slug", "_id.project", "_id.repository"]}
+  ]
+}

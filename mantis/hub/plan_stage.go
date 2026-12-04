@@ -1,0 +1,197 @@
+package hub
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"unicode/utf8"
+
+	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/sqlite"
+)
+
+type PlanStageFileProof = storage.PlanStageFileProof
+type PlanStageInput = storage.PlanStageInput
+type PlanStage = storage.PlanStage
+type PlanStageRef = storage.PlanStageRef
+
+type PutPlanStageFileInput struct {
+	PlanStageRef
+	Path          string `json:"path"`
+	ContentBase64 string `json:"content_base64"`
+}
+
+type PlanStageFile struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+func (s *Store) StartPlanStage(ctx context.Context, actor Actor, in PlanStageInput) (PlanStage, error) {
+	if err := importAccess(actor, in.Bundle.Project); err != nil {
+		return PlanStage{}, err
+	}
+	if err := validatePlanStage(in); err != nil {
+		return PlanStage{}, err
+	}
+	header, err := json.Marshal(in)
+	if err != nil {
+		return PlanStage{}, err
+	}
+	return inTx(ctx, s.db, func(tx *sql.Tx) (PlanStage, error) {
+		if err := requireProject(ctx, tx, in.Bundle.Project); err != nil {
+			return PlanStage{}, err
+		}
+		version, err := sqlite.CurrentPlanVersion(ctx, tx, in.Bundle.Project, in.Bundle.Change)
+		if err != nil {
+			return PlanStage{}, err
+		}
+		stage := PlanStage{StageID: "stage_" + hash(strconv.FormatInt(version, 10)+"\n"+string(header))}
+		ref := PlanStageRef{Project: in.Bundle.Project, Change: in.Bundle.Change, StageID: stage.StageID}
+		return stage, sqlite.InsertPlanStage(ctx, tx, ref, version, header)
+	})
+}
+
+func validatePlanStage(in PlanStageInput) error {
+	if err := storage.ValidatePlanStage(in); err != nil {
+		return PublicFault(err)
+	}
+	return nil
+}
+
+type storedPlanStage struct {
+	header    PlanStageInput
+	version   int64
+	previewID string
+}
+
+func getPlanStage(ctx context.Context, tx *sql.Tx, ref PlanStageRef) (storedPlanStage, error) {
+	var stage storedPlanStage
+	if !validID(ref.Change) || !validID(ref.StageID) {
+		return stage, fault("VALIDATION", "Supply a valid change and stage ID.")
+	}
+	row, err := sqlite.ReadPlanStage(ctx, tx, ref)
+	if errors.Is(err, sql.ErrNoRows) {
+		return stage, fault("NOT_FOUND", "OpenSpec stage not found in the requested change.")
+	}
+	if err != nil {
+		return stage, err
+	}
+	stage.version, stage.previewID = row.Version, row.PreviewID
+	err = json.Unmarshal(row.Manifest, &stage.header)
+	return stage, err
+}
+
+func (s *Store) PutPlanStageFile(ctx context.Context, actor Actor, in PutPlanStageFileInput) (PlanStageFile, error) {
+	if err := importAccess(actor, in.Project); err != nil {
+		return PlanStageFile{}, err
+	}
+	content, err := decodePlanStageFile(in.ContentBase64)
+	if err != nil {
+		return PlanStageFile{}, err
+	}
+	out := PlanStageFile{Path: in.Path, SHA256: hash(string(content))}
+	return inTx(ctx, s.db, func(tx *sql.Tx) (PlanStageFile, error) {
+		stage, err := getPlanStage(ctx, tx, in.PlanStageRef)
+		if err != nil {
+			return PlanStageFile{}, err
+		}
+		expected, exists := stage.header.FileProofs[in.Path]
+		if !exists || expected.SHA256 != out.SHA256 || expected.Size != len(content) {
+			return PlanStageFile{}, fault("CONFLICT", "File content does not match the staged manifest.")
+		}
+		if stage.previewID == "" {
+			protection, err := s.planContentWriter(ctx, tx)
+			if err != nil {
+				return PlanStageFile{}, err
+			}
+			ciphertext, err := protection.sealPlanContent(in.Project, "stage", in.StageID, in.Path, content)
+			if err != nil {
+				return PlanStageFile{}, err
+			}
+			return out, sqlite.InsertPlanStageFile(ctx, tx, in.StageID, in.Path, ciphertext)
+		}
+		return out, nil
+	})
+}
+
+func decodePlanStageFile(encoded string) ([]byte, error) {
+	if len(encoded) > base64.StdEncoding.EncodedLen(maxDocumentBytes) {
+		return nil, fault("TOO_LARGE", "OpenSpec file exceeds one MiB.")
+	}
+	content, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || !utf8.Valid(content) || len(content) > maxDocumentBytes {
+		return nil, fault("VALIDATION", "Supply a UTF-8 OpenSpec file encoded as base64.")
+	}
+	if sanitizeMemory(string(content)) != string(content) {
+		return nil, fault("VALIDATION", "Remove recognizable credentials before uploading an OpenSpec file.")
+	}
+	return content, nil
+}
+
+func (s *Store) PreviewPlanStage(ctx context.Context, actor Actor, ref PlanStageRef) (PlanImportPreview, error) {
+	if err := importAccess(actor, ref.Project); err != nil {
+		return PlanImportPreview{}, err
+	}
+	evaluated := false
+	preview, err := inTx(ctx, s.db, func(tx *sql.Tx) (PlanImportPreview, error) {
+		stage, err := getPlanStage(ctx, tx, ref)
+		if err != nil {
+			return PlanImportPreview{}, err
+		}
+		if stage.previewID != "" {
+			stored, err := sqlite.ReadPlanPreview(ctx, tx, ref.Project, ref.Change, stage.previewID)
+			if err != nil {
+				return PlanImportPreview{}, err
+			}
+			var preview PlanImportPreview
+			err = json.Unmarshal(stored, &preview)
+			return preview, err
+		}
+		files, err := s.stagedPlanFiles(ctx, tx, ref, stage.header.FileProofs)
+		if err != nil {
+			return PlanImportPreview{}, err
+		}
+		stage.header.Bundle.Files = files
+		evaluated = true
+		preview, err := s.previewPlanBundleInTx(ctx, tx, actor, stage.header.Bundle, &stage.version)
+		if err != nil {
+			return PlanImportPreview{}, err
+		}
+		return preview, sqlite.FinishPlanStage(ctx, tx, ref.StageID, preview.ImportID)
+	})
+	if evaluated {
+		err = s.reportPlanImportConflict(ctx, ref.Project, ref.Change, "preview", ref.StageID, err)
+	}
+	return preview, err
+}
+
+func (s *Store) stagedPlanFiles(ctx context.Context, tx *sql.Tx, ref PlanStageRef, expected map[string]PlanStageFileProof) (map[string]string, error) {
+	protection, err := s.readContentProtection(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	files := make(map[string]string, len(expected))
+	err = sqlite.VisitPlanStageFiles(ctx, tx, ref.StageID, func(path string, ciphertext []byte) error {
+		raw, err := protection.openPlanContent(ref.Project, "stage", ref.StageID, path, ciphertext)
+		if err != nil {
+			return err
+		}
+		body := string(raw)
+		proof, exists := expected[path]
+		if !exists || proof.Size != len(body) || proof.SHA256 != hash(body) {
+			return fault("CONFLICT", "Stored OpenSpec file no longer matches its manifest.")
+		}
+		files[path] = body
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(files) != len(expected) {
+		return nil, fault("CONFLICT", "Upload every declared OpenSpec file before requesting a preview.")
+	}
+	return files, nil
+}

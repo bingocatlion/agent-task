@@ -1,0 +1,326 @@
+//go:build scylladb_integration && postgres_integration
+
+// SPDX-License-Identifier: GPL-3.0-only
+package scylladb
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/postgres"
+)
+
+func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
+	ctx := t.Context()
+	_, source, peer := liveRuntimeStores(t)
+	_, keys := testGraphStorage(t)
+	source.contentKeys, peer.contentKeys = keys, keys
+	f := seedArchiveKnowledge(t, source)
+	credential := storage.RuntimeCredentialChange{Tenant: f.key.Tenant, AgentID: "agent", OwnerCredential: testOwnerBearer,
+		NewCredential: "fixture-revoked-before-knowledge-cutover", RequestID: "credential-before-knowledge-cutover",
+		Channel: storage.CredentialChannelBoth, Lifetime: time.Hour, Label: "Revoked before cutover"}
+	issued, err := source.IssueRuntimeCredential(ctx, credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.ReportRuntimeIdentity(ctx, f.key.Tenant, issued.Token, storage.RuntimePresence{}); err != nil {
+		t.Fatal(err)
+	}
+	credential.TokenID = issued.TokenID
+	if err := peer.RevokeRuntimeCredential(ctx, credential); err != nil {
+		t.Fatal(err)
+	}
+	original, err := source.ListRuntimeCredentials(ctx, credential, 0)
+	if err != nil || len(original) == 0 || original[0].Revoked == nil {
+		t.Fatalf("source credential revocation not visible: %v", err)
+	}
+	if len(original) != 2 || original[0].LastUsed == nil || original[1].LastUsed != nil {
+		t.Fatal("source did not isolate activity to the credential used for identity reporting")
+	}
+	const lifecycleAgent, enrolled = "cutover-primary-agent", "fixture-primary-before-rotation"
+	if _, _, err := source.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{ProjectKey: f.key, ID: lifecycleAgent,
+		OwnerCredential: testOwnerBearer, Credential: enrolled, Name: "Lifecycle Worker", Scope: "write"}); err != nil {
+		t.Fatal(err)
+	}
+	rotate := storage.RuntimeCredentialChange{Tenant: f.key.Tenant, AgentID: lifecycleAgent, OwnerCredential: testOwnerBearer,
+		NewCredential: "fixture-primary-rotated-at-source", RequestID: "move-primary-rotation", Lifetime: time.Hour, Grace: 10 * time.Minute}
+	rotated, err := source.RotateRuntimeAgent(ctx, rotate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renew := storage.RuntimeCredentialChange{Tenant: f.key.Tenant, AgentID: lifecycleAgent, OwnerCredential: testOwnerBearer,
+		RequestID: "move-primary-renewal", Lifetime: 2 * time.Hour}
+	renewed, err := peer.RenewRuntimeAgent(ctx, renew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, err := source.IssueRuntimeCredential(ctx, storage.RuntimeCredentialChange{Tenant: f.key.Tenant, AgentID: lifecycleAgent,
+		OwnerCredential: testOwnerBearer, NewCredential: "fixture-sibling-after-rotation", Channel: storage.CredentialChannelBoth, Lifetime: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyGrant, legacyRef := seedLegacySecondaryGrant(t, source, f.neighbor, lifecycleAgent)
+	query, target := postgresStageFixtureWithOptions(t, "MANTIS_POSTGRES_SCYLLA_KNOWLEDGE_TEST_DSN", postgres.Options{
+		InstanceID: "scylla-knowledge-cutover", ContentKeyFile: archiveTargetContentKey(t),
+	})
+	fence, err := source.BeginTenantWriteFreeze(ctx, f.key.Tenant, "move-knowledge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report, err := peer.ReportRuntimeIdentity(ctx, f.key.Tenant, sibling.Token, storage.RuntimePresence{}); err != nil || report.Actor.ID != lifecycleAgent {
+		t.Fatalf("frozen source rejected read-only identity: %v", err)
+	}
+	if _, err := peer.ReportRuntimeIdentity(ctx, f.key.Tenant, sibling.Token, storage.RuntimePresence{Machine: "fixture"}); !errors.Is(err, ErrTenantWriteFrozen) {
+		t.Fatalf("frozen source accepted a presence mutation: %v", err)
+	}
+	archive, err := peer.ExportFrozenTenantArchive(ctx, fence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noKeys, err := ProjectRuntimeArchive(ctx, archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.StageScyllaCutover(ctx, fence.ID, noKeys); err == nil {
+		t.Fatal("PostgreSQL staged an archive before the source knowledge was authenticated")
+	}
+	image, err := ProjectRuntimeArchiveWithContentKeys(ctx, archive, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := query.Exec(ctx, `CREATE FUNCTION mantis.fixture_reject_knowledge() RETURNS trigger LANGUAGE plpgsql
+		AS $$ BEGIN RAISE EXCEPTION 'fixture rejected memory after document staging'; END $$;
+		CREATE TRIGGER fixture_reject_knowledge BEFORE INSERT ON mantis.memory_entries
+		FOR EACH ROW EXECUTE FUNCTION mantis.fixture_reject_knowledge()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.StageScyllaCutover(ctx, fence.ID, image); err == nil {
+		t.Fatal("target ignored the injected memory failure")
+	}
+	var partial bool
+	if err := query.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mantis.tenants)
+		OR EXISTS(SELECT FROM mantis.plan_documents) OR EXISTS(SELECT FROM mantis.cutover_target_stage)`).Scan(&partial); err != nil || partial {
+		t.Fatalf("a failed batch left staged knowledge or authority: partial=%v error=%v", partial, err)
+	}
+	if _, err := query.Exec(ctx, `DROP TRIGGER fixture_reject_knowledge ON mantis.memory_entries;
+		DROP FUNCTION mantis.fixture_reject_knowledge()`); err != nil {
+		t.Fatal(err)
+	}
+	stage, err := target.StageScyllaCutover(ctx, fence.ID, image)
+	if err != nil || stage.Phase != "staged" || len(stage.Deferred) != 0 {
+		t.Fatalf("stage protected knowledge: %v", err)
+	}
+	for table, expected := range map[string]int64{
+		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
+		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 9, "agent_token_activity": 1,
+	} {
+		if got := stage.Copied[table]; got != expected {
+			t.Fatalf("staged %s = %d, want %d", table, got, expected)
+		}
+	}
+	replayed, err := target.StageScyllaCutover(ctx, fence.ID, image)
+	assertSourceReplay(t, "stage replay", replayed, stage, err)
+	var payload, memo, candidate []byte
+	if err := query.QueryRow(ctx, `SELECT
+		(SELECT content FROM mantis.plan_documents WHERE version=1),
+		(SELECT body FROM mantis.memory_entries WHERE memory_key='reference' AND version=1),
+		(SELECT incoming_body FROM mantis.memory_file_conflicts WHERE id=$1)`, f.pending.ConflictID).Scan(&payload, &memo, &candidate); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range [][]byte{payload, memo, candidate} {
+		id, err := storage.ContentEnvelopeKeyID(body)
+		if err != nil || id != "target" || bytes.Contains(body, []byte("knowledge")) ||
+			bytes.Contains(body, f.document.Content) || bytes.Contains(body, []byte(f.offline.Body)) {
+			t.Fatalf("destination did not reseal the revision: key=%q error=%v", id, err)
+		}
+	}
+	coordinates, err := target.SealableScyllaCutover(ctx, f.key.Tenant, fence.ID, stage.TargetID, testOwnerBearer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := peer.SealTenantCutover(ctx, fence, coordinates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.ActivateScyllaCutover(ctx, proof, testOwnerBearer); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.EndTenantWriteFreeze(ctx, fence); !errors.Is(err, ErrTenantSourceSealed) {
+		t.Fatalf("original freeze could release the sealed source: %v", err)
+	}
+	verifyMigratedSecondaryGrant(t, target, legacyGrant, legacyRef)
+	migrated, err := target.ListRuntimeCredentials(ctx, credential, 0)
+	if err != nil || len(migrated) == 0 || migrated[0].TokenID != issued.TokenID || migrated[0].Revoked == nil ||
+		!migrated[0].Revoked.Equal(*original[0].Revoked) || !migrated[0].Expires.Equal(issued.Expires) || migrated[0].State != "revoked" {
+		t.Fatalf("target credentials did not preserve the exact revocation time: %+v, %v", migrated, err)
+	}
+	if len(migrated) != 2 || migrated[0].LastUsed == nil || !migrated[0].LastUsed.Equal(*original[0].LastUsed) || migrated[1].LastUsed != nil {
+		t.Fatal("target did not preserve the exact per-credential activity timestamp")
+	}
+	_, err = target.AuthenticateRuntime(ctx, f.key.Tenant, issued.Token)
+	assertRuntimeFault(t, err, "UNAUTHORIZED")
+	_, err = target.IssueRuntimeCredential(ctx, credential)
+	assertRuntimeFault(t, err, "CONFLICT")
+	rotate.NewCredential = "fixture-retry-must-return-source-primary"
+	rotationReplay, err := target.RotateRuntimeAgent(ctx, rotate)
+	if err != nil || rotationReplay.TokenID != rotated.TokenID || rotationReplay.Token != rotated.Token ||
+		rotationReplay.PreviousExpiresAt == nil || !rotationReplay.PreviousExpiresAt.Equal(*rotated.PreviousExpiresAt) {
+		t.Fatalf("target did not replay the source rotation or preserve predecessor grace: %v", err)
+	}
+	renewalReplay, err := target.RenewRuntimeAgent(ctx, renew)
+	if err != nil || renewalReplay.TokenID != renewed.TokenID || !renewalReplay.Expires.Equal(renewed.Expires) {
+		t.Fatalf("target did not replay the source renewal: %v", err)
+	}
+	for _, bearer := range []string{enrolled, rotated.Token, sibling.Token} {
+		if actor, err := target.AuthenticateRuntime(ctx, f.key.Tenant, bearer); err != nil || actor.ID != lifecycleAgent {
+			t.Fatalf("target did not preserve an active primary, grace predecessor or sibling: %v", err)
+		}
+	}
+	renew.RequestID, renew.Lifetime = "renew-after-activation", 3*time.Hour
+	newRenewal, err := target.RenewRuntimeAgent(ctx, renew)
+	if err != nil || newRenewal.TokenID != rotated.TokenID || !newRenewal.Expires.After(renewed.Expires) {
+		t.Fatalf("target did not renew the migrated primary ahead of its newer independent sibling: %v", err)
+	}
+
+	doc, err := target.ReadRuntimePlanDocument(ctx, f.key, f.observer, f.document.DocumentRef)
+	if err != nil || doc.Version != 2 || string(doc.Content) != "Current task instructions" {
+		t.Fatalf("target document head = %+v, %v", doc.DocumentMeta, err)
+	}
+	first := f.document.DocumentRef
+	first.Version = 1
+	doc, err = target.ReadRuntimePlanDocument(ctx, f.key, f.observer, first)
+	if err != nil || !bytes.Equal(doc.Content, f.document.Content) {
+		t.Fatalf("target old document version = %+v, %v", doc.DocumentMeta, err)
+	}
+	receipt, err := target.PutRuntimeDocument(ctx, f.key, testOwnerBearer, f.document)
+	assertSourceReplay(t, "document revision receipt", receipt, f.documentMeta, err)
+	private := storage.MemoryRef{Project: f.key.Project, Scope: "agent", Owner: "agent", Key: "private"}
+	if row, err := target.ReadRuntimeMemory(ctx, f.key, testAgentBearer, private); err != nil || row.Body != "Protected knowledge scope" {
+		t.Fatalf("target private memory = %+v, %v", row, err)
+	}
+	_, err = target.ReadRuntimeMemory(ctx, f.key, f.observer, private)
+	assertRuntimeFault(t, err, "FORBIDDEN")
+	_, err = target.ReadRuntimeMemory(ctx, f.neighbor, f.observer, storage.MemoryRef{
+		Project: f.neighbor.Project, Scope: f.memory.Scope, Key: f.memory.Key,
+	})
+	assertRuntimeFault(t, err, "FORBIDDEN")
+	var matches []storage.RuntimeMemoryRecord
+	err = target.WalkRuntimeMemoryCatalog(ctx, f.key, f.observer, storage.MemoryCatalogFilter{SearchText: "Searchable project", Limit: 10},
+		func(row storage.RuntimeMemoryRecord) (bool, error) { matches = append(matches, row); return true, nil })
+	if err != nil || len(matches) != 1 || matches[0].Key != "reference" || matches[0].Version != 2 {
+		t.Fatalf("rebuilt search did not find only the current memory = %+v, %v", matches, err)
+	}
+	revision, err := target.PutRuntimeMemory(ctx, f.key, testAgentBearer, f.memory)
+	if err != nil || revision.Version != 1 || revision.Body != f.memory.Body {
+		t.Fatalf("memory replay did not recover the original version = %+v, %v", revision, err)
+	}
+	deleted, err := target.DeleteRuntimeMemory(ctx, f.key, testOwnerBearer, f.deletion)
+	assertSourceReplay(t, "memory deletion receipt", deleted, f.deleted, err)
+	head, err := target.ReadRuntimeMemoryFileHead(ctx, f.key, testOwnerBearer, f.removed)
+	if err != nil || head.Version != 1 || !head.Deleted {
+		t.Fatalf("tombstone was lost after transfer = %+v, %v", head, err)
+	}
+	pruned := f.file
+	pruned.Version = 1
+	_, err = target.ReadRuntimeMemory(ctx, f.key, testOwnerBearer, pruned.Address())
+	assertRuntimeFault(t, err, "NOT_FOUND")
+	conflict, err := target.ReadRuntimeMemoryFileConflict(ctx, f.key, testOwnerBearer, f.pending.ConflictID)
+	if err != nil || conflict.BaseVersion != 1 || conflict.Base != nil || conflict.Observed == nil || conflict.Observed.Version != 4 ||
+		conflict.Current == nil || conflict.Current.Version != 5 || conflict.Incoming != f.offline.Body {
+		t.Fatalf("pending candidate lost its coordinates = %+v, %v", conflict, err)
+	}
+	sync, err := target.SyncRuntimeMemoryFile(ctx, f.key, testOwnerBearer, f.offline)
+	assertSourceReplay(t, "file sync receipt", sync, f.pending, err)
+	decision, err := target.ResolveRuntimeMemoryFileConflict(ctx, f.key, testOwnerBearer, f.decision)
+	assertSourceReplay(t, "file review receipt", decision, f.resolved, err)
+	followup, err := target.ResolveRuntimeMemoryFileConflict(ctx, f.key, testOwnerBearer, storage.RuntimeMemoryFileResolution{
+		ConflictID: f.pending.ConflictID, ExpectedVersion: 5, Resolution: "incoming", RequestID: "review-after-cutover",
+		Fingerprint: f.decision.Fingerprint,
+	})
+	if err != nil || followup.Head.Version != 6 {
+		t.Fatalf("target could not review the original pending candidate: %+v, %v", followup, err)
+	}
+	if row, err := target.ReadRuntimeMemory(ctx, f.key, testOwnerBearer, f.file.Address()); err != nil || row.Body != f.offline.Body {
+		t.Fatalf("the reviewed candidate was not published on the target: %+v, %v", row, err)
+	}
+	retention, err := target.RetainRuntimeKnowledge(ctx, f.key, testOwnerBearer, f.retention)
+	if err != nil || retention != (storage.RuntimeKnowledgeRetentionResult{}) {
+		t.Fatalf("retention receipt = %+v, %v", retention, err)
+	}
+	diff := f.retention
+	diff.BlobMinAgeHours++
+	_, err = target.RetainRuntimeKnowledge(ctx, f.key, testOwnerBearer, diff)
+	assertRuntimeFault(t, err, "CONFLICT")
+	var pins, receipts int
+	if err := query.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM mantis.memory_file_pins WHERE version=2),
+		(SELECT count(*) FROM mantis.command_receipts WHERE kind='knowledge-retention' AND request_id=$1)`, f.retention.RequestID).Scan(&pins, &receipts); err != nil {
+		t.Fatal(err)
+	}
+	if pins != 1 || receipts != 1 {
+		t.Fatalf("file pin or command receipt was lost: pins=%d receipts=%d", pins, receipts)
+	}
+	t.Log("Re-sealed source revisions and candidate under the target key, activated the target and replayed all original knowledge commands")
+}
+
+// seedLegacySecondaryGrant models an archived project grant revoked by an older Hub.
+func seedLegacySecondaryGrant(t *testing.T, source *TenantStore, key storage.ProjectKey, agent string) (storage.RuntimeCredentialChange, storage.RuntimeRepositoryRef) {
+	t.Helper()
+	ctx := t.Context()
+	in := storage.RuntimeCredentialChange{Tenant: key.Tenant, Project: key.Project, AgentID: agent, OwnerCredential: testOwnerBearer,
+		Channel: storage.CredentialChannelBoth, Lifetime: time.Hour, NewCredential: "fixture-legacy-secondary-before-cutover"}
+	if _, err := source.PutRuntimeProjectGrant(ctx, in, storage.AgentProjectGrant{Enabled: true, Scope: "read"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	ref := linkTestRepository(t, source, key)
+	branch := storage.RepositoryBranch{Name: "feature/legacy", Commit: strings.Repeat("e", 40)}
+	if _, err := source.PublishRuntimeBranchInventory(ctx, ref, testOwnerBearer, 0, branch.Name, []storage.RepositoryBranch{branch}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.ReplaceRuntimeRefPolicy(ctx, ref, testOwnerBearer,
+		storage.RuntimeRefPolicy{Mode: "restricted", Grants: map[string][]string{agent: {branch.Name}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.IssueRuntimeCredential(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	stageLegacyProjectRevocation(t, source, in)
+	return in, ref
+}
+
+// verifyMigratedSecondaryGrant checks that restoring project membership cannot restore old branch access.
+func verifyMigratedSecondaryGrant(t *testing.T, target *postgres.Schema, in storage.RuntimeCredentialChange, ref storage.RuntimeRepositoryRef) {
+	t.Helper()
+	ctx := t.Context()
+	original := in.NewCredential
+	items, err := target.ListRuntimeProjectGrants(ctx, in)
+	if err != nil || len(items) != 2 || !items[0].Primary || items[1].Project != in.Project || items[1].Enabled || items[1].Version != 2 {
+		t.Fatalf("target did not preserve the disabled grant and its version: %+v, %v", items, err)
+	}
+	_, err = target.AuthenticateRuntime(ctx, in.Tenant, original)
+	assertRuntimeFault(t, err, "UNAUTHORIZED")
+	current, err := target.PutRuntimeProjectGrant(ctx, in, storage.AgentProjectGrant{Enabled: true, Scope: "read"}, 2)
+	if err != nil || current.Version != 3 || !current.Enabled {
+		t.Fatalf("could not restore the archived project grant: %+v, %v", current, err)
+	}
+	in.NewCredential = "fixture-fresh-secondary-after-cutover"
+	fresh, err := target.IssueRuntimeCredential(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := target.ReadRuntimeBranchInventory(ctx, ref, fresh.Token)
+	if err != nil || inventory.Version != 1 || len(inventory.Branches) != 0 || inventory.DefaultBranch != "" {
+		t.Fatalf("restoring the migrated grant restored its archived branch access: version=%d, branches=%d, default=%q, err=%v",
+			inventory.Version, len(inventory.Branches), inventory.DefaultBranch, err)
+	}
+	policy, err := target.ReadRuntimeRefPolicy(ctx, ref, testOwnerBearer)
+	if err != nil || policy.Version != 2 || policy.Mode != "restricted" || len(policy.Grants) != 0 {
+		t.Fatalf("archived ref grant was not retired and versioned: %+v, %v", policy, err)
+	}
+	_, err = target.AuthenticateRuntime(ctx, in.Tenant, original)
+	assertRuntimeFault(t, err, "UNAUTHORIZED")
+}

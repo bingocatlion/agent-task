@@ -11,72 +11,43 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/memoryfiles"
 )
 
 const maxBackupBytes = 256 * 1024
-
-func memoryFileAllowed(relative string) bool {
-	base := filepath.Base(relative)
-	if base == "AGENTS.md" || base == "CLAUDE.md" || base == "CLAUDE.local.md" {
-		return true
-	}
-	parts := strings.Split(filepath.ToSlash(relative), "/")
-	for i, part := range parts {
-		if part == ".cursor" && i+2 < len(parts) && parts[i+1] == "rules" && strings.HasSuffix(base, ".mdc") {
-			return true
-		}
-		if part == "memory" && strings.HasSuffix(base, ".md") {
-			return true
-		}
-	}
-	return false
-}
 
 func backup(ctx context.Context, c apiClient, project, machine, root string, watch time.Duration) error {
 	if machine == "" || strings.ContainsAny(machine, "/\\:.") || root == "" || watch < 0 {
 		return errors.New("backup requires -dir and a safe -machine name")
 	}
+	workspace, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = workspace.Close() }()
 	sync := func() error {
 		saved := 0
-		err := filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
+		err := fs.WalkDir(workspace.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			if d.IsDir() {
-				if file != root && (d.Name() == ".git" || d.Name() == "node_modules" || d.Name() == "target") {
-					return filepath.SkipDir
-				}
+			if d.IsDir() && skipMemoryDirectory(d.Name()) {
+				return fs.SkipDir
+			}
+			if !d.Type().IsRegular() || !allowedSyncMemoryPath(name) {
 				return nil
 			}
-			if !d.Type().IsRegular() {
+			local, err := readWorkspaceMemory(workspace, name)
+			if err != nil {
+				return fmt.Errorf("backup entry %s: %w", name, err)
+			}
+			if local.info == nil || local.managed || (local.block != "" && local.body == "") {
 				return nil
-			}
-			rel, err := filepath.Rel(root, file)
-			if err != nil {
-				return err
-			}
-			if !memoryFileAllowed(rel) {
-				return nil
-			}
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			if info.Size() > maxBackupBytes {
-				return fmt.Errorf("backup entry exceeds limit: %s", rel)
-			}
-			data, err := os.ReadFile(file)
-			if err != nil {
-				return err
-			}
-			if len(data) > maxBackupBytes || !utf8.Valid(data) {
-				return fmt.Errorf("backup entry is not eligible: %s", rel)
 			}
 			var out hub.Memory
-			in := hub.MemoryInput{MemoryQuery: hub.MemoryQuery{Project: project, Scope: "file", Key: machine + "/" + filepath.ToSlash(rel)}, Body: string(data)}
+			in := hub.MemoryInput{MemoryQuery: hub.MemoryQuery{Project: project, Scope: "file", Key: machine + "/" + name}, Body: local.body}
 			if err := c.call(ctx, http.MethodPost, "/memory", in, &out); err != nil {
 				return err
 			}
@@ -92,7 +63,7 @@ func backup(ctx context.Context, c apiClient, project, machine, root string, wat
 }
 
 func restore(ctx context.Context, c apiClient, project, machine, root, rel string) error {
-	if root == "" || machine == "" || strings.ContainsAny(machine, "/\\:.") || !filepath.IsLocal(rel) || filepath.Clean(rel) != rel || !memoryFileAllowed(rel) {
+	if root == "" || machine == "" || strings.ContainsAny(machine, "/\\:.") || !filepath.IsLocal(rel) || filepath.Clean(rel) != rel || !memoryfiles.Allowed(filepath.ToSlash(rel)) {
 		return errors.New("restore requires -dir, -machine, and a supported relative -file")
 	}
 	var saved []hub.Memory

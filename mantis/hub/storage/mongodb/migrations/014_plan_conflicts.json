@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "version": 14,
+  "collections": [
+    {
+      "name": "plan_import_conflicts",
+      "id": {"tenant": "string", "project": "string", "change": "string", "reference": "string"},
+      "required": {"phase": "string", "source_id": "string", "code": "string", "content": "binData", "last_seen": "date"}
+    }
+  ],
+  "indexes": [
+    {"collection": "plan_import_conflicts", "name": "pending_plan_conflicts", "keys": ["_id.tenant", "_id.project", "_id.change", "reviewed_at", "last_seen", "_id.reference"], "non_unique": true}
+  ]
+}

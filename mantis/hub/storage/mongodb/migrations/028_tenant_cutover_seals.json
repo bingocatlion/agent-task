@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "version": 28,
+  "collections": [
+    {
+      "name": "tenant_cutover_seals",
+      "id": {"tenant": "string"},
+      "required": {"tenant": "string", "source": "object", "target_id": "string", "operation": "string",
+        "manifest_sha256": "string", "sealed_epoch": "integer", "sealed_at": "date"}
+    }
+  ]
+}

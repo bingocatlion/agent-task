@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+func (s *Schema) PinRuntimeMemoryFile(ctx context.Context, key storage.ProjectKey, token string, file storage.MemoryFileRef, pinned bool) error {
+	if !validRuntimeFile(key, file) || file.Version <= 0 {
+		return claimFault("VALIDATION", "Supply a supported file path and an exact version.")
+	}
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	ref := file.Address()
+	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, _, err := lockRuntimeMemoryWrite(ctx, tx, key, token, ref); err != nil {
+			return err
+		}
+		if !pinned {
+			_, err := tx.Exec(ctx, `DELETE FROM mantis.memory_file_pins WHERE tenant_id=$1 AND project_id=$2 AND memory_key=$3 AND version=$4`,
+				key.Tenant, key.Project, ref.Key, ref.Version)
+			return err
+		}
+		var visible bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.memory_entries m`+memoryTombstoneJoin+
+			` WHERE `+memoryCoordinate+` AND m.version=$7 AND `+memoryVisible+`)`,
+			key.Tenant, key.Project, ref.Scope, ref.TaskID, ref.Owner, ref.Key, ref.Version).Scan(&visible)
+		if err != nil {
+			return err
+		}
+		if !visible {
+			return claimFault("NOT_FOUND", "Memory file version was not found.")
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO mantis.memory_file_pins(tenant_id,project_id,memory_key,version)
+			VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, key.Tenant, key.Project, ref.Key, ref.Version)
+		return err
+	})
+}
+
+const memoryFileRetentionCandidates = `
+WITH ranked AS (
+	SELECT memory_key,version,created_at,row_number() OVER (PARTITION BY memory_key ORDER BY version DESC) AS rank
+	FROM mantis.memory_entries WHERE tenant_id=$1 AND project_id=$2 AND scope='file'
+), eligible AS (
+	SELECT r.memory_key,r.version FROM ranked r
+	WHERE r.rank>$3 AND r.created_at<$4
+		AND NOT EXISTS (SELECT 1 FROM mantis.memory_file_pins p
+			WHERE p.tenant_id=$1 AND p.project_id=$2 AND p.memory_key=r.memory_key AND p.version=r.version)
+		AND NOT EXISTS (SELECT 1 FROM mantis.memory_tombstones t
+			WHERE t.tenant_id=$1 AND t.project_id=$2 AND t.scope='file' AND t.task_id='' AND t.owner_id=''
+				AND t.memory_key=r.memory_key AND t.through_version=r.version)
+		AND NOT EXISTS (SELECT 1 FROM mantis.memory_file_conflicts c
+			WHERE c.tenant_id=$1 AND c.project_id=$2 AND c.memory_key=r.memory_key
+			-- Older running processes may omit the optional physical base binding.
+			AND r.version IN (c.base_version,c.observed_version,c.resolved_version))
+	ORDER BY r.created_at,r.memory_key COLLATE "C",r.version LIMIT $5
+)
+`
+
+func (s *Schema) RetainRuntimeMemoryFiles(ctx context.Context, key storage.ProjectKey, token string, in storage.MemoryFileRetentionInput) (storage.MemoryFileRetentionReport, error) {
+	var out storage.MemoryFileRetentionReport
+	if err := validateMemoryFileRetention(key, in); err != nil {
+		return out, err
+	}
+	out = storage.MemoryFileRetentionReport{Project: in.Project, Applied: in.Apply}
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		actor, now, err := lockRuntimeMemoryWrite(ctx, tx, key, token, storage.MemoryRef{Scope: "file"})
+		if err != nil {
+			return err
+		}
+		out.FileVersions, err = retainRuntimeFileVersions(ctx, tx, key, in, now)
+		if err != nil || !in.Apply {
+			return err
+		}
+		if out.FileVersions != 0 {
+			_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "knowledge_retention_applied", "", now)
+		}
+		return err
+	})
+	return out, err
+}
+
+func validateMemoryFileRetention(key storage.ProjectKey, in storage.MemoryFileRetentionInput) error {
+	if in.Project != key.Project || in.FileKeepVersions < 1 || in.FileMaxAgeHours < 1 || in.FileMaxAgeHours > 24*365*100 ||
+		in.Limit < 1 || in.Limit > 1000 {
+		return claimFault("VALIDATION", "Supply a positive retention policy and a batch limit from 1 through 1000.")
+	}
+	return nil
+}
+
+func retainRuntimeFileVersions(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, in storage.MemoryFileRetentionInput, now time.Time) (int, error) {
+	cutoff := now.Add(-time.Duration(in.FileMaxAgeHours) * time.Hour)
+	args := []any{key.Tenant, key.Project, in.FileKeepVersions, cutoff, in.Limit}
+	if !in.Apply {
+		var count int
+		err := tx.QueryRow(ctx, memoryFileRetentionCandidates+`SELECT count(*) FROM eligible`, args...).Scan(&count)
+		return count, err
+	}
+	rows, err := tx.Exec(ctx, memoryFileRetentionCandidates+`DELETE FROM mantis.memory_entries m USING eligible e
+		WHERE m.tenant_id=$1 AND m.project_id=$2 AND m.scope='file' AND m.task_id='' AND m.owner_id=''
+			AND m.memory_key=e.memory_key AND m.version=e.version`, args...)
+	return int(rows.RowsAffected()), err
+}

@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "version": 26,
+  "collections": [
+    {
+      "name": "tenant_write_lanes",
+      "id": {"tenant": "string", "lane": "integer"},
+      "required": {"phase": "string", "epoch": "integer", "operation": "string", "last_cancelled": "string", "revision": "integer"}
+    }
+  ],
+  "indexes": [
+    {"collection": "tenant_write_lanes", "name": "tenant_write_lane", "keys": ["_id.tenant", "_id.lane"]}
+  ]
+}

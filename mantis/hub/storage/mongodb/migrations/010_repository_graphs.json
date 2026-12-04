@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "version": 10,
+  "collections": [
+    {
+      "name": "repository_graph_builds",
+      "id": {"tenant": "string", "project": "string", "repository": "string", "build": "string"},
+      "required": {"branch": "string", "commit": "string", "profile": "object", "state": "string", "created_at": "date"}
+    },
+    {
+      "name": "repository_graph_targets",
+      "id": {"tenant": "string", "project": "string", "repository": "string", "branch": "string"},
+      "required": {"desired": "string"}
+    },
+    {
+      "name": "repository_graph_snapshots",
+      "id": {"tenant": "string", "project": "string", "repository": "string", "snapshot": "string"},
+      "required": {"value": "object", "object": "object"}
+    },
+    {
+      "name": "repository_graph_content_keys",
+      "id": {"tenant": "string", "project": "string", "key_id": "string"},
+      "required": {"tag": "binData"}
+    }
+  ],
+  "indexes": [
+    {"collection": "repository_graph_builds", "name": "graph_snapshot_source", "keys": ["_id.tenant", "_id.project", "_id.repository", "snapshot_id", "state", "branch"], "non_unique": true},
+    {"collection": "repository_graph_targets", "name": "graph_branch_scope", "keys": ["_id.tenant", "_id.project", "_id.repository", "_id.branch"]},
+    {"collection": "repository_graph_snapshots", "name": "graph_commit_history", "keys": ["_id.tenant", "_id.project", "_id.repository", "value.commit", "value.createdat", "_id.snapshot"], "non_unique": true},
+    {"collection": "repository_graph_content_keys", "name": "graph_project_keys", "keys": ["_id.tenant", "_id.project", "_id.key_id"]}
+  ]
+}

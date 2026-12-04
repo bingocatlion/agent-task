@@ -1,0 +1,122 @@
+# Mantis Hub MongoDB 探测与测试夹具
+
+`db-probe -driver mongodb` 选择已初始化副本集的当前主节点，检查拓扑和逻辑会话，再通过 `snapshot` 读关注级别执行只读事务。事务使用 `majority` 提交选项。报告包含副本集名、主节点报告的数据成员与仲裁成员数、Wire 协议版本、TLS 校验和快照读取结果。成员数来自主节点的 `hello` 响应。[MongoDB `hello`](https://www.mongodb.com/docs/manual/reference/command/hello/) · [MongoDB Go 事务](https://www.mongodb.com/docs/drivers/go/current/crud/transactions/)
+
+连接读取 `MANTIS_MONGODB_URI` 与可选的 `MANTIS_MONGODB_DATABASE`。目标库默认为 `mantis`。远程地址须使用验证证书和主机名的 TLS。未加密连接仅适用于环回测试，发现的成员也必须通过环回地址连接。探测使用现有应用库的迁移集合名称进行读取。它可以查空库，不创建集合或记录。业务运行需要后续的集合、事务和迁移验收。
+
+## 版本初始化与审计
+
+配置副本集连接后，可以用仓库的数据库管理目标执行或审计迁移。初始化和升级共用迁移入口。只读审计报告已经确认的版本和待执行版本。中断后重新执行升级会继续核对已有集合、索引和账本，从 `prepared` 继续。
+
+并发升级靠账本上的版本租约协调。持有者每 5 秒续租，停止续租后，其他实例可在 30 秒租期届满时接手。`db-status` 的 `attempts` 列出实例、尝试批次、起止时间与结果。运行中的尝试还显示租约截止时间。设置 `MANTIS_INSTANCE_ID` 可提供稳定的部署实例名。升级期间使用支持租约的版本执行迁移。
+
+当前目标为 BSON 迁移 025。001 至 024 保留原校验和。006 增加 Agent 凭证和项目授权索引。007 增加 Runner 绑定和派发集合，以及按目标、任务尝试、派发键和到期时间查询的索引。008 增加启用自动派发的项目索引和项目内待处理派发索引。009 增加按仓库绑定保存的分支清单和分支权限集合。010 增加图谱构建、分支指针、提交快照及项目密钥校验标签。011 增加邀请、注册审批和到期查询目录。012 增加 OpenSpec 暂存、预览、密文分块及项目内容密钥标签。013 增加加密文档修订集合和版本查询索引。014 增加加密计划冲突队列和待审索引。015 增加记忆头、加密修订及作用域内的版本索引。016 增加记忆目录混合方向分页索引和检索词元索引。017 增加加密工作区文件冲突集合及按项目和机器分页的待审索引。018 增加精确版本固定集合和按文件年龄筛选的索引。019 增加租户、项目、仓库和密文摘要组成的快照引用索引。020 增加旧式规则的版本计数、不可变正文及项目绑定。021 增加新版规则集和不可变文件草稿版本。022 增加规则集发布回执、冻结清单和项目或仓库绑定。023 增加项目和仓库规则覆盖的集合及唯一索引。024 增加 Planner 规则委托和当前主凭证检索索引。025 增加工作区规则回执和按项目与主体的查询索引。旧版首枚凭证缺少代次和凭证 ID 时，兼容读取为代次 1 和 Agent ID。迁移状态报告列出每一版的校验和和确认状态。
+
+```sh
+make mantis-db-init MANTIS_DB_DRIVER=mongodb
+make mantis-db-status MANTIS_DB_DRIVER=mongodb
+make mantis-db-upgrade MANTIS_DB_DRIVER=mongodb
+```
+
+Hub 业务服务可选择 MongoDB 驱动。启动前配置 `MANTIS_MONGODB_URI`、`MANTIS_TENANT_ID` 和 `MANTIS_OWNER_TOKEN`，再执行下列命令。
+
+```sh
+bin/mantis/mantis-hub serve -driver mongodb
+```
+
+默认模式 `MANTIS_MONGODB_SCHEMA_MODE=auto` 迁移并审计结构后才开放监听。若单独管理升级，先用迁移角色执行 `make mantis-db-upgrade MANTIS_DB_DRIVER=mongodb`，再用 `MANTIS_MONGODB_SCHEMA_MODE=audit` 启动。只审计模式在有待迁移或结构漂移时拒绝启动。应用服务仍需要读写业务集合及读取账本的权限。真实副本集、故障恢复和跨库往返的结果在第 6 节登记。
+
+原生图谱接口通过 `mongodb.OpenWithOptions` 接收共享保护密钥文件和私有图谱对象目录。发布首先持久化已加密对象，随后提交 MongoDB 元数据。实际回收按项目独占图谱目录中的持久锁。发布、读取和预览使用共享锁。各实例需使用同一物理目录、支持跨实例互斥的文件系统和兼容的项目历史密钥。不同数据库各自使用独立目录。启用实际回收前，应升级所有写入实例并验收目标卷上的跨实例互斥。工作期间保留图谱锁文件。Hub 入口、共享卷故障及备份恢复仍在第 6 节跟踪。[Linux 文件锁](https://man7.org/linux/man-pages/man2/flock.2.html) · [Windows 文件锁](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex)
+
+执行组合知识清理时可提供稳定的 `request_id`。收到 `COMMIT_UNKNOWN` 或清理中途断开时，用原请求 ID 和参数续跑。后续重放返回原批次结果。存在未结算批次时，原生备份与恢复会拒绝继续。
+
+服务通过 `MANTIS_CONTENT_KEY_FILE` 读取共享密钥文件，并通过 `MANTIS_GRAPH_BLOB_DIR` 配置图谱目录。OpenSpec 暂存文件和预览正文按项目隔离加密保存。单个文件至多一 MiB，分段包继续使用 32 MiB 的总量限制。
+
+## 加密备份
+
+备份覆盖配置的 MongoDB 应用库及该库引用的历史和当前图谱。为备份配置专用 keyring，并继续使用源 Hub 的内容密钥及图谱目录。备份目录由命令创建。
+
+```sh
+export MANTIS_MONGODB_BACKUP_KEY_FILE=/path/to/backup-keyring.json
+make mantis-db-backup MANTIS_DB_DRIVER=mongodb MANTIS_BACKUP_DIR=/path/to/new-backup
+```
+
+命令分块加密 BSON，按清单认证所有文件，并保留图谱的原始密文。备份密钥和源内容密钥单独保存。
+
+## 恢复到独立目标
+
+将 URI 与库名指向尚未初始化的目标，并设置独立的目标图谱目录。使用该备份的原备份密钥和源内容密钥。恢复会先离线验证备份包和内容密钥，再连接目标库。
+
+```sh
+export MANTIS_MONGODB_DATABASE=mantis_recovered
+export MANTIS_GRAPH_BLOB_DIR=/path/to/recovered-graphs
+make mantis-db-restore MANTIS_DB_DRIVER=mongodb MANTIS_BACKUP_DIR=/path/to/backup
+```
+
+中断后保留目标库和图谱目录，使用同一包和同一配置重复命令。部分恢复期间 Hub 启动与普通迁移会被阻止。恢复成功后可以用 `MANTIS_MONGODB_SCHEMA_MODE=audit` 启动 Hub，并用归档原有的凭证登录。
+
+真实库复验从仓库根目录执行。使用隔离副本集和当前构建的 Hub。
+
+```sh
+make mantis-hub
+MANTIS_MONGODB_TEST_URI='mongodb://localhost:27018/?replicaSet=mantis-dev' \
+MANTIS_MONGODB_TEST_HUB_BINARY="$PWD/bin/mantis/mantis-hub" \
+  go -C mantis test -tags=mongodb_integration ./hub/storage/mongodb -run '^(TestMongoNativeRestore|TestMongoMigrationLease)' -v
+```
+
+## 单成员开发夹具
+
+从仓库根目录执行。等待容器日志出现 `MongoDB fixture primary ready` 再运行探测。
+
+```sh
+make mantis-hub
+docker compose -f mantis/deploy/mongodb/compose.yml --profile dev up -d development
+docker compose -f mantis/deploy/mongodb/compose.yml logs development
+MANTIS_MONGODB_URI='mongodb://localhost:27018/?replicaSet=mantis-dev' \
+  bin/mantis/mantis-hub db-probe -driver mongodb
+```
+
+## 双 Hub 存储合同
+
+在隔离库配置两个 Hub 实例使用相同的 MongoDB URI、库名、租户、Owner Token 和内容密钥。先以 `auto` 启动首个实例，再以 `audit` 启动第二个实例。为两个 Hub 分配独立环回端口。以下示例从仓库根目录运行。
+
+```sh
+MANTIS_CONTRACT_ENGINE=mongodb \
+MANTIS_CONTRACT_TOPOLOGY=mongodb-one-member-two-hub-processes \
+MANTIS_CONTRACT_OWNER_TOKEN="$MANTIS_OWNER_TOKEN" \
+MANTIS_CONTRACT_BINARY_SHA256="$(shasum -a 256 bin/mantis/mantis-hub | cut -d' ' -f1)" \
+MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-contract.json \
+  node e2e/mantis/storage-contract.mjs --endpoints http://127.0.0.1:18080 http://127.0.0.1:18081
+```
+
+## 三成员选举夹具
+
+三个投票成员运行于同一隔离容器。脚本使原主节点降级，并确认另一成员当选。真实团队验收另需在声明的多主机拓扑复验 TLS、故障域、写入和回执。[MongoDB 主节点降级与选举](https://www.mongodb.com/docs/manual/reference/method/rs.stepdown/)
+
+```sh
+docker compose -f mantis/deploy/mongodb/compose.yml --profile election up -d election
+docker compose -f mantis/deploy/mongodb/compose.yml logs election
+bash mantis/deploy/mongodb/step-down.sh
+MANTIS_MONGODB_URI='mongodb://localhost:27117,localhost:27118,localhost:27119/?replicaSet=mantis-election' \
+  bin/mantis/mantis-hub db-probe -driver mongodb
+```
+
+两个夹具只向主机环回接口发布端口，运行数据放在 `tmpfs` 中。结束夹具后数据自动释放。
+
+```sh
+docker compose -f mantis/deploy/mongodb/compose.yml --profile dev --profile election down
+```
+
+
+## 三成员 TLS 与进程故障夹具
+
+准备本机的 MongoDB 8.0 `mongod`、Go、Node.js、OpenSSL 和已构建的 Hub。夹具生成临时 CA，启动三个要求 TLS 的环回成员及两个 Hub，验证错误 TLS 配置被拒绝。它仅强制结束自己启动的主节点进程，并在其余成员完成选举后运行双 Hub 合同。成功后移除临时数据，失败时打印保留日志的目录。
+
+从仓库根目录运行。设置报告路径时应使用尚未存在的文件名，合同脚本会以独占方式写入结果。
+
+```sh
+MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-tls-failover.json \
+  node e2e/mantis/mongodb-tls-fault.mjs "$(command -v mongod)" bin/mantis/mantis-hub
+```
+
+该验收覆盖同主机成员进程故障及 TLS 服务端证书验证。分布式团队部署另需在目标多主机拓扑验证故障域及数据库账号权限。[MongoDB 8.0 TLS 配置](https://www.mongodb.com/docs/v8.0/tutorial/configure-ssl/)

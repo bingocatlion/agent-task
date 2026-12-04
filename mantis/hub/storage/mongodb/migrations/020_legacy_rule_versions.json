@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "version": 20,
+  "collections": [
+    {
+      "name": "legacy_rule_heads",
+      "id": {"tenant": "string", "slug": "string"},
+      "required": {"version": "integer", "created_at": "date"}
+    },
+    {
+      "name": "legacy_rule_versions",
+      "id": {"tenant": "string", "slug": "string", "version": "integer"},
+      "required": {"body": "string", "author": "string", "created_at": "date"}
+    },
+    {
+      "name": "legacy_rule_bindings",
+      "id": {"tenant": "string", "project": "string", "slug": "string"},
+      "required": {"priority": "integer"}
+    }
+  ],
+  "indexes": [
+    {"collection": "legacy_rule_versions", "name": "legacy_rule_version", "keys": ["_id.tenant", "_id.slug", "_id.version"], "descending": ["_id.version"]},
+    {"collection": "legacy_rule_bindings", "name": "legacy_rule_project_slug", "keys": ["_id.tenant", "_id.project", "_id.slug"]},
+    {"collection": "legacy_rule_bindings", "name": "legacy_rule_project_order", "keys": ["_id.tenant", "_id.project", "priority", "_id.slug"], "non_unique": true}
+  ]
+}

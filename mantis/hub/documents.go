@@ -7,67 +7,49 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/sqlite"
 )
 
 const maxDocumentBytes = 1024 * 1024
 
-type DocumentScope struct {
-	Project string `json:"project"`
-	Change  string `json:"change,omitempty"`
-	TaskID  string `json:"task_id,omitempty"`
-}
-type DocumentRef struct {
-	DocumentScope
-	Name    string `json:"name"`
-	Version int    `json:"version,omitempty"`
-}
+type DocumentScope = storage.DocumentScope
+type DocumentRef = storage.DocumentRef
 type DocumentInput struct {
 	DocumentRef
 	MediaType  string `json:"media_type"`
 	Content    string `json:"content"` // Base64-encoded document bytes.
 	ClaimToken string `json:"claim_token,omitempty"`
+	RequestID  string `json:"request_id,omitempty"`
 }
-type DocumentMeta struct {
-	DocumentRef
-	MediaType string    `json:"media_type"`
-	Author    string    `json:"author"`
-	Created   time.Time `json:"created_at"`
-	Size      int       `json:"size"`
-}
-type Document struct {
-	DocumentMeta
-	Content []byte `json:"content"`
-}
+type DocumentMeta = storage.DocumentMeta
+type Document = storage.Document
 
-type queryer interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
-func (s *Store) documentScope(ctx context.Context, tx *sql.Tx, scope DocumentScope) (DocumentScope, string, error) {
+func (s *Store) documentScope(ctx context.Context, tx *sql.Tx, scope DocumentScope) (DocumentScope, error) {
 	if scope.TaskID != "" {
-		var taskChange, status string
-		err := tx.QueryRowContext(ctx, "SELECT change_key,status FROM tasks WHERE id=? AND project=?", scope.TaskID, scope.Project).Scan(&taskChange, &status)
+		taskChange, err := sqlite.ReadDocumentTaskChange(ctx, tx, scope.Project, scope.TaskID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return scope, "", fault("NOT_FOUND", "Task not found.")
+			return scope, fault("NOT_FOUND", "Task not found.")
 		}
 		if err != nil {
-			return scope, "", err
+			return scope, err
 		}
 		if scope.Change != "" && scope.Change != taskChange {
-			return scope, "", fault("VALIDATION", "The task belongs to a different change.")
+			return scope, fault("VALIDATION", "The task belongs to a different change.")
 		}
 		scope.Change = taskChange
-		return scope, status, nil
+		return scope, nil
 	}
 	if scope.Change != "" {
-		var exists int
-		err := tx.QueryRowContext(ctx, "SELECT 1 FROM plans WHERE project=? AND change_key=?", scope.Project, scope.Change).Scan(&exists)
+		err := sqlite.CheckPlanExists(ctx, tx, scope.Project, scope.Change)
 		if errors.Is(err, sql.ErrNoRows) {
-			return scope, "", fault("NOT_FOUND", "Change not found.")
+			return scope, fault("NOT_FOUND", "Change not found.")
 		}
-		return scope, "", err
+		return scope, err
 	}
-	return scope, "", requireProject(ctx, tx, scope.Project)
+	return scope, requireProject(ctx, tx, scope.Project)
 }
 
 func writeAccess(actor Actor, project string) error {
@@ -84,84 +66,113 @@ func (s *Store) PutDocument(ctx context.Context, actor Actor, in DocumentInput) 
 	if err := writeAccess(actor, in.Project); err != nil {
 		return DocumentMeta{}, err
 	}
-	if !validID(in.Name) || len(in.Content) == 0 || len(in.Content) > base64.StdEncoding.EncodedLen(maxDocumentBytes) || len(in.MediaType) > 128 || strings.ContainsAny(in.MediaType, "\r\n") {
-		return DocumentMeta{}, fault("VALIDATION", "Use a safe name, media type, and content up to 1 MiB.")
+	ctx = storage.WithDocumentCredentialOperation(ctx, in.DocumentRef, storage.CredentialDocumentWrite)
+	content, err := decodeDocumentInput(&in)
+	if err != nil {
+		return DocumentMeta{}, err
 	}
-	content, err := base64.StdEncoding.Strict().DecodeString(in.Content)
-	if err != nil || len(content) == 0 || len(content) > maxDocumentBytes {
-		return DocumentMeta{}, fault("VALIDATION", "Document content must be base64-encoded and at most 1 MiB.")
-	}
-	if in.MediaType == "" {
-		in.MediaType = "application/octet-stream"
-	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (DocumentMeta, error) {
+	draft := storage.RuntimeDocumentDraft{DocumentRef: in.DocumentRef, MediaType: in.MediaType,
+		Content: content, ClaimToken: in.ClaimToken, RequestID: in.RequestID}
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (DocumentMeta, error) {
 		now := s.now().UnixMilli()
-		scope, _, err := s.documentScope(ctx, tx, in.DocumentScope)
-		if err != nil {
-			return DocumentMeta{}, err
-		}
 		if !actor.Owner {
 			if err := requireActive(ctx, tx, actor, now); err != nil {
 				return DocumentMeta{}, err
 			}
-			if in.TaskID != "" {
-				if err := s.requireLease(ctx, tx, actor, LeaseInput{Project: in.Project, TaskID: in.TaskID, ClaimToken: in.ClaimToken}, now); err != nil {
-					return DocumentMeta{}, err
-				}
-				if err := s.renew(ctx, tx, in.TaskID, now); err != nil {
-					return DocumentMeta{}, err
-				}
-			}
 		}
-		out := DocumentMeta{DocumentRef: DocumentRef{DocumentScope: scope, Name: in.Name}, MediaType: in.MediaType, Author: actor.ID, Created: time.UnixMilli(now).UTC(), Size: len(content)}
-		err = tx.QueryRowContext(ctx, `INSERT INTO documents(project,change_key,task_id,name,version,media_type,content,author,created)
-			VALUES(?,?,?,?,(SELECT COALESCE(MAX(version),0)+1 FROM documents WHERE project=? AND change_key=? AND task_id=? AND name=?),?,?,?,?)
-			RETURNING version`, scope.Project, scope.Change, scope.TaskID, in.Name, scope.Project, scope.Change, scope.TaskID, in.Name,
-			in.MediaType, content, actor.ID, now).Scan(&out.Version)
+		scope, err := s.documentScope(ctx, tx, in.DocumentScope)
 		if err != nil {
 			return DocumentMeta{}, err
 		}
-		if err := event(ctx, tx, scope.Project, scope.TaskID, actor.ID, "document_saved", "", now); err != nil {
-			return DocumentMeta{}, err
+		if !actor.Owner && in.TaskID != "" {
+			if err := s.requireLease(ctx, tx, actor, LeaseInput{Project: in.Project, TaskID: in.TaskID, ClaimToken: in.ClaimToken}, now); err != nil {
+				return DocumentMeta{}, err
+			}
 		}
-		return out, nil
+		return draft.RecordRevision(ctx, sqlite.Receipts(tx), actor.ID, actor.Owner, func() (DocumentMeta, error) {
+			return s.saveDocumentRevision(ctx, tx, actor, scope, draft, now)
+		})
 	})
 }
 
-func listDocuments(ctx context.Context, q queryer, scope DocumentScope, includeParents bool) ([]DocumentMeta, error) {
-	rows, err := q.QueryContext(ctx, `SELECT change_key,task_id,name,version,media_type,author,created,LENGTH(content)
-		FROM documents d WHERE project=? AND (
-		  (change_key=? AND task_id=?) OR (? AND task_id='' AND (change_key=? OR change_key=''))
-		) AND version=(SELECT MAX(v.version) FROM documents v WHERE v.project=d.project AND v.change_key=d.change_key
-		  AND v.task_id=d.task_id AND v.name=d.name) ORDER BY change_key,task_id,name`,
-		scope.Project, scope.Change, scope.TaskID, includeParents, scope.Change)
+// saveDocumentRevision combines the encrypted revision, lease renewal and event.
+func (s *Store) saveDocumentRevision(ctx context.Context, tx *sql.Tx, actor Actor, scope DocumentScope,
+	draft storage.RuntimeDocumentDraft, now int64) (DocumentMeta, error) {
+	if !actor.Owner && scope.TaskID != "" {
+		if err := s.renew(ctx, tx, scope.TaskID, actor.ID, now, PresenceInput{}); err != nil {
+			return DocumentMeta{}, err
+		}
+	}
+	out := DocumentMeta{DocumentRef: DocumentRef{DocumentScope: scope, Name: draft.Name}, MediaType: draft.MediaType,
+		Author: actor.ID, Created: time.UnixMilli(now).UTC(), Size: len(draft.Content)}
+	version, err := sqlite.NextDocumentVersion(ctx, tx, out.DocumentRef)
 	if err != nil {
+		return DocumentMeta{}, err
+	}
+	out.Version = version
+	protection, err := s.readContentProtection(ctx, tx)
+	if err != nil {
+		return DocumentMeta{}, err
+	}
+	if err := protection.insertDocumentRevision(ctx, tx, out, draft.Content); err != nil {
+		return DocumentMeta{}, err
+	}
+	if err := event(ctx, tx, scope.Project, scope.TaskID, actor.ID, "document_saved", "", now); err != nil {
+		return DocumentMeta{}, err
+	}
+	return out, nil
+}
+
+// decodeDocumentInput applies the same wire validation to both storage engines.
+func decodeDocumentInput(in *DocumentInput) ([]byte, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []DocumentMeta{}
-	for rows.Next() {
-		m := DocumentMeta{DocumentRef: DocumentRef{DocumentScope: DocumentScope{Project: scope.Project}}}
-		var at int64
-		if err := rows.Scan(&m.Change, &m.TaskID, &m.Name, &m.Version, &m.MediaType, &m.Author, &at, &m.Size); err != nil {
-			return nil, err
-		}
-		m.Created = time.UnixMilli(at).UTC()
-		out = append(out, m)
+	if !validID(in.Name) || len(in.Content) == 0 || len(in.Content) > base64.StdEncoding.EncodedLen(maxDocumentBytes) || len(in.MediaType) > 128 || strings.ContainsAny(in.MediaType, "\r\n") {
+		return nil, fault("VALIDATION", "Use a safe name, media type, and content up to 1 MiB.")
 	}
-	return out, rows.Err()
+	content, err := base64.StdEncoding.Strict().DecodeString(in.Content)
+	if err != nil || len(content) == 0 || len(content) > maxDocumentBytes {
+		return nil, fault("VALIDATION", "Document content must be base64-encoded and at most 1 MiB.")
+	}
+	if in.MediaType == "" {
+		in.MediaType = "application/octet-stream"
+	}
+	if utf8.Valid(content) && sanitizeMemory(string(content)) != string(content) {
+		return nil, fault("VALIDATION", "Remove recognizable credentials before uploading the document.")
+	}
+	return content, nil
+}
+
+func (p hubContentProtection) insertDocumentRevision(ctx context.Context, tx *sql.Tx, meta DocumentMeta, content []byte) error {
+	if p.needsDocumentCleanup {
+		return errors.New("the Hub requires document encryption migration before accepting writes")
+	}
+	if err := p.recordActiveKey(ctx, tx); err != nil {
+		return err
+	}
+	ciphertext, err := p.sealDocument(meta.DocumentRef, content)
+	if err != nil {
+		return err
+	}
+	meta.Size = len(content)
+	return sqlite.InsertDocumentRevision(ctx, tx, meta, ciphertext)
 }
 
 func (s *Store) ListDocuments(ctx context.Context, actor Actor, scope DocumentScope) ([]DocumentMeta, error) {
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	if err := projectAccess(actor, scope.Project); err != nil {
 		return nil, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) ([]DocumentMeta, error) {
-		scope, _, err := s.documentScope(ctx, tx, scope)
+	return inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) ([]DocumentMeta, error) {
+		if err := s.authorizeReadProjectTx(ctx, tx, actor, scope.Project); err != nil {
+			return nil, err
+		}
+		scope, err := s.documentScope(ctx, tx, scope)
 		if err != nil {
 			return nil, err
 		}
-		return listDocuments(ctx, tx, scope, false)
+		return sqlite.ListDocumentMetadata(ctx, tx, scope, false)
 	})
 }
 
@@ -169,24 +180,31 @@ func (s *Store) GetDocument(ctx context.Context, actor Actor, ref DocumentRef) (
 	if err := projectAccess(actor, ref.Project); err != nil {
 		return Document{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (Document, error) {
-		scope, _, err := s.documentScope(ctx, tx, ref.DocumentScope)
+	ctx = storage.WithDocumentCredentialOperation(ctx, ref, storage.CredentialDocumentRead)
+	return inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (Document, error) {
+		if err := s.authorizeReadProjectTx(ctx, tx, actor, ref.Project); err != nil {
+			return Document{}, err
+		}
+		scope, err := s.documentScope(ctx, tx, ref.DocumentScope)
 		if err != nil {
 			return Document{}, err
 		}
 		ref.DocumentScope = scope
-		d := Document{DocumentMeta: DocumentMeta{DocumentRef: ref}}
-		var at int64
-		err = tx.QueryRowContext(ctx, `SELECT version,media_type,content,author,created FROM documents
-			WHERE project=? AND change_key=? AND task_id=? AND name=? AND (?=0 OR version=?) ORDER BY version DESC LIMIT 1`,
-			scope.Project, scope.Change, scope.TaskID, ref.Name, ref.Version, ref.Version).Scan(&d.Version, &d.MediaType, &d.Content, &d.Author, &at)
+		row, err := sqlite.ReadDocumentRevision(ctx, tx, ref)
 		if errors.Is(err, sql.ErrNoRows) {
 			return Document{}, fault("NOT_FOUND", "Document not found.")
 		}
 		if err != nil {
 			return Document{}, err
 		}
-		d.Created, d.Size = time.UnixMilli(at).UTC(), len(d.Content)
-		return d, nil
+		protection, err := s.readContentProtection(ctx, tx)
+		if err != nil {
+			return Document{}, err
+		}
+		content, err := protection.openDocument(row.DocumentRef, row.Ciphertext, row.Size)
+		if err != nil {
+			return Document{}, err
+		}
+		return Document{DocumentMeta: row.DocumentMeta, Content: content}, nil
 	})
 }

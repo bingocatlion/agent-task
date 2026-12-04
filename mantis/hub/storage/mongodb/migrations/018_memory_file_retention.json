@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "version": 18,
+  "collections": [
+    {
+      "name": "memory_file_pins",
+      "id": {"tenant": "string", "project": "string", "scope": "string", "task": "string", "owner": "string", "key": "string", "version": "integer"},
+      "required": {"pinned_at": "date", "pinned_by": "string"}
+    }
+  ],
+  "indexes": [
+    {"collection": "memory_revisions", "name": "memory_file_retention_age", "keys": ["_id.tenant", "_id.project", "_id.scope", "_id.task", "_id.owner", "created_at", "_id.key", "_id.version"], "non_unique": true}
+  ]
+}

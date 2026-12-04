@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+type runtimePlanStage struct {
+	header    storage.PlanStageInput
+	version   int64
+	previewID string
+}
+
+func runtimePlanVersion(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, change string) (int64, error) {
+	var version int64
+	err := tx.QueryRow(ctx, `SELECT import_version FROM mantis.plans WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3`,
+		key.Tenant, key.Project, change).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return version, err
+}
+
+func (s *Schema) planDraftCommand(ctx context.Context, key storage.ProjectKey, token string, apply func(pgx.Tx, runtimePlanKeys, string, time.Time) error) error {
+	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		actor, now, err := lockReviewActor(ctx, tx, key, token, true)
+		if err != nil {
+			return err
+		}
+		keys, err := s.runtimePlanKeys(ctx, tx, key, true)
+		if err != nil {
+			return err
+		}
+		return apply(tx, keys, actor.id, now)
+	})
+}
+
+func (s *Schema) StartRuntimePlanStage(ctx context.Context, key storage.ProjectKey, token string, in storage.PlanStageInput) (storage.PlanStage, error) {
+	var out storage.PlanStage
+	body, err := json.Marshal(in)
+	if err != nil {
+		return out, err
+	}
+	err = s.planDraftCommand(ctx, key, token, func(tx pgx.Tx, keys runtimePlanKeys, _ string, _ time.Time) error {
+		version, err := runtimePlanVersion(ctx, tx, key, in.Bundle.Change)
+		if err != nil {
+			return err
+		}
+		out.StageID = "stage_" + credentialDigest(strconv.FormatInt(version, 10)+"\n"+string(body))
+		ciphertext, err := keys.seal(body, "manifest", in.Bundle.Change, out.StageID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO mantis.plan_stages(tenant_id,project_id,change_key,id,expected_version,manifest)
+			VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, key.Tenant, key.Project, in.Bundle.Change, out.StageID, version, ciphertext)
+		return err
+	})
+	return out, keyedCommandError(out.StageID, err)
+}
+
+func getRuntimePlanStage(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, keys runtimePlanKeys, ref storage.PlanStageRef) (runtimePlanStage, error) {
+	var out runtimePlanStage
+	var ciphertext []byte
+	err := tx.QueryRow(ctx, `SELECT expected_version,manifest,COALESCE(preview_id,'') FROM mantis.plan_stages
+		WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3 AND id=$4`, key.Tenant, key.Project, ref.Change, ref.StageID).
+		Scan(&out.version, &ciphertext, &out.previewID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, claimFault("NOT_FOUND", "OpenSpec stage not found in the requested change.")
+	}
+	if err != nil {
+		return out, err
+	}
+	manifest, err := keys.open(ciphertext, "manifest", ref.Change, ref.StageID)
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(manifest, &out.header)
+	return out, err
+}
+
+func (s *Schema) PutRuntimePlanStageFile(ctx context.Context, key storage.ProjectKey, token string, ref storage.PlanStageRef, path string, body []byte, proof storage.PlanStageFileProof) error {
+	err := s.planDraftCommand(ctx, key, token, func(tx pgx.Tx, keys runtimePlanKeys, _ string, _ time.Time) error {
+		stage, err := getRuntimePlanStage(ctx, tx, key, keys, ref)
+		if err != nil {
+			return err
+		}
+		expected, exists := stage.header.FileProofs[path]
+		if !exists || expected != proof || len(body) != proof.Size || credentialDigest(string(body)) != proof.SHA256 {
+			return claimFault("CONFLICT", "File content does not match the staged manifest.")
+		}
+		if stage.previewID != "" {
+			return nil
+		}
+		ciphertext, err := keys.seal(body, "file", ref.Change, ref.StageID, path)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO mantis.plan_stage_files(tenant_id,project_id,change_key,stage_id,path,content)
+			VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, key.Tenant, key.Project, ref.Change, ref.StageID, path, ciphertext)
+		return err
+	})
+	return keyedCommandError(ref.StageID, err)
+}
+
+func readRuntimeStagedFiles(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, keys runtimePlanKeys, ref storage.PlanStageRef, expected map[string]storage.PlanStageFileProof) (map[string]string, error) {
+	rows, err := tx.Query(ctx, `SELECT path,content FROM mantis.plan_stage_files
+		WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3 AND stage_id=$4`, key.Tenant, key.Project, ref.Change, ref.StageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	files := make(map[string]string, len(expected))
+	for rows.Next() {
+		var path string
+		var ciphertext []byte
+		if err := rows.Scan(&path, &ciphertext); err != nil {
+			return nil, err
+		}
+		body, err := keys.open(ciphertext, "file", ref.Change, ref.StageID, path)
+		if err != nil {
+			return nil, err
+		}
+		proof, exists := expected[path]
+		if !exists || proof.Size != len(body) || proof.SHA256 != credentialDigest(string(body)) {
+			return nil, claimFault("CONFLICT", "Stored OpenSpec file no longer matches its manifest.")
+		}
+		files[path] = string(body)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(files) != len(expected) {
+		return nil, claimFault("CONFLICT", "Upload every declared OpenSpec file before requesting a preview.")
+	}
+	return files, nil
+}

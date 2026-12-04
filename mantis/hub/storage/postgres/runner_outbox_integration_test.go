@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//go:build postgres_integration
+
+package postgres
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	dsn := os.Getenv("MANTIS_POSTGRES_RUNNER_TEST_DSN")
+	if dsn == "" {
+		t.Fatal("MANTIS_POSTGRES_RUNNER_TEST_DSN is required for the true Runner outbox test")
+	}
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	connect := func(id string) *Schema {
+		schema, err := Open(ctx, dsn, Options{InstanceID: id})
+		check(err)
+		t.Cleanup(func() { _ = schema.Close() })
+		return schema
+	}
+	a, b := connect("runner-a"), connect("runner-b")
+	var db string
+	var empty, tls bool
+	check(a.pool.QueryRow(ctx, `SELECT current_database(),to_regnamespace('mantis') IS NULL,
+		(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid())`).Scan(&db, &empty, &tls))
+	if !strings.HasPrefix(db, "mantis_test_") || !empty || !tls {
+		t.Fatalf("expected a new TLS fixture: name=%q empty=%v tls=%v", db, empty, tls)
+	}
+	previous := connect("runner-sql-009")
+	previous.scripts = previous.scripts[:planPublicationVersion]
+	old, err := previous.Migrate(ctx)
+	check(err)
+	key := storage.ProjectKey{Tenant: "team", Project: "demo"}
+	const owner = "fixture-owner-only-for-runner-storage-12345"
+	const worker = "fixture-worker-only-for-runner-storage-12345"
+	const reviewer = "fixture-reviewer-only-for-runner-storage-12345"
+	check(a.BootstrapRuntimeOwner(ctx, key.Tenant, owner))
+	// Seed the historical schema before attaching the current runtime's authorization queries.
+	check(taskCommand(ctx, a.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO mantis.projects(tenant_id,id,deps_unblock_on) VALUES($1,$2,'done')",
+			key.Tenant, key.Project); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO mantis.project_grants(tenant_id,project_id,agent_id,scope,is_owner)
+			SELECT tenant_id,$2,agent_id,'admin',true FROM mantis.runtime_owners WHERE tenant_id=$1`, key.Tenant, key.Project); err != nil {
+			return err
+		}
+		for _, draft := range []storage.RuntimeAgentDraft{
+			{ProjectKey: key, Credential: worker, ID: "worker", Name: "Runner worker", Scope: "write"},
+			{ProjectKey: key, Credential: reviewer, ID: "reviewer", Name: "Reviewer", Scope: "read", Reviewer: true},
+		} {
+			if _, _, err := insertRuntimeAgent(ctx, tx, draft); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	previous.scripts = a.scripts[:runnerDispatchVersion]
+	upgraded, err := previous.Migrate(ctx)
+	check(err)
+	if upgraded.Version != runnerDispatchVersion || len(upgraded.Recorded) != 1 ||
+		!slices.Equal(old.History, upgraded.History[:planPublicationVersion]) {
+		t.Fatal("SQL 010 did not preserve the SQL 009 migration history")
+	}
+	previous.scripts = a.scripts[:repositoryBranchVersion]
+	branches, err := previous.Migrate(ctx)
+	check(err)
+	if branches.Version != repositoryBranchVersion || len(branches.Recorded) != 1 ||
+		!slices.Equal(upgraded.History, branches.History[:runnerDispatchVersion]) {
+		t.Fatal("SQL 011 did not preserve the SQL 010 migration history")
+	}
+	previous.scripts = a.scripts[:repositoryGraphVersion]
+	latest, err := previous.Migrate(ctx)
+	check(err)
+	if latest.Version != repositoryGraphVersion || len(latest.Recorded) != 1 ||
+		!slices.Equal(branches.History, latest.History[:repositoryBranchVersion]) {
+		t.Fatal("SQL 012 did not preserve the SQL 011 migration history")
+	}
+	previous.scripts = a.scripts[:runnerControlVersion]
+	controls, err := previous.Migrate(ctx)
+	check(err)
+	if controls.Version != runnerControlVersion || len(controls.Recorded) != 1 ||
+		!slices.Equal(latest.History, controls.History[:repositoryGraphVersion]) {
+		t.Fatal("SQL 013 did not preserve the SQL 012 migration history")
+	}
+	previous.scripts = a.scripts[:runnerAutomaticVersion]
+	automatic, err := previous.Migrate(ctx)
+	check(err)
+	if automatic.Version != runnerAutomaticVersion || len(automatic.Recorded) != 1 ||
+		!slices.Equal(controls.History, automatic.History[:runnerControlVersion]) {
+		t.Fatal("SQL 014 did not preserve the SQL 013 migration history")
+	}
+	current, err := a.Migrate(ctx)
+	check(err)
+	if current.Version != latestSchemaVersion ||
+		!slices.Equal(automatic.History, current.History[:runnerAutomaticVersion]) {
+		t.Fatal("The current runtime upgrade did not preserve the SQL 014 migration history")
+	}
+	put, err := a.RunnerDispatches().PutRunnerBinding(ctx, key, owner, storage.DispatchBinding{Project: key.Project,
+		BaseURL: "https://runner-fixture.invalid", PlatformProject: "sandbox", WorkflowID: "verify", RunnerID: "runner-a", Enabled: true})
+	check(err)
+	create := func(label string) string {
+		t.Helper()
+		items, err := b.CreateRuntimeTasks(ctx, storage.RuntimeTaskBatch{TaskAccess: storage.TaskAccess{ProjectKey: key, Credential: owner},
+			RequestID: "create-" + credentialDigest(label), InputSHA256: credentialDigest(label), Drafts: []storage.RuntimeTaskDraft{{Ref: "task", Title: label, Labels: []string{}}}})
+		check(err)
+		return items[0].ID
+	}
+	reservation := func(task, id string) storage.RunnerDispatchReservation {
+		return storage.RunnerDispatchReservation{TaskClaimCommand: storage.TaskClaimCommand{ProjectKey: key, TaskID: task, RequestID: id, Credential: worker},
+			BaseURL: put.BaseURL, PlatformProject: put.PlatformProject, WorkflowID: put.WorkflowID, BindingID: put.ID, BindingVersion: put.Version}
+	}
+	want := func(err error, code string) {
+		t.Helper()
+		var f *storage.TaskClaimError
+		if !errors.As(err, &f) || f.Code != code {
+			t.Fatalf("expected %s, got %v", code, err)
+		}
+	}
+	exec := func(sql string, args ...any) { t.Helper(); _, err := a.pool.Exec(ctx, sql, args...); check(err) }
+	first := create("First Runner task")
+	start := reservation(first, "one")
+	wrong := start
+	wrong.BindingVersion++
+	_, err = a.ReserveRunnerDispatch(ctx, wrong)
+	want(err, "CONFLICT")
+	before, err := a.SnapshotRuntimeProject(ctx, key, owner)
+	check(err)
+	exec(`ALTER TABLE mantis.runner_dispatch_outbox ADD CONSTRAINT fixture_no_outbox CHECK (request_id<>'one')`)
+	if _, err := b.ReserveRunnerDispatch(ctx, start); err == nil {
+		t.Fatal("dispatch survived an outbox write failure")
+	}
+	after, err := a.SnapshotRuntimeProject(ctx, key, owner)
+	check(err)
+	if after.Cursor != before.Cursor || after.Tasks[0].Status != "todo" || after.Tasks[0].Attempt != 0 {
+		t.Fatalf("failed outbox leaked task state: cursor=%d task=%+v", after.Cursor, after.Tasks[0])
+	}
+	exec(`ALTER TABLE mantis.runner_dispatch_outbox DROP CONSTRAINT fixture_no_outbox`)
+	type reply struct {
+		d   *storage.Dispatch
+		err error
+	}
+	results := make(chan reply, 2)
+	var workers sync.WaitGroup
+	for _, s := range []*Schema{a, b} {
+		workers.Go(func() { result, err := s.ReserveRunnerDispatch(ctx, start); results <- reply{result, err} })
+	}
+	workers.Wait()
+	left, right := <-results, <-results
+	check(left.err)
+	check(right.err)
+	if left.d.Key == "" || left.d.Key != right.d.Key || left.d.Start == right.d.Start || left.d.Attempt != 1 {
+		t.Fatalf("expected one durable grant and one replay: %+v %+v", left.d, right.d)
+	}
+	wrong = start
+	wrong.TaskID = "different"
+	_, err = b.ReserveRunnerDispatch(ctx, wrong)
+	want(err, "CONFLICT")
+	ref := storage.RunnerDispatchRef{ProjectKey: key, RequestID: "one"}
+	due, err := b.PendingRunnerDispatches(ctx, key.Tenant, put.BaseURL)
+	check(err)
+	if len(due) != 1 || due[0] != ref {
+		t.Fatalf("expected one durable outbox row, got %+v", due)
+	}
+	other, err := b.PendingRunnerDispatches(ctx, "other", put.BaseURL)
+	check(err)
+	if len(other) != 0 {
+		t.Fatal("other tenant received a Runner reservation")
+	}
+	leaseA, err := a.ClaimRunnerDispatch(ctx, put.BaseURL, ref)
+	check(err)
+	leaseB, err := b.ClaimRunnerDispatch(ctx, put.BaseURL, ref)
+	check(err)
+	if leaseA.ClaimID == "" || !leaseA.CanAdvance || leaseB.ClaimID != "" || !leaseB.Dispatch.Reconciling {
+		t.Fatal("outbox lease was not exclusive")
+	}
+	_, err = a.TaskLeases().PrepareResume(ctx, storage.TaskAccess{ProjectKey: key, TaskID: first, Credential: worker}, 1)
+	want(err, "LEASE_LOST")
+	_, err = a.ObserveRunnerDispatch(ctx, ref, leaseA.ClaimID, storage.RunnerObservation{Status: "unresolved"})
+	check(err)
+	exec(`UPDATE mantis.runner_dispatch_outbox SET claim_until=clock_timestamp()-interval '1 second' WHERE tenant_id='team' AND request_id='one'`)
+	leaseB, err = b.ClaimRunnerDispatch(ctx, put.BaseURL, ref)
+	check(err)
+	if leaseB.ClaimID == "" || leaseB.ClaimID == leaseA.ClaimID || leaseB.Dispatch.Key != leaseA.Dispatch.Key || leaseB.Dispatch.Status != "unresolved" {
+		t.Fatal("recovery changed the original dispatch")
+	}
+	oldCanStart, err := a.MayStartRunnerDispatch(ctx, put.BaseURL, ref, leaseA.ClaimID)
+	check(err)
+	newCanStart, err := b.MayStartRunnerDispatch(ctx, put.BaseURL, ref, leaseB.ClaimID)
+	check(err)
+	if oldCanStart || !newCanStart {
+		t.Fatal("only the current outbox lease holder may create an upstream run")
+	}
+	_, err = a.ObserveRunnerDispatch(ctx, ref, leaseA.ClaimID, storage.RunnerObservation{RunID: "run-a", Status: "running"})
+	want(err, "LEASE_LOST")
+	check(a.ReleaseRunnerDispatch(ctx, ref, leaseA.ClaimID))
+	_, err = b.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, storage.RunnerObservation{RunID: "run-a", Status: "running"})
+	check(err)
+	_, err = b.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, storage.RunnerObservation{RunID: "wrong-run", Status: "succeeded", Evidence: "wrong"})
+	want(err, "CONFLICT")
+	settled, err := b.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, storage.RunnerObservation{RunID: "run-a", Status: "succeeded", Evidence: "Verified execution result"})
+	check(err)
+	if settled.Status != "succeeded" || settled.ReleasePending {
+		t.Fatalf("execution did not settle: %+v", settled)
+	}
+	task, err := a.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: first, Credential: owner})
+	check(err)
+	if task.Status != "review" || task.Revision != 1 || task.Attempt != 1 || len(task.Notes) != 1 || task.Notes[0].Kind != "runner_result" {
+		t.Fatalf("execution did not submit the original task: %+v", task)
+	}
+	reviewed, err := a.TaskReviews().Review(ctx, storage.TaskReview{TaskAccess: storage.TaskAccess{ProjectKey: key, TaskID: first, Credential: reviewer}, Verdict: "approve", Revision: 1, RequestID: "review-one"})
+	check(err)
+	if reviewed.Status != "done" {
+		t.Fatal("Runner result did not reach independent approval")
+	}
+
+	second := create("Late Runner result")
+	_, err = b.ReserveRunnerDispatch(ctx, reservation(second, "late"))
+	check(err)
+	late := storage.RunnerDispatchRef{ProjectKey: key, RequestID: "late"}
+	exec(`UPDATE mantis.tasks SET lease_until=clock_timestamp()-interval '1 second' WHERE tenant_id='team' AND id=$1`, second)
+	check(a.RevokeRuntimeAgent(ctx, key.Tenant, owner, "worker"))
+	n, err := a.TaskClaims().Reap(ctx, key, 10)
+	check(err)
+	if n != 0 {
+		t.Fatal("reaper released unresolved execution")
+	}
+	work, err := b.ClaimRunnerDispatch(ctx, put.BaseURL, late)
+	check(err)
+	if work.ClaimID == "" || work.CanAdvance {
+		t.Fatal("recovery could advance under stale task authority")
+	}
+	canStart, err := b.MayStartRunnerDispatch(ctx, put.BaseURL, late, work.ClaimID)
+	check(err)
+	if canStart {
+		t.Fatal("recovery may inspect but cannot create a run under stale task authority")
+	}
+	observed, err := b.ObserveRunnerDispatch(ctx, late, work.ClaimID, storage.RunnerObservation{RunID: "late-run", Status: "succeeded", Evidence: "Late verified evidence"})
+	check(err)
+	if !observed.ReleasePending {
+		t.Fatal("late evidence released the unresolved task attempt")
+	}
+	lateTask, err := a.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: second, Credential: owner})
+	check(err)
+	if lateTask.Status != "doing" || lateTask.Revision != 0 || len(lateTask.Notes) != 1 || lateTask.Notes[0].Kind != "runner_result_stale" {
+		t.Fatalf("late evidence advanced a stale task: %+v", lateTask)
+	}
+
+	const schedulerToken = "fixture-agent-only-for-automatic-runner-12345"
+	_, _, err = a.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{ProjectKey: key, OwnerCredential: owner,
+		Credential: schedulerToken, ID: "scheduler", Name: "Automatic Runner Agent", Scope: "write"})
+	check(err)
+	policy := storage.AutoDispatchPolicy{Project: key.Project, BindingID: put.ID, AgentID: "scheduler", Enabled: true}
+	_, err = a.PutRunnerAutoPolicy(ctx, key, schedulerToken, policy)
+	want(err, "FORBIDDEN")
+	_, err = a.PutRunnerAutoPolicy(ctx, key, owner, policy)
+	check(err)
+	queued := create("One automatic dispatch")
+	jobs, err := b.AutomaticRunnerWork(ctx, key.Tenant, put.BaseURL, "")
+	check(err)
+	if len(jobs) != 1 {
+		t.Fatalf("expected one eligible policy, got %+v", jobs)
+	}
+	modified := put
+	modified.RunnerID = "runner-updated"
+	updated, err := a.PutRunnerBinding(ctx, key, owner, modified)
+	check(err)
+	auto, err := b.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
+	check(err)
+	if auto.RequestID != "" {
+		t.Fatal("a binding changed after observation consumed an automatic slot")
+	}
+	_, err = b.PutRunnerAutoPolicy(ctx, key, owner, policy)
+	check(err)
+	jobs, err = a.AutomaticRunnerWork(ctx, key.Tenant, updated.BaseURL, "")
+	check(err)
+	if len(jobs) != 1 || jobs[0].Target.RunnerID != modified.RunnerID || jobs[0].Target.Version != updated.Version {
+		t.Fatalf("reauthorization did not pin the updated binding: %+v", jobs)
+	}
+	auto, err = a.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
+	check(err)
+	if auto.RequestID == "" {
+		t.Fatal("the active policy did not reserve its task")
+	}
+	waiting := create("Wait for the active automatic attempt")
+	concurrent, err := b.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
+	check(err)
+	queuedTask, err := b.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: waiting, Credential: owner})
+	check(err)
+	if concurrent.RequestID != "" || queuedTask.Status != "todo" || queuedTask.Attempt != 0 {
+		t.Fatal("an occupied automatic slot let another scheduler consume the next task")
+	}
+	autoWork, err := b.ClaimRunnerDispatch(ctx, updated.BaseURL, auto)
+	check(err)
+	if !autoWork.Dispatch.Automatic || autoWork.Dispatch.TaskID != queued || autoWork.ClaimID == "" {
+		t.Fatalf("automatic work did not pin the expected task and provenance: %+v", autoWork)
+	}
+	allowed, err := b.MayStartRunnerDispatch(ctx, updated.BaseURL, auto, autoWork.ClaimID)
+	check(err)
+	if !allowed {
+		t.Fatal("the current policy could not create its run")
+	}
+	_, err = a.PutRunnerAutoPolicy(ctx, key, owner, storage.AutoDispatchPolicy{Project: key.Project})
+	check(err)
+	allowed, err = b.MayStartRunnerDispatch(ctx, updated.BaseURL, auto, autoWork.ClaimID)
+	check(err)
+	if allowed {
+		t.Fatal("the outbox could create a run after policy disable")
+	}
+	_, err = a.PutRunnerAutoPolicy(ctx, key, owner, policy)
+	check(err)
+	allowed, err = b.MayStartRunnerDispatch(ctx, updated.BaseURL, auto, autoWork.ClaimID)
+	check(err)
+	if allowed {
+		t.Fatal("reauthorization revived an older automatic attempt")
+	}
+}

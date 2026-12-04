@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "version": 9,
+  "collections": [
+    {
+      "name": "repository_branch_inventories",
+      "id": {"tenant": "string", "project": "string", "repository": "string"},
+      "required": {"version": "integer", "default_branch": "string", "branches": "array", "observed_at": "date"}
+    },
+    {
+      "name": "repository_ref_policies",
+      "id": {"tenant": "string", "project": "string", "repository": "string"},
+      "required": {"version": "integer", "mode": "string", "grants": "array"}
+    }
+  ]
+}

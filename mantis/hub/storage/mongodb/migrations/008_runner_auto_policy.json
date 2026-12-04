@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "version": 8,
+  "indexes": [
+    {"collection": "projects", "name": "runner_auto_projects", "keys": ["_id.tenant", "runner_policy.platform", "runner_policy.value.enabled", "_id.project"], "non_unique": true},
+    {"collection": "runner_dispatches", "name": "runner_auto_pending", "keys": ["_id.tenant", "_id.project", "value.automatic", "value.status", "value.releasepending"], "non_unique": true}
+  ]
+}

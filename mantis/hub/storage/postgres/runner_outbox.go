@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+const (
+	runnerOutboxLease = 15 * time.Second // Longer than one managed Runner call cycle.
+	runnerOutboxPage  = 64               // Bound work enumerated by a worker scan.
+	maxRunnerEvidence = 16 * 1024        // Reserve space for the summarized platform response and context.
+)
+
+func (s *Schema) PendingRunnerDispatches(ctx context.Context, tenant, platform string) ([]storage.RunnerDispatchRef, error) {
+	rows, err := s.pool.Query(ctx, `SELECT project_id,request_id FROM mantis.runner_dispatch_outbox
+		WHERE tenant_id=$1 AND platform_url=$2 AND claim_until<=clock_timestamp()
+		ORDER BY claim_until,project_id,request_id LIMIT $3`, tenant, platform, runnerOutboxPage)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storage.RunnerDispatchRef, error) {
+		ref := storage.RunnerDispatchRef{ProjectKey: storage.ProjectKey{Tenant: tenant}}
+		err := row.Scan(&ref.Project, &ref.RequestID)
+		return ref, err
+	})
+}
+
+func lockRunnerDispatch(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef) (runtimeRunnerDispatch, time.Time, bool, error) {
+	d, err := loadRunnerDispatch(ctx, tx, ref)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return d, time.Time{}, false, claimFault("NOT_FOUND", "Runner dispatch not found in this project.")
+	}
+	if err != nil {
+		return d, time.Time{}, false, err
+	}
+	// Follow the same credential-before-project lock order as normal claims.
+	// The credential digest is immutable, but run state must be read again under the project lock.
+	authority := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelREST)
+	agent, expires, authErr := lockClaimActor(authority, tx, ref.ProjectKey, d.credential)
+	if authErr != nil {
+		var known *storage.TaskClaimError
+		if !errors.As(authErr, &known) || (known.Code != "UNAUTHORIZED" && known.Code != "FORBIDDEN") {
+			return d, time.Time{}, false, authErr
+		}
+	}
+	_, now, err := lockTaskProject(ctx, tx, ref.ProjectKey)
+	if err != nil {
+		return d, now, false, err
+	}
+	d, err = loadRunnerDispatch(ctx, tx, ref)
+	return d, now, authErr == nil && agent == d.agent && expires.After(now), err
+}
+
+func runnerTaskAuthority(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, d runtimeRunnerDispatch, at time.Time) (current, live bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT status='doing' AND attempt=$4 AND COALESCE(holder_id,'')=$5,
+		COALESCE(lease_until>$6,false) AND lease_generation=$7 FROM mantis.tasks WHERE tenant_id=$1 AND project_id=$2 AND id=$3`,
+		key.Tenant, key.Project, d.TaskID, d.Attempt, d.agent, at, d.generation).Scan(&current, &live)
+	return current, live, err
+}
+
+func (s *Schema) ClaimRunnerDispatch(ctx context.Context, platform string, ref storage.RunnerDispatchRef) (storage.RunnerDispatchWork, error) {
+	var out storage.RunnerDispatchWork
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		d, now, authorized, err := lockRunnerDispatch(ctx, tx, ref)
+		out = storage.RunnerDispatchWork{Dispatch: d.Dispatch}
+		if err != nil || d.Terminal() || d.Target == nil || d.Target.BaseURL != platform {
+			return err
+		}
+		current, live, err := runnerTaskAuthority(ctx, tx, ref.ProjectKey, d, now)
+		if err != nil {
+			return err
+		}
+		out.CanAdvance = authorized && current && live && !d.CancelRequested
+		claim := generateTaskToken("outbox_")
+		leased, err := tx.Exec(ctx, `UPDATE mantis.runner_dispatch_outbox SET claim_id=$5,claim_until=$6
+			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND platform_url=$4 AND claim_until<=$7`,
+			ref.Tenant, ref.Project, ref.RequestID, platform, claim, now.Add(runnerOutboxLease), now)
+		if err != nil {
+			return err
+		}
+		if leased.RowsAffected() == 1 {
+			out.ClaimID = claim
+		} else {
+			out.Dispatch.Reconciling = true
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *Schema) ReleaseRunnerDispatch(ctx context.Context, ref storage.RunnerDispatchRef, claim string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE mantis.runner_dispatch_outbox SET claim_id=NULL,claim_until=clock_timestamp()
+		WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND claim_id=$4`, ref.Tenant, ref.Project, ref.RequestID, claim)
+	return err
+}
+
+// MayStartRunnerDispatch rechecks current authority immediately before an
+// upstream create. The durable key remains the creation idempotency fence.
+func (s *Schema) MayStartRunnerDispatch(ctx context.Context, platform string, ref storage.RunnerDispatchRef, claim string) (bool, error) {
+	var allowed bool
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		allowed = false
+		d, now, authorized, err := lockRunnerDispatch(ctx, tx, ref)
+		if err != nil || !authorized || d.CancelRequested || d.Terminal() || d.RunID != "" || d.Target == nil || d.Target.BaseURL != platform {
+			return err
+		}
+		current, live, err := runnerTaskAuthority(ctx, tx, ref.ProjectKey, d, now)
+		if err != nil || !current || !live {
+			return err
+		}
+		if d.Automatic {
+			permitted, err := runnerAutoPolicyCurrent(ctx, tx, ref.ProjectKey, d.agent, d.autoPolicyVersion, *d.Target)
+			if err != nil || !permitted {
+				return err
+			}
+		}
+		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.runner_dispatch_outbox
+			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND platform_url=$4 AND claim_id=$5 AND claim_until>clock_timestamp())`,
+			ref.Tenant, ref.Project, ref.RequestID, platform, claim).Scan(&allowed)
+	})
+	return allowed, err
+}
+
+func (s *Schema) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDispatchRef, claim string, in storage.RunnerObservation) (storage.Dispatch, error) {
+	var out storage.Dispatch
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		d, now, authorized, err := lockRunnerDispatch(ctx, tx, ref)
+		out = d.Dispatch
+		if err != nil {
+			return err
+		}
+		if d.Terminal() {
+			if d.Status == in.Status && d.RunID == in.RunID {
+				return nil
+			}
+			return claimFault("CONFLICT", "This dispatch is already closed.")
+		}
+		var held string
+		err = tx.QueryRow(ctx, `SELECT claim_id FROM mantis.runner_dispatch_outbox
+			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND claim_id=$4 AND claim_until>clock_timestamp() FOR UPDATE`,
+			ref.Tenant, ref.Project, ref.RequestID, claim).Scan(&held)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return claimFault("LEASE_LOST", "Another worker owns the Runner outbox entry.")
+		}
+		if err != nil {
+			return err
+		}
+		out, err = persistRunnerObservation(ctx, tx, ref, d, in, authorized, now)
+		return err
+	})
+	return out, keyedCommandError(ref.RequestID, err)
+}
+
+func persistRunnerObservation(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef, d runtimeRunnerDispatch,
+	in storage.RunnerObservation, authorized bool, now time.Time,
+) (storage.Dispatch, error) {
+	if len(in.Evidence) > maxRunnerEvidence || !validTaskText(in.Evidence) {
+		return d.Dispatch, claimFault("VALIDATION", "Invalid Runner evidence.")
+	}
+	if in.Status == "unresolved" && in.RunID == "" && d.RunID != "" {
+		return d.Dispatch, nil
+	}
+	sealed := d.CancelRequested && in.Status == "cancelled" && d.RunID == "" && in.RunID == ""
+	if (in.Status == "unresolved" && in.RunID != "") || (in.Status != "unresolved" && !sealed && !identifier.MatchString(in.RunID)) ||
+		(d.RunID != "" && d.RunID != in.RunID) {
+		return d.Dispatch, claimFault("CONFLICT", "The observed run does not match this dispatch.")
+	}
+	d.Status, d.RunID = in.Status, in.RunID
+	if !d.Terminal() && d.Status != "running" && d.Status != "unresolved" {
+		return d.Dispatch, claimFault("VALIDATION", "Unrecognized Runner status.")
+	}
+	current, leaseActive, err := runnerTaskAuthority(ctx, tx, ref.ProjectKey, d, now)
+	if err != nil {
+		return d.Dispatch, err
+	}
+	active := current && leaseActive && authorized
+	if d.Terminal() {
+		d.ReleasePending = current && !active
+		if err := finishRunnerObservation(ctx, tx, ref, d, in.Evidence, active, now); err != nil {
+			return d.Dispatch, err
+		}
+	} else if active && d.Status == "running" && !d.CancelRequested {
+		if _, err := tx.Exec(ctx, `UPDATE mantis.tasks SET lease_until=GREATEST(lease_until,$4) WHERE tenant_id=$1 AND project_id=$2 AND id=$3`,
+			ref.Tenant, ref.Project, d.TaskID, now.Add(storage.DefaultTaskLease)); err != nil {
+			return d.Dispatch, err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE mantis.runner_dispatches SET status=$4,run_id=$5,release_pending=$6
+		WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID, d.Status, d.RunID, d.ReleasePending)
+	return d.Dispatch, err
+}
+
+func finishRunnerObservation(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef, d runtimeRunnerDispatch, evidence string, active bool, now time.Time) error {
+	kind, note, status := "dispatch_stale_result", "runner_result_stale", d.Status
+	if active {
+		kind, note, status = "task_handoff", "runner_result", "blocked"
+		if d.Status == "succeeded" {
+			status = "review"
+		}
+		if _, err := tx.Exec(ctx, `UPDATE mantis.tasks SET status=$4,submitted_by=$5,holder_id=NULL,claim_digest=NULL,
+			lease_until=NULL,version=version+1,submission_revision=submission_revision+CASE WHEN $4='review' THEN 1 ELSE 0 END
+			WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, ref.Tenant, ref.Project, d.TaskID, status, d.agent); err != nil {
+			return err
+		}
+	}
+	cursor, err := appendTaskEvent(ctx, tx, ref.ProjectKey, d.TaskID, d.agent, kind, status, now)
+	if err != nil {
+		return err
+	}
+	if err := insertLifecycleNote(ctx, tx, storage.TaskAccess{ProjectKey: ref.ProjectKey, TaskID: d.TaskID}, d.agent, note, evidence, cursor, now); err != nil {
+		return err
+	}
+	if !d.ReleasePending {
+		if _, err := tx.Exec(ctx, `DELETE FROM mantis.task_dispatch_occupancy WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3 AND attempt=$4`,
+			ref.Tenant, ref.Project, d.TaskID, d.Attempt); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM mantis.runner_dispatch_outbox WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`,
+		ref.Tenant, ref.Project, ref.RequestID)
+	return err
+}

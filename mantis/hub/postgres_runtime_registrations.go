@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package hub
+
+import (
+	"context"
+
+	"mantis.local/mantis/hub/storage"
+)
+
+// CreateEnrollment issues a direct invitation for an authorized team project.
+func (s *PostgresRuntime) CreateEnrollment(ctx context.Context, actor Actor, in AgentInput) (EnrollCode, error) {
+	return s.createEnrollment(ctx, actor, in, false)
+}
+
+// CreateApprovalEnrollment issues an invitation that requires an Owner decision.
+func (s *PostgresRuntime) CreateApprovalEnrollment(ctx context.Context, actor Actor, in AgentInput) (EnrollCode, error) {
+	return s.createEnrollment(ctx, actor, in, true)
+}
+
+func (s *PostgresRuntime) createEnrollment(ctx context.Context, actor Actor, in AgentInput, approval bool) (EnrollCode, error) {
+	if err := registrationOwner(actor, in.Project); err != nil {
+		return EnrollCode{}, err
+	}
+	scope, err := agentScope(in.Scope)
+	if err != nil {
+		return EnrollCode{}, err
+	}
+	code := randomID("enroll_")
+	expires, err := s.features.CreateRuntimeEnrollment(ctx, storage.RuntimeEnrollmentDraft{
+		ProjectKey: s.projectKey(in.Project), OwnerCredential: actor.runtimeCredential, Scope: scope, Code: code, Approval: approval,
+	})
+	if err != nil {
+		return EnrollCode{}, err
+	}
+	return EnrollCode{Code: code, Expires: expires}, nil
+}
+
+// Enroll directly activates an invitation that has no approval requirement.
+func (s *PostgresRuntime) Enroll(ctx context.Context, in EnrollInput) (IssuedAgent, error) {
+	if !validOwnerKey(in.Code) {
+		return IssuedAgent{}, fault("UNAUTHORIZED", "Enrollment code is invalid or already used.")
+	}
+	if !validRegistrationName(in.Name) {
+		return IssuedAgent{}, fault("VALIDATION", "An Agent name is required.")
+	}
+	token := randomID("mt_")
+	actor, expires, err := s.features.EnrollRuntimeAgent(ctx, storage.RuntimeEnrollmentUse{
+		Tenant: s.tenant, ID: randomID("a_"), Name: in.Name, Code: in.Code, Credential: token,
+	})
+	if err != nil {
+		return IssuedAgent{}, err
+	}
+	return IssuedAgent{Actor: runtimeActor(actor, ""), Token: token, Expires: expires}, nil
+}
+
+// BeginRegistration returns only the reserved identity for an approval invitation.
+func (s *PostgresRuntime) BeginRegistration(ctx context.Context, in BeginRegistrationInput) (RegistrationReference, error) {
+	if err := validateRegistrationInput(in); err != nil {
+		return RegistrationReference{}, err
+	}
+	return s.features.BeginRuntimeRegistration(ctx, storage.RuntimeRegistrationSubmission{
+		RuntimeEnrollmentUse: storage.RuntimeEnrollmentUse{
+			Tenant: s.tenant, ID: randomID("a_"), Name: in.Name, Code: in.Code, Proof: in.Proof,
+		},
+		RequestID: in.RequestID,
+	})
+}
+
+// ListRegistrations lists team applications under the current tenant and project.
+func (s *PostgresRuntime) ListRegistrations(ctx context.Context, actor Actor, project string) ([]AgentRegistration, error) {
+	if err := registrationOwner(actor, project); err != nil {
+		return nil, err
+	}
+	records, err := s.features.ListRuntimeRegistrations(ctx, s.projectKey(project), actor.runtimeCredential)
+	out := make([]AgentRegistration, 0, len(records))
+	for _, record := range records {
+		out = append(out, runtimeRegistration(record))
+	}
+	return out, err
+}
+
+// DecideRegistration records an Owner decision on an unexpired application.
+func (s *PostgresRuntime) DecideRegistration(ctx context.Context, actor Actor, project, id string, in RegistrationDecision) (AgentRegistration, error) {
+	if err := registrationOwner(actor, project); err != nil {
+		return AgentRegistration{}, err
+	}
+	command, err := registrationDecisionCommand(id, in)
+	if err != nil {
+		return AgentRegistration{}, err
+	}
+	record, err := s.features.DecideRuntimeRegistration(ctx, s.projectKey(project), actor.runtimeCredential, command)
+	return runtimeRegistration(record), err
+}
+
+// runtimeRegistration converts database timestamps to the shared response format.
+
+// ClaimRegistration activates an approved identity using the original proof.
+func (s *PostgresRuntime) ClaimRegistration(ctx context.Context, in ClaimRegistrationInput) (IssuedAgent, error) {
+	if err := validateRegistrationClaim(in); err != nil {
+		return IssuedAgent{}, err
+	}
+	result, err := s.features.ClaimRuntimeRegistration(ctx, storage.RuntimeRegistrationClaim{
+		Tenant: s.tenant, ID: in.ID, Proof: in.Proof, Credential: randomID("mt_"), RequestID: in.RequestID,
+	})
+	if err != nil {
+		return IssuedAgent{}, err
+	}
+	return IssuedAgent{Actor: runtimeActor(result.Actor, ""), Token: result.Token, Expires: result.Expires}, nil
+}
+
+// ExpireRegistrations runs one bounded expiry pass for this runtime's tenant.
+func (s *PostgresRuntime) ExpireRegistrations(ctx context.Context) (int64, error) {
+	return s.features.ExpireRuntimeRegistrations(ctx, s.tenant)
+}

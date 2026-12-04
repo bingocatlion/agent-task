@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "version": 15,
+  "collections": [
+    {
+      "name": "memory_heads",
+      "id": {"tenant": "string", "project": "string", "scope": "string", "task": "string", "owner": "string", "key": "string"},
+      "required": {"version": "integer", "retired": "integer", "author": "string", "updated_at": "date"}
+    },
+    {
+      "name": "memory_revisions",
+      "id": {"tenant": "string", "project": "string", "scope": "string", "task": "string", "owner": "string", "key": "string", "version": "integer"},
+      "required": {"content": "binData", "size": "integer", "author": "string", "created_at": "date"}
+    }
+  ],
+  "indexes": [
+    {"collection": "memory_heads", "name": "memory_logical_keys", "keys": ["_id.tenant", "_id.project", "_id.scope", "_id.task", "_id.owner", "_id.key"]},
+    {"collection": "memory_revisions", "name": "memory_key_versions", "keys": ["_id.tenant", "_id.project", "_id.scope", "_id.task", "_id.owner", "_id.key", "_id.version"]}
+  ]
+}

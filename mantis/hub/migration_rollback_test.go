@@ -1,9 +1,15 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/sqlite"
 )
 
 // An error in a later SQL file must leave both schema and audit metadata at their previous version.
@@ -18,8 +24,8 @@ func TestMigrationFailureRollsBackSchemaAndReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, legacy := range scripts[:historyVersion-1] {
-		if _, err := store.db.ExecContext(ctx, legacy.sql); err != nil {
+	for _, legacy := range scripts[:sqlite.HistoryVersion-1] {
+		if _, err := store.db.ExecContext(ctx, legacy.SQL); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -28,7 +34,7 @@ func TestMigrationFailureRollsBackSchemaAndReceipts(t *testing.T) {
 	}
 	const badSQL = "CREATE TABLE must_rollback (id INT); INSERT INTO missing_table VALUES(1);"
 	const badName = "invalid_test_migration.sql"
-	plan := append(scripts, migrationScript{badName, badSQL, hash(badSQL)})
+	plan := append(scripts, storage.SQLMigration{Filename: badName, SQL: badSQL, SHA256: hash(badSQL)})
 	if _, err := store.applyMigrations(ctx, plan); err == nil || !strings.Contains(err.Error(), badName) {
 		t.Fatalf("expected a failed migration, got %v", err)
 	}
@@ -42,7 +48,7 @@ func TestMigrationFailureRollsBackSchemaAndReceipts(t *testing.T) {
 	if err := store.db.QueryRowContext(ctx, "SELECT count(*) FROM projects WHERE id='kept'").Scan(&kept); err != nil {
 		t.Fatal(err)
 	}
-	if version != historyVersion-1 || partial != 0 || kept != 1 {
+	if version != sqlite.HistoryVersion-1 || partial != 0 || kept != 1 {
 		t.Fatalf("rollback version=%d partial objects=%d retained projects=%d", version, partial, kept)
 	}
 	status, err := store.Migrate(ctx)
@@ -147,4 +153,104 @@ func TestMigration_RefusesFutureVersion_WhenDatabaseIsNewer(t *testing.T) {
 	if version != 999 {
 		t.Fatalf("refusing future schema changed version to %d", version)
 	}
+}
+
+// TestHubMigration_ConcurrentStartupRecordsHistoryOnce verifies SQLite
+// startup when independently opened Hub instances race on the same file.
+func TestHubMigration_ConcurrentStartupRecordsHistoryOnce(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		version int
+	}{
+		{"fresh", 0},
+		{"previous-release", 8},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "hub.sqlite")
+			if scenario.version > 0 {
+				store, err := Open(path, Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				scripts, err := loadMigrations()
+				if err != nil {
+					t.Fatal(err)
+				}
+				prior, err := store.applyMigrations(t.Context(), scripts[:scenario.version])
+				if err := errors.Join(err, store.Close()); err != nil {
+					t.Fatal(err)
+				}
+				if prior.Version != scenario.version {
+					t.Fatalf("fixture schema = %d, want %d", prior.Version, scenario.version)
+				}
+			}
+			start := make(chan struct{})
+			type result struct {
+				status MigrationStatus
+				err    error
+			}
+			const processes = 8
+			results := make(chan result, processes)
+			for range processes {
+				go func() {
+					<-start
+					store, err := Open(path, Options{})
+					if err != nil {
+						results <- result{err: err}
+						return
+					}
+					status, err := store.Migrate(t.Context())
+					if err == nil {
+						err = store.Ready(t.Context())
+					}
+					results <- result{status, errors.Join(err, store.Close())}
+				}()
+			}
+			close(start)
+			var receipts, target int
+			for range processes {
+				got := <-results
+				if got.err != nil {
+					t.Errorf("concurrent Hub startup: %v", got.err)
+					continue
+				}
+				receipts += len(got.status.Recorded)
+				target = got.status.TargetVersion
+				if got.status.Version != target || len(got.status.History) != target {
+					t.Errorf("startup exposed inconsistent migration state: %+v", got.status)
+				}
+			}
+			want := target - scenario.version
+			if target == 0 || receipts != want {
+				t.Fatalf("recorded %d changes, want %d, target schema %d", receipts, want, target)
+			}
+		})
+	}
+}
+
+func TestHubMigration_RejectsBrokenPhysicalSchemaWithIntactLedger(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(filepath.Join(t.TempDir(), "schema-drift.sqlite"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, "DROP TABLE writeback_outbox"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Ready(ctx); err == nil || !strings.Contains(err.Error(), "writeback_outbox") {
+		t.Fatalf("intact SQL receipts concealed the missing writeback table: %v", err)
+	}
+	if _, err := store.Migrate(ctx); err == nil || !strings.Contains(err.Error(), "writeback_outbox") {
+		t.Fatalf("startup accepted the damaged physical schema: %v", err)
+	}
+}
+
+func loadMigrations() ([]storage.SQLMigration, error) { return sqlite.LoadMigrations() }
+
+func (s *Store) applyMigrations(ctx context.Context, scripts []storage.SQLMigration) (MigrationStatus, error) {
+	return sqlite.NewSchema(s.db, s.now).ApplyPlan(ctx, scripts)
 }

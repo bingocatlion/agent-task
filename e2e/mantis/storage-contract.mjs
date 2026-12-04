@@ -1,0 +1,554 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+const api = '/api/hub/v1';
+const expectedCaseCount = 7;
+const fixture = randomBytes(6).toString('hex');
+const results = [];
+let endpoints;
+let owner;
+let temporary;
+let binarySHA256;
+let storageIdentity;
+let storageTopology;
+let ciIdentity;
+let expectedEngine;
+let topology;
+let writeCapacity;
+const processes = [];
+const execute = promisify(execFile);
+
+function request(url, path, token, body, method) {
+  return fetch(url + api + path, {
+    method: method ?? (body === undefined ? 'GET' : 'POST'),
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(10_000),
+    redirect: 'error',
+  });
+}
+
+function at(node, token = owner) {
+  return async (path, body, status = 200, method) => {
+    const response = await request(endpoints[node], path, token, body, method).catch(error => {
+      throw new Error(path + ' request failed: ' + (error.cause?.code ?? error.name));
+    });
+    const result = await response.json();
+    assert.equal(response.status, status, path + ' returned ' + (result?.code ?? response.status));
+    return result;
+  };
+}
+
+async function runCase(name, run) {
+  try {
+    await run();
+    results.push({ name, status: 'passed' });
+  } catch (error) {
+    results.push({ name, status: 'failed', reason: error.name + ': ' + String(error.message).split('\n')[0] });
+    process.exitCode = 1;
+  }
+}
+
+async function newProject(name) {
+  const project = 'contract-' + fixture + '-' + name;
+  await at(0)('/projects', { id: project, deps_unblock_on: 'done' });
+  const agent = (node, name, scope) => at(node)('/agents', { project, name, scope });
+  const [a, b, reader] = await Promise.all([agent(0, 'Worker A', 'write'), agent(1, 'Worker B', 'write'), agent(1, 'Observer', 'read')]);
+  const batch = async (request_id, tasks, status) =>
+    at(0)('/tasks/create-batch', { project, request_id, tasks }, status);
+  const task = async (ref, draft = {}) => (await batch(ref, [{ ref, title: ref, ...draft }])).tasks[0].task;
+  return { project, a, b, reader, batch, task };
+}
+
+async function startHub(binary, storageArgs, env) {
+  const child = spawn(binary, ['serve', ...storageArgs, '-listen', '127.0.0.1:0',
+    '-print-address', '-parent-stdin'], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  child.stdin.on('error', () => {});
+  const exit = new Promise(resolve => {
+    child.once('error', () => resolve({ code: -1 }));
+    child.once('exit', (code, signal) => resolve({ code, signal }));
+  });
+  const lines = createInterface({ input: child.stdout });
+  processes.push({ child, exit, lines });
+  const address = await Promise.race([lines[Symbol.asyncIterator]().next(), exit, delay(15_000, false, { ref: false })]);
+  assert.ok(address?.value && /^127\.0\.0\.1:\d+$/.test(address.value), 'Hub did not announce a listener');
+  return 'http://' + address.value;
+}
+
+async function readiness() {
+  for (const url of endpoints) {
+    const res = await fetch(url + '/healthz', { signal: AbortSignal.timeout(5_000), redirect: 'error' });
+    assert.equal(res.status, 200, 'Hub readiness failed');
+  }
+  const [first, second] = await Promise.all([
+    at(0)('/storage/identity'),
+    at(1)('/storage/identity'),
+  ]);
+  assert.deepEqual(first, second, 'the two Hub instances must run the same storage version');
+  assert.equal(first.engine, expectedEngine, 'the runtime backend did not match the requested engine');
+  assert.ok(first.engine_version && Number.isInteger(first.schema_version) && first.schema_version > 0);
+  assert.equal(first.schema_version, first.target_version, 'the backend must have applied its current migrations');
+  storageIdentity = first;
+}
+
+async function measureScyllaHotspot() {
+  const agents = 20;
+  const writes = 4;
+  const project = 'contract-' + fixture + '-write-capacity';
+  const path = '/tasks/create-batch';
+  await at(0)('/projects', { id: project });
+  const tokens = [];
+  for (let index = 0; index < agents; index++) {
+    const agent = await at(index % endpoints.length)('/agents', { project, name: 'Capacity ' + index, scope: 'write' });
+    tokens.push(agent.token);
+  }
+  const samples = [];
+  await Promise.all(tokens.map(async (token, index) => {
+    const node = index % endpoints.length;
+    for (let round = 0; round < writes; round++) {
+      const ref = `worker-${index}-${round}`;
+      const input = { project, request_id: ref, tasks: [{ ref, title: ref }] };
+      const begin = performance.now();
+      let id, fault;
+      try {
+        const response = await request(endpoints[node], path, token, input);
+        const body = await response.json();
+        id = response.ok ? body.tasks?.[0]?.task?.id : undefined;
+        if (!id) fault = body.code ?? `HTTP_${response.status}`;
+      } catch (error) {
+        fault = error.name;
+      }
+      samples.push({ index, node, input, id, fault, elapsed: performance.now() - begin });
+    }
+  }));
+  const counts = samples.reduce((out, sample) => {
+    if (sample.fault) out.set(sample.fault, (out.get(sample.fault) ?? 0) + 1);
+    return out;
+  }, new Map());
+  const durations = samples.filter(({ id }) => id).map(({ elapsed }) => elapsed).sort((a, b) => a - b);
+  const p95 = durations[Math.ceil(durations.length * 0.95) - 1];
+  writeCapacity = {
+    agents, hub_processes: endpoints.length, expected: agents * writes, attempted: samples.length,
+    acknowledged: durations.length, p95_ms: p95 === undefined ? null : Number(p95.toFixed(2)), gate_ms: 50,
+    faults: Object.fromEntries(counts), committed: 0, replayed: 0, passed: false,
+  };
+
+  // Capture the published state before any replay can affect an uncommitted request.
+  const [board, events] = await Promise.all([
+    at(1)(`/projects/${project}/tasks`), at(0)(`/projects/${project}/events?after=0`),
+  ]);
+  const byTitle = new Map(board.map(task => [task.title, task.id]));
+  const eventIDs = events.items.filter(item => item.kind === 'task_created').map(item => item.task_id);
+  writeCapacity.committed = board.length;
+  assert.equal(byTitle.size, board.length, 'a request published more than one task');
+  assert.equal(eventIDs.length, board.length, 'each durable task must have one event');
+  assert.deepEqual(new Set(eventIDs), new Set(byTitle.values()), 'task events did not identify the durable tasks');
+  for (const { index, node, input, id } of samples) {
+    const committed = byTitle.get(input.request_id);
+    if (id) assert.equal(committed, id, 'an acknowledged task was missing on its peer');
+    if (!committed) continue;
+    const response = await at(1 - node, tokens[index])(path, input);
+    assert.equal(response.tasks[0].task.id, committed, 'replay must return the task originally committed');
+    writeCapacity.replayed++;
+  }
+  assert.equal(writeCapacity.replayed, board.length, 'every durable task must match its originating request');
+  const after = await at(1)(`/projects/${project}/events?after=${events.next_cursor}`);
+  assert.deepEqual(after, { items: [], next_cursor: events.next_cursor }, 'receipt replay advanced the project cursor');
+  writeCapacity.passed = durations.length === agents * writes && p95 < writeCapacity.gate_ms;
+  if (!writeCapacity.passed) process.exitCode = 1;
+}
+
+try {
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const { GITHUB_SHA: source_sha, GITHUB_RUN_ID: run_id } = process.env;
+    assert.ok(/^[a-f0-9]{40}$/.test(source_sha ?? '') && /^[1-9][0-9]*$/.test(run_id ?? ''),
+      'GitHub Actions storage evidence requires the source SHA and run ID');
+    ciIdentity = { source_sha, run_id };
+  }
+  const args = process.argv.slice(2);
+  if (args[0] === '--endpoints') {
+    assert.equal(args.length, 3, 'Supply two independent Hub endpoint URLs');
+    endpoints = args.slice(1).map(raw => {
+      const url = new URL(raw);
+      assert.ok(!url.username && !url.password && !url.search && !url.hash && url.pathname === '/', 'Expected a bare Hub endpoint URL');
+      assert.ok(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1'), 'Use HTTPS or loopback for contract endpoints');
+      return url.origin;
+    });
+    assert.notEqual(endpoints[0], endpoints[1], 'Contract requires two distinct Hub endpoints');
+    owner = process.env.MANTIS_CONTRACT_OWNER_TOKEN;
+    assert.ok(owner?.length >= 32, 'Set the Owner credential for the isolated contract environment');
+    expectedEngine = process.env.MANTIS_CONTRACT_ENGINE;
+    topology = process.env.MANTIS_CONTRACT_TOPOLOGY;
+    assert.ok(/^[a-z][a-z0-9-]*$/.test(expectedEngine ?? '') && /^[a-z][a-z0-9-]*$/.test(topology ?? ''),
+      'Set the expected backend in MANTIS_CONTRACT_ENGINE and the test topology in MANTIS_CONTRACT_TOPOLOGY');
+    binarySHA256 = process.env.MANTIS_CONTRACT_BINARY_SHA256;
+    assert.ok(binarySHA256 === undefined || /^[a-f0-9]{64}$/.test(binarySHA256), 'Invalid Hub binary SHA-256');
+  } else {
+    const scyllaTeam = args[0] === '--scylladb-team';
+    const onScylla = args[0] === '--scylladb' || scyllaTeam;
+    assert.equal(args.length, onScylla ? 2 : 1, 'Supply a Hub binary or two URLs using --endpoints');
+    const binary = resolve(args[onScylla ? 1 : 0]);
+    expectedEngine = onScylla ? 'scylladb' : 'sqlite';
+    topology = 'sqlite-two-process-one-host';
+    if (onScylla) {
+      topology = scyllaTeam ? 'scylladb-three-rack-tls-rf3-two-process-one-host' : 'scylladb-single-node-two-process-one-host';
+    }
+    binarySHA256 = createHash('sha256').update(await readFile(binary)).digest('hex');
+    owner = randomBytes(32).toString('hex');
+    temporary = await mkdtemp(join(tmpdir(), 'mantis-storage-contract-'));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('MANTIS_')));
+    env.MANTIS_OWNER_TOKEN = owner;
+    if (onScylla) {
+      if (scyllaTeam) {
+        assert.ok(process.env.MANTIS_SCYLLADB_DEV_MODE === '0' && process.env.MANTIS_SCYLLADB_DATACENTER === 'mantis_dc' &&
+          process.env.MANTIS_SCYLLADB_TLS_SERVER_NAME === 'mantis-scylla-fixture' &&
+          process.env.MANTIS_SCYLLADB_CA_FILE === '/fixture/ca.crt' &&
+          /^mantis_test_team_\d+$/.test(process.env.MANTIS_SCYLLADB_KEYSPACE), 'Use the managed ScyllaDB TLS team fixture');
+      } else {
+        assert.ok(process.env.MANTIS_SCYLLADB_HOSTS === '127.0.0.1' && process.env.MANTIS_SCYLLADB_DEV_MODE === '1' &&
+          /^mantis_test_service_\d+$/.test(process.env.MANTIS_SCYLLADB_KEYSPACE), 'Use the managed ScyllaDB fixture');
+      }
+      const configKeys = ['HOSTS', 'PORT', 'DATACENTER', 'DEV_MODE', 'KEYSPACE'];
+      if (scyllaTeam) configKeys.push('CA_FILE', 'TLS_SERVER_NAME');
+      for (const key of configKeys) {
+        const name = 'MANTIS_SCYLLADB_' + key;
+        env[name] = process.env[name];
+      }
+      env.MANTIS_TENANT_ID = 'contract-' + fixture;
+      env.MANTIS_CONTENT_KEY_FILE = join(temporary, 'content-keys.json');
+      await writeFile(env.MANTIS_CONTENT_KEY_FILE, JSON.stringify({
+        active: 'fixture', keys: { fixture: randomBytes(32).toString('base64') },
+      }), { mode: 0o600, flag: 'wx' });
+      const storageArgs = ['-driver', 'scylladb'];
+      const first = await startHub(binary, storageArgs, env);
+      const second = await startHub(binary, storageArgs, { ...env, MANTIS_SCYLLADB_SCHEMA_MODE: 'audit' });
+      endpoints = [first, second];
+      if (scyllaTeam) {
+        const { stdout } = await execute(binary, ['db-probe', '-driver', 'scylladb'], { env, timeout: 15_000 });
+        storageTopology = JSON.parse(stdout);
+        assert.deepEqual(
+          [storageTopology.reported_members, storageTopology.reported_racks, storageTopology.replication_factor],
+          [3, 3, 3], 'The shared contract requires three racks and an RF3 keyspace');
+        assert.ok(storageTopology.tls_verified && storageTopology.schema_agreement && storageTopology.keyspace_replication_verified,
+          'The shared contract requires verified TLS and matching keyspace replication');
+      }
+    } else {
+      const storageArgs = ['-db', join(temporary, 'contract.sqlite')];
+      endpoints = await Promise.all([startHub(binary, storageArgs, env), startHub(binary, storageArgs, env)]);
+    }
+  }
+  await readiness();
+
+  await runCase('same-task contention and lease-generation fencing', async () => {
+    const { project, a, b, task } = await newProject('claim');
+    const target = await task('exclusive');
+    const attempts = await Promise.all(Array.from({ length: 20 }, async (_, index) => {
+      const token = index % 2 ? b.token : a.token;
+      const body = { project, task_id: target.id, request_id: 'compete-' + index };
+      const response = await request(endpoints[index % 2], '/tasks/claim', token, body);
+      return { status: response.status, claim: await response.json(), token, body };
+    }));
+    const winners = attempts.filter(({ status }) => status === 200);
+    assert.equal(winners.length, 1, 'exactly one claim must commit');
+    const unexpected = attempts.filter(({ status, claim }) =>
+      status !== 200 && (status !== 409 || claim.code !== 'NOT_CLAIMABLE'));
+    assert.equal(unexpected.length, 0, 'the losing requests must identify busy work: ' +
+      JSON.stringify(unexpected.map(({ status, claim }) => [status, claim.code, claim.message])));
+    const winner = winners[0];
+    const oldLease = { project, task_id: target.id, claim_token: winner.claim.claim_token,
+      lease_generation: winner.claim.lease_generation };
+    const worker = at(1, winner.token);
+    const ticket = await worker('/tasks/resume/prepare', { project, task_id: target.id, lease_generation: oldLease.lease_generation });
+    const resumed = await at(0, winner.token)('/tasks/resume', { project, task_id: target.id, recovery_token: ticket.recovery_token });
+    assert.equal(resumed.attempt, winner.claim.attempt);
+    assert.equal(resumed.lease_generation, winner.claim.lease_generation + 1);
+    const old = await worker('/tasks/heartbeat', oldLease, 409);
+    assert.equal(old.code, 'LEASE_LOST');
+    const staleReceipt = await worker('/tasks/claim', winner.body, 409);
+    assert.equal(staleReceipt.code, 'LEASE_LOST');
+  });
+
+  await runCase('authoritative dependency and stable queue order', async () => {
+    const { project, a, b, batch } = await newProject('order');
+    const { tasks } = await batch('seed', [
+      { ref: 'base', title: 'Base', priority: 5 },
+      { ref: 'peer', title: 'Peer', priority: 5 },
+      { ref: 'blocked', title: 'Blocked', priority: 100, depends_on_refs: ['base'] },
+    ]);
+    const blocked = await at(1, b.token)('/tasks/claim', { project, task_id: tasks[2].task.id }, 409);
+    assert.equal(blocked.code, 'DEPS_UNMET');
+    const first = await at(1, a.token)('/tasks/next', { project, request_id: 'first' });
+    const second = await at(0, b.token)('/tasks/next', { project, request_id: 'second' });
+    assert.equal(first.id, tasks[0].task.id);
+    assert.equal(second.id, tasks[1].task.id);
+    assert.equal(await at(1, a.token)('/tasks/next', { project, request_id: 'empty' }), null);
+    await batch('later-work', [{ ref: 'later', title: 'Later' }]);
+    assert.equal(await at(0, a.token)('/tasks/next', { project, request_id: 'empty' }), null, 'empty receipt was not replayed');
+  });
+
+  await runCase('commit survives response disconnect, stable key rejects different input', async () => {
+    const { project, a, task } = await newProject('receipt');
+    const target = await task('replay');
+    const input = { project, task_id: target.id, request_id: 'lost-response' };
+    let committed;
+    let upstreamError;
+    const relay = createServer(async (req, res) => {
+      try {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const payload = JSON.parse(Buffer.concat(chunks));
+        committed = await at(0, a.token)('/tasks/claim', payload);
+      } catch (error) {
+        upstreamError = error;
+      } finally {
+        res.destroy();
+      }
+    });
+    try {
+      await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve));
+      await assert.rejects(request('http://127.0.0.1:' + relay.address().port, '/tasks/claim', a.token, input));
+      if (upstreamError) throw upstreamError;
+      assert.ok(committed?.claim_token, 'the upstream must commit before the relay drops the response');
+    } finally {
+      await new Promise((resolve, reject) => relay.close(err => err ? reject(err) : resolve()));
+    }
+    const replay = await at(1, a.token)('/tasks/claim', input);
+    assert.equal(replay.id, committed.id);
+    assert.equal(replay.lease_generation, committed.lease_generation);
+    assert.ok(replay.claim_token === committed.claim_token, 'the original lease token was not replayed');
+    const conflict = await at(1, a.token)('/tasks/claim', { ...input, task_id: 'different' }, 409);
+    assert.equal(conflict.code, 'CONFLICT');
+    const page = await at(1)('/projects/' + project + '/events?after=0');
+    assert.equal(page.items.filter(item => item.kind === 'task_claimed').length, 1);
+    await at(0)('/agents/' + a.agent_id, undefined, 200, 'DELETE');
+    const revoked = await at(1, a.token)('/tasks/claim', input, 401);
+    assert.equal(revoked.code, 'UNAUTHORIZED');
+  });
+
+  await runCase('read-only and cross-project authorization', async () => {
+    const one = await newProject('visible');
+    const other = await newProject('hidden');
+    const target = await one.task('shared');
+    const input = { project: one.project, task_id: target.id, request_id: 'denied' };
+    assert.equal((await at(1, one.reader.token)('/tasks/claim', input, 403)).code, 'FORBIDDEN');
+    assert.equal((await at(1, other.a.token)('/tasks/claim', input, 403)).code, 'FORBIDDEN');
+    assert.equal((await at(1, other.reader.token)('/projects/' + one.project + '/events', undefined, 403)).code, 'FORBIDDEN');
+    assert.equal((await at(1, one.reader.token)('/projects/' + one.project + '/tasks/' + target.id)).status, 'todo');
+    const agentsPath = '/projects/' + one.project + '/agents';
+    const agents = await at(1, one.reader.token)(agentsPath);
+    assert.deepEqual(new Set(agents.map(agent => agent.agent_id)), new Set([one.a.agent_id, one.b.agent_id, one.reader.agent_id]));
+    assert.equal((await at(1, other.reader.token)(agentsPath, undefined, 403)).code, 'FORBIDDEN');
+    await at(0, one.a.token)('/tasks/claim', { ...input, request_id: 'presence-claim' });
+    const presence = (await at(1, one.reader.token)(agentsPath)).find(agent => agent.agent_id === one.a.agent_id);
+    assert.equal(presence.state, 'doing');
+    assert.equal(presence.task_id, target.id);
+
+    const credentials = `/agents/${one.a.agent_id}/credentials`;
+    const issue = { label: 'Shared role fixture', channel: 'rest', lifetime_seconds: 3600, request_id: 'shared-issue' };
+    const issued = await at(0)(credentials, issue);
+    const replay = await at(1)(credentials, issue);
+    assert.ok(issued.token_id === replay.token_id && issued.token === replay.token, 'Shared issuance did not recover the original receipt');
+    const listed = await at(1)(credentials);
+    const credentialMetadata = async () => (await at(1)(credentials)).items.find(entry => entry.token_id === issued.token_id);
+    const unused = listed.items.find(entry => entry.token_id === issued.token_id);
+    assert.equal(unused.state, 'active');
+    assert.equal(unused.last_used_at, undefined);
+    await at(0, issued.token)('/whoami');
+    const observed = await credentialMetadata();
+    assert.ok(Number.isFinite(Date.parse(observed.last_used_at)), 'whoami did not record this token activity');
+    await at(1, issued.token)('/whoami');
+    assert.equal((await credentialMetadata()).last_used_at, observed.last_used_at);
+    assert.equal((await at(1, one.reader.token)(credentials, undefined, 403)).code, 'FORBIDDEN');
+    await at(1)(`${credentials}/${issued.token_id}`, undefined, 200, 'DELETE');
+    assert.equal((await at(0, issued.token)('/whoami', undefined, 401)).code, 'UNAUTHORIZED');
+    assert.equal((await credentialMetadata()).last_used_at, observed.last_used_at);
+    assert.equal((await at(0, one.a.token)('/whoami')).agent_id, one.a.agent_id);
+
+    const rotate = { lifetime_seconds: 3600, request_id: 'shared-primary-rotation' };
+    const primary = await at(0)(`${credentials}/rotate`, rotate);
+    const primaryReplay = await at(1)(`${credentials}/rotate`, rotate);
+    assert.ok(primary.token_id === primaryReplay.token_id && primary.token === primaryReplay.token,
+      'Shared rotation did not recover the original primary credential');
+    assert.equal((await at(1, one.a.token)('/whoami', undefined, 401)).code, 'UNAUTHORIZED');
+    assert.equal((await at(1, primary.token)('/whoami')).agent_id, one.a.agent_id);
+    const renewal = { lifetime_seconds: 7200, request_id: 'shared-primary-renewal' };
+    const renewed = await at(0)(`${credentials}/renew`, renewal);
+    assert.equal(renewed.token_id, primary.token_id);
+    assert.equal(renewed.token, undefined);
+    assert.ok(Date.parse(renewed.expires_at) > Date.parse(primary.expires_at));
+    assert.deepEqual(await at(1)(`${credentials}/renew`, renewal), renewed);
+
+    const projectGrants = `/agents/${one.a.agent_id}/project-grants`;
+    const secondaryGrant = `${projectGrants}/${other.project}`;
+    const otherEvents = `/projects/${other.project}/events`;
+    assert.equal((await at(1, one.reader.token)(projectGrants, undefined, 403)).code, 'FORBIDDEN');
+    assert.equal((await at(0)(secondaryGrant, { scope: 'read', expected_version: 0 }, 200, 'PUT')).version, 1);
+    const otherCredential = { ...issue, project: other.project, request_id: 'shared-secondary' };
+    const otherToken = (await at(1)(credentials, otherCredential)).token;
+    await at(1, otherToken)(otherEvents);
+    assert.equal((await at(1, primary.token)(otherEvents, undefined, 403)).code, 'FORBIDDEN');
+
+    const branch = 'feature/shared-contract';
+    const repo = await at(0)('/repositories', { project: other.project, remote: 'https://fixture.invalid/shared/permissions.git' });
+    const ref = { project: other.project, repository_id: repo.id };
+    const repoPath = `/projects/${other.project}/repositories/${repo.id}`;
+    await at(0)('/repositories/branches/sync', { ...ref, expected_version: 0, default_branch: branch,
+      branches: [{ name: branch, commit: 'a'.repeat(40) }] });
+    const refAccess = { ...ref, expected_version: 0, mode: 'restricted', grants: { [one.a.agent_id]: [branch] } };
+    await at(1)('/repositories/ref-access', refAccess);
+    assert.deepEqual((await at(1, otherToken)(`${repoPath}/branches`)).branches.map(item => item.name), [branch]);
+
+    const revoked = await at(0)(secondaryGrant, { expected_version: 1 }, 200, 'DELETE');
+    assert.equal(revoked.enabled, false);
+    assert.equal(revoked.version, 2);
+    assert.deepEqual((await at(1)(projectGrants)).items.find(item => item.project === other.project), revoked);
+    assert.equal((await at(1, otherToken)(otherEvents, undefined, 401)).code, 'UNAUTHORIZED');
+    assert.equal((await at(1, primary.token)('/whoami')).agent_id, one.a.agent_id);
+    assert.equal((await at(1)(secondaryGrant, { scope: 'read', expected_version: 2 }, 200, 'PUT')).version, 3);
+    assert.equal((await at(0, otherToken)(otherEvents, undefined, 401)).code, 'UNAUTHORIZED');
+    const fresh = await at(0)(credentials, { ...otherCredential, request_id: 'shared-secondary-regrant' });
+    await at(1, fresh.token)(otherEvents);
+    const hidden = await at(1, fresh.token)(`${repoPath}/branches`);
+    assert.deepEqual(hidden.branches, [], 'A new project credential cannot inherit a formerly granted branch');
+    assert.equal(hidden.default_branch, '');
+    const refPolicy = await at(1)(`${repoPath}/ref-access`);
+    assert.equal(refPolicy.version, 2);
+    assert.equal(refPolicy.mode, 'restricted');
+    assert.deepEqual(refPolicy.grants, {});
+  });
+
+  await runCase('versioned document receipt survives peers and fences stale leases', async () => {
+    const { project, a, reader, task } = await newProject('document');
+    const body = { project, name: 'repair-notes', media_type: 'text/plain',
+      content: Buffer.from('Restart verification notes').toString('base64'), request_id: 'document-1' };
+    const [first, duplicate] = await Promise.all([
+      at(0, a.token)('/documents', body), at(1, a.token)('/documents', body),
+    ]);
+    assert.equal(first.version, 1);
+    assert.deepEqual(duplicate, first, 'a duplicate request must return the original document version');
+    const conflict = await at(1, a.token)('/documents', { ...body, media_type: 'text/markdown' }, 409);
+    assert.equal(conflict.code, 'CONFLICT');
+    assert.equal((await at(1, reader.token)('/documents', body, 403)).code, 'FORBIDDEN');
+    assert.equal((await at(0, a.token)('/documents', { ...body, request_id: 'document-2' })).version, 2);
+    assert.deepEqual(await at(1, a.token)('/documents', body), first, 'replay must stay pinned to the original version');
+
+    const target = await task('write-evidence');
+    const lease = await at(0, a.token)('/tasks/claim', { project, task_id: target.id, request_id: 'claim-evidence' });
+    const evidence = { ...body, task_id: target.id, claim_token: lease.claim_token, request_id: 'task-document' };
+    const saved = await at(0, a.token)('/documents', evidence);
+    assert.deepEqual(await at(1, a.token)('/documents', evidence), saved);
+    const ticket = await at(1, a.token)('/tasks/resume/prepare', { project, task_id: target.id,
+      lease_generation: lease.lease_generation });
+    await at(0, a.token)('/tasks/resume', { project, task_id: target.id, recovery_token: ticket.recovery_token });
+    assert.equal((await at(1, a.token)('/documents', evidence, 409)).code, 'LEASE_LOST');
+
+    const page = await at(1)('/projects/' + project + '/events?after=0');
+    assert.equal(page.items.filter(item => item.kind === 'document_saved').length, 3);
+    await at(0)('/agents/' + a.agent_id, undefined, 200, 'DELETE');
+    assert.equal((await at(1, a.token)('/documents', body, 401)).code, 'UNAUTHORIZED');
+  });
+
+  await runCase('memory receipt recovers the original version and respects deletion', async () => {
+    const { project, a, reader, task } = await newProject('memory');
+    const body = { project, scope: 'project', key: 'bugfix/retry', expected_version: 0,
+      body: 'Original repair guidance', request_id: 'memory-1' };
+    const [first, duplicate] = await Promise.all([
+      at(0, a.token)('/memory', body), at(1, a.token)('/memory', body),
+    ]);
+    assert.equal(first.version, 1);
+    assert.deepEqual(duplicate, first);
+    assert.equal((await at(1, a.token)('/memory', { ...body, body: 'Changed guidance' }, 409)).code, 'CONFLICT');
+    assert.equal((await at(1, reader.token)('/memory', body, 403)).code, 'FORBIDDEN');
+    const newer = { ...body, expected_version: 1, body: 'Updated repair guidance', request_id: 'memory-2' };
+    assert.equal((await at(1, a.token)('/memory', newer)).version, 2);
+    assert.deepEqual(await at(0, a.token)('/memory', body), first);
+    const tombstone = await at(0, a.token)('/memory/delete', { project, scope: body.scope, key: body.key,
+      expected_version: 2, request_id: 'memory-delete' });
+    assert.equal(tombstone.deleted_through_version, 2);
+    const retired = await at(1, a.token)('/memory', body, 404);
+    assert.equal(retired.code, 'NOT_FOUND');
+    assert.ok(!JSON.stringify(retired).includes(first.body));
+    assert.equal((await at(1, a.token)('/memory', { ...newer, expected_version: 2, request_id: 'memory-3' })).version, 3);
+    assert.equal((await at(0, a.token)('/memory', body, 404)).code, 'NOT_FOUND');
+
+    const target = await task('save-memory');
+    const lease = await at(0, a.token)('/tasks/claim', { project, task_id: target.id, request_id: 'claim-memory' });
+    const taskMemory = { ...body, scope: 'task', task_id: target.id, claim_token: lease.claim_token, request_id: 'task-memory' };
+    const saved = await at(0, a.token)('/memory', taskMemory);
+    assert.deepEqual(await at(1, a.token)('/memory', taskMemory), saved);
+    const ticket = await at(1, a.token)('/tasks/resume/prepare', { project, task_id: target.id,
+      lease_generation: lease.lease_generation });
+    await at(0, a.token)('/tasks/resume', { project, task_id: target.id, recovery_token: ticket.recovery_token });
+    assert.equal((await at(1, a.token)('/memory', taskMemory, 409)).code, 'LEASE_LOST');
+    const events = await at(1)('/projects/' + project + '/events?after=0');
+    assert.equal(events.items.filter(event => event.kind === 'memory_saved').length, 4);
+    await at(0)('/agents/' + a.agent_id, undefined, 200, 'DELETE');
+    assert.equal((await at(1, a.token)('/memory', newer, 401)).code, 'UNAUTHORIZED');
+  });
+
+  await runCase('project-scoped cursor and rejected mutations publish no partial effects', async () => {
+    const { project, batch, reader } = await newProject('events');
+    const other = await newProject('other-events');
+    await batch('first', Array.from({ length: 125 }, (_, i) => ({ ref: 'first-' + i, title: 'First ' + i })));
+    await other.task('unrelated');
+    await batch('second', Array.from({ length: 80 }, (_, i) => ({ ref: 'second-' + i, title: 'Second ' + i })));
+    const prefix = '/projects/' + project + '/events?after=';
+    const first = await at(1, reader.token)(prefix + 0);
+    const second = await at(0, reader.token)(prefix + first.next_cursor);
+    const observed = first.items.concat(second.items);
+    const board = await at(1)('/projects/' + project + '/tasks');
+    const known = new Set(board.map(task => task.id));
+    assert.deepEqual([first.items.length, second.items.length], [200, 5]);
+    assert.ok(observed.every((item, i) => known.has(item.task_id) && (!i || item.cursor > observed[i - 1].cursor)));
+    const rejected = await batch('cyclic', [
+      { ref: 'left', title: 'Left', depends_on_refs: ['right'] },
+      { ref: 'right', title: 'Right', depends_on_refs: ['left'] },
+    ], 409);
+    assert.equal(rejected.code, 'DEPENDENCY_CYCLE');
+    const after = await at(1, reader.token)(prefix + second.next_cursor);
+    assert.deepEqual(after, { items: [], next_cursor: second.next_cursor });
+    assert.equal((await at(1)('/projects/' + project + '/tasks')).length, known.size);
+  });
+  if (process.env.MANTIS_SCYLLADB_HTTP_HOTSPOT === '1') {
+    assert.equal(topology, 'scylladb-three-rack-tls-rf3-two-process-one-host');
+    await measureScyllaHotspot();
+  }
+} catch (error) {
+  results.push({ name: 'fixture setup', status: 'failed', reason: error.name + ': ' + String(error.message).split('\n')[0] });
+  process.exitCode = 1;
+} finally {
+  for (const { child, exit, lines } of processes) {
+    child.stdin.end();
+    lines.close();
+    const stopped = await Promise.race([exit, delay(5_000, null, { ref: false })]);
+    if (!stopped) {
+      child.kill('SIGKILL');
+      await exit;
+    }
+    if (stopped?.code !== 0) {
+      results.push({ name: 'fixture shutdown', status: 'failed' });
+      process.exitCode = 1;
+    }
+  }
+  if (temporary) await rm(temporary, { recursive: true });
+  const passed = results.filter(({ status }) => status === 'passed').length;
+  const failed = results.length - passed;
+  if (passed !== expectedCaseCount || failed > 0) process.exitCode = 1;
+  const report = JSON.stringify({
+    schema: 1, fixture, topology, storage: storageIdentity, storage_topology: storageTopology,
+    binary_sha256: binarySHA256, ci: ciIdentity, passed, failed, skipped: 0, cases: results, write_capacity: writeCapacity,
+  }, null, 2);
+  console.log(report);
+  if (process.env.MANTIS_CONTRACT_REPORT) {
+    await writeFile(process.env.MANTIS_CONTRACT_REPORT, report + '\n', { flag: 'wx', mode: 0o600 });
+  }
+}

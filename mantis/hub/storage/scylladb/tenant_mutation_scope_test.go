@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package scylladb
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"mantis.local/mantis/hub/storage"
+)
+
+type nativeMutationProtectionFixture struct {
+	*protectionTestBackend
+	group string
+}
+
+func (db nativeMutationProtectionFixture) protectionGroup() string { return db.group }
+
+func runtimeMutationScopeFixture(t *testing.T) (*TenantStore, *protectionTestBackend, storage.ProjectKey) {
+	t.Helper()
+	db := newProtectionTestBackend()
+	s := &TenantStore{db: nativeMutationProtectionFixture{protectionTestBackend: db, group: t.Name()}}
+	key, _ := setupRuntimeFixture(t, s)
+	return s, db, key
+}
+
+func TestScyllaRuntimeMutationPairsPinsAndReconcilesAdmissionReply(t *testing.T) {
+	s, db, key := runtimeMutationScopeFixture(t)
+	ctx := t.Context()
+	prior, err := s.tenantProtection(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.loseReply = true
+	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant)
+	if err != nil {
+		t.Fatalf("lost admission reply: %v", err)
+	}
+	mid, err := s.tenantProtection(ctx, key.Tenant)
+	read := view.readScope.pin
+	if err != nil || read.Root != view.head.root || read.Generation != stage.Generation ||
+		mid.Revision != prior.Revision+1 || mid.Pins[read.ID] != read || mid.Pins[stage.ID] != stage {
+		t.Fatalf("paired admission did not reconcile its original revision: %+v, %v", mid, err)
+	}
+	_, err = view.applyWithStage(ctx, []Mutation{{Key: "fixture", Value: []byte("committed")}}, time.Time{}, nil, stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view.finishRuntimeMutationSnapshot(ctx, stage, false, &err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.tenantProtection(ctx, key.Tenant)
+	if err != nil || current.Revision != prior.Revision+3 || len(current.Pins) != 0 || len(current.Publications) != 0 {
+		t.Fatalf("expected one admission, one witness and one release: %+v, %v", current, err)
+	}
+}
+
+type canceledMutationAdmissionFixture struct {
+	nativeMutationProtectionFixture
+	cancel context.CancelFunc
+}
+
+func (db *canceledMutationAdmissionFixture) readProtection(ctx context.Context, tenant string) (tenantProtectionState, error) {
+	if err := ctx.Err(); err != nil {
+		return tenantProtectionState{}, err
+	}
+	return db.protectionTestBackend.readProtection(ctx, tenant)
+}
+
+func (db *canceledMutationAdmissionFixture) compareProtection(ctx context.Context, tenant string, before int64, after tenantProtectionState) (bool, error) {
+	applied, err := db.protectionTestBackend.compareProtection(ctx, tenant, before, after)
+	if applied && err == nil && db.cancel != nil {
+		db.cancel()
+		db.cancel = nil
+		return false, context.Canceled
+	}
+	return applied, err
+}
+
+func TestScyllaRuntimeMutationReleasesPinsAfterCanceledAdmission(t *testing.T) {
+	s, db, key := runtimeMutationScopeFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.db = &canceledMutationAdmissionFixture{nativeMutationProtectionFixture: nativeMutationProtectionFixture{
+		protectionTestBackend: db, group: t.Name(),
+	}, cancel: cancel}
+	if _, _, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant); !errors.Is(err, ErrCommitUnknown) {
+		t.Fatalf("unconfirmed registration error = %v", err)
+	}
+	state, err := s.tenantProtection(t.Context(), key.Tenant)
+	if err != nil || len(state.Pins) != 0 || len(state.Publications) != 0 {
+		t.Fatalf("unknown admission left unpublished state: %+v, %v", state, err)
+	}
+}
+
+func TestScyllaRuntimeMutationLeavesCollectionAvailableDuringReadOnlyPolling(t *testing.T) {
+	s, _, key := runtimeMutationScopeFixture(t)
+	ctx := t.Context()
+	_, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (struct{}, error) {
+		var empty struct{}
+		fence, err := s.BeginTenantCollection(ctx, key.Tenant, "maintenance-during-poll", time.Now().Add(-time.Hour))
+		if err != nil {
+			return empty, err
+		}
+		if _, err := projectRecord(ctx, tx.snapshot, key.Project); err != nil {
+			return empty, err
+		}
+		return empty, s.EndTenantCollection(ctx, fence)
+	})
+	if err != nil {
+		t.Fatalf("a read-only poll prevented graph maintenance: %v", err)
+	}
+}
+
+func TestScyllaRuntimeMutationKeepsReadPinDuringStageRecovery(t *testing.T) {
+	s, _, key := runtimeMutationScopeFixture(t)
+	ctx := t.Context()
+	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovery, err := s.RecoverTenantPublication(ctx, stage); err != nil || recovery.Outcome != publicationAborted {
+		t.Fatalf("could not recover the unprepared stage: %+v, %v", recovery, err)
+	}
+	fence, err := s.BeginTenantCollection(ctx, key.Tenant, "collection-after-recovery", time.Now().Add(-time.Hour))
+	if err != nil || len(fence.Roots) != 1 || fence.Roots[0] != view.head.root {
+		t.Fatalf("collection did not capture the surviving read pin: %+v, %v", fence, err)
+	}
+	if _, err := projectRecord(ctx, view, key.Project); err != nil {
+		t.Fatalf("recovering the write pin blocked the guarded read: %v", err)
+	}
+	_, err = view.applyWithStage(ctx, []Mutation{{Key: "retired-stage", Value: []byte("must not publish")}}, time.Time{}, nil, stage)
+	if !errors.Is(err, ErrTenantPinChanged) {
+		t.Fatalf("a recovered stage could still publish: %v", err)
+	}
+	readErr := error(nil)
+	view.finishRuntimeMutationSnapshot(ctx, stage, false, &readErr)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if err := s.EndTenantCollection(ctx, fence); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.Read(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := current.Get(ctx, "retired-stage"); err != nil || found {
+		t.Fatalf("a retired write became visible: found=%v, error=%v", found, err)
+	}
+}
+
+func TestScyllaRuntimeMutationLeavesWitnessAfterUnknownCommit(t *testing.T) {
+	s, db, key := runtimeMutationScopeFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	db.beforeCAS, db.loseCASReply = cancel, true
+	_, err := runtimeMutationAttempt(ctx, s, key.Tenant, true, func(tx *runtimeMutation) (bool, error) {
+		return true, tx.put("ambiguous-fixture", "published")
+	})
+	if !errors.Is(err, ErrCommitUnknown) {
+		t.Fatalf("publication timeout was not retained: %v", err)
+	}
+	db.beforeCAS = nil
+	state, err := s.tenantProtection(t.Context(), key.Tenant)
+	if err != nil || len(state.Pins) != 1 || len(state.Publications) != 1 {
+		t.Fatalf("expected only the unresolved stage and its witness: %+v, %v", state, err)
+	}
+	for _, pin := range state.Pins {
+		if recovery, err := s.RecoverTenantPublication(t.Context(), pin); err != nil || recovery.Outcome != publicationPublished {
+			t.Fatalf("published witness could not be recovered: %+v, %v", recovery, err)
+		}
+	}
+}
+
+func TestScyllaRuntimeMutationReplaysFrozenSourceWithoutWritePin(t *testing.T) {
+	s, _, key := runtimeMutationScopeFixture(t)
+	ctx := t.Context()
+	input := taskBatch(key, testAgentBearer, "before-freeze")
+	items, err := s.CreateRuntimeTasks(ctx, input)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("initial command = %+v, %v", items, err)
+	}
+	fence, err := s.BeginTenantWriteFreeze(ctx, key.Tenant, "freeze-write-admission")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant)
+	if err != nil || stage.ID != "" || view.readScope.pin.ID == "" {
+		t.Fatalf("frozen source did not open a read-only scope: %+v, %v", stage, err)
+	}
+	view.finishRuntimeMutationSnapshot(ctx, stage, false, &err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := s.CreateRuntimeTasks(ctx, input)
+	if err != nil || len(replayed) != 1 || replayed[0].ID != items[0].ID {
+		t.Fatalf("the frozen source did not return its durable receipt: %+v, %v", replayed, err)
+	}
+	input.RequestID = "while-frozen"
+	if _, err := s.CreateRuntimeTasks(ctx, input); !errors.Is(err, ErrTenantWriteFrozen) {
+		t.Fatalf("unexpected new write result on the frozen source: %v", err)
+	}
+	if err := s.EndTenantWriteFreeze(ctx, fence); err != nil {
+		t.Fatal(err)
+	}
+}

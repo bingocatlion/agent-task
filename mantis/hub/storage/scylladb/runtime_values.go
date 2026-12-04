@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package scylladb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"strconv"
+	"time"
+
+	"mantis.local/mantis/hub/storage"
+)
+
+const runtimeCASAttempts = 4
+
+type runtimeProject struct {
+	storage.RuntimeProject
+	Cursor              int64
+	Plans, Repositories []string
+	Agents              []string              // Nil distinguishes a project published before the Agent directory existed.
+	MemoryCatalogReady  bool                  `json:",omitempty"`
+	RuleVariables       *runtimeRuleVariables `json:",omitempty"`
+}
+
+type runtimeMutation struct {
+	snapshot          Snapshot
+	changes           []Mutation
+	leaseUpdates      map[string]map[string]storage.RuntimeTask
+	runnerDirectories map[string][]string
+	deadline          time.Time
+	checkPublication  func(context.Context) (time.Time, error)
+}
+
+func runtimeFault(code, message string) error {
+	return &storage.TaskClaimError{Code: code, Message: message}
+}
+
+func validProject(key storage.ProjectKey) bool {
+	return storage.ValidRuntimeIdentifier(key.Tenant) && storage.ValidRuntimeIdentifier(key.Project)
+}
+
+func record[T any](ctx context.Context, snap Snapshot, key string) (T, bool, error) {
+	var value T
+	body, found, err := snap.Get(ctx, key)
+	if err != nil || !found {
+		return value, found, err
+	}
+	if err := json.Unmarshal(body, &value); err != nil {
+		return value, false, ErrNodeIntegrity
+	}
+	return value, true, nil
+}
+
+func (tx *runtimeMutation) put(key string, value any) error {
+	body, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	tx.changes = append(tx.changes, Mutation{Key: key, Value: body})
+	return nil
+}
+
+func runRuntimeMutation[T any](ctx context.Context, s *TenantStore, tenant string, plan func(*runtimeMutation) (T, error)) (T, error) {
+	return runRuntimeMutationWithStage(ctx, s, tenant, false, plan)
+}
+
+var nativeMutationQueue tenantOperationQueue
+
+func runRuntimeMutationWithStage[T any](ctx context.Context, s *TenantStore, tenant string, reserveStage bool,
+	plan func(*runtimeMutation) (T, error),
+) (T, error) {
+	var empty T
+	if db, native := s.db.(nativeTenantProtection); native {
+		// Sessions targeting the same backend share admission before reading the root.
+		// Head CAS still orders publication across processes.
+		leave, err := nativeMutationQueue.enter(ctx, db.protectionGroup()+"\x00"+tenant)
+		if err != nil {
+			return empty, err
+		}
+		defer leave()
+	}
+	for range runtimeCASAttempts {
+		out, err := runtimeMutationAttempt(ctx, s, tenant, reserveStage, plan)
+		if errors.Is(err, ErrHeadChanged) && !errors.Is(err, ErrCommitUnknown) {
+			continue
+		}
+		if err != nil {
+			return empty, err
+		}
+		return out, nil
+	}
+	return empty, runtimeFault("CONFLICT", "The tenant changed while committing. Retry the command.")
+}
+
+func runtimeMutationAttempt[T any](ctx context.Context, s *TenantStore, tenant string, reserveStage bool,
+	plan func(*runtimeMutation) (T, error),
+) (_ T, resultErr error) {
+	var empty T
+	var snapshot Snapshot
+	var stage TenantPin
+	var err error
+	if reserveStage {
+		snapshot, stage, err = s.openRuntimeMutationSnapshot(ctx, tenant)
+	} else {
+		snapshot, err = s.OpenSnapshot(ctx, tenant)
+	}
+	if err != nil {
+		return empty, err
+	}
+	committed := false
+	defer func() {
+		var cleanupErr error
+		snapshot.finishRuntimeMutationSnapshot(ctx, stage, errors.Is(resultErr, ErrCommitUnknown), &cleanupErr)
+		if cleanupErr != nil && committed {
+			cleanupErr = errors.Join(ErrCommitUnknown, cleanupErr)
+		}
+		if cleanupErr != nil {
+			resultErr = errors.Join(resultErr, cleanupErr)
+		}
+	}()
+	snapshot.verifiedNodes = make(map[string]treeNode)
+	tx := runtimeMutation{snapshot: snapshot}
+	out, err := plan(&tx)
+	if err != nil {
+		return empty, err
+	}
+	if err := tx.updateLeaseBuckets(ctx); err != nil {
+		return empty, err
+	}
+	if len(tx.changes) == 0 {
+		return out, nil
+	}
+	if _, err := snapshot.applyWithStage(ctx, tx.changes, tx.deadline, tx.checkPublication, stage); err != nil {
+		return empty, err
+	}
+	committed = true
+	return out, nil
+}
+
+func projectRecord(ctx context.Context, snap Snapshot, project string) (runtimeProject, error) {
+	out, found, err := record[runtimeProject](ctx, snap, "project/"+project)
+	if err == nil && !found {
+		return out, runtimeFault("NOT_FOUND", "Project not found.")
+	}
+	if err == nil && (out.ID != project || out.Cursor < 0 || (out.UnblockOn != "done" && out.UnblockOn != "review")) {
+		return runtimeProject{}, ErrNodeIntegrity
+	}
+	return out, err
+}
+
+func eventKey(project string, cursor int64) string {
+	return "event/" + project + "/" + strconv.FormatInt(cursor, 10)
+}
+
+func (tx *runtimeMutation) event(project *runtimeProject, event storage.RuntimeProjectEvent) error {
+	if project.Cursor == math.MaxInt64 {
+		return errors.New("ScyllaDB project event cursor is exhausted")
+	}
+	project.Cursor++
+	event.Cursor = project.Cursor
+	return tx.put(eventKey(project.ID, event.Cursor), event)
+}

@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "version": 27,
+  "collections": [
+    {
+      "name": "tenant_freeze_origins",
+      "id": {"tenant": "string"},
+      "required": {"source_id": "string", "operation": "string", "epoch": "integer"}
+    }
+  ]
+}

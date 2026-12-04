@@ -131,6 +131,11 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 		}
 		return true, s.Store.FinishNotificationPush(*item, res)
 	}
+	if item.SourceType == domain.NotificationSourceHub {
+		if err := s.checkHubNotificationTarget(*item); err != nil {
+			return done(repo.NotificationPushResult{Status: "target_unavailable", Detail: err.Error()})
+		}
+	}
 	if _, err := s.checkDeliveryTarget(bot, *item); err != nil {
 		return done(repo.NotificationPushResult{Status: "target_unavailable", Detail: err.Error()})
 	}

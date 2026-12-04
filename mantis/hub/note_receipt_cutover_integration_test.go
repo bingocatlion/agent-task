@@ -1,0 +1,696 @@
+//go:build postgres_integration
+
+// SPDX-License-Identifier: GPL-3.0-only
+package hub
+
+import (
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	pg "mantis.local/mantis/hub/storage/postgres"
+	"mantis.local/mantis/hub/storage/sqlite"
+)
+
+func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T) {
+	ctx := t.Context()
+	dsn := os.Getenv("MANTIS_POSTGRES_NOTE_CUTOVER_TEST_DSN")
+	endpoint, err := url.Parse(dsn)
+	if err != nil || endpoint.Hostname() != "127.0.0.1" || !strings.HasPrefix(endpoint.Path, "/mantis_test_note_") ||
+		endpoint.Query().Get("sslmode") != "verify-full" {
+		t.Fatal("a fresh local mantis_test_note_* database with verify-full is required")
+	}
+	directory := t.TempDir()
+	live, err := Open(filepath.Join(directory, "source.sqlite"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = live.Close() })
+	if err := live.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const ownerToken = "synthetic-note-receipt-cutover-owner-credential"
+	owner, err := live.Authenticate(ctx, ownerToken, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := live.CreateProject(ctx, owner, Project{ID: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := live.CreateTasks(ctx, owner, CreateTasksInput{Project: "demo", RequestID: "setup",
+		Tasks: []BatchTaskDraft{{Ref: "item", TaskDraft: TaskDraft{Title: "Task with a durable note"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := TaskNoteInput{Project: "demo", TaskID: created.Tasks[0].Task.ID, Kind: "decision",
+		Body: "Recorded in SQLite", RequestID: "source-note"}
+	first, err := live.AddTaskNote(ctx, owner, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceSubmission := cutoverRegistrationSubmission(t, live, owner, "source-submission")
+	sourceRegistration, err := live.BeginRegistration(ctx, sourceSubmission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceDecision := RegistrationDecision{Decision: "approve", RequestID: "source-registration"}
+	approved, err := live.DecideRegistration(ctx, owner, "demo", sourceRegistration.ID, sourceDecision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceClaim := ClaimRegistrationInput{RegistrationReference: sourceRegistration, Proof: sourceSubmission.Proof, RequestID: "source-registration-claim"}
+	sourceCredential, err := live.ClaimRegistration(ctx, sourceClaim)
+	if err != nil || sourceCredential.Token == "" {
+		t.Fatal(err)
+	}
+	const renewalSeconds = 45 * 24 * 60 * 60
+	sourceRenew := RenewCredentialInput{LifetimeSeconds: renewalSeconds, RequestID: "source-credential-renewal"}
+	sourceRenewed, err := live.RenewCredentials(ctx, owner, sourceRegistration.ID, sourceRenew)
+	if err != nil || !sourceRenewed.Expires.After(sourceCredential.Expires) {
+		t.Fatalf("SQLite credential renewal failed: %v", err)
+	}
+	rotationDraft := AgentInput{Project: "demo", Name: "Cutover rotation Agent", Scope: "write"}
+	sourceRotationAgent, err := live.CreateAgent(ctx, owner, rotationDraft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceRotation := RotateCredentialInput{GraceSeconds: 300, LifetimeSeconds: 3600, RequestID: "source-credential-rotation"}
+	sourceRotated, err := live.RotateCredentials(ctx, owner, sourceRotationAgent.ID, sourceRotation)
+	if err != nil || sourceRotated.Token == "" {
+		t.Fatalf("SQLite credential rotation failed: %v", err)
+	}
+	sourceIssue := IssueCredentialInput{Label: "Source independent token", LifetimeSeconds: 3600, RequestID: "source-credential-issuance"}
+	sourceIssued, err := live.IssueCredential(ctx, owner, sourceRotationAgent.ID, sourceIssue)
+	if err != nil || sourceIssued.Token == "" {
+		t.Fatalf("SQLite credential issuance failed: %v", err)
+	}
+	checkpoint, firstCheckpoint, sourceHeartbeat, firstHeartbeat, workerToken := seedCutoverLeaseCommands(t, live, owner, ownerToken)
+	sourceSchema := sqlite.NewSchema(live.db, nil)
+	phase, err := sourceSchema.Cutover(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sourceSchema.ChangeCutover(ctx, "freeze", "to-postgres", phase.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(directory, "bundle")
+	if _, err := live.Backup(ctx, bundle); err != nil {
+		t.Fatal(err)
+	}
+
+	schema, err := pg.Open(ctx, dsn, pg.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = schema.Close() })
+	const tenant = "note-fixture"
+	stage, err := StageSQLiteCutover(ctx, schema, tenant, bundle, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stage.Copied["cutover_task_receipts"] != 6 {
+		t.Fatalf("missing imported task command receipts: %v", stage.Copied["cutover_task_receipts"])
+	}
+	if stage.Copied["registration_command_receipts"] != 2 {
+		t.Fatalf("missing imported registration receipt: %v", stage.Copied["registration_command_receipts"])
+	}
+	if stage.Copied["registration_claim_receipts"] != 1 {
+		t.Fatalf("missing imported registration claim receipt: %v", stage.Copied["registration_claim_receipts"])
+	}
+	if stage.Copied["credential_renewal_receipts"] != 1 {
+		t.Fatalf("missing imported credential renewal receipt: %v", stage.Copied["credential_renewal_receipts"])
+	}
+	if stage.Copied["credential_rotation_receipts"] != 1 {
+		t.Fatalf("missing imported credential rotation receipt: %v", stage.Copied["credential_rotation_receipts"])
+	}
+	if stage.Copied["credential_issuance_receipts"] != 1 {
+		t.Fatalf("missing imported credential issuance receipt: %v", stage.Copied["credential_issuance_receipts"])
+	}
+	stage, err = schema.SealableCutover(ctx, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := sourceSchema.SealCutover(ctx, *stage.Source, stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := schema.ActivateCutover(ctx, tenant, stage.TargetID, ownerToken, *stage.Source, *sealed.Seal); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := NewPostgresRuntime(ctx, schema, tenant, ownerToken, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgOwner, err := runtime.authenticate(ctx, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromSQLite, err := runtime.addTaskNote(ctx, pgOwner, input)
+	if err != nil || len(fromSQLite.Notes) != 1 || fromSQLite.Notes[0] != first.Notes[0] {
+		t.Fatalf("SQLite receipt replay on PostgreSQL: %v, notes=%d", err, len(fromSQLite.Notes))
+	}
+
+	replayedDecision, err := runtime.DecideRegistration(ctx, pgOwner, "demo", sourceRegistration.ID, sourceDecision)
+	assertRegistrationReceipt(t, replayedDecision, approved, err)
+	replayedClaim, err := runtime.ClaimRegistration(ctx, sourceClaim)
+	assertCutoverClaim(t, replayedClaim, sourceCredential, err)
+	replayedRenewal, err := runtime.renewRuntimeCredential(ctx, pgOwner, sourceRegistration.ID, sourceRenew)
+	assertCutoverRenewal(t, replayedRenewal, sourceRenewed, err)
+	replayedRotation, err := runtime.rotateRuntimeCredential(ctx, pgOwner, sourceRotationAgent.ID, sourceRotation)
+	assertCutoverRotation(t, replayedRotation, sourceRotated, err)
+	replayedIssue, err := runtime.IssueCredential(ctx, pgOwner, sourceRotationAgent.ID, sourceIssue)
+	assertCutoverIssuance(t, replayedIssue, sourceIssued, err)
+	changedRenewal := sourceRenew
+	changedRenewal.LifetimeSeconds++
+	if _, err := runtime.renewRuntimeCredential(ctx, pgOwner, sourceRegistration.ID, changedRenewal); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("imported renewal accepted a changed lifetime: %v", err)
+	}
+	changedDecision := sourceDecision
+	changedDecision.Decision = "reject"
+	if _, err := runtime.DecideRegistration(ctx, pgOwner, "demo", sourceRegistration.ID, changedDecision); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("changed decision reused an imported request ID: %v", err)
+	}
+	migratedSubmission, err := runtime.BeginRegistration(ctx, sourceSubmission)
+	if err != nil || migratedSubmission != sourceRegistration {
+		t.Fatalf("PostgreSQL lost the SQLite submission reference: %v", err)
+	}
+	wrongProof := sourceSubmission
+	wrongProof.Proof = strings.Repeat("d", 64)
+	if _, err := runtime.BeginRegistration(ctx, wrongProof); PublicFault(err).Code != "UNAUTHORIZED" {
+		t.Fatalf("the imported submission accepted the wrong proof: %v", err)
+	}
+	nativeSubmission := cutoverRegistrationSubmission(t, runtime, pgOwner, "native-submission")
+	pgWorker, err := runtime.authenticate(ctx, workerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := runtime.saveSnapshot(ctx, pgWorker, checkpoint)
+	assertCutoverCheckpoint(t, got, firstCheckpoint, err)
+	stale := checkpoint
+	stale.RequestID = "stale-sqlite-lease"
+	if _, err := runtime.saveSnapshot(ctx, pgWorker, stale); PublicFault(err).Code != "LEASE_LOST" {
+		t.Fatalf("old lease could write a new checkpoint: %v", err)
+	}
+	beat, err := runtime.heartbeat(ctx, pgWorker, heartbeatRuleInput{HeartbeatInput: sourceHeartbeat})
+	assertCutoverHeartbeat(t, beat.TaskDetail, firstHeartbeat, err)
+	staleHeartbeat := sourceHeartbeat
+	staleHeartbeat.RequestID = "stale-heartbeat"
+	if _, err := runtime.heartbeat(ctx, pgWorker, heartbeatRuleInput{HeartbeatInput: staleHeartbeat}); PublicFault(err).Code != "LEASE_LOST" {
+		t.Fatalf("old lease could issue a fresh heartbeat: %v", err)
+	}
+	issued, err := runtime.createAgent(ctx, pgOwner, AgentInput{Project: checkpoint.Project, Name: "PostgreSQL Worker", Scope: "write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeWorker, err := runtime.authenticate(ctx, issued.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := runtime.claimTask(ctx, nativeWorker, ClaimTaskInput{
+		Project: checkpoint.Project, TaskID: checkpoint.TaskID, RequestID: "target-checkpoint-claim",
+	})
+	if err != nil || claimed == nil {
+		t.Fatalf("claiming migrated task in PostgreSQL: %v", err)
+	}
+	nativeCheckpoint := cutoverSnapshotInput(claimed, "Native PostgreSQL checkpoint", "target-checkpoint")
+	secondCheckpoint, err := runtime.saveSnapshot(ctx, nativeWorker, nativeCheckpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = runtime.saveSnapshot(ctx, nativeWorker, nativeCheckpoint)
+	assertCutoverCheckpoint(t, got, secondCheckpoint, err)
+	native := input
+	native.RequestID = "target-note"
+	native.Body = "Recorded in PostgreSQL"
+	second, err := runtime.addTaskNote(ctx, pgOwner, native)
+	if err != nil || len(second.Notes) != 2 {
+		t.Fatalf("native PostgreSQL note: %v, notes=%d", err, len(second.Notes))
+	}
+	if retry, err := runtime.addTaskNote(ctx, pgOwner, native); err != nil || len(retry.Notes) != 2 {
+		t.Fatalf("expected a native replay without another note: %v, notes=%d", err, len(retry.Notes))
+	}
+	changed := native
+	changed.Body = "Different command"
+	if _, err := runtime.addTaskNote(ctx, pgOwner, changed); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("expected conflict on changed note: %v", err)
+	}
+
+	// Prove a receipt failure rolls back the prior note and event.
+	db, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance'))`); err != nil {
+		t.Fatal(err)
+	}
+	changed.RequestID = "faulted-note"
+	if _, err := runtime.addTaskNote(ctx, pgOwner, changed); err == nil {
+		t.Fatal("injected receipt failure unexpectedly succeeded")
+	}
+	failedCheckpoint := nativeCheckpoint
+	failedCheckpoint.RequestID = "faulted-checkpoint"
+	failedCheckpoint.Snapshot.NextStep = "A rollback must preserve the native checkpoint"
+	if _, err := runtime.saveSnapshot(ctx, nativeWorker, failedCheckpoint); err == nil {
+		t.Fatal("injected checkpoint receipt failure unexpectedly succeeded")
+	}
+	currentCheckpoint, err := runtime.getTask(ctx, pgOwner, nativeCheckpoint.Project, nativeCheckpoint.TaskID)
+	assertCutoverCheckpoint(t, currentCheckpoint, secondCheckpoint, err)
+	var snapshotEvents int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events
+		WHERE tenant_id=$1 AND project_id=$2 AND kind='snapshot_saved'`, tenant, checkpoint.Project).
+		Scan(&snapshotEvents); err != nil || snapshotEvents != 2 {
+		t.Fatalf("expected two committed checkpoint events, got %d (%v)", snapshotEvents, err)
+	}
+	nativeHeartbeat := HeartbeatInput{LeaseInput: nativeCheckpoint.LeaseInput, RequestID: "target-heartbeat",
+		PresenceInput: PresenceInput{Machine: "live-fixture"}, Progress: "Progress in PostgreSQL"}
+	failedHeartbeat := nativeHeartbeat
+	failedHeartbeat.RequestID, failedHeartbeat.Machine = "faulted-heartbeat", "must-not-commit"
+	failedHeartbeat.Progress = "A rolled-back progress report"
+	if _, err := runtime.heartbeat(ctx, nativeWorker, heartbeatRuleInput{HeartbeatInput: failedHeartbeat}); err == nil {
+		t.Fatal("injected heartbeat receipt failure unexpectedly succeeded")
+	}
+	currentHeartbeat, err := runtime.getTask(ctx, pgOwner, checkpoint.Project, checkpoint.TaskID)
+	assertCutoverHeartbeat(t, currentHeartbeat, secondCheckpoint, err)
+	var machine string
+	if err := db.QueryRow(ctx, `SELECT machine FROM mantis.agent_presence WHERE tenant_id=$1 AND agent_id=$2`, tenant, nativeWorker.ID).
+		Scan(&machine); err != nil || machine != "" {
+		t.Fatalf("failed heartbeat changed presence: %q (%v)", machine, err)
+	}
+	secondHeartbeat, err := runtime.heartbeat(ctx, nativeWorker, heartbeatRuleInput{HeartbeatInput: nativeHeartbeat})
+	if err != nil || len(secondHeartbeat.Notes) == 0 || secondHeartbeat.Notes[len(secondHeartbeat.Notes)-1].Body != nativeHeartbeat.Progress {
+		t.Fatalf("native heartbeat did not add progress: %v", err)
+	}
+	beat, err = runtime.heartbeat(ctx, nativeWorker, heartbeatRuleInput{HeartbeatInput: nativeHeartbeat})
+	assertCutoverHeartbeat(t, beat.TaskDetail, secondHeartbeat.TaskDetail, err)
+	if _, err := runtime.releaseTask(ctx, nativeWorker, cutoverRelease(claimed, "target-checkpoint-release")); err != nil {
+		t.Fatal(err)
+	}
+	faultedSubmission := nativeSubmission
+	faultedSubmission.RequestID = "faulted-submission"
+	if _, err := runtime.BeginRegistration(ctx, faultedSubmission); err == nil {
+		t.Fatal("injected submission receipt failure unexpectedly succeeded")
+	}
+	beforeSubmission, err := runtime.ListRegistrations(ctx, pgOwner, "demo")
+	if err != nil || len(beforeSubmission) != 1 || beforeSubmission[0].ID != sourceRegistration.ID {
+		t.Fatalf("failing the receipt created another applicant: %v", err)
+	}
+	nativeRegistration := raceCutoverRegistrationSubmissions(t, runtime, nativeSubmission)
+	if _, err := runtime.DecideRegistration(ctx, pgOwner, "demo", nativeRegistration.ID,
+		RegistrationDecision{Decision: "approve", RequestID: "faulted-registration"}); err == nil {
+		t.Fatal("injected registration receipt failure unexpectedly succeeded")
+	}
+	inbox, err := runtime.ListRegistrations(ctx, pgOwner, "demo")
+	if err != nil || len(inbox) != 2 || inbox[0].ID != nativeRegistration.ID || inbox[0].State != "pending" ||
+		inbox[1].ID != sourceRegistration.ID || inbox[1].State != "claimed" {
+		t.Fatalf("registration replay or rollback changed live states: %v", err)
+	}
+	var approvalEvents int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events
+		WHERE tenant_id=$1 AND project_id='demo' AND kind='registration_approved'`, tenant).
+		Scan(&approvalEvents); err != nil || approvalEvents != 1 {
+		t.Fatalf("expected one approved registration event, got %d (%v)", approvalEvents, err)
+	}
+	claimSubmission := cutoverRegistrationSubmission(t, runtime, pgOwner, "native-claim-submission")
+	claimRegistration, err := runtime.BeginRegistration(ctx, claimSubmission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.DecideRegistration(ctx, pgOwner, "demo", claimRegistration.ID, RegistrationDecision{Decision: "approve"}); err != nil {
+		t.Fatal(err)
+	}
+	faultedClaim := ClaimRegistrationInput{RegistrationReference: claimRegistration, Proof: claimSubmission.Proof, RequestID: "faulted-claim"}
+	if result, err := runtime.ClaimRegistration(ctx, faultedClaim); err == nil || result.Token != "" {
+		t.Fatal("injected registration claim receipt failure returned a credential")
+	}
+	var unclaimed bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mantis.agent_registrations
+		WHERE tenant_id=$1 AND project_id='demo' AND registration_id=$2 AND state='approved')
+		AND NOT EXISTS (SELECT 1 FROM mantis.project_events
+		WHERE tenant_id=$1 AND project_id='demo' AND kind='registration_claimed' AND actor=$2)
+		AND NOT EXISTS (SELECT 1 FROM mantis.agents WHERE tenant_id=$1 AND id=$2)`, tenant, claimRegistration.ID).
+		Scan(&unclaimed); err != nil || !unclaimed {
+		t.Fatalf("failed claim did not roll back the agent, registration and event: %v", err)
+	}
+	nativeClaim := faultedClaim
+	nativeClaim.RequestID = "native-registration-claim"
+	nativeCredential, err := runtime.ClaimRegistration(ctx, nativeClaim)
+	if err != nil || nativeCredential.Token == "" {
+		t.Fatalf("native registration claim failed: %v", err)
+	}
+	replayedClaim, err = runtime.ClaimRegistration(ctx, nativeClaim)
+	assertCutoverClaim(t, replayedClaim, nativeCredential, err)
+	nativeRenew := RenewCredentialInput{LifetimeSeconds: renewalSeconds, RequestID: "faulted-renewal"}
+	if _, err := runtime.renewRuntimeCredential(ctx, pgOwner, nativeClaim.ID, nativeRenew); err == nil {
+		t.Fatal("injected renewal receipt failure unexpectedly succeeded")
+	}
+	var expiryAfterFault time.Time
+	var renewalEvents int
+	if err := db.QueryRow(ctx, `SELECT expires_at,(SELECT count(*) FROM mantis.project_events
+		WHERE tenant_id=$1 AND project_id='demo' AND kind='agent_credential_renewed' AND actor=$2)
+		FROM mantis.agent_tokens WHERE tenant_id=$1 AND agent_id=$2 AND generation=1`, tenant, nativeClaim.ID).
+		Scan(&expiryAfterFault, &renewalEvents); err != nil || !expiryAfterFault.Equal(nativeCredential.Expires) || renewalEvents != 0 {
+		t.Fatalf("failed renewal changed the token expiry or wrote an event: events=%d (%v)", renewalEvents, err)
+	}
+	nativeRenew.RequestID = "native-credential-renewal"
+	nativeRenewed, err := runtime.renewRuntimeCredential(ctx, pgOwner, nativeClaim.ID, nativeRenew)
+	if err != nil || !nativeRenewed.Expires.After(nativeCredential.Expires) {
+		t.Fatalf("native PostgreSQL renewal failed: %v", err)
+	}
+	replayedRenewal, err = runtime.renewRuntimeCredential(ctx, pgOwner, nativeClaim.ID, nativeRenew)
+	assertCutoverRenewal(t, replayedRenewal, nativeRenewed, err)
+	nativeRotationAgent, err := runtime.createAgent(ctx, pgOwner, rotationDraft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeRotation := sourceRotation
+	nativeRotation.RequestID = "faulted-rotation"
+	if got, err := runtime.rotateRuntimeCredential(ctx, pgOwner, nativeRotationAgent.ID, nativeRotation); err == nil || got.Token != "" {
+		t.Fatal("injected rotation receipt failure returned a token")
+	}
+	var rotationUnchanged bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mantis.agent_tokens WHERE tenant_id=$1 AND agent_id=$2 AND generation=1 AND expires_at=$3 AND revoked_at IS NULL)
+		AND NOT EXISTS (SELECT 1 FROM mantis.agent_tokens WHERE tenant_id=$1 AND agent_id=$2 AND generation>1)
+		AND NOT EXISTS (SELECT 1 FROM mantis.project_events WHERE tenant_id=$1 AND project_id='demo' AND kind='agent_credential_rotated' AND actor=$2)`,
+		tenant, nativeRotationAgent.ID, nativeRotationAgent.Expires).Scan(&rotationUnchanged); err != nil || !rotationUnchanged {
+		t.Fatalf("failed rotation changed the credential generations or event stream: %v", err)
+	}
+	nativeRotation.RequestID = "native-credential-rotation"
+	nativeRotated, err := runtime.rotateRuntimeCredential(ctx, pgOwner, nativeRotationAgent.ID, nativeRotation)
+	if err != nil || nativeRotated.Token == "" || nativeRotated.Generation != 2 {
+		t.Fatalf("native PostgreSQL credential rotation failed: %v", err)
+	}
+	replayedRotation, err = runtime.rotateRuntimeCredential(ctx, pgOwner, nativeRotationAgent.ID, nativeRotation)
+	assertCutoverRotation(t, replayedRotation, nativeRotated, err)
+	nativeIssue := IssueCredentialInput{Label: "Native independent token", LifetimeSeconds: 3600, RequestID: "faulted-issuance"}
+	if got, err := runtime.IssueCredential(ctx, pgOwner, nativeRotationAgent.ID, nativeIssue); err == nil || got.Token != "" {
+		t.Fatal("injected issuance receipt failure returned a token")
+	}
+	var issuanceRolledBack bool
+	if err := db.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM mantis.agent_tokens WHERE tenant_id=$1 AND agent_id=$2 AND independent)
+		AND NOT EXISTS (SELECT 1 FROM mantis.project_events WHERE tenant_id=$1 AND kind='agent_credential_issued' AND actor=$2)`,
+		tenant, nativeRotationAgent.ID).Scan(&issuanceRolledBack); err != nil || !issuanceRolledBack {
+		t.Fatalf("failed issuance left a credential or project event: %v", err)
+	}
+	nativeIssue.RequestID = "native-credential-issuance"
+	nativeIssued, err := runtime.IssueCredential(ctx, pgOwner, nativeRotationAgent.ID, nativeIssue)
+	if err != nil || nativeIssued.Token == "" || nativeIssued.Generation != nativeRotated.Generation+1 {
+		t.Fatalf("native PostgreSQL issuance failed: %v", err)
+	}
+	replayedIssue, err = runtime.IssueCredential(ctx, pgOwner, nativeRotationAgent.ID, nativeIssue)
+	assertCutoverIssuance(t, replayedIssue, nativeIssued, err)
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT test_fail_note_receipt`); err != nil {
+		t.Fatal(err)
+	}
+	nativeDecision := RegistrationDecision{Decision: "reject", RequestID: "target-registration"}
+	rejected, err := runtime.DecideRegistration(ctx, pgOwner, "demo", nativeRegistration.ID, nativeDecision)
+	if err != nil || rejected.State != "rejected" {
+		t.Fatalf("native rejection failed: %v", err)
+	}
+	replayedDecision, err = runtime.DecideRegistration(ctx, pgOwner, "demo", nativeRegistration.ID, nativeDecision)
+	assertRegistrationReceipt(t, replayedDecision, rejected, err)
+	var noteEvents, notes int
+	if err := db.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id='demo' AND kind='task_note_added'),
+		(SELECT count(*) FROM mantis.task_note_timeline WHERE tenant_id=$1 AND project_id='demo')`,
+		tenant).Scan(&noteEvents, &notes); err != nil || noteEvents != 2 || notes != 2 {
+		t.Fatalf("expected two committed notes and events, got %d notes and %d events (%v)", notes, noteEvents, err)
+	}
+
+	back, err := schema.ChangeReturnCutover(ctx, tenant, stage.TargetID, "back-to-sqlite", stage.Source.Epoch, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(directory, "returned")
+	returned, err := StagePostgresReturn(ctx, schema, tenant, stage.TargetID, back.PostgresReturn.CutoverID,
+		back.PostgresReturn.Epoch, destination, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(destination, snapshotDatabase)
+	if _, err := SealPostgresReturn(ctx, schema, returned.PostgresReturn, path, ownerToken, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ActivatePostgresReturn(ctx, schema, returned.PostgresReturn, path, ownerToken, ""); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restored.Close() })
+	restoredOwner, err := restored.Authenticate(ctx, ownerToken, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredSubmission, err := restored.BeginRegistration(ctx, sourceSubmission)
+	if err != nil || restoredSubmission != sourceRegistration {
+		t.Fatalf("returned SQLite lost its original registration reference: %v", err)
+	}
+	restoredSubmission, err = restored.BeginRegistration(ctx, nativeSubmission)
+	if err != nil || restoredSubmission != nativeRegistration {
+		t.Fatalf("returned SQLite lost the native PostgreSQL registration reference: %v", err)
+	}
+	replayedDecision, err = restored.DecideRegistration(ctx, restoredOwner, "demo", sourceRegistration.ID, sourceDecision)
+	assertRegistrationReceipt(t, replayedDecision, approved, err)
+	replayedDecision, err = restored.DecideRegistration(ctx, restoredOwner, "demo", nativeRegistration.ID, nativeDecision)
+	assertRegistrationReceipt(t, replayedDecision, rejected, err)
+	replayedClaim, err = restored.ClaimRegistration(ctx, sourceClaim)
+	assertCutoverClaim(t, replayedClaim, sourceCredential, err)
+	replayedClaim, err = restored.ClaimRegistration(ctx, nativeClaim)
+	assertCutoverClaim(t, replayedClaim, nativeCredential, err)
+	replayedRenewal, err = restored.RenewCredentials(ctx, restoredOwner, sourceRegistration.ID, sourceRenew)
+	assertCutoverRenewal(t, replayedRenewal, sourceRenewed, err)
+	replayedRenewal, err = restored.RenewCredentials(ctx, restoredOwner, nativeClaim.ID, nativeRenew)
+	assertCutoverRenewal(t, replayedRenewal, nativeRenewed, err)
+	replayedRotation, err = restored.RotateCredentials(ctx, restoredOwner, sourceRotationAgent.ID, sourceRotation)
+	assertCutoverRotation(t, replayedRotation, sourceRotated, err)
+	replayedRotation, err = restored.RotateCredentials(ctx, restoredOwner, nativeRotationAgent.ID, nativeRotation)
+	assertCutoverRotation(t, replayedRotation, nativeRotated, err)
+	replayedIssue, err = restored.IssueCredential(ctx, restoredOwner, sourceRotationAgent.ID, sourceIssue)
+	assertCutoverIssuance(t, replayedIssue, sourceIssued, err)
+	replayedIssue, err = restored.IssueCredential(ctx, restoredOwner, nativeRotationAgent.ID, nativeIssue)
+	assertCutoverIssuance(t, replayedIssue, nativeIssued, err)
+	if err := restored.RevokeCredential(ctx, restoredOwner, nativeRotationAgent.ID, nativeIssued.TokenID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restored.IssueCredential(ctx, restoredOwner, nativeRotationAgent.ID, nativeIssue); PublicFault(err).Code != "CONFLICT" || got.Token != "" {
+		t.Fatalf("returned issuance receipt recovered a revoked token: %v", err)
+	}
+	if err := restored.RevokeAgent(ctx, restoredOwner, nativeRotationAgent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restored.RotateCredentials(ctx, restoredOwner, nativeRotationAgent.ID, nativeRotation); PublicFault(err).Code != "CONFLICT" || got.Token != "" {
+		t.Fatalf("returned rotation receipt recovered a revoked token: %v", err)
+	}
+	if err := restored.RevokeAgent(ctx, restoredOwner, nativeClaim.ID); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := restored.ClaimRegistration(ctx, nativeClaim); PublicFault(err).Code != "CONFLICT" || result.Token != "" {
+		t.Fatalf("returned receipt recovered a revoked credential: %v", err)
+	}
+	inbox, err = restored.ListRegistrations(ctx, restoredOwner, "demo")
+	if err != nil || len(inbox) != 3 {
+		t.Fatalf("returned registration inbox: %v", err)
+	}
+	for _, item := range inbox {
+		if (item.ID == sourceRegistration.ID && item.State != "claimed") ||
+			(item.ID == claimRegistration.ID && item.State != "claimed") ||
+			(item.ID == nativeRegistration.ID && item.State != "rejected") {
+			t.Fatal("returned registration replay overwrote a current state")
+		}
+	}
+	for _, pair := range []struct {
+		input TaskNoteInput
+		want  int
+	}{{input, 1}, {native, 2}} {
+		replay, err := restored.AddTaskNote(ctx, restoredOwner, pair.input)
+		if err != nil || len(replay.Notes) != pair.want {
+			t.Fatalf("returned receipt %s: %d notes (%v)", pair.input.RequestID, len(replay.Notes), err)
+		}
+	}
+	restoredWorker, err := restored.Authenticate(ctx, workerToken, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = restored.SaveSnapshot(ctx, restoredWorker, checkpoint)
+	assertCutoverCheckpoint(t, got, firstCheckpoint, err)
+	restoredNativeWorker, err := restored.Authenticate(ctx, issued.Token, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredHeartbeat, err := restored.HeartbeatWithProgress(ctx, restoredWorker, sourceHeartbeat)
+	assertCutoverHeartbeat(t, restoredHeartbeat, firstHeartbeat, err)
+	restoredHeartbeat, err = restored.HeartbeatWithProgress(ctx, restoredNativeWorker, nativeHeartbeat)
+	assertCutoverHeartbeat(t, restoredHeartbeat, secondHeartbeat.TaskDetail, err)
+	got, err = restored.SaveSnapshot(ctx, restoredNativeWorker, nativeCheckpoint)
+	assertCutoverCheckpoint(t, got, secondCheckpoint, err)
+	var savedVersions int
+	if err := restored.db.QueryRowContext(ctx, `SELECT count(*) FROM task_snapshot_versions WHERE task_id=?`, checkpoint.TaskID).
+		Scan(&savedVersions); err != nil || savedVersions != 2 {
+		t.Fatalf("expected two stored checkpoint versions after the reverse replay, got %d (%v)", savedVersions, err)
+	}
+	page, err := restored.Events(ctx, restoredOwner, "demo", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noteEvents = 0
+	for _, event := range page.Items {
+		if event.Kind == "task_note_added" {
+			noteEvents++
+		}
+	}
+	if noteEvents != 2 {
+		t.Fatalf("returned receipt replay added a note event: %d", noteEvents)
+	}
+}
+
+func seedCutoverLeaseCommands(t *testing.T, live *Store, owner Actor, ownerToken string) (SnapshotInput, TaskDetail, HeartbeatInput, TaskDetail, string) {
+	t.Helper()
+	ctx := t.Context()
+	const project = "checkpoint-demo"
+	if _, err := live.CreateProject(ctx, owner, Project{ID: project}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := live.CreateTasks(ctx, owner, CreateTasksInput{Project: project, RequestID: "checkpoint-task",
+		Tasks: []BatchTaskDraft{{Ref: "a", TaskDraft: TaskDraft{Title: "A checkpoint survives handoff"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	issued, err := live.CreateAgent(ctx, owner, AgentInput{Project: project, Name: "Checkpoint Worker", Scope: "write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := live.Authenticate(ctx, issued.Token, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := live.ClaimNext(ctx, worker, ClaimInput{Project: project, RequestID: "source-checkpoint-claim"})
+	if err != nil || claim == nil {
+		t.Fatalf("claiming initial checkpoint task: %v", err)
+	}
+	in := cutoverSnapshotInput(claim, "SQLite checkpoint", "source-checkpoint")
+	first, err := live.SaveSnapshot(ctx, worker, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heartbeat := HeartbeatInput{LeaseInput: in.LeaseInput, RequestID: "source-heartbeat", Progress: "Progress in SQLite"}
+	receipt, err := live.HeartbeatWithProgress(ctx, worker, heartbeat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := live.ReleaseTask(ctx, worker, cutoverRelease(claim, "source-checkpoint-release")); err != nil {
+		t.Fatal(err)
+	}
+	return in, first, heartbeat, receipt, issued.Token
+}
+
+func cutoverSnapshotInput(claim *Claim, step, request string) SnapshotInput {
+	return SnapshotInput{LeaseInput: LeaseInput{Project: claim.Project, TaskID: claim.ID, ClaimToken: claim.Token, LeaseGeneration: claim.LeaseGeneration},
+		Snapshot: Snapshot{NextStep: step}, RequestID: request}
+}
+
+func cutoverRelease(claim *Claim, request string) ReleaseTaskInput {
+	return ReleaseTaskInput{Project: claim.Project, TaskID: claim.ID, ClaimToken: claim.Token, LeaseGeneration: claim.LeaseGeneration,
+		RequestID: request, Reason: "Drain fixture before switching stores."}
+}
+
+func assertCutoverCheckpoint(t *testing.T, got, expected TaskDetail, err error) {
+	t.Helper()
+	if err != nil || got.Snapshot == nil || expected.Snapshot == nil || got.Snapshot.NextStep != expected.Snapshot.NextStep ||
+		got.LeaseUntil == nil || expected.LeaseUntil == nil || !got.LeaseUntil.Equal(*expected.LeaseUntil) ||
+		got.LeaseGeneration != expected.LeaseGeneration {
+		t.Fatalf("checkpoint receipt did not preserve its response: %v", err)
+	}
+}
+
+func assertCutoverHeartbeat(t *testing.T, got, expected TaskDetail, err error) {
+	t.Helper()
+	if err != nil || got.LeaseUntil == nil || expected.LeaseUntil == nil || !got.LeaseUntil.Equal(*expected.LeaseUntil) ||
+		got.LeaseGeneration != expected.LeaseGeneration || len(got.Notes) != len(expected.Notes) {
+		t.Fatalf("heartbeat receipt did not preserve its response: %v", err)
+	}
+	for i := range got.Notes {
+		if got.Notes[i].Kind != expected.Notes[i].Kind || got.Notes[i].Body != expected.Notes[i].Body {
+			t.Fatalf("heartbeat receipt changed the note at index %d", i)
+		}
+	}
+}
+
+func cutoverRegistrationSubmission(t *testing.T, service enrollmentService, owner Actor, requestID string) BeginRegistrationInput {
+	t.Helper()
+	invite, err := service.CreateApprovalEnrollment(t.Context(), owner, AgentInput{Project: "demo", Scope: "read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return BeginRegistrationInput{EnrollInput: EnrollInput{Code: invite.Code, Name: "Cutover applicant"},
+		Proof: strings.Repeat("b", 64), RequestID: requestID}
+}
+
+func raceCutoverRegistrationSubmissions(t *testing.T, runtime *PostgresRuntime, in BeginRegistrationInput) RegistrationReference {
+	t.Helper()
+	type reply struct {
+		ref RegistrationReference
+		err error
+	}
+	start, replies := make(chan struct{}), make(chan reply, 2)
+	for range 2 {
+		go func() {
+			<-start
+			ref, err := runtime.BeginRegistration(t.Context(), in)
+			replies <- reply{ref: ref, err: err}
+		}()
+	}
+	close(start)
+	first, second := <-replies, <-replies
+	if first.err != nil || second.err != nil || first.ref.ID == "" || first.ref != second.ref {
+		t.Fatalf("concurrent submissions did not share one receipt: %v, %v", first.err, second.err)
+	}
+	return first.ref
+}
+
+func assertCutoverClaim(t *testing.T, got, expected IssuedAgent, err error) {
+	t.Helper()
+	if err != nil || got.Actor.ID != expected.Actor.ID || got.Token == "" || got.Token != expected.Token || !got.Expires.Equal(expected.Expires) {
+		t.Fatalf("registration claim did not recover the original credential and expiry: %v", err)
+	}
+}
+
+func assertCutoverRenewal(t *testing.T, got, expected AgentCredentialStatus, err error) {
+	t.Helper()
+	if err != nil || got.ID != expected.ID || got.Token != "" || got.TokenID != expected.TokenID ||
+		got.Generation != expected.Generation || !got.Expires.Equal(expected.Expires) {
+		t.Fatalf("credential renewal did not recover its original metadata: %v", err)
+	}
+}
+
+// assertCutoverIssuance checks the old response after the destination becomes writable.
+func assertCutoverIssuance(t *testing.T, got, expected AgentCredentialStatus, err error) {
+	t.Helper()
+	if err != nil || got.Token != expected.Token || got.TokenID != expected.TokenID || got.Generation != expected.Generation ||
+		!got.Expires.Equal(expected.Expires) || got.Project != expected.Project || got.Label != expected.Label ||
+		got.Channel != expected.Channel || !got.Independent {
+		t.Fatalf("issuance receipt did not return the original independent credential: %v", err)
+	}
+}
+
+func assertCutoverRotation(t *testing.T, got, expected AgentCredentialStatus, err error) {
+	t.Helper()
+	if err != nil || got.ID != expected.ID || got.Token == "" || got.Token != expected.Token || got.TokenID != expected.TokenID ||
+		got.Generation != expected.Generation || !got.Expires.Equal(expected.Expires) || got.PreviousExpiresAt == nil ||
+		expected.PreviousExpiresAt == nil || !got.PreviousExpiresAt.Equal(*expected.PreviousExpiresAt) {
+		t.Fatalf("credential rotation did not recover its original result: %v", err)
+	}
+}
+
+func assertRegistrationReceipt(t *testing.T, got, expected AgentRegistration, err error) {
+	t.Helper()
+	if err != nil || got.ID != expected.ID || got.Project != expected.Project || got.Name != expected.Name ||
+		got.Scope != expected.Scope || got.State != expected.State || !got.Created.Equal(expected.Created) ||
+		!got.Expires.Equal(expected.Expires) || !got.Updated.Equal(expected.Updated) {
+		t.Fatalf("registration receipt did not preserve the original decision: %v", err)
+	}
+}

@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "version": 24,
+  "collections": [
+    {
+      "name": "rule_grants",
+      "id": {"tenant": "string", "project": "string", "actor": "string", "resource": "string", "target": "string", "action": "string", "channel": "string"},
+      "required": {"credential": "string", "enabled": "bool", "version": "integer"}
+    }
+  ],
+  "indexes": [
+    {"collection": "rule_grants", "name": "rule_grant_coordinate", "keys": ["_id.tenant", "_id.project", "_id.actor", "_id.resource", "_id.target", "_id.action", "_id.channel"]},
+    {"collection": "rule_grants", "name": "rule_grant_credential_discovery", "keys": ["_id.tenant", "_id.project", "_id.actor", "credential", "enabled", "_id.channel"], "non_unique": true}
+  ]
+}

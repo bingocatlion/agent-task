@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: mantis-mongodb-fixture
+
+x-fixture: &fixture
+  image: mongo:8.0
+  init: true
+  user: "999:999"
+  environment:
+    HOME: /fixture-data
+  entrypoint: [bash, /fixture/start.sh]
+  volumes:
+    - ./start.sh:/fixture/start.sh:ro
+  tmpfs:
+    - /fixture-data:uid=999,gid=999,mode=0700
+
+services:
+  development:
+    <<: *fixture
+    profiles: [dev]
+    command: [dev]
+    ports:
+      - "127.0.0.1:27018:27018"
+  election:
+    <<: *fixture
+    profiles: [election]
+    command: [election]
+    ports:
+      - "127.0.0.1:27117:27117"
+      - "127.0.0.1:27118:27118"
+      - "127.0.0.1:27119:27119"

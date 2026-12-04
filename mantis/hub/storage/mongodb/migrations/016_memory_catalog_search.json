@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "version": 16,
+  "indexes": [
+    {"collection": "memory_heads", "name": "memory_catalog_page", "keys": ["_id.tenant", "_id.project", "updated_at", "_id.task", "_id.scope", "_id.owner", "_id.key"], "descending": ["updated_at"], "non_unique": true},
+    {"collection": "memory_heads", "name": "memory_search_terms", "keys": ["_id.tenant", "_id.project", "search.terms"], "non_unique": true}
+  ]
+}

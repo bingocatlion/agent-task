@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package hub
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/graphblob"
+	"mantis.local/mantis/hub/storage/sqlite"
+)
+
+type pendingKnowledgeRetention struct {
+	RequestID    string
+	FileVersions int
+	Objects      []graphblob.RetentionTarget
+}
+
+type knowledgeRetentionStart struct {
+	pending *pendingKnowledgeRetention
+	result  storage.RuntimeKnowledgeRetentionResult
+}
+
+func (s *Store) applyKnowledgeRetention(ctx context.Context, actor Actor, in KnowledgeRetentionInput) (KnowledgeRetentionReport, error) {
+	var out KnowledgeRetentionReport
+	policy := in.runtimePolicy()
+	fingerprint, err := policy.Fingerprint()
+	if err != nil {
+		return out, err
+	}
+	key := storage.KnowledgeRetentionReceiptKey(in.Project, in.RequestID)
+	start, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (knowledgeRetentionStart, error) {
+		return s.startKnowledgeRetention(ctx, tx, actor, in, key, fingerprint)
+	})
+	if err != nil {
+		return out, err
+	}
+	result := start.result
+	if start.pending != nil {
+		result, err = commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (storage.RuntimeKnowledgeRetentionResult, error) {
+			return s.finishKnowledgeRetention(ctx, tx, actor, key, fingerprint, *start.pending)
+		})
+		if err != nil {
+			return out, err
+		}
+	}
+	return KnowledgeRetentionReport{Project: in.Project, Applied: true, FileVersions: result.FileVersions, GraphObjects: result.GraphObjects}, nil
+}
+
+func (s *Store) startKnowledgeRetention(ctx context.Context, tx *sql.Tx, actor Actor, in KnowledgeRetentionInput,
+	key storage.CommandKey, fingerprint string,
+) (knowledgeRetentionStart, error) {
+	var start knowledgeRetentionStart
+	if key.RequestID != "" {
+		receipt, found, err := sqlite.Receipts(tx).Find(ctx, key)
+		if err != nil {
+			return start, err
+		}
+		if found {
+			if receipt.Fingerprint != fingerprint {
+				return start, fault("CONFLICT", "Request ID was already used with different command parameters.")
+			}
+			err = json.Unmarshal(receipt.Body, &start.result)
+			return start, err
+		}
+	}
+	if err := sqlite.RequireCutoverWritable(ctx, tx); err != nil {
+		return start, err
+	}
+	saved, found, err := sqlite.ReadPendingKnowledgeRetention(ctx, tx, in.Project)
+	if err != nil {
+		return start, err
+	}
+	if found {
+		var pending pendingKnowledgeRetention
+		if err := json.Unmarshal(saved.Body, &pending); err != nil {
+			return start, err
+		}
+		if pending.RequestID != in.RequestID || saved.Fingerprint != fingerprint {
+			return start, fault("CONFLICT", "A knowledge retention batch is in progress. Retry the original request.")
+		}
+		start.pending = &pending
+		return start, nil
+	}
+
+	versions, graphs, err := s.planKnowledgeRetention(ctx, tx, in)
+	if err != nil {
+		return start, err
+	}
+	targets, err := reserveRetentionObjects(graphs)
+	if err != nil {
+		return start, err
+	}
+	if len(targets) > 0 {
+		if _, ok := s.graphBlobs.(graphblob.JournalStore); !ok {
+			return start, errors.New("graph blob store does not support resumable retention")
+		}
+	}
+	if err := sqlite.DeleteMemoryFileVersions(ctx, tx, in.Project, versions); err != nil {
+		return start, err
+	}
+	now := s.now().UnixMilli()
+	if len(targets) == 0 {
+		start.result.FileVersions = len(versions)
+		return start, saveKnowledgeRetentionResult(ctx, tx, actor, key, fingerprint, start.result, now)
+	}
+
+	pending := pendingKnowledgeRetention{RequestID: key.RequestID, FileVersions: len(versions), Objects: targets}
+	body, err := json.Marshal(pending)
+	if err != nil {
+		return start, err
+	}
+	if err := sqlite.SavePendingKnowledgeRetention(ctx, tx, in.Project, storage.Receipt{Fingerprint: fingerprint, Body: body}); err != nil {
+		return start, err
+	}
+	return knowledgeRetentionStart{pending: &pending}, event(ctx, tx, in.Project, "", actor.ID, "knowledge_retention_prepared", "", now)
+}
+
+func reserveRetentionObjects(graphs []expiredGraphObject) ([]graphblob.RetentionTarget, error) {
+	out := make([]graphblob.RetentionTarget, 0, len(graphs))
+	for _, graph := range graphs {
+		target, err := graphblob.ReserveRetentionTarget(graph.repo, graph.candidate)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, target)
+	}
+	return out, nil
+}
+
+func (s *Store) finishKnowledgeRetention(ctx context.Context, tx *sql.Tx, actor Actor, key storage.CommandKey, fingerprint string,
+	pending pendingKnowledgeRetention,
+) (storage.RuntimeKnowledgeRetentionResult, error) {
+	var out storage.RuntimeKnowledgeRetentionResult
+	if err := sqlite.RequireCutoverWritable(ctx, tx); err != nil {
+		return out, err
+	}
+	blobs, ok := s.graphBlobs.(graphblob.JournalStore)
+	if !ok {
+		return out, errors.New("graph blob store does not support resumable retention")
+	}
+	removed, err := graphblob.ReconcileRetention(ctx, blobs, pending.Objects, nil,
+		func(ctx context.Context, repo, digest string) (bool, error) {
+			return sqlite.GraphObjectReferenced(ctx, tx, repo, digest)
+		})
+	if err != nil {
+		return out, err
+	}
+	if err := sqlite.ClearPendingKnowledgeRetention(ctx, tx, key.Project); err != nil {
+		return out, err
+	}
+	out.FileVersions, out.GraphObjects = pending.FileVersions, removed
+	return out, saveKnowledgeRetentionResult(ctx, tx, actor, key, fingerprint, out, s.now().UnixMilli())
+}
+
+func saveKnowledgeRetentionResult(ctx context.Context, tx *sql.Tx, actor Actor, key storage.CommandKey, fingerprint string,
+	result storage.RuntimeKnowledgeRetentionResult, now int64,
+) error {
+	if key.RequestID != "" {
+		body, err := json.Marshal(result)
+		if err != nil {
+			return err
+		}
+		if err := sqlite.Receipts(tx).Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, Body: body}); err != nil {
+			return err
+		}
+	}
+	if result.FileVersions != 0 || result.GraphObjects != 0 {
+		return event(ctx, tx, key.Project, "", actor.ID, "knowledge_retention_applied", "", now)
+	}
+	return nil
+}

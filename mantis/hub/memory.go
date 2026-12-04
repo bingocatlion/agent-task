@@ -3,10 +3,12 @@ package hub
 import (
 	"context"
 	"database/sql"
-	"path"
+	"errors"
 	"regexp"
-	"strings"
 	"time"
+
+	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/sqlite"
 )
 
 const maxMemoryBytes = 256 * 1024
@@ -23,6 +25,7 @@ type MemoryInput struct {
 	Body            string `json:"body"`
 	ExpectedVersion *int   `json:"expected_version,omitempty"`
 	ClaimToken      string `json:"claim_token,omitempty"`
+	RequestID       string `json:"request_id,omitempty"`
 }
 type Memory struct {
 	MemoryQuery
@@ -33,9 +36,19 @@ type Memory struct {
 	Created time.Time `json:"created_at"`
 }
 
+func memoryQueryRef(in MemoryQuery) MemoryRef {
+	return MemoryRef{Project: in.Project, Scope: in.Scope, TaskID: in.TaskID, Key: in.Key}
+}
+
+func runtimeMemory(row storage.RuntimeMemoryRecord) Memory {
+	out := newMemory(row.MemoryRef)
+	out.Version, out.Author, out.Created, out.Body = row.Version, row.Author, row.Created, row.Body
+	return out
+}
+
 var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b(?:bearer\s+|(?:api[_ -]?key|password|secret|access[_ -]?token)\s*[:=]\s*)[^\s,"';]{8,}`),
-	regexp.MustCompile(`\b(?:mt_|claim_|enroll_)[a-fA-F0-9]{48,}\b`),
+	regexp.MustCompile(`\b(?:mt_|claim_|enroll_|recovery_)[a-fA-F0-9]{48,}\b`),
 	regexp.MustCompile(`(?s)-----BEGIN [^-\n]*PRIVATE KEY-----.*?-----END [^-\n]*PRIVATE KEY-----`),
 }
 
@@ -47,44 +60,21 @@ func sanitizeMemory(body string) string {
 }
 
 func validMemoryKey(key string) bool {
-	if key == "" || len(key) > 512 || strings.ContainsAny(key, "\\\x00\r\n:") || path.IsAbs(key) || path.Clean(key) != key {
-		return false
-	}
-	for _, part := range strings.Split(key, "/") {
-		if part == ".." || part == "." || part == "" {
-			return false
-		}
-	}
-	return true
+	return storage.ValidMemoryKey(key)
 }
 
 func (s *Store) PutMemory(ctx context.Context, actor Actor, in MemoryInput) (Memory, error) {
 	if err := writeAccess(actor, in.Project); err != nil {
 		return Memory{}, err
 	}
-	owner := ""
-	switch in.Scope {
-	case "", "project":
-		in.Scope = "project"
-	case "task":
-		if in.TaskID == "" {
-			return Memory{}, fault("VALIDATION", "Task memory requires a task.")
-		}
-	case "agent":
-		owner = actor.ID
-	case "file":
-		if err := ownerOnly(actor); err != nil {
-			return Memory{}, err
-		}
-	default:
-		return Memory{}, fault("VALIDATION", "Unknown memory scope.")
+	ref, err := prepareMemoryWrite(actor, &in)
+	if err != nil {
+		return Memory{}, err
 	}
-	if (in.Scope != "task" && in.TaskID != "") || !validMemoryKey(in.Key) || len(in.Body) > maxMemoryBytes || (in.Body == "" && in.Scope != "file") {
-		return Memory{}, fault("VALIDATION", "Invalid memory key, scope or content.")
-	}
-	in.Body = sanitizeMemory(in.Body)
-	in.Text = ""
-	return inTx(ctx, s.db, func(tx *sql.Tx) (Memory, error) {
+	ctx = storage.WithMemoryCredentialOperation(ctx, ref, storage.CredentialMemoryWrite)
+	draft := storage.RuntimeMemoryWrite{MemoryRef: ref, Body: in.Body, ExpectedVersion: in.ExpectedVersion,
+		ClaimToken: in.ClaimToken, RequestID: in.RequestID}
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (Memory, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return Memory{}, err
 		}
@@ -95,58 +85,113 @@ func (s *Store) PutMemory(ctx context.Context, actor Actor, in MemoryInput) (Mem
 			}
 		}
 		if in.Scope == "task" {
-			_, _, err := s.documentScope(ctx, tx, DocumentScope{Project: in.Project, TaskID: in.TaskID})
+			_, err := s.documentScope(ctx, tx, DocumentScope{Project: in.Project, TaskID: in.TaskID})
 			if err != nil {
 				return Memory{}, err
 			}
 			if !actor.Owner {
-				if err := s.requireLease(ctx, tx, actor, LeaseInput{in.Project, in.TaskID, in.ClaimToken}, now); err != nil {
-					return Memory{}, err
-				}
-				if err := s.renew(ctx, tx, in.TaskID, now); err != nil {
+				if err := s.requireLease(ctx, tx, actor, LeaseInput{Project: in.Project, TaskID: in.TaskID, ClaimToken: in.ClaimToken}, now); err != nil {
 					return Memory{}, err
 				}
 			}
 		}
-		var version int
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0) FROM memories WHERE project=? AND task_id=? AND scope=? AND owner=? AND key=?`,
-			in.Project, in.TaskID, in.Scope, owner, in.Key).Scan(&version); err != nil {
-			return Memory{}, err
-		}
-		if in.ExpectedVersion != nil && *in.ExpectedVersion != version {
-			return Memory{}, fault("CONFLICT", "Memory version changed.")
-		}
-		if version > 0 {
-			var prior, author string
-			var created int64
-			if err := tx.QueryRowContext(ctx, `SELECT body,author,created FROM memories
-				WHERE project=? AND task_id=? AND scope=? AND owner=? AND key=? AND version=?`,
-				in.Project, in.TaskID, in.Scope, owner, in.Key, version).Scan(&prior, &author, &created); err != nil {
-				return Memory{}, err
-			}
-			if prior == in.Body {
-				return Memory{MemoryQuery: in.MemoryQuery, Body: prior, Owner: owner, Author: author, Version: version, Created: time.UnixMilli(created).UTC()}, nil
-			}
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO memories(project,task_id,scope,owner,key,version,body,author,created)
-			VALUES(?,?,?,?,?,?,?,?,?)`, in.Project, in.TaskID, in.Scope, owner, in.Key, version+1, in.Body, actor.ID, now)
-		if err != nil {
-			return Memory{}, err
-		}
-		if err := event(ctx, tx, in.Project, in.TaskID, actor.ID, "memory_saved", "", now); err != nil {
-			return Memory{}, err
-		}
-		return Memory{MemoryQuery: in.MemoryQuery, Body: in.Body, Owner: owner, Author: actor.ID, Version: version + 1, Created: time.UnixMilli(now).UTC()}, nil
+		out, err := draft.RecordRevision(ctx, sqlite.Receipts(tx), actor.ID, actor.Owner,
+			func(ref MemoryRef) (storage.RuntimeMemoryRecord, error) {
+				row, err := s.readVisibleMemory(ctx, tx, ref)
+				if errors.Is(err, sql.ErrNoRows) {
+					return storage.RuntimeMemoryRecord{}, fault("NOT_FOUND", "Memory version not found.")
+				}
+				return row.record(), err
+			}, func() (storage.RuntimeMemoryRecord, error) {
+				row, err := s.writeMemoryRevision(ctx, tx, actor, draft, now)
+				return row.record(), err
+			})
+		return runtimeMemory(out), err
 	})
 }
 
+// record converts an application response to the shared storage value.
+func (m Memory) record() storage.RuntimeMemoryRecord {
+	return storage.RuntimeMemoryRecord{MemoryRef: m.ref(), Body: m.Body, Author: m.Author, Created: m.Created}
+}
+
+// writeMemoryRevision applies a new mutation after current authorization and replay checks.
+func (s *Store) writeMemoryRevision(ctx context.Context, tx *sql.Tx, actor Actor, in storage.RuntimeMemoryWrite, now int64) (Memory, error) {
+	if in.Scope == "task" && !actor.Owner {
+		if err := s.renew(ctx, tx, in.TaskID, actor.ID, now, PresenceInput{}); err != nil {
+			return Memory{}, err
+		}
+	}
+	head, retired, err := s.readMemoryHead(ctx, tx, in.MemoryRef)
+	if err != nil {
+		return Memory{}, err
+	}
+	if in.ExpectedVersion != nil && *in.ExpectedVersion != head.Version {
+		return Memory{}, fault("CONFLICT", "Memory version changed.")
+	}
+	if retired > 0 && in.ExpectedVersion == nil {
+		return Memory{}, fault("CONFLICT", "Supply the current version when writing a previously deleted memory.")
+	}
+	if head.Version > retired && head.Body == in.Body {
+		return head, nil
+	}
+	return s.appendMemoryVersion(ctx, tx, in.MemoryRef, actor.ID, in.Body, head.Version+1, now)
+}
+
+func prepareMemoryWrite(actor Actor, in *MemoryInput) (MemoryRef, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return MemoryRef{}, err
+	}
+	ref, err := normalizeMemoryRef(actor, memoryQueryRef(in.MemoryQuery))
+	if err != nil {
+		return ref, err
+	}
+	in.Scope = ref.Scope
+	if len(in.Body) > maxMemoryBytes || (in.Body == "" && in.Scope != "file") {
+		return ref, fault("VALIDATION", "Invalid memory key, scope or content.")
+	}
+	in.Body, in.Text = sanitizeMemory(in.Body), ""
+	return ref, nil
+}
+
+func (s *Store) appendMemoryVersion(ctx context.Context, tx *sql.Tx, ref MemoryRef, author, body string, version int, now int64) (Memory, error) {
+	p, err := s.memoryContentWriter(ctx, tx)
+	if err != nil {
+		return Memory{}, err
+	}
+	ref.Version = version
+	ciphertext, err := p.sealMemoryBody(ref, body)
+	if err != nil {
+		return Memory{}, err
+	}
+	row := sqlite.EncryptedMemoryRevision{MemoryRef: ref, Author: author, Created: time.UnixMilli(now).UTC(),
+		Ciphertext: ciphertext, Size: len(body)}
+	if err := sqlite.InsertMemoryRevision(ctx, tx, row); err != nil {
+		return Memory{}, err
+	}
+	if err := event(ctx, tx, ref.Project, ref.TaskID, author, "memory_saved", "", now); err != nil {
+		return Memory{}, err
+	}
+	out := newMemory(ref)
+	out.Body, out.Author, out.Version, out.Created = body, author, version, row.Created
+	return out, nil
+}
+
 func (s *Store) SearchMemory(ctx context.Context, actor Actor, in MemoryQuery) ([]Memory, error) {
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	return s.memoryResults(ctx, actor, in, false)
 }
 
 func (s *Store) MemoryHistory(ctx context.Context, actor Actor, in MemoryQuery) ([]Memory, error) {
 	if in.Scope == "" || !validMemoryKey(in.Key) {
 		return nil, fault("VALIDATION", "Specify the memory scope and key.")
+	}
+	if actor.credentialPolicy != "" {
+		ref, err := normalizeMemoryRef(actor, memoryQueryRef(in))
+		if err != nil {
+			return nil, err
+		}
+		ctx = storage.WithMemoryCredentialOperation(ctx, ref, storage.CredentialMemoryRead)
 	}
 	return s.memoryResults(ctx, actor, in, true)
 }
@@ -158,26 +203,24 @@ func (s *Store) memoryResults(ctx context.Context, actor Actor, in MemoryQuery, 
 	if in.Scope == "file" && !actor.Owner {
 		return nil, fault("FORBIDDEN", "Backup access requires the Owner.")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT m.task_id,m.scope,m.owner,m.key,m.version,m.body,m.author,m.created
-		FROM memories m WHERE project=? AND (?='' OR m.scope=?)
-		AND (?='' OR m.task_id=?) AND (?='' OR m.key=?) AND (?='' OR instr(lower(m.body),lower(?))>0)
-		AND (m.scope!='file' OR (? AND ?='file')) AND (m.scope!='agent' OR ? OR m.owner=?)
-		AND (? OR m.version=(SELECT MAX(v.version) FROM memories v WHERE v.project=m.project
-			AND v.task_id=m.task_id AND v.scope=m.scope AND v.owner=m.owner AND v.key=m.key))
-		ORDER BY m.created DESC,m.key,m.version DESC LIMIT 100`, in.Project, in.Scope, in.Scope, in.TaskID, in.TaskID, in.Key, in.Key, in.Text, in.Text, actor.Owner, in.Scope, actor.Owner, actor.ID, history)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Memory{}
-	for rows.Next() {
-		m := Memory{MemoryQuery: MemoryQuery{Project: in.Project}}
-		var at int64
-		if err := rows.Scan(&m.TaskID, &m.Scope, &m.Owner, &m.Key, &m.Version, &m.Body, &m.Author, &at); err != nil {
+	return inTx(ctx, s.db, func(tx *sql.Tx) ([]Memory, error) {
+		if err := s.authorizeReadProjectTx(ctx, tx, actor, in.Project); err != nil {
 			return nil, err
 		}
-		m.Created = time.UnixMilli(at).UTC()
-		out = append(out, m)
-	}
-	return out, rows.Err()
+		p, err := s.readContentProtection(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := sqlite.SearchMemory(ctx, tx, sqlite.MemorySearchQuery{
+			Ref: memoryQueryRef(in), Text: in.Text, ActorID: actor.ID, ProjectOwner: actor.Owner, History: history,
+		}, p.openMemoryBody)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]Memory, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, runtimeMemory(row))
+		}
+		return out, nil
+	})
 }

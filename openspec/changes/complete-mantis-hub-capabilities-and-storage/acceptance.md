@@ -1,0 +1,4740 @@
+# Hub 业务场景与验收追踪
+
+基线 `man/main@88634e43ff50054346a93057056b5f0da071f7ca`。表中本轮结果使用当前工作树的独立 SQLite 与本机 Go 测试。MVP 双机、真实 Runner 和桌面结果均关联它们自己的构建。待验收列是当前变更新增的证明要求。
+
+## 可运行入口
+
+在仓库根目录运行。Go 用例创建临时数据库，不连接生产环境。
+
+```sh
+# A · 计划、两 Agent 的任务状态、权限与 OpenSpec 回写
+(cd mantis && go test -race -count=1 ./hub -run 'TestConcurrentAgentHandoffAndOpenSpecWriteback|TestDoneThresholdAllowsOnlyOneWinner|TestMCPClaimTask_|TestRESTClaimTask_|TestLeaseExpiryBlocksAtRetryLimit')
+# B · 文档、规则、项目记忆与凭证
+(cd mantis && go test -race -count=1 ./hub -run 'TestProjectRulesMemoryAndCredentials|TestMCPDiscovery_|TestHubCapabilities_')
+# C · 冲突、审核轮次和 stdio 定时器
+(cd mantis && go test -race -count=1 ./... -run 'TestSynchronize_|TestReview_|TestProxyLeases_|TestStdioProxy_')
+# D · 本机两个实际 MCP 进程彩排，双机时用真实 SSH 目标替换 --local
+make mantis-hub
+node e2e/mantis/hub-collaboration.mjs bin/mantis/mantis-hub --local
+# E · 真实 Runner 与可选双 SDK HTTP 合同
+MANTIS_HUB_BIN="$PWD/bin/mantis/mantis-hub" MANTIS_SDK_CONTRACT=1 \
+  go test -race -count=1 -timeout 4m -run '^TestMantisHubDispatchThroughRunner$' -v ./internal/runner
+# F · 任务创建、重放、版本冲突、依赖覆盖与手工任务审核
+(cd mantis && go test -race -count=1 ./hub -run 'TestTask(Batch|Edit|Dependency)_|TestManualTask_|TestSQLiteV9_')
+# G · 多标签、进度续期、同 Agent 会话恢复、人工释放与派发对账
+(cd mantis && go test -race -count=1 ./... -run 'TestNextTask_|TestTask(Lease|Resume|Release)_|TestProxyLeases_')
+# H · 独立 Reviewer、批量冲突与工作区回执
+(cd mantis && go test -race -count=1 ./... -run 'TestIndependentReviewer_|TestReview|TestConcurrentAgentHandoffAndOpenSpecWriteback|TestSyncPreview_|TestSynchronize_|TestWritebackReceipt_|TestWritebackPlan_')
+# I · 分支清单、仓库回写验证与多文件预览
+(cd mantis && go test -race -count=1 ./... -run 'TestRepositoryBranch|TestSyncBoundSource_|TestBoundWriteback_|TestPlanBundle_')
+```
+
+桌面与 Web 的角色、断线和缓存场景通过实际安装包与浏览器验收。验收记录需包含构建 SHA、后端与版本、环境类型、命令、角色和脱敏证据。 [测试环境与验收入口](../../../docs/mantis/development.md#4-开发验证与验收证据)
+
+## US-01 至 US-16
+
+| 场景 | 参与者 | 可运行入口、本轮结果或基线 | 本变更验收差距 |
+| --- | --- | --- | --- |
+| US-01 规划导入 | Owner、项目写 Agent | A 验证重复导入保持任务和审核状态。实际 CLI 验证多文件、Git 来源、预览指纹、分段暂存、事务发布和冲突。F 验证原子批次、版本与依赖修改 | 跨数据库发布合同由 5–7 跟踪 |
+| US-02 原子领单 | 两个 Worker | A 同单竞争只有一个租约，G 验证多标签、优先级和人工路由 | 2.2、5–7。跨后端合同和统一稳定请求 |
+| US-03 心跳和快照 | 认领 Worker | A、C、G 验证进度与快照续租、代次 fencing、会话恢复和默认时长的虚拟计时 | 8.2。当前构建双机及默认时长实跑 |
+| US-04 超时回收 | 回收器、Owner | A 验证前四次重排、第五次阻塞。D 使用加速参数 | 8.2。当前构建双机回收与默认时长实跑 |
+| US-05 掉线接力 | 原 Worker、接手 Worker | A 验证快照与文档读取，D 执行实际进程，G 核对恢复时的 Git 线索与确认提示 | 8.2。当前构建真实双机的代次与接力上下文 |
+| US-06 事务性交接 | Worker、Reviewer | A 同时观察状态、说明与幂等回执，H 验证独立人工审核与批量项级结果 | 2.3、5–7。跨库原子提交 |
+| US-07 跨机文档 | Worker、受权读者 | A、B 验证两个版本和项目隔离。双 Hub 验证三种文档作用域、固定版本共享、加密升级及撤销。见 [文档版本与权限](#指定文档的版本与通道授权) | 当前版本的跨主机部署与完整验收矩阵 |
+| US-08 实时管理 | Owner、Agent、Reviewer | 两实例和 Chromium 已复验实时、只读离线缓存、Presence 与审计。macOS 本地包已验收凭证升级、托盘计数、通知去重和退订 | 4.10。macOS 开启应用通知后的横幅复验 |
+| US-09 审后回写 | 人工审核者、工作区进程 | A、C、H 验证行级预览、CRLF、文件修改冲突、确认指纹和同键重放。I 验证源仓库、路径和导入指纹 | 8.2。当前构建的真实双机 |
+| US-10 共享规则 | Owner、项目维护者 | 4.11 已验收固定与跟随、分层覆盖、托管文件、并发冲突、Planner 授权，以及 MUI 草稿编辑、版本对比、项目配置和过期提示 | 客户端现场加载由 3.8 跟踪 |
+| US-11 Agent 读规则 | 多客户端 Agent | MCP/REST 按任务、标签和客户端渲染，恢复、领单和续租可报告变化，stdio 复验通过 | 3.3、3.8。完整接入与三客户端实测 |
+| US-12 项目与 Token 权限 | Owner、只读 Observer、Worker | B、C 验证角色发现、缓存调用、撤销和跨项目。[多项目授权验收](#agent-多项目授权验收)验证同一 Agent 的项目角色、跨项目拒绝和 SSE 定向撤销 | 3.4、8.1。通用资源和动作级授权，完整跨租户隔离矩阵 |
+| US-13 可查询记忆 | Worker、其他机器上的受权 Agent | B 验证项目与私有记忆、历史及拒绝越权 | 4.12、4.13。并发冲突、全文检索权限、自动同步和加密 |
+| US-14 五类文件备份 | Owner、恢复工作区 | D 隔离工作区彩排。历史双机报告保留五项 SHA-256 | 4.12、8.5。当前版本双机、版本差异和数据库备份恢复 |
+| US-15 异步审核与返工 | Worker、人工审核者、Runner | A、C 验证继续领取与返工优先。真实 Runner 验证成功、失败、取消、断连续跑、迟到回执和审后关联 | 8.2。当前构建的真实双机路径 |
+| US-16 Agent 受控自注册 | Owner、首次接入 Agent | SQLite 与 PostgreSQL 双 Hub 验证待批准、单次领取、30 天 Token、REST/MCP `whoami` 和笔记身份 | 3.8 原生客户端 |
+
+## MUI MCP 接入向导验收
+
+`make mantis-build` 构建实际 Hub 和前端。用以下入口运行隔离 SQLite Hub、同源 HTTP MCP、真实 stdio 子进程与 Chromium。
+
+```sh
+node e2e/mantis/hub-realtime-ui.mjs <hub-binary> mantis/web/dist
+```
+
+项目 Owner 在 Agent 页选择既有身份或签发 Agent、Reviewer。Chromium 验证作用域、六个环境变量模板、剪贴板、关闭后凭证清理、窄屏及键盘。只读连接检查核对实际 Agent ID、项目、角色和作用域。跨项目及撤销凭证均被拒。用生成的 stdio 参数启动 `mantis-hub`，只读身份可执行 `whoami`，工具列表隐藏领单。
+
+Tauri 本地窗口使用固定地址的只读桥接。Rust 测试覆盖工具白名单及非空的 `whoami` 写参数拒绝。三种原生客户端的安装与工作区联调继续由 3.8 跟踪。 [实测记录](../../../docs/mantis/verification.md#mui-mcp-接入向导)
+
+## 原生 MCP 客户端与错误响应
+
+2026-12-02。使用临时 Git 工作区、独立本地 Hub、合成任务、规则及只读 Agent。配置文件由管理台的同一个生成函数输出，测试通过环境变量提供临时 Token。Hub 构建 SHA-256 为 `713d5e6a0d2fe32f23d381b2ea62e17805ce0e7d6d1b8d3a9a225991b1fa7959`。
+
+| 客户端 | 版本 | HTTP 与 stdio 实测 |
+| --- | --- | --- |
+| Codex | 0.170.0 | 各枚举 26 个授权工具。通过 app-server 读取工作区任务及项目规则，跨项目读取返回 `FORBIDDEN`，只读身份无法领单。 |
+| Claude Code | 2.1.308 | 各枚举 26 个授权工具。实际 CLI 从工作区配置读取任务和规则并接收跨项目拒绝。测试以本地脚本 API 驱动工具流程。项目管理命令记录首次批准提示。 |
+| Cursor CLI | 2026.12.02-5c6ebdc | 通过 `agent mcp enable` 批准后，各枚举 26 个工具。离开工作区后配置不可见。更换环境 Token 需要再次批准，批准后错误 Token 在两种传输上均由真实 Hub 返回 401。Cursor 账号状态为未登录，对话内工具调用继续验收。 |
+
+Claude Code 的严格校验发现错误响应中出现 `structuredContent: null`。新增 Go 红灯用例重现。Hub 现在在结构化字段及原文本中携带相同的公开错误对象。Claude Code 两种传输均读到明确的 `FORBIDDEN`。SQLite 与 PostgreSQL 的 MCP 权限和存储合同复验通过。Hub 全量 Go 测试、竞态、构建、vet、golangci-lint 与格式检查通过。
+
+复验使用官方客户端与其工作区配置。Cursor 遇到错误 HTTP Token 后可能尝试 OAuth 探测。测试通过回环转发记录原始 Hub 401，证据保存工具清单并标记 Cursor 对话调用为未完成。 [Claude Code 工作区批准](https://code.claude.com/docs/en/mcp#project-server-approvals-and-workspace-trust) · [Cursor CLI 登录](https://cursor.com/docs/cli/reference/authentication)
+
+```sh
+make mantis-build
+node e2e/mantis/hub-native-mcp-clients.mjs bin/mantis/mantis-hub "$(command -v agent)" /tmp/mantis-mcp-clients.json
+```
+
+## MCP 会话提示与快照历史
+
+```sh
+(cd mantis && go test -race ./hub ./cmd/mantis-hub -run '^(TestMCPSession_|TestTaskSnapshotMigration_|TestStdioProxy_RefreshesToolDiscovery|TestSQLiteV9_)' -count=1 -v)
+```
+
+真实 Streamable HTTP 会话发现 `hub-start`、`hub-resume` 和只读资源。Agent 可按客户端格式读取项目生效规则。接力上下文返回当前检查点和近期笔记，写入快照的租约凭证经过脱敏。错误项目、混入查询参数的资源 URI 和已撤销凭证被拒。通过版本游标读回两个快照，旧快照保留。实际 stdio 子进程转发同一能力，权限降为只读后，原会话刷新提示时移除领单引导。
+
+SQLite SQL 23 实测升到 SQL 24，旧快照回填为第一版并保留以前的迁移账本。MCP 项目、计划、文档读取和现有 17 工具的兼容性通过复验。 [构建与迁移记录](../../../docs/mantis/verification.md#mcp-会话与任务快照版本)
+
+## SQLite SQL 37 Agent 注册审批
+
+2026-12-02 在同一 SQLite WAL 权威库上运行两个独立连接的 Hub HTTP handler，使用可控时钟验证 24 小时到期，无需等待实际时长。使用私有临时 SQLite 文件。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| SQL 36 升级 | SQL 37 保留已有账本。升级前签发的直接注册码仍可兑换，项目与只读权限保留。 |
+| 邀请与身份 | 审批型代码通过旧直接入口兑换得到 401。申请只返回登记 ID，重复提交同一码得到 401。 |
+| Owner 决定 | 只读身份读取待批准列表或试图批准得到 403。Owner 在其它项目操作相同 ID 得到 404。重复决定得到 409。 |
+| 单次领取 | 未批准的申请得到 409，错误证明得到 401。两 Hub 同时领证，总共签发一份 30 天 Token。REST 与 MCP `whoami`、领单后的笔记作者均对应原登记 ID。 |
+| 审计及到期 | 拒绝后无法领取。验证请求内过期和后台扫描过期已批准未认领的申请。项目事件有待批准、批准、拒绝、过期及领取，未输出姓名、证明、注册码或 Token。 |
+| Web 和 CLI | 独立 Hub 进程与真实 Chromium 验证连续生成不同注册码、实时更新审批列表、批准、拒绝、CLI 领取和作用域。只读身份没有审批入口。Owner 从「权限与凭证」分类读取拒绝审计。 |
+| macOS 安装包 | 本地签名的 Mantis.app 验证待批准通知提交。订阅前、其它项目、重启重放和退订后的注册均未触发通知。原生日志仅记录数量。 |
+
+```sh
+cd mantis
+go test -race ./hub -run '^(TestApprovalEnrollment|TestEnrollmentApprovalMigrationRetainsDirectInvitation)$' -count=1
+```
+
+从仓库根目录复验安装包。其中广播和托盘使用真实 macOS 进程。
+
+```sh
+make mantis-package-desktop MANTIS_TAURI_FLAGS='--debug --bundles app'
+app=mantis/web/src-tauri/target/debug/bundle/macos/Mantis.app
+node e2e/mantis/hub-registration-ui.mjs "$app/Contents/MacOS/mantis-hub" mantis/web/dist
+python3 e2e/mantis/desktop-monitor.py "$app"
+```
+
+SQLite 共用存储合同 5 组通过、0 失败、0 跳过。验收二进制 SHA-256 为 `2843e315e7392bb5bb38336635caf83f05299a7b25db4a01c4d2b69d5eff3c81`。三条系统横幅见 [4.10 桌面复验](#桌面托盘与通知验收)。
+
+## PostgreSQL SQL 016 Agent 注册审批
+
+2026-12-02 在 PostgreSQL 16.15 隔离库中验收，连接使用 TLS `verify-full`。两个 Hub 同租户竞争，另启一个 Hub 挂载另一个租户并创建同名项目。独立库用于恢复和 Chromium 测试。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| SQL 015 升级与启动审计 | 原 15 项迁移账本保留。移走到期索引时启动审计失败，恢复索引后通过。空库两个进程并发初始化到 SQL 016。 |
+| 并发兑换、审批和领证 | 两实例并发兑换一码得到 200、401。并发批准得到 200、409。并发领证得到 200、409，只签发一次 30 天凭证。直接邀请与审批型邀请不可混用。 |
+| 身份和授权 | 只读身份不能列队或批准。不同项目和不同租户不能批准同一请求。不同租户不能兑换或领证。领证后的 MCP `whoami` 和跨实例任务笔记沿用原登记 ID。 |
+| 回滚与到期 | 注入审计写入失败后，申请仍为已批准，Agent 未激活，项目水位未推进。后台关闭到期的已批准申请并写入过期事件，拒绝和过期后无法领证。审计隐藏证明、邀请码、凭证和申请姓名。 |
+| 备份恢复 | 源库原生备份保留待批准登记。隔离恢复后用原证明审批并单次领证，Agent ID 与源登记一致，恢复库新 Token 在源库不可使用。 |
+| 管理台与 CLI | 真实 Chromium 验证签码、实时列表、审批、拒绝、审计分类与只读隐藏。真实 CLI 完成注册和领证。 |
+
+```sh
+make mantis-web
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 \
+  MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+```
+
+五项原生 PostgreSQL 竞态用例、五组共用存储合同、六项真实 Runner、CodeGraph 和 MCP 接入向导通过。共用合同 0 失败、0 跳过。Hub 二进制 SHA-256 为 `1326074fe25e47f5d47be385b7ef178a623447426175843b80ad527ea290bf27`。
+
+## PostgreSQL Agent 凭证轮换与续期
+
+2026-12-02 使用 PostgreSQL 16.15、TLS `verify-full` 和 SQL 016。两个 Hub 操作同一租户，第三实例验证同名项目的租户隔离。轮换的宽限按数据库时钟计算。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 立即轮换与宽限 | 无宽限时旧 Token 立即返回 401。3 秒重叠窗口内两代均可使用，到期后旧代返回 401。并发轮换生成连续代次，仅保留最新与紧邻上一代。 |
+| 续期与撤销 | 续期延长当前代次并返回元数据。全量撤销后两代都失效，Agent 显示停用，已建立的 SSE 连接关闭。 |
+| 在途领单 | 实际撤销事务先持有凭证锁，另一实例领单等待同一凭证。撤销提交后领单返回 `UNAUTHORIZED`，任务仍为待办，业务事件为 0，撤销审计为 1。 |
+| 租户和审计 | 只读身份和其它租户无法轮换。审计只写入主体标识、操作、状态与时间。 |
+| 故障与恢复 | 注入轮换审计写入失败，原代仍可用，补偿轮换只前进一个代次。重复撤销只产生一条审计。停用后由 Owner 轮换得到同一 Agent ID，已撤销代次仍返回 401。 |
+| 团队管理台 | 真实 Chromium 在审批签发的同一身份上设置一分钟宽限、一天有效期并续期到两天。CLI 再次完成宽限轮换和续期，核对代次与返回字段。 |
+| SQLite 兼容 | 真实 Chromium 使用原立即轮换入口，旧凭证失效，新凭证沿用同一 Agent ID。 |
+
+SQLite 宽限与续期见 [SQL 038 验收](#sqlite-sql-038-agent-凭证轮换与续期)。限流与部署安全见 [入口验收](#hub-入口配额与部署安全)。
+
+```sh
+make mantis-web
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 \
+  MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+```
+
+该版 Hub SHA-256 为 `cfb7de38b2b2cfe52228de7c8fe3a53b86f3fe96aae179782a08602d9528f88a`。PostgreSQL 共用合同 5 通过、0 失败、0 跳过，真实 CodeGraph 和 Chromium MCP 向导通过。真实 Runner 扩展套件首轮出现失败，独立复跑六项全部通过。
+
+## SQLite SQL 038 Agent 凭证轮换与续期
+
+2026-12-02 使用 SQLite 3.51.2 和 SQL 038。用两个独立 Store 与 HTTP 入口访问同一真实 SQLite 文件。3 秒宽限使用加速时钟触发到期，SSE 通过真实 HTTP TCP 连接验证。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 旧库启动迁移 | 来自 SQL 037 的活动凭证继续使用，已撤销凭证仍失效。原 37 条迁移历史保留，当前摘要的旧式立即轮换建立第二代。 |
+| 访问与规则权限 | 宽限内两代可分别访问。委托的规则权限随当前摘要迁移。旧代到期即拒绝请求和携带旧身份的在途变更，项目 SSE 关闭。 |
+| 并发及续期 | 双实例同时轮换获得连续代次。只保留最新与紧邻上一代。续期保留凭证标识和代次，返回新到期时间，拒绝缩短。 |
+| 故障及停用 | 注入审计写入失败，宽限中的两代继续可用。停用后两代均返回 401，重复撤销只产生一条审计。停用后轮换保留 Agent ID，已撤销代次仍失效。 |
+| 客户端与通用合同 | 真实 Chromium 验证 Agent 注册审批、宽限轮换及续期。CLI 验证宽限轮换、续期及旧式立即轮换。双进程共用存储合同 5 通过、0 失败、0 跳过。 |
+
+```sh
+(cd mantis && go test -race ./hub -run 'TestSQLiteCredential|TestRuleGrant|TestProjectStream' -count=1)
+make mantis-web
+(cd mantis && go build -o /tmp/mantis-hub-sql38 ./cmd/mantis-hub)
+node e2e/mantis/storage-contract.mjs /tmp/mantis-hub-sql38
+node e2e/mantis/hub-registration-ui.mjs /tmp/mantis-hub-sql38 mantis/web/dist
+```
+
+Hub 二进制 SHA-256 为 `a501a292879bad54e908e103660731df9e374645bb0f8fb76e85acc671eea05c`。SQL 038 文件 SHA-256 为 `1b8c07120af0191cb37cf4a8e041a3f235f33ef01d83b4ebed72aceb2d15ad6a`。共享路由改动后，PostgreSQL 16.15 TLS 的原生存储用例、共用合同和 Chromium 凭证流程通过，使用的 Hub 二进制 SHA-256 为 `5e5b597bce323fb1578688b83962953b8dbb6ced6a8b4fc58c1b832551e5614f`。新版本的入口限流见 [入口验收](#hub-入口配额与部署安全)。
+
+## Agent 独立凭证验收
+
+2026-12-02。在 SQLite 3.51.2 SQL 039 与 PostgreSQL 16.15 SQL 017 的同机双 Hub 上验收。PostgreSQL 使用 TLS `verify-full`。Hub 构建 SHA-256 为 `f345fd2739a323fab322a4a7b1cc4939a9e7c8c3ebc44300df159ca5714d4f66`。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 独立签发 | 两实例并发为同一 Agent 签发不同名称和有效期的凭证。Token、标识和代次均不同，权限与原 Agent 项目角色相同。 |
+| 生命周期 | 主凭证轮换保留独立 Token。单独撤销一个独立或主凭证后，其它有效凭证继续使用。重复撤销只写一条审计。停用 Agent 吊销全部凭证。 |
+| 持续连接 | 两个 Token 各开一条 SSE。撤销其中一个后，仅对应事件流关闭，另一条收到撤销事件。 |
+| 元数据及权限 | 真实 REST、CLI 验证 Owner 可分页读取标识和状态。普通 Agent 列表返回 403，拿另一 Agent 的标识撤销返回 404。列表和审计只输出可公开元数据。身份请求记录每个 Token 的最近活动。 |
+| 迁移 | SQLite 现有凭证升级后仍能登录。PostgreSQL 按 SQL 015、016、017 分步升级并保留历史校验；移除代次索引时启动审计失败，恢复后通过。 |
+| 客户端 | 两库 Chromium 在手机宽度下完成独立签发、一次性展示、重新查询及单凭证撤销。TypeScript 和 Rust SDK 在真实 Hub 复验签发、列表、活动、撤销及原凭证回读。 |
+| 回归 | 两库共用存储合同各 5 项，真实 Runner 各 6 项。PostgreSQL CodeGraph、Go 全量竞态、构建、vet、lint 与格式通过。 |
+
+```sh
+make mantis-web
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-independent ./cmd/mantis-hub)
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-hub-independent
+node e2e/mantis/hub-registration-ui.mjs /tmp/mantis-hub-independent mantis/web/dist
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 \
+  MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+GIN_MODE=release MANTIS_HUB_BIN=/tmp/mantis-hub-independent MANTIS_SDK_CONTRACT=1 \
+  go test -race -count=1 -timeout 4m -run '^TestMantisHubDispatchThroughRunner$' -v ./internal/runner
+```
+
+按 Token 的通道限制见 [通道验收](#token-通道与-stdio-续租验收)。多项目验证见 [项目授权](#agent-多项目授权验收)。通用资源和动作级授权继续由 3.4 跟踪。
+
+## Token 通道与 stdio 续租验收
+
+2026-12-02。SQLite 3.51.2 SQL 040 与 PostgreSQL 16.15 SQL 018 通过同机双 Hub 实测。PostgreSQL 使用 TLS `verify-full`。Hub 构建 SHA-256 为 `d2e72f1ecca238e3ac2fe6971fc4109002af1958bbe19fb0b4601ac916517ddb`。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 通道双向隔离 | REST 专用 Token 可通过 REST 读取身份，调用 MCP 工具发现返回 403。MCP 专用 Token 可发现工具和领单，REST 身份、写入及 SSE 入口返回 403。 |
+| 真实 stdio | 两库使用真实 stdio 子进程与 MCP 专用 Token。领取任务后由后台自动续租，测试从另一 Hub 读取实际租约延长。 |
+| 缩时验收 | SQLite 按 1:120 缩时，60.191 秒观察到 12 次自动续租，任务仍为执行中。无续租对照在 15.057 秒回收，相当于约 30.1 分钟。常规双通道凭证也通过同一缩时复验。 |
+| 客户端 | CLI 可指定通道。两库 Chromium 在手机宽度签发 REST 专用 Token，读取通道并验证 MCP 被拒。TypeScript 与 Rust SDK 通过真实 Hub 签发、回读及撤销。 |
+| 升级和审计 | 原凭证按双通道迁移并通过现有合同。PostgreSQL 保留 SQL 017 历史，修改迁移默认值时启动审计拒绝。 |
+| 回归 | 两库共用存储合同各 5 项，真实 Runner 各 6 项。Go 全量竞态、构建、vet、lint、格式及 OpenSpec 严格校验通过。 |
+
+```sh
+make mantis-web
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-credential-channel ./cmd/mantis-hub)
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-hub-credential-channel
+node e2e/mantis/hub-lease-timing.mjs /tmp/mantis-hub-credential-channel
+node e2e/mantis/hub-registration-ui.mjs /tmp/mantis-hub-credential-channel mantis/web/dist
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 \
+  MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+```
+
+## Agent 多项目授权验收
+
+2026-12-02 在同机双 Hub 复验。SQLite 3.51.2 使用 SQL 041，PostgreSQL 16.15 使用 SQL 019 及 TLS `verify-full`。共用存储合同各 5 项通过，0 失败，0 跳过。两库真实 Runner 回归各 6 项通过。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 同一身份和项目角色 | Owner 用 CLI 为原项目的执行 Agent 增加第二个项目的审核角色。同一 Agent ID 在两个项目分别返回执行和审核角色。原 Token 保留原项目，仅显示其项目数据。 |
+| 实际审核和跨项目拒绝 | 第二个项目的 Worker 领单并提交。审核 Token 能实际批准。原项目 Token 的跨项目任务读取、领单和审核请求都返回 403。新 Token 的 MCP 发现包含审核工具。 |
+| 独立撤销与恢复 | 较旧版本的撤销返回 409。正确版本提交后，目标 Token 的请求返回 401，SSE 关闭。另一项目的 SSE 收到新任务。恢复授权后原 Token 仍失效，Owner 可签发新 Token。 |
+| 管理台 | Chromium 使用 390 像素宽度，实测选项目、配置审核角色、签发项目 Token、撤销授权和回读状态。只读凭证看不到管理入口。 |
+| SDK | TypeScript 和 Rust 用独立 HTTP 客户端对真实 SQLite Hub 验证创建授权、签发目标项目 Token、403 隔离、撤销后 401 和主项目维持可用。 |
+| 启动审计 | SQLite 验证新 SQL 登记和物理结构。PostgreSQL 保留历史版本，检查项目外键和 Home 触发器，停用触发器时审计失败。 |
+| 工程回归 | Go 全量竞态集成测试、构建、vet、lint 和格式检查通过。Rust Clippy、WASM 目标检查和 MUI 生产构建通过。 |
+
+SQLite Hub 构建 SHA-256 为 `8dc545169b66594ed24d73cf980798e44b0989837cd3fdfb74ba11ee5e57674d`。PostgreSQL Hub 构建 SHA-256 为 `954c1b78aa55b3fe89aa65500c5baef9345259b4b296e90c856529ccd08e3a3c`。
+
+```sh
+make mantis-web
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-project-grant ./cmd/mantis-hub)
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-hub-project-grant
+node e2e/mantis/hub-registration-ui.mjs /tmp/mantis-hub-project-grant mantis/web/dist
+MANTIS_HUB_BIN=/tmp/mantis-hub-project-grant \
+  go test -race -count=1 -run '^TestMantisHub(Dispatch|AutomaticDispatch)' ./internal/runner
+MANTIS_SDK_CONTRACT=1 MANTIS_HUB_BIN=/tmp/mantis-hub-project-grant \
+  go test -race -count=1 -run '^TestMantisHubDispatchThroughRunner$' ./internal/runner
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 \
+  MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+```
+
+## 指定任务的资源和动作级授权
+
+2026-12-02，SQLite 3.51.2 SQL 042 和 PostgreSQL 16.15 SQL 020 新增独立凭证的 `permissions`。每条权限固定资源 ID、动作和通道。测试对两个本机 Hub 使用真实数据库和 HTTP/MCP 请求，PostgreSQL 连接校验 TLS。两库各通过 5 项共用存储合同和 6 项真实 Runner 回归，0 项失败或跳过。编译产物 SHA-256 为 `09efd37ef0ad1041fe1efa27de4f1fe7c1c101451f1bbb710d1762faa7f9bb92`。
+
+| 验收项 | 核对结果 |
+| --- | --- |
+| 同一任务按通道授权 | REST 读取返回任务内容，REST 编辑被拒。MCP 正常编辑，工具列表不包含受限的读取和领单工具。MCP 编辑回执省去原任务描述。 |
+| 其他资源隔离 | 相邻任务读写、项目任务列表、SSE、存储信息、MCP 恢复提示和资源读取均被拒绝。 |
+| 签发与回读 | CLI 从 JSON 文件读取明确的权限，Owner 凭证列表回读元数据。服务拒绝空数组、`null` 和通配资源。TypeScript 和 Rust SDK 使用真实 SQLite Hub 签发、查询、读取和撤销。 |
+| 提交前撤销 | 请求完成认证后暂停，另一连接撤销指定 Token。恢复请求返回 401，任务标题和版本未改变。SQLite 与 PostgreSQL 都有实际 Handler 测试。 |
+| 升级审计 | SQLite 检查 SQL 042 账本与视图结构。PostgreSQL 从 019 升级保留原账本，故意修改默认值后启动审计拒绝。 |
+| 工程回归 | Go 全量竞态集成测试、构建、vet、lint 和格式检查通过。TypeScript 与 Rust 的真实 HTTP 合同、MUI 构建和 Rust WASM 编译检查通过。 |
+
+```sh
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-resource-policy ./cmd/mantis-hub)
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-hub-resource-policy
+(cd mantis && go test -race ./hub -run '^TestSQLiteInFlightAuthorization' -count=1 -v)
+MANTIS_SDK_CONTRACT=1 MANTIS_HUB_BIN=/tmp/mantis-hub-resource-policy \
+  go test -race -count=1 -run '^TestMantisHubDispatchThroughRunner$' ./internal/runner
+bash e2e/mantis/postgres-schema.sh
+```
+
+## 指定任务的生命周期授权
+
+2026-12-02 在同机双 Hub 以 SQLite 3.51.2 SQL 042 和 PostgreSQL 16.15 SQL 020 复验。PostgreSQL 使用 TLS `verify-full`。两库各通过 5 项共用存储合同和 6 项真实 Runner 回归。测试构建 SHA-256 为 `dbb56f2653a424e1c821ecc3ae1f7c1289f9a34a186262114d1d04fc575920fb`。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 领取、释放和恢复 | 受限 Token 实际领单、主动释放并重新领单。用同 Agent 的恢复票据换代一次，旧代次的续租返回 `LEASE_LOST`。 |
+| 快照与自动续租 | 按动作签发同 Agent 的独立 Token。MCP 专用快照 Token 的 REST 写入被拒，MCP 写入成功。两个后端都用实际 stdio 子进程领取指定任务并观察租约延长。 |
+| 交接与独立审核 | 交接携带自动领单选项被拒。没有同通道快照权限时，附带快照的交接也被拒。原任务仍处于执行中。合法交接返回提交修订，独立 Reviewer 对该项批准后任务为 `done`。 |
+| 任务和数据边界 | 越权领单、审核和其他任务数据访问被拒。只有操作权限时，回执仅含任务坐标、状态、版本及必要租约字段。恢复响应省去原快照。 |
+| 管理台 | 在 390 像素宽度的 Chromium 对话框为同一任务添加 REST 读取和 MCP 编辑。签发后实测 REST 能读所选任务，MCP 能编辑。REST 编辑和访问另一任务均返回 403。列表回读两条授权，普通只读成员无此入口。 |
+| 工程回归 | Go 全量竞态集成测试、构建、vet、lint 和格式检查通过。MUI 构建和 Rust WASM 编译检查通过。TypeScript 和 Rust 的真实 HTTP 合同使用最新 SQLite 构建复验通过。 |
+
+```sh
+make mantis-web
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-task-lifecycle ./cmd/mantis-hub)
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-hub-task-lifecycle
+node e2e/mantis/hub-registration-ui.mjs /tmp/mantis-hub-task-lifecycle mantis/web/dist
+MANTIS_SDK_CONTRACT=1 MANTIS_HUB_BIN=/tmp/mantis-hub-task-lifecycle \
+  go test -race -count=1 -run '^TestMantisHub(Dispatch|AutomaticDispatch)' ./internal/runner
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 \
+  MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+```
+
+## 指定文档的版本与通道授权
+
+2026-12-02 使用同一构建 `299cc723ab97caab5ef3b7041734f2bf24b41eab7b21ff3672f3216ebb3e944f`。SQLite 3.51.2 SQL 042 和 PostgreSQL 16.15 SQL 021 各使用同机双 Hub。PostgreSQL 使用 TLS `verify-full`。两库各通过 5 项共用存储合同和 6 项真实 Runner 回归。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 项目、变更与任务文档 | 两个 Hub 读写同名、不同作用域的文档。并发追加在库内分配版本 1、2。任务的旧修订仍可读取。 |
+| 版本与通道 | REST Token 读取固定版本 1 成功。请求最新、版本 2、另一项目、非法地址和列表均被拒。同凭证在 MCP 可读取另一个已授权变更文档。 |
+| 任务写入与职责分离 | MCP 专用写入权限在有效任务租约下追加新版本。缺少租约返回 `LEASE_LOST`。写入 Token 的正文读取被拒。撤销后读请求返回 401。 |
+| PostgreSQL 升级 | SQL 020 加密写入的 OpenSpec 旧修订在 SQL 021 升级后回读为原内容，旧迁移账本保留。删除任务外键后启动审计拒绝。原有计划发布和原生备份恢复通过回归。 |
+| SDK | TypeScript 与 Rust 使用真实 SQLite Hub 写入两版文档，使用独立凭证读取固定版本，并确认最新版本返回 403。 |
+| 工程回归 | Go 全量竞态集成测试、构建、vet、lint 和格式检查通过。TypeScript 校验、MUI 构建、Rust Clippy 与 WASM 编译检查通过。 |
+
+```sh
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-document-permissions ./cmd/mantis-hub)
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-hub-document-permissions
+MANTIS_SDK_CONTRACT=1 MANTIS_HUB_BIN=/tmp/mantis-hub-document-permissions \
+  go test -race -count=1 -run '^TestMantisHub(Dispatch|AutomaticDispatch)' ./internal/runner
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 \
+  MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+```
+
+## 指定记忆的私有权限、租约与版本
+
+2026-12-02。SQLite 3.51.2 SQL 042 与 PostgreSQL 16.15 SQL 022 使用同一构建 `08e5861b98ef00bdbe4711d36a49451ae8446efda0ca29e7dd7661d9145b3098`。每库由同一主机上的两个独立 Hub 进程访问。PostgreSQL 使用 TLS `verify-full`。两库共用存储合同均为 5 通过、0 失败、0 跳过。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 版本与竞争 | 两实例以预期版本 0 写同一键，一次成功、一次返回 409。授权到第 1 版的 REST Token 可以读第 1 版。最新版、第 2 版、历史列表和跨项目请求均返回 403。固定版本的 MCP Token 不显示历史查询入口。 |
+| 私有记忆 | 两个 Agent 独立保存同名逻辑键。Scoped Token 通过 MCP 只可读取自身的私有记忆，尝试读取另一 Agent 时返回 `FORBIDDEN`。 |
+| 写入与租约 | 授权写入的 MCP Token 缺租约时返回 `LEASE_LOST`。Agent 持有效租约后追加两版。只有写及删除权限的 Token 读正文时返回 `FORBIDDEN`。 |
+| 软删除与恢复 | 幂等回执重放一致，旧修订读取返回 404。按旧版本重建被拒，按删除时的版本重建为第 3 版，历史仅显示第 3 版。撤销 Token 后固定版本读取返回 401。 |
+| PostgreSQL SQL 022 | 保留 SQL 021 及更早迁移的原始账本。移除软删除到原版本的外键会触发启动审计失败。通过数据库查询验证 8 条加密修订和删除至第 2 版的标记。 |
+
+两库各通过 6 项真实 Runner 回归。标准 PostgreSQL 脚本还复验了 CodeGraph 和 Chromium 管理台既有流程。Go 全量竞态集成测试及最终构建的记忆与凭证定向回归通过，构建、vet、lint、格式和 OpenSpec 严格校验通过。
+
+SQL 022 迁移 SHA-256 为 `eb7934525200404b39932e1114c101b6c4c81498327cef1c04cd91bfe9690317`。
+
+```sh
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-memory-permissions ./cmd/mantis-hub)
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-hub-memory-permissions
+node e2e/mantis/storage-contract.mjs /tmp/mantis-hub-memory-permissions
+bash e2e/mantis/postgres-schema.sh
+```
+
+后续边界包括工作区文件备份与保留、管理台配置及 SDK 记忆接口。目录、搜索和导出另见 [团队记忆目录验收](#团队记忆目录搜索与导出)。MongoDB 与 ScyllaDB 可提前实现适配及无库测试，真库合同与发布继续按第 6、7 节放在最后一批。
+
+## MUI 文档与记忆精确授权
+
+2026-12-02。当前 Go Hub 构建 SHA-256 为 `a4f98672b7fc236dafa2b803968e0a3f7d710b4117fb43c3172c3d1cd67885ac`。Chromium 用 SQLite 3.51.2 SQL 053 与 PostgreSQL 16.15 SQL 038 分别完成同一授权流程。PostgreSQL 连接采用 TLS `verify-full`。测试使用独立凭证和各自的临时内容密钥。
+
+| 能力 | 实际执行 |
+| --- | --- |
+| 管理台配置 | Owner 给同一 Agent 签发含六条精确授权的 Token。表单拒绝重复权限、非法版本与含父路径的记忆键。管理记录能展开作用域、名称、版本、动作和通道。 |
+| 文档 | REST 能读指定项目手册第 1 版，其他版本、默认最新版和 MCP 读请求被拒。MCP 能读指定变更的文档。指定任务文档写入要求原 Agent 的活动租约。 |
+| 记忆 | MCP 只读固定的项目记忆第 2 版。REST 只读当前 Agent 对应的私有键。跨通道、错键、错版本及其他 Agent 的私有内容请求被拒。 |
+| SDK 和撤销 | TypeScript 对两个真实引擎执行私有记忆读取、追加版本、指定键软删除和相同请求重放。撤销独立 Token 后立即拒绝访问。Rust 通过真实 Hub 独立 Token 读取指定记忆版本，验证超范围拒绝、软删除和重放。 |
+| 回归 | 两库原任务、独立签发、项目授权和定向撤销的浏览器流程通过。TypeScript 真实合同 10 项通过。Rust 单元 12 项及真实 HTTP 合同通过，原生 Runner 跑完并保留执行和审核关联。Rust 编译、Clippy、格式及 wasm32 编译检查通过。 |
+
+继续保留项目角色、内容作者和租约检查。Token 清单展示授权元数据，秘密只在签发结果中显示。队列级操作使用项目级凭证，单任务交接附带检查点需要同通道的两项许可。
+
+```sh
+make mantis-build
+node e2e/mantis/hub-registration-ui.mjs bin/mantis/mantis-hub mantis/web/dist
+MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+MANTIS_HUB_BIN="$PWD/bin/mantis/mantis-hub" MANTIS_SDK_CONTRACT=1 \
+  go test -p=1 -ldflags='-s -w' ./internal/runner -run '^TestMantisHubDispatchThroughRunner$' -count=1 -v
+```
+
+## 团队记忆目录、搜索与导出
+
+2026-12-02。使用同一 Hub 二进制 `ebd31b39f48d1bf6cb9e153a7eb3fec2f6462357c440fd4587408029673d11b6`，SQLite 3.51.2 SQL 042 与 PostgreSQL 16.15 SQL 022 各用双实例测试。PostgreSQL 使用 `verify-full` TLS。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 目录和续页 | 第一个实例签发游标，第二个实例续页。验证项目、任务、键前缀、更新时间过滤，以及 200 字符的 Unicode 预览。更换主体、筛选或导出模式后拒绝旧游标。 |
+| 最新版本、软删除和私有记忆 | 查询只见最新有效修订。已删除的键和旧修订正文不参与搜索。Agent 只见自己的私有记忆，Owner 能查看项目内两名 Agent 的私有条目。 |
+| 导出 | JSONL 和 Markdown 导出包含完整正文。9 条 256 KiB 正文按 2 MiB 页面边界跨实例续读，键无重复或遗漏。 |
+| REST、MCP 和撤权 | 两通道返回一致的列表、搜索及导出。指定单一修订的独立 Token 无法访问或发现目录工具。撤销 Agent 后，列表请求返回 401。 |
+| 租户 | 两个 PostgreSQL 租户使用同名项目与同一记忆键。列表、搜索和导出不会串租户内容，跨租户 Token 和游标被拒绝。 |
+| PostgreSQL 原生备份与隔离恢复 | 恢复后可以用原 Agent 导出当前正文及私有条目，读取旧历史版本。已删除条目仍返回 404，删除命令返回原回执。 |
+
+团队文本搜索读取授权后的当前密文，按需解密匹配。持久检索投影已单独复验。容量门禁继续跟踪。见 [SQL 025 验收](#postgresql-sql-025-持久记忆检索与重建)。工作区文件另见 [SQL 023 验收](#postgresql-sql-023-工作区文件同步与冲突审批)。
+
+```sh
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-memory-catalog ./cmd/mantis-hub)
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-hub-memory-catalog
+node e2e/mantis/storage-contract.mjs /tmp/mantis-hub-memory-catalog
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh
+```
+
+## PostgreSQL SQL 023 工作区文件同步与冲突审批
+
+2026-12-02。SQLite 3.51.2 SQL 042 与 PostgreSQL 16.15 SQL 023 使用同一构建 `2e04abf7b2078d39b213489c457065d7813c12a1e3ec0f7f89258ef2ad8b35e6`。两个实际 Hub 进程和两个独立测试工作区位于同一主机，PostgreSQL 使用 TLS `verify-full`。采用 `memory-sync` 的单次运行核对每一步。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 同步与路径 | 两套工作区通过不同的 Hub 实例同步 AGENTS.md、CLAUDE.md、CLAUDE.local.md、自动记忆和 Cursor .mdc。验证不合法路径被拒、空文件可以成版。 |
+| 冲突与审批 | 两套工作区从同一基础版本分叉，待审可读取基础、观察、当前及候选正文。旧预期版本返回 409，Owner 合并后两份工作区同步到第 3 版，原有第 1 版可回读。 |
+| 软删除与回执 | 已删除文件的旧版本保持不可读。同步恢复先进入冲突审批，决策必须准确提交删除状态。跨实例重放返回原回执，异参复用请求 ID 返回 409。 |
+| 权限与导出 | 普通 Agent 无权读取备份、候选或显式导出文件。Owner 可以通过 MCP 回读文件，目录默认隐藏文件，显式导出包含六条测试文件。 |
+| PostgreSQL 升级 | SQL 022 密文与旧迁移账本完整保留，三类冲突版本使用复合外键。移除观察版本外键后启动审计拒绝。 |
+| 密文与隔离库恢复 | 真库表核对 9 条文件修订和 2 条加密候选。在一套独立恢复库预览原待审内容并批准第 3 版，源库保持第 2 版。 |
+
+SQL 023 迁移 SHA-256 为 `826455f2b488633393228f890995647b792f31b1588518c91c48d82eb236e2a9`。
+
+```sh
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-file-sync ./cmd/mantis-hub)
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-hub-file-sync
+node e2e/mantis/storage-contract.mjs /tmp/mantis-hub-file-sync
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh
+```
+
+两库各通过 5 组存储合同及 6 项真实 Runner 回归。PostgreSQL 验证了实际 CodeGraph。Go 全量竞态集成测试、构建、vet、lint、格式和 OpenSpec 严格校验通过。
+
+工作区文件固定及清理另见 [SQL 024 验收](#postgresql-sql-024-工作区文件版本保留)。
+
+## PostgreSQL SQL 024 工作区文件版本保留
+
+2026-12-02。SQLite 3.51.2 SQL 042 与 PostgreSQL 16.15 SQL 024 使用同一构建 `447c47dfecdb02b7c87bbfc782db206ac0443ed87cc4a91dcf54359d4da9a6c6`。PostgreSQL 以 TLS `verify-full` 连接同一真实数据库，从两个独立 Hub 进程调用。夹具直接调整数据库时间以覆盖过去的历史版本，业务执行仍通过真实接口。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 固定与预览 | Owner 可固定精确版本。只读 Agent 无法固定或清理。REST 和 CLI 预览返回 3 个候选，预览保留原数据。MCP 默认使用预览。 |
+| 清理重验与并发 | 预览后在另一实例固定一个候选，单条批次仅删除未固定项。取消固定后，两实例并发应用分别清理 0 条和 2 条修订。 |
+| 保护范围 | 最近、固定、当前、待审基础与观察、已审基础与观察及决策版本均保留。物理查询验证被软删除的边界版本仍在库中，直接读取及重新固定隐藏版本被拒。 |
+| 离线工作区 | 已清理的第 3 版仍能作为提交基准。冲突显示版本号，省略缺失的基础正文，保留第 8 版和候选。跨实例重放返回原回执，批准后的第 9 版可回读。 |
+| 迁移 | SQL 024 保留 SQL 023 账本、已有基准引用及候选密文。移除固定版本外键后启动审计拒绝。 |
+| 隔离库恢复 | 固定版本在恢复库继续受保护。恢复库取消固定后可单独清理旧修订，源库仍保留固定版本。 |
+| 滚动升级 | 让真实 SQL 023 和 SQL 024 Hub 同时连接数据库。旧实例在升级后写入的待审候选只有基准版本号。SQL 024 清理保留被引用修订，旧实例可以读到新实例批准的版本。 |
+
+两库各通过 5 组存储合同和 6 项真实 Runner 回归。PostgreSQL 实际 CodeGraph 回归通过。Go 全量竞态集成测试、构建、vet、lint、格式与 OpenSpec 严格校验通过。
+
+SQL 024 迁移 SHA-256 为 `29e85246afd6f9f10f03559c157fed40bae1cde26004725c12f8514cfc89cf45`。团队图谱的清理与备份协调另见 [独立验收](#postgresql-图谱清理与备份协调)。
+
+```sh
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-file-retention ./cmd/mantis-hub)
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-hub-file-retention
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh
+```
+
+## PostgreSQL 图谱清理与备份协调
+
+2026-12-02。使用同一构建 `21b7907a413d5993824b13dab80d5000c34c0ea81cfd066432992d555d700382` 在 SQLite 3.51.2 SQL 042 和 PostgreSQL 16.15 SQL 024 测试。PostgreSQL 使用同机双 Hub、一个共享图谱目录以及 TLS `verify-full`。测试在隔离目录中主动回拨文件修改时间。
+
+| 验收项 | 结果 |
+| --- | --- |
+| REST、MCP 和 CLI | Owner 预览可见 3 个过期图谱对象及 1 条旧文件修订。预览保留原文件，只读 Agent 被拒绝。 |
+| 批次与范围 | 限额为 1 的第一批清理 1 个图谱对象和 1 条旧文件修订。下一批清理另外 2 个过期孤立对象。保留近期对象、普通文件、未绑定目录及当前和历史图谱。4 个不同提交保持可查询。 |
+| 在途读取和发布 | PostgreSQL 观察到两个真实操作分别持有共享锁。实际清理返回 409，过期暂存对象仍在。释放后，原图谱可读，新图谱发布成功。 |
+| 备份与锁顺序 | 备份先等待共享锁。等待期间提交的快照进入备份。完成 `pg_dump` 后暂停复制，清理继续返回 409。解除暂停后验证图谱对象摘要，再清理过期对象。 |
+| 备份及恢复回归 | 标准 PostgreSQL 脚本实际导出 SQL 归档和图谱对象，验证文件与清单后恢复到隔离库，并通过 MCP 回读图谱。 |
+
+两库各通过 5 组存储合同及 6 项真实 Runner 回归。真实 CodeGraph 在 PostgreSQL 发布了默认分支、开发分支及历史图谱。Go 全量竞态集成测试、构建、vet、lint、格式与 OpenSpec 严格校验通过。
+
+SQLite 和 PostgreSQL 共享 `prune-knowledge`、`POST /knowledge/retention` 和 MCP `prune_project_knowledge`。PostgreSQL 的图谱保留未改变迁移版本。跨主机共享卷与生产容量继续纳入部署验收。
+
+```sh
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh
+```
+
+## 图谱对象存储与 SQLite 记忆检索
+
+2026-12-02。SQLite 3.51.2 SQL 053 和 PostgreSQL 16.15 SQL 041 的部署入口保持兼容。本轮未增加迁移。
+
+| 验收项 | 结果 |
+| --- | --- |
+| PostgreSQL 注入图谱存储 | 两个独立连接池共用一个通过接口注入的文件适配器。测试观察到三次对象发布、读取与备份校验，以及一次有保护的清理。发布、读取和备份持锁时，清理请求被拒绝。 |
+| SQLite 图谱兼容 | 默认图谱目录和备份格式沿用原有路径。回归覆盖旧对象升级、加密摘要校验、隔离恢复以及备份期间的清理保护。 |
+| SQLite 记忆检索 | 在 SQLite 内存 FTS 适配器中复验跨连接追赶、中文匹配、删除后排除、重建与投影缺失后的恢复。磁盘文件保持无索引明文。 |
+| PostgreSQL 启动负向用例 | 修复执行命令的多余符号后，真库脚本实际启动审计模式 Hub，核对缺少迁移时的错误文本及数据库状态。研发本地证据使用与工作流相同的脚本入口。 |
+
+| 存储黑盒合同 | 拓扑 | 通过 | 失败 | 跳过 |
+| --- | --- | --- | --- | --- |
+| SQLite SQL 053 | 同机两个 Hub 进程 | 5 | 0 | 0 |
+| PostgreSQL SQL 041 | 同机两个 Hub 进程，TLS `verify-full` | 5 | 0 | 0 |
+
+两库合同使用同一 Hub 构建，SHA-256 为 `eadbf9f846e1d16db69d955f685cab35520668e098f1993a572f121e26318b5e`，报告均通过工作流的校验条件。运行 `e2e/mantis/postgres-schema.sh` 复验 PostgreSQL 启动、原生备份、切换及回执重放。SQLite 使用 `platform.yml` 中的合同、切换、入口和凭证脚本。GitHub 托管工作流仍待推送后验收。其他命令和查询边界继续由 2.1、2.4 跟踪。
+
+首次全量竞态运行中，SQLite 从 SQL 002 启动升级的测试碰到 5 秒截止时间。该用例调整为 20 秒后，全量竞态测试、构建、vet 和 lint 均通过。
+
+## PostgreSQL SQL 025 持久记忆检索与重建
+
+2026-12-02。SQLite 3.51.2 SQL 042 与 PostgreSQL 16.15 SQL 025 使用同一构建 `b315f8f7fc6281e1b75bb776912b58231d9f109fe4de80658a4dd84892fdaf6d`。PostgreSQL 真库通过 TLS `verify-full` 连接。Hub 实例在同一主机运行，每个进程独立持有连接池。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 持久候选与正文核对 | PostgreSQL 保存项目和任务修订的 32 字节摘要及 GIN 索引。中文子串命中。含全部片段但缺少完整子串的正文不返回。 |
+| 进程重启与投影使用 | 暂时损坏一个不匹配修订的密文，新进程仍从持久投影筛掉它并正常返回匹配结果。随后恢复夹具原始密文。 |
+| 新版本和软删除 | 一实例写入第 2 版，另一实例消费 outbox。旧正文不可检索，新修订出现在结果里。软删除同事务移除匹配项。 |
+| 重建与回退 | 删除投影行后仍可读授权正文，CLI 重建恢复持久摘要。短词和超过 4096 个独立三字片段的记录仍可搜索。 |
+| 密钥与授权 | 改用新索引密钥后，新旧实例均可查询。同名但不同派生密钥的实例回退到正文。索引只纳入项目和任务记忆，Agent 私有数据保持隔离。只读 Agent 无权重建，被撤销的 Token 返回 401。 |
+| 升级 | SQL 025 保留 SQL 024 账本，旧有可见修订进入 outbox。禁用新增修订触发器后启动审计拒绝。 |
+| 滚动升级和事务边界 | SQL 024 与 SQL 025 真实二进制同库运行时，旧实例的写入和删除仍触发索引更新。数据库回滚试写时，同时移除对应 outbox 记录。 |
+| 隔离恢复和客户端 | 原生备份恢复保留已建持久投影，隔离库可搜索原正文。CLI、REST 和 MCP 均通过 Owner 重建且只读工具列表隐藏重建。 |
+
+两库各通过 5 组存储合同及 6 项真实 Runner 回归。PostgreSQL 的真实 CodeGraph 回归通过。Go 全量竞态集成测试、构建、vet、lint、格式与 OpenSpec 严格校验通过。
+
+迁移 SHA-256 为 `ff77a019562609a2533393044c6dedc7215483ec5daec1a1ac16f15197f4507f`。本轮覆盖持久性、正确性和授权，团队生产容量仍待验收。
+
+```sh
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh
+```
+
+## PostgreSQL SQL 026 团队规则发布与生效
+
+2026-12-02。PostgreSQL 16.15 SQL 026 使用 TLS `verify-full`。两个同机 Hub 进程独立持有数据库连接池。SQLite SQL 042 与 PostgreSQL 使用同一 Hub 构建，SHA-256 为 `46abcbf097c5e8177ca0642b3623d0f6837ebd6746d993c96676a0d3d2a4d447`。接入前向 PostgreSQL 提交规则集返回 404。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 草稿与发布 | Owner 在两个实例维护同一草稿。过期草稿版本和错误发布摘要返回 409。发布固定其文件修订。同键同参返回原回执，同键异参拒绝。 |
+| 固定与跟随 | 固定项目继续使用第 1 版。跟随项目读取第 2 版且只收到一条 `rule.released`。固定项目查询超出范围的发布返回 404。重复绑定时的过期预期返回 409。 |
+| Agent 生效规则 | REST 和 CLI 解析项目作用域。MCP 工具按权威任务标签和 Cursor 目标合并。静态规则 URI 只解析静态规则。普通 Agent 草稿与跨项目读取均拒绝。 |
+| 续租和恢复 | 在第 1 版领单，发布第 2 版后跨实例续租。租约代次相同，规则摘要更新。相同摘要基线使 `hub-resume` 报告 `out_of_date`，并返回命中的任务规则。 |
+| 升级与审计 | 并发启动升级至 SQL 026，保留 SQL 025 全量账本。删除固定发布外键时启动审计拒绝，恢复外键后通过。迁移 SHA-256 为 `861ada356e559f285f1af5a178d31475cafdbcfaa072087dbf95d058705a6acd`。 |
+
+两库各通过 5 组存储合同及 6 项真实 Runner 回归。PostgreSQL 的真实 CodeGraph 用例一并通过。Go 全量竞态集成测试、构建、vet、lint、格式与 OpenSpec 严格校验通过。团队版 Planner 委托、项目变量和覆盖、工作区回执及 MUI 规则管理仍在 OpenSpec 跟踪。
+
+```sh
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh
+node e2e/mantis/hub-independent-credentials.mjs /path/to/mantis-hub
+```
+
+## PostgreSQL SQL 027 规则委托与覆盖
+
+2026-12-02。使用 PostgreSQL 16.15 SQL 027、TLS `verify-full` 与两个独立 Hub 进程。SQLite SQL 042 使用相同构建，Hub SHA-256 为 `f08a9f6eebe9594520ea039bb158b5003b25af110abb628d3079a27cecc8cfc4`。接入前 `PUT /rule-grants` 返回 404。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 规则集委托 | Owner 通过 REST 和 MCP 管理授权。Planner 从 MCP 发现并编辑获准草稿，在另一个实例回读。相同授权用于 REST 写入或其他规则集时返回拒绝，发布由 Owner 完成。 |
+| 项目覆盖 | Planner 的 REST 授权可读取和写入获准项目的覆盖。MCP 拒绝同一授权。重复提交旧版本返回 409。项目替换规则和仓库移除规则分别按作用域生效。 |
+| 模板变量 | Owner 更新项目显示名和变量后，另一实例渲染项目值覆盖发布默认值，并输出配置的 Hub 地址。旧变量版本返回 409，Planner 的更新被拒绝。 |
+| 撤销与轮换 | 撤销授权后，Planner 的工具列表隐藏编辑入口，缓存调用和草稿读取均拒绝。HTTP 鉴权后暂停的写请求在另一实例撤权后恢复，事务拒绝并保留原草稿。主凭证轮换保留授权版本；同 Agent 的独立 Token 使用自己的权限。 |
+| SQL 升级 | SQL 027 保留 SQL 026 的规则固定项及迁移账本。删除凭证外键后启动审计拒绝。迁移 SHA-256 为 `53234e7323636eb48492314231b56b06b2927ce84ca03a363eeac80e99d0f4f2`。 |
+
+两库分别通过 5 组存储合同和 6 项真实 Runner 回归，PostgreSQL 真实 CodeGraph 回归一并通过。Go 全量竞态集成测试、构建、vet、lint、格式及 OpenSpec 严格校验通过。工作区规则同步回执及团队 MUI 规则页继续跟踪。
+
+```sh
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh
+node e2e/mantis/hub-independent-credentials.mjs /path/to/mantis-hub
+```
+
+## PostgreSQL SQL 028 团队规则工作区回执
+
+2026-12-02。PostgreSQL 16.15 SQL 028 使用 TLS `verify-full` 连接两个独立 Hub 进程。SQLite 3.51.2 SQL 042 使用相同 Hub 构建，SHA-256 为 `7bd19bb9b4fc58fc9500e7d3227a6d43b753cff7d6ff71ed2eceb41dbf45a950`。接入前 PostgreSQL `POST /rules/workspaces/status` 返回 404。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 独立工作区 | 同一 Agent、同一机器名的两个实际目录各有独立摘要。CLI 安装并回读 `AGENTS.md` 后确认。另一实例显示两个已同步回执。 |
+| 刷新与状态隔离 | 正常发布后 Chromium 显示两处过期。同步第一处后仅第二处过期且仍保留旧文件。同步第二处后提醒清零。 |
+| 版本与幂等 | 双实例并发提交同一请求返回同一回执。规则更新后仍可重放原回执。同键异参或新确认携带旧摘要返回 409。两处初次确认以及一处刷新只产生三条同步事件。 |
+| 回执权限 | 只读身份上报被拒，列表空且不能查看他人工作区。跨项目读取被拒。Owner 可以查看最近回执。撤销报告 Agent 后，两处显示为无法核对。 |
+| MUI 规则管理 | Owner 新建草稿、发布、固定和跟随版本、管理项目变量及仓库覆盖。Planner 编辑获准草稿，撤权后已打开的页面隐藏编辑与未发布正文。Reader 可查看已发布正文。 |
+| 启动迁移 | SQL 028 事务升级保留 SQL 027 账本。删除按报告者查询的索引时启动审计拒绝。迁移 SHA-256 为 `127de0b07588fc4dad22f6639f6c1de6eb6a052f0e7d6beba1e65a2705247a5e`。 |
+
+两库各通过 5 组存储合同和 6 项真实 Runner 回归。PostgreSQL 真实 CodeGraph 回归及 SQLite 全量 Chromium 实时管理台复验通过。Go 全量竞态集成测试、构建、vet、lint 及格式检查通过，MUI 通过 TypeScript 检查和构建。两库均复用 MUI 和 CLI 现有入口。
+
+```sh
+npm --prefix mantis/web run build
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 MANTIS_VERIFY_POSTGRES_RULES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+node e2e/mantis/hub-realtime-ui.mjs /path/to/mantis-hub mantis/web/dist
+```
+
+## Hub 跨通道授权与在途撤销
+
+2026-12-02。SQLite 3.51.2 SQL 038 与 PostgreSQL 16.15 SQL 016 使用同一 Hub 构建，SHA-256 为 `db11e4f6cee0d822a6bca56a84fdda9692104d6dc4fce79ffed259a896cc4587`。PostgreSQL 使用两个独立连接池和 TLS `verify-full`。
+
+| 验收项 | 结果 |
+| --- | --- |
+| SQLite 查询快照 | 回归用例覆盖 12 个查询，包括项目、任务、计划、仓库、执行记录、Presence 和事件。撤销提交后的已认证身份被拒绝，Owner 对照读取成功。 |
+| SQLite 真实命令入口 | 暂停已通过 HTTP 认证的真实 Handler，待另一 Hub 连接提交撤销后继续。REST 建单返回 401，MCP 查询返回 `UNAUTHORIZED`。没有新增任务和业务事件。 |
+| PostgreSQL 工具发现与提交 | 独立连接池提交撤销后，已认证且尚未完成读取的 MCP 请求返回 `UNAUTHORIZED`。真实领单写锁竞态再次验证撤权先提交时没有任务变更或领单事件。 |
+| 工具权限与通道 | SQLite 复核只读、执行 Agent、管理员、Reviewer 和 Owner 的预期权限。MCP 规则草稿授权不能通过 REST 使用，REST 覆盖授权不能通过 MCP 使用。撤销后从发现中删除入口，缓存调用也被拒绝。 |
+| 持续连接 | 两库 SSE 复验撤销后关闭。实际 stdio 子进程在已连接时跨 Hub 撤销，后续工具发现和身份调用均失败。 |
+| 回归 | 两库共用存储合同各 5 项。真实 Chromium 复验 MCP 向导、SQLite 看板与规则管理。PostgreSQL 真实 Runner 六项和 CodeGraph 通过。 |
+
+```sh
+(cd mantis && go test -race ./hub -run 'TestProjectReadsRejectAnIdentity|TestSQLiteInFlight|TestProjectEventStream|TestRuleGrant_|TestMCPDiscovery' -count=1 -v)
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-read-fence ./cmd/mantis-hub)
+node e2e/mantis/hub-realtime-ui.mjs /tmp/mantis-hub-read-fence mantis/web/dist
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 \
+  MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+```
+
+Hub 全量 Go 竞态集成测试、构建、vet、golangci-lint、格式和 OpenSpec 严格校验通过。独立多 Token 与通用授权模型继续由 3.4 跟踪。桌面客户端实装矩阵继续由 3.8 跟踪。
+
+## Hub 入口配额与部署安全
+
+2026-12-02。SQLite 3.51.2 SQL 038 与 PostgreSQL 16.15 SQL 016 使用同一个 Go Hub 构建。二进制 SHA-256 为 `666016e58b0821d948ae834f6d6b7975baf2bf6ae941f9fb0a15b870f4a8d888`。同机独立进程测试，PostgreSQL 数据库连接启用 TLS `verify-full`。
+
+| 验收项 | 结果 |
+| --- | --- |
+| Token、IP 与租户 | 同一 Token 的 REST 请求耗尽额度，下一次 MCP 请求返回 429、`RATE_LIMITED` 和 `Retry-After`。补充额度后恢复。匿名注册参与 IP 与租户计量。伪造转发地址不能重置额度。同库两个租户分别计量。 |
+| 并发 | 竞态测试分别持有单一 Token、IP 或租户的普通请求名额并复验释放。真实 SSE 达到独立并发上限时仍能查询身份。断开后能重新订阅。 |
+| 浏览器与 TLS | Chromium 验证允许来源的带凭证跨域预检和实际访问，未列入的来源被拦截。真实 Hub 证书通过客户端校验，无 TLS 的通配监听被拒。 |
+| 大小与类型 | MCP 以分块上传超过 4 MiB 得到 413，公开旧版注册超过 4 KiB 得到 413，非 JSON 媒体类型得到 415。 |
+| 日志 | DEBUG 保留实际路由和耗时。收集日志中未出现 Bearer、Cookie、租约凭证、请求正文和查询参数的测试标记。 |
+| 回归 | SQLite 入口 7 项，PostgreSQL 入口 8 项，失败及跳过均为 0。SQLite 另通过 Chromium 跨域用例。两库共用存储合同各 5 项，真实 Runner 用例各 6 项。Chromium 管理台和 PostgreSQL CodeGraph 复验通过。 |
+
+```sh
+(cd mantis && go test -race ./hub -run '^TestRequestGuard_' -count=1 -v)
+(cd mantis && go build -trimpath -o /tmp/mantis-hub-ingress ./cmd/mantis-hub)
+MANTIS_VERIFY_INGRESS_BROWSER=1 node e2e/mantis/hub-ingress.mjs /tmp/mantis-hub-ingress
+GIN_MODE=release MANTIS_HUB_BIN=/tmp/mantis-hub-ingress \
+  go test -race -count=1 -run '^TestMantisHub' -v ./internal/runner
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 \
+  MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+```
+
+Hub 全量 Go 竞态集成测试、构建、vet、golangci-lint、格式和 OpenSpec 严格校验通过。配额以 Hub 进程为边界。若配置共同入口，按代理实际信任边界统一控制跨副本合计。两库本地脚本已接入 CI 矩阵，GitHub 托管运行由发布门禁继续核对。
+
+## PostgreSQL MCP 身份与接入向导
+
+2026-12-02 使用 PostgreSQL 16.15、数据库 TLS `verify-full`、SQL 014、同机双 Hub 和 Chromium。接入前 `/whoami`、Agent 名单和派发列表返回 404。MCP 初始化也未公布会话提示与资源。接入后可用 `serve -driver postgres -web-dir` 启动同一套 MUI 管理台。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 身份与恢复 | REST、MCP HTTP 和实际 stdio 返回当前作用域。Agent 在另一实例读到自己的任务和最新审核反馈，并完成同身份换代恢复。到期、Runner 占用及其他人的租约不参与恢复。 |
+| 提示与资源 | `hub-start` 根据身份显示操作引导。 `hub-resume` 和只读资源返回最近的检查点与笔记。恢复票据格式脱敏。跨项目提示和资源读取被拒。 |
+| 项目页面 | Agent 名单读到角色、当前任务、机器与心跳。撤销后状态显示为禁用。六项真实 Runner 测试通过，实际派发结果保留关联任务、工作流与运行 ID。 |
+| MUI 接入向导 | Owner 选择已有只读身份或签发 Reviewer。复验六种环境变量模板、剪贴板、键盘、窄屏、真实 HTTP 及 stdio 自检。跨项目与撤销凭证被拒。 |
+
+```sh
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 \
+MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" bash e2e/mantis/postgres-schema.sh
+```
+
+SQLite 的 Chromium 向导、看板、审核、规则、离线和实时同步回归通过。SQLite 与 PostgreSQL 各通过五组共用存储合同。Hub Go 竞态与集成测试、构建、vet、lint、格式及 OpenSpec 严格校验通过。
+
+规则渲染和知识库继续由 PostgreSQL 适配任务跟踪。快照历史见 [SQL 015 验收](#postgresql-sql-015-任务快照历史)。Codex、Claude Code 和 Cursor 原生客户端工作区联调由 3.8 跟踪。
+
+## PostgreSQL SQL 015 任务快照历史
+
+2026-12-02 用 PostgreSQL 16.15、数据库 TLS `verify-full` 和同机双 Hub 验证。接入前 MCP 返回 `unknown tool "list_snapshots"`。SQL 014 至 015 升级保留原 14 条迁移记录，新增 SQL 的 SHA-256 为 `54af4e0a139763279db54554812d14e6e4f395d8578a6149f6159d93a7a0fd57`。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 升级回填与旧写入 | SQL 014 的现有检查点登记为版本 1，保留正文、作者、时间和未过期租约。升级后使用相同的旧写入语句产生版本 2。 |
+| 结构审计 | 临时停用历史触发器时，另一个实例的审计失败。恢复触发器后审计通过。 |
+| 并发保存与交接 | 两个 Hub 同时保存各获得一个连续版本。交接带快照时追加版本。重放同一交接回执没有新增版本。 |
+| 写入回滚 | 注入项目事件写入错误。当前检查点、历史列表和项目游标保持原值。 |
+| MCP 与权限 | 最新查询返回正文和版本，游标分页返回历史摘要。MCP HTTP、实际 stdio 和恢复资源读到同一最新版本。跨项目查询和旧租约写入被拒。 |
+
+`bash e2e/mantis/postgres-schema.sh` 同时复验空库双实例初始化、SQL 015 账本及 PostgreSQL 共用存储合同。部署升级应先运行 `make mantis-db-upgrade MANTIS_DB_DRIVER=postgres`，再以 `make mantis-db-status MANTIS_DB_DRIVER=postgres` 核对版本。
+
+PostgreSQL 和 SQLite 各通过五组共用存储合同。启用可选真实用例后，六项 Runner、真实 CodeGraph 和 Chromium 接入向导通过。Hub Go 全量竞态与集成测试、构建、vet、lint、格式和 OpenSpec 严格校验通过。
+
+## 一万任务看板与并发写入
+
+2026-12-02 在 Apple M4 Pro、12 核、24 GiB 的同一物理机器上测试。两实例共用一个权威库，SQLite 使用 WAL，PostgreSQL 使用 TLS `verify-full` 且每实例连接池上限为 16。单项目共 10,000 项，最终包含 8,000 个已完成、1,680 个待办与 320 个待审核任务。
+
+20 个 Agent 分摊到两个 Hub。每个会话执行 16 轮领取、心跳、快照及交接。每库共 1,280 次真实 REST 写入，延迟从发送请求计至完成 JSON 解码。看板在 Chromium 的五个新会话中测量，从点连接到首个可见任务及后续渲染帧，应用资源已载入登录页。
+
+| 后端或版本 | 写入成功 | 混合写入 p95 | 看板首屏 p95 | 首屏已完成卡片 |
+| --- | --- | --- | --- | --- |
+| SQLite 分页前 | 1280/1280 | 11.3 ms | 1311 ms | 8000 |
+| SQLite 分页后 | 1280/1280 | 21.5 ms | 141 ms | 12 |
+| PostgreSQL 分页后、租约优化前 | 1280/1280 | 91.9 ms | 100 ms | 12 |
+| PostgreSQL 租约优化后 | 1280/1280 | 102.7 ms | 95 ms | 12 |
+
+两库浏览器复验了翻页、返回原页与搜索末尾第 8,000 个完成任务。PostgreSQL 普通心跳 p95 从 91.3 ms 降至 9.9 ms。最终混合写入中，领取、快照和交接的 p95 分别是 104.4、119.6 和 104.2 ms。独立的 `pg_stat_statements` 诊断中，Project 行锁查询平均耗时约 42.3 ms。混合写入门禁继续跟踪。
+
+```sh
+make mantis-hub mantis-web
+node e2e/mantis/hub-capacity.mjs bin/mantis/mantis-hub mantis/web/dist /tmp/mantis-capacity-sqlite.json
+MANTIS_CAPACITY_REPORT=/tmp/mantis-capacity-postgres.json bash e2e/mantis/postgres-schema.sh
+```
+
+脚本在写入有失败、写入 p95 达到 50 ms 或首屏 p95 达到 500 ms 时以非零状态告警。PostgreSQL 本轮命中写入告警。实时回收、撤权、依赖竞争、审批及真实 Runner 回归通过。Hub 全量 Go 竞态与集成测试、构建、vet、lint、格式与 OpenSpec 严格校验通过。
+
+### PostgreSQL 热路径复验
+
+同机同版本复现 90.9 ms 的混合写入 p95。PostgreSQL `auto_explain` 和独立的实际执行计划发现，批量导入后还未更新统计时，任务主键点查选中用于清单的复合索引。其过滤步骤遍历了其余 9,999 项。附加完整主键的上下界后，复现实例的通用计划采用 `tasks_pkey`。领单、续租、快照和交接在原事务中批量发送 SQL，继续按原边界锁定凭证、项目授权与任务租约，按提交顺序写入游标，并保留检查点历史与幂等回执。
+
+| 实测阶段 | 写入成功 | 混合写入 p95 | 看板首屏 p95 |
+| --- | --- | --- | --- |
+| 本轮改动前 | 1280/1280 | 90.9 ms | 108 ms |
+| 批量发送写语句 | 1280/1280 | 77.4 ms | 100 ms |
+| 同时修正主键路径，第 1 轮 | 1280/1280 | 63.3 ms | 99 ms |
+| 同时修正主键路径，第 2 轮 | 1280/1280 | 49.0 ms | 100 ms |
+| 同时修正主键路径，第 3 轮 | 1280/1280 | 51.3 ms | 111 ms |
+
+Go 竞态集成回归和 PostgreSQL 真库回归结束后，把相同脚本单独跑三轮。混合写入 p95 分别为 53.5、46.1、48.9 ms，首屏 p95 分别为 100、96、102 ms，各轮 1280/1280 成功。每轮均沿用 TLS、同步提交和原容量夹具。8.4 继续跟踪项目级排队对尾延迟的影响。人工 `ANALYZE` 的诊断单跑仍触发写入门禁，产品与正式容量脚本无需运行该诊断步骤。
+
+增加报告的二进制 SHA-256 后，再跑一轮，写入 p95 为 48.8 ms，首屏 p95 为 97 ms，1280/1280 成功。Hub 二进制 SHA-256 为 `eef5dd9adbfd4b797ccf376f4c934ccb4ac35e28d9ce30a4b45052787b37cc45`。
+
+五项 PostgreSQL 原生竞态用例、五组双 Hub 公共合同、六项真实 Runner、真实 CodeGraph 和 Chromium 向导已通过复验。
+
+### 低权限 PostgreSQL 与 SQLite 容量复验
+
+2026-12-02。Apple M4 Pro、12 核、24 GiB。同机双 Hub 和同一浏览器夹具。单项目 10,000 个任务，20 个 Agent，每轮 1,280 次 REST 写入。各轮最终状态均为 8,000 个完成、320 个审核、1,680 个待办，写入成功率 100%。每轮使用五个 Chromium 新会话，最后一页验证已完成任务翻页和搜索。
+
+PostgreSQL 16.15 使用 `mantis_runtime`、只读启动审计、TLS `verify-full`、`synchronous_commit=on` 及每实例 16 个连接上限。SQLite 3.51.2 使用 WAL。当前 Hub SHA-256 为 `8f0cfc02de2c71fea27f5f2c47288f108dd2c888ca2cbb9a47370a14433577f7`。
+
+| 后端或阶段 | 混合写入 p95，毫秒 | 看板首屏 p95，毫秒 | 写入和首屏双门禁 |
+| --- | --- | --- | --- |
+| PostgreSQL 低权限基线 | 57.2 / 47.8 / 40.4 | 104 / 98 / 101 | 2/3 |
+| SQLite 活动观察优化前 | 64.4 / 22.9 / 32.2 / 50.6 | 110 / 100 / 101 / 111 | 2/4 |
+| SQLite 当前构建 | 14.5 / 13.9 / 14.9 / 13.3 | 101 / 100 / 111 / 111 | 4/4 |
+| PostgreSQL 当前构建，第一组 | 60.0 / 58.0 / 39.5 | 105 / 101 / 99 | 1/3 |
+| PostgreSQL 当前构建，第二组 | 45.6 / 43.7 / 39.5 | 131 / 99 / 100 | 3/3 |
+
+SQLite 的重复认证从 WAL 读取权限，按现有 30 秒观察窗口合并 Agent 活动更新时间。PostgreSQL 指定领单跳过健康待办任务的回收检查。未匹配时回收目标过期租约，再按原条件领单。交接在同一查询核对迁移与原生回执。
+
+门禁使用混合写入 p95 小于 50 ms、看板首屏 p95 小于 500 ms，以及全部写入成功。工具保留四类命令的分项 p95。两项 PostgreSQL 超阈值结果保留，8.4 继续跟踪尾延迟稳定性。生产拓扑单独验收。
+
+另开 `pg_stat_statements` 做诊断。该轮写入 p95 为 51.1 ms，首屏 97 ms。角色在该数据库执行了 993 次项目行锁查询，平均执行时间 18.248 ms，总计 18.120 秒，在高频查询中累计耗时最长。该时间包含锁等待与查询执行，诊断轮独立记录于正常门禁轮次。
+
+完整 PostgreSQL TLS 复验通过原生竞态、五组存储合同、六项真实 Runner、真实 CodeGraph 及双向切换。指定领单在同一事务回收原过期租约，并保留检查点与事件。SQLite 双进程凭证回归验证近期认证跨越另一进程的写锁，观察窗口结束后继续更新活动时间。SQLite 五组存储合同、切换及独立凭证回归，Go vet、lint 和 OpenSpec 严格校验通过。
+
+### PostgreSQL 检查点优化后的容量验收
+
+2026-12-02。同一台 12 核 Apple M4 Pro，24 GiB 内存，同一份 20 Agent、单项目 10,000 任务夹具。PostgreSQL SQL 038 使用 `mantis_runtime`、TLS `verify-full`、同步提交以及每个 Hub 上限 16 的连接池。SQLite SQL 053 使用 WAL。最终 Hub 可执行文件 SHA-256 为 `eaa7cb4f53cbc472af5eae6f50d4bf7e51a62e9a66b149fdf9df50bd586cab2a`。
+
+| 后端或阶段 | 混合写入 p95，毫秒 | 看板首屏 p95，毫秒 | 双门禁 |
+| --- | --- | --- | --- |
+| PostgreSQL 仅批量加锁及校验 | 41.0 / 46.8 / 60.5 | 102 / 101 / 130 | 2/3 |
+| PostgreSQL 最终构建，五次启动独立数据库 | 40.9 / 45.7 / 40.6 / 41.5 / 41.6 | 99 / 106 / 99 / 119 / 113 | 5/5 |
+| SQLite 同一最终构建 | 18.6 | 127 | 1/1 |
+
+最终六轮均为 1,280/1,280 写入成功，最终为 8,000 个完成、320 个审核及 1,680 个待办任务。每轮 Chromium 使用五个新会话验证首屏，最后一个会话复验翻页、回到原页和搜索最末完成项。PostgreSQL 检查点命令 p95 为 25.4–38.5 ms。告警阈值沿用写入 50 ms 和首屏 500 ms。
+
+续租和交接在一个批次依次提交加锁和验证语句。保存检查点从成功续租的行派生检查点、活动记录及项目事件。真库并发用例让检查点请求在项目锁上等待，在原锁持有者结束该租约后继续，确认返回 `LEASE_LOST`，历史版本和项目事件未被陈旧请求写入。任一业务写入失败时使用同一事务回滚。
+
+同机双 Hub 容量门禁通过，OpenSpec 8.4 勾选。生产跨主机拓扑仍跟踪。复验入口为 `MANTIS_CAPACITY_REPORT=/tmp/capacity.json bash e2e/mantis/postgres-schema.sh`。
+
+最终构建通过 PostgreSQL TLS 完整回归，包括五组存储合同、六项真实 Runner、真实 CodeGraph、低权限备份恢复及双向切换。SQLite 共用存储合同为五组通过，零失败，零跳过。Go vet、lint 和 OpenSpec 严格校验通过。
+
+## CI 真库合同与报告门禁
+
+首轮 `platform-required` 接入 SQLite 和 PostgreSQL 两个同机双实例作业。PostgreSQL 作业使用 Ubuntu 24.04 的 PostgreSQL 16 工具，以隔离端口初始化本地集群。数据库连接使用 `verify-full`。报告包含实际引擎、版本、存储模式版本、拓扑、Hub 二进制 SHA-256、通过数、失败数和跳过数。
+
+| 本地实测 | 数据库版本 | SQL 版本 | 通过 | 失败 | 跳过 |
+| --- | --- | --- | --- | --- | --- |
+| SQLite 同机双 Hub | 3.51.2 | 36 | 5 | 0 | 0 |
+| PostgreSQL TLS 同机双 Hub | 16.15 | 15 | 5 | 0 | 0 |
+
+本地执行工作流使用的报告判据，两份证据通过。拒绝缺文件、错引擎、空样本、全跳过、部分跳过、失败和缺少构建指纹样例。PostgreSQL 另通过五项原生真库竞态测试与双实例迁移审计。GitHub 托管 CI 尚待分支推送后核对。MongoDB 和 ScyllaDB 沿用第 6、7 节最后一批验收排期。
+
+```sh
+make mantis-hub
+MANTIS_CONTRACT_REPORT=/tmp/mantis-sqlite-contract.json node e2e/mantis/storage-contract.mjs bin/mantis/mantis-hub
+MANTIS_CONTRACT_REPORT=/tmp/mantis-postgres-contract.json bash e2e/mantis/postgres-schema.sh
+```
+
+2026-12-02 复验使用当前工作树。SQLite 3.51.2、SQL 053 与 PostgreSQL 16.15、SQL 041 均为 7 通过、0 失败、0 跳过。直接执行工作流中的同一段判据，分别拒绝全跳过、缺失和错引擎报告。PostgreSQL 使用默认脚本入口完成 TLS、权限角色、迁移漂移检测、故障恢复、独立凭证、双向迁移与回执重放。PostgreSQL 合同二进制摘要为 `320feaa3fa6786d2a183608aa30361b6c807ca67d7eead1b7668bf819504fb68`。此记录来自本机运行。
+
+2026-12-03，矩阵加入 MongoDB 8.0.32。Ubuntu 作业下载固定版本的官方发行包，校验 SHA-256 后运行三成员 TLS 与进程故障夹具。本机下载同一发行包，验证了 SHA-256 和包内 `usr/bin/mongod` 路径。工作流要求同一文件只有一份报告，从实际引擎、拓扑和配置版本核对结果，所有用例须通过且名称唯一。发布工作流继续查验发布提交对应的 `platform` 工作流成功状态。
+
+直接运行工作流中的门禁脚本，SQLite、PostgreSQL TLS 和 MongoDB TLS 的真实结果均获接受，每份 7 项通过。旧判据接受错拓扑报告。该轮判据拒绝全部 15 个反例，覆盖错拓扑、错版本、错引擎、目录版本格式或目标不一致、报告结构错误、缺少构建摘要或夹具标识、缺少报告、全跳过、部分跳过、失败、缺项、重复用例及多份拼接报告。此轮只包含这三种引擎。
+
+### 四库真库合同与 ScyllaDB 知识版本
+
+2026-12-03（北京时间）。同一工作树构建的四份真实报告均通过逐库校验和四库汇总校验。工作流为 ScyllaDB 使用固定的 2025.1.17 镜像摘要。ScyllaDB 先以自动迁移模式启动一个 Hub，再以审计模式启动另一实例。
+
+| 后端与本地拓扑 | 数据库版本 | 目录版本 | 通过 | 失败 | 跳过 |
+| --- | --- | --- | --- | --- | --- |
+| SQLite 同机双 Hub | 3.51.2 | SQL 053 | 7 | 0 | 0 |
+| PostgreSQL TLS 同机双 Hub | 16.15 | SQL 044 | 7 | 0 | 0 |
+| MongoDB 三成员 TLS，原主进程丢失后 | 8.0.32 | BSON 025 | 7 | 0 | 0 |
+| ScyllaDB 单节点，双 Hub | 2025.1.17-0.20261111.ba0acfcb6d74 | CQL 004 | 7 | 0 | 0 |
+
+首轮 ScyllaDB 真库暴露两个共享合同问题。成功领到下一项任务后，共享处理器调用了未启用的规则模块，连接被中断。另有并发认证和领取请求在争用同一保护记录时耗尽重试。修复后，20 个同任务请求恰好一个成功，其余都返回 `NOT_CLAIMABLE`。文档和记忆通过双进程的版本重放、同键变参、旧租约、撤权与删除水位检查。独立的原生服务夹具另验证 MCP 写文档后 REST 读、REST 写记忆后 MCP 读，以及七项真实 Runner。
+
+直接调用工作流的两个 shell 判据。缺少后端、错引擎、错拓扑、错版本、缺用例、替换用例、版本账本不一致、全跳过和拼接多份报告九类样例均被拒。GitHub `man/main` 最新托管记录仍为原失败运行，本轮代码和四份本地报告尚未进入托管运行。ScyllaDB 的生产拓扑、容量、知识跨库映射及其他记忆模块继续验收。
+
+## SQLite SQL 043 跨库切换前的源库冻结
+
+2026-12-02。SQLite 3.51.2 从 SQL 042 升到 SQL 043，保留前 42 条账本。通过两个当前 Hub、一个升级前已启动的旧 Hub，以及冻结后的新版重启复验。当前 Hub SHA-256 为 `9ed11310bf095523f7f1e5d43320993c0f9c5821bdb55d077163f45a2bee5a19`。接入前 `db-cutover status` 返回未知命令。追加备份验证前，清单读取的切换字段为空。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 清理未决占用 | 活跃租约存在时拒绝冻结并保留原代次。交接待审后，同 ID 并发冻结只产生一次转换，两个独立 CLI 读到相同代次。 |
+| 持久写入栅栏 | 两个当前实例及重启实例拒绝建单和签发凭证。已在运行的 SQL 042 旧实例尝试建单也被数据库拒绝。冻结仍可预览图谱清理，执行被拒且候选文件仍在。 |
+| 快照及原凭证 | 执行原生 WAL 快照并恢复到隔离目录。待审任务、提交修订、交接笔记及检查点可用原 Agent Token 读取。恢复库维持冻结。 |
+| 清单与启动审计 | 快照清单记录切换 ID 和代次。篡改清单 ID 拒绝恢复。缺少 Agent 写入触发器时启动审计拒绝。SQL 043 SHA-256 为 `317ccd39f4443a8d60bec4db58375445e20d96d2e5a1afaebca5b9c339ca665e`。 |
+| 目标启用前取消 | 错误 ID 和过期代次拒绝。正确 ID 与当前代次将源恢复为可写，重复取消返回同一状态。 |
+
+SQLite 与 PostgreSQL 各通过 5 组存储合同和 6 项真实 Runner 回归，PostgreSQL CodeGraph 回归通过。Go 全量竞态集成测试、构建、vet、lint 及格式检查通过。切换夹具已接入 SQLite CI 作业并以本地相同入口复验。PostgreSQL 业务数据导入、目标独占写入和接写后的反向恢复继续由 5.4、8.5 跟踪。
+
+```sh
+node e2e/mantis/sqlite-cutover.mjs /path/to/current-mantis-hub /path/to/sql-042-mantis-hub
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh
+```
+
+## PostgreSQL SQL 029 跨库暂存与写入栅栏
+
+2026-12-02。源为 SQLite 3.51.2 SQL 043，目标为 PostgreSQL 16.15 SQL 029，通过 TLS `verify-full`。当前 Hub 构建 SHA-256 为 `4c42f6d171f69b539a122be1ef55238e5dff42e2451874968ecbecfb80fa37db`。接入前 `db-cutover stage` 被识别为不支持的操作。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 源和目标准入 | 用经过校验的冻结备份与专用空目标。目标已有租户时拒绝暂存，原租户记录保留。暂存回执记录冻结 ID、代次和源 SQLite 镜像的 SHA-256。 |
+| 状态与凭证 | 真库回读三项任务、一条依赖、九条项目事件、一条待回写项。原任务 ID、标签、待审状态、租约代次和提交修订保留。独立凭证的 Token ID、摘要、项目坐标、MCP 通道和任务读取策略与源一致。 |
+| 原子回滚和重放 | PostgreSQL 导入任务时注入约束失败，之前写入的租户和凭证全部回滚。两个并发同源暂存返回同一回执，异目标租户重放被拒绝。 |
+| 目标业务写入 | 暂存后，应用启动的租户写入、直接 SQL 新建租户及更新任务均被拒绝。禁用任务写入触发器时审计拒绝，恢复触发器后通过。 |
+| 迭代范围 | 任务笔记、检查点、需要密钥及其他待转换关系按表计数。已转换数据可通过 CLI 或只读 SQL 核对。目标激活、完整映射及反向恢复由 5.4、8.5 继续跟踪。 |
+
+SQLite 和 PostgreSQL 各通过 5 组存储合同与 6 项真实 Runner 回归，PostgreSQL CodeGraph 回归通过。Go 全量竞态集成测试、构建、vet、lint 和格式检查通过。SQL 029 保留先前 28 条迁移账本，文件 SHA-256 为 `aa0fce91699a0571dc9803588124250ba7f0ca5de1f15cb379430132a7f29f39`。
+
+## PostgreSQL SQL 030 跨库任务历史与审核回执
+
+2026-12-02。使用 SQLite 3.51.2 SQL 043 和 PostgreSQL 16.15 TLS `verify-full`。共同测试的 Hub 二进制 SHA-256 为 `19ce6cbc87b5578c4abe1c3b4d2f147d4a75ffdfe1669578a765371a8ba19cb0`。SQL 030 文件 SHA-256 为 `57a2178b1a91900f82d3d0a44aeb8ac84023cb6bafe4e9ee93dc848ec2db03a3`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 新目标和 SQL 029 旧暂存目标 | 两条路径都保存 3 条原 ID 的笔记、2 个检查点版本和 1 份原审核回执。SQL 029 首轮缺少笔记计数，验证用例在新增映射前失败。升级和重试只对未完成映射补录，同源重放的计数保持稳定。 |
+| 原凭证和响应 | 独立测试 HTTP Handler 使用原 Agent 凭证读取原笔记字段和最新检查点。原 Reviewer 按同一请求 ID 与参数重放时得到原响应，调整参数返回 HTTP 409。 |
+| 历史和写入栅栏 | SQL 核对两版检查点及当前指针。目标全程维持 staged，重复暂存不会追加重复版本。两张新增表拒绝 TRUNCATE，逐个禁用其栅栏后均被状态审计拒绝。 |
+| 通用回归 | 两库各 5 组黑盒存储合同，0 失败、0 跳过，两库各 6 项真实 Runner 回归，PostgreSQL CodeGraph 回归。 |
+
+复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。已有暂存升级可用 `MANTIS_CUTOVER_PREVIOUS_BINARY` 指向 SQL 029 构建复验。Hub 全量 Go 集成竞态测试、构建、vet、lint 及格式检查通过。目标启用、剩余业务域映射及接写后回退由 5.4、8.5 继续跟踪。MongoDB 与 ScyllaDB 可提前完成适配代码，真实实例验收排在第 6、7 节最后一批。
+
+## PostgreSQL SQL 031 跨库 Runner 历史与绑定
+
+2026-12-02。SQLite 3.51.2 SQL 043 到 PostgreSQL 16.15 SQL 031，连接使用 TLS `verify-full`。两库黑盒合同和真实 Runner 回归使用同一 CLI 构建，SHA-256 为 `d4554be7c117c377091292ec1f1e1b1049a9b7e214eece9126fc8e0b9848da5c`。SQL 031 文件 SHA-256 为 `8eeca67d392347f9f6bb60eff10c4c7f6c3917d71b1b33c8b70e3c1c02af53aa`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 首次导入及已暂存升级 | SQL 030 目标原报告标为待转换的派发记录，升至 SQL 031 后同源补录。两条路径各导入 3 条已结算执行、1 个绑定和 1 条自动派发策略，保留原迁移账本。 |
+| 原任务与绑定 | 一个通过 HTTP 执行平台夹具生成的成功运行，以及两个来自旧格式的失败、取消运行均可定位到原任务。两个旧记录的派发键和目标快照保持缺失。项目派发列表、原运行链接、证据、历史目标和更新后的可选绑定与源端一致。 |
+| 身份与重复执行 | 原 Agent 按原参数重放或按原请求 ID 恢复，均返回原终态回执。改参返回 409，Reviewer 发起执行返回 403。两种重放均未进入上游处理。目标无执行占用及 Runner 出站记录。 |
+| 原子性 | 向 Runner 执行表注入故障，目标阶段与原导入回执保持一致，绑定和已结算执行的本批写入全部回滚。重试恢复后，目标仍拒绝业务写入。 |
+| 独立回归 | SQLite 和 PostgreSQL 各通过 5 组黑盒存储合同与 6 项真实 Runner，PostgreSQL CodeGraph 验收随同一全量脚本运行。 |
+
+复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。设置 `MANTIS_CUTOVER_PREVIOUS_BINARY` 为 SQL 030 构建可以复验已暂存升级。Hub 全量 Go 集成竞态测试、构建、vet、lint 及格式检查通过。5.4 和 8.5 继续跟踪密封知识、其他命令回执、独占接写和反向恢复。
+
+## PostgreSQL SQL 032 跨库任务命令回执
+
+2026-12-02。SQLite 3.51.2 SQL 043 到 PostgreSQL 16.15 SQL 032，连接使用 TLS `verify-full`。两库合同和真实 Runner 使用同一 Hub 构建，SHA-256 为 `6247e9b04cd631b471524a41b141c37f542054eed3c6afe2feb0fd52788b2fd3`。SQL 032 文件 SHA-256 为 `ed669578442084fec527167db8b9745a8322a2bf4988d96b5c7c4000d44cbe81`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 首次暂存和已暂存升级 | 新目标与 SQL 031 已暂存目标均导入 8 条普通任务命令回执。原 SQL 031 测试在回执计数处失败。升级保留 SQL 031 账本。同源补录及并发重试的回执计数一致。 |
+| 原请求重放 | 原 Agent 通过七个接口核对建单、批量建单、编辑、排序、添加依赖、移除依赖和释放。重放的 JSON 与各次源响应一致。七组改参请求均返回 HTTP 409。 |
+| 历史与权限 | SQL 核对归档保留 Owner 的旧表建单回执，并确认禁用依赖仍以历史记录保存。目标需通过当前凭证及项目权限，原 Agent 的释放重放不再要求已释放的旧租约仍有效。 |
+| 事务回滚与栅栏 | 向回执表注入写入失败，回执表保持空，原阶段与计数保留。重试后目标仍是 staged。新表拒绝 TRUNCATE，禁用触发器后状态审计拒绝。 |
+| 回归 | 两库各通过 5 组存储合同和 6 项真实 Runner，PostgreSQL CodeGraph 回归通过。 |
+
+复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。已有暂存升级可用 `MANTIS_CUTOVER_PREVIOUS_BINARY` 指向 SQL 031 构建复验。Hub 全量 Go 集成竞态测试、构建、vet、lint 和格式检查通过。领单和交接包含租约的回执仍待转换，5.4 和 8.5 持续跟踪密封知识、独占接写和反向恢复。
+
+## PostgreSQL SQL 033 跨库领单与交接回执
+
+2026-12-02。SQLite 3.51.2 SQL 043 到 PostgreSQL 16.15 SQL 033，连接使用 TLS `verify-full`。两库合同和真实 Runner 使用同一 Hub 构建，SHA-256 为 `5ab86925253493db958be9501d891fe5193c3e36ea58b18860849802153a20d7`。SQL 033 文件 SHA-256 为 `87b4b4ec698dbf15a194fdabaf47a1089042d2dc32f75388a6970bae0ec73adb`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 首次暂存与已暂存升级 | 新目标和 SQL 032 已暂存目标均导入 6 条领单与续领密文，以及 4 条交接回执。SQL 032 在新计数断言处失败。SQL 033 保留旧迁移账本。 |
+| 原领单请求重放 | 原 Agent 重放空领单仍返回空。旧租约返回 `LEASE_LOST`，改参请求返回 `CONFLICT`。目标继续处于暂存。 |
+| 原交接请求重放 | 不续领、空续领、原先签发过续领及旧格式续领四例都保留原任务响应。已签发但失效的续领返回 `next_lease_lost`。改参重放返回 409。 |
+| 密文与事务 | SQL 查验交接归档没有 `next` 和嵌套明文 `claim_token`。导入时保持领单回执密文。SQL 032 目标补录中注入交接回执写入故障，目标状态回滚。两张新增表的暂存写入栅栏及审计通过。 |
+| 尚待续领的恢复 | 在独立的可写 PostgreSQL 业务夹具中，用两连接池并发重放同一待续领交接，两边得到同一份新租约。原交接事件仍只记录一次。 |
+| 回归 | 两库各通过 5 组存储合同和 6 项真实 Runner。PostgreSQL CodeGraph 回归通过。 |
+
+复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。已有暂存升级可用 `MANTIS_CUTOVER_PREVIOUS_BINARY` 指向 SQL 032 构建。Hub 全量 Go 集成竞态测试、构建、vet、lint 和格式检查通过。待续领使用独立可写业务夹具验收。5.4 和 8.5 继续跟踪密封知识、完整切换、独占接写及反向恢复。
+
+## 跨库密封文档与修订
+
+2026-12-02。SQLite 3.51.2 SQL 043 到 PostgreSQL 16.15 SQL 033，连接使用 TLS `verify-full`。本次复用 PostgreSQL 文档修订与项目密钥表。Hub 构建 SHA-256 为 `085630425e81f631bedfc6e971d2f06d0bf8dcf86155e69ef5d65363a5d12820`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 空目标和已暂存目标 | 两条路径均补录 4 个修订并保留原报告中的已导入业务。上一构建在文档计数断言处失败。重复暂存不会生成重复修订。 |
+| 正文及元数据 | 原 Agent 通过常规文档接口读回项目双版本、计划文档和任务二进制文档。精确修订和最新修订的内容、作者、时间和媒体类型与源一致。 |
+| 源与目标密钥 | 源和目标使用不同密钥文件。目标持久化自身项目密钥标签，文档密文使用目标密钥 ID。错误源密钥被拒绝，已暂存目标用错误目标密钥重放也被拒绝。 |
+| 事务及栅栏 | 第二个修订插入失败后，文档和目标密钥标签均回滚，原暂存阶段保持。重试通过。两张表拒绝 TRUNCATE，禁用任一暂存触发器后状态审计拒绝。 |
+
+复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。设置 `MANTIS_CUTOVER_PREVIOUS_BINARY` 为领单和交接回执阶段的 SQL 033 构建，可复验已暂存目标补录。两库各通过 5 组存储合同与 6 项真实 Runner 回归。PostgreSQL CodeGraph、Hub 全量 Go 集成竞态测试、构建、vet、lint 和格式检查通过。计划候选、记忆、图谱及跨库接写仍由 5.4 和 8.5 跟踪。
+
+## 跨库分支权限与代码图谱
+
+2026-12-02。SQLite 3.51.2 SQL 043 到 PostgreSQL 16.15 SQL 033，连接使用 TLS `verify-full`。复用 PostgreSQL 图谱和分支表。两库合同使用同一 Hub 构建，SHA-256 为 `fe01567e583cae943104215aca8cd9fec767d13656065fe837d769faff0b4269`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 新目标和已有暂存目标 | 旧构建在三份图谱快照计数断言处失败。两条暂存路径均保存 1 份分支清单、1 套 ref 策略、4 条授权、3 份快照、5 条构建和 4 个分支指针。已有文档修订继续可读。 |
+| 分支、历史和授权 | 默认分支读取最新基线，功能分支读取自己的图谱，历史提交仍使用原快照 ID。保留另一个分支对旧快照的复用，以及待完成的构建。未授权身份的分支列表受限，默认查询返回 403，历史提交隐藏。 |
+| 查询通道 | 八项 HTTP 读取和权限检查与 SQLite 源一致，Streamable HTTP MCP 的默认与历史提交查询返回同样结果。 |
+| 对象及事务 | 图谱使用独立目标对象目录和目标密钥重新加密。图谱指针写入故障触发数据库回滚，并清理本批三个对象。篡改暂存文件后重放因摘要不匹配被拒绝，复原后通过。检查缺少目标图谱目录的错误。 |
+| 回归 | 两库各通过 5 组存储合同和 6 项真实 Runner，PostgreSQL 原生 CodeGraph 集成通过。 |
+
+复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。已暂存升级使用 `MANTIS_CUTOVER_PREVIOUS_BINARY` 指向密封文档阶段的 SQL 033 构建。既有测试从同一冻结镜像补录，目标继续处于 staged。Hub 全量 Go 集成竞态测试、构建、vet、lint 和格式检查通过。计划候选、记忆、规则、独占接写和反向恢复继续由 5.4 和 8.5 跟踪。
+
+## 跨库计划候选与分段暂存
+
+2026-12-02。SQLite 3.51.2 SQL 043 到 PostgreSQL 16.15 SQL 033，连接使用 TLS `verify-full`。复用 PostgreSQL 原生的候选、分段暂存、文件及冲突表。Hub 构建 SHA-256 为 `714fa07e681bf4fd005e2df9794252d6d135fd60e959520e05a69657c6be4fad`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 新目标和已有暂存目标 | 旧构建在候选计数断言处失败。两条路径均保存 3 条候选、2 条分段暂存、1 份已上传文件和 2 条冲突。一条计划的导入版本从旧暂存值 1 校正为原源端的 2。 |
+| 历史与冲突 | 复验两次原发布及一个待发布候选。已审核冲突保留审核人和时间。待审列表内容与源一致，PostgreSQL 时间输出按 UTC 核对。 |
+| 回执重放 | 独立可写测试副本通过常规 REST 重放原发布响应，按原暂存 ID 读回已链接候选。内联重试也匹配到该候选。Agent 用同一请求提交返回 403。 |
+| 原分段续传 | 在同一可写测试副本用原 ID 补传缺失文件，原已上传文件可读。新候选基于版本 2，发布后为版本 3，任务 ID 与原发布一致。 |
+| 加密与回滚 | 校验候选指纹和文件清单，目标用其密钥重封候选与文件。注入分段文件写入失败后，计划版本、候选和暂存记录一同回滚，原暂存回执保持。 |
+
+复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。设置 `MANTIS_CUTOVER_PREVIOUS_BINARY` 为图谱迁移阶段的 SQL 033 构建可复验补录。两库各通过 5 组存储合同和 6 项真实 Runner 回归。PostgreSQL CodeGraph、Hub 全量 Go 集成竞态测试、构建、vet、lint 和格式检查通过。目标验收库继续保持 staged，可写测试副本用于业务重放与续传。正式接写、记忆、规则及反向恢复仍由 5.4 和 8.5 跟踪。
+
+```sh
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh
+```
+
+## 跨库记忆版本与文件冲突
+
+2026-12-02。SQLite 3.51.2 SQL 043 → PostgreSQL 16.15 SQL 033，连接使用 TLS `verify-full`。Hub 构建 SHA-256 为 `67aa201f41b996871d225af295109444dd144b497fcd775b45a2b2f777a0ee5f`。上一版构建在记忆版本计数断言失败。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 首次暂存与补录 | 同一冻结源镜像分别暂存到新目标与上一版已暂存目标。两条路径均导入 7 条记忆版本、1 条软删标记、1 个文件冲突和 1 个固定引用。并发重复导入返回相同结果。 |
+| 历史与授权 | 原审核员可读项目的历史与当前版本及任务交接记忆。原 Agent 可读私有正文。审核员读私有内容和文件冲突返回 403，已删除版本返回 404。 |
+| 加密与检索 | PostgreSQL 正文和离线候选使用目标密钥。重建 2 条可见项目和任务检索投影，待处理队列为 0，源和目标的审核员检索结果一致。 |
+| 文件审批 | 独立可写测试副本读回固定的旧版本和原冲突内容。审核员审批返回 403，Owner 采用原离线候选后生成文件版本 3。 |
+| 失败与写栅栏 | 注入检索投影写入失败后，记忆、候选、固定引用、索引和暂存进度整体回滚。实际目标仍处于 staged，Hub 启动和直接写入被拒。 |
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。设置 `MANTIS_CUTOVER_PREVIOUS_BINARY` 为计划候选迁移阶段的 SQL 033 构建可复验已有目标补录。两库各通过 5 组共用存储合同，0 失败、0 跳过，并各通过 6 项真实 Runner 回归。PostgreSQL CodeGraph 集成、SQLite 冻结和恢复写入、Hub 全量 Go 集成竞态测试、构建、vet、lint 和格式检查通过。
+
+该构建的暂存报告将记忆命令回执列为待迁移项，后续见 [原回执复验](#跨库记忆命令回执)。规则、正式接写和反向恢复继续由 5.4、8.5 跟踪。MongoDB 和 ScyllaDB 可提前编写和评审代码，真库验收及发布按第 6、7 节排在最后一批。
+
+## 跨库记忆命令回执
+
+2026-12-02。SQLite 3.51.2 SQL 043 → PostgreSQL 16.15 SQL 033，连接使用 TLS `verify-full`。本轮 Hub 构建 SHA-256 为 `fa32a3bd73369f3f62bf9dc8dcd0f5f7df100f8be8b37641d5a3ad072c327ee2`。上一版在回执计数处显示 `undefined !== 4`。扩大夹具后，旧实现迁移 Owner 私有记忆触发外键错误 `23503`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 首次暂存与补录 | 导入 5 条记忆命令回执、11 条记忆版本、2 条软删除标记、2 个文件冲突。并发重复暂存返回同一报告。 |
+| 当前授权 | 原 Agent 重试自己的删除。Owner 重试省略所有者字段的私有记忆删除、两次文件同步及原审批。审核员重试均返回 403。 |
+| 原始结果 | 五次原请求响应与 SQLite 一致。已审批文件的旧同步仍返回最初的待审回执。五次异参重试均返回 409，项目快照和事件游标一致。 |
+| 写入失败 | 回执写入失败整批回滚。同一事务中后续检索写入失败也撤销已经写入的回执。目标暂存报告保持原值。 |
+| 身份与接写边界 | 暂存阶段只有保留的 Owner ID，令牌和项目授权均为空。独立可写副本以目标配置启用原身份并复验。实际目标保持 staged。 |
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。设置 `MANTIS_CUTOVER_PREVIOUS_BINARY` 为计划候选迁移阶段的 SQL 033 构建可复验补录。两库各通过 5 组存储合同和 6 项实际 Runner 回归，PostgreSQL CodeGraph 集成及早期 SQL 版本的 Runner 启动兼容通过。Go 全量集成竞态测试、构建、vet、lint 和格式检查通过。回写确认记录、规则、正式接写和反向恢复继续由 5.4、8.5 跟踪。
+
+## 跨库回写确认与冲突
+
+2026-12-02。SQLite 3.51.2 SQL 043 → PostgreSQL 16.15 SQL 033，经 TLS `verify-full`。Hub 构建 SHA-256 为 `9e0093d06bbf4a853ae3136f7e1b86086008c87d74e6599fb4ddd0f052f29bf8`。上一版在回写回执计数断言处显示 `undefined !== 2`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 首次暂存及补录 | 两条路径均导入 1 条成功和 1 条冲突回执。同一项目内的两个变更可以使用相同确认 ID。并发重复暂存返回同一报告。 |
+| 原报告与授权 | 原文件摘要、仓库来源、原审批版本、冲突行号和时间均与 SQLite 一致。Owner 查询及重试成功，审核员查询及提交返回 403。 |
+| 幂等与待回写 | 两条原请求均返回原响应。改动文件摘要返回 409，项目快照和事件游标保持一致。原成功项从待回写队列退出，原冲突项仍待处理。 |
+| 继续回写 | 在独立可写副本连接临时 Git 工作区，用真实 Hub CLI 同步。返回写入 1 项、确认 1 项。保留 CRLF 和未获批复选框，待回写队列清空，原冲突仍可查询。 |
+| 写入失败 | 注入第二条回执写入失败，两条回执和本轮暂存进度均回滚。实际目标库保持 staged。 |
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。设置 `MANTIS_CUTOVER_PREVIOUS_BINARY` 为记忆回执迁移阶段的 SQL 033 构建可复验补录。首次回归出现磁盘空间不足和 Runner 超时。终版串行复跑中，两库各通过 5 组存储合同和 6 项实际 Runner 用例，PostgreSQL CodeGraph 集成和 SQLite 冻结恢复通过。Go 全量集成竞态测试、构建、vet、lint、格式及 OpenSpec 严格校验通过。规则、正式接写及反向恢复继续由 5.4、8.5 跟踪。
+
+## 跨库规则集发布与工作区同步
+
+2026-12-02。源为 SQLite 3.51.2 SQL 043，目标为 PostgreSQL 16.15 SQL 033，经 TLS `verify-full` 连接。Hub 构建 SHA-256 为 `d8dabb65c04b6825e1974a2506818e13751a7f160044a3bb950019e516d38d93`。旧构建在规则集数量断言显示 `undefined !== 1`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 首次暂存与补录 | 同一冻结快照导入 1 套规则、4 条文件版本、2 个发布及 4 条发布文件引用。保留两条固定绑定、一条仓库覆盖、一条委托及工作区同步状态。 |
+| 渲染与权限 | 项目固定版本 1，仓库固定版本 2。模板变量、任务标签、仓库覆盖和 Cursor 路径投放均与源一致。REST 与 MCP 核对正文、摘要和文件。审核员读取生效规则，读草稿返回 403。 |
+| 原回执与续写 | 独立可写副本重放原发布及工作区同步回执。改参返回 409，违规调用返回 403，重试期间项目快照及游标保持一致。原 Agent 用原 REST 委托续写草稿版本 3。 |
+| 回滚 | 注入规则委托写入失败，规则、文件、发布及暂存报告整体回滚。实际目标保持 staged。 |
+| 旧式规则边界 | 夹具验证两个旧式规则版本在源端分别按固定版本和追踪最新版生效。暂存报告仍列出两条规则版本和两条绑定，等待后续映射。 |
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。设置 `MANTIS_CUTOVER_PREVIOUS_BINARY` 为回写回执迁移阶段的 SQL 033 构建可复验补录。两库各通过 5 组存储合同和 6 项实际 Runner 用例。PostgreSQL CodeGraph、SQLite 冻结恢复、Go 全量集成竞态、构建、vet、lint、格式及 OpenSpec 严格校验通过。旧式平面规则、正式接写和反向恢复继续由 5.4、8.5 跟踪。
+
+## PostgreSQL SQL 034 跨库旧式规则
+
+2026-12-02。源为 SQLite 3.51.2 SQL 043，目标为 PostgreSQL 16.15 SQL 034，经 TLS `verify-full`。Hub SHA-256 为 `c512c48ac2783e84890048eabfaaf198d009163f4f4078be8946a4ed8daf6383`。SQL 034 SHA-256 为 `60bd8183c6edaafbdce72ccb61aec640e76e21a9d785ba95884c0f3ffe0b581f`。SQL 033 构建在迁移计数断言显示 `undefined !== 3`，初版文本映射遇源端嵌入零字节正文返回 `22021`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 新库与已暂存库补录 | 暂存 3 条历史版本和 4 条绑定。保留零字节正文及大于 32 位的优先级，原记录和时间可回读。 |
+| 规则渲染和会话提示 | 混合旧式规则与同名新版规则集，REST 和 MCP 保持原顺序、正文、摘要及客户端文件。原 Agent 的 `whoami` 和 `hub-start` 返回原规则版本。 |
+| 发布与绑定 | 独立可写副本并发发布同一规则，分别得到版本 3 与 4。固定项目仍使用版本 1，追踪项目读取版本 4。按旧接口重新固定到版本 2 成功。非 Owner 的写入返回 403。 |
+| 租户隔离 | 同库第二租户可使用相同项目及规则名，仍从版本 1 开始。原租户凭证访问第二租户返回 401。 |
+| 写入失败与暂存 | 注入绑定写入失败后，规则、绑定和暂存进度一并回滚。SQL 033 已暂存的目标升级后，新表在补录完成后仍拒绝直接写入。 |
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。设置 `MANTIS_CUTOVER_PREVIOUS_BINARY` 为版本化规则集阶段的 SQL 033 构建可复验补录。SQL 033 至 034 保留原迁移账本，审计拒绝缺失的固定版本外键。两库各通过 5 组存储合同和 6 项真实 Runner 用例，PostgreSQL CodeGraph、SQLite 冻结恢复、Go 全量集成竞态、构建、vet、lint、格式及 OpenSpec 严格校验通过。正式接写、登记数据与反向恢复继续由 5.4、8.5 跟踪。
+
+## 跨库 Agent 登记与租约恢复凭证
+
+2026-12-02。SQLite 3.51.2 SQL 043 → PostgreSQL 16.15 SQL 034，经 TLS `verify-full`。Hub 构建 SHA-256 为 `ecbcb4072066976cfad543ac8c377528e7ae323d9e4d9d6c30591a3cba6e77eb`。旧构建在邀请码数量断言显示 `undefined !== 6`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 新目标与已有目标补录 | 导入 6 条邀请码、3 条登记和 2 条租约恢复记录。保留审批模式、使用状态、登记状态、到期时间和恢复代次，并记录摘要。 |
+| 原登记与凭证 | 可写副本回读待审、驳回和已领证三种原状态。原 Agent 凭证仍通过 `whoami`。原待审登记经 Owner 审批后，并发领证分别返回 200 和 409，签发身份及权限与源申请一致。 |
+| 邀请码与权限 | 已使用的直接和审批邀请码拒绝重兑。原未使用的直接和审批邀请码均可兑换一次。驳回或领证过的登记返回 409，错误证明返回 401，审核员审批返回 403。 |
+| 租约恢复 | 两条原记录在验收时仍处有效期内。原任务结束时及同一任务重新领取后，旧恢复凭证返回 `LEASE_LOST`。新续接凭证可以恢复新租约并推进代次。 |
+| 故障回滚 | 注入恢复记录写入失败，邀请码、登记及恢复记录均回滚，目标暂存状态保持一致。 |
+
+完整 PostgreSQL 验收脚本通过，包含双 Hub、真实 Runner 6 项及 CodeGraph 1.5.0。SQLite 真实 Runner 6 项、源端冻结、入口策略及独立凭证回归通过。两库使用同一构建，各通过 5 组双进程存储合同，0 失败、0 跳过。全量 Go 竞态测试两次遇到磁盘空间不足，空间恢复后完整通过。构建、vet、golangci-lint、格式和 OpenSpec 严格校验通过。
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。设置 `MANTIS_CUTOVER_PREVIOUS_BINARY` 为旧式规则迁移阶段的 SQL 034 构建可复验补录。密钥账本结算、正式接写及反向恢复继续由 5.4、8.5 跟踪。
+
+## 跨库内容密钥账本核验
+
+2026-12-02。SQLite 3.51.2 SQL 043 → PostgreSQL 16.15 SQL 034，经 TLS `verify-full`。Hub 构建 SHA-256 为 `01f4ce3ca18c6eb43e43103393710ed0ab17cc41045e81e297944883441bfd56`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 源密钥与同源重试 | 旧构建已完整暂存后可用错误的源密钥重放。新构建每次核对 SQLite 历史密钥标签，以及正文和外部图谱文件使用的密钥 ID。错误源密钥被拒，暂存报告不变。 |
+| SQLite 内容维护状态 | 文档或记忆仍有清理标记时，源端审计拒绝投影。无受保护数据且无账本记录的干净源库可通过审计，无需创建密钥文件。 |
+| 目标项目覆盖 | 保留正确的历史密钥标签并移除正文使用的密钥标签。旧构建通过，新构建拒绝。PostgreSQL 核对计划、文档、记忆和图谱文件的信封头，以及对应项目中的密钥条目。 |
+| 记忆搜索键与轮换 | 旧构建接受搜索投影的全零密钥标签。新构建使用索引里记录的密钥 ID 按项目验证标签并拒绝损坏值。把另一把已存在的密钥设为活动密钥后，原正文、原索引与同源重试均可保留。 |
+| 旧暂存库补录 | 前一版已暂存全部业务数据。新构建核验后清掉源端密钥元数据的待迁移统计，原批次数量、原回执及源镜像摘要保持一致。当前夹具的待迁移项清零，目标仍处于暂存。 |
+| 业务与故障回归 | 新目标和前一版暂存目标均通过真实 CLI 回写及原审核、记忆、规则、邀请码、租约命令回放。多步骤失败与旧图谱对象损坏仍被识别。 |
+
+PostgreSQL 完整验收脚本通过，包含 5 组双 Hub 存储合同、6 项真实 Runner、CodeGraph 1.5.0 和原生备份恢复。首次运行中 Runner 遇到磁盘写入失败，空间恢复后整套脚本复跑通过。SQLite 的双 Hub 存储合同 5 组、源端冻结、入口策略及独立凭证回归通过。Go 全量竞态与集成测试、构建、vet、golangci-lint、格式和 OpenSpec 严格校验通过。
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。设置 `MANTIS_CUTOVER_PREVIOUS_BINARY` 为 Agent 登记迁移阶段的 SQL 034 构建可复验旧暂存库补录。源存量对象、生产切换与反向恢复仍按 5.4、8.5 逐项核对。
+
+## SQLite SQL 044 与 PostgreSQL SQL 035 源库封存
+
+2026-12-02。SQLite 3.51.2 SQL 044 → PostgreSQL 16.15 SQL 035，数据库连接使用 TLS `verify-full`。Hub 构建 SHA-256 为 `aa337a30eb0a8cae5516299e13d6f94060b770ef2733353e7e170a6a0c5aa44a`。旧构建缺少 `seal` 入口，另一次回归复现恢复副本可取消冻结。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 唯一目标 | 同一冻结快照分别暂存到两个独立 PostgreSQL 数据库。两份回执的源摘要一致，目标 ID 不同。错配连接与显式目标 ID 时拒绝封存。 |
+| 待转换数据与源完整性 | 有待转换统计、源摘要不一致时拒绝封存。失败后原库保持冻结，可以修复目标并重试。 |
+| 同一目标重试 | 并发封存调用返回同一条持久回执，绑定源切换 ID、冻结代次、租户、摘要、目标 ID 和封存时间。另一个目标无法接替该绑定。 |
+| 备份与旧进程 | 冻结备份恢复后可以读取，缺少原路径的来源凭据时不能取消冻结或封存。封存备份恢复后保留封存状态。旧事务删除一条业务栅栏后尝试恢复写入，SQL 触发器拒绝，回滚后栅栏仍在。 |
+| PostgreSQL 暂存备份恢复 | 原生备份恢复到隔离库时更新目标 ID，保留原暂存批次及写栅栏。恢复副本无法继承原源库的绑定。 |
+| 业务可见性 | 原 SQLite Hub 继续读取同一待审任务，新建任务返回 409 `STORAGE_FROZEN`。目标继续提供暂存报告，普通 `serve` 拒绝启动。 |
+| 已有暂存库升级 | SQL 034 暂存库升级到 035 后保留业务批次并得到目标 ID。原 SQL 043 冻结库继续保持冻结。当前 CLI 可在原库取消旧冻结并升级至 SQL 044。 |
+
+本次构建在两库各通过 5 组双 Hub 存储合同和 6 项真实 Runner 用例，PostgreSQL 完整脚本、原生命令与 CodeGraph 1.5.0 通过。全量 Go 竞态与集成测试在接入源封存后通过。暂存备份恢复时更新目标 ID 的后续改动另经完整 PostgreSQL 脚本复验。构建、vet、golangci-lint、格式和 OpenSpec 严格校验通过。
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。已有暂存目标可用 `MANTIS_CUTOVER_PREVIOUS_BINARY` 指向 SQLite SQL 043 / PostgreSQL SQL 034 构建复验。目标正式接写与反向恢复仍由 5.4、8.5 跟踪。
+
+## PostgreSQL SQL 036 目标接写
+
+2026-12-02。SQLite 3.51.2 SQL 044 → PostgreSQL 16.15 SQL 036，数据库 TLS `verify-full`。Hub 构建 SHA-256 为 `5c38910cc2242c9f12e179677115884d150966fece8211cc43ae41e483c16873`。旧构建接到 `activate` 时返回命令不存在。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 单一目标 | 原 SQLite 仅接受已封存的冻结代次。尚未封存的原库、恢复出的 SQLite 副本、独立暂存或原生恢复出的 PostgreSQL 目标均被拒绝。直接从 PostgreSQL 模板复制的目标保留原目标 ID，但因数据库 OID 不匹配被拒。 |
+| 故障原子性 | 在接写回执更新处注入 SQLSTATE `23514`。原业务栅栏数量保持一致，`runtime_owners` 保持 0 行，普通目标 `serve` 仍拒绝启动，暂存回执不变。 |
+| 接写与重试 | 并发接写返回同一回执，保留源封存时间、目标 ID、接写时间和数据库连接角色。目标 Owner 识别为原 `owner`，原 Agent 凭证验证通过。换错 Owner 的重试及迟到暂存请求被拒。 |
+| 原库持续封存 | 目标启动后，原 SQLite 写入仍返回 409 `STORAGE_FROZEN`。目标通过正常 `serve` 入口启动并回读原 Owner 与 Agent 身份。 |
+| 原业务继续执行 | 原审核、任务、Runner 终态、计划、规则和记忆回执在实际接写库重放。原待回写项经 CLI 修改 `tasks.md` 并回传确认。已迁移登记可继续领取凭证，原任务可重新领单并按新代次恢复。 |
+| 旧封存延续 | 以 SQL 035 完成暂存和源封存。目标升级至 SQL 036 后保留原目标 ID，原冻结代次、签发时间和绑定均得到接写回执。 |
+
+本构建在两库各通过 5 组双进程存储合同和 6 项真实 Runner 用例。PostgreSQL 完整脚本、原生恢复及 CodeGraph 1.5.0 通过。接写实现通过全量 Go 竞态和集成测试，随后精简 Owner 摘要查询的未用返回值，并复跑完整 PostgreSQL 脚本。构建、vet、golangci-lint、格式和 OpenSpec 严格校验通过。
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。从 SQL 035 已暂存库复验时，将 `MANTIS_CUTOVER_PREVIOUS_BINARY` 指向 SQLite SQL 044 / PostgreSQL SQL 035 构建。验证已封存的旧库时，用旧构建执行 `stage` 和 `seal`，然后用新构建执行目标 `init` 和同一绑定的 `activate`。接写后冻结、反向迁移及恢复仍由 5.4、8.5 跟踪。
+
+## PostgreSQL SQL 037 返回冻结与一致快照
+
+2026-12-02。PostgreSQL 16.15 从 SQL 036 升级到 SQL 037，经 TLS `verify-full`。SQLite 原库使用 SQL 044，保持封存。Hub 构建 SHA-256 为 `29a520ee083de1ebbebcbfb0431a9240122c9c519f28082854930d9bf59dba60`。旧构建接到 `freeze-return` 时返回命令不存在。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 静默冻结 | 活跃任务租约、未释放的 Runner 占用及额外租户分别阻止冻结。已开始的任务审核可继续提交；完成和清理后才允许冻结。 |
+| 事务和重试 | 注入冻结回执写入失败，业务栅栏保持 0 个，状态仍是 `active`。两次并发冻结返回同一份代次 3 回执，原接写重放也保持冻结。 |
+| 原与旧进程 | SQL 037 现有进程拒绝新建任务并返回 409 `STORAGE_FROZEN`。实际 SQL 036 进程跨迁移持续运行，写入被数据库拒绝，已存在的数据仍可访问。 |
+| 一致备份与回滚 | 备份清单的 `postgres_return` 与原数据库冻结回执一致。修改代次后恢复失败，目标仍无 `mantis` schema。正常恢复保留冻结回执并使用独立目标 ID。 |
+| 冻结恢复业务读回 | 原 Agent 与接写后新增 Agent 通过 REST 身份查询。新增 Agent 另以 MCP `whoami` 验证。接写后批准的任务、审核笔记、精确待回写记录及原默认分支图谱回读一致。普通写入、带状态的身份上报和执行图谱清理被拒。知识清理预览可以读取。 |
+| 取消返回冻结 | 恢复出的副本拒绝取消。原库以代次 3 取消后进入代次 4，旧冻结请求被拒，旧运行中的 PostgreSQL Hub 恢复写入。原 SQLite 继续封存。 |
+
+同一构建在 SQLite 和 PostgreSQL 各通过 5 组双进程合同、6 项真实 Runner 用例。完整 PostgreSQL 脚本、CodeGraph、原生备份恢复、Go 全量竞态与集成测试、构建、vet、golangci-lint、格式及 OpenSpec 严格校验通过。
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。旧进程验证在 SQL 036 已接写库保留原服务，再用新构建执行 `init`、`freeze-return` 和 `abort-return`。反向 SQLite 数据映射、返回源封存与接写继续由 5.4、8.5 跟踪。
+
+## SQLite SQL 045 PostgreSQL 反向暂存
+
+2026-12-02。PostgreSQL 16.15 使用 TLS `verify-full`。从 SQL 037 冻结备份恢复到独立 PostgreSQL 库，再以 `stage-return` 导入 SQLite SQL 045。构建 SHA-256 为 `3dcb60ab505a40239dec7a3dd55e42b2883a916306949ed1c8ffd3ec0e87a188`。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 业务数据 | 8 项任务、3 条回写回执、75 条任务事件。SQLite Hub 回读 PostgreSQL 接写后通过审核的任务、原提交修订、审核笔记和待回写清单。两条既有回执及一条 PostgreSQL 新回执对账通过，时间使用 SQLite 毫秒精度。 |
+| 权限 | 两代 Agent 与原 Reviewer 凭证可查询。原项目 Agent 无权读取新增项目的任务。只读身份查询可用，携带机器信息的状态上报返回 `STORAGE_FROZEN`。 |
+| 事务与重试 | 只读恢复库和原冻结库生成同一投影摘要；重试沿用 SQLite 目标 ID。错误冻结代次被拒，已有文件内容保持原样。SQLite SQL 044 的正式封存与 PostgreSQL 接写路径亦复验。 |
+| 写入栅栏 | SQLite Hub 建单返回 409，直接修改任务或将状态改为可写被数据库拒绝。`abort` 无法解除返回暂存库的栅栏。原 PostgreSQL 可按下一代次继续接写。 |
+| 事件与缺口 | 两个项目相同的 PostgreSQL 游标保留原项目坐标，并映射到不同 SQLite 游标。加密知识、Runner 和剩余命令回执计入待转换数据。 |
+
+复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`，并另跑 SQLite 冻结夹具和存储合同。两种引擎各通过 5 组存储合同，PostgreSQL 通过 6 项真实 Runner 回归及实际 CodeGraph CLI 发布回归。Go 全量集成竞态测试、构建、vet、lint 和 OpenSpec 严格校验通过。OpenSpec 5.4、8.5 继续跟踪剩余业务映射、全量对账、返回源封存和 SQLite 正式接写。MongoDB 与 ScyllaDB 的真库验收和发布排在最后一批。
+
+## 文档与计划反向迁移
+
+2026-12-02。PostgreSQL 16.15 SQL 037 经 TLS `verify-full` 冻结后，原生恢复到独立 PostgreSQL 库。使用一份独立 SQLite 密钥暂存到 SQL 045。构建 SHA-256 为 `95353485157feba6574aa1e47ab1863cdbbced1565c82df00ce5e50551afedb5`。只读目标共导入 9 项任务、12 个文档修订、4 个计划候选、3 个暂存会话和 2 份已上传文件。另保留 3 条回写回执和 79 条任务事件。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 文档历史与授权 | 按原坐标回读项目、计划、任务的旧版本。接写后新增的两版项目文档和任务二进制文档也通过 REST 核对。MCP `get_document` 返回相同二进制正文。跨项目读取和非 Owner 查询导入历史被拒。 |
+| 计划历史与重放 | 回读已有发布历史和未处理冲突。SQLite 逐项核对继承的原发布回执及 PostgreSQL 新发布的回执。还可按原暂存 ID 读取已完成的预览。 |
+| 未完成上传 | 隔离 SQLite 测试副本补传缺失文件，用原暂存 ID 继续到预览与发布。新 `proposal.md` 进入计划第 2 版。原暂存库的数据库和写入栅栏保持原状。 |
+| 密钥与失败回滚 | 核验目标密钥账本及文档、候选原文、分段文件的密钥 ID。缺少目标密钥和源密钥错误时均无输出目录。另注入 9 项密文和元数据故障，覆盖文档长度、候选摘要、预览、发布回执、暂存代次和文件证明，均未产生输出。使用同一 ID 的错误目标密钥重试被拒，已发布暂存文件字节不变。 |
+| 跨库回归 | 原冻结 PostgreSQL 和只读恢复库产生相同投影摘要并复用 SQLite 目标 ID。两种引擎各通过 5 组存储合同，另通过 PostgreSQL 6 项真实 Runner 和实际 CodeGraph 发布回归。 |
+
+复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。Go 全量集成竞态测试、构建、vet、lint、格式检查和 OpenSpec 严格校验通过。CLI 与定向测试合计覆盖两个新增存储适配文件的 133/145 条语句（91.7%）。隔离副本的可写演练用于验证候选继续发布。分支图谱、记忆、Runner 历史、其他回执以及正式封存与接写继续由 5.4、8.5 跟踪。
+
+## 分支图谱反向迁移
+
+2026-12-02。PostgreSQL 16.15 SQL 037 经 TLS `verify-full` 冻结，从原数据和独立原生恢复库生成 SQLite SQL 045 暂存库。构建 SHA-256 为 `f8a9cbf05fc9ca2a9bee420538eb9522b8c893ca01c6a9b2fd90948d9b1656b6`。全量夹具返回 7 个图谱快照、7 个加密对象、9 条构建和 7 个分支指针。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 真实 CodeGraph | PostgreSQL 接写后使用 CodeGraph 1.5.0 给 Git 夹具建索引。切换默认分支提交后，SQLite MCP 仍按原提交找到 `Refund` 在默认分支、开发分支和历史提交上的三个不同调用目标。 |
+| 原数据与权限 | 继承的默认分支、开发分支、历史提交、复用指针和在建状态均按原结果回读。REST 和 MCP 均能读取 PostgreSQL 接写后新建的图谱。默认分支及跨项目访问按原授权拒绝。 |
+| 加密与故障 | SQLite 使用独立密钥重封对象。核对内容地址和加密头。源对象受损、源目录未配置或项目缺少图谱密钥登记时，均无输出目录。目标对象受损时重试失败并保留已有字节。 |
+| 目录发布与重试 | 原冻结库和恢复库并发暂存到同一路径，共用一个目标 ID 及摘要。数据库与对象目录同批出现。预置空目录和已有文件均保留。 |
+| 回归 | SQLite 与 PostgreSQL 各通过 5 组存储合同。PostgreSQL 通过 6 项真实 Runner 用例。macOS 实际执行发布，Linux 和 Windows amd64 完成交叉构建。 |
+
+复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。Go 全量集成竞态、构建、vet、lint、格式与 OpenSpec 严格校验通过。定向测试与 CLI 合计覆盖两份图谱转换文件的 63/69 条语句（91.3%）。记忆、Runner 历史、剩余回执、返回源封存与 SQLite 接写继续由 5.4、8.5 跟踪。
+
+## 记忆与检索反向迁移
+
+2026-12-02。PostgreSQL 16.15 SQL 037 经 TLS `verify-full` 冻结，从独立原生恢复库生成 SQLite SQL 045 暂存库。构建 SHA-256 为 `aa4697a1ea4d77681462b1093e3f4494995dc2ff0a087a1b69a8714fb494c97f`。本批实测 19 个记忆修订、3 条软删除记录、3 个文件冲突、2 个固定版本和 7 条命令回执。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 历史和权限 | 原项目、任务、Agent 私有记忆和工作区备份按原版本回读。软删除的旧修订返回 404，跨项目和同项目其他 Agent 查询私有记忆被拒。限定版本的凭证可通过 REST 与 MCP 读取第 2 版，读取第 1 版及搜索被拒。普通成员无法读取文件冲突，导出仅含有权读取的项目和任务记忆。空文件可回读。 |
+| 搜索与分页 | SQLite 以目标版本数据重建连接内索引，REST 和 MCP 返回同一条最新可见记忆。重建统计核对三条可见的项目及任务修订。目录分页返回 SQLite 游标，旧 PostgreSQL 游标被拒。 |
+| 文件与回执 | 原待审与已决冲突、文件固定版本保留。原有删除、文件同步和审批回执与 PostgreSQL 新增的删除及同步回执按原内容重放，变更同一请求的参数时拒绝。隔离 SQLite 副本解决 PostgreSQL 留下的待审冲突，生成文件第 3 版。 |
+| 加密与故障 | 核对目标独立密钥及密文。损坏源正文、正文大小或候选密文时不生成目标。损坏 SQLite 副本的正文时拒绝复用且保留文件内容。原暂存库受写入栅栏约束。 |
+
+复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`，另执行旧构建兼容夹具和 SQLite 冻结及存储合同。各引擎通过 5 组存储合同，真实 Runner 与 CodeGraph 回归通过。Go 全量集成竞态、构建、vet、lint、格式与 OpenSpec 严格校验通过。CLI 与定向测试覆盖新增 PostgreSQL 记忆转换文件的 40/42 条语句（95.2%）。规则、Runner 历史、剩余回执、源库封存与 SQLite 正式接写继续由 5.4、8.5 跟踪。
+
+## 规则与 Runner 历史反向迁移
+
+2026-12-02。PostgreSQL 16.15 SQL 037 使用 TLS `verify-full`，经过原生只读恢复库导入 SQLite SQL 047。构建 SHA-256 为 `488f3074850ec4565c06f35b35d58523c774a9b1c439ecad1c0c226f64e6fef8`。验收库中有 2 个规则集、3 个规则发布版本、4 条已结算的 Runner 运行。核心数据对账为 10 项任务、3 条回写回执、102 条任务事件。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 历史规则与授权 | 原规则集解析、按版本固定、项目覆盖、旧式规则正文、委托授权和工作区同步状态均可回读。同一请求重放原同步回执，变参返回 409。 |
+| 草稿继续发布 | 隔离 SQLite 副本用 PostgreSQL 返回的原草稿摘要发布规则集第 2 版。空备注可以再次转入 PostgreSQL。原生草稿重新转出后仍保留原微秒时间。 |
+| 已结算 Runner 记录 | 按原任务返回运行 ID、状态、结果证据、绑定和策略版本。原凭证重放保留同一运行。换用同一 Agent 的另一凭证时，派发和续跑均被拒绝。回读及重放期间 Runner 请求数不增加。 |
+| 第二次 PostgreSQL 暂存 | 先冻结隔离 SQLite 副本，再备份并导入另一空 PostgreSQL 库。原生派发键、运行 ID、状态、请求指纹、租约代次和自动派发策略版本对账一致。返回暂存库依然只读。 |
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。六项真实 Runner 回归、真实 CodeGraph、双向暂存及原回执重放通过。另外通过 SQLite 旧版冻结快照升级和 5 组存储合同。后续继续核对剩余命令回执、返回源唯一绑定和 SQLite 正式接写。MongoDB 与 ScyllaDB 的真库验收按第 6、7、8.6 节安排在最后一批。
+
+## 任务命令回执反向迁移
+
+2026-12-02。PostgreSQL 16.15 SQL 037 通过 TLS `verify-full` 冻结，从独立原生恢复库生成 SQLite SQL 047 返回暂存库。构建 SHA-256 为 `65035a640f0dad409b599e236a4e4df826817492c5947c0ee4be2bfa1a721e3c`。本批核对 8 条任务编辑类回执、2 条历史审批回执、10 项任务、106 条事件和 3 条回写回执。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 任务编辑与释放 | 原编辑、排序、依赖增删和释放可按请求 ID 重放。PostgreSQL 接写后新增的 Agent 编辑、Owner 编辑和释放响应保留，原释放笔记可回读。改参返回 409，只读凭证请求返回 403。 |
+| 历史审批 | 两条原 SQLite 审批进入当前回执表。已回写和待回写的任务均返回原审批响应。改参返回 409，普通 Agent 无权重放。 |
+| 状态与再次转出 | 原暂存库保持只读。隔离副本重放前后的任务快照、事件游标和待回写清单一致。再次导入 PostgreSQL，历史编辑标题、释放笔记和审批任务 ID 对账一致。 |
+| 异常源数据 | 在独立恢复库修改响应的项目坐标，暂存被拒，目标目录保持不存在。 |
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。真库跨库流程、原请求 Go 竞态夹具、六项真实 Runner 回归和真实 CodeGraph 均通过。SQLite 另通过旧版冻结快照复验和 5 组存储合同。
+
+本批独立核对的最小夹具仍列出 5 条 PostgreSQL 原生命令回执、4 条历史建单回执、7 条历史领单回执及 5 条历史交接回执。另有源库密钥校验记录、Owner 和 1 条 SQLite 提交代次写入待对账。完整转换与正式接写继续由 5.4、8.5 跟踪。
+
+## PostgreSQL 原生审批反向迁移
+
+2026-12-02。PostgreSQL 16.15 SQL 037 通过 TLS `verify-full` 冻结，经独立恢复库生成 SQLite SQL 048 返回暂存库。构建 SHA-256 为 `a64eeba69898f72bf6131e5e4ff96dab9b5a686eea2b440e5aa0c83830813788`。旧构建对这条原生审批的重试返回 409。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 原请求重放 | PostgreSQL 接写后新增的 Owner 审批在隔离 SQLite 副本返回完整原响应。原返回暂存库可通过 REST 批量接口和 MCP `review_task` 重放该审批，依然保持只读。 |
+| 权限和状态 | 改审批备注或提交代次返回 409，执行 Agent 返回 403。任务快照、事件游标和待回写清单保持一致。 |
+| 旧回执和故障 | 旧式回执仅存审批决定时可回读原任务、状态、版本和提交代次。恢复库中的回执版本损坏时拒绝发布目标。 |
+| 再次转出 | 在隔离副本重新冻结并转出后，新 PostgreSQL 暂存库的原生审批指纹和响应字节与源记录一致。 |
+
+复验使用 PostgreSQL TLS 真库跨库夹具，并用上一版 SQLite SQL 047 构建补验。仍待转换原生建单、领单与交接回执，源库封存和 SQLite 正式接写继续由 5.4、8.5 跟踪。
+
+## 历史建单回执反向迁移
+
+2026-12-02。构建 SHA-256 为 `0d5bc6367fc3f8eabe59b328751798024e17f46732b593e24edb612524556a17`。从 PostgreSQL 原生恢复库返回 SQLite SQL 048，核对 4 条原 SQLite 建单回执。覆盖 Owner、Agent、单项、批量和 SQL 021 以前的原表回执。
+
+旧构建重试建单时返回了不同的任务结果，依赖显示当前的审核状态。新构建按原响应返回任务 ID、当时的依赖状态和原批次顺序。改参返回 409，任务快照和事件游标保持一致。再次转出核对了原建单任务 ID，历史回执关系从待转换清单移除。
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`，真库跨库流程、真实 Runner、真实 CodeGraph 和原请求 Go 竞态夹具通过。构建、vet、lint 和存储适配定向 Go 竞态测试通过。
+
+## PostgreSQL 原生建单反向迁移
+
+2026-12-02。PostgreSQL 16.15 TLS `verify-full` 冻结后，经独立恢复库暂存到 SQLite SQL 049。构建 SHA-256 为 `175b224b8703c51c0a2c8f75108fb7e14ed72325ae50b17a6e911effaa85499c`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 单项 | 接写后生成的 Owner 原生建单回执返回原任务 ID。经单项和批量接口重放均保持原结果，重排标签仍匹配原指纹。 |
+| 批量 | 接写后生成的 Agent 原生批量建单含批内前向依赖，重放保留两项顺序、任务 ID 和依赖状态。改参返回 409，只读凭证返回 403。 |
+| 再次转出 | 原暂存库保持只读。隔离副本重试前后的任务快照、事件游标及待回写项一致。再次转入 PostgreSQL 对账两条原生建单回执的原指纹和响应字节。 |
+| 旧版升级 | 启动时核对 SQL 048 的历史账本，SQL 049 将已有的审批归档迁入新表。原租户、指纹和响应字节逐项一致，升级后重放审批保持当前任务状态。 |
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh` 通过真实 Runner、真实 CodeGraph、跨库往返和原请求 Go 竞态夹具。领单、交接回执及正式接写继续由 5.4、8.5 跟踪。
+
+## 提交代次与回写反向迁移
+
+2026-12-02。构建 SHA-256 为 `8dc4ab644a1cead34491c21475542af4e91ad4068d40653b7cb3385b2a8890f4`。真实 PostgreSQL 任务先领取并释放，再领取并提交，形成领取次数 2、提交代次 1。旧构建返回 SQLite 后，待回写清单缺少该条目。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 待回写 | 新建的只读返回暂存库保留代次 1 的待回写条目。用领取次数 2 提交确认返回 409。 |
+| 工作区文件 | 隔离 SQLite 副本调用真实 `mantis-hub sync`，绑定的 Git 工作区将一条待回写任务由 `[ ]` 改为 `[x]`。首次写入和确认各 1 条，第二次各 0 条。 |
+| 退审与重提 | 迁回的 Runner 任务退审后重新领取和提交，领取次数从 2 增至 3，提交代次从 1 增至 2。 |
+| 再次转出 | 新 PostgreSQL 暂存库回读到领取次数 3、提交代次 2，以及已同步的原审批任务。 |
+
+当前构建通过 PostgreSQL 完整真库脚本、SQL 048 源库兼容复验，以及全量构建、vet、lint 和交接、回写、派发的定向 Go 竞态测试。返回源封存和正式接写仍由 5.4、8.5 跟踪。
+
+## 领单与历史交接反向迁移
+
+2026-12-02。PostgreSQL 16.15 SQL 037 使用 TLS `verify-full`，由独立恢复库生成 SQLite SQL 050 返回暂存库。构建 SHA-256 为 `f44f7f7bac350a02015c8c70ba9d6a532fcae05744550ef94942b6a219b40236`。核对 7 条历史领单和续领密文、4 条 PostgreSQL 原生领单密文，以及 6 条历史交接。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 旧租约重放 | 旧构建复现返回 `NOT_CLAIMABLE`。新构建对原请求返回 `LEASE_LOST`，改参返回 409。用同一 Agent 的另一凭证，原生领单仍返回 `LEASE_LOST`。 |
+| 空队列重放 | 迁回后的队列加入可领取任务，历史与原生空领单重试仍返回空。原生标签排序和去重不改变指纹。任务快照、事件游标与待回写清单保持一致。 |
+| 历史交接 | 复验无续领、空续领、密封后失效及旧式失效标记。尚未完成的历史续领并发重试两次，返回同一租约。释放后重试返回 `next_lease_lost`。 |
+| 再次转出 | 核对原生领单的请求指纹、凭证摘要和密文字节。旧失效交接保留 `lost`，在 SQLite 完成的续领写回 `sealed`。 |
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`，六项真实 Runner 回归、真实 CodeGraph 与跨库流程通过。SQL 049 源库兼容、SQLite 五组存储合同、定向 Go 竞态测试、构建、vet 和 lint 通过。另用同一夹具复现原生交接重放返回 409。PostgreSQL 原生交接、在 PostgreSQL 已完成的历史续领和正式接写继续由 5.4、8.5 跟踪。
+
+## PostgreSQL 原生交接与续领反向迁移
+
+2026-12-02。PostgreSQL 16.15 SQL 037 使用 TLS `verify-full`，经独立恢复库生成 SQLite SQL 051 返回暂存库。构建 SHA-256 为 `1201b5b0d235ff230920748dc338cce70978c93665675c09ae24d8858509c634`。真库核对 4 条原生交接、3 条原生续领和 7 条历史交接。夹具中的通用命令回执待转换项为零。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 原生交接 | 原任务 ID、状态、版本、提交代次和检查点可重放。更改续领参数返回 409。 |
+| 续领结果 | 原生空续领在新增候选后仍为空。已发且已结束的续领返回 `next_lease_lost`。曾在 PostgreSQL 完成续领的历史交接返回原任务决定及续领失效标记。 |
+| 中断恢复 | 注入续领回执写入错误，PostgreSQL 已提交交接决定。隔离 SQLite 副本并发重试，返回同一新租约。释放后再次重试返回续领失效。 |
+| 再次转出 | 原生交接和续领的指纹、凭证摘要、原响应及密文字节一致。SQLite 完成的续领在 PostgreSQL 暂存为一条密封历史回执。第二套 PostgreSQL 从隔离 SQLite 副本封存后正式激活，重放原生交接、已完成的历史续领及 SQLite 补发续领，任务快照保持一致。 |
+| 旧版升级 | 已有 SQL 050 领单归档升级后，原租户、字段和密文字节保持一致。 |
+
+完整 PostgreSQL 真库脚本通过六项真实 Runner 回归和真实 CodeGraph。SQL 050 源库兼容、SQLite 五组存储合同、构建、vet、lint 及定向 Go 竞态测试通过。另使用真库夹具执行第二次转出的 CLI 封存、激活和 HTTP 重放。
+
+独立盘点的返回暂存仍记录 2 条源 PostgreSQL 内容密钥账本和 1 条 Owner。第二次转出的 PostgreSQL 暂存没有待转换项。Owner、密钥账本与原 PostgreSQL 返回源封存，以及 SQLite 正式接写继续由 5.4、8.5 跟踪。
+
+## 返回暂存权限与完整性
+
+2026-12-02。PostgreSQL 16.15 SQL 037 使用 TLS `verify-full`，经隔离恢复生成 SQLite SQL 052 返回暂存库。定向真库构建 SHA-256 为 `7febbc83cc7d90527d3f1725a1546ea0e328a616f90392a5f0b738ca79c88507`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| Owner | 原 Owner 启动只读暂存服务成功，错误凭证拒绝启动。SQLite 数据库内检不到原 Token 及其直接摘要，公开回执隐藏私有证明。 |
+| 内容密钥 | 核验源账本后用 SQLite 目标密钥保护已导入数据。夹具 `reconciled` 记录 2 条密钥账本和 1 条 Owner，`deferred` 为空。错误目标密钥及受保护数据损坏均拒绝复用。 |
+| 目标完整性 | 同一来源重复暂存返回原回执。改动普通任务行后，即使恢复正确写入触发器，复用输出目录和启动暂存服务仍拒绝继续。缺失 SQLite 或 PostgreSQL 写入栅栏时也拒绝暂存。 |
+| 兼容与往返 | 使用 SQL 051 源构建复验升级。新的只读暂存需使用带证明的目录。真实 CodeGraph 查询通过，从隔离 SQLite 副本再次转出的第二个 PostgreSQL 目标通过接写与回执重放。 |
+
+完整 PostgreSQL 夹具通过 5 组存储合同、6 项真实 Runner 回归和实际 CodeGraph 流程。SQLite 冻结夹具及 5 组存储合同通过。Go 存储集成竞态测试、构建、vet 和 lint 通过。原 PostgreSQL 返回源正式封存及 SQLite 独占接写仍由 OpenSpec 5.4、8.5 跟踪。
+
+## PostgreSQL 封存与 SQLite 独占接写
+
+2026-12-02。在 PostgreSQL 16.15、TLS `verify-full`、PostgreSQL SQL 038 与 SQLite SQL 053 的隔离真库上执行。Hub 构建 SHA-256 为 `3b3d9e450a6922b2e6f13962adc1e4f5b6939f21c4dc9d06318d2e2227729ed2`。本轮从已经实际接写的 PostgreSQL 目标切回 SQLite。初次 SQLite 到 PostgreSQL 的封存与接写由同一套跨库脚本回归。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 源投影 | 改动 PostgreSQL 源任务行后，返回暂存摘要核对失败。源库保持冻结，不能提前激活。原 Owner 错误时，封存被拒绝。 |
+| 原库封存 | PostgreSQL 封存写入故障回滚后可重试。封存回执绑定唯一目标及对应摘要。封存后原运行进程的写入被拒绝，取消冻结被拒绝，第二暂存目标和复制文件均无法接写。 |
+| 目标激活 | 注入最终阶段更新失败，SQLite 保留原暂存、零激活回执和全部栅栏。两次并发激活返回同一回执。SQLite 写入代次推进一代。已激活数据库的复制品因缺少当地凭证无法启动 Hub。 |
+| 任务闭环 | 同一测试主机的两个独立 Agent 凭证并发领单，仅一个成功。租期设为 1.6 秒，回收间隔 50 毫秒。租约过期后，另一 Agent 继续原检查点，原持有者收到 `LEASE_LOST`。原审核员批准后，实际 CLI 写入并确认 1 条 `tasks.md`，待回写清单清空。 |
+| 备份恢复 | PostgreSQL 原生恢复保留封存回执和冻结状态，独立库不能授权激活。SQLite 停机备份后恢复至原绑定路径，原凭证可重启服务，已完成任务及回写确认状态保留。 |
+
+完整复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。PostgreSQL 通过 5 组存储合同、6 项真实 Runner 回归、真实 CodeGraph、历史业务回执与完整切换脚本。SQLite SQL 052 的兼容夹具验证升级保留迁移账本及旧进程的写入栅栏。此次证据覆盖 OpenSpec 5.4 的专用单租户演练。OpenSpec 8.5 继续跟踪生产部署、权限分层、费用与容量。
+
+## 数据库发布与恢复演练
+
+2026-12-02。当前构建 SHA-256 为 `eaa7cb4f53cbc472af5eae6f50d4bf7e51a62e9a66b149fdf9df50bd586cab2a`。PostgreSQL 16.15 运行于 TLS `verify-full`，目标为 SQL 038。SQLite 目标为 SQL 053。此构建执行完整 `postgres-schema.sh`，开启 Chromium、真实 Runner 和 CodeGraph。
+
+正向冻结、摘要核对、封存、接写和返回 SQLite 均通过。返程 SQLite 激活在注入故障时回滚，同参数并发重试产生一个回执。源 PostgreSQL 保持封存。两个 Agent 在新权威库继续领单、接力、审核和实际 `tasks.md` 回写。备份恢复回原绑定路径后，原身份和已完成状态保留。
+
+构建独立 tar.gz 安装包，开包核对运维手册和 PostgreSQL 角色脚本。使用包内可执行文件初始化 SQLite，状态报告数值为当前版本 53、目标版本 53、账本 53 条。[数据库运维手册](../../../mantis/database-operations.md)
+
+本项覆盖隔离单租户演练、安装、最小权限、备份、升级、费用组成与实测容量。目标环境的跨主机部署和负载复验由 OpenSpec 5.5 记录。
+
+## PostgreSQL 原生备份与隔离恢复
+
+2026-12-02 在 PostgreSQL 16.15、数据库 TLS `verify-full` 和 SQL 015 上验证。源库由两个 Hub 使用，恢复目标为独立空数据库。CLI 使用 URL 连接串备份，并用关键字连接串恢复。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 一致性备份 | 用同一可重复读快照生成原生归档和图谱对象清单。SHA-256 记入清单。 |
+| 文件和密钥校验 | 修改归档或任一图谱文件后恢复拒绝。提供错误内容密钥时拒绝。目标库版本保持 0。 |
+| 恢复事务 | 分别修改清单的 schema 版本、图谱成员和密钥标签集合。事务回滚，目标库版本仍为 0。 |
+| 恢复并重启 | Hub 从目标库启动。原 Agent 凭证通过，撤销凭证返回 401。审核原回执、待回写记录、检查点及加密图谱查询结果均与源库一致。 |
+| 目标保护 | 第二次恢复到存在 `mantis` schema 的库被拒。 |
+
+复验入口为 `bash e2e/mantis/postgres-schema.sh`。测试使用真实 `pg_dump`、`pg_restore` 与 `psql`。六项真实 Runner、真实 CodeGraph 和 Chromium 接入向导通过。Hub 全量 Go 竞态与集成测试、SQLite 备份恢复回归、构建、vet、lint、格式及 OpenSpec 严格校验通过。生产冻结、跨库往返和接管后回退继续由 5.4、5.5 与 8.5 跟踪。
+
+## PostgreSQL 数据库角色与权限验收
+
+2026-12-02。在 PostgreSQL 16.15、TLS `verify-full` 和同机独立 Hub 进程上验证。Hub 二进制 SHA-256 为 `49e3d386e67f66ed3e5bb5a0f83d0dfffab5ed85c6500b44d155796d72510f0e`，权限脚本为 `30a1f98f7b3942efab48034bf0fe8f5dc1b359f9a7905b2ec1116d7f6e253020`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 启动及升级 | 从旧构建 SQL 037 启动。运行角色以 `audit` 模式检测到待升级，拒绝监听，迁移账本与启动前一致。非超级用户数据库所有者完成 SQL 038 升级、重新应用权限，多个运行实例继续工作。 |
+| 拒绝越权 | 运行角色执行 CREATE SCHEMA、建永久表或临时表、ALTER、TRUNCATE、改账本、改切换回执、删除事件或命令回执及 SET ROLE 时，PostgreSQL 返回 SQLSTATE `42501`。备份角色读取账本，拒绝写入及切换至所有者。 |
+| 日常业务 | 在运行角色下通过任务锁与接力、REST/MCP、SSE、审批、OpenSpec 写回、凭证撤销、规则发布、记忆、文件和 CodeGraph 的回归。6 项真实 Runner 测试及 5 组存储合同通过。 |
+| 备份恢复 | 只读角色执行真实 `pg_dump`，普通数据库所有者恢复至独立空库并重新应用权限。通过低权限实例回读原审核、待回写项、原 Agent 和加密图谱，并完成文件冲突审批。 |
+
+部署包包含 `deploy/postgres/roles.sql`。生产拓扑、容量及费用边界继续按 5.5、8.4、8.5 跟踪。复验入口为 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。
+
+## 记忆版本、导出与软删除
+
+```sh
+(cd mantis && go test -race ./hub -run '^Test(MCPMemory_|MemoryMigration_|MemoryExport_)' -count=1 -v)
+```
+
+实际 MCP 会话复验单个版本、私有条目限制、列表短预览、游标身份绑定、JSONL、Markdown 和五类文件备份。REST 导出九条大记录，按 2 MiB 内容上限分成两页。连续页保留完整内容且无重复。
+
+软删除对旧搜索、历史、精确读取、列表和导出都生效。最新作者或 Owner 提交版本及稳定请求 ID 时才可删除。拒写审计事件时整笔回滚。带当前版本可重建，旧删除回放和无版本写入不能影响新内容。SQLite SQL 24 升级 SQL 25 时保留旧正文、版本和审计。 [构建与迁移记录](../../../docs/mantis/verification.md#记忆工具与软删除)
+
+## SQL 31 工作区记忆同步与冲突审批
+
+2026-12-01 使用两台独立的 Apple Silicon Mac。两端的 Hub CLI 二进制 SHA-256 相同，各自在临时目录运行 `memory-sync`，共享授权项目和逻辑机器名。SQLite 为 3.51.2，运行时及目标版本均为 SQL 31。
+
+| 验收 | 实测结果 |
+| --- | --- |
+| 跨工作区恢复 | `AGENTS.md`、`CLAUDE.md`、`CLAUDE.local.md`、`memory/preferences.md` 和 `.cursor/rules/local.mdc` 均从 A 同步到 B，五个 SHA-256 一致。隔离工作区复验托管文件过滤和托管块保留。 |
+| 后台重试 | 两端按 500 毫秒轮询。停止 Hub 后在 B 写入文件，B 记录重试。Hub 重启后约 1.042 秒 A 收到同一内容。Hub 只发布一个新版本，远端版本为 2。 |
+| 三方审核 | 两端修改同一第 2 版，先发布的一方取得第 3 版，另一方保留本地原件并入待审。Owner 查看基础、当前、候选三份文本。旧版本审批返回 `409 CONFLICT`，合并批准发布第 4 版。 |
+| 重放、权限和软删除 | 重启 Hub 后同一审批请求返回原回执。两机文件均收敛至第 4 版。真实 MCP Worker 不能读取冲突清单，Owner 可审批，REST 可重放同一次审批。软删除发生在审核与决策之间时拒绝旧决策，已删除版本不可见。 |
+| 升级与文档版本 | SQLite 从 SQL 30 升级保留原迁移账本和既有备份。MCP 文档写入、按版本读回和旧租约被拒通过回归。SQL 31 双 Hub 进程存储合同通过 5 项。 |
+
+```sh
+(cd mantis && go test -race ./hub -run '^Test(MemoryFileSync_|MemoryMigration_|MCPSession_)' -count=1 -v)
+(cd mantis && go test -race ./cmd/mantis-hub -run '^TestMemorySync_' -count=1 -v)
+(cd mantis && go test -race -tags=integration ./... -count=1)
+node e2e/mantis/storage-contract.mjs <hub-binary>
+```
+
+[构建摘要和实测证据](../../../docs/mantis/verification.md#sql-31-双机记忆同步)
+
+## SQL 32 文档和 OpenSpec 原文保护
+
+2026-12-01 使用 SQLite 3.51.2，数据库模式和目标均为 SQL 32。SQL 31 夹具保存原始文档、未发布预览和暂存文件。迁移后直接扫描数据库和 WAL，确认夹具明文已消失。既有导入历史仍返回仓库和源提交。真实 OpenSpec 暂存、预览、发布回归通过，内容与源文件一致。
+
+独立 Hub 进程用 REST 写入和读回文档。读取 SQLite 行确认密文封装及原始字节数。提交带可识别凭证的文本返回 `VALIDATION`。使用同一密钥 ID 和错误密钥内容启动时，Hub 在监听前退出。备份恢复测试切换活动密钥后验证旧版本和新版本均可读，缺少旧恢复密钥时拒绝就绪，跨版本替换密文时拒绝解密。
+
+```sh
+(cd mantis && go test -race ./hub -run '^(TestProtectedDocuments_|TestPlanBundle_|TestPlanStage_)' -count=1 -v)
+node e2e/mantis/storage-contract.mjs <hub-binary>
+```
+
+双 Hub 进程存储合同为 5 通过、0 失败、0 跳过。 [构建及迁移摘要](../../../docs/mantis/verification.md#sql-32-文档和导入原文加密)
+
+## SQL 33 记忆正文与冲突候选保护
+
+2026-12-01 使用 SQL 32 旧 Hub 进程写入项目记忆、文件版本和未审批候选。新 Hub 启动时在同一 SQLite 3.51.2 数据库自动迁移至 SQL 33。随后用授权只读 Agent 搜索旧记忆，Owner 导出原内容并查看三方冲突。文件候选获批后生成第 3 版。只读 Agent 读冲突返回 403，撤销凭证后搜索返回 401。
+
+直接读取五条记录，均具有认证密文封装。在受测数据库和 WAL 中扫描旧正文、文件版本和候选夹具，未发现明文。Go 回归另验证缓存的 Actor 在撤权后搜索失败、内容写入脱敏、旧版本、导出分页和五类文件读取。
+
+```sh
+(cd mantis && go test -race ./hub -run '^Test(ProtectedMemory_|MemoryMigration_|MCPMemory_|MemoryExport_|MemoryFileSync_)' -count=1 -v)
+(cd mantis && go test -race -tags=integration ./... -count=1)
+node e2e/mantis/storage-contract.mjs <hub-binary>
+```
+
+SQL 33 双 Hub 进程存储合同全部五项通过。 [构建与迁移摘要](../../../docs/mantis/verification.md#sql-33-记忆正文与冲突候选加密)
+
+## SQL 34 图谱 Blob 加密与备份恢复
+
+2026-12-01 使用真实 SQL 33 Hub 发布主分支和开发分支快照。SQL 34 启动升级后，两条分支在 REST 中继续返回原提交、快照和内容摘要。物理存储的两个对象通过密文大小与摘要检查，已验证替代的原明文路径消失。SQL 33 旧备份和 SQL 34 密文备份分别恢复，两个恢复环境均读回相同分支内容。
+
+Go 回归注入旧对象移除后的中断，Hub 在待完成时不就绪，重试验证密文后完成。缺失对象无法查询，相同内容重发可修复并复用原快照 ID。损坏的密文备份拒绝恢复。目录及对象访问限制通过路径与符号链接测试。真实 CodeGraph 1.5.0 的双分支构建、默认分支自动升级、只读 MCP 与历史提交查询通过。
+
+```sh
+(cd mantis && go test -race -tags=integration ./hub ./cmd/mantis-hub -run '^(TestProtectedGraphBlob_|TestRepositoryGraph_|TestSQLiteBackupCLI_|TestIndexGraph_)' -count=1 -v)
+(cd mantis && go test -race ./hub/storage/graphblob -count=1 -v)
+node e2e/mantis/storage-contract.mjs <hub-binary>
+```
+
+SQLite 3.51.2 双 Hub 存储合同 5 通过、0 失败、0 跳过。 [构建与迁移摘要](../../../docs/mantis/verification.md#sql-34-代码图谱-blob-加密)
+
+## SQL 35–36 检索重建与保留清理
+
+2026-12-01 使用 SQL 34 实际进程写入共享记忆与三个文件版本。两个 SQL 36 Hub 共用同一 SQLite 3.51.2 数据库，启动后读取旧内容。A 保存或软删除记忆后，B 的检索反映提交结果。Owner 使用 CLI 重建索引，只读 Agent 调用重建被拒绝。重启后的检索恢复可用，数据库和 WAL 的已知样本文本扫描为空。
+
+CLI 预览返回一个过期文件版本、一个无引用图谱对象。预览后两份数据仍可读取。带 `-apply` 清理后，两份数据均已移除，第 1 版固定记录和最新版本仍可读。Go 夹具还验证冲突引用、近期与已发布对象保护、暂存对象清理、物理路径校验，并阻塞复制中的备份以验证另一实例等待后才清理。
+
+```sh
+(cd mantis && go test -race ./hub -run '^Test(MemorySearchIndex_|KnowledgeRetention_|ProtectedGraphBlob_)' -count=1 -v)
+(cd mantis && go test -race -tags=integration ./... -count=1)
+node e2e/mantis/storage-contract.mjs <hub-binary>
+```
+
+SQLite 双进程存储合同 5 项通过。 [构建与迁移摘要](../../../docs/mantis/verification.md#sql-3536-检索重建与保留清理)
+
+## 双机接力与租约计时
+
+```sh
+node e2e/mantis/hub-collaboration.mjs <hub-binary> <authorized-ssh-peer>
+node e2e/mantis/hub-lease-timing.mjs <hub-binary>
+(cd mantis && go test -race ./cmd/mantis-hub -run '^TestProxyLeases_RenewsForTwoHoursAndStopsAfterIdle_WhenUsingDefaultHeartbeat$' -count=1 -v)
+```
+
+两台独立的 Apple Silicon Mac 使用同一个 SQLite SQL 25 Hub。实际 stdio Agent 同时领取不同任务。主机 A 掉线后，B 于 20.271 秒接手。旧租约写入返回 `409 LEASE_LOST`。B 提交后由独立 Owner 批准，CLI 只将 `1.1` 写为完成。另在 B 恢复五类文件并核对哈希。双机使用 20 秒租约、1 秒回收扫描和 5 秒心跳。
+
+同构建的默认 CLI 参数为 30 分钟租约、30 秒回收扫描和 10 分钟心跳。独立实跑按 1:120 缩时。15.156 秒回收，落在等效 31 分钟的 15.5 秒界限内。60.018 秒记录 12 次实际 stdio 续租，任务持有人、尝试次数和租约代次保持一致。真实耗时使用缩时窗口。默认时钟条件另由 Go 虚拟时钟测试复核。 [实测记录](../../../docs/mantis/verification.md#sql-25-双机接力与缩时复验)
+
+## 存储黑盒合同与恢复
+
+```sh
+make -s mantis-storage-contract
+(cd mantis && go test -race ./... -run 'TestSQLiteV9|TestSQLiteBackupCLI|TestRESTClaimRequest' -count=1)
+(cd mantis && go test -race ./hub -run 'TestCreateTasks_ReconcilesCanceled|TestSQL20Receipts|TestTaskEdit_Replays|TestHandoff_Persists' -count=1)
+```
+
+黑盒合同通过 REST 请求两个独立 Hub 进程。五组用例覆盖同单并发、旧代次、依赖及排序、已提交后的断开重放和异参拒绝、越权或撤权、双项目游标及失败事务。输出包含实际引擎、版本、schema、拓扑和通过、失败、跳过计数。SQLite 当前验证为 `3.51.2`、SQL 23、同主机两个 Hub 进程。CI 的 `platform-required` 依赖 SQLite 合同任务。
+
+验证其他适配器时，使用两个连接同一隔离数据库的 Hub URL，设置 `MANTIS_CONTRACT_ENGINE`、`MANTIS_CONTRACT_TOPOLOGY` 和 `MANTIS_CONTRACT_OWNER_TOKEN`，执行 `node e2e/mantis/storage-contract.mjs --endpoints URL_A URL_B`。运行时身份和版本须一致，schema 必须已升级。套件失败、无法连接、引擎不符或未跑完五组时，命令退出失败。各团队后端的实际拓扑和故障测试分别由 5 至 7 节跟踪。
+
+## SQLite 任务与项目适配
+
+2026-12-02。SQLite 3.51.2 SQL 053 与 PostgreSQL 16.15 SQL 038 真库回归使用同一 Hub 二进制，SHA-256 为 `a4f98672b7fc236dafa2b803968e0a3f7d710b4117fb43c3172c3d1cd67885ac`。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 旧版兼容 | SQL 9 夹具升级后通过已发布 REST 与 MCP 兼容样例。看板与详情依赖门槛、计划导入和任务版本的重点回归通过。 |
+| SQLite 双实例 | 五组存储合同通过，零失败与跳过。覆盖候选与依赖、竞争领取、接力、权限及项目事件。冻结与恢复回归通过。 |
+| SQLite 精确授权 | 真实凭证覆盖项目、单任务、单文档、记忆键、版本、通道与撤销。 |
+| PostgreSQL 双实例 | 五组共用合同通过。角色分离、TLS、四个项目作用域、Chromium 与同名项目隔离回归通过。 |
+| SQLite 容量 | 同机双 Hub、单项目 10,000 条任务和 20 个活跃 Agent。写入 1,280/1,280 成功，p95 为 29.5 ms，单次最大 803.6 ms。Chromium 首屏 p95 为 222 ms，完成分页和全文筛选。 |
+| PostgreSQL 容量 | 同一构建和负载，运行角色通过 TLS 连接真库。写入 1,280/1,280 成功，p95 为 42.9 ms。Chromium 首屏 p95 为 103 ms。 |
+
+任务列表摘要、详情、事件和计划已采用共用的类型化记录。SQLite 在同一写事务处理候选、租约建立及到期回收。OpenSpec 2.4 继续跟踪其余领域 SQL。
+
+Hub 模块全量 Go 测试、竞态检查、构建、vet、golangci-lint 与格式检查通过。独立 errcheck 在 Hub 模块报告 34 条诊断，四个本轮新增 SQLite 适配文件没有诊断。
+
+## PostgreSQL 迁移与 SQLite 结构审计
+
+```sh
+bash e2e/mantis/postgres-schema.sh
+(cd mantis && go test -race ./hub -run 'TestHubMigration_|TestMigrationFailure|TestSQLiteV9_' -count=1 -v)
+```
+
+脚本使用新的 PostgreSQL 测试库、连接池及 `sslmode=verify-full`。真实 Go 夹具和两个 CLI 进程覆盖空库只读检查、会话锁超时、并发初始化、索引成功后回执中断、真实取消留下的无效索引、校验和错配及物理结构缺失。环境缺少 PostgreSQL 或配置时退出失败。脚本随后运行任务运行时和 [全套双 Hub 合同](#postgresql-批量建单与共用存储合同)。
+
+SQLite SQL 1–23 的字节与既有审计保持一致。启动和恢复在读账本的同时检查已发布表、索引和触发器。删掉必要对象但保留账本时，就绪和升级都失败。 [构建和版本证据](../../../docs/mantis/verification.md#sqlite-结构审计与-postgresql-迁移)
+
+## PostgreSQL 领单与租约回收
+
+`bash e2e/mantis/postgres-schema.sh` 在 PostgreSQL 16.15、TLS `verify-full` 和两个独立 Go 连接池复验 `TaskClaims`。已有 SQL 002 库随数据升级至 SQL 003，保留两条旧迁移记录。双池竞争只签发一份租约，另一池可用原请求键重放。回收后旧请求返回 `LEASE_LOST`，接力任务进入下一代。
+
+依赖变更和权限撤销均等到实际行锁等待后提交。领取方读取更新后的依赖和权限。注入回执写失败后，任务版本和项目游标保持原值。注入两次 SQLSTATE 40001 后，第三次重试只发布一个事件。取消行锁等待后连接池可继续工作。
+
+脚本同时验证无可领取任务的回执、标签参数归一、跨租户隔离、Runner 占用夹具和第五次到期转阻塞。真实 PostgreSQL Runner 调度继续由 5.2 跟踪。 [证据及构建摘要](../../../docs/mantis/verification.md#postgresql-领单事务与有界回收)
+
+## PostgreSQL 续租接力与审核交接
+
+运行 `bash e2e/mantis/postgres-schema.sh`。SQL 003 实际升级至 SQL 004，原有在途租约可继续续租，既有审核提交保留。两个连接池同时使用同一个恢复票据，只产生一次代次变更和一条恢复事件。之后加速触发到期，另一 Agent 接手并读到原检查点。旧持有人无法写入或恢复。
+
+真实数据库回执约束拒绝 `handoff-next` 时，原任务已进入审核，第二项任务仍待领。移除夹具后，另一个连接池用原请求键完成下一单领取。再次重试返回原租约。后续租约已到期时，回放原审核结果并标记续领租约丢失。测试也覆盖 Runner 占用夹具、已撤销凭证、同键异参和进度节流。 [实测证据](../../../docs/mantis/verification.md#postgresql-续租快照与审核交接)
+
+## PostgreSQL 审批与工作区回写
+
+运行 `bash e2e/mantis/postgres-schema.sh`。SQL 004 升至 005 后只为已有审批补发待回写项。独立 Reviewer 打回任务后，原提交人优先接回，下游运行中任务产生通知事件。旧提交版本、普通管理员和自审请求被拒。批量审核的过期项不影响另一项批准。
+
+在两池之间先注入写入 outbox 失败并验证审核回滚，再注入确认回执写入失败并验证待回写项保留。实际修改 CRLF `tasks.md` 后，差异工具报告指纹冲突。恢复原文后只写获批的复选框。相同确认 ID 可在另一连接池重放或核对，错误仓库路径、同键异参及无权凭证均被拒。 [实测证据](../../../docs/mantis/verification.md#postgresql-审核返工与版本化写回)
+
+使用同一脚本复验应用入口。隔离库预置绑定的计划与待办任务，两个真实 Hub 分别承接 REST 领单、MCP 交接和独立 Reviewer 审批。实际 Git 工作区的 `sync -dry-run` 返回一条变更且未改文件。手工编辑获批项后，`sync` 保留原字节、记录冲突并保留待回写项。恢复原文后，`sync` 只勾选已批准任务，保留 CRLF 和其他条目。
+
+HTTP 代理在第一个 Hub 提交确认后断开响应，CLI 在第二个 Hub 用相同确认 ID 和报告成功重放。待回写队列清空，最终摘要与磁盘一致，`spec_synced` 事件只出现一次。MCP `spec_sync_pending` 与 REST 返回相同坐标，`mark_spec_synced` 重放后保持同一确认。非 Owner 的列表及回执查询、同键异参及错误路径均被拒绝。另用 CLI 回归验证 `COMMIT_UNKNOWN` 只按原报告重试一次。 [应用入口证据](../../../docs/mantis/verification.md#postgresql-tasksmd-工作区闭环)
+
+## PostgreSQL SQL 006 任务运行时
+
+2026-12-01 使用 PostgreSQL 16.15 和 TLS `verify-full` 运行 `bash e2e/mantis/postgres-schema.sh`。原生迁移审计保留前五条 SQL 记录，新增 SQL 006。通过真实 `mantis-hub serve -driver postgres` 启动三个进程，同一租户两个实例连接同一数据库，第三个实例使用另一个租户。
+
+REST 和 MCP 同时领同一任务时只有一个获得租约。另一实例可用原请求键重放，并可恢复已保存的检查点。恢复保留 attempt 并提升租约代次，旧持有人收到 `LEASE_LOST`。独立 Reviewer 审核后原任务进入 `done`。只读写入、撤销凭证、跨租户凭证和错配的 Owner 凭证均被拒绝。另租户的同名项目没有混入任务。
+
+SQL 006 的验收覆盖任务生命周期、[项目事件流](#postgresql-项目快照与事件流)、[批量建单](#postgresql-批量建单与共用存储合同)和 [tasks.md 工作区回写](#postgresql-审批与工作区回写)。单文件导入已在 SQL 007 复验。分段和多文件导入、Runner 调度、知识库另行验收。 [SQL 摘要与复验详情](../../../docs/mantis/verification.md#postgresql-sql-006-任务运行时)
+
+## PostgreSQL SQL 007 清单导入与回写
+
+2026-12-01 使用 PostgreSQL 16.15、TLS `verify-full` 和两个 Hub。真库从 SQL 006 升至 SQL 007，前六条审计保持原样。从既有绑定和 OpenSpec 任务补齐计划记录，保留既有关联及禁用依赖状态。参见 [构建与迁移摘要](../../../docs/mantis/verification.md#postgresql-sql-007-清单导入与回写)。
+
+CLI 在临时 Git 工作区以 `link-repo` 绑定仓库，再从第二个 Hub 导入含两个任务及顺序依赖的 CRLF `tasks.md`。标准 REST、MCP 读到同一计划。继续执行领单、交接、独立审核和 CLI 回写，首次回执响应丢失后在另一实例重放。重导入保留原任务 ID、已批准状态和依赖。另验收不绑定仓库的单文件计划，该计划可继续挂接手工任务。
+
+改变正文、依赖、遗漏既有条目、换绑其他仓库或由非 Owner 提交均被拒。漏条目夹具同时包含一个新任务，拒绝后另一实例的快照与事件游标保持原值。使用 `bash e2e/mantis/postgres-schema.sh` 复验。SQL 007 运行时共用合同全量复跑，5 通过、0 失败、0 跳过。
+
+## PostgreSQL SQL 008 加密分段预览
+
+2026-12-01 在 PostgreSQL 16.15 和 TLS `verify-full` 下，从 SQL 007 升至 SQL 008，前七条账本和已有计划目标原样保留。真实 `serve` 两实例分别登记、上传和预览。相同清单重传获得相同阶段 ID，内联及分段结果使用同一个预览 ID。真实 CLI 对大于 2 MiB 的四文件变更包执行 `import -bundle -dry-run`，自动走分段入口。预览前后项目快照、任务及游标保持一致。
+
+上传未声明的摘要、缺文件预览和非 Owner 写入均被拒。计划更新后，旧阶段返回 `VERSION_CONFLICT`。数据库实测暂存文件和预览正文及视图均为密文，完成预览后分段文件在同一事务移除。第三个使用不同密钥的 Hub 无法读写该项目的预览，正确实例仍可回读原记录。复验运行 `bash e2e/mantis/postgres-schema.sh`。显式应用见 [SQL 009 验收](#postgresql-sql-009-多文件发布)。 [版本与复验详情](../../../docs/mantis/verification.md#postgresql-sql-008-加密分段预览)
+
+## PostgreSQL SQL 009 多文件发布
+
+2026-12-01 在 PostgreSQL 16.15、TLS `verify-full` 上从 SQL 008 升至 SQL 009，保留前八条迁移记录和既有预览字节。运行 `bash e2e/mantis/postgres-schema.sh` 启动两个 Hub，真实 CLI 将约 2.43 MB 的四文件变更分段预览，再用 `apply-import` 提交该预览、摘要及版本。真实 REST 与 MCP 同时应用另一份绑定计划，获得同一份回执。导入历史保留仓库 ID 和提交 SHA，旧格式缺失坐标时从加密预览回读。
+
+数据库拒绝最后一个文档写入时，另一实例未观察到新任务、文档或游标。解除故障后原请求可提交。改变设计文件后，设计升为第 2 版，清单保留第 1 版。受权只读凭证可读两版正文，其他项目凭证被拒。再应用第一份预览返回原回执，两个成功发布仅增加两条 `plan_imported` 事件。
+
+缺版本、错摘要和过期预览均被拒。Owner 可跨 REST 与 MCP 查看并核对冲突。确认后待处理列表移除该条，计划内容保持原样。当前 PostgreSQL 文档入口覆盖发布后的计划文档。 [版本与复验详情](../../../docs/mantis/verification.md#postgresql-sql-009-多文件发布)
+
+## PostgreSQL SQL 010 Runner 待派发队列
+
+PostgreSQL 16.15 通过 TLS `verify-full` 原生升至 SQL 010，既有九条迁移记录保留。两个 Hub 的 REST 绑定请求保留同一绑定 ID，并按 Runner 变动递增版本。Reviewer 的写入请求被拒。
+
+两个独立连接池直接验证 `RunnerDispatches` 存储合同。向 outbox 写入注入约束失败时，任务状态、尝试次数和项目游标原样回滚。同一请求竞争只产生一份派单及一个待派发项。短租约到期后另一连接池接手，保留原派发键，旧处理器的写入和释放均无法影响新处理器。手工恢复不得接管已占用任务。
+
+存储夹具给定已核对的成功结果，原任务进入审核并通过独立 Reviewer 审批。原 Agent 凭证撤销、租约到期后，迟到结果只增加 `runner_result_stale` 证据，原任务没有进入审核，回收器也未释放占用。复验运行 `bash e2e/mantis/postgres-schema.sh`。 [版本与复验详情](../../../docs/mantis/verification.md#postgresql-sql-010-runner-待派发队列)
+
+## PostgreSQL 真实 Runner 派发与断回执恢复
+
+2026-12-01，在 PostgreSQL 16.15、TLS `verify-full`、当前 SQL 012 和真实原生终端 Runner 上复验。旧版团队 Hub 配置 `-loopforge-url` 后在监听前退出。接通后，项目 Agent 通过受管入口派发任务。Owner 的派发请求、未配置平台地址和外部直接写入运行状态请求均被拒绝。
+
+| 真实 Runner 场景 | 验收结果 |
+| --- | --- |
+| 平台提交成功，返回路径失败 | 测试代理丢弃 HTTP 201 回执。首个 Hub 保存 `unresolved`，第二个 Hub 在无人重提派单时按原键找到同一 run。平台只有一条运行记录和一次实际执行。 |
+| 成功、审核、回写 | 原任务收到真实终端输出并进入 `review`。独立 Reviewer 批准后保留 run ID 和证据。CLI 将原 `tasks.md` 复选框写成 `[x]`。原 Agent 重查派发保持同一回执，其他 Agent 使用同一请求 ID 恢复时返回 `NOT_FOUND`。 |
+| Runner 真实失败 | 原生脚本退出 3，执行结果回到原 Hub 任务，状态为 `blocked`。 |
+| 原 Agent 撤权后完成 | 第二个 Hub 用原键记录 `runner_result_stale`。任务保持原尝试，未进入审核，仍需 Owner 确认释放。撤销的凭证不能重提请求。 |
+
+双连接池另验收短处理租约交接后只有新处理器可向平台发起创建。失效 Agent 的已有运行可读取，无法创建新的运行。受管派单沿用 SQL 010 的数据表。后续 Owner 控制见 [SQL 013 验收](#postgresql-sql-013-runner-取消释放与重派)。
+
+`TestVerifiedRunnerObservation_NormalizesEvidenceBeforeRedaction` 验证终端输出含 NUL 时先归一化，再脱敏可识别凭证。一般输出和原运行标识仍保留。
+
+```sh
+MANTIS_VERIFY_REAL_RUNNER=1 bash e2e/mantis/postgres-schema.sh
+```
+
+最终串行复验通过三项 PostgreSQL 真实 Runner 用例及五组共用存储合同。六项 SQLite 真实 Runner 回归和五组 SQLite 共用合同通过。Go 全量 race、integration、构建、vet、lint、格式和 OpenSpec 严格校验通过。先前一轮受本机磁盘容量影响中止，释放临时构建空间后复验通过。
+
+## PostgreSQL SQL 013 Runner 取消释放与重派
+
+2026-12-01 在 PostgreSQL 16.15、TLS `verify-full` 和真实终端 Runner 上复验。旧版本在活动 Runner 任务调用 `dispatch-reconcile` 返回 HTTP 404。SQL 012 升至 013 后保留原 12 条审计记录。新 SQL SHA-256 为 `47c10fe043e389042ded092c894416ad2813832efbf6e1c1719a2b9be3bb2988`。
+
+| 场景 | 验收行为 |
+| --- | --- |
+| 取消跨 Hub 重启 | 首个 Hub 保存取消意图，代理拦截平台取消请求。第二个 Hub 启动后在无人再次下令时完成取消。原任务保留原 run ID 并进入阻塞。 |
+| 重派 | 平台确认终态前拒绝恢复资格。确认后重复重派请求幂等，新的派发键产生原任务的第 2 次尝试。旧请求无法再次回置该任务。 |
+| 运行创建前取消 | Owner 核对不会创建运行。同一派发键被封存。平台无运行，原任务仍可在确认封存后重新派发。 |
+| 撤权后人工释放 | 已完成的真实 Runner 结果先保留为迟到证据。平台不可用时拒绝释放。重新核对后，Owner 重复释放只将原尝试转为阻塞一次。 |
+| 权限 | 非 Owner 无法请求取消。平台地址、项目和原运行身份由服务端核对。 |
+
+后续自动选单见 [SQL 014 验收](#postgresql-sql-014-runner-自动选单)。MongoDB 和 ScyllaDB 排在最后一批，两个适配器的最终真库门禁见 6、7 及 8.6。
+
+`MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh` 通过五项真实 PostgreSQL Runner 用例及五组共用存储合同。SQLite 通过六项真实 Runner 回归和五组共用存储合同。Go 全量 race、integration、构建、vet、lint、格式检查通过。
+
+## PostgreSQL SQL 014 Runner 自动选单
+
+2026-12-01 使用 PostgreSQL 16.15、TLS `verify-full`、同机双 Hub 和真实原生终端 Runner。旧版 `/projects/{project}/dispatch-auto` 返回 HTTP 404。SQL 013 升至 014 保留原 13 条迁移记录。SQL 014 的 SHA-256 为 `83a4a0fdf102f833101992cf980a89d4b94f7e0ac587a86bac221dec2da92c3a`。
+
+| 场景 | 验收结果 |
+| --- | --- |
+| 默认策略与权限 | 项目默认关闭，Owner 可启停。普通 Agent 的写策略请求返回 HTTP 403。 |
+| Runner 不可用 | 平台就绪接口返回空列表。任务保持 `todo`，尝试次数为 0。 |
+| 双 Hub 并发 | 两个 Hub 共享策略和事务队列。平台只创建并执行一次。另一连接池在自动尝试仍占用时不能取走下一项任务。 |
+| 停用后恢复 | 平台已创建运行，代理丢弃回执并阻止旧进程回读。策略停用后启动新 Hub，由后台用原键恢复结果至原任务。新增任务保持 `todo`。 |
+| 审核与回写 | 独立 Reviewer 批准后保留自动派发和原 run ID，CLI 写回 `tasks.md`。原 Agent 的手动恢复请求无法接管自动派发。 |
+| 版本栅栏 | 已读取候选后修改 Runner，不会消耗任务。重新授权绑定后才可选单。停用和重启用均使旧策略下尚未创建的尝试失去创建资格。 |
+
+`MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh` 通过六项真实 Runner 用例及五组 PostgreSQL 共用合同。SQLite 的六项真实 Runner 回归和五组共用合同通过。Go 全量 race、integration、构建、vet、lint、格式和 OpenSpec 严格校验通过。
+
+## PostgreSQL 任务编辑、依赖与排序
+
+2026-12-01 在 PostgreSQL 16.15、TLS `verify-full` 和同一主机的两个 Hub 进程复验。接入前 `POST /tasks/update` 返回 404。接入后四项任务写操作均沿用 SQL 014，启动迁移审计通过。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 并发编辑和回执 | 两个实例同时编辑同一版本，唯一请求成功。另一请求返回 `VERSION_CONFLICT`。跨 REST 和 MCP 重放读回原响应。同一请求 ID 更改参数返回冲突。 |
+| 权限与队列状态 | 只读身份无法编辑。普通写入身份无法修改状态、编辑人工专属任务或编辑已领任务。Owner 可以切换未领任务的阻塞和人工专属状态。 |
+| 依赖与重导入 | 增加依赖后另一实例的指定领单被拒。移除后可领单。循环和未知前置任务被拒。OpenSpec 重导入保留禁用的来源边，再启用后仍保留原始来源。 |
+| 排序与游标 | 锚点过期时拒绝移动。有效移动递增受影响任务的版本，另一实例按更新后的顺序领单。无变化的编辑、失败请求和回执重放均未重复写业务事件。 |
+| Runner 占用与重派 | 真实 Runner 失败、取消或迟到结果的复验中，仍受控制的阻塞任务无法由普通编辑转回待领取。Owner 的 Runner 控制继续通过取消及重派用例。 |
+
+`MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh` 通过 PostgreSQL 真库与真实 Runner 六项复验。SQLite 和 PostgreSQL 各通过五组共用存储合同，0 失败、0 跳过。Go 全量 race、integration、构建、vet、golangci-lint 和格式检查通过。OpenSpec 严格校验通过。
+
+任务释放、笔记和批量审核见 [任务交接验收](#postgresql-释放续租笔记与批量审核)。完整生产数据库验收继续由 OpenSpec 5.4、5.5 和 8 节跟踪。
+
+## PostgreSQL 释放、续租笔记与批量审核
+
+2026-12-02 使用 PostgreSQL 16.15、TLS `verify-full`、SQL 014 和同机双 Hub。接入前任务笔记、释放和批量审核接口均返回 HTTP 404。接入后 REST 和 MCP 共用业务逻辑。
+
+| 场景 | 验收结果 |
+| --- | --- |
+| 笔记续租 | 活跃 Agent 发布进度时续租。测试把剩余租约压至 2 分钟，写笔记后剩余超过 25 分钟。Owner 可留下决策笔记，另一 Agent 缺租约或只读身份写入时拒绝。 |
+| 主动释放与接手 | Agent 通过 MCP 释放。另一实例重新签发新代次，接手者读到原进度和检查点。旧心跳、笔记和恢复凭证被拒。同键重放返回原释放回执。 |
+| 强制释放及占用 | Owner 必须带当前版本和租约代次。旧版本和旧代次分别被拒。真实 Runner 仍运行时，当前版本的强制释放也被拒，原运行可继续取消及核对。 |
+| 批量审核 | Reviewer 一次收到通过、版本冲突和打回三种结果。普通成员及只读身份被拒。另一实例通过 MCP 重放时保留成功项的原备注。旧格式审核回执可读取。 |
+
+运行 `MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh`。五项 PostgreSQL 存储集成测试、六项真实 Runner 用例和双 Hub 运行时通过。SQLite 的真实 Runner 回归通过。两库各通过五组共用存储合同，0 失败、0 跳过。Hub 全量 Go 竞态与集成测试、构建、vet、golangci-lint、格式和 OpenSpec 严格校验通过。MongoDB 与 ScyllaDB 的真库验收按第 6、7 节排在最后一批。
+
+## PostgreSQL SQL 011 仓库分支与 ref 授权
+
+2026-12-01 在 PostgreSQL 16.15、TLS `verify-full` 和两个 Hub 进程上复验。新增验收在 SQL 010 读取分支清单时返回 HTTP 404。SQL 010 至 011 事务升级保留原 10 条迁移记录。新启动检查识别 11 条审计记录，SQL 011 的 SHA-256 为 `5673a5060ec59b378c21fef374c07519d882564f42dde9e7b412d28ef6a743df`。
+
+Owner 经 MCP 发布初版，第二个实例的只读 Agent 查到同一默认分支、分支名和提交。缺默认分支的观察被拒。两个实例并发提交同一预期版本，只一份成功。读回的清单同时反映默认分支切换、删除旧分支和开发分支提交重写。后续旧版本请求返回 `VERSION_CONFLICT`。
+
+Owner 将仓库设为受限，另一实例只返回授权开发分支，默认分支名及其他提交不可见。无效 Agent 授权使整次更新回滚。撤回授权后用原凭证再次读取，清单为空。只读身份不能写入或读出授权表。两次成功更新产生两条审计事件。项目坐标错误返回 `NOT_FOUND`，重启后保留清单及授权。另一租户绑定同名项目和同一远端后，独立清单仍是版本 0。
+
+复验运行 `bash e2e/mantis/postgres-schema.sh`。PostgreSQL SQL 011 和 SQLite SQL 36 各自通过共用合同 5 组，0 失败、0 跳过。 [分支和代码图谱验收](#分支和代码图谱验收)
+
+Go 全量 race 和 integration 回归通过。构建、vet、golangci-lint、格式检查和 OpenSpec 严格校验通过。
+
+## PostgreSQL SQL 012 提交级代码图谱
+
+2026-12-01 在同一主机的两个 Hub 进程、PostgreSQL 16.15、TLS `verify-full` 和同一加密 Blob 目录上验收。SQL 011 的图谱状态查询返回 HTTP 404。SQL 011 升至 012 后保留原 11 条迁移记录。SQL 012 的 SHA-256 为 `ad875b9a0c95a02bac5471561816d87725d273497073bee9f7dc9d162d2abd47`。
+
+用真实隔离 Git 仓库和 CodeGraph 1.5.0 运行 `sync-branches -index-default` 和 `index-graph -branch feature/refund`。开发分支无图时可显式查询默认图。默认分支推进后，三个 MCP 查询各返回正确提交和调用边。默认图为 `Refund → CheckPublishedLedger`，开发分支为 `Refund → CheckFeatureLedger`，旧主分支精确提交为 `Refund → CheckLedger`。索引由两个实例交替发起，分别由另一实例读取。
+
+定向夹具覆盖相同构建复用、错提交拒绝、不同产物冲突、默认图过期状态、构建失败后重试和晚到结果隔离。删除分支会清除现行指针，仍可按提交读取历史。重建同名分支后按需复用已有快照。发布对象的文件哈希与密文一致。损坏文件后查询失败，另一实例重发同一产物后保留原快照 ID 并恢复读取。受限凭证只读取授权 ref 及其历史提交，撤权后的相同凭证失去对应权限。
+
+`MANTIS_VERIFY_CODEGRAPH=1 bash e2e/mantis/postgres-schema.sh` 通过，共用存储合同 5 通过、0 失败、0 跳过。跨主机共享卷、数据库与 Blob 的一致性备份、恢复、保留清理仍待发布验收。
+
+SQLite SQL 36 双实例共用合同亦为 5 通过、0 失败、0 跳过。Go 全量 race 与 integration 回归、构建、vet、golangci-lint、格式和 OpenSpec 严格校验通过。
+
+## PostgreSQL 团队租户与项目隔离
+
+2026-12-02。PostgreSQL 16.15、TLS `verify-full`、SQL 038。两个使用数据库低权限运行角色的 Hub 服务各绑定一个租户，并共享数据库及加密图谱目录。每租户建立同名的两个项目。四个作用域复用请求 ID、资料名、记忆键、仓库地址、默认分支、提交和执行平台坐标。
+
+| 边界 | 实测结果 |
+| --- | --- |
+| MCP 与 Web | 只读 Agent 仅查到自己的任务和开发手册。跨项目工具调用拒绝。Chromium 在同一上下文逐个登录四个项目，项目列表和看板只展示授权数据。拿前一租户 Token 登录另一租户时返回 401。 |
+| SSE 与审计 | 每个 SSE 只回放本作用域的建单事件。把另一租户的数值游标用于当前授权流时，仅回放当前项目事件。跨租户凭证返回 401，跨项目请求返回 403。审计只接受当前租户 Owner，并按项目过滤。 |
+| 搜索与导出 | 重建四个检索索引后，同词搜索和 JSONL 导出各返回本作用域数据。拿另一个项目或租户的目录游标查询时返回 400。 |
+| 加密图谱 Blob | 同名仓库与同提交仍使用四个独立对象命名空间。REST 和 MCP 返回本作用域调用边。将另一个租户的密文替换到本地对象路径时读取失败。复原后仍可读回原图谱。 |
+| Runner 绑定与审核 | 只读凭证看不到可派发目标。Worker 只能查到对应项目绑定。跨作用域绑定替换返回 409，外租户凭证返回 401。拒绝样本产生零次出站。四次授权派单分别收到不同运行 ID 和证据，原任务各自进入审核。 |
+
+Runner 绑定矩阵使用回环协议夹具核对出站、运行映射和审核写入。原生 Runner 执行和断连恢复见 [真实 Runner 验收](#runner-出站与真实执行验收)。
+
+```sh
+MANTIS_VERIFY_POSTGRES_WEB_DIR="$PWD/mantis/web/dist" \
+MANTIS_VERIFY_REAL_RUNNER=1 MANTIS_VERIFY_CODEGRAPH=1 \
+  bash e2e/mantis/postgres-schema.sh
+```
+
+## PostgreSQL 项目快照与事件流
+
+2026-12-01 使用 PostgreSQL 16.15 与 TLS `verify-full`，运行 `bash e2e/mantis/postgres-schema.sh`。项目 A 的只读 Agent 从空快照开始订阅，另一个 Hub 提交任务后收到 `task_created`。断开并换到另一实例，以 `Last-Event-ID` 补读 6 条事件，与 REST 事件分页逐条一致。审批后快照返回 `done` 和游标 7。追加依赖任务后，快照在游标 8 同时返回已满足的依赖。
+
+第二项目写入 205 条事件，两个 Hub 分别读回 200 条及 5 条，游标从 1 连续增长至 205，任务集合与写入一致。未来游标返回 `CURSOR_RESET`。撤销只读凭证后另一 Hub 上已打开的 SSE 正常关闭。跨项目和跨租户请求被拒，另租户同名项目的事件为空。Owner 审计与项目事件返回相同内容，只读凭证不能读取审计。此项沿用 SQL 006。
+
+## PostgreSQL 批量建单与共用存储合同
+
+2026-12-01 在 PostgreSQL 16.15、TLS `verify-full` 和 SQL 006 的两个实际 Hub 进程上运行未改动的 `e2e/mantis/storage-contract.mjs`，结果为 **5 通过、0 失败、0 跳过**。覆盖同任务竞争、旧租约代次、依赖与队列排序、提交后断连的回执重放、只读与项目隔离以及页游标和失败事务。通过 `bash e2e/mantis/postgres-schema.sh` 从空库复验，入口未接通时五组均在 `/tasks/create-batch` 失败。
+
+| 5.3 故障条件 | 真库证据 |
+| --- | --- |
+| 锁冲突 | 依赖和撤权更新实际持有行锁，等到另一事务进入锁等待后才提交。领单读取最新依赖与权限。注入 SQLSTATE 40001 后有限重试。 |
+| 取消 | 在项目行锁等待期间真实取消。池恢复后可继续执行。 |
+| 事务中断 | 写入任务和项目事件后，在数据库插入成功回执前终止会话。另一进程快照和事件游标未变，两进程按原键并发重试得到同一批任务，只新增两条事件。 |
+| 并发迁移 | 两个 CLI 同时从空库初始化，校验同一条版本账本。已有索引的迁移阶段恢复和真实取消后的无效索引恢复均通过。 |
+| 旧 Token 写入 | 另一实例撤权后，持原 Token 重放领单收到 `UNAUTHORIZED`。旧租约代次写入也被拒绝。 |
+
+真实 MCP 建立带前向引用的批次，REST 以原键重放相同任务与依赖。同键改变任务顺序被拒。跨项目依赖失败后，同一请求键仍能用于成功重试。旧版 PostgreSQL Hub 先写入单任务，现版本使用 REST 和 MCP 重放其原回执，项目事件只有一条。单主机双进程合同的验收范围见 [验证记录](../../../docs/mantis/verification.md#postgresql-批量建单与共用存储合同)。
+
+## 项目实时同步与事务回写验收
+
+```sh
+(cd mantis && go test -race ./... -run 'TestProjectEventStream_|TestWritebackOutbox_|TestBoundWriteback_|TestSynchronize_' -count=1 -v)
+make mantis-build
+npm --prefix e2e ci
+npm --prefix e2e exec -- playwright install chromium
+node e2e/mantis/hub-realtime-ui.mjs bin/mantis/mantis-hub mantis/web/dist
+```
+
+Chromium 从快照游标开始订阅。另一 Hub 进程提交任务后刷新看板。中断当前 SSE 并阻止续订后，REST 轮询补回离线期间的任务。恢复 SSE 后携带最后处理的事件 ID。撤销只读凭证后，开放的流停止，浏览器清空该项目数据。服务端拒绝跨项目订阅，失效游标返回 `CURSOR_RESET`，存在活动流时仍可正常关停。
+
+SQLite SQL 23 将审核待回写项带入独立出站表。故障注入验证审核状态、事件、回执和确认与出站状态一起提交或回滚。真实 CLI 在 CRLF 文件写入后拦截确认，第二实例补做确认且文件写入次数为零。 [本轮证据](../../../docs/mantis/verification.md#项目实时同步与事务回写)
+
+## MUI 看板与审核验收
+
+使用 [项目实时同步验收](#项目实时同步与事务回写验收) 的同一 Chromium 入口。两个真实 Hub 进程连接同一隔离 SQLite，使用真实 Owner、独立 Reviewer、写 Agent 和只读 Agent。看板继续使用 Mantis 主题的表面、分隔线和主色。
+
+- 按计划分组、切换过滤与搜索，使用 Enter 或拖拽改变同一领取组内的顺序。服务端比较两项任务的版本并发布事件。重放返回原结果，旧版本拒绝，领单读取更新后的顺序。
+- Owner 可在待办与已阻塞间移动未认领任务。审核等其他状态继续由各自业务命令推进。任务详情显示可跳转的前置和后续任务、任务时间线及当前认领者。
+- Presence 页面核对 Agent 的机名、模型和当前任务。独立 Reviewer 查看批量提交证据，Owner 在预览后先处理其中一项，浏览器逐项显示成功和冲突。
+- Owner 从单独的审计入口查看项目操作记录。只读与 Reviewer 凭证禁止打开审计接口。任务活动仍遵循既有项目可见范围。
+
+[当前构建证据](../../../docs/mantis/verification.md#mui-看板与批量审核)
+
+## Runner 出站与真实执行验收
+
+使用当前 Hub 构建、隔离 SQLite 和真实原生终端 Runner。SQLite 合同通过两个本机进程，Worker 到期接手及 SQL 21→22 升级通过两个独立连接验证。
+
+```sh
+(cd mantis && go test -race ./... -run 'TestManagedDispatch_Background|TestRunnerOutbox_' -count=1 -v)
+make mantis-hub
+MANTIS_HUB_BIN="$PWD/bin/mantis/mantis-hub" MANTIS_SDK_CONTRACT=1 \
+  go test -race -count=1 -timeout 4m -run '^TestMantisHub(Dispatch(ThroughRunner|RecoversRunnerAfterLostReceipt|BlocksAfterRunner(Failure|ConfirmsCancellation)|RecordsLateRunnerResultAfterLeaseExpiry)|AutomaticDispatchRecoversAfterRestart)$' -v ./internal/runner
+```
+
+正常成功进入人工审核。批准后仍可查询原 run ID 和执行证据。真实 Runner 失败和确认取消后任务进入阻塞。断开提交响应后重启，通过原派发键接回唯一运行。使用 3 秒任务租约复验迟到成功，重启后后台恢复原结果，任务保留原尝试和占用，由 Owner 确认释放。自动策略已停用时，后台仍可对账已有运行。 [构建及 SQL 账本证据](../../../docs/mantis/verification.md#runner-事务出站与恢复)
+
+## 分支和代码图谱验收
+
+准备隔离 Git 仓库，默认分支用 `trunk`，另建 `feature/payments`、`release/v1` 和只在 Agent 工作区存在的分支。构造两个分支中同名符号的不同路径或调用边。记录远端 refs、图谱提交与索引配置版本。
+
+| 任务 | 通过条件 |
+| --- | --- |
+| 4.14 分支清单 | 本机 Hub 已用实际 `man` 远端读取 12 条分支，默认分支为 `main`。只读 MCP 查询与 CLI 返回一致，重启后保留。隔离 Git 仓库实测本地分支推送后同步其名称和精确提交，也验证删除、默认分支切换、重写、非分支 ref 排除及读取失败保留原清单。旧版本、默认分支缺失和非 Owner 写请求均被拒绝。 |
+| 4.15 图谱发布 | 真实 `man/main@88634e43` 完成全量发布并核对产物哈希。隔离仓库复验提交复用、默认分支自动更新、构建中保留旧图、晚到保护和默认分支切换。 |
+| 4.16 MCP 查询 | 只读 Agent 用 `list_repositories` 从项目 ID 发现绑定，跨项目返回 `FORBIDDEN`。真实 CodeGraph 双分支分别返回各自调用边、作用域和提交。开发分支待索引时可显式查询默认基线。固定提交可回读，开发分支的过期快照不返回符号，显式默认基线带过期标记。隐藏 ref 和移除授权后使用同一会话的查询均通过限制验证。 |
+
+2026-12-01 用当前构建启动临时 Hub，CLI 同步的 12 个分支名及提交与 `git ls-remote --symref man HEAD 'refs/heads/*'` 一致。只读 MCP 返回同一清单，重启后版本和内容保留。默认分支仍为 `main@88634e43ff50054346a93057056b5f0da071f7ca`，与此前在临时 Hub 全量构建的提交一致。
+
+隔离 Git 仓库使用 CodeGraph 1.5.0。`feature/refund` 未索引时返回 `pending` 和该分支 head，显式 `scope=default` 返回 `trunk` 的 `Refund → CheckLedger`。开发分支完成索引后，其 `scope=branch` 查询返回 `Refund → CheckNewLedger`。当轮询发布新的默认分支图谱后，同一开发工作区用同一只读身份通过 MCP 查询，`scope=default` 返回新提交的 `Refund → CheckPublishedLedger`，`scope=branch` 继续返回开发分支原提交及调用边，`scope=commit` 仍可读回总图旧提交的 `Refund → CheckLedger`。
+
+本轮以 Go race detector 复跑上述能力。5 个定向测试全部通过，真实 CodeGraph 1.5.0 用例实际执行，覆盖分支清单、共享基线、权限和晚到发布。另查 `man` 实际远端，12 条分支和默认 head `88634e43ff50054346a93057056b5f0da071f7ca` 与已验收的主分支全量图谱匹配。全量发布证据来自临时 Hub。团队实例上线后通过索引机器的轮询持续发布，并可用 `get_repo_graph_status` 核对其实际版本。
+
+图谱构建复验使用 CodeGraph 1.5.0。索引适配器和轮询均通过以下入口运行。测试仓库的默认分支和开发分支有不同调用边，默认分支的新 head 只存在于隔离 Git 远端。
+
+```sh
+(cd mantis && go test -race ./hub -run '^TestRepositoryGraph_' -count=1)
+(cd mantis && go test -race ./cmd/mantis-hub -run '^TestRepositoryBranchSync_' -count=1 -v)
+(cd mantis && go test -race -tags=integration ./cmd/mantis-hub -run '^TestIndexGraph_' -count=1 -v)
+```
+
+## 规则集发布与托管区块
+
+2026-12-01 使用 SQLite 3.51.2 SQL 26、真实 MCP Streamable HTTP 与 Hub CLI。两项目共享规则集。Owner 编辑草稿，按预期发布号冻结版本。跟随项目切到第二版，固定项目继续渲染第一版。普通 Agent 读不到草稿与超出固定范围的发布。相同发布键重放返回原回执，过期草稿更新返回 `VERSION_CONFLICT`。
+
+全局、项目、仓库和目标客户端按已声明顺序合并。作用域覆盖可追加、替换或移除逻辑块，仓库覆盖只在已选仓库生效。MCP、资源 URI 与 REST 复用渲染。三种真实工作区文件完成 diff、dry-run、status 与 sync，验证 CRLF、权限、块外内容及本地编辑冲突。真实 SQL 25 升级保留全部旧审计，注入发布审计失败后，发布清单和回执均未生效。
+
+```sh
+(cd mantis && go test -race ./hub -run '^(TestMCPRuleSet_|TestRuleSetMigration_)' -count=1 -v)
+(cd mantis && go test -race ./cmd/mantis-hub -run '^TestRuleSync_' -count=1 -v)
+```
+
+Planner 细粒度授权见 [授权和提醒验收](#planner-规则授权与会话提醒)。三端文件验收覆盖 CLI，客户端现场加载由 3.8 跟踪。 [构建和迁移证据](../../../docs/mantis/verification.md#规则集发布与三端托管区块)
+
+## 严格规则模板与任务标签
+
+2026-12-01 实测 MiniJinja Go 3.1.0 和 SQLite SQL 27。内置变量读取项目显示名、客户端、已配置的 Hub 地址及受权仓库默认分支。模板默认值随发布冻结。第二版变更默认值后，跟随项目解析第 2 版，固定项目解析第 1 版。项目变量覆盖本项目的同名默认值。缺失变量时 MCP 返回 `RULE_TEMPLATE`，REST 返回 HTTP 422。拒绝默认分支访问后报错中不含分支名，授予权限后恢复解析。
+
+真实 Streamable HTTP 和 stdio 中，带 `db-migration` 标签的任务收到附加规则。MCP 恢复提示附带规则和摘要。无匹配标签、跨项目任务引用、静态工作区写入和普通目录读取分别验证了作用域。SQL 26 升级保留规则字面内容、项目固定发布、旧请求回执及前 26 条迁移记录。修复审计竞争后，八实例并发启动在空库和旧库分别重复四轮通过。
+
+```sh
+(cd mantis && go test -race ./hub -run '^(TestRuleTemplates_|TestRuleSetMigration_)' -count=1 -v)
+(cd mantis && go test -race ./hub -run '^TestHubMigration_ConcurrentStartupRecordsHistoryOnce$' -count=4 -v)
+(cd mantis && go test -race ./cmd/mantis-hub -run '^TestRuleSync_' -count=1 -v)
+```
+
+[本轮验收证据](../../../docs/mantis/verification.md#sql-27-规则模板任务标签与并发启动)
+
+## 多客户端路径规则和托管文件清理
+
+2026-12-01 用 SQLite SQL 28 和真实 Hub 二进制验证文件清单。Codex 根规则包含适用路径提示。Claude 文件的 `paths` 为 YAML 数组，Cursor 文件的 `globs` 为逗号分隔字符串。使用 YAML 解析器读回两个格式。Claude 导入模式保留路径文件，下次切回默认方式时移除旧导入。Cursor 验证始终、路径匹配、按说明选择和手动启用四种输出。
+
+同一发布通过 MCP 读取合并预览和文件清单。实际 CLI 的 diff、sync 和 status 使用同一清单摘要。工作区文件经 CRLF 转换仍可核对。移除规则后，diff 显示受影响文件。已编辑的旧文件触发冲突，预检阶段保留根文件和本地改动。恢复原文后同步清理旧文件，手写规则保持原字节。上级路径表达式请求返回 `VALIDATION`。
+
+```sh
+(cd mantis && go test -race ./hub -run '^TestRuleDeliveryMCP_' -count=1 -v)
+(cd mantis && go test -race ./cmd/mantis-hub -run '^(TestScopedRules_|TestRuleSync_)' -count=1 -v)
+```
+
+[SQL 28 验收证据](../../../docs/mantis/verification.md#sql-28-客户端路径规则与同步清单)
+
+## 工作区规则同步回执
+
+2026-12-01 使用 SQL 29 和真实 Hub 二进制。两个工作区使用同一机器名，各自取得回执。发布新规则后，两处状态均变为 `out_of_date`。只同步第一处并重启 Hub，第一处仍为 `current`，第二处保留原回执及过期状态。请求和响应均使用工作区摘要。
+
+实际 CLI 写完规则后才提交报告。故障注入在 Hub 提交后断开连接，CLI 带原请求 ID 重试，版本仍为 1。再次执行同步使用已有回执，保留原文件。MCP 验证过期清单拒绝、旧请求同参回放、同键异参拒绝、跨项目拒绝，以及同机器不同工作区的隔离。只读凭证可完成本地文件同步，Hub 回执入口返回 `FORBIDDEN`。
+
+```sh
+(cd mantis && go test -race ./hub -run '^TestRuleSyncReceipt_' -count=1 -v)
+(cd mantis && go test -race ./cmd/mantis-hub -run '^TestRuleSync_RecoversACommitted' -count=1 -v)
+```
+
+[SQL 29 验收证据](../../../docs/mantis/verification.md#sql-29-工作区规则同步回执)
+
+## Planner 规则授权与会话提醒
+
+2026-12-01 使用 SQLite SQL 30。真实 MCP 会话验证按规则集、动作和通道授权。仅有 MCP 草稿授权时，相同规则的 REST 写入被拒绝。仅有 REST 覆盖授权时，MCP 写工具不可发现，直接写也被拒绝。发布规则仍需 Owner。授权撤销后同一会话拒绝读取和写入原草稿。SQL 29 迁移夹具保留既有审计与 Agent 权限。轮换后旧凭证写入被拒，新凭证继承授权。
+
+两个 Hub 进程和 Chromium 验证管理台同步状态。用真实 `rules-sync` 写入并确认 `AGENTS.md`。另一实例发布新规则后，Owner 的打开页面显示过期和新规则内容。再次同步后，提示自动清除。只读 Agent 看不到其他 Agent 工作区，报送身份撤销后则显示无法核对。
+
+MCP `hub-resume` 返回任务和目标的当前摘要。把旧摘要传入同一会话，可在恢复时收到提示，stdio 子进程也返回同一状态。MCP `next_task` 的同键重放保留原租约，并读取当前规则。使用旧摘要调用 `heartbeat` 得到 `rules_changed: true`，换用当前摘要后返回 `false`。模板渲染失败时，续租响应仍成功并携带 `rules_error`。
+
+```sh
+(cd mantis && go test -race ./hub -run '^(TestRuleGrant_|TestRuleSyncReceipt_|TestMCPSession_)' -count=1 -v)
+(cd mantis && go test -race ./cmd/mantis-hub -run '^TestStdioProxy_RefreshesToolDiscovery$' -count=1 -v)
+make mantis-build
+node e2e/mantis/hub-realtime-ui.mjs bin/mantis/mantis-hub mantis/web/dist
+```
+
+[SQL 30 构建与回归证据](../../../docs/mantis/verification.md#sql-30-planner-规则授权与变更提醒)
+
+## MUI 规则管理验收
+
+两个实际 Hub 进程共用隔离 SQLite SQL 30。Chromium 中 Owner 新建规则集，通过目录中的 Markdown 编辑器保存草稿并发布 v1。Owner 将规则集固定在 v1，设置优先级、模板变量与覆盖。Hub 实际渲染包含模板值。Owner 再把引用切换为跟随最新并移除，列表和 API 结果一致。切换仓库并保存覆盖后，仅该仓库的渲染包含新增规则。
+
+REST 授权的 Planner 可打开指定草稿、保存下一版，无发布入口。Owner 并排对比原发布与 Planner 草稿。只读身份通过同一规则集读取 v1，页面没有草稿正文或编辑入口。撤销授权后，已打开的 Planner 页面撤下原草稿。后端并发测试拒绝发布已变化的草稿，也拒绝覆盖已变化的引用。相同发布请求重放返回原回执。
+
+macOS 调试应用包通过签名核对。实际启动 WebView 连接包内 Hub，在隔离目录建库、发布并固定规则，重启后读回。Rust 测试验证本地桥接允许规则管理所需的精确路由，并拒绝相似路径。页面操作由 Chromium 验收，macOS 烟测覆盖包启动、桥接连接、服务 API 和数据持久化。
+
+```sh
+(cd mantis && go test -race ./hub -run '^(TestRuleManagement_|TestMCPRuleSet_|TestRuleGrant_)' -count=1 -v)
+make mantis-build
+node e2e/mantis/hub-realtime-ui.mjs bin/mantis/mantis-hub mantis/web/dist
+(cd mantis/web/src-tauri && cargo test --locked)
+make mantis-package-desktop MANTIS_TAURI_FLAGS='--debug --bundles app'
+```
+
+[当前构建证据](../../../docs/mantis/verification.md#mui-规则集编辑与项目配置)
+
+## 桌面凭证和离线验收
+
+实际签名的 macOS 调试应用包使用隔离数据目录和模拟 Owner Token。原生 WebView 连接包内 Hub 后，原 `owner.token` 已移除，钥匙串存在同一目录对应的凭证。使用原 Token 仍能调用 Hub 并新建项目。应用重启后再次使用原 Token，可查询先前创建的数据。测试只清理自己的临时目录与钥匙串项。
+
+2026-12-02 用 SQL 37 应用包再次执行钥匙串、WebView 和重启验收。将 PATH 限为 `/usr/bin:/bin`，启动后无需外置 Hub 或 Docker 命令。Rust 8 项及 Chromium 双 Hub 离线恢复测试通过。
+
+Rust 复验钥匙串不可写时保留旧文件，核对成功后迁移并重读。团队地址保存测试使用实际本地文件，另一个设置实例从该文件读回部署路径，查询和片段未进入配置。团队窗口依旧与本地凭证桥接隔离。浏览器离线验收从已打开新建项目对话框开始。断网后对话框及写入口移除，任务概况可读，联网后从服务读取期间新增的任务，写入口恢复。
+
+```sh
+(cd mantis/web/src-tauri && cargo test --locked)
+make mantis-package-desktop MANTIS_TAURI_FLAGS='--debug --bundles app'
+python3 e2e/mantis/desktop-keychain.py mantis/web/src-tauri/target/debug/bundle/macos/Mantis.app
+node e2e/mantis/hub-realtime-ui.mjs bin/mantis/mantis-hub mantis/web/dist
+```
+
+[构建和复验记录](../../../docs/mantis/verification.md#macos-钥匙串与只读离线界面)
+
+## 桌面托盘与通知验收
+
+2026-12-01。实际签名的 macOS 调试应用包启动包内 Go Hub 与 SQLite SQL 30。建立两个隔离项目，在启用订阅以前先提交一次审核。原生托盘显示一个待审项。另一个项目有新审核时通知数量保持不变。当前项目领单后，托盘数据刷新为进行中一项、工作 Agent 一个。通过测试库缩短租约，调用真实领单逻辑回收并进入重试上限阻塞。新审核和租约事件各提交一条只含数量的系统通知。
+
+重启同一应用时，已经提交的事件不再产生通知。清除持久订阅后，实际应用仍更新托盘计数，新审核不会提醒。Rust 测试覆盖会话内重放、提交后持久化，以及在同一水位退订再订阅时旧轮询无法提交。
+
+2026-12-01 的 macOS `usernoted` 日志记录到两条应用通知请求，并报告 `authorizationStatus: Denied` 和 `shouldPresent: false`。
+
+2026-12-02 使用 SQL 37 应用包复验通过。重放租约过期、新审核和待批准注册，应用提交三条汇总通知。相同时间窗口内，`usernoted` 为应用标识记录三条 `Presenting`。历史事件、其他项目和退订项目均未触发通知，重启后相同游标继续去重。
+
+```sh
+(cd mantis/web/src-tauri && cargo test --locked)
+make mantis-package-desktop MANTIS_TAURI_FLAGS='--debug --bundles app'
+python3 e2e/mantis/desktop-monitor.py mantis/web/src-tauri/target/debug/bundle/macos/Mantis.app
+python3 e2e/mantis/desktop-monitor.py mantis/web/src-tauri/target/debug/bundle/macos/Mantis.app --require-banner
+```
+
+[构建与系统日志判定](../../../docs/mantis/verification.md#macos-托盘项目订阅与通知去重)
+
+## OpenSpec 多文件导入验收
+
+以下入口演练库内分段暂存、指纹、跨 change 依赖和历史。CLI 从干净 Git 提交读取实际文件，使用唯一匹配的 Git 远端绑定来源。超过 2 MiB 的变更逐文件验证后才允许生成预览。独立审核的加载与回写见 I 组。
+
+```sh
+(cd mantis && go test -race ./... -run 'Test(PlanBundle|PlanStage|ImportPlanBundle)_' -count=1)
+```
+
+[既有 MVP 验收](../../../docs/mantis/verification.md#go-mvp-最终验收索引) · [本变更证据](../../../docs/mantis/verification.md#hub-能力补全与存储解耦首批回归) · [任务清单](tasks.md)
+
+## 项目机器人通知回执
+
+| 检查 | 结果 |
+| --- | --- |
+| 实际 Hub 和平台 HTTP | 使用构建后的 Hub 二进制和真实平台路由。SQLite 和 PostgreSQL 16.15 各启动独立 Hub，PostgreSQL 使用 TLS 1.3 和 `sslmode=verify-full`。 |
+| 入队回执丢失 | 平台持久入队后主动断开连接。中继重启按原事件游标重放，收到同一入队回执。再次启动后不再请求投递。 |
+| 发送与归档 | 平台在隔离库只保留一条投递，测试接收方收到一条固定数量摘要。归档清除正文及接收方，重放仍返回原回执。企业微信发送结果不确定时保留待核对状态。 |
+| 权限与游标 | 无效 Token、只读者、普通成员、外部用户和错误目标项目均被拒绝。Hub 项目只读 Token 可读取授权事件。拒绝超前游标和绑定不一致的水位文件。 |
+
+投递边界使用测试接收端，真实企业通道复验留作开放验收。 [环境和操作](../../../docs/mantis/verification.md#hub-项目机器人通知中继)
+
+## 显式任务笔记回执
+
+| 验收 | 结果 |
+| --- | --- |
+| SQLite 提交后断开 | 注入已提交、响应取消，调用方收到 `COMMIT_UNKNOWN`。重放同键返回初次回执。异参重放返回 `CONFLICT`。 |
+| PostgreSQL 16.15 写入故障 | 向命令回执注入约束冲突，笔记和项目事件随事务回滚。正常请求重放保留原笔记。 |
+| 跨库回执 | 从 SQLite 冻结备份切换到 PostgreSQL，再冻结、封存和激活 SQLite。SQLite 和 PostgreSQL 原生回执都可重放，项目共保留两条笔记事件。 |
+| 启动审计 | SQL 039 保留 SQL 038 账本。删除回执类型约束后，审计拒绝启动。 |
+| Rust SDK | HTTP 夹具核对原始 `request_id`、租约代次和笔记字段。 |
+
+[验收入口与配置](../../../docs/mantis/verification.md#显式任务笔记回执与跨库往返)
+
+## 任务检查点回执
+
+| 验收 | 结果 |
+| --- | --- |
+| 已提交响应中断 | SQLite 注入提交后断连，返回 `COMMIT_UNKNOWN`。更晚的检查点保存后，重放仍返回原检查点和期限。 |
+| 输入和租约 | 原键改动内容返回 `CONFLICT`。迁移后原租约可取回已提交回执，原租约发起新写入返回 `LEASE_LOST`。 |
+| PostgreSQL 写入失败 | 在回执写入处注入失败，检查点、租约和项目事件保持在上次成功状态。 |
+| 跨库历史 | SQLite 和 PostgreSQL 的检查点回执随 SQLite → PostgreSQL → SQLite 移动。重放后保留两个历史版本。 |
+| 迁移审计 | SQL 040 保留 SQL 039 账本。将约束替换为 SQL 039 的原有类型后，审计拒绝启动。 |
+| Rust SDK | HTTP 夹具核对请求 ID、租约代次和检查点内容。 |
+
+[验收入口与记录](../../../docs/mantis/verification.md#任务检查点回执与跨库往返)
+
+## 心跳与进度回执
+
+| 验收 | 结果 |
+| --- | --- |
+| SQLite 提交后断连 | 返回 `COMMIT_UNKNOWN`。虚拟时钟跨过十分钟后重放，仍为原期限和一条进度笔记。异参复用同键返回 `CONFLICT`。 |
+| 新心跳 | 使用新键，正常续租并在允许的窗口追加进度。省略键的旧调用保留原行为。 |
+| PostgreSQL 写入失败 | 回执失败时，租约、在线状态和进度笔记保持在先前提交状态。 |
+| 双向切换 | SQLite 和 PostgreSQL 的心跳回执在切换后均可读取。旧租约使用新键发起写入返回 `LEASE_LOST`。 |
+| 规则提示 | MCP 重放使用原续租期限，返回当前规则模板错误。 |
+| 迁移审计 | SQL 041 保留 SQL 040 账本，并拒绝缺少心跳回执类型的结构。 |
+| Rust SDK | 本地 HTTP 夹具验证请求 ID、租约代次、进度和可选规则基线。 |
+
+[验收入口](../../../docs/mantis/verification.md#显式心跳与进度回执)
+
+## Agent 注册审批回执
+
+| 验收 | 结果 |
+| --- | --- |
+| SQLite 审批后断连 | 返回 `COMMIT_UNKNOWN`，同键重放原结果。领取凭证后仍可取回原审批回执，申请保持已领取。 |
+| PostgreSQL 回执失败 | 待审批状态与项目审批事件一并回滚。 |
+| 跨库往返 | SQLite 批准和 PostgreSQL 拒绝回执都可从迁移后的 SQLite 继续重放。 |
+| 异参和授权 | 同一键改动决定返回 `CONFLICT`。审批仍按项目 Owner 授权。 |
+| 客户端 | SQLite 和 PostgreSQL 均在真实 Chromium 验证已批准后断线。两次请求使用同一标识。申请人领取凭证后，CLI 复用同一键仍返回原批准回执。 |
+
+[验收入口](../../../docs/mantis/verification.md#agent-注册审批回执)
+
+## Agent 注册申请提交回执
+
+| 验收 | 结果 |
+| --- | --- |
+| SQLite 提交后断连 | 保存一次申请和项目事件。已消费的注册码配合原证明和原标识可取回原编号。 |
+| 请求校验 | 错误证明和新申请键返回 `UNAUTHORIZED`。原证明配合原键更改名称返回 `CONFLICT`。 |
+| 邀请到期 | 精确重放可读取原编号，新申请仍要符合注册码有效期。 |
+| PostgreSQL 并发提交 | 同一请求的两个并发调用返回同一编号。回执失败时，待审批申请和注册码消费一起回滚。 |
+| 跨库往返 | SQLite 和 PostgreSQL 的原编号随回执迁移，错误证明仍被拒绝。 |
+| CLI 与审批 | 两种 Hub 后端在真实 Chromium 场景中通过 CLI 两次提交同一申请。编号一致，后续审批和领证正常。 |
+
+[验收入口](../../../docs/mantis/verification.md#agent-注册申请提交回执)
+
+## Agent 注册领证回执
+
+| 验收 | 结果 |
+| --- | --- |
+| SQLite 提交后断连 | 返回 `COMMIT_UNKNOWN`，响应不带凭证。用原证明和请求 ID 重试，取回同一凭证与到期时间。项目事件只有一条 `registration_claimed`。 |
+| 保密与恢复期限 | 持久回执为密文。错误证明返回 `UNAUTHORIZED`，更换请求 ID 返回 `CONFLICT`。登记到期后即使凭证仍能认证，领证恢复也会拒绝。 |
+| PostgreSQL 回执写入故障 | Agent、登记状态和项目事件一并回滚。恢复正常后可使用新的请求 ID 成功领取。 |
+| 跨库往返 | SQLite 和 PostgreSQL 签发的凭证均可在切回后的 SQLite 取回。撤销 Agent 后，同一领取请求返回 `CONFLICT`。 |
+| CLI 与 Chromium | 两种后端均在 Chromium 审批，由 CLI 使用同一请求 ID 领证两次。凭证和到期时间一致。轮换宽限内，旧凭证可认证，原领证请求返回 `CONFLICT`。 |
+
+[验收入口](../../../docs/mantis/verification.md#agent-注册领证回执)
+
+## Agent 凭证续期回执
+
+| 验收 | 结果 |
+| --- | --- |
+| SQLite 提交后断连 | 返回 `COMMIT_UNKNOWN`。将服务时钟拨快一小时后用同一请求重试，取回原到期时间与代次。项目只有一次续期事件。 |
+| 输入与授权 | 同一键改变有效期返回 `CONFLICT`。Agent 尝试重放 Owner 的回执返回 `FORBIDDEN`。 |
+| PostgreSQL 回执写入失败 | 原凭证到期时间与审计事件均保持原状。更换请求 ID 后可成功续期。 |
+| 双向切换 | SQLite 生成的续期回执可在 PostgreSQL 重放。两种后端的原结果都可以在迁回 SQLite 后取回。 |
+| 实际客户端 | Chromium 在两种后端提交后丢弃首次响应。再次确认使用同一个请求 ID，CLI 按同一键取回与首次响应一致的元数据。 |
+
+[验收入口](../../../docs/mantis/verification.md#agent-凭证续期回执)
+
+## Agent 凭证轮换回执
+
+| 验收 | 结果 |
+| --- | --- |
+| SQLite 提交后断连 | 返回 `COMMIT_UNKNOWN`，响应不带 Token。同键重试返回首次签发的 Token、代次和日期。只写一条轮换事件。 |
+| 恢复条件 | 改变输入参数或 Owner 凭证、再次轮换、撤销或到期均使原回执返回 `CONFLICT`。即使旧凭证在宽限期仍可认证，旧回执也无法取回它。 |
+| PostgreSQL 回执写入故障 | 原凭证到期时间与状态保持，未新增代次和审计事件。 |
+| 双向切换 | 两端生成的加密回执都能在迁回 SQLite 后重放。撤销迁回的 Agent 后无法再次取回 Token。 |
+| Chromium 与 CLI | 在两种后端提交后丢弃管理页面的响应。页面复用请求 ID，CLI 取回同一 Token、代次及到期时间。再次轮换后，CLI 以旧请求重试得到 `CONFLICT`。 |
+
+[验收入口](../../../docs/mantis/verification.md#agent-凭证轮换回执)
+
+## 文档上传回执
+
+2026-12-02。SQLite 3.51.2 SQL 053 与 PostgreSQL 16.15 SQL 041 使用同一 Hub 构建 `3704c250a68675a81fd028c3d43ac192f7ad71d7cdc02a09d124364fc1a9e9e6`。复用现有回执表，无新增 SQL 迁移。
+
+| 验收 | 结果 |
+| --- | --- |
+| SQLite 提交后断线 | 真实 SQLite 驱动先提交，再向调用方返回连接错误。Hub 返回 `COMMIT_UNKNOWN`。同键重试读回版本 1，数据库保留一个版本、一条事件和一个回执。回执没有正文或 Base64 内容。 |
+| 双实例写入 | 两个 Hub 用相同请求 ID 并发上传得到同一回执。新请求推进到版本 2，旧请求仍返回版本 1。同键异参返回 `CONFLICT`。只读或撤销身份无法重放，接力前的任务租约返回 `LEASE_LOST`。两库各通过 6 组合同，失败与跳过均为 0。 |
+| PostgreSQL 失败回滚 | 在回执 INSERT 注入 `23514`。文档、事件和回执计数保持为零。删除故障夹具后，原请求成功写入版本 1。 |
+| 双向切换 | 四个 SQLite 原回执在 PostgreSQL 激活后重放。再加三个 PostgreSQL 原生回执，迁回 SQLite 后通过 REST 重放全部七个。用 MCP 重放原生版本，异参 REST 重放被拒。 |
+| Rust SDK | `put_document_with_request_id` 的 HTTP 测试核对请求 ID、租约凭证和文档参数。原 `put_document` 入口仍可使用。 |
+
+Go 全量回归、构建、vet 和 lint 通过。SQLite 断线用例通过竞态检查，PostgreSQL 真库脚本包含带竞态检查的存储集成套件。Rust SDK 的 16 项默认测试、检查、lint 和格式校验通过。需要完整 Runner 环境的 Rust 集成测试仍保留独立入口。GitHub 工作流现要求至少 6 项通过，托管执行仍待验证。
+
+## 记忆写入回执
+
+2026-12-02。SQLite 3.51.2 SQL 053 与 PostgreSQL 16.15 SQL 041 使用同一 Hub 构建 `c138e7f6908c16850eaae477efe105f3e62498e684f0daafe2ed85d6a2fc692b`。两库共用现有命令回执表，无新增迁移。
+
+| 验收项 | 结果 |
+| --- | --- |
+| SQLite 提交后断线 | 真实驱动完成提交后模拟连接终止。Hub 返回 `COMMIT_UNKNOWN`。重试读回原版本，数据库只有一条记忆修订、一条检索变更和一条回执。持久回执只有元数据。 |
+| 两库双 Hub | 同键并发提交返回同一版本。后续写入不改变原回执。同键异参返回 `CONFLICT`，只读身份或已撤销凭证被拒，任务接力前的租约返回 `LEASE_LOST`。 |
+| 删除边界 | 原版本删除后，重放返回 `NOT_FOUND`。同一记忆重建为更新版本，原版本仍不能通过旧回执访问。 |
+| PostgreSQL 原子回滚 | 在回执 INSERT 注入 `23514`。记忆修订、事件、搜索 outbox 和回执计数保持原值。撤掉夹具再重试，写入版本 1。 |
+| 双向切换 | SQLite 原生回执在 PostgreSQL 重放，PostgreSQL 原生回执与源回执随反向迁移进入 SQLite。复验 REST、MCP 原请求重放及异参冲突。 |
+| Rust SDK | 新方法 `save_memory_with_request_id` 的 HTTP 测试核对请求 ID、版本条件和租约凭证。17 项默认测试通过，原生与 Wasm 编译检查通过。 |
+
+两个引擎分别在本地双 Hub 环境通过 7 组存储合同。失败和跳过均为 0。Go 全量测试、记忆相关竞态测试、构建、vet、lint、Rust 格式检查和 OpenSpec 严格校验通过。GitHub 托管执行仍待验证。
+
+## 独立 Agent 凭证签发回执
+
+2026-12-03。独立签发可通过 REST、Streamable HTTP 和 stdio MCP、CLI、管理台及 Rust 和 TypeScript SDK 传递稳定 `request_id`。SQLite 3.51.2 SQL 053 和 PostgreSQL 16.15 SQL 044 复用现有回执表。
+
+| 场景 | 结果 |
+| --- | --- |
+| SQLite 提交应答丢失 | 真实事务提交后由驱动夹具断开。首次请求返回 `COMMIT_UNKNOWN`，原请求取回原 Token、ID、代次和有效期。数据库仅有一枚独立凭证、一条事件和一条密文回执。虚拟时钟到期后拒绝恢复。 |
+| 真实双实例 | REST 与 stdio MCP 并发同一请求得到同一凭证，CLI 重放同一结果。将目标改到 Agent 的另一个合法项目返回 `CONFLICT`。目录和审计不含凭证，撤销后无法取回。 |
+| PostgreSQL 原子回滚 | 注入回执写入失败，已写的凭证和审计事件均回滚。随后可正常签发并按原请求取回。 |
+| 双向切换 | SQLite 签发回执在 PostgreSQL 正式激活后可重放。两份源和原生回执随反向切换进入 SQLite，重复请求取回原凭证。返回后的单独撤销使原回执无法恢复凭证。 |
+| ScyllaDB 源投影 | 模拟源丢失 CAS 应答后用同键恢复同一凭证。PostgreSQL 真库激活后可取回同一原凭证。原主项目中签发的独立凭证仍标记独立，单独撤销后重试被拒。真实 ScyllaDB 集群另行验收。 |
+| SDK 与管理台 | Rust 和 TypeScript 的普通与资源限定签发方法均传递原请求 ID。SQLite 和 PostgreSQL 的 Chromium 用例在库已完成提交后阻断第一份 HTTP 响应，管理台重试使用原请求并显示原凭证。 |
+
+两库双进程存储合同各通过 7 项，0 失败、0 跳过，均通过 CI 报告校验。SQLite 构建摘要为 `7d3dc719b2adef8ad09dd2a684049540240a1071b7359f0d72d669f3543a311a`，PostgreSQL 构建摘要为 `956180408a727f299df10863dd356cfe6baef62976d7c078fd909bf3b801d7ff`。Go 普通测试、签发断连竞态测试、构建、vet 和 lint 通过。Rust 18 项库测试、Clippy 和 Wasm 检查通过。TypeScript 10 项测试与应用构建通过，独立的执行平台在线合同按环境变量启用。
+
+## MongoDB 拓扑探测与开发夹具
+
+2026-12-02。`mantis-hub db-probe -driver mongodb` 接入 Go Driver v2.5.0。代码校验主节点拓扑，再以 `snapshot` 读关注级别和 `majority` 提交选项执行只读事务。诊断入口不执行迁移。实际连接及写入能力仍按第 6 节最后一批验收。 [MongoDB 事务](https://www.mongodb.com/docs/drivers/go/current/crud/transactions/)
+
+| 离线验收 | 结果 |
+| --- | --- |
+| 拓扑 | 验证真实 BSON 字段解码。接受带逻辑会话的单成员主节点，拒绝独立节点、错误副本集、非主节点、分片路由及缺少会话。区分报告的数据成员和仲裁成员。 |
+| 连接与安全 | 非环回明文、关闭证书校验、直连和负载均衡模式被拒。环回发现不能转向非环回地址。本机无响应 TCP 夹具验证请求截止时间和诊断脱敏。 |
+| 驱动命令 | Go Driver 的模拟部署观察到应用库 `find` 和 `commitTransaction`。核对快照读取、`majority` 提交选项及无写入命令。 |
+| 夹具配置 | `dev` 提供一个成员。`election` 提供同容器三个成员及降级换主脚本。通过 Bash 语法和 Compose 配置检查。真实启动、选举以及多主机 TLS 故障域仍待验证。 |
+| 已支持后端回归 | Mantis Go 全量测试、构建、vet、lint 和探测相关竞态测试通过。同一新构建通过 SQLite 7 组双 Hub 存储合同。 |
+
+使用 [MongoDB 夹具说明](../../../mantis/deploy/mongodb/README.md) 复测开发拓扑。团队后端的启用由写入合同、迁移账本及生产拓扑验收共同决定。
+
+## MongoDB 任务提交与项目事件
+
+2026-12-02。MongoDB Go `Store` 已实现显式集合准备、Owner 初始化、项目创建、Agent 签发和停用、批量建单及项目事件分页。现阶段从原生适配器调用，Mantis 的 MongoDB 业务服务接线和真实发布门禁仍待完成。
+
+| 离线验证 | 结果 |
+| --- | --- |
+| 批量建单 | Go Driver 模拟部署观察到凭证、身份、项目的写入边界，以及任务、依赖、事件、分条回执和回执头共用一个事务编号。核对了 `snapshot` 读取和 `majority` 提交。 |
+| 请求重放 | 同键同摘要返回原模型。异参冲突。重放不向任务、依赖、业务事件和游标追加写入。 |
+| 故障分类 | 模拟回执写入失败时观察到 `abortTransaction`，调用方无任务结果。模拟未知提交时返回 `COMMIT_UNKNOWN`，可用同键再次对账。 |
+| 身份与分页 | 阻止停用身份重放请求。验证撤销和任务写入定位到同一身份记录。事件读取按租户、项目、游标排序和限制条数。 |
+| 已支持后端 | SQLite 新构建通过 7 组双 Hub 合同。Go 全量测试、MongoDB 模拟测试的竞态检查、构建、vet、lint、OpenSpec 严格校验通过。 |
+
+此记录来自 BSON 驱动模拟。副本集真实事务可见性、并发授权撤销、索引建库、重试及容量在最终阶段验收。 [MongoDB Go 事务](https://www.mongodb.com/docs/drivers/go/current/crud/transactions/)
+
+## MongoDB 领单与租约回收
+
+2026-12-03。MongoDB 原生适配器接通 `storage.TaskClaims`。证据来自 Go Driver 模拟部署的命令监视与指定响应。
+
+| 场景 | 结果 |
+| --- | --- |
+| 指定领单 | 获得凭证、Agent、项目授权和项目写入栅栏，使用主节点时间分配 30 分钟租约。只读角色及获取项目栅栏后已过期的凭证均被拒。 |
+| 队列领单 | 候选查询按项目和标签过滤，按优先级、重试与创建顺序排序。依赖未满足时跳过候选。 |
+| 到期接力 | 在同一事务回收原租约并颁发下一代。退出旧租约时清除摘要，达到尝试上限后置为阻塞。 |
+| 原子提交 | 租约、项目游标、事件与加密回执使用同一事务，观测到 `snapshot` 和 `majority`。模拟提交应答丢失返回 `COMMIT_UNKNOWN`，不返回未确认租约。 |
+| 重放 | 同键重放尚有效的原租约或原空结果。异参返回 `CONFLICT`，租约代次已变更返回 `LEASE_LOST`。 |
+
+MongoDB 包通过 Go 竞态测试，Mantis 模块全量普通测试、构建、vet、lint 和 OpenSpec 严格校验均通过。同一构建的 SQLite 3.51.2、SQL 053 双进程存储合同 7 通过、0 失败、0 跳过。MongoDB 业务服务接入、领单候选索引、审核，以及真实副本集互斥和切主验收仍按第 6 节跟踪。
+
+## MongoDB 续租与恢复票据
+
+2026-12-03。MongoDB 原生适配器新增普通续租、带请求键的续租和同 Agent 票据恢复。以下证据来自 Go Driver 模拟部署和命令监视。
+
+| 场景 | 结果 |
+| --- | --- |
+| 续租与进度 | 提高租约期限并保持原代次。保留已更晚的期限。近期已有同 Agent 进度时不重复记录。活动、期限、适用的进度事件和回执共享事务。 |
+| 重放与撤权 | 同键返回原期限和进度。异参返回 `CONFLICT`。撤权的身份无法读回执，旧代次请求不能续租。 |
+| 事务故障 | 注入回执写入失败后观察到中止事务。模拟续租或票据消费的提交应答丢失，返回 `COMMIT_UNKNOWN`，调用方没有未确认结果。 |
+| 发放票据 | 绑定当前持有人、租约及项目授权代次。票据有效期受两分钟、原租约和签发凭证的最短期限约束。 |
+| 同 Agent 恢复 | 轮换租约凭证，代次只推进一次，尝试次数保持。重试验证所存脱敏回执和当前租约。授权代次变更或票据超期时返回 `LEASE_LOST`。 |
+
+Go 全量普通测试、MongoDB 包竞态测试、构建、vet、lint 和 OpenSpec 严格校验通过。SQLite 3.51.2、SQL 053 双进程合同 7 通过、0 失败、0 跳过。启动服务入口、审核、真实副本集的并发恢复与切主演练继续由第 6 节跟踪。
+
+## MongoDB 交接与续领
+
+2026-12-03。MongoDB 原生适配器实现 `TaskLeases` 全部方法。以下交接证据来自 Go Driver 模拟部署及 BSON 命令监视。
+
+| 场景 | 结果 |
+| --- | --- |
+| 提交待审 | 在一个事务内发布待审状态和提交修订、保存检查点和交接笔记、追加事件、移除任务租约摘要和恢复票据。提交来源保留 Agent 与凭证摘要。 |
+| 续领应答未知 | 驱动观测到原交接先提交，续领随后启动独立事务。续领应答丢失返回 `COMMIT_UNKNOWN`，不返回未确认凭证。 |
+| 重放与补做 | 从两种实际写入命令捕获原 BSON 回执。补做未开始的续领，或重放已提交的续领，两者都保留同一交接结果。 |
+| 续领已失效 | 当续领租约代次已变化时，保留原交接结果并返回 `NextLeaseLost`，不返回旧凭证。 |
+| 权限与失败 | 仅允许某任务交接的凭证不能开启队列续领或保存检查点。模拟回执写入失败后观察到中止事务。 |
+
+Go 全量普通测试、MongoDB 包竞态测试、构建、vet、lint 和 OpenSpec 严格校验通过。SQLite 3.51.2、SQL 053 双进程存储合同 7 通过、0 失败、0 跳过。真实副本集上的并发交接、Hub 服务接入及审核决定与 `tasks.md` 回写继续按第 6 节验收。
+
+## MongoDB 检查点与目录升级
+
+2026-12-03。驱动模拟核对原生检查点和 BSON 迁移 002。迁移 002 清单 SHA-256 为 `f1fe3eb9793d1beffc86679ab8601d5eb210e03a3207b989f6556581b06e4605`。
+
+| 场景 | 结果 |
+| --- | --- |
+| 追加版本 | 当前持有人保存版本 3。不可变历史、任务最新版本、同代次续租、活动、事件和回执共享事务。 |
+| 故障与重放 | 同键返回原版本。异参、旧租约代次被拒。回执失败使事务中止，未知提交不返回未确认的版本。 |
+| 查询与隔离 | 只读 Agent 可查本项目最新检查点和历史摘要。分页使用排除式版本游标。跨项目访问和缺失的历史版本均被拒绝。 |
+| 升级中断 | 从 001 已确认、002 已准备状态继续。保留 001 校验和与集合校验器。补建历史集合、四组索引并确认 002。 |
+| 账本与重复启动 | 拒绝跳号和前一版尚未确认的后续版本。再次升级只读取账本、集合和索引。 |
+
+Go 全量普通测试、MongoDB 包竞态测试、构建、vet、lint 和 OpenSpec 严格校验通过。SQLite 3.51.2、SQL 053 双进程存储合同 7 通过、0 失败、0 跳过。真实 MongoDB 副本集迁移、候选索引的查询计划及 Hub 服务验收仍按第 6 节跟踪。
+
+## MongoDB 审核与回写登记
+
+2026-12-03。MongoDB 原生适配器实现单项与批量审核。证据来自 Go Driver 模拟部署及 BSON 命令监视。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 审核角色与修订 | 提交人自审被拒。批量审核逐项提交，有效修订可批准，已过期修订单独返回冲突。 |
+| 批准与待回写 | 任务状态、审核记录、项目事件、待回写项和审核回执同事务发布。待回写项包含租户、项目、change、任务键和审核修订。 |
+| 打回接力 | 原提交 Agent 保留 60 分钟优先领取窗口。具体任务凭证有效才保留优先权。进行中或待审的下游收到依赖提示，原租约保留。 |
+| 审核对账 | 原请求重放原结果，异参返回冲突。回执写失败时中止事务。提交应答未知返回 `COMMIT_UNKNOWN`，允许凭原请求 ID 对账。 |
+| BSON 003 升级 | 002 已确认、003 已准备时可续跑。旧版校验和不变，003 仅创建待回写集合及所需索引。重复升级只读审计。003 摘要为 `4a317932cc026ac02ace12e63ce7e71e213f5d83899f9f56a096b4efd6903672`。 |
+| 已支持后端回归 | 同一构建的 SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态测试、Hub 构建、vet 和 golangci-lint 通过。SQLite 回归构建摘要为 `3c71c6b7dc5b77bace3f2f895b61f094090a2d97e734b9a70b53ff15fc342a7b`。第 6 节继续跟踪 MongoDB 待回写清单、实际写入 `tasks.md` 后的确认、Hub 服务接入和真实副本集验收。
+
+## MongoDB 清单导入与回写确认
+
+2026-12-03。MongoDB 原生适配器新增项目仓库绑定、OpenSpec 清单导入、待回写查询、冲突与确认回执。数据库命令使用 Go Driver 模拟部署，文件测试使用真实临时工作区。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 仓库与导入 | 相同仓库坐标返回已有 ID。清单将源文件摘要、任务指纹、顺序和依赖写入同一项目事务。相同条目重导保持状态，修改任务文字或遗漏已导入条目时整批拒绝。 |
+| 工作区回写 | 测试从 `tasks.md` 导入两项顺序任务。批准第一项后，工作区工具只修改第一项的勾选标记，保留第二项及 CRLF 换行。确认回执的 SHA-256 与实际写入文件一致。 |
+| 错误与恢复 | 来源摘要过期或批次中任一批准修订不匹配时，在更新任务前中止。冲突保留待办。成功确认同事务更新任务、发布事件、删除待办并保存回执。原确认 ID 支持跨有效 Owner 凭证重放，异参返回冲突。 |
+| BSON 004 升级 | 从 003 已确认、004 已准备状态续跑，保留 001 至 003 的原校验和，创建仓库集合与索引。重复升级只读审计。004 摘要为 `d032f850d84d6fc4decb1813cde698323e2f2ac52c28a91ff375747705bbf31a`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态测试、Hub 构建、vet 和 golangci-lint 通过。SQLite 回归构建 SHA-256 为 `7a6bfac6ab916814938461d1aa25b1a7fa3c19707f0402360c5ffc5f2f231f95`。MongoDB 的 Hub 服务接入、真实副本集、并发写入与切主仍按第 6 节验收。
+
+## MongoDB 运行时身份与任务查询
+
+2026-12-03。MongoDB 原生适配器新增传输认证、项目可见范围、任务和恢复视图、项目快照与 Agent 状态。数据库命令使用 Go Driver 模拟部署。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 凭证与授权 | 传输认证核对租户、凭证频道、Agent 和有效项目授权。业务查询写入与撤权共用的授权栅栏。只有单任务权限的凭证可读授权任务，无法读取另一任务或整个项目快照。 |
+| 项目与事件 | 工作凭证的项目查询限定在当前授权项目。任务概要、当前依赖和事件游标在同一快照读取。模拟缺失依赖时整份快照失败。项目事件页校验租户、项目和游标顺序。 |
+| 任务恢复 | 恢复视图按主节点 `$$NOW` 核对当前持有者和租约有效性，限制返回的备注数。身份报告返回有效租约引用及最近打回意见。更新机器和模型元数据时保留原心跳。 |
+| Agent 状态 | 按授权快照读取身份、有效凭证和任务租约，区分执行中、在线、离线及停用。 |
+| BSON 005 升级 | 模拟从 004 已确认、005 已准备续跑。旧校验和保留，005 安装四组查询索引，重复执行为只读审计。005 SHA-256 为 `331f05767afb826338a4f6b3de0a5277aa658232562bb5fa9c6c562bac7b481c`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态测试、Hub 构建、vet 和 golangci-lint 通过。SQLite 回归构建 SHA-256 为 `6f844b2e14071e7ea42ed522f3c24b5396d0ebd1d8218c94d02c7656e47fbe8a`。MongoDB 完整凭证生命周期、Hub 服务接入、真实副本集、并发撤权和事件订阅仍待相应验收。
+
+## MongoDB 凭证生命周期与项目撤权
+
+2026-12-03。MongoDB 原生适配器接入独立凭证、主凭证、Agent 停用和项目授权变更。数据库命令使用 Go Driver 模拟部署。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 独立签发与对账 | 授权记录保存凭证摘要。签发、项目事件和加密回执同事务。原请求重放复核原凭证、有效期和授权代次，异参及已撤凭证返回冲突。未知提交只返回对账提示。 |
+| 主凭证轮换与续期 | 轮换最多保留一枚有效前代，宽限期受原到期时间限制。有效原请求重放同一凭证。续期只延长有效期并返回原续期元数据。 |
+| 单凭证及整 Agent 撤销 | 单凭证撤回按身份和凭证 ID 精确匹配，重复撤销不重复发布事件。停用 Agent 同时撤回各项目凭证，推进项目授权代次以失效旧恢复票据。 |
+| 项目撤权与重新授权 | 项目授权更新核对版本。撤权原子推进对应代次并撤回该项目凭证。重新授权后旧代次仍失效，主项目凭证仍可认证。 |
+| BSON 006 升级 | 从 005 已确认、006 已准备状态续跑。保留旧版校验和，安装三组索引并支持重复审计。遗留首枚凭证兼容读取为代次 1。006 SHA-256 为 `7ef17ce35bbb8c0c579045e48a30ea6bc1b559fe24854fabaca8f5ac5451ec46`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态测试、Hub 构建、vet 和 golangci-lint 通过。SQLite 回归构建 SHA-256 为 `f5631d74c7c389e2f8a6a4c611532a2553cc72ade1e2a650dccd1cd7b63b7e32`。MongoDB Hub 服务接入、真实副本集上的并发撤权、迁移和订阅终止仍按第 6 节验收。
+
+## MongoDB 任务操作与依赖覆盖
+
+2026-12-03。MongoDB 原生适配器新增显式释放、备注、版本化任务编辑、依赖变更及队列重排。MongoDB 侧使用 Go Driver 模拟部署。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 释放与原回执 | 清除当期租约摘要和恢复票据，保留检查点，任务回到待办。原因、事件与回执同事务。重放先检查当前权限，再返回原结果，未读取或更新后继租约。旧代次释放被拒绝。 |
+| 备注与续租 | 正在执行的 Agent 备注核对活动租约。在同一事务续租、更新活动并记录备注、事件及回执。过期租约被拒绝，提交应答丢失时返回 `COMMIT_UNKNOWN`。 |
+| 任务编辑与排队 | 元数据编辑拒绝过期版本和未经支持的手动状态。重排核对待移动项和锚点版本，批量更新移动范围内的复合位置及版本。 |
+| 依赖与重导 | 递归循环检查限定有效边及租户、项目。停用 OpenSpec 依赖保留来源记录。重导使用来源记录校验声明，返回的有效依赖继续排除该覆盖。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态测试、Hub 构建、vet 和 golangci-lint 通过。SQLite 回归构建 SHA-256 为 `cc1f0a1a9ebea9b2d83ba8b4c27e5c275f2a5474870f2116f13394532e118b28`。MongoDB 外部 Runner 占用保护、Hub 服务接入及真实副本集上的并发验收仍按第 6 节跟踪。本轮沿用 BSON 006。
+
+## MongoDB Runner 派发与占用保护
+
+2026-12-03。MongoDB 原生适配器接入手动 Runner 派发、持久出站队列、结果核对与 Owner 控制。MongoDB 命令使用 Go Driver 模拟部署。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 手动派发 | 启用绑定固定版本，陈旧版本被拒。新租约、尝试占用、派发键和出站工作同事务发布。原请求重用派发键，未知提交不暴露未确认的派发。 |
+| 出站执行权 | Worker 用短租约处理派发，同一活动租约不可重复领取。开始前核对凭证、原任务尝试、租约代次和取消状态。旧出站 Worker 无权开始。 |
+| 执行与迟到结果 | 已验证且仍授权的成功结果将原任务送入审核，写入提交来源、证据并清除占用。Run ID 不匹配拒绝。撤权后的迟到结果保留证据与占用，需 Owner 核对后释放。 |
+| 占用与控制 | 普通领单、回收和 Owner 强制释放不能越过未解决占用。取消意图阻止开始。释放及重试核对派发键、状态、运行及任务尝试，重试拒绝新租约代次。 |
+| BSON 007 升级 | 从 006 已确认、007 已准备状态续跑。保留旧校验和，安装绑定和派发集合与索引，重复升级只读核对。007 SHA-256 为 `e05946152f7c521fa9b1e586d682fedac2969264c80f68dba5b8e1a7db7bd6e3`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态测试、Hub 构建、vet 和 golangci-lint 通过。SQLite 回归构建 SHA-256 为 `82f69a9dfcf278cc5da61999a1751a7a0707967b1b9d3076cca5db9f400c1153`。后续自动派发见下节。
+
+## MongoDB Runner 自动派发与策略核对
+
+2026-12-03。验收使用 MongoDB Go Driver 模拟部署。回归测试先复现有效策略和绑定下确认启动仍返回 `false`，实现后正确放行。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 候选发现 | 按租户、平台与项目游标扫描，跳过绑定版本已变的项目，返回具有有效写授权的候选。 |
+| 自动预占 | 同事务保存租约、任务占用、派发键、目标及策略版本。已有待处理派发或已撤回凭证时跳过。 |
+| 启动保护 | 当前策略和绑定可启动。绑定版本变更拦截旧工作。停用策略递增版本，停用和项目事件在同一事务提交。 |
+| BSON 008 升级 | 从 007 已确认、008 已准备状态续跑，新增候选和待处理查询索引，保留旧版本审计。008 SHA-256 为 `2d325868d51697cecf708871a237a6b6a3916ae2348ee7f9e2a4df596ac87701`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态测试、构建、vet、golangci-lint 和格式检查通过。SQLite 回归构建 SHA-256 为 `2e452c5714859fb3ead89440b22b0c3f8bffb1cbdbe822a58b7441a56d35e8f3`。Hub 服务接入、接真实 Runner 和副本集上的并发与恢复仍由第 6 节跟踪。
+
+## MongoDB 仓库分支清单与权限
+
+2026-12-03。MongoDB 原生适配器接入完整分支观测与仓库级授权。使用 Go Driver 模拟部署。实现前，分支发布、受限读取和权限替换的测试分别在未实现入口触发运行时失败。实现后覆盖以下场景。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 分支观测 | 首次观测按名称排序后完整提交。新版本同时替换默认分支、删除旧分支并更新提交头。旧观测返回 `VERSION_CONFLICT`。 |
+| 受限读取 | Agent 只读取获准的分支与提交头。权限调整后再次读取，未获准的分支和默认分支均被隐藏。 |
+| 权限发布 | Owner 读写完整策略。跨项目授权被拒。策略版本、授权集合和项目事件同事务。 |
+| BSON 009 升级 | 从 008 已确认、009 已准备状态续跑。新增分支清单和分支权限集合，保留 001 至 008 校验和。009 SHA-256 为 `45caf74176b2b5db3a65819cfbdb56e372031b0e174f2388a9890d32ed526079`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态测试、构建、vet、golangci-lint、变更存储包 errcheck 及格式检查通过。SQLite 回归构建 SHA-256 为 `3ac22628b76b1132611af860b316e12f5a7a0141907fe6da66e98f0d7dcffcc1`。后续图谱发布和读权限见下节。
+
+## MongoDB 图谱发布与读取授权
+
+2026-12-03。MongoDB 使用 Go Driver 模拟部署。密文通过本地真实文件写入与回读。编码前的测试复现构建、发布和历史查询入口缺失，以及新密钥登记先于旧密钥核对。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 构建目标 | 初次准备固定分支提交和索引配置，构建与分支期望指针同事务。预期提交过期时返回 `VERSION_CONFLICT`。清单删除分支时同事务删除指针。 |
+| 历史图谱 | 已推进分支后，迟到的有效构建记录为历史快照。真实本地对象为密文，校验摘要与数据库快照一致。 |
+| 默认分支 | 新提交正在索引时，返回观测头和旧的可用快照，并明确标记快照过期。 |
+| 历史授权 | 精确提交只返回由当前授权源分支发布的快照。读取密文、解密和校验后再次核对授权，撤权时返回空内容。 |
+| 密钥核对 | 已登记的旧密钥缺失时拒绝登记新密钥，避免实例只持有局部密钥后继续写入。 |
+| BSON 010 升级 | 模拟从 009 已确认、010 已准备状态续跑并复核结构，保留前九版校验和。010 SHA-256 为 `bce35d06be368007308675ac3ca577d6156f60dc4cf0f5ca21c6cdad8e291d27`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态测试、构建、vet、golangci-lint、MongoDB 包 errcheck 和格式检查通过。SQLite 回归构建 SHA-256 为 `2dc00e2b3d8ed14cf71ead5e31e4e84052056ba4f2f020366d4de7f5616f31db`。Hub 的 MongoDB 启动入口、孤立对象回收、真实副本集和共享卷验收继续由第 6 节跟踪。
+
+## MongoDB Agent 邀请与注册审批
+
+2026-12-03。MongoDB 使用 Go Driver 模拟部署。编码前的测试分别触发提交、审批、领取和到期入口的运行时失败。实现后复验以下场景。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 直接邀请 | 仅保存项目、邀请摘要、流程和期限。直接激活在同一事务消费邀请并创建 Agent、项目授权和凭证。 |
+| 提交与审批 | 同一证明和请求键取回原注册编号。错误证明被拒。Owner 审批同键重放原结果，变更决策被拒。收件箱优先显示待审记录，仅 Owner 可读。 |
+| 凭证领取 | Agent、授权、凭证摘要、注册状态、事件和加密回执同事务。提交结果未知时返回 `COMMIT_UNKNOWN` 且不返回凭证。原请求核对有效期和当前授权后可恢复原凭证。轮换后拦截宽限期内的前代。 |
+| 到期处理 | 选取单个项目，在项目事务内重新核对期限和状态，每批最多 64 项。到期状态与连续事件游标一起提交。 |
+| BSON 011 升级 | 模拟从 010 已确认、011 已准备状态续跑。安装邀请、注册目录及索引，保留前十版校验和。011 SHA-256 为 `dcfde3a5965bf4b4097ec38f7497dfa3de727952dfa46124656859b5513d717b`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态测试、构建、vet、golangci-lint、变更存储包 errcheck 和格式检查通过。SQLite 回归构建 SHA-256 为 `08b8b5e698e101ef3fbb758e4b5631ae5b1cb1ffcbd3de627ff2b274f6a9f84b`。MongoDB Hub 启动及真实副本集验收继续由第 6 节跟踪。
+
+## MongoDB OpenSpec 分段暂存与预览
+
+2026-12-03。MongoDB 适配器通过 Go Driver 模拟部署复验分段暂存、预览和历史。编码前针对暂存登记、分段预览和历史查询的测试均触发未实现入口失败。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 暂存与续传 | 清单与当前版本确定稳定暂存 ID。相同输入重传复用 ID。上传逐文件校验声明路径、长度及 SHA-256。清单和正文均为密文。 |
+| 预览与过期 | 缺文件、错误摘要和过期计划版本均被拒。预览复用实际任务导入的既有任务与依赖校验，预览写入不修改任务和计划。旧版单清单导入会推进当前计划版本。 |
+| 预览重放 | 内联和分段复用同一个预览。已确认预览、链接和临时分块删除同事务发布。重放从保存的加密结果返回，不需要旧上传分块。 |
+| 分块与历史 | 多分块结果使用有序坐标绑定加密，交换分块会被拒。Owner 历史接口只读取作用域内的元数据。 |
+| BSON 012 升级 | 模拟从 011 已确认、012 已准备状态续跑，增加计划暂存、预览、分块及密钥账本，保留前十一版校验和。012 SHA-256 为 `0223e4470b038fd86740fdbefc8f3164de51ee48385773e4547655333f010ab4`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态测试、构建、vet、golangci-lint、变更存储包 errcheck 和格式检查通过。SQLite 回归构建 SHA-256 为 `5c04ed908e53522ba55990787e9ce7562ef072df3e45c122b26167b1d6effcc2`。显式应用、版本化文档、冲突处理、MongoDB Hub 启动和真实副本集验收继续由第 6 节跟踪。
+
+## MongoDB OpenSpec 显式应用与文档版本
+
+2026-12-03。MongoDB 适配器通过 Go Driver 模拟部署复验。编码前，应用原子性和持租约写文档的用例分别在未实现入口触发失败。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 显式应用 | 同一事务更新任务、计划版本和事件，并保存文档修订及加密回执。过期预览在读取源文件前被拒绝。 |
+| 中止及重放 | 注入文档插入失败会触发事务中止，客户端读不到未提交结果。已发布的同参请求从加密回执返回原任务和文档版本，无须读取当前计划。 |
+| 文档正文与权限 | 持租约的 Agent 写入文档时同时续租并生成事件和元数据回执。失效租约无法查找原回执。精确读核对作用域及版本后解密正文。列表由驱动模拟核对最新修订排序和仅元数据投影。 |
+| BSON 013 升级 | 驱动模拟从 012 已确认、013 已准备状态续跑，新增加密文档修订集合和索引。保留前十二版校验和。013 SHA-256 为 `52cd02975f385f161c787f6a79d42c8454df973b157625c2ea3a330dd623e313`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 的同机双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 全量 Go 测试、MongoDB 包竞态测试、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。SQLite 回归构建 SHA-256 为 `ddb288f1239317dc8e5883dace114b69a353ffd4ff374b1447bda24271c41cc3`。计划冲突适配器见下节。MongoDB Hub 启动及真实副本集验收继续在第 6 节跟踪。
+
+## MongoDB OpenSpec 计划冲突队列
+
+2026-12-03。编码前，`TestMongoPlanConflictReopensWithoutExposingContent` 在未实现的登记入口运行时报错 `panic: not implemented`。实现后用 Go Driver 模拟部署复验。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 加密登记 | 数据库命令包含作用域、错误码与密文诊断。同一冲突 ID 更新最近出现时间并清除旧审阅状态，保留原密文。 |
+| 待审查询 | 当前 Owner 可按变更读取待审队列并解密原诊断。查询按最近出现时间和 ID 降序，最多读取 100 项。Agent 无法查询队列。跨项目、密钥缺失、密钥标签不符或密文篡改会中止查询。 |
+| 审阅 | 事务更新按租户、项目、变更和冲突 ID 定位。更新表达式保留首次审阅者和时间，无权调用被拒，缺少目标返回 `NOT_FOUND`。 |
+| BSON 014 升级 | 模拟从 013 已确认、014 已准备状态续跑，安装冲突集合和待审索引，保留前十三版校验和。014 SHA-256 为 `5d9751069fe377a51b1369e3884133f3c0d692c87fc470ad7b145ab14df2a332`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 同机双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 全量 Go 测试、MongoDB 包竞态测试、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。冲突实现文件的 Go 语句覆盖率为 98.5%（65/66）。SQLite 回归构建 SHA-256 为 `bfd917e06dfa203aa30abb58f7b69e5e9d539db1722b1d38eb3cd75a9381461c`。MongoDB 的在线 HTTP、MCP 和真实副本集验收仍在第 6 节跟踪。
+
+## MongoDB 加密记忆版本与软删除
+
+2026-12-03。实现前，任务记忆写入和软删除合同用例分别在未实现入口运行失败。实现后在 Go Driver 模拟部署中复验。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 写入原子性 | 任务记忆的加密修订、头、续租、项目事件和元数据回执使用同一事务。正文和租约令牌未进入回执。写入或回执失败中止提交，未知提交仅返回 `COMMIT_UNKNOWN`。 |
+| 重放和重复内容 | 重新验证任务租约后，同请求返回仍可见的原修订。新请求提交相同内容复用当前版本。失效租约在回执读取前被拦截。 |
+| 作用域和历史 | 最新、精确版本及同键历史从当前记忆头读取。Agent 私有记忆和文件备份的未授权读取在读头前被拦截。历史只访问未被软删除的版本，返回最多 100 条匹配结果。跨项目、密钥缺失或密文元数据篡改不会返回正文。 |
+| 软删除和重建 | Owner 或当前作者可按预期版本设置软删除上界。Agent 处理任务记忆还须持对应租约代次。失效代次和过时版本被拒；同键重放返回原删除回执。重建要求明确当前版本，递增版本并保留删除上界。旧版本和写入回执无法再读取其正文。 |
+| BSON 015 升级 | 模拟从 014 已确认、015 已准备状态续跑。新增两个集合、作用域唯一索引和历史范围索引，保留前十四版校验和。015 SHA-256 为 `e0fef9b3cbf9965bf54e48098a3882fb0518a2bb724807d4cb80f47675068a9a`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 同机双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 全量 Go 测试、MongoDB 包竞态测试、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。新记忆存储文件的 Go 语句覆盖率为 91.1%（216/237）。SQLite 回归构建 SHA-256 为 `bc762b3d52f5809cc4eb36ffe9968974cad79321f9698b7499750ef701256705`。跨键目录和检索索引见下节。文件同步、保留清理、上线接入及 MongoDB 真库验收继续由第 6 节跟踪。
+
+## MongoDB 记忆目录与检索
+
+2026-12-03。编码前，跨键目录和检索重建合同分别在未实现入口运行失败。实现后在 Go Driver 模拟部署中复验。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 稳定分页 | 查询按更新时间及任务、作用域、所有者和键继续。每项只读可见头指向的精确版本。跨 Agent 候选、已删除头及和修订时间不符的头被拦截。 |
+| 回调和授权 | 当前权限在同一快照中检查。Agent 请求备份目录被拒。回调自身的错误保留，临时提交错误不会导致已执行的回调重放。 |
+| 受保护的检索 | 项目及任务修订在同一写事务更新 HMAC 词元，软删除移除投影。查询同时考虑投影缺失、版本和密钥过期。模拟中无关候选通过原文排除，结果上限在匹配后应用。 |
+| Owner 重建 | 批量更新当前可见共享记忆的投影。Agent、私有候选和失效写入被拒。事务中止时不发布重建报告。 |
+| BSON 016 升级 | 模拟从 015 已确认、016 已准备状态续跑。新增混合方向分页索引和词元索引，审计拒绝错误的时间倒序。016 SHA-256 为 `4f12a4d35ebd9e09d021e3d86325dcbfad615126248ebee30c7246ddf60284d8`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 全量 Go 测试、MongoDB 与 PostgreSQL 包竞态测试、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。MongoDB 目录与检索文件的 Go 语句覆盖率为 90.1%（172/191）。静态检查发现 PostgreSQL 原生备份忽略连接配置临时文件的清理失败，已补充模拟回归并返回脱敏错误。最终 SQLite 回归构建 SHA-256 为 `ec24affd7c27ef088256e4e77c35aa4b7342694a322a2ade2e8c009bb87926e0`。真库执行计划、负载和 HTTP/MCP 接入仍由第 6 节跟踪。
+
+## MongoDB 工作区记忆同步与冲突审批
+
+2026-12-03。编码前，工作区同步和冲突审批合同在未实现入口失败。另一次复验发现候选观察版本高于当前文件头时未拦截，补齐观察版本下界后通过。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 版本上传 | 按已知版本发布。正文相同复用现有版本，未发布过的基准版本被拒。非 Owner 和缺失共享密钥的写入在正文操作前中止。 |
+| 离线冲突 | 过期的不同正文保存为加密候选，由文件地址、基准、观察版本和摘要生成稳定 ID。重复提交候选不发新事件，同请求返回原回执。 |
+| 待审和详情 | 按项目和机器分页，最多 100 条，列表不加载密文。详情核对作用域、密钥及摘要，返回仍可见的比较版本，跳过软删除或已清理的历史。 |
+| 审批和恢复 | Owner 可保留当前、采用候选或发布合并结果。发现过时版本、删除状态不符或观察版本来自更晚的头会中止。已删除文件获批恢复时产生新版本并保留原删除上界。 |
+| 原子提交 | 审批更新失败中止文件修订和事件。审批回执按原请求重放，变参和损坏回执无法产生写入。 |
+| BSON 017 升级 | 从 016 已确认、017 已准备模拟续跑，新增加密冲突集合和待审索引并保留前十六版校验和。017 SHA-256 为 `69380c6c9d7ec9a1d63d12c65083c5ce0d9e524b3d3bf326a0c57c94e24c341f`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 同机双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 全量 Go 测试、MongoDB 包竞态测试、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。MongoDB 工作区同步与审批文件的 Go 语句覆盖率为 90.9%（219/241）。SQLite 回归构建 SHA-256 为 `baf0dc12d33f371067547322beb107e334a71246e971fe8f4e3f09252555d279`。版本固定、保留清理、在线 Hub 接入和真库验收继续由第 6 节跟踪。
+
+## MongoDB 文件版本固定与保留清理
+
+2026-12-03。实现前，保留合同用例在未实现的预览入口运行失败。实现后在 Go Driver 模拟部署中复验。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 固定与解除 | Owner 可固定精确可见版本。已删除、缺失和坐标不符的版本不能固定。解除使用精确版本坐标，可清除已删除版本的固定记录。 |
+| 候选筛选 | 预览与执行生成同一查询。查询核对年龄、同文件更新版本数量、当前版本、软删除边界、固定记录及冲突引用。批量上限在排除保护项后应用。 |
+| 作用域 | Agent 无法固定或预览。模拟返回的跨项目、过新、重复、越界或超量候选在删除前中止。 |
+| 删除与审计 | 仅删除通过复核的版本坐标。删除数量不符或项目事件写失败会回滚。空批次不发出删除命令。 |
+| BSON 018 升级 | 从 017 已确认、018 已准备模拟续跑，增加固定集合与年龄索引，保留前十七版校验和。018 SHA-256 为 `0bc8149f552fdbcc5fd95cba237bd18a1b4ceec2b28b3a17b3d348607054c5e3`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过，0 失败，0 跳过。 |
+
+Mantis 全量 Go 测试、MongoDB 包竞态测试、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。文件保留实现的 Go 语句覆盖率为 97.9%（92/94）。SQLite 回归构建 SHA-256 为 `b64decd2eb67645bbf6d74fae10a69c40841032637e24313acf4e724c8698d9a`。图谱对象回收、真实聚合执行计划和副本集验收仍由第 6 节跟踪。
+
+## MongoDB 图谱对象回收与并发保护
+
+2026-12-03。本机两个独立进程使用同一真实目录。业务用例在 Go Driver 模拟部署中运行，并对本机文件执行实际回收。跨进程互斥与保留预览用例先在未实现入口复现失败。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 并发锁 | 同项目可同时读取，独占回收与发布和正文读取互斥。另一项目可独立取得锁。竞争失败后未进入删除或发布事务。 |
+| 活跃及历史引用 | 预览报告清理范围且保留原文件。实际保留历史引用和最近对象，清理过龄孤立密文和暂存文件。引用查询限定同租户、项目、仓库及密文摘要。 |
+| 故障边界 | 非 Owner、外部仓库、无法查明引用和文件删除失败均退出。提交返回瞬时事务错误时不重放文件删除，结果不报告已确认数量。 |
+| BSON 019 升级 | 从 018 已确认、019 已准备模拟续跑，增加快照引用索引。原校验和不变，重复执行只读核对。019 SHA-256 为 `6a0e601b475cc30612a02cfd9cf2b5b4e739ac579af2dd744d2803d498f3b5f6`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程合同 7 通过，0 失败，0 跳过。回归构建 SHA-256 为 `e140974d334d37135a8c4bdc666b8fe487c402c179d0b0a2d334a9563bcbc6e7`。 |
+
+Mantis 模块全量 Go 测试、graphblob 和 MongoDB 竞态测试、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。graphblob 的 Linux amd64 和 Windows amd64 交叉构建通过。图谱清理实现覆盖 69/75 条 Go 语句，覆盖率为 92.0%。MongoDB Hub 启动接入、真实副本集、共享卷跨主机锁和备份恢复继续由第 6 节验收。
+
+原批次续跑及未结算备份的后续验证见 [MongoDB 组合知识清理续跑](#mongodb-组合知识清理续跑)。
+
+## MongoDB 旧式规则版本与项目绑定
+
+2026-12-03。发布用例先在未实现入口失败，实现后通过 Go Driver 模拟部署验证。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 版本分配 | Owner 提交后返回主库时间、作者和版本。计数与不可变正文同事务。正文插入失败会中止。模拟写冲突重试重新核对凭证、身份和可分配版本。 |
+| 项目绑定 | 精确锁定存在的规则版本。解除固定后以最新版本读取。不存在的固定版本、跨项目输入及非 Owner 写入均被拦截。 |
+| 生效顺序与授权 | 只读 Agent 按项目优先级和规则标识读取正文。版本提示用同一排序并且只投影版本坐标。撤权后停止查询。模拟返回外部租户修订时整批失败。 |
+| BSON 020 | 从 019 已确认、020 已准备状态续跑，新增三个集合及版本和绑定索引。保留前十九版校验和并通过重复只读审计。020 SHA-256 为 `28deb239924a8c6ca09543d86f9d26c7a7c32425c135b97ed7eeb4a24c90b0d4`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 同机双进程存储合同 7 通过，0 失败，0 跳过。回归构建 SHA-256 为 `602457af31c8c0bb1066c0123aaabfe8251d2e5e2800f4212e3ca991efdb0d7b`。 |
+
+Mantis 全量 Go 测试、MongoDB 包竞态、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。旧式规则实现覆盖 77/82 条 Go 语句，覆盖率为 93.9%。新版规则集、工作区同步、在线 Hub 接入、真库执行计划和副本集验收继续由第 6 节跟踪。
+
+## MongoDB 新版规则集草稿
+
+2026-12-03。创建用例先在未实现入口失败。实现后使用 Go Driver 模拟部署复验规则集和草稿存储接口。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 创建规则集 | 按租户和标识创建，使用主库时间，保留默认变量。重复标识冲突，非法默认变量拒绝，错误坐标中止。 |
+| 不可变草稿 | 初始版本为 1。读取版本与插入正文处于同一个规则集栅栏事务。过期基准、非规范标签、外部修订、版本上限均拒绝。注入正文写入错误后事务中止，未返回已提交的版本。 |
+| 草稿快照 | Owner 在同一事务读取默认变量、稳定排序的最新草稿和共用摘要。空集合具有确定摘要。授权不足、外部租户、重复坐标和坏数据均不返回正文。 |
+| BSON 021 | 模拟从 020 已确认、021 已准备状态续跑，创建两个集合和复合唯一索引。保留前二十版校验和，重复执行只读审计。021 SHA-256 为 `3e9fff6fa8f7b01ad2b9f772ea765398ca9c53ff1f4dde263d7e09bd0691921c`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 同机双进程合同 7 项通过，0 失败，0 跳过。回归构建 SHA-256 为 `d42826d620edc62a7ba95a40d1f40b1d66226e29df2516d60c5f15cdecbd28b0`。 |
+
+Mantis 全量 Go 测试、MongoDB 包竞态、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。新版规则集草稿实现覆盖 118/127 条 Go 语句，覆盖率为 92.9%。Planner 授权、版本发布、项目绑定、在线 Hub 接入及真实副本集验收继续由第 6 节跟踪。
+
+## MongoDB 规则集发布与绑定
+
+2026-12-03。发布与绑定用例先在未实现入口失败，随后通过 Go Driver 模拟部署复验。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 发布与读回 | 核对已确认草稿摘要、上次发布号和 Owner。保存精确文件版本，默认继承上次发布的变量。Owner 回读旧发布时按冻结坐标取得旧正文。清单缺失、外部坐标或修订不一致会中止读取。 |
+| 原请求重放 | 同参返回原发布。更改参数、过期基准和空草稿被拒绝。模拟提交结果不明返回 `COMMIT_UNKNOWN`，无未确认数据泄露。 |
+| 项目和仓库绑定 | 支持固定发布、跟随最新以及移除。事务内核对当前绑定和所选发布。无变更时无需发布项目事件。 |
+| 事务和通知 | 版本、回执、冻结清单、项目游标和通知事件一起提交。清单或事件故障触发中止。项目固定后保持旧发布，旗下有仓库跟随时仍收到一条项目事件。 |
+| BSON 022 | 模拟从 021 已确认、022 已准备状态续跑。创建三个集合及版本、请求、绑定索引，保留前二十一版校验和。022 SHA-256 为 `4a03ba868c850acb00b51b1738e0ad8767b966974ef0b358c579059f2ca89d7c`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程合同 7 项通过，0 失败，0 跳过。构建 SHA-256 为 `40b444d437b3b91b7762b60b885a6c8c1bda76b03cda48c97b53a4c35654aac7`。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。发布与绑定实现覆盖 211/226 条 Go 语句，覆盖率为 93.4%。项目生效规则、Planner 委托、工作区回执、在线 Hub 接入和真实副本集验收由第 6 节继续跟踪。
+
+## MongoDB 规则目录与发布权限
+
+2026-12-03。目录用例先在未实现入口失败。实现后通过 Go Driver 模拟部署复验。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 规则选择 | 全局、项目、仓库三层在一个授权快照中选择，层内按优先级和名称排序。固定版本、跟随最新和双层绑定的优先关系通过。 |
+| 权限边界 | 撤权阻断读取，仓库必须绑定到当前项目。普通 Agent 不可读取草稿、固定版本之后的发布或任务标签专用正文。 |
+| 草稿与会话版本 | Owner 可读取未发布规则集的草稿和既有发布的默认变量。会话在同一事务合并新版发布和旧式规则坐标，无需加载正文。 |
+| 数据一致性 | 跨租户数据、重复绑定、缺失规则集和超出最新版本的绑定中止查询。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 同机双进程合同 7 项通过，0 失败，0 跳过。构建 SHA-256 为 `12998a7c54c0ac0a41b40438c1c8de92dafc924a6a07dfc5c1e6da76722ac9aa`。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。规则目录实现覆盖 159/173 条 Go 语句，覆盖率为 91.9%。Planner 委托、规则覆盖、模板变量、任务规则渲染、工作区回执、在线 Hub 接入和真实副本集验收继续由第 6 节跟踪。
+
+## MongoDB 项目规则与任务渲染输入
+
+2026-12-03。项目规则写入和任务规则组装用例先在未实现入口失败，随后通过 Go Driver 模拟部署验证。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 模板变量 | 旧项目保留默认名称和初始版本 0。Owner 更新时检查预期版本。事件写入失败中止变量更新，外部项目状态不产生写入。 |
+| 覆盖 | 支持保存项目或仓库范围的追加、替换和移除。覆盖更新检查精确版本和归属项目，正文、版本及审计事件同事务。 |
+| 任务渲染输入 | 同一授权快照按任务来源选定仓库。按目标客户端、覆盖范围和权威任务标签构建有序输入，连同发布默认变量和项目变量返回。 |
+| 授权与故障 | 默认分支按当前授权显示，指定与任务来源冲突的仓库会拒绝。注入目录、分支、清单和覆盖读取故障时不返回部分数据。 |
+| BSON 023 | 从 022 已确认、023 已准备模拟续跑，新增覆盖集合和作用域唯一索引。保留前二十二版校验和，重复执行只读审计。023 SHA-256 为 `e392508de7d7d6cfbff04e28f06dbd5996142394c97efba174de9d25fdc3b833`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程合同 7 项通过，0 失败，0 跳过。构建 SHA-256 为 `54b43613b216773e356ebfdf9f9b1cfe091ab67043e8373a0a90ac57e89723f8`。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。规则变量、覆盖和渲染输入实现覆盖 196/213 条 Go 语句，覆盖率为 92.0%。Planner 委托、工作区回执、在线 Hub 接入和真实副本集验收继续由第 6 节跟踪。
+
+## MongoDB Planner 规则委托
+
+2026-12-03。委托写入用例先在未实现入口失败，随后通过 Go Driver 模拟部署复验。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 授予与撤销 | Owner 给当前有效主凭证授权。变更校验旧版本并与审计事件同事务。拒绝过期或缺失主凭证、错误通道、缺失规则对象及重复授权。Owner 能查看当前主凭证的禁用项。 |
+| 运行权限 | 指定的 Planner 可读写指定规则集草稿或项目覆盖。事务复核凭证、身份、项目和具体委托。错通道、撤权和跨项目请求在业务写入前中止。 |
+| 发现与轮换 | MCP 发现限定当前凭证和 MCP 委托。同事务把旧主凭证的委托转移至新主凭证，并保留原版本。轮换原请求重放不再次转移。 |
+| BSON 024 | 从 023 已确认、024 已准备模拟续跑，新增授权集合、坐标唯一索引和凭证发现索引。保留前二十三版校验和。024 SHA-256 为 `e7df4c605357487bd1da4b25fd75fcf237d9be2fcc5ab2aa01c10143298493d9`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程合同 7 项通过，0 失败，0 跳过。构建 SHA-256 为 `2ad46f1753155a02a9af7f87e868feadf988eb878895f12533d46609c080c91a`。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。委托实现覆盖 101/111 条 Go 语句，覆盖率为 91.0%。工作区回执、在线 Hub 接入及真实副本集验收继续由第 6 节跟踪。
+
+## MongoDB 工作区规则回执
+
+2026-12-03。工作区确认用例先在未实现入口失败，随后通过 Go Driver 模拟部署验证。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 同步确认 | 在项目栅栏内核对当前授权、预期回执版本及当前清单摘要。跟随旧式规则时加锁并读取精确版本。过期摘要、错误作用域、过期凭证与只读写入被拒绝。 |
+| 审计与对账 | 工作区状态、审计事件和原请求回执同事务。回执失败整体中止。原请求可重放，异参返回冲突，提交结果未知返回 `COMMIT_UNKNOWN`。 |
+| 状态与隐私 | 单工作区状态对比摘要和客户端模式。Owner 查看最近回执时，按上报者当前的权限计算。已撤权或仓库不可用返回无法核对。普通 Agent 只能读取自己的工作区。 |
+| BSON 025 | 从 024 已确认、025 已准备状态模拟续跑，新增回执集合及查询索引，保留前二十四版校验和。025 SHA-256 为 `2dfd5fb8a6e4fec22a4aba7067d5840d2662f46a58aaea39865dbfdf73cb40d0`。 |
+| SQLite 回归 | SQLite 3.51.2、SQL 053 双进程合同 7 项通过，0 失败，0 跳过。构建 SHA-256 为 `b22970499a5f3cddd6a116d361c59a4723d9403b585b22e8af55155da82cc40a`。 |
+
+Mantis 模块全量 Go 测试、MongoDB 包竞态、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。工作区规则回执与总览实现覆盖 182/198 条 Go 语句，覆盖率为 91.9%。规则管理视图、在线 Hub 接入和真实副本集验收继续由第 6 节跟踪。
+
+## MongoDB 规则管理与 Hub 启动接入
+
+| 场景 | 本地复验 |
+| --- | --- |
+| Owner 规则管理 | 单一授权事务返回发布目录、草稿、精确范围绑定、项目变量和覆盖项坐标。驱动请求只投影覆盖坐标与版本。 |
+| Planner 规则管理 | MCP 委托仅在其当前凭证和通道生效。没有 REST 委托时，REST 视图仅返回已发布规则。失效授权在读取目录前拦截。 |
+| 数据边界 | 不存在的仓库、异常变量、外部覆盖项和未获委托的草稿触发拒绝。异常事务不返回部分视图。 |
+| 启动审计 | `serve -driver mongodb` 选择原生后端并拒绝 SQLite 路径和自定义租约。自动模式执行迁移，审计模式仅检查现有目录。待迁移、结构漂移或非法模式阻止启动。 |
+| HTTP | MongoDB 驱动模拟部署通过真实 Hub HTTP 处理器复验 Owner 引导、健康检查、无凭证拒绝和有凭证的规则管理响应。 |
+| MongoDB 真库合同 | macOS 原生 MongoDB 8.0.32 单成员副本集。首个 Hub 从空库迁移到 BSON 025 并登记 25 个版本，第二个 Hub 用审计模式接入。同库双进程合同通过 7 项，失败和跳过均为 0。 |
+| 三成员切主 | 同主机环回三数据成员复验快照探测和主节点降级。原有两个 Hub 保持运行且都能读到切主前已提交的项目。新主节点上的双 Hub 合同通过 7 项，失败和跳过均为 0。 |
+| 真实库升级续跑 | 在真实副本集中安装 BSON 001 至 024，模拟 025 已写入 `prepared` 且结构已创建时中断。审计启动拒绝该状态，账本保持原样。自动启动确认 025，前 24 条记录完全一致。再次审计启动后账本内容保持一致。 |
+
+规则管理实现覆盖 75/82 条 Go 语句，覆盖率为 91.5%。测试先观察管理视图未实现、CLI 拒绝 MongoDB 驱动，再复验接入后的两条路径。
+
+Mantis 全量 Go 测试、MongoDB 与 CLI 包竞态、构建、vet、golangci-lint、存储包 errcheck、格式检查和 OpenSpec 严格校验通过。SQLite 3.51.2、SQL 053 的双进程存储合同通过 7 项，失败和跳过均为 0。该构建的 SHA-256 为 `a97b514501ef3d6eea1fb8b7f78a7a78108c0caa8550cb1f743767fcd717eefc`。
+
+本机运行 `e2e/mantis/postgres-schema.sh`，PostgreSQL 16.15、SQL 044 的 TLS 双进程存储合同通过 7 项，失败和跳过均为 0。迁移、账本漂移拒绝、角色、回执重放和 SQLite 往返检查通过。PostgreSQL 合同构建的 SHA-256 为 `834e425b9b639197301a93d5c5e1e3308681494b5445410bfe12bc23b8046cc6`。
+
+MongoDB 合同使用与 SQLite 回归相同的构建。真实合同覆盖领单竞争、依赖和顺序、断线后重放、跨项目权限、文档和记忆回执及项目事件。规则管理的细粒度权限由驱动模拟覆盖。本地 MongoDB 夹具使用环回连接。多主机 TLS、在途写入故障、真实 MCP 客户端、Runner、共享卷和跨库往返继续由第 6 节跟踪。
+
+## MongoDB 备份快照与归档校验
+
+| 场景 | 本轮证据 |
+| --- | --- |
+| 真库快照一致性 | MongoDB 8.0.32 单成员副本集使用 BSON 025，导出迁移账本及全部 44 个业务集合。账本固定快照时间后，另一连接提交 Owner 名称变更。在线读取取得新值，归档仍保留旧值。 |
+| BSON 编码与失败边界 | 驱动模拟核对 45 个受管集合的快照时间、原始 BSON、64 位整数和二进制。空库、结构漂移、视图时间缺失或过期、账本不符及目标写入失败时均拒绝输出可用归档。 |
+| 恢复前离线校验 | 已校验账本版本及校验和、集合精确成员、BSON 长度和结构。历史目录样本可读。未确认账本、未知或缺失成员、重复成员和截断归档被拒绝。真实 MongoDB 导出的归档可通过离线校验。 |
+
+导出与检查实现的 Go 语句覆盖率为 92.3%（120/130）。Mantis 全量 Go 测试、MongoDB 包竞态测试、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。本轮验证覆盖数据库归档及其离线检查。图谱文件、密钥认证、目标恢复与命令行继续由 6.4 跟踪。
+
+## MongoDB 加密备份与图谱归档
+
+| 场景 | 本轮证据 |
+| --- | --- |
+| 真实备份命令 | MongoDB 8.0.32 单成员副本集，BSON 025。执行 `db-backup -driver mongodb` 取得加密数据库及一个历史图谱密文。使用备份 keyring 离线验证完整包成功。 |
+| 图谱边界 | 驱动模拟核对数据库归档与历史图谱查询共用快照时间。图谱复制期间持有项目共享锁。缺失存储、缺失对象、坐标绑定不符及独占维护锁均阻止输出对应对象。 |
+| 密钥和篡改 | 单元测试验证保留旧备份密钥后可读取原包，错误密钥、修改清单、交换分块、截断分块或附加密文均失败。真实库备份中的图谱密文改动后，验包拒绝。 |
+| 恢复验证 | 目标端内容密钥核验、图谱落地及同引擎恢复见 [MongoDB 目标恢复与启动验收](#mongodb-目标恢复与启动验收)。 |
+
+备份包组装、加密与离线验包的核心 Go 语句覆盖率为 90.3%（130/144）。Mantis 全量 Go 测试、备份相关竞态测试、构建、vet、golangci-lint、存储包 errcheck、格式及 OpenSpec 严格检查通过。`make mantis-db-backup MANTIS_DB_DRIVER=mongodb` 使用同一 CLI。
+
+## MongoDB 目标恢复与启动验收
+
+| 场景 | 本轮证据 |
+| --- | --- |
+| 批次中断续跑 | MongoDB 8.0.32 单成员副本集，BSON 025。导入首批 128 条项目记录后中断，再用同一归档续跑。最终目标保有全部 261 条项目记录，原账本历史逐项一致。 |
+| 待发布写入栅栏 | 图谱准备回调失败时，普通启动审计与版本迁移均拒绝目标库。不同归档无法顶替已有恢复预约。驱动模拟核对批次与进度同事务提交，以及后续账本写入失败时整体回滚。 |
+| CLI 备份与恢复 | `db-backup` 生成 BSON 与历史图谱的加密包，`db-restore` 将其导入独立空库和独立图谱目录。目标图谱可用原内容密钥解密，恢复后的 Hub 以审计模式启动并经 REST 使用原凭证读回原项目。 |
+| 密钥与配置 | 错误的内容密钥及缺少图谱目录在写入目标前被拒绝。同一库及同一图谱目录可重试已完成命令。改用缺少对象的目录时，验收拒绝。 |
+| 非空库与重试 | 已初始化的源库不能作为恢复目标。完成恢复后新增项目，再运行原包，新增项目保持可访问。 |
+
+MongoDB 恢复后端在单元测试、真实副本集测试及 CLI 子进程的合并证据中覆盖 214/231 条 Go 语句，覆盖率为 92.6%。Mantis 全量 Go 测试、恢复与备份相关竞态测试、构建、vet、golangci-lint、存储包 errcheck 和格式检查通过。跨引擎写入权切换仍需相应验收。版本迁移审计见 [MongoDB 迁移租约与尝试审计](#mongodb-迁移租约与尝试审计)。
+
+## MongoDB 迁移租约与尝试审计
+
+| 场景 | 本轮证据 |
+| --- | --- |
+| 两个真实 CLI 并发初始化 | MongoDB 8.0.32 单成员副本集。两个 `init` 进程均成功，BSON 001 至 025 各有一条成功尝试。完成记录关联实际执行实例与批次。 |
+| 中断接手 | 首个实例取得租约并安装首个集合后停止续租。竞争者无法夺取有效租约。过期后接手并完成结构校验，原尝试记为中断，原实例无法提交完成回执。 |
+| 续租及丢锁 | 真库定向用例缩短心跳间隔，观察到数据库截止时间推进，并确认失效后取消原 DDL 上下文。生产配置为 30 秒租约、5 秒续租。 |
+| DDL 失败后重试 | 真实库存在不兼容旧文档时，尝试记为失败并释放持有权。修正夹具数据后，同一版本另记一条成功尝试。 |
+| 旧账本兼容 | 无尝试字段的 BSON 024 历史和已准备的 025 可续跑。24 条旧历史保持一致，仅 025 增加一条迁移尝试。审计启动不修改记录。 |
+| 备份恢复回归 | 真库备份和恢复保留原迁移尝试及原账本，恢复后审计启动、原凭证回读和图谱解密通过。 |
+| 三成员切主回归 | 同主机的三个真实 MongoDB 8.0.32 成员完成选举。原两个 Hub 读到切主前提交的项目，切主后的基础存储合同通过 7 项，失败与跳过均为 0。 |
+
+迁移租约与尝试审计实现覆盖 101/104 条 Go 语句，覆盖率为 97.1%。BSON 001 至 025 的内嵌迁移清单保持原校验和。Mantis 全量 Go 测试、MongoDB 与 CLI 竞态测试、构建、vet、golangci-lint、存储包 errcheck、格式及 OpenSpec 严格校验通过。同一构建的 SQLite 双进程合同通过 7 项，失败与跳过均为 0。
+
+## MongoDB 版本账本与结构审计
+
+内嵌迁移 `001_task_catalog.json` 的 SHA-256 为 `2994c4b0afec484127ac6678b592bb5ebb0a8d4e7fe38c026b719a13ce93db21`。迁移管理账本和 10 个目录集合，并核对项目事件与分条回执的两个唯一复合索引。
+
+| 验收项 | 本次证据 |
+| --- | --- |
+| 空库及迁移重跑 | 模拟驱动确认空库审计只读取集合元数据。重复执行已完成迁移时只读账本、集合和索引。 |
+| 中断续跑 | 从 `prepared` 恢复，检查兼容原型集合，确认账本更新条件包含原版本、摘要和阶段。 |
+| 旧数据及漂移 | 不合规历史文档在修改集合前被发现。未知版本、错误摘要、仅告警的校验器和缺少唯一性的索引均被拒绝。 |
+| 命令接入 | `init -driver mongodb` 和 `db-status -driver mongodb` 选择原生管理适配器并拒绝 SQLite 路径。Makefile 命令展开已核对。 |
+| 已支持后端回归 | Mantis Go 全量测试、MongoDB 包竞态检查、构建、vet 和 lint 通过。同一构建通过 7 组 SQLite 双 Hub 存储合同，失败与跳过均为 0。 |
+
+本节记录 Go Driver 模拟部署和本地命令检查。真实库综合演练见 [MongoDB 迁移租约与尝试审计](#mongodb-迁移租约与尝试审计)。复现管理命令见 [MongoDB 探测与测试夹具](../../../mantis/deploy/mongodb/README.md)。
+
+## ScyllaDB 拓扑探测与单节点夹具
+
+`mantis-hub db-probe -driver scylladb` 接入 ScyllaDB GoCQL v1.20.0。诊断路径读取系统目录、成员和机架以及 keyspace 元数据，确认 schema agreement 后才报告探测结果。已存在 keyspace 的副本策略和持久写入通过检查时才报告 `keyspace_replication_verified=true`。 [ScyllaDB 系统表](https://operator.docs.scylladb.com/v1.22/troubleshoot/collect-debugging-information/system-tables.html) · [GoCQL](https://github.com/scylladb/gocql/tree/v1.20.0)
+
+| 验收项 | 阶段证据 |
+| --- | --- |
+| 写入数据中心 | 单元测试核对跨数据中心、重复成员、单节点和三成员的判定。 |
+| 复制与持久性 | 单元测试核对 RF 1 和 RF 3、成员数上限、跨数据中心副本与关闭持久写入。 |
+| TLS 和取消 | 远端配置要求证书验证和明确的服务名。环回开发连接拒绝发现的非环回地址。本机 TCP 夹具确认握手期间可取消。 |
+| CLI 和开发环境 | 测试核对命令选择 ScyllaDB，不回退至 SQLite。Compose 静态配置检查确认固定镜像、环回端口和隔离卷。 |
+| 已支持后端回归 | Mantis Go 全量测试、ScyllaDB 包竞态检查、构建、vet 和 lint 通过。SQLite 3.51.2 的 7 组双进程合同通过，失败和跳过均为 0。 |
+
+本次运行了离线验证和环回 TCP 夹具。真实握手、节点发现、Schema 一致性和多节点故障演练保留在最终真库验收。复现配置见 [ScyllaDB 单节点夹具](../../../mantis/deploy/scylladb/README.md)。
+
+## ScyllaDB CQL 版本账本
+
+内嵌 `001_lease_catalog.cql` 的 SHA-256 为 `0b0a899a0029b5edf7180408203dd05fed570880e4f104cb1f22f4a0d26cd524`。迁移管理 `schema_migrations`、`tenant_heads` 和 `immutable_nodes` 三张表。业务提交头和不可变节点的读写在 7.2 接入。
+
+| 验收项 | 阶段证据 |
+| --- | --- |
+| 安装与入口 | `init`、`db-status` 接入 ScyllaDB 原生适配器，拒绝 SQLite 文件选项。三个 Makefile 管理目标已检查展开。空 keyspace 的 `Audit` 模拟执行无写入。 |
+| 中断续跑 | 模拟节点表 DDL 中断后，账本仍是 `prepared`。重跑保留已确认结构，并在余下结构校验通过后确认版本。 |
+| 丢失条件写响应 | 模拟 `prepare`、`seal` 写入成功后丢失响应。用串行读取确认原账本，无重复写入或重复确认回执。写入未确认时保留 `prepared`。 |
+| 结构与版本审计 | 拒绝未来版本、内容摘要变化、默认 TTL 漂移、无账本接管现有管理表及 tablets。重复确认同版本无写入。 |
+| 已支持后端回归 | Mantis Go 全量测试、ScyllaDB 和 MongoDB 包竞态检查、构建、vet 和 lint 通过。同一构建通过 SQLite 3.51.2 的 7 组双进程合同，失败和跳过均为 0。 |
+
+阶段证据来自 Go 模拟适配、CLI 测试和 Compose 配置校验。ScyllaDB 2025.1 的实库 CQL 执行、并行迁移、LWT 故障和业务合同均在最后一批验收。 [ScyllaDB 连接和迁移命令](../../../mantis/deploy/scylladb/README.md) · [ScyllaDB 2025.1 LWT](https://docs.scylladb.com/manual/branch-2025.1/features/lwt.html)
+
+## ScyllaDB 租户提交头与不可变节点
+
+原生适配器 `OpenTenants` 连接固定数据中心，读取 CQL 账本并核查目录后开放 `TenantStore`。读方通过 `LOCAL_SERIAL` 固定根。新节点按租户和摘要分桶，条件插入后使用 `LOCAL_QUORUM` 回读校验。提交头 LWT 比较旧版本、存储代次和根引用。头写入结果不明时返回 `ErrCommitUnknown`，稳定回执和未知结果对账由第 7.3 项验收。 [ScyllaDB Paxos 读取和条件写](https://docs.scylladb.com/manual/branch-2025.1/features/lwt.html)
+
+| 验收项 | 模拟存储证据 |
+| --- | --- |
+| 提交边界 | 双实例共享存储，头写入前读取者看不到已暂存节点。节点回读缺失时无头写入。并发发布只有一个成功。 |
+| 跨项目顺序 | 模拟撤销项目 A 授权并同时提交项目 B 任务及事件。新根一次可见，使用旧根的写入失败。此用例使用测试键模拟业务状态。 |
+| 写时复制 | 64 个键的首轮发布只写 127 个最终节点。更新单键只写新叶和祖先，旧快照原值继续可读。反向插入同一内容得到相同根，删除全部键得到空根。 |
+| 完整性和租户边界 | 已发布节点损坏时报错。同一摘要在其他租户无法读取原租户节点。 |
+| 已支持后端回归 | Go 全量测试、ScyllaDB 和 MongoDB 包竞态检查、构建、vet 和 lint 通过。SQLite 3.51.2 双进程合同通过 7 项，失败与跳过均为 0。 |
+
+本节证据来自 Go 模拟存储。业务适配见下一节，多节点 Paxos 可见性留待最终验收。
+
+## ScyllaDB 授权与建单提交
+
+`TenantStore` 接入现有 Hub 请求与结果类型，提供 Owner 初始化、项目、Agent、项目授权、项目绑定凭证、批量建单、任务查询和项目事件分页等原生方法。业务方法与原生 CQL 适配共用租户存储，以下验证用两个 `TenantStore` 实例接入同一内存数据库夹具。
+
+| 验收项 | 阶段结果 |
+| --- | --- |
+| 业务原子性 | 建单的前置任务、依赖、事件、游标和原响应在一次头变更发布。头切换前事件页及回执无新数据。相同请求返回相同任务和顺序，改参数重放被拒。 |
+| 跨项目授权 | 主项目凭证无法写次项目。Agent 暂存次项目建单时，另一实例先提交撤权。原提交竞争失败，重新校验后拒绝请求和回执。主项目授权继续有效，次项目恢复授权后仍拒绝旧凭证。 |
+| 未知 CAS | 响应在提交后丢失时，回读原任务。模拟未提交的超时返回 `COMMIT_UNKNOWN` 和空结果，同一 ID 重试后只写一份任务及事件。 |
+| 读取契约 | 任务及前置任务状态从同一发布根读取。事件从固定根分页，游标越界返回 `CURSOR_RESET`。 |
+| 回归验证 | Mantis Go 全量测试、ScyllaDB 和 MongoDB 竞态测试、构建、vet 和 lint 通过。SQLite 3.51.2 双进程合同通过 7 项，失败与跳过均为 0。 |
+
+原生适配器仍需接入 Hub 服务入口、计划和任务生命周期。ScyllaDB 真库条件写、集群切换、租约时钟和容量保持最终验收安排。
+
+## ScyllaDB 领单续租与回收
+
+`TenantStore` 实现共享的 `TaskClaims`，并提供租约心跳。领单按任务状态、依赖、人工标记和项目授权筛选。回收同批更新任务、令牌摘要、系统笔记和事件。领单回执使用与现有任务中心相同的密封方式，按原凭证及租约代次读取。
+
+| 验收项 | 模拟结果 |
+| --- | --- |
+| 并发与接力 | 两个 Agent 同时领一个任务，仅一方成功。心跳延长原代次，回收后第二个 Agent 领到新代次和令牌。旧心跳及旧领单回执均无法继续执行。 |
+| 资格与重放 | 高优先级但依赖未满足的任务、人工专属任务保持待办。稳定的空领单回执可重放。CAS 提交后响应丢失时，另一实例读取同一租约，节点中无明文令牌。未确认的领单返回 `COMMIT_UNKNOWN` 和空结果，原请求可重试。 |
+| 默认租约与回收 | 用虚拟时钟推进 30 分钟的默认租约。到期边界内暂缓回收，越过边界后回收。第 5 次超期转为阻塞，并保存五条系统记录。 |
+| 时钟保护 | 拒绝超过 2 秒的采样耗时和偏差。二次采样发现暂存期间新租约已过期时，取消发布。真实多节点偏差和故障迁移待验收。 |
+| 回归验证 | Go 全量测试、ScyllaDB 和 MongoDB 竞态测试、构建、vet 和 lint 通过。SQLite 3.51.2 双进程合同通过 7 项，失败与跳过均为 0。 |
+
+本节测试使用模拟存储与虚拟时间。Hub 服务入口、人工交接、审核和实际节点的 31 分钟回收与两小时续租仍待验收。队列与回收当前扫描项目的创建事件。
+
+## ScyllaDB 快照与租约恢复
+
+`TenantStore` 接入快照保存、最新快照、版本历史和恢复上下文。恢复票据与租约均经当前项目凭证及租约代次核验。历史和续租由同一租户根发布。
+
+| 验收项 | 模拟结果 |
+| --- | --- |
+| 保存可见性 | 暂存期间另一实例查不到快照，原到期时间仍有效。确认后同一租约代次延长。快照和恢复上下文使用同一检查点。 |
+| 版本和回执 | 保存两版后倒序分页得到版本 2 和版本 1。CAS 提交后丢失响应时返回原快照，重放无额外事件，异参重放返回冲突。 |
+| 票据兑换 | 两个实例同时兑换得到同一结果。恢复保留 `attempt`，只增加一次租约代次。未确认的操作返回 `COMMIT_UNKNOWN`，已提交后丢失响应可用原票据对账。 |
+| 授权与有效期 | 拒绝其他 Agent、旧票据、过期票据及旧租约。撤权后重新授权和签发凭证仍无法使用旧票据。回收清除当前票据，持久节点中找不到明文票据或替换令牌。 |
+| 回归验证 | Go 全量测试、ScyllaDB 和 PostgreSQL 竞态测试、构建、vet 和 lint 通过。SQLite 3.51.2 双进程合同通过 7 项，失败和跳过均为 0。 |
+
+本节证据来自共享模拟存储与虚拟时钟。后续的交接实现见下一节。Hub 入口接线和 ScyllaDB 真库多节点仍待验证。
+
+## ScyllaDB 交接与独立续领
+
+`TenantStore` 已通过 `storage.TaskLeases` 和 `storage.TaskClaims` 的 Go 编译期契约。交接使用租户提交头写入当前任务、快照、笔记、提交修订和提交人，同时释放旧租约。队列续领使用独立的密封回执。
+
+| 验收项 | 模拟结果 |
+| --- | --- |
+| 交接原子性 | 暂存期间另一实例仍看到原租约，快照和笔记尚不可见。提交后状态为待审，快照、笔记、提交修订和提交人均可读，旧心跳和恢复票据被拒。故障注入丢失交接响应后读取到原回执。 |
+| 续领故障 | 交接提交后模拟续领超时。并发重试只有一份下一项租约，原任务只增加一次交接事件。改变原参数返回冲突。 |
+| 续领重放 | 已取得的租约失效时返回 `NextLeaseLost`，原任务保持交接结果。首次续领为空时，即使队列后来加入任务，同请求仍返回原空结果。 |
+| 权限 | 仅有单任务交接权限的凭证可以交接该任务。带快照或自动续领时拒绝，直到具有对应的额外权限。 |
+| 回归验证 | Go 全量测试、ScyllaDB 竞态测试、构建、vet 和 lint 通过。SQLite 3.51.2 双进程合同通过 7 项，失败与跳过均为 0。 |
+
+本节证据来自共享模拟存储。Reviewer 的原生决定见下一节。Hub 服务入口、`tasks.md` 回写及 ScyllaDB 真库故障演练仍待验收。
+
+## ScyllaDB 审核与返工
+
+`TenantStore` 提供单项与逐项批量审核。审核决定、任务状态、事件、笔记及稳定请求回执使用同一次租户提交。打回将任务放回待办，并在原提交人仍有可用执行凭证时保留返工优先。
+
+| 验收项 | 模拟结果 |
+| --- | --- |
+| 权限与修订 | 独立 Reviewer 可以审批已查阅版本。赋予提交者 Reviewer 权限后仍拒绝自审。重提后的旧修订与异参重放返回冲突。 |
+| 失败恢复 | 模拟提交后的响应丢失。另一实例按原请求取得原决定，逐项批量审核保留当次已成功项目和独立错误。 |
+| 返工与依赖 | 原 Agent 的返工排在普通高优先级任务前。其他 Agent 在返工有效时无法抢领。原 Agent 停用或 60 分钟到期后可接手。原提交凭证失效时，另一有效凭证可保留同 Agent 的优先权。进行中下游读取未满足依赖和系统记录。 |
+| 待回写记录 | 给测试任务设置 OpenSpec 来源后，验证批准与待回写记录同时出现，记录绑定任务键与提交修订。 |
+| 回归验证 | Go 全量测试、ScyllaDB 包竞态测试、构建、vet 和 lint 通过。SQLite 3.51.2 双进程合同通过 7 项，失败和跳过均为 0。 |
+
+本节证据来自 Go 模拟存储与虚拟时钟。计划导入与工作区回写见下一节。
+
+## ScyllaDB OpenSpec 导入与回写
+
+2026-12-02。用共享 Go 模拟存储验证租户提交，用临时工作区中的实际 `tasks.md` 验证文件更新。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 导入与领单 | 重复导入保留任务 ID、进行中状态和版本。按清单顺序领取已满足依赖的任务。条目摘要或依赖变更时拒绝导入。 |
+| 来源与项目隔离 | 相同远端和根目录复用原仓库绑定。拒绝其他项目的绑定和前置任务。前置任务在当前项目发布后可解析。失败导入无可见的计划或队列条目。 |
+| 审批与文件 | Owner 读取获批任务的条目摘要、修订和清单路径。走实际文件写入逻辑验证编辑冲突保留原文件，恢复内容后只写获批复选框并保留 BOM 和 CRLF。 |
+| 确认与恢复 | 错误路径或提交修订返回冲突。确认在同一提交更新任务和待回写记录。模拟 CAS 应答丢失后回读原回执，另一实例重放得到相同结果，异参重放返回冲突。 |
+| 兼容回归 | Go 全量测试、全量竞态测试、构建、vet、lint 和格式通过。SQLite 3.51.2、SQL 053 双进程合同 7 通过、0 失败、0 跳过。PostgreSQL 16.15 TLS `verify-full` 通过审核与工作区回写真库竞态回归。 |
+
+复现入口为 `go test -race ./hub/storage/scylladb ./openspecfile`，真库回归入口为 `TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback`。SQLite 合同构建摘要为 `fc2f556e441b7360befca789852c3918313481908b8fe091c8950ffb01cfda71`。
+
+本节验证 ScyllaDB 适配器和文件操作。三个新增适配文件的语句覆盖率为 75.3%。剩余错误路径和分支覆盖、ScyllaDB Hub 服务入口、分阶段计划发布、多节点故障与压测继续跟踪。
+
+## ScyllaDB 项目目录与租约到期候选
+
+2026-12-02。使用两个 `TenantStore` 实例、共享 Go 模拟存储和可控制时钟验证项目目录、到期回收与重建。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 目录和领单 | 手动建单与清单任务保留发布顺序。读取目录后仍按当前任务状态和依赖筛选。普通 Agent 无法重建目录。 |
+| 旧根恢复 | 模拟没有目录和桶的旧根。Owner 从已发布任务和活动租约重建，另一实例到期后取得同一任务的新租约代次。 |
+| 分页和并发 | 以 128 条填满首个目录页。重建提交前由另一实例导入两个任务，CAS 竞争后刷新并发布。两个新任务仍按顺序可领取。 |
+| 过期候选 | 在旧桶注入已经续租的候选，并令项目目录不可读。回收只处理真正到期的任务，重复回收继续跳过旧候选。 |
+
+新增行为先复现了 `NOT_IMPLEMENTED` 和旧回收依赖项目全扫描造成的完整性错误。实现后，以上四个场景通过。复现入口为 `go test ./hub/storage/scylladb -run 'TestScylla(TaskDirectory|ExpiryBucket|RebuiltProject)' -v`。
+
+Go 全量测试、全量竞态测试、构建、vet、lint 和格式通过。SQLite 3.51.2、SQL 053 双进程运行共用合同，7 通过、0 失败、0 跳过。构建摘要为 `bd960158531e791b915838c4089a0f4820e3db9a15b4af6f1f0c4190da3fd39d`。
+
+两个新增索引文件的语句覆盖率为 79.4%。第 7.4 项继续跟踪错误路径和分支覆盖、不可变节点的在途保护、对象回收。ScyllaDB 真库和热点压测列入最后一批。
+
+## ScyllaDB 节点保护与租户归档
+
+2026-12-02。使用两个 `TenantStore` 实例、共享 Go 模拟存储和独立恢复目标。归档样本写入实际临时文件并从该文件读取。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 回收候选 | 当前提交根、显式保留的旧视图与在途根都受保护。保留恰好到水位的节点，只列出比水位更早且无受保护引用的孤立节点。 |
+| 失败边界 | 保留根或节点创建时间缺失、时钟回退、扫描取消或提交头改变时，拒绝返回候选。 |
+| 归档一致性 | 固定原任务状态和回执所在的已发布根。源库继续提交后，仍按固定根导出。空根也能作为已发布租户恢复。 |
+| 完整性 | 缺叶节点、分支路径错误、重复节点、无引用节点或租户标识改动都在首次写入前被拒绝。模拟节点回读失败时拒绝导出或发布恢复结果。 |
+| 恢复与对账 | 发布前中断时，新节点不会成为权威状态。发布后应答丢失时可串行读回同一结果。恢复推进修订和存储代次。并发初始化或后续写入不会被归档覆盖。 |
+
+复现入口为 `go test ./hub/storage/scylladb -run '^TestTenant(Archive|NodeRetention)' -v`。三个新核心文件的语句覆盖率为 90.5%。SQLite 3.51.2、SQL 053 双进程合同 7 通过、0 失败、0 跳过。构建摘要为 `b51f7859f9cb1e2fb9fe7f47b19ff174fa54fe9ba5e4f564bf98db0feb9bc514`。
+
+Go 全量普通测试、构建、vet、lint 和格式通过。首轮全量竞态测试中，Hub 包的 SQLite 并发启动用例报 `SQLITE_BUSY`，该包随后达到 10 分钟上限。其余包通过。SQLite 启动用例单独复跑通过，Hub 包以 `GOMAXPROCS=2 go test -race -p=1 -parallel=1 -count=1 ./hub` 复跑全部用例通过，耗时 447.355 秒。ScyllaDB 包含后补故障用例的竞态复跑通过。
+
+当前覆盖节点保护判定和同引擎适配器恢复。跨实例根登记、物理清理与写入切换仍待实现。真库、副本恢复及跨库往返在最后一批验证。
+
+## ScyllaDB 跨实例保护与 CQL 002
+
+2026-12-02。新增 CQL 002 保护登记。以下结果来自共享 Go 模拟存储的两个实例，迁移与运行入口均使用同一份 CQL 模型。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 迁移与账本 | 从已有 001 中断升级后保留 `prepared`，重新运行只确认 002。全新库串行对账两次迁移的丢失应答，保留两条原始账本。篡改保护表 TTL 会被审计拒绝。 |
+| 在途写入 | 另一个实例在节点已暂存、提交头未更新时申请回收，收到在途写入错误。已确认发布但丢失应答时回读提交头，确认后释放登记。未确认写入的登记跨重启保留。 |
+| 快照保护 | 跨实例保留回收开始时已登记的旧根。即使随后释放原快照或修改内存中的令牌根列表，扫描仍使用数据库捕获的保留根。 |
+| 回收代次 | 回收期间拒绝普通写入、归档恢复和新根登记，其他租户仍可写。旧回收令牌无法结束新代次，扫描中代次变化时丢弃结果。 |
+| 权威校验 | 旧提交头在读树前被拒绝。损坏的保护状态、缺失已登记根、错误代次和未确认的保护 CAS 均不会产生可用的回收令牌。 |
+| 归档兼容 | 回收结束后可恢复 CQL 001 归档。新版归档记录 CQL 002。 |
+
+CQL 001 SHA-256 为 `0b0a899a0029b5edf7180408203dd05fed570880e4f104cb1f22f4a0d26cd524`。CQL 002 SHA-256 为 `8f5d19e20b4715a7843d651eb62c1e07be9579df78477a6465f40da19d03368d`。
+
+Go 全量普通测试、全量竞态测试、构建、vet、lint 和格式通过。补齐保护状态校验后，复跑全量普通测试、ScyllaDB 包及 CLI 数据库探针定向竞态测试。保护核心文件语句覆盖率为 91.1%，迁移实现文件为 83.1%。SQLite 3.51.2、SQL 053 双进程合同 7 通过、0 失败、0 跳过。构建摘要为 `32212837415a0a3f1f3cdd103c679b8bfb2c60a1b15ca1dbf79e0fc4970ec9f1`。
+
+当前验收覆盖迁移、根和在途写入登记、回收栅栏及候选规划。普通读路径登记、未确认写入的处理流程、在途删除批次和节点物理清理继续由 7.4 跟踪。ScyllaDB 真库与多节点演练在最后一批验证。
+
+## ScyllaDB 普通读取与根保护
+
+2026-12-02。使用共享 Go 模拟存储的多个实例验证普通请求、显式读视图以及回收期间的继续读取。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 任务和事件 | 在普通任务读取和事件鉴权期间开启回收，另一实例捕获该请求的根。任务读取完成后释放登记。事件鉴权失败时同样释放。 |
+| 提交头前移 | 在读视图登记与二次读取之间发布新头。视图丢弃旧登记，随后用新根读取任务并导出归档。 |
+| 生命周期 | 一个副本关闭后，其他副本不能继续读取。释放未获确认时可重试关闭。写入返回的新视图和旧视图拥有独立生命周期。 |
+| 回收边界 | 已打开的视图在回收期间可继续读取和归档。未受保护的新读取被拒绝。 |
+| 提交对账 | 项目写入成功后模拟保护记录释放争用。接口保留未知结果，项目仍可读取，且原写入没有被再次执行。 |
+
+复现入口为 `go test -race ./hub/storage/scylladb -run '^TestScylla(RuntimeTaskRead|OpenedSnapshot|CommittedProject|SnapshotCan|SnapshotApply)' -v`。普通读保护文件的语句覆盖率为 92.3%。
+
+Go 全量普通测试、全量竞态测试、构建、vet、lint 和格式通过。补充场景在 ScyllaDB 包中单独完成竞态复跑。SQLite 3.51.2、SQL 053 双进程合同 7 通过、0 失败、0 跳过。构建摘要为 `4f8cfb599d41e7e855dd75219ac1c27204b2ad2844fb8dca7db1e96798e5f66a`。
+
+未确认写入处理、在途删除批次及节点物理清理继续跟踪。ScyllaDB 真库验收列入最后一批。
+
+## ScyllaDB 不可变节点物理回收
+
+2026-12-02。使用共享 Go 模拟存储的不同实例执行回收、恢复和并发重写。适配器已接入原生 CQL 条件删除。真库 CQL 验收列入最后一批。
+
+| 验收项 | 结果 |
+| --- | --- |
+| CQL 003 升级 | 从 002 执行新增列操作后中断。账本仍为准备态。续跑只确认结构与账本，保留 001、002 的记录和摘要。已应用后缺失新列会导致审计失败。 |
+| 旧删除迟到 | 一实例完成旧批次并结束回收，随后写入相同摘要，模拟创建时间也相同。旧执行器继续执行时，新的节点写入代次阻止删除命中。 |
+| 批次断点恢复 | 删除投递未确认时保留批次并禁止结束回收。第二实例以同批次 ID 续跑。删除和回执应答都丢失后仍可串行对账，异参重放被拒绝。 |
+| 范围与权威 | 保留当前根、打开的旧读视图以及较新的孤立节点。权威头变化后拒绝继续旧批次。错误代次、在途记录缺失或带有受保护根的损坏批次被拒绝。 |
+| 并发领取批次 | 两个实例选择同一候选时，落后的实例使用已经完成的原批次回执。 |
+
+CQL 003 SHA-256 为 `69cc15962dddd5f899d2eddec52f0d61cd65793ade6bb73081d5b63623f8919b`。复现入口为 `go test -race ./hub/storage/scylladb -run '^TestScylla(Collection|Catalog)' -v`。
+
+Go 全量普通测试、全量竞态测试、构建、vet、lint 和格式通过。补充回收故障用例在 ScyllaDB 包中单独完成竞态复跑。回收核心文件的语句覆盖率为 91.0%，迁移实现文件为 84.5%。SQLite 3.51.2、SQL 053 双进程合同通过 7 项，失败与跳过均为 0。构建摘要为 `abdcf83e0b1eb0ed8a8509555cc200893e06b0f74964efa770c46ce5ed27a3a3`。
+
+当前记录覆盖节点行的条件删除与有界批次。未确认的发布仍会保留原写入保护。真库回收、多节点演练和回收水位压测继续跟踪。
+
+## ScyllaDB 未确认写入恢复
+
+2026-12-02。通过共享 Go 模拟存储运行发布实例、恢复实例和回收实例。发布见证保存在原租户保护记录中，数据库目录仍为 CQL 003。
+
+| 验收项 | 结果 |
+| --- | --- |
+| 首次提交迟到 | 原实例返回未知结果。重启实例推进空头的存储代次，迟到的插入无法发布。回收器能删除未发布节点，租户随后可以正常接收新任务。 |
+| 已有数据与归档 | 栅栏保留原根、原任务内容和版本。已确认发布保留新数据。后续写入抢先发布时，恢复回执报告旧条件已失效。目标为空的归档恢复被栅栏阻止后可重新导入。 |
+| 两次响应丢失 | 栅栏已生效时通过串行回读确认。恢复回执写入应答丢失时可跨实例重放。无法证明栅栏已生效时保留在途保护。 |
+| 发布前失败 | 发布登记超时且权威头请求尚未发送时，可以撤回在途保护。节点仍在暂存、登记缺失或代次不符时拒绝通过发布恢复入口撤回。 |
+| 隔离与完整性 | 错误租户、损坏的发布见证和异常权威头均不能解除保护。回收批次接受版本零、非零存储代次的空头。 |
+
+测试先复现重启找不到发布见证、登记超时遗留保护和空头回收拒绝三个失败，再用同一用例复验。定向复现命令为 `go test -race ./hub/storage/scylladb -run '^TestScyllaPublication' -count=1`。
+
+Go 全量竞态测试通过，Hub 包耗时 450.497 秒。空头回收校验修正后，最终代码重新通过 Go 全量普通测试、ScyllaDB 包竞态测试、构建、vet、lint 和格式检查。恢复核心文件覆盖 105 条语句中的 96 条，覆盖率为 91.4%。最终构建时的 SQLite 3.51.2、SQL 053 双进程合同通过 7 项，失败和跳过均为 0。二进制摘要为 `677a2f519f5571d8dae0cc091351b9991eac91e3c8a74ef5783a2a12d85de421`。
+
+服务运维入口、暂存阶段进程崩溃的处理及 ScyllaDB 真库多节点回收仍列入第 7.4 项。集群启用恢复前需升级全部写入和维护实例，早期实例更新保护记录时不会保留新字段。
+
+## ScyllaDB 暂存中断与运维恢复
+
+2026-12-02。暂存写入新增持久化保护类型，目录版本仍为 CQL 003。按租户和代次校验后才可恢复。测试使用共享 Go 模拟存储，CLI 单测注入同一存储接口。
+
+| 验收 | 结果 |
+| --- | --- |
+| 暂存中断 | 暂停在节点插入时，第二实例列出并撤销当前登记。原写入随后继续时无法登记发布或发送权威头写入。回收不受已撤销登记阻塞。 |
+| 准备与撤销争用 | 准备先落盘时，未准备撤销返回冲突。按同一代次重试走已准备恢复，迟到的提交被拒绝。 |
+| 旧版、隔离与重放 | 错误代次被拒绝。早期无见证记录继续阻止回收。撤销应答丢失后可跨实例重放原回执。 |
+| 运维入口 | `db-scylla-publications -tenant` 只读取指定租户。恢复需要同时给出合法的登记 ID 和正数代次。无效输入在连接前拒绝。未确认时返回错误，且无成功回执 JSON。 |
+| 原生连接 | 已构建二进制在默认引擎为 SQLite 时仍进入 ScyllaDB 专用配置路径，并报告错误端口。真实集群连接和实际维护权限由第 7.6 项验收。 |
+
+暂存恢复 RED 为 `ScyllaDB tenant publication has no durable witness`。运维入口 RED 为无可解码输出及入口未路由。修复后，以上场景和 Go 全量普通测试、构建、vet、lint、格式检查通过。SQLite 双进程合同 7 通过、0 失败、0 跳过。二进制摘要为 `da8327af3ff2c9a53a8807af1a102f41a7dd59af4ad75176f22eed5070734223`。
+
+Go 全量竞态测试通过，Hub 包用时 393.300 秒。暂存中断和准备竞争各通过 20 次竞态复跑。发布恢复文件覆盖 150 条语句中的 136 条，覆盖率为 90.7%。保护文件覆盖 161 条语句中的 147 条，覆盖率为 91.3%。
+
+运维步骤见 [ScyllaDB 恢复命令](../../../mantis/deploy/scylladb/README.md#恢复中断的发布)。真实 ScyllaDB 多节点回收与故障演练未执行。
+
+## ScyllaDB 权威根冻结与备份
+
+2026-12-02。ScyllaDB 存储适配器使用同一租户保护 CAS 管理写入、节点回收和冻结。验证使用共享模拟存储和独立的归档恢复目标，目录版本仍为 CQL 003。
+
+| 验收 | 结果 |
+| --- | --- |
+| 持久化冻结 | 冻结应答丢失时可串行回读原代次。另一实例用原操作 ID 接续，期间读正常，目标租户的新写入及节点回收被拒绝。 |
+| 归档与恢复 | 归档固定当前根及修订，校验完整可达节点。将该归档恢复到另一个空的 ScyllaDB 模拟存储后读出原任务值。解冻应答丢失后可确认，新写入恢复。 |
+| 导出期间换代 | 读取节点时解冻、写入、以同 ID 重新冻结。旧导出结果被丢弃，旧代次不能解冻新登记。新代次归档对应最新修订。 |
+| 保护竞争 | 收集者先获得回收代次时拒绝开始冻结。同租户拒绝另一个冻结请求。邻租户继续写入。普通读保护释放和其他租户的令牌都不能解除本租户冻结。 |
+| 迟到恢复 | 发布见证已保存但应答及一次串行回读失败时，保留见证与在途登记。冻结等原发布结果解决后才开始，防止迟到的恢复 CAS 推进冻结中的代次。 |
+
+RED 先复现冻结入口尚不可用，随后复现发布登记应答不明时过早释放保护导致冻结启动。定向测试复现命令为 `go test -race ./hub/storage/scylladb -run '^TestScylla(Frozen|Freeze)' -count=1`。
+
+无法读取冻结登记或归档图缺节点时均拒绝交付归档。失败不解除冻结。解冻命令可安全重复。
+
+Go 全量普通与竞态测试、构建、vet、lint 与格式检查通过。全量竞态中 Hub 包用时 389.241 秒，冻结相关用例另通过 20 次竞态复跑。冻结实现覆盖 57 条中的 53 条语句，覆盖率为 93.0%。SQLite 3.51.2、SQL 053 双进程合同通过 7 项，失败和跳过均为 0。二进制摘要为 `4da2152f1c42cf3f61375a000f2d982396342e0a3ab314d67992bb8e2d5ced2c`。
+
+本节覆盖 Go 存储层和同引擎模拟恢复。命令行归档、跨引擎恢复、归档加密，以及真实 ScyllaDB 副本掉线和修复仍由第 7.5、7.6 项跟踪。
+
+## ScyllaDB 加密备份包与 CLI
+
+2026-12-02。ScyllaDB 备份写入新目录内的加密包。备份密钥通过私有 keyring 显式供给。CLI 在恢复前认证包，然后用原生接口在空目标发布。源冻结可按原操作和代次查询及解除。
+
+| 验收 | 结果 |
+| --- | --- |
+| 文件往返与密钥轮换 | 生成加密信封，使用已轮换的 keyring 中保留的旧密钥读回完全相同的归档。备份文件不含明文归档或密钥。 |
+| 篡改与租户验证 | 错误租户、错误密钥、重算摘要的被改密文及清单时间修改都被拒绝。 |
+| 文件和源保护 | 不覆盖已有目录。存储适配器测试核对源冻结的持久查找和按原代次解除。 |
+| CLI 和 Makefile | 备份和恢复缺显式 keyring 时在连接前退出。解冻缺操作或代次时退出。构建命令支持 ScyllaDB 的租户参数，SQLite 仍按原路径展开。 |
+
+中断或拒绝的导出不会留下半成品目录。冻结保持，重试可沿用原操作。读取端拒绝被截断或缺失的加密成员，伪造信封头以及超过上限的清单声明。 定向竞态复测覆盖冻结冲突、导出取消、归档与租户不一致及无效清单。加密备份实现覆盖 95 条语句中的 86 条，覆盖率为 90.5%。
+
+Go 全量普通测试、全量竞态、构建、vet、lint 与格式检查通过。全量竞态中 Hub 包用时 386.762 秒。补充的故障用例单独通过带覆盖率的竞态复跑。SQLite 3.51.2、SQL 053 双进程合同通过 7 项，失败和跳过均为 0。二进制摘要为 `79e460cd3a4851feb538751f4c2c320de1be35cf43e1e31b78d89be163983723`。
+
+RED 先复现加密包未实现、备份入口不识别租户参数。Go 模拟归档和本地文件验证与上一节原生模拟恢复互补。ScyllaDB 测试未连接真实服务，跨引擎恢复和真实副本掉线仍待完成。运行方式见 [ScyllaDB 加密备份](../../../mantis/deploy/scylladb/README.md#加密备份和同引擎恢复)。
+
+## ScyllaDB 跨引擎恢复预检
+
+2026-12-02。实现从已认证的 ScyllaDB 归档生成引擎独立的业务投影。迁移完成前保留原归档作为数据来源。
+
+| 验收 | 结果 |
+| --- | --- |
+| 归档与投影完整性 | 校验树摘要及完整可达集合。即使图摘要正确，缺少事件或将任务放入错误项目也会被拒绝。 |
+| 任务与仓库 | 原生模拟任务、仓库绑定和 OpenSpec 计划保留。任务依赖和事件游标落在正确项目。任务顺序由创建游标和导入批次内序号共同确定，重复导入无新增任务时仍可解析。 |
+| 未映射记录 | 授权、凭证与幂等回执逐类计数。报告也保留索引和未知类别的待处理数量，避免用账面成功表示数据已迁移。 |
+| 离线命令 | 对本地加密包执行 `db-scylla-inspect`。即使原生连接配置无效，也能输出正确租户、版本和计数。输出包含摘要与类别计数。 |
+
+补充竞态用例覆盖仓库路径、项目作用域、断开的依赖、缺失的导入批次与重复定位。投影实现覆盖 132 条语句中的 121 条，覆盖率为 91.7%。Go 全量普通与竞态测试、构建、vet、lint 和格式检查通过。全量竞态中 Hub 包用时 392.703 秒，补充引用故障用例单独完成 ScyllaDB 包的竞态复跑。SQLite 3.51.2、SQL 053 双进程合同通过 7 项，失败和跳过均为 0。二进制摘要为 `7a12ffe09bcb1438e22bd38d4439d08c3f4cec9bd87166eccc08712a629352b7`。
+
+RED 分别复现跨引擎投影未实现和 CLI 无法返回报告。模拟 Go 存储、真实加密文件及命令行验证覆盖预检。目标暂存、激活和实际跨引擎恢复仍待完成，ScyllaDB 真库安排在最后一批。
+
+## ScyllaDB 跨引擎授权与凭证投影
+
+2026-12-02。归档投影现在携带经过交叉校验的 Agent、Owner、授权和凭证状态。预检 JSON 提供 Agent、授权、凭证和已撤销凭证计数。
+
+| 验收 | 结果 |
+| --- | --- |
+| 撤销后重新授权 | 模拟源库中重新启用同一项目授权。旧代次凭证实际返回未授权，在投影中仍标记撤销。新签发凭证继续可用，原项目、通道和到期时间得到保留。 |
+| Agent 禁用 | 禁用 Agent 后保留其主项目授权记录，并将该 Agent 的凭证映射为撤销。Owner 特殊语义得到保留。 |
+| 凭证与索引完整性 | 缺失或孤立的代次索引、未来授权代次、外项目引用、重复 Token ID 和缺失 Owner 证明被拒绝。 |
+| 预检输出 | 归档授权摘要和权限策略只进入进程内投影，JSON 不包含凭证摘要。离线 CLI 输出计数。 |
+
+RED 在源库已拒绝旧凭证的测试中复现授权投影为空。实现后，归档授权文件覆盖 79 条语句中的 76 条，覆盖率为 96.2%。Go 全量普通与竞态测试、构建、vet、lint 和格式检查通过。全量竞态中 Hub 包用时 390.566 秒，补充权限故障用例另外通过 ScyllaDB 包竞态复跑。SQLite 3.51.2、SQL 053 双进程合同 7 通过、0 失败、0 跳过。二进制摘要为 `46ecb7851d26c2880c9899d1db20855bbdc313a9fd7432a353829ed0de88bd23`。
+
+本节证据来自模拟 ScyllaDB 及离线加密归档。目标暂存、激活、回执和租约迁移及真实跨引擎恢复仍待完成。
+
+## ScyllaDB 跨引擎租约与回写投影
+
+2026-12-02。跨引擎预检从同一已认证归档投影租约、恢复票据、加密领单回执和 OpenSpec 回写记录。报告只公开分类计数。
+
+| 验收 | 结果 |
+| --- | --- |
+| 丢失领单应答 | 原领单写入成功后模拟应答丢失。投影保留任务、持有者、租约代次、到期时间及原命令坐标。用原凭证可认证原密文并读取同一租约。 |
+| 恢复票据 | 已准备和已消费两种状态保留。消费后的结果保留新代次，租约和票据摘要不出现在 JSON 中。 |
+| 回写 | 待回写条目保留原修订和指纹。确认后，待处理条目消失，原确认 ID、文件摘要和幂等结果仍可从归档投影读取。 |
+| 拒绝错配 | 缺少租约或待回写条目、无效租约摘要和跨项目领单回执均被拒绝。 |
+
+同引擎模拟恢复后，实际重放原领单和回写确认请求，得到相同租约代次和原确认回执。补测覆盖无效确认摘要、伪造的适配器标志、缺少回写指纹和错误回写修订。租约与回写投影实现覆盖 114 条语句中的 106 条，覆盖率为 93.0%。 相关用例通过 20 次竞态复跑。
+
+Go 全量普通与竞态测试、构建、vet、lint 和格式检查通过。全量竞态中 Hub 包用时 387.531 秒，补充恢复与回放用例另外通过 ScyllaDB 包竞态复跑。SQLite 3.51.2、SQL 053 双进程合同 7 通过、0 失败、0 跳过。二进制摘要为 `b73779d1d3d05dda3fedc3c431abd7f760e41bd146d8cee7768adc63e7d855bc`。
+
+RED 先复现丢失应答后归档缺少租约和加密回执。验证范围为模拟 ScyllaDB 快照和离线投影。其它命令回执、目标暂存与激活，以及真实数据库跨引擎恢复仍待验收。
+
+## ScyllaDB 跨引擎命令回执与历史
+
+2026-12-02。归档投影包含四类命令回执、历史检查点、提交人和 OpenSpec 条目的源身份。原响应仅供受控迁移逻辑读取，离线 CLI 输出分类计数。
+
+| 验收 | 结果 |
+| --- | --- |
+| 建单应答丢失 | 模拟写入成功后应答丢失。归档按原序号重组批量任务和依赖，保留请求指纹和输入摘要。 |
+| 检查点与交接 | 保留两版检查点和提交人的原凭证归属。交接响应与续领回执各自保持原记录。 |
+| 独立审核 | 保留当时的审核响应和任务版本。归档恢复后用原请求重试，返回同一审核结果。 |
+| 重放闭环 | 同引擎模拟恢复后，原建单、检查点、交接、审核请求均返回原结果。 |
+| 矛盾记录 | 缺失或多出的批次片段、检查点缺失、提交凭证错配以及交接记录内的明文续领结果均被拒绝。 |
+| 清单来源 | 原生 OpenSpec 条目 ID 和指纹通过投影校验，预检报告记录数量。 |
+
+补充故障用例覆盖检查点缺少下一步、历史与最新状态不一致、坐标版本被改写及批量响应超过源端限制。历史投影实现覆盖 133 条语句中的 120 条，覆盖率为 90.2%。
+
+Go 全量普通与竞态测试、构建、vet、lint 和格式检查通过。全量竞态中 Hub 包用时 407.818 秒，新增历史故障用例单独完成竞态复跑，同类用例连续通过 20 次。SQLite 3.51.2、SQL 053 双进程合同 7 通过、0 失败、0 跳过。二进制摘要为 `687df396b7d441f665179d995a2e101efc60e2b0e9bda17dd86a238c4a1cafd4`。
+
+RED 先复现业务任务已完整存在但历史投影为空。同引擎模拟验证实际重放。目标暂存、激活和真库跨引擎恢复仍待完成。
+
+## ScyllaDB 跨引擎运行索引与活动
+
+2026-12-02。离线预检保留 Agent 最近活动与返工优先记录，并将三类派生索引与权威业务记录逐项对照。
+
+| 验收 | 结果 |
+| --- | --- |
+| Agent 活动与返工 | 保留最新机器、模型、活动时间、返工 Agent、来源凭证摘要及原截止时间。撤销 Agent 后仍可查历史，返工优先资格失效。 |
+| 数据完整性 | 未知 Agent、缺失返工期限及外来凭证被拒绝。 |
+| 派生索引 | 正常夹具中任务目录 3 条、租约桶 3 条、仓库坐标 1 条一致。注入缺页、孤立页、缺目录及错误桶和坐标后，分别报告缺失或陈旧。权威租约保持原记录。 |
+| CLI | `db-scylla-inspect` 从认证归档读取分类计数，不需要连接数据库。报告只输出活动、返工、有效优先权与索引对照数量。 |
+
+RED 在同一业务夹具先复现 `operational state lost: <nil>`。CLI 的 RED 复现离线报告缺少活动及索引字段。两类新文件合计覆盖 97 条语句中的 91 条，覆盖率为 93.8%。Go 全量普通与竞态测试、构建、vet、lint 和格式检查通过。全量竞态中 Hub 包用时 381.239 秒，ScyllaDB 存储包用时 3.159 秒。SQLite 3.51.2、SQL 053 双进程合同 7 通过、0 失败、0 跳过。二进制摘要为 `c63d0a90d5b0c9a0a5f1401b1a615740dae23054b76acf60df4e61d1bf92ac91`。
+
+本节验证范围为模拟 ScyllaDB 快照、同引擎恢复和离线投影。第 7.5 项继续跟踪目标暂存、激活和真实跨引擎恢复。
+
+## ScyllaDB 跨引擎源封存
+
+2026-12-02。源端使用租户保护记录的同一次条件更新，将备份冻结切换为持久封存。回执记录源根、提交修订、存储代次、归档摘要、目标身份和冻结及封存代次。
+
+| 验收 | 结果 |
+| --- | --- |
+| 单一目标 | 两个目标竞争时只有先提交的目标获得源封存。源端重启读取同一回执。 |
+| 写保护 | 旧令牌、普通 Pin 释放与重复备份冻结均无法解除封存。源租户继续保留读能力，写入及回收仍被阻止，邻租户可写。 |
+| 归档与竞态 | 根、修订、存储代次、摘要、租户或目录版本不匹配时拒绝。封存提交前若先解冻并写入，原令牌及归档均无法完成交接。 |
+| 应答丢失 | 提交后丢应答时通过持久状态返回原回执。提交前故障返回未知结果，重试后只生成一份回执。 |
+| 诊断 | 保护记录缺少配套封存或 Pin、绑定损坏、串行读取失败或源时钟不安全时拒绝封存或解冻。 |
+
+RED 先在真实业务调用入口复现 `panic: not implemented`。源封存定向竞态测试连续 20 次通过，新封存文件覆盖 38 条语句中的 38 条。Go 全量普通与竞态测试、构建、vet、lint 和格式检查通过。全量竞态中 Hub 包用时 396.977 秒，ScyllaDB 存储包用时 3.038 秒。SQLite 3.51.2、SQL 053 双进程合同 7 通过、0 失败、0 跳过。二进制摘要为 `aa019adfb3f7193bd41d291387bb6a9292a2c12a08accfd7acb61d12d177aabb`。
+
+本节使用模拟 ScyllaDB 存储和串行保护记录。第 7.5 项继续跟踪 PostgreSQL 暂存、激活和真实跨引擎恢复。
+
+## ScyllaDB 归档暂存至 PostgreSQL
+
+2026-12-02。SQL 042 增加 ScyllaDB 源坐标，并保留 SQL 041 原账本与 SQLite 源约束。对空目标库，业务行、暂存回执和数据库写入栅栏在同一事务提交。
+
+| 验收 | 结果 |
+| --- | --- |
+| 迁移计数 | 真库从 SQL 041 应用一条 SQL 042，全部已有账本保持一致。SQL 041 会拒绝 ScyllaDB 暂存。 |
+| 原生源数据 | 模拟 ScyllaDB 原生命令生成归档。过审 OpenSpec 任务、待回写条目、活动任务的原租约代次和检查点进入 PostgreSQL 16.15 真库。 |
+| 权限与顺序 | 原 Owner 摘要、Agent 授权、凭证撤销、通道、活动状态、原任务顺序、依赖和返工期限均保留。 |
+| 原子性与重放 | 注入重复凭证摘要时全部回滚。两个独立连接并发暂存相同归档，获得一致回执。另一归档与 SQLite 暂存入口均无法接管。 |
+| 写保护与入口 | 真库拒绝目标写入，返回 SQLSTATE `55000`。`db-scylla-stage` 在连接目标前拒绝无效参数和缺失密钥。 |
+
+RED 在隔离 PostgreSQL 实例先复现未实现的暂存入口，在 CLI 复现未路由的暂存参数。两个真库定向竞态用例通过。全量 Go 普通与竞态测试、构建、vet、lint 和格式检查通过。全量竞态中 Hub 包用时 522.038 秒。SQLite 3.51.2、SQL 053 存储合同 7 通过、0 失败、0 跳过，二进制摘要为 `110e1145cf402c005b4c35c526d3e4bf8e786202fea222c9dfc00092aead5ff8`。
+
+PostgreSQL 16.15 的默认 CI 验证入口在本机跑通。SQL 042 存储合同 7 通过、0 失败、0 跳过。SQLite 双向切换与原命令回执重放通过。两个报告均通过实际 CI 判据。PostgreSQL 二进制摘要为 `82bfaa88250384eecc7e68521f405b60e3408329f26422905aed8bd0ce57ff5b`。历史 SQL 041 用例继续在其目标版本执行，当前版全链路校验使用 SQL 042。
+
+第 7.5 项继续跟踪历史回执、恢复票据及凭证来源的协议转换、目标激活和真实 ScyllaDB 迁移。真实 PostgreSQL 暂存保留 `deferred` 待处理数量。
+
+## ScyllaDB 跨库历史回执重放
+
+2026-12-02。原生任务夹具从模拟 ScyllaDB 生成可信归档，再暂存至 PostgreSQL 16.15 真库 SQL 042。目标在数据库写入栅栏下通过业务命令读取原回执。
+
+| 验收 | 结果 |
+| --- | --- |
+| 领单回执 | 3 条领单类回执按原密文导入。领单返回原 Token 与代次，空队列和交接后续领保持原空结果。改动参数触发 `CONFLICT`，源租约过期后触发 `LEASE_LOST`。 |
+| 任务命令 | 6 条建单、检查点、交接、审核回执导入。原命令复现同一结果，建单完整输入摘要和检查点租约输入摘要继续防止异参重放。 |
+| OpenSpec | 已确认的回写重放原回执，另一条待回写仍在 outbox。 |
+| 已暂存目标 | 模拟保留旧待转换报告的目标。注入重复回执后，同一事务回滚全部新增行和回执进度。以原归档重试可补齐，目标 ID 和写入栅栏持续有效。 |
+
+RED 在真库复现归档暂存后，领单、命令和回写回执仍停在 `deferred`。定向 PostgreSQL 竞态用例已通过。Go 全量普通与竞态测试、构建、vet、lint 和格式检查通过。全量竞态中 Hub 包用时 414.406 秒。
+
+SQLite 3.51.2 的 SQL 053 和 PostgreSQL 16.15 的 SQL 042 均为 7 通过、0 失败、0 跳过。两个报告通过 CI 判据。默认 PostgreSQL 真库入口也通过 SQLite 双向迁移与回执重放。SQLite 二进制摘要为 `85fefdec8dcec4ff32503cd46dbd32d0f5cbdc74740ae2dfac71603656a1bf2f`，PostgreSQL 二进制摘要为 `96c20a9a83b7202d572d1b2eb53b13959c2ef1b212f2ead6c0cae4d97ee47043`。
+
+第 7.5 项继续跟踪恢复票据、提交和返工凭证来源、目标激活及真实 ScyllaDB 跨库恢复。
+
+## ScyllaDB 跨库恢复票据
+
+2026-12-02。模拟 ScyllaDB 原生运行生成 5 张票据，归档暂存至 PostgreSQL 16.15 真库 SQL 043。源票据原摘要、授权代次、代次、到期时间和脱敏结果可从目标核对。
+
+| 验收 | 结果 |
+| --- | --- |
+| 同一归档补录 | 已暂存目标追加恢复票据时保留目标身份和数据库写入栅栏。旧待处理计数消除。 |
+| 未消费票据 | 两个并发恢复只有一次事件和一次代次推进，均返回同一个续领结果。旧领单凭证失效。签发目标原生票据原子替换导入状态。 |
+| 已消费票据 | 源端随后又保存检查点，目标仍能重放原消费结果。持久化体只有业务数据和空的凭证字段。 |
+| 撤销边界 | 源撤权后重新授权、目标撤权后重新授权、目标停用 Agent 后重新启用，三类旧票据均返回 `LEASE_LOST`。 |
+| 启动审计 | 禁用撤权触发器后，SQL 043 账本未变，审计拒绝服务启动所需结构。 |
+
+RED 在 PostgreSQL 真库复现 4 张票据停留在 `deferred`。实现后定向真库竞态测试通过，并补验第 5 张票据的 Agent 停用边界。Go 全量普通与竞态测试、构建、vet、lint 和格式检查通过。全量竞态中 Hub 包用时 394.903 秒。
+
+SQLite 3.51.2、SQL 053 和 PostgreSQL 16.15、SQL 043 的双进程合同各 7 通过、0 失败、0 跳过。两个报告通过实际 CI 判据。默认 PostgreSQL 真库入口也通过原 SQLite 双向迁移和回执重放。SQLite 二进制摘要为 `b29bbf38ce5dcb273f8e0ebcfab2b1b74e912177f29b7ee1dc5538d493a022db`，PostgreSQL 二进制摘要为 `efa6c65875fa25e6e4d96242533edd521a0bef007409e9975eb0fa6736f89e14`。
+
+通过隔离夹具模拟目标接写条件，验证业务入口及后续撤权。线上激活仍需验证 ScyllaDB 源封存和 PostgreSQL 目标身份。第 7.5 项继续跟踪提交及返工凭证来源、目标激活和真实 ScyllaDB 跨库恢复。
+
+## ScyllaDB 提交凭证与目标激活
+
+2026-12-02。模拟 ScyllaDB 源生成两条提交和一条返工记录，PostgreSQL 16.15 真库以 SQL 044 暂存并接管写入。使用专用隔离库验收。
+
+| 场景 | 结果 |
+| --- | --- |
+| 升级和重试 | 从 SQL 043 的已暂存状态升级。用原归档再次暂存，补齐三条原 Token ID 关联，保留目标身份并清空 `deferred`。 |
+| 封存与写权 | 封存前核对原 Owner 与目标身份。源封存后拒绝旧解冻操作。错误目标回执保留 PostgreSQL 写入栅栏。正确封存回执允许接写，相同激活请求返回原记录。 |
+| 原 Owner | 激活后仍可使用有效的原凭证。错误凭证被拒绝。 |
+| 返工资格 | 同 Agent 的有效替代凭证延续返工优先。仅对另一任务有领单权限的凭证不阻止其他 Agent 接单。目标审核打回保留原提交凭证来源，响应无原凭证及摘要。 |
+| CLI 参数 | `db-scylla-cutover` 在连接数据库前拒绝缺少动作、冻结代次、目标身份或 Owner 的调用。 |
+
+回归起点复现提交及返工凭证留在 `deferred`，补齐后通过真实 PostgreSQL 目标的竞态测试。源端封存和目标写权交接均使用正式存储入口。真实 ScyllaDB 集群切换和副本故障演练留在第 7.5 项。
+
+首次 PostgreSQL 独立角色复验发现运行角色的批量打回失败。更新 `roles.sql` 增加凭证来源表的追加权限后，原生审核及 SQLite 双向切换通过。SQL 044 账本经 TLS 校验，运行角色无法修改或删除历史凭证来源。SQLite 3.51.2、SQL 053 和 PostgreSQL 16.15、SQL 044 的双进程合同各通过 7 项，均为 0 失败、0 跳过，两份报告通过实际 CI 表达式。SQLite 构建摘要为 `1a12d010e0cbd714d8b461ced5b2b6caa13eea0ced9ee83e9b770d61e0253e6e`，PostgreSQL 构建摘要为 `5ddee6ee8850c2fcc5f0b3c22dc0c3e1f2271e5cfb80503bf11a53d51dc883a7`。
+
+`mantis` Go 模块的依赖核对、全量普通与竞态测试、构建、vet、lint 和格式检查通过。竞态测试的 Hub 包耗时 447.400 秒。HTML 验收页在 Chrome 的 390 和 1280 像素窗口实际打开并检查。
+
+## 双库 MCP 管理与会话契约
+
+| 验收 | SQLite 与 PostgreSQL 的结果 |
+| --- | --- |
+| 工具兼容 | 两种后端提供同一套 Agent、注册、凭证、项目授权和审计管理工具。PostgreSQL 补齐 `create_project` 与 `list_plans`。SQLite 补齐 `unbind_rule_set`。 |
+| 项目和 OpenSpec | 通过 HTTP MCP 创建项目，预览并发布一份带有文档和任务的 OpenSpec。由同一项目只读 Agent 通过实际 stdio 读取发布的文档和任务恢复资源。 |
+| Agent 与注册 | Owner 通过 MCP 签发直接和审批型注册码，通过 stdio 查待审、批准并通过 HTTP 重放决定。申请人以原证明领取同一 Agent 身份。 |
+| 凭证与项目授权 | 验证独立凭证的项目及通道、单 Token 撤销、主凭证轮换和续期回执、过时授权版本冲突及全量停用。列表和审计返回元数据。 |
+| 会话与权限 | HTTP 和 stdio 握手返回 Server instructions。同一项目的只读 Agent 可用 `hub-start`、`hub-resume` 和只读资源。跨项目资源访问被拒绝。项目级 `admin`、执行 Agent 和只读身份无法发现或调用 Owner 命令。 |
+
+[验收入口](../../../docs/mantis/verification.md#双库-mcp-管理与会话契约)
+
+## PostgreSQL 初始化与启动审计
+
+| 验收 | PostgreSQL 16.15 真库结果 |
+| --- | --- |
+| 初始化与多实例 | 空库的状态查询只读。两个 CLI 实例通过 TLS `verify-full` 并发初始化，同一份账本最终记录 SQL 001 至 041。重复升级保留原记录。 |
+| 事务外阶段 | SQL 002 的并发索引在 `prepared` 后中断。另一个实例确认已完成的索引或修复无效索引，再提交原阶段账本。 |
+| 版本与结构 | 逐步升级保留旧账本。修改账本摘要、删除索引、停用快照触发器和改动跨库回执类型约束，都会使审计失败。 |
+| 实际启动 | 保留 SQL 041 账本并扩大回执类型清单。`auto` 和 `audit` 都拒绝监听。恢复原约束后状态检查通过，前后账本指纹一致。 |
+| 连接与职责 | 真库使用 TLS 和连接池，数据库所有者负责迁移。低权限 Hub 执行启动审计和业务操作，只读备份角色可读账本。 |
+
+该验收使用隔离 PostgreSQL 实例。团队部署拓扑和目标负载另见任务 5.5。
+
+[验收入口](../../../docs/mantis/verification.md#postgresql-初始化与启动审计)
+
+## PostgreSQL 跨主机容量复验
+
+2026-12-02，两台独立 Apple Silicon Mac。两个 Hub 使用相同二进制和同一隔离 PostgreSQL 16.15 SQL 041，连接池上限各 16，`synchronous_commit=on`。每轮为同一项目 10,000 个任务、20 个活跃 Agent 和 1,280 次写入。浏览器在主机 A 运行，访问主机 B 的 HTTP 流量经 SSH 本地转发。
+
+| PostgreSQL 连接 | 写入成功 | 混合写入 p95 | Hub A 首屏 p95 | Hub B 首屏 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 同机对照 | 1,280 / 1,280 | 39.5 ms | 100 ms | — |
+| 跨主机 SSH 隧道 | 1,280 / 1,280 | 1,012.6 ms | 98 ms | 979 ms |
+| 跨主机局域网直连 TLS，第 1 轮 | 1,280 / 1,280 | 986.5 ms | 100 ms | 1,629 ms |
+| 跨主机局域网直连 TLS，第 2 轮 | 1,280 / 1,280 | 950.3 ms | 101 ms | 1,612 ms |
+
+服务器确认远端运行角色的连接为 TLS 1.3。容量脚本保留详细报告，并按原门槛以非零状态退出。远端 HTTP 仍经 SSH，首屏数据包含转发耗时。5.5 的目标网络容量和跨主机共享图谱目录仍待验收。
+
+[复现命令与验收记录](../../../docs/mantis/verification.md#postgresql-跨主机容量复验)
+
+## PostgreSQL 入口鉴权与任务详情往返
+
+| 检查 | 结果 |
+| --- | --- |
+| 执行 Agent 入口身份 | PostgreSQL 真库 pgx 追踪由 5 条语句降至 1 条。Owner、项目角色和通道语义保留。 |
+| 任务详情 | 主记录、检查点、依赖和笔记合为一次发送批次。包含授权和事务控制的 pgx 调用从 10 次降至 7 次。 |
+| 撤权竞态 | 持有旧凭证的命令在实际撤权后被拒绝，原任务和业务事件保持。 |
+| 跨主机复验 | 真实双 Hub 直连 TLS 1.3，1,280 次写入均成功。混合写入 p95 为 983.3 ms，远端看板经 SSH 访问的首屏 p95 为 2,544 ms。 |
+
+局域网容量门槛仍待验收。图库跨主机共享继续由 5.5 跟踪。
+
+[详细数据与复现](../../../docs/mantis/verification.md#postgresql-入口鉴权与任务详情往返)
+
+
+## MongoDB TLS 主节点故障复验
+
+2026-12-03（北京时间）。真实 MongoDB 8.0.32 在同一主机上运行三个数据成员，每个进程使用独立端口和数据目录。夹具使用临时 CA 及环回地址证书，三个成员均要求 TLS。真实 Hub 首个进程自动应用至 BSON 025，另一个进程以只读审计模式启动。
+
+- `db-probe` 报告三个数据成员、TLS 验证与快照事务读取成功。明文、缺少信任根及设置 `tlsInsecure=true` 的探测均失败。
+- 一个 Hub 写入验收项目，另一个 Hub 读到该项目。强制结束主节点进程后，剩余两个成员选出新主节点，两个 Hub 无需重启即可读回切换前的数据。
+- 切主后，双 Hub 共用存储合同 7 项通过，0 项失败，0 项跳过。合同覆盖竞争领单与旧代次拒绝、依赖与队列、提交后断线重放、权限、文档版本、记忆版本及项目游标。
+
+验收范围为同机进程故障和数据库 TLS，覆盖独立成员进程和持久目录。跨主机故障域、生产数据库身份认证、团队负载及跨引擎迁移往返仍由 6.1 和 6.5 跟踪。
+
+[复现步骤](../../../mantis/deploy/mongodb/README.md#三成员-tls-与进程故障夹具)
+
+## ScyllaDB CQL 迁移真库复验
+
+2026-12-03（北京时间）。Apple Silicon 上的独立 Docker 开发实例运行 ScyllaDB `2025.1.17-0.20261111.ba0acfcb6d74`。固定写入数据中心为 `datacenter1`，本地 RF 为 1。测试使用临时 keyspace 和同一个实际 Hub 二进制。该二进制 SHA-256 为 `027579a01484a506f082229e743883f36e2348f69947a2dbde510b9236d9d55d`。
+
+| 真库检查 | 结果 |
+| --- | --- |
+| 只读探测和审计 | 空 keyspace 上探测成功，审计报告 0/3，未创建 keyspace。错误的数据中心被拒绝，原生运行时在目录未安装时被拒绝打开。 |
+| 并发初始化 | 两个 Hub CLI 从同一个空 keyspace 并发执行 `init`，最终核对三条已应用记录的文件名、摘要和时间。重复 `init` 保留原账本。 |
+| CQL 003 续跑 | 还原 CQL 002 历史，保留 003 已完成 DDL、账本待确认的状态。运行时拒绝打开待升级目录。重新执行 `init` 只确认剩余阶段，前两条记录保持一致。 |
+| 结构漂移 | 将不可变节点表的默认 TTL 改为 60 秒。状态、初始化和原生租户运行时入口均拒绝。恢复 TTL 后，启动审计通过，历史一致。 |
+
+首轮真库初始化因列排序元数据返回 `ASC` 和 `NONE` 被误拒。读取时统一大小写后，实际目录通过，同时实际 TTL 漂移仍被拒绝。回归另覆盖并发观察到“账本暂时不存在”的场景，只有重新读取账本并找到一致的历史才接受目录。ScyllaDB 5.4.9 独立实例用于复现旧版本报告问题。修正后以 `system.versions` 报告原生版本，并分别对照两个版本的服务端二进制。
+
+四轮完整复验均通过。首轮用时 3.882 秒，计时从健康容器上启动脚本开始。CQL 001 至 003 的校验和保持。迁移持有者、尝试历史及生产 TLS 多节点验收仍在跟踪。
+
+[复验命令](../../../mantis/deploy/scylladb/README.md#cql-迁移复验) · [ScyllaDB 版本虚拟表](https://github.com/scylladb/scylladb/blob/master/docs/dev/system_keyspace.md#systemversions)
+
+## ScyllaDB CQL 004 所有权与三成员 TLS
+
+2026-12-03（北京时间）。真实 ScyllaDB `2025.1.17-0.20261111.ba0acfcb6d74`。独立单节点开发库验证 CQL 001 至 004，团队拓扑用同一 Mac 上三个独立 Docker 容器、三个机架标签、固定写入数据中心 `mantis_dc` 和 RF3 验证。两种夹具均使用临时 keyspace。团队 CLI 的 Linux ARM64 二进制摘要为 `a2ff019e9555f4c092715f15b350b8d27305e721301f3d7ceea04261a5744981`。
+
+| 验收 | 结果 |
+| --- | --- |
+| 空库并发安装 | 两个 CLI 并发升级至 CQL 004。每版只有一个完成尝试，两个 CLI 读取的文件名、摘要、持有者、批次和时间一致。 |
+| 旧账本升级 | 模拟 003 完成 DDL 尚待确认，从 CQL 002 历史升级到 004。前两条记录保留。 |
+| 到期与接手 | 第二个会话在有效期限内不能领取或续租。隔离夹具缩短一条测试租约后等待数据库时间经过截止点。旧会话续租和完成确认均被拒绝，接手同批登记旧尝试中断。 |
+| 已完成 DDL 的重启对账 | 模拟所有权表已完成、原版本账本还未封存。后续会话重核结构，按原批次补记版本。失败后的重试保留原失败尝试。 |
+| 审计拒绝 | 更改所有权摘要或删除 CQL 004 完成记录时，状态审计和租户运行时入口拒绝继续。 |
+| 三成员 TLS | 三个服务端只接受 TLS CQL，探测核对证书名称和私有 CA。错误证书名称被拒绝。独立两个 CLI 在 RF3 上并发初始化并读回一致账本。 |
+| 单成员暂离 | 停止一个容器后，两成员仍能读取同一份完整迁移账本。原容器重启后，三个容器重新在固定数据中心报告正常。 |
+
+验收覆盖本地开发及同机容器团队拓扑。生产跨主机故障域、业务合同和负载仍由 7.2 至 7.6 跟踪。
+
+单节点 CLI 复验约 5 秒。独立 CQL 接手与封存对账测试在竞态检测下通过。CLI、单元测试与 CQL 真库测试合并后，新增迁移所有权实现的可执行语句覆盖为 92.3%。
+
+[复验命令](../../../mantis/deploy/scylladb/README.md#cql-迁移复验) · [ScyllaDB 2025.1 的 Docker 节点配置](https://docs.scylladb.com/manual/branch-2025.1/getting-started/install-scylla/run-in-docker.html)
+
+## ScyllaDB 租户原子发布与跨项目撤权真库验收
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17、CQL 004。分别使用本机单成员开发库和同一 Mac 上的独立三成员 TLS 容器。三成员在私有 Docker 网络内同属 `mantis_dc`，使用三个机架标签和 RF3。每个用例创建独立临时 keyspace，写端和观察端各自连接实际数据库。
+
+| 场景 | 真库结果 |
+| --- | --- |
+| 暂存与读屏障 | 在提交头比较前，从另一会话确认提议根及回执节点已在数据库中。当前项目从已发布头读取，仍观察不到任务事件和回执。 |
+| 同请求竞争 | 第二会话先发布批量建单。旧请求的 CQL LWT 拒绝旧头。两个请求返回同一组任务，依赖关系一致。租户提交头只前进一版，项目游标记录两条事件。 |
+| 写时复制和不可变节点 | 写入后新旧头引用相同的未变身份叶节点。同地址再次插入不同内容保留原对象。固定的旧快照不含新任务，并且不能再次作为写入起点。 |
+| 跨项目撤权 | 项目 Owner 在另一会话撤销正在写入的项目授权。旧提交头的真实 LWT 被拒绝，随后重新鉴权返回 `UNAUTHORIZED`。没有旧任务回执和额外事件，主项目操作仍成功。 |
+| 授权恢复 | 重新授权后旧凭证仍被拒绝，重新签发的凭证可提交同一个先前被拒的请求。 |
+
+单成员和三成员使用相同的两个用例。单成员在 Go 竞态检测下复验三轮，三成员两项均通过，用例合计耗时约 18 秒。测试钩子只把写入停在原生 CQL 比较前，实际节点、读屏障和比较结果均来自 ScyllaDB。覆盖范围是存储适配器。ScyllaDB 作为 Hub 服务的 REST/MCP 接入、跨主机故障和负载仍由后续任务跟踪。
+
+[本地与三成员复验入口](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验) · [ScyllaDB 2025.1 LWT 与 Paxos 读取](https://docs.scylladb.com/manual/branch-2025.1/features/lwt.html)
+
+## ScyllaDB 未知提交对账与租约换代真库验收
+
+2026-12-03（北京时间）。ScyllaDB `2025.1.17-0.20261111.ba0acfcb6d74`、CQL 004。验证使用独立单节点开发库和同一 Mac 上的三容器 TLS、RF3 集群。两种夹具均使用临时 keyspace 和两个原生 CQL 会话。
+
+| 验收场景 | 结果 |
+| --- | --- |
+| 提交后应答超时 | 原生 LWT 提交领单后，用测试钩子丢弃应答。另一会话先推进租户提交头，原会话随后从更新的权威根串行读回原领单回执。同请求返回相同代次与令牌，项目仅新增一条领单事件。异参重放被拒绝。 |
+| 提交前超时 | 注入发送前超时，返回 `COMMIT_UNKNOWN` 且不返回租约。另一会话按同一请求重试，仅提交一次第一代租约。 |
+| 租约回收与代次 | 用数据库时钟核对新租约的默认时长，再缩短隔离测试任务的已持久化截止时间。真实时钟未越过安全窗口时回收数为零。越过窗口后只回收一次，接力获得新代次。旧令牌续租和旧请求重放均返回 `LEASE_LOST`。 |
+| 时钟与写入数据中心 | 在隔离租户写入领先数据库时钟一分钟的提交水位，后续领单返回 `CLOCK_UNSAFE` 且事件游标保持。错误的写入数据中心无法打开原生存储会话。 |
+| 成员退出与恢复 | 首个 Agent 持有有效租约时，脚本实际停止第三个 ScyllaDB 容器。两个存活成员完成回收和接力，只产生一条到期和一条新领单事件。第三成员重新加入后，夹具完成 schema agreement 与测试库清理。 |
+
+单节点五项用例在 Go 竞态检测下通过，合计约 13 秒。三成员夹具运行五项健康拓扑测试及一项掉线复验，脚本总耗时约 1 分 46 秒。应答超时通过测试钩子注入，停节点由 Docker 实际执行。
+
+Hub REST/MCP 接入、跨主机故障域及负载由后续任务跟踪。
+
+[复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验) · [ScyllaDB 2025.1 LWT 超时与读取](https://docs.scylladb.com/manual/branch-2025.1/features/lwt.html)
+
+## ScyllaDB 显式心跳回执与跨库重放
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17、CQL 004。`HeartbeatRuntimeTask` 以项目、Agent、命令类型和请求键定位回执。回执与续租、Agent 活动和适用的进度事件同批发布。回读核对当前凭证及租约代次，同键同参返回原任务结果。
+
+| 验收场景 | 观察结果 |
+| --- | --- |
+| 提交后丢失应答 | 原生 CQL LWT 成功后注入应答超时。另一会话推进租户提交头，发起者从后续根串行读回原响应。重放保持原租约截止时间，提交头及进度事件数无新增。 |
+| 提交前超时 | 注入发送前超时，原调用返回 `COMMIT_UNKNOWN`。另一会话按相同请求重试并提交，后续重放返回该回执。 |
+| 重放约束 | 同键异参返回 `CONFLICT`。在单元测试中，已到期的租约无法重放旧回执，返回 `LEASE_LOST`。 |
+| PostgreSQL 暂存与重放 | ScyllaDB 命令实现通过模拟存储生成归档，经 PostgreSQL 16 真库和 TLS `verify-full` 完成暂存及心跳回执重放。目标在写入栅栏生效时返回原任务版本、进度及租约截止时间，异参返回 `CONFLICT`。 |
+
+本地单节点六项原生用例经 Go 竞态检测通过。三成员 TLS、RF3 通过同套六项用例，并实际停止第三成员，验证其他成员完成到期回收与接力，然后恢复第三成员并清理 keyspace。真实跨库切换另见 [ScyllaDB 冻结归档与真实跨库切换](#scylladb-冻结归档与真实跨库切换)。
+
+[原生 CQL 复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 原生对象回收与读者保护
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17、CQL 004。在开发单节点和同主机三成员 TLS、RF3 上，从独立 CQL 会话复验以下场景。
+
+| 验收场景 | 观察结果 |
+| --- | --- |
+| 写入完成暂存但尚未发布 | 第二个会话启动回收被拒绝。原生 CQL CAS 随后成功发布新根。 |
+| 已登记读者与回收并行 | 旧根和当前根仍可在打开的读视图中查询。新的读视图和写入被回收栅栏阻止。候选列表只包含已过水位且不可达的中间根。 |
+| 删除发送前模拟中断 | 返回 `COMMIT_UNKNOWN`。第二个会话可见未完成批次，无法结束回收。按原批次接手后完成真实 CQL 条件删除。重试返回同一回执。 |
+| 原节点内容再次发布 | 相同摘要对应新写入代次。原生 CQL 拒绝携带旧代次的迟到删除，任务仍可读取。 |
+
+本地单节点新用例通过 Go 竞态检测。三成员真实用例约 10 秒。旧的任务到期候选和目录重建由模拟存储用例逐项核对，真实库任务到期及接力证据见 7.3。全套跨主机故障和负载仍由后续任务跟踪。
+
+[原生 CQL 复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 冻结归档与真实跨库切换
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17、CQL 004 与真实 PostgreSQL 16.15 TLS。`TestLiveScyllaPostgresTransfersFrozenTenant` 使用隔离单节点 ScyllaDB 和空 PostgreSQL 测试库。
+
+| 验收场景 | 观察结果 |
+| --- | --- |
+| 冻结、重连及归档 | 新的原生 CQL 会话从持久记录恢复同一冻结代次。另一会话无法提交新任务。归档缺少根节点时，跨库投影返回完整性错误。 |
+| 暂存、封存及激活 | PostgreSQL 暂存期拒绝新写入。ScyllaDB 封存绑定经验证的目标，原冻结凭证无法解冻。目标消费源端证明后接管写入。 |
+| 回执延续 | PostgreSQL 返回原领单令牌、租约代次和原心跳响应。测试核对同一租户另一项目在迁移后可读。 |
+| 激活后的新建任务 | 首轮真实用例失败，省略标签的任务被 PostgreSQL 存为 `NULL`，触发非空约束 `23502`。修复后按空数组落库，同一用例通过。 |
+
+真实跨库用例经 Go 竞态检测通过，修复后单项耗时 1.55 秒。同引擎单节点另验证了真实文件往返、缺节点拒绝、恢复增加存储代次及重复恢复返回同一提交头。
+
+同主机三成员 TLS、RF3 另复验同引擎恢复。源和空目标 keyspace 建成并冻结源后，实际停止第三成员。剩余两员完成文件导出、缺节点拒绝及恢复，重放命令返回同一目标头。第三成员重新加入后，独立 CQL 会话复核恢复后的权威根，然后清理 keyspace。离线恢复用例耗时 29.09 秒。跨主机故障域及 Hub 服务层真库合同继续由 7.6 和发布门禁跟踪。
+
+[本地复验入口](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 热点租户建单基线
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17、CQL 004。20 个 Agent 经两个原生 CQL 会话同时向一个租户项目提交各四个请求，共 80 次。p95 统计首轮直接收到成功应答的请求。测试随后从权威根核对每个请求回执和事件，确认已发布写入与回执逐项对应，拒绝把未知提交计作成功应答。
+
+首轮在激烈争用中复现已提交建单却返回底层 `ErrHeadChanged` 的情况。确定性用例让主提交完成、回读得到原回执，随后阻止释放读保护。修复后返回 `COMMIT_UNKNOWN`，客户端可保持原请求键重试。同一请求只发布一个建单事件。
+
+| 环境 | 直接成功应答 / 确认提交 | 成功应答 p95 | 提交头 CAS / 竞争 | 节点插入尝试 | 可回收候选 |
+| --- | --- | --- | --- | --- | --- |
+| 开发单节点，Go 竞态检测 | 3 / 8（其余 5 份稳定回执回读确认） | 1.447 秒 | 19 / 11 | 1,411 | 1,323 |
+| 同主机三成员 TLS、RF3 | 3 / 11（其余 8 份稳定回执回读确认） | 893.5 ms | 21 / 10 | 1,419 | 1,335 |
+
+单节点 72 个请求返回 `CONFLICT`，5 个返回 `COMMIT_UNKNOWN`。回收水位为 `2026-12-03T06:56:49.117Z`，可达节点 249。三成员 69 个请求返回 `CONFLICT`，8 个返回 `COMMIT_UNKNOWN`。回收水位为 `2026-12-03T06:59:43.382Z`，可达节点 273。节点插入尝试计入竞争失败的暂存写。两个样本的成功应答均只有三次，容量测试未达到写入 p95 小于 50 ms 的目标。Hub 服务合同和一万任务首屏仍待验收，ScyllaDB 继续标记候选。
+
+[热点复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 热点争用定位与写入排队
+
+2026-12-03（北京时间）。Apple M4 Pro 12 核、24 GB，Docker VM 12 vCPU、约 8 GB。沿用 20 个 Agent、双原生 CQL 会话、同一项目、80 次建单。新增保护记录 CAS、保护记录冲突和节点读取三项观测。
+
+| 单节点阶段 | 直接成功应答 / 确认提交 | 成功应答 p95 | 保护记录 CAS 冲突 | 提交头 CAS 冲突 |
+| --- | --- | --- | --- | --- |
+| 基线两轮 | 3–5 / 9–10 | 3.251–3.842 秒 | 1,701–1,850 | 11 |
+| 命令内缓存和保护记录排队，两轮 | 17–19 / 17–19 | 6.679–8.300 秒 | 0 | 200–203 |
+| 加入会话内写入排队 | 65 / 65 | 5.157 秒 | 0 | 60 |
+| 以完整租户键隔离写入队列 | 68 / 68 | 5.835 秒 | 0 | 52 |
+
+基线两轮保护记录 CAS 分别尝试 2,132 和 1,967 次，约 87% 冲突。仅调整保护记录后，更多请求进入节点暂存，提交头冲突才成为主要失败来源。最终单节点构建记录 5,335 次节点插入尝试、12,140 次原生节点读取和 604 次保护记录 CAS，12 次 `CONFLICT`。可达节点 729，按水位 `2026-12-03T07:10:27.525Z` 有 4,341 个回收候选。原请求回执和任务事件逐项相符。各轮 p95 使用各轮直接成功应答计算，样本数随成功率变化。
+
+单元测试验证同一命令重复读取使用已校验节点、读到的值无法污染缓存、等候中的请求可取消，以及不同租户的写入队列独立。保护范围、准备发布记录与授权校验继续由数据库提交路径保证。
+
+同主机三成员 TLS、RF3 的完整故障套件通过，包含实际停一员后的租约接力与分库归档恢复。会话排队的首轮压测取得 70/80 次直接成功应答，p95 为 2.823 秒。更换为完整租户键队列后，独立重跑同样负载仍为 70/80 次，p95 为 6.068 秒。最终轮保护记录 CAS 尝试 570 次、冲突为零，提交头 CAS 114 次、冲突 44 次。节点插入尝试 4,944 次，原生节点读取 11,154 次。可达节点 745，按水位 `2026-12-03T07:11:30.144Z` 有 4,123 个回收候选。最终单节点构建复验通过完整原生功能套件，三成员的最终版本复跑范围为热点场景。负载验收仍未达到 50 ms 目标，保留候选状态。
+
+## ScyllaDB 并行节点暂存与发布屏障
+
+2026-12-03（北京时间）。Apple M4 Pro 12 核，Docker VM 12 vCPU、约 8 GB，ScyllaDB 2025.1.17，三成员同机 TLS、RF3。两组真库测试运行同一负载，并行版本只调整新节点暂存和回读。
+
+| 工作负载 | 原版直接成功应答 | 并行版直接成功应答 | 原版 p95 | 并行版 p95 |
+| --- | --- | --- | --- | --- |
+| 单 Agent 顺序建单 | 40/40 | 40/40 | 111.9 ms | 44.8 ms |
+| 20 Agent，双 CQL 会话 | 65/80 | 70/80 | 2.816 秒 | 1.540 秒 |
+
+每轮从权威根核对写入及事件。热点用例另外核对原始请求回执。热点样本的 p95 统计成功应答，样本数随成功率变化。提交头争用从 61 次降到 40 次，保护记录 CAS 冲突两轮均为零。并行版记录 4,890 次节点插入、11,072 次原生节点读取及 4,104 个回收候选，水位为 `2026-12-03T07:15:00.521Z`。
+
+TDD 首先复现两个独立叶节点无法同时进入写入。并行后测试暂停其中一个节点的回读，权威头保持旧位置，直到全部节点确认。单节点回读失败返回 `ErrNodeIntegrity`，不写入权威头，并释放已确认未发布的暂存保护。单 Agent 的结果是低争用参考。第 7.6 项的热点目标仍待验收。
+
+最终实现通过同机三成员的八项原生合同，以及真实停止并恢复第三成员的两项租约与归档故障复验。使用 Go 竞态检测，另通过单节点原生套件与真实 PostgreSQL 16 TLS 切换用例，核对原回执重放及目标接管后的新建任务。普通 Go 全量测试、构建与 OpenSpec 严格校验通过。
+
+[真库复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 项目看板与读取授权
+
+2026-12-03（北京时间）。原生 ScyllaDB 实现 `RuntimeProjectViews`，包括传输身份解析、项目列表、看板快照、任务摘要与事件流授权。
+
+| 验收场景 | 结果 |
+| --- | --- |
+| 发布读屏障 | 独立 CQL 会话在候选根已暂存时读到空看板及原游标。同请求并发发布后，只看到获胜批次的任务、依赖和新游标。按变更过滤的列表只返回对应清单的任务。 |
+| 项目目录与旧数据 | 单元测试从没有目录的旧根列出项目。创建项目后目录随项目一次发布。Owner 能查看完整列表，项目凭证只返回实际绑定的项目。撤销授权后新读取失败。 |
+| 通道与精确任务权限 | MCP 任务级凭证能解析身份并读取指定任务。REST、看板、项目列表及事件流仍按各自权限判定。读取任务、恢复上下文或历史检查点时，预先传入另一任务的读取上下文无法扩大权限。 |
+| 归档及跨库 | 目录缺项时拒绝投影。单节点 ScyllaDB 到 PostgreSQL 16 TLS 切换用例继续通过，保留原回执和项目数据。 |
+
+单节点 ScyllaDB 和 PostgreSQL 切换用例通过 Go 竞态检测。同机三成员 TLS、RF3 的完整原生套件通过，实际停止并恢复第三成员时的租约接力与归档恢复继续通过。以上证据覆盖原生存储视图。Hub 服务的命令、注册、规则、图谱和 Runner 接线仍分别跟踪。
+
+单节点容量样本通过五份原生 OpenSpec 清单导入 10,000 条任务。独立 CQL 会话的快照返回 10,000 条任务、9,995 条依赖和游标 5，读取耗时 14.759 秒。样本耗时只计 `SnapshotRuntimeProject` 的存储层全量读取，未达到一万任务首屏 500 ms 所需的容量。看板 HTTP、SSE 与浏览器首屏验收继续由 7.6 跟踪。
+
+[一万任务复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 看板分区批读
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17。同一用例通过五份 OpenSpec 清单导入 10,000 条任务，独立会话读取 9,995 条依赖与游标 5。`SnapshotRuntimeProject` 从读取开始计时。
+
+| 单节点阶段 | 全量快照 | 逐点节点读取 | 批读轮数 |
+| --- | --- | --- | --- |
+| 基线 | 14.759 秒 | 未登记 | 未使用 |
+| 批量读取任务路径 | 1.065 秒 | 814 | 14 |
+| 继续合并目录页路径 | 527.9 ms | 77 | 31 |
+
+批读请求按同一租户和同一节点桶分组。用例核对缺失或损坏节点时不返回部分看板，以及各目录页只需预读一次。单节点原生功能合同与 Go 竞态检测通过。批读版同机三成员 TLS、RF3 的首次规模复测在导入最后 2,000 条任务时遇到未确认的节点插入，未开始快照计时。加上同一内容地址的有限条件重试后，同机三成员复测成功导入全部任务。快照读取 **979.3 ms**，逐点读取 79 次，批读 30 轮，读取 27,786 个节点，任务数、依赖数及游标与单节点一致。单节点和三成员样本都测量存储层全量快照，浏览器首屏 500 ms 和热点写入门槛继续跟踪。
+
+[复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 任务备注与释放
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17 单节点、两个独立 CQL 会话和 PostgreSQL 16 TLS 临时测试库。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 任务备注 | Agent 进度备注、租约续期、活动时间、项目事件和原请求回执随同一根发布。模拟提交前超时返回 `COMMIT_UNKNOWN`。重试成功后只登记一条事件，同键异参返回冲突。 |
+| 手动释放 | Owner 必须提供查看时的任务版本与租约代次。Agent 必须持有当前租约。释放同时清除租约及恢复票据，推进任务版本并追加审计备注。已有请求在任务重新领取后仍返回原始结果，替换租约有效。 |
+| 真库切换 | 备注与释放各模拟一次 CQL 提交后应答丢失。独立会话推进后续根，原请求从已发布回执恢复，两类命令各新增一条事件。用已有发布恢复流程处理两条在途登记，再冻结、暂存、封存和激活。PostgreSQL 复读两类原始响应，归档无未知记录，目标继续接受新任务。 |
+
+本轮覆盖原生存储接口及跨库回执。任务编辑、依赖与排序、Runner 接线、完整 Hub 服务及团队容量仍由 7.6 跟踪。
+
+[复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 任务编辑与依赖变更
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17 单节点、双 CQL 会话和 PostgreSQL 16 TLS 临时测试库。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 并发编辑 | 一个会话暂存旧版本时，另一个会话仍读到已发布任务和原游标，并提交获胜版本。旧请求返回 `VERSION_CONFLICT`。项目只新增一个事件，获胜请求重放返回原响应。 |
+| 字段与角色 | 单元测试核对标签去重、同值编辑不推进版本、异参重放冲突、Owner 可设置阻塞与人工任务，以及普通 Agent 的拒绝。绑定任务的 MCP 凭证只可更新该任务，依赖编辑需要项目写权限。 |
+| 依赖与清单 | 单元测试停用导入边，新增人工边，拒绝闭环及依赖未满足时的领单。重导同一清单保留人工调整、任务版本及原请求回执。同机三成员 TLS、RF3 中，双会话尝试加入反向依赖，已暂存的旧请求因成环被拒，项目仅新增一条依赖事件。 |
+| 跨库回执 | 源任务编辑在提交后模拟丢失应答。源归档切换至 PostgreSQL 后，任务编辑和依赖操作均返回原响应。直接读取目标库记录，原 OpenSpec 边仍为停用，来源字段为 `openspec`。 |
+
+同机三成员 TLS、RF3 全套原生合同通过 Go 竞态检测。实际停止第三成员后，租约接力及冻结归档恢复复验通过，第三成员重入后清理测试数据。Go 全量测试、构建、存储竞态检测与 OpenSpec 严格校验通过。当前验收覆盖原生存储接口。队列排序、Runner 接线、完整 Hub 服务和团队容量继续由 7.6 跟踪。
+
+[复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 队列排序
+
+2026-12-03（北京时间）。单节点 ScyllaDB 2025.1.17 与 PostgreSQL 16 TLS 真库完成切换复验。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 同组排序 | 移动和锚点同时检查版本。修改后只推进实际换位任务的版本，旁边不同状态的任务保持原槽位。重复请求返回原应答，已在目标位置的新请求不新增事件。看板与下一项领单读取同一顺序。 |
+| 锚点竞争 | 同机三成员 TLS、RF3 中，第二个会话在排序暂存期间读取原看板并修改锚点。旧排序返回 `VERSION_CONFLICT`。重新读取版本后排序成功，只新增一个排序事件。 |
+| 跨页与重建 | 单元测试将第 130 项移到头部。索引重建和跨库投影重放移动，创建坐标保持原值。从历史删除第二个分段后，两种恢复路径均拒绝处理。 |
+| 跨库切换 | 源发布排序后故意丢弃一次 CQL 应答，独立会话推进根后可读回原回执。冻结、暂存、封存及激活完成后，PostgreSQL 返回相同回执，计划列表与下一次领单遵循调整后的顺序。 |
+
+Go 全量测试与构建、存储层竞态检测及 OpenSpec 严格校验通过。三成员全套复验首次达到累计两分钟限制，当时最后一项仍在等待临时库的 schema 一致性。整套功能测试调整为三分钟后通过，单项副本演练的超时和性能验收阈值保持原值。真实停止第三成员后的租约接力与归档恢复复验通过。当前验收覆盖原生存储命令。Runner 接线、完整 Hub 服务和团队容量继续由 7.6 跟踪。
+
+[复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 分支清单与权限
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17 单节点双 CQL 会话与 PostgreSQL 16 TLS。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 清单版本 | 单元测试核对空仓库、全量替换、已删除分支、更新后的提交 ID、默认分支和旧版本冲突。真实 CQL 应答丢失且租户根被后续写入推进后，命令返回 `COMMIT_UNKNOWN`。独立会话读回已发布的完整版本。 |
+| 权限及事件 | Owner 可以发布清单及替换策略。受限 Agent 只能读到获授权分支。禁止跨项目授予，隐藏未获授权的默认分支。并发撤权成功后，旧的权限替换返回版本冲突，仅新增一条审计事件。 |
+| 损坏数据 | 单元测试移除策略中仍引用的 Agent 授权记录。受限读取与归档投影均返回错误。 |
+| 跨库切换 | PostgreSQL 接管后，Owner 读到原清单版本、默认分支、提交 ID、观测时间及策略版本。Agent 只读到原获授权的功能分支，默认分支保持隐藏。 |
+
+同机三成员 TLS、RF3 通过完整原生套件，覆盖并发分支权限替换。分别停止第三成员复验租约接力与冻结归档恢复，两个用例均通过。Go 全量测试、构建、存储竞态检测与 OpenSpec 严格校验通过。当前验收覆盖原生分支元数据和权限。ScyllaDB 的代码图谱、完整 Hub 服务与团队容量仍由 7.6 跟踪。
+
+[复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 图谱构建记录
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17 单节点双 CQL 会话与 PostgreSQL 16 TLS。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 默认分支与预期提交 | Owner 预约当前观测的默认分支或指定分支，构建保存完整 Git 提交和索引配置。普通 Agent 无权预约或读取构建详情。两个独立 CQL 会话在暂存时竞争，原分支头过期后返回版本冲突，刷新后同配置复用构建 ID。 |
+| 分支删除与迟到失败 | 单元测试删除分支时同步移除当前目标，保留历史构建。分支重新出现时可以准备新构建。迟到的失败只能修改原构建，后续默认分支继续复用自己的构建 ID。当前构建失败后可以为同一提交重新准备。 |
+| 跨库切换 | 默认分支的待构建记录和获授权功能分支的失败记录随归档转移到 PostgreSQL。目标返回同一构建 ID、提交、配置和失败代码，分支状态继续按当前权限读取。 |
+| 归档完整性 | 单元测试移除目标引用的构建记录，归档投影拒绝接收该目标。 |
+
+同机三成员 TLS、RF3 全套原生复测通过。分别停止第三成员验证租约接力和冻结归档恢复，两个用例均通过。Go 全量测试、构建、存储竞态检测与 OpenSpec 严格校验通过。本轮覆盖图谱构建元数据。实际 CodeGraph 产物发布、按提交读取、加密对象和完整 Hub 服务继续由 7.6 跟踪。
+
+[复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 加密图谱产物
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17 单节点、两个独立 CQL 会话及共享文件 BlobStore。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 真实 CodeGraph | 用两个实际 Git 提交构建 CodeGraph 1.5.0 图谱。两个 CQL 会话先发布新提交，随后提交旧产物。默认分支保留最新快照，旧产物可按原提交读取。抓取并核对实际密文信封、密钥 ID 与对象摘要。 |
+| 授权与修复 | 单元测试在 Blob 读取开始后撤权，调用返回禁止访问且正文为空。删除测试密文后读取失败。重新提交同一产物能修复密文，并保留快照 ID、内容摘要和创建时间。 |
+| 分支回退 | 发布旧构建时，当时的分支 head 已改变，只生成历史快照。分支回到该提交后重新准备，复用原构建并把已完成快照设置为当前指针。 |
+| 元数据归档门禁 | 原元数据归档遇到外部图谱对象引用会明确失败，避免产生缺失对象的备份。已有构建记录的 PostgreSQL 切换继续通过。 |
+
+同机三成员 TLS、RF3 用固定图谱产物复验相同的加密发布和历史读取，完整原生套件通过。分别停止第三成员后，租约接力和冻结归档恢复继续通过。Go 全量测试、构建、存储竞态检测、vet、静态检查及 OpenSpec 严格校验通过。本轮验收覆盖原生 ScyllaDB 图谱发布、访问和加密对象。包含图谱对象的备份及跨库切换、对象回收、完整 Hub 服务和团队容量验收继续由 7.6 跟踪。
+
+[复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 图谱对象备份与恢复
+
+2026-12-03（北京时间）。单节点 ScyllaDB 2025.1.17、两个真实 keyspace、独立源和目标 BlobStore 目录。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 真实 CLI | 生成实际 Git 提交的 CodeGraph 产物，经独立备份密钥加密导出新版归档。在空对象目录执行恢复后，按原提交读回同一快照 ID 和完全一致的图谱字节。 |
+| 恢复门禁 | 篡改或缺失图谱密文、缺失对象目录配置、相同密钥 ID 对应错误密钥时，恢复在目标根发布前失败。正确的图谱对象写入后才发布新存储代次。 |
+| 幂等和兼容 | 同一包重复恢复保留恢复时的存储代次。原纯元数据归档仍使用格式 1，已有构建记录的 PostgreSQL 切换继续通过。 |
+| 三成员故障复验 | 同机 TLS、RF3 的原生套件通过。实际停止第三成员后，剩余两个成员完成归档导出、核验和恢复，恢复后读回加密图谱对象。第三成员重新加入后清理测试数据。 |
+
+Go 全量测试与构建、ScyllaDB 和 PostgreSQL 存储竞态检测、vet、静态检查及 OpenSpec 严格校验通过。本轮覆盖 ScyllaDB 同引擎图谱备份与恢复。含对象的跨库重封、对象回收、完整 Hub 服务和团队容量仍由 7.6 跟踪。
+
+[复验命令](../../../mantis/deploy/scylladb/README.md#租户提交与授权复验)
+
+## ScyllaDB 到 PostgreSQL 图谱切换
+
+2026-12-03（北京时间）。单节点 ScyllaDB 2025.1.17、PostgreSQL 16.15 TLS、CodeGraph 1.5.0。CLI 重封两个真实 Git 提交的图谱产物，分别使用源图谱、目标图谱及备份包密钥。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 备份、暂存与激活 | 实际执行 `db-backup`、`db-scylla-stage` 和 `db-scylla-cutover seal/activate`。目标暂存写入两个快照和两个构建。重复暂存返回同一个目标 ID。 |
+| 默认分支与历史 | 切换后默认分支解析最新快照。迟到图谱可按原提交读取。两个目标快照都保留原 ID，解密后的内容与源字节完全一致。 |
+| 密钥与缺失对象 | 缺失源图谱密钥或密钥 ID 相同但材料错误时，暂存失败且目标未留下租户。读取目标密文头确认使用目标密钥。暂时移走一个目标对象后，封存校验失败。恢复文件后成功封存及激活。 |
+| ref 授权 | 原 Agent 只有 `feature/allowed` 权限，查询主分支历史提交不返回快照。给主分支快照指定这条获准分支同样无法读取图谱。 |
+
+本次验证覆盖 ScyllaDB 到 PostgreSQL 的图谱切换和原有纯元数据切换。ScyllaDB 图谱对象回收、完整 Hub 服务和团队容量仍由 7.6 跟踪。
+
+[CLI 和复验命令](../../../mantis/deploy/scylladb/README.md#含代码图谱的-postgresql-切换)
+
+## ScyllaDB 图谱对象回收
+
+2026-12-03（北京时间）。单节点 ScyllaDB 2025.1.17、独立 CQL 会话和同机共享对象目录。用 CodeGraph 1.5.0 生成两个真实 Git 提交的图谱。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 预览与实际回收 | 预览报告两个候选，保留文件。执行删除一个过龄孤立密文和一个中断暂存文件。近期孤立密文继续保留。 |
+| 当前及历史图谱 | 执行后仍可按两个提交精确读回源图谱字节。回收期间提交头未移动。 |
+| 旧根保护 | 修复图谱后，旧密文只被另一个会话固定的旧根引用。首次执行保留该文件。该会话释放旧根后，下一次执行恰好删除该文件。 |
+| 并发与权限 | 普通 Agent 无权执行。共享图谱锁或冻结备份存在时停止回收。在途回收代次挡住新租户写入，通用节点回收无法结束图谱代次。 |
+| 中断续跑 | 先通过一个会话登记代次，再由真实 CLI 以同一操作续跑。变更批次上限被拒绝。正常结束释放回收代次。 |
+| 完整性 | 模拟存储中的固定旧根缺失会终止执行，原候选文件仍在。释放旧根后重试可正常回收。 |
+| 三成员故障复验 | 同机 TLS、RF3 的 15 个原生用例通过。实际停止第三成员后，剩余 quorum 续用原回收代次，只删除过龄孤立密文。停机期间及成员重入后均读回受保护的图谱。租约接力和冻结归档恢复故障用例也通过。 |
+
+Go 全量测试与构建、存储和对象适配器竞态检测、vet、静态检查、ShellCheck 与 OpenSpec 严格校验通过。本次覆盖图谱对象回收及并发保护。完整 Hub 服务和团队容量仍由 7.6 跟踪。
+
+[CLI 和复验命令](../../../mantis/deploy/scylladb/README.md#回收图谱对象)
+
+## ScyllaDB Hub 任务服务
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17 单节点开发夹具。两个同机独立 `mantis-hub serve` 进程通过原生 CQL 访问同一租户。使用独立 Agent 和 Reviewer 凭证，以及实际的 Git 工作区和 CodeGraph。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 启动审计 | 空 keyspace 的 `audit` 模式拒绝监听。`auto` 应用 CQL 001–004。另一个进程以 `audit` 启动并读到相同版本。`db-status` 逐版返回摘要和记录时间。现有租户拒绝错误的 Owner 凭证。 |
+| 并发领单 | 两个进程接收不同 Agent 对同一任务的领单。一次成功，一次返回 409。另一个进程能读取当前身份及有效租约。 |
+| 掉线和检查点 | 原 Hub 进程退出。夹具只将该任务租约截止时间前移，存活进程用正常回收流程产生 `lease_expired`，SSE 可读。另一 Agent 续领进入下一代次，恢复检查点。旧代次心跳返回 `LEASE_LOST`。 |
+| 审核及清单 | 普通 Agent 自审返回 403。独立 Reviewer 审批后，真实 CLI 预览并写回 `tasks.md`。仅获批条目被勾选，原 CRLF 保留。待回写清空，后续新进程读回 `done`。 |
+| MCP、stdio 与图谱 | 实际 MCP HTTP 工具和 Hub stdio 代理读写同一任务。真实 CodeGraph 通过一个进程发布，从另一个进程按符号读回原 Git 提交。 |
+| 权限与发现 | 跨项目读看板返回 403。普通 Agent 的工具列表隐藏审核操作，未接入的模块不进入工具列表。在一个 Hub 撤销 Agent 后，另一个 Hub 拒绝原凭证。 |
+
+PostgreSQL TLS 真库另外复验了共享路由在撤权后的 MCP 发现，以及被撤销的细粒度编辑和规则权限。Go 全量测试与构建、MCP 和 ScyllaDB 存储的定向竞态测试、集成标签编译、vet、静态检查和 OpenSpec 严格校验通过。全量 Hub 竞态运行在 SQLite 夹具迁移期间按本轮验证时间停止。ScyllaDB 完整服务模块、生产等效部署和团队容量继续由 7.6 跟踪。
+
+[启动和复验命令](../../../mantis/deploy/scylladb/README.md#启动-hub-任务服务)
+
+## ScyllaDB 真实 Runner 派发
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17 单节点，当前 Hub 与真实原生终端 Runner。首轮发现大写派发键被执行平台拒绝。新派发改为共用小写键生成规则后，六项真实 Runner 复验通过。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| 正常成功 | 实际终端执行输出回到原任务，原任务进入审核。独立 Reviewer 审批后仍可查询同一运行 ID 及证据。真实 CLI 写回获批的 `tasks.md` 条目。重复派发返回原回执。 |
+| 丢失创建回执 | 执行平台提交后丢弃创建响应。Hub 以原派发键保存待核对状态。重启后后台找回同一个运行，执行平台只有一条运行记录。 |
+| 失败与取消 | 失败记录及输出落到原任务，任务转为阻塞。活动运行的取消意图先保存，随后重启 Hub 并完成平台取消。普通编辑无法跳过 Runner 控制。 |
+| 结果迟到和撤权 | 撤销原 Worker 后保留 Runner 结果及占用。平台不可核验时拒绝释放。恢复核验后，重复释放同一原尝试保持幂等。 |
+| 创建前封存 | 对未创建运行的派发先登记取消，再封存原键。Owner 核对不会启动运行。核对终态后允许重新排队，执行平台仍为零条运行。 |
+| 租约与绑定 | 定向竞态测试确认过期 Runner 占用仍挡住回收和人工释放。处理权被接管后，旧 Worker 写回被拒。停用绑定阻止旧版本启动。 |
+
+Go 全量测试、构建、ScyllaDB、MongoDB 及 PostgreSQL 存储竞态测试、vet 和静态检查通过。PostgreSQL TLS 真库与真实 Runner 的断回执用例也通过，验证共享出站处理器仍按原键恢复。
+
+[真实 Runner 复验命令](../../../mantis/deploy/scylladb/README.md#runner-派发)
+
+## ScyllaDB 自动 Runner 派发
+
+2026-12-03（北京时间）。对 `9b2829db4b72` 及当前工作树构建。ScyllaDB 2025.1.17 单节点与 CQL 004，两个 Hub 进程共用 keyspace，实际原生终端 Runner 运行测试脚本。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 默认和权限 | 新项目保持关闭，待办尝试为 0。Owner 可启用，Worker 配置被拒。 |
+| Runner 就绪 | 不可用时待办状态和尝试次数不变，平台创建请求数为 0。 |
+| 并发与断回执 | 两个 Hub 竞争，Runner 恢复后平台只收到一次创建。提交后丢弃创建响应，保留一个原运行。 |
+| 停用与重启 | 停用策略、添加第二项待办并重启 Hub。原运行通过原派发键对账并进入审核，第二项仍为待办，尝试为 0。派发详情保留自动来源和原运行 ID。 |
+| 审核与回写 | 独立 Reviewer 批准，原运行 ID 和终端输出仍可查。CLI 将获批条目写回 `tasks.md`。 |
+| 版本与授权 | 存储竞态测试验证两会话仅预占一项，停用并重新启用后旧代次无法启动，已存在运行仍可结算。仅 MCP 通道凭证无法用于派发。撤销项目授权或全局 Agent 权限会停用对应策略。项目恢复授权后需签发新凭证，并由 Owner 启用。 |
+
+```sh
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+cd mantis
+go test -race -count=1 ./hub/storage/scylladb ./hub/storage/postgres ./hub/storage/mongodb
+```
+
+真实夹具通过 ScyllaDB Hub 任务基线和七项 Runner 用例。新增的两项自动派发存储测试在竞态检测下重复 20 次通过。Hub Go 全量测试、构建、vet 及 OpenSpec 严格校验通过。
+
+## ScyllaDB 到 PostgreSQL Runner 历史切换
+
+2026-12-03（北京时间）。使用 ScyllaDB 2025.1.17 单节点和两个原生 CQL 会话。目标使用 PostgreSQL 16.15、TLS `verify-full` 和现有 SQL 044。专项测试通过存储观察入口登记结果，上一节的运行夹具另行验证了真实 Runner 执行。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 未结算保护 | 持有占用的活动派发和撤权后的迟到结果分别使目标拒绝暂存。失败暂存后目标租户数为零。 |
+| 封存和激活 | 对账及释放后，CLI 加密备份和离线预检识别两条绑定、一条自动策略、三条终态执行。两次暂存返回同一目标和计数。独立源会话可查询到冻结记录，随后通过 CLI 封存和激活。 |
+| 回执和证据 | 改名与绑定升级后，原 Agent 在目标仍可重放原手动请求。旧标题、执行输入、原派发键、运行 ID 和绑定快照一致。变参重放冲突。两条执行的原始证据从任务详情读取。 |
+| 控制与占用 | 目标的自动运行保留原来源，手动重放入口返回未找到。旧策略绑定无法调度待办，Owner 重新选择当前版本后可发现新工作。导入历史对应的出站与占用均为零。旧失败任务只能经核验的 Runner 重试回到待办。 |
+| 归档完整性 | 删除 Runner 任务引用后，即使归档节点可读，迁移投影依然拒绝。 |
+
+```sh
+MANTIS_SCYLLADB_TEST_LOOPBACK=1 go -C mantis test -race \
+  -tags=scylladb_integration,postgres_integration ./hub/storage/scylladb \
+  -run '^TestLiveScyllaPostgresTransfers(FrozenTenant|RunnerHistory)$' -count=1 -v
+```
+
+复验使用两个独立的空 PostgreSQL TLS 测试库，通过 `MANTIS_POSTGRES_SCYLLA_LIVE_TEST_DSN` 和 `MANTIS_POSTGRES_SCYLLA_RUNNER_TEST_DSN` 配置。Hub Go 全量测试、构建、vet 及三库存储竞态通过。仓库根模块的全量 macOS 测试出现沙箱镜像构建超时和环境差异。Runner 工作区的 Git 忽略和路径用例在隔离配置后复验通过。完整真库合同及容量仍由 OpenSpec 7.6 跟踪。
+
+重跑真实 Runner 时，两个 Hub 在回执暂不可查期间重复提交未确认状态，任务导入一度用完提交重试。修正后，同一状态重复观察时租户根版本保持不变，未确认派发间隔一秒重新查找。Owner 取消会提前处理未被领取的派发。五轮定向竞态测试以及七项真实 Runner 复验均通过，覆盖任务导入、原运行恢复和创建前封存。
+
+## ScyllaDB 记忆目录与搜索
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17、CQL 004。单节点上启动两个 Hub 进程，通过 REST 和 MCP 查询同一个项目的加密记忆。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 多进程分页 | 一个 Hub 获取游标，另一进程继续查询。两条项目记忆各返回一次。换 Agent 后使用该游标被拒。 |
+| 作用域与查询 | 另一名 Agent 查询不到私有记忆，也无法读取文件备份作用域。相同时间戳按坐标排序。三字符词元候选须经原正文匹配，词元齐全但正文不包含查询的记录未命中。 |
+| 导出与删除 | 根据同一权限与过滤条件导出 JSONL 和 Markdown。Markdown 第二页由另一实例返回。删除后新搜索、目录和导出遵循该记忆的删除水位。 |
+| 旧数据与重建 | 定向竞态测试验证旧格式记忆无需手动回填即可查阅，首次修改保存完整目录。缺失检索投影时回查授权正文。Owner 重建恢复共享词元，普通 Agent 的重建请求被拒。 |
+
+两项定向竞态测试重复运行 15 次通过。全量 Hub Go 测试、构建、vet 及 ScyllaDB、PostgreSQL、MongoDB 存储竞态通过。单节点七项存储合同与七项真实 Runner 回归均通过。
+
+同机三成员、三个机架标签、TLS 和 RF3 通过 16 项原生用例及 4 次副本停机演练。记忆用例在第三成员实际停止后，使用保留旧读取密钥的新密钥环读取旧版本、重建索引、发布新版本并删除。另一条独立 CQL 会话核对索引版本和查询结果。第三成员在清理前重新加入，单次记忆停机用例用时 18.17 秒。
+
+```sh
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+go -C mantis test -race -count=15 -run '^TestScyllaMemoryCatalog' ./hub/storage/scylladb
+bash e2e/mantis/scylladb-team-atomicity.sh
+```
+
+## ScyllaDB 记忆文件同步
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17、CQL 004 单节点，两个独立 Hub 进程连接同一库。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 并发与冲突 | 两次写入引用同一个基线，发布一个新版本并保留一个待审候选。另一个实例读到基线、冲突时版本及候选。重复候选只保留一条待审记录。 |
+| 审核与重放 | 审核版本落后时返回 409。按当前版本合并后只发布一次，另一个实例重放原决定得到相同结果。更改同请求 ID 的输入被拒。 |
+| 备份与恢复 | 真实 `memory-sync` 客户端在空工作区恢复合并版本。删除后相同版本的上传进入待审，Owner 明确确认删除状态后可恢复为新版本。已删除的旧版本返回 404。 |
+| 权限与密文 | 普通 Agent 的文件详情和版本头请求被拒，工具清单不展示文件工具。定向存储测试验证候选绑定租户、项目与冲突坐标。原始候选记录与回执没有明文正文，提交后应答丢失时可从另一实例找回原决定。 |
+
+单节点双 Hub 的任务传输和七项真实 Runner 回归通过。独立重跑七项共享存储合同，结果为 7 通过、0 失败、0 跳过。ScyllaDB 的跨库转换和热点容量继续跟踪。
+
+```sh
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+go -C mantis test -race -count=12 -run '^TestScyllaMemoryFile' ./hub/storage/scylladb
+```
+
+## ScyllaDB 文件版本固定与保留
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17、CQL 004。单节点的两个 Hub 进程通过 REST 和 MCP 复验固定、解除固定、预览及显式清理。普通 Agent 请求被拒。已删除版本无法固定。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 保留范围 | 测试夹具只调整文件版本时间。预览发现 3 条旧版本且保持正文。固定后分批清理，最新版本、近期版本、固定版本、删除水位及待审和已审冲突引用均保留。 |
+| 双会话并发 | 解除固定后两个独立会话同时执行，报告分别为 2 和 0。旧读根可继续读取原版本，新读取和原写入回执均返回未找到。 |
+| 后续同步 | 客户端从已清理基线提交离线草稿，冲突详情保留基线编号、冲突时版本及候选。Owner 可以审核并发布新版本。同租户另一项目的版本保持原样。 |
+| 停机验证 | 同机三成员 TLS、RF3，在第三成员真实停止后复验固定、清理、并发与读回。成员重新加入后才清理测试 keyspace。定向停机用例耗时 18.92 秒。 |
+
+Hub 全量 Go 测试、vet、构建及七项真实 Runner 回归均通过。
+
+清理只更新当前根。受保护的旧根仍可读，物理节点回收遵循独立的水位与读保护。知识跨库转换和团队容量继续由 OpenSpec 跟踪。
+
+```sh
+go -C mantis test -race -count=8 -run '^TestScyllaMemoryFile' ./hub/storage/scylladb
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+MANTIS_SCYLLADB_TEST_FILE_RETENTION=only bash e2e/mantis/scylladb-team-atomicity.sh
+```
+
+## ScyllaDB 项目知识保留
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17，CQL 004。单节点两个 Hub 进程通过 REST、MCP 和 CLI 复验预览、应用、原请求重放与权限。验收夹具只老化测试对象。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 预览与授权 | MCP 预览发现一个未引用的过期图谱临时对象。文件和图谱均未改动。Reviewer 无法执行保留操作。 |
+| 原子登记 | 定向测试的批次上限为 1。权威根同时提交一个旧文件版本的清理、一个图谱对象的原始计划和准备事件。 |
+| 删除后断开 | 在对象删除后注入应答异常。另一实例沿用原请求，确认原对象已经移除，返回文件 1、图谱 1。后续重放结果一致，未清理第二个候选。修改参数后重用原 ID 返回冲突。 |
+| 防止误删 | 已替换的候选保留。已发布图谱保持可查，文件当前版本保持可读。正在运行的实例持有图谱锁时，重启路径无法释放该代次。 |
+| 三成员停机 | 同机三成员 TLS、RF3。保留原计划和未释放代次后实际停止第三成员。备用会话复验 Owner 启动、鉴权、清理和回执重放。第三成员重新加入后清理测试 keyspace。定向用例耗时 19.38 秒。 |
+
+Hub 全量 Go 测试、构建和 vet 通过。ScyllaDB 单节点共享合同 7 通过、0 失败、0 跳过，七项真实 Runner 回归均通过。
+
+```sh
+go -C mantis test -race -count=8 -run '^TestScyllaKnowledgeRetention' ./hub/storage/scylladb
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+MANTIS_SCYLLADB_TEST_KNOWLEDGE_RETENTION=only bash e2e/mantis/scylladb-team-atomicity.sh
+```
+
+## ScyllaDB 到 PostgreSQL 知识数据切换
+
+2026-12-03（北京时间）。来源为单节点 ScyllaDB 2025.1.17（CQL 004）。目标为独立 PostgreSQL TLS 真库（SQL 044）。源、目标使用不同的内容密钥。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 归档鉴权 | 未提供源内容密钥时，离线预检保留待映射计数，目标拒绝暂存。提供错误源密钥的定向测试无法打开正文。 |
+| 目标重封 | 暂存 2 个文档版本、9 个记忆版本、1 条删除水位、2 个文件冲突、1 个固定版本及 9 个知识命令回执。目标正文和候选密文使用目标密钥。 |
+| 事务回滚 | 在文档写入后的记忆插入环节注入错误。事务失败后，目标的租户、文档和暂存栅栏均为空。解除故障后，同源重试进入暂存。 |
+| 切换后读写 | 封存源再激活目标。目标可读文档旧版并重建共享搜索。私有记忆和跨项目读取仍被阻止。已删除正文和已清理的离线基线保持不可读。 |
+| 回执与审核 | 文档、记忆写入、删除、同步、审核和知识保留可以用原请求重放。变更同请求 ID 的保留参数被拒。Owner 可继续批准迁移前的待审文件候选，并写入第 6 版正文。 |
+
+Hub 全量 Go 测试、构建、vet、定向竞态和 OpenSpec 严格校验通过。
+
+```sh
+MANTIS_SCYLLA_KNOWLEDGE_CUTOVER=only bash e2e/mantis/postgres-schema.sh
+go -C mantis test -race -count=8 -run '^TestScyllaArchiveKnowledge' ./hub/storage/scylladb
+```
+
+## ScyllaDB 建单保护登记与批读
+
+2026-12-03（北京时间）。同机三个 ScyllaDB 2025.1.17 节点，TLS、RF3、三个机架标签。使用 12 核、24 GiB Mac，每个容器限 1 个 shard 和 1,280 MiB 内存。原生用例二进制 SHA-256 为 `15d99a1b0e6315f053d6d6471f4ca00be18b28b0b9a18908c0a0d21b65010ba9`。低争用样本为 1 Agent 顺序执行 40 次建单。热点样本为 20 Agent 经两个原生会话各执行 4 次建单。p95 统计直接成功应答。
+
+| 版本 | 低争用保护 CAS / p95 | 热点成功 | 热点 p95 | 热点保护 CAS | 热点提交头 CAS / 争用 | 热点节点插入尝试 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 本轮基线 | 200 / 58.65 ms | 70/80 | 1.579 s | 550 | 110 / 40 | 4,904 |
+| 单独合并保护登记 | 120 / 182.42 ms | 67/80 | 2.193 s | 356 | 118 / 51 | 5,105 |
+| 最终建单范围加路径批读 | 120 / 57.24 ms | 67/80 | 1.579 s | 387 | 129 / 62 | 5,588 |
+
+最终热点样本中保护记录 CAS 冲突为零。原生逐节点读取 11,754 次，批读 666 轮、包含 1,034 个节点。按 `2026-12-03T11:02:43.255Z` 回收水位统计，可达节点 723 个，可回收候选 4,561 个。每个成功请求均查到原回执和唯一事件，13 个争用请求未发布。热点成功率和暂存节点数较本轮基线退化，各轮宿主机并行负载不同，延迟差异尚未隔离归因。50 ms 门槛仍未达到。
+
+最初将提前登记用于所有命令时，空轮询可与项目知识清理争用。修正后提前登记限定在建单，空轮询仅在实际写入前申请写入登记。定向竞态测试覆盖登记回执丢失、取消后清理、空轮询期间回收、独立回收未准备的写入、未知提交见证和冻结源回执。
+
+最终原生套件通过 18 项常规用例和 6 次实际停机与重入。用例数量增加后，常规套件的 3 分钟预算曾在建表一致性等待中到时。提高夹具预算至 5 分钟后完整复跑通过。单节点双 Hub 服务、共享合同 7 项、真实 Runner 7 项和 ScyllaDB 到 PostgreSQL TLS 知识数据切换均通过。GitHub 当前 `platform-required` 留在旧提交，其作业因付款或消费额度问题未启动。见 [托管作业记录](https://github.com/bingocatlion/agent-task/actions/runs/46587736938/job/142437667342)。
+
+```sh
+MANTIS_SCYLLADB_TEST_HOTSPOT=1 bash e2e/mantis/scylladb-team-atomicity.sh
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+go -C mantis test -race -count=12 -run '^TestScyllaRuntimeMutation' ./hub/storage/scylladb
+```
+
+## ScyllaDB 建单批量发布与 quorum 复核
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17，同一台 12 核、24 GiB Mac 内运行三成员 TLS、RF3，每次测试用同一组 CQL 测试输入。热点样本由 20 Agent 通过两条独立会话各建 4 单。低争用样本由 1 Agent 顺序建 40 单。p95 只统计直接收到成功响应的请求。
+
+| 阶段 | 低争用 p95 | 热点直接成功 | 热点 p95 | 提交头 CAS / 争用 | 保护 CAS | 节点插入尝试 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 建单登记与路径批读基线 | 57.24 ms | 67/80 | 1.579 s | 129 / 62 | 387 | 5,588 |
+| 最多 16 请求同批的试验 | 202.16 ms | 80/80 | 10.270 s | 15 / 7 | 45 | 2,642 |
+| 最多 4 请求同批及批量 quorum 回读 | 28.46 ms | 72/80 | 480.19 ms | 29 / 10 | 87 | 2,664 |
+| 小批发布、批量 quorum 回读与有界重试 | 55.40 ms | 80/80 | 650.02 ms | 31 / 10 | 95 | 2,895 |
+
+最终样本确认 80 个原请求均已提交，重放均命中原回执，每个请求仅对应一个新增任务及事件。保护记录争用为零。原生节点单读 3,217 次，批读 348 轮共 3,504 个节点。以 `2026-12-03T11:16:14.547Z` 为回收水位，可达节点 827 个，可回收候选 2,348 个。热点写入仍超过 50 ms，几次运行的宿主机并发负载不同。
+
+同机三成员的 18 项常规原生用例和 6 次实际停机与重入通过。单节点双 Hub 复验 REST、MCP 和 stdio，七项共享合同及七项真实 Runner 用例通过。ScyllaDB 到 PostgreSQL TLS 的知识切换通过，文档、记忆和审核接管保留原请求回执。SQLite 共享合同复跑为 7 通过、0 失败、0 跳过。
+
+同机三成员通过两个独立 Hub 的真实 HTTP 合同，结果为 7 通过、0 失败、0 跳过。`db-probe` 确认同一写入数据中心有三个成员及三个机架，TLS 和 schema 一致性通过，实际 keyspace 的 RF 为 3。两进程均报告 `2025.1.17-0.20261111.ba0acfcb6d74` 和 CQL 004。Linux Hub 二进制 SHA-256 为 `9e3d2ab837730ff7d3c735ab4cf87fb423f28f225200078aa4e413f9fc32401f`。七项合同覆盖独占领单、旧代次、队列和依赖、断线回执、角色与跨项目访问、文档和记忆版本、事件游标。三成员仍在同一宿主机。
+
+同机三成员的一万任务夹具通过五次正常计划导入准备数据。独立会话一次全量快照耗时 393.40 ms，核对 10,000 条任务、9,995 条依赖和游标 5。存储层逐点读 78 次，批读 31 轮共 27,690 个节点。此结果对应一次 CQL 存储快照。浏览器首屏 p95 的 500 ms 门槛仍待测量。Hub 全量 Go 测试、构建、vet 和 12 轮定向竞态测试通过。
+
+```sh
+MANTIS_SCYLLADB_TEST_HOTSPOT=1 bash e2e/mantis/scylladb-team-atomicity.sh
+bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract
+MANTIS_SCYLLADB_TEST_BOARD=only bash e2e/mantis/scylladb-team-atomicity.sh
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+bash e2e/mantis/scylladb-runtime.sh --storage-contract
+MANTIS_SCYLLA_KNOWLEDGE_CUTOVER=only bash e2e/mantis/postgres-schema.sh
+go -C mantis test -race -count=12 -run '^(TestScyllaGroupedTaskCreation|TestScyllaQuorumBatch)' ./hub/storage/scylladb
+```
+
+## ScyllaDB 一万任务浏览器首屏
+
+2026-12-03（北京时间）。同一台 Mac 运行 ScyllaDB 2025.1.17 的三成员 TLS、RF3 夹具。单个 Hub 经本机 HTTPS 向 Playwright Chromium 提供实际 MUI 构建。正常业务 API 写入 8,000 条已完成任务和 2,000 条待办。五次测量均从新页面点击连接开始，到第一个待办卡片出现且经过两帧为止。最后一轮核对已完成列的 12 张首屏卡片、前后翻页和全量搜索。
+
+首次运行发现 Agent 列表接口返回 404。页面显示同步中断，20 秒内无任务卡片。修复后，原生 ScyllaDB 单独实现项目 Agent 列表接口。它在同一个受保护的根中读取项目授予、凭证代次、心跳和当前租约。新项目目录与授权一起发布。旧根按原授权记录兼容读取，在下次 Agent 新建或项目授权变更时写入目录。只读成员能看到本项目的 Agent，不能查询其他项目。
+
+仅修复 Agent 接口的五次首屏为 706、928、778、862、1,611 ms。事件接口耗时 602–1,462 ms，任务快照耗时 386–762 ms。事件页随后改为在已固定的根中批量预读最多 200 条事件路径。测试覆盖游标顺序、漏节点时整页失败及同一批路径读取。
+
+批读版五次首屏为 620、978、645、661、812 ms，p50 为 661 ms，p95 为 978 ms。事件接口为 119–402 ms，任务快照为 502–854 ms。已完成列翻页和全量搜索通过。当前 500 ms 门槛未达到。两组均为同机测试，每组五次，宿主机负载未隔离。最终 Linux Hub SHA-256 为 `b34c8eccd9c359d27a9f0e2fa323383b9c43bebdd9f715e5af4a826fb85b3498`。
+
+同一 Linux Hub 二进制通过三成员双 Hub 共享合同，7 通过、0 失败、0 跳过。权限用例确认只读凭证能读本项目 Agent，跨项目读被拒；持有效任务租约的 Agent 在另一个 Hub 显示为 `doing`。SQLite 的共享合同也通过 7 项。原有混合容量夹具完成全部 1,280 笔写入，写入 p95 为 26.9 ms，浏览器首屏 p95 为 112 ms。Hub 全量 Go 测试、vet、构建、8 轮定向竞态和 Web 生产构建通过。
+
+```sh
+npm --prefix mantis/web run build
+MANTIS_CAPACITY_REPORT=/tmp/mantis-scylladb-browser-board.json bash e2e/mantis/scylladb-team-atomicity.sh --browser-board
+go -C mantis test -race -count=8 -run '^(TestScyllaProjectAgents|TestScyllaProjectEventPage)' ./hub/storage/scylladb
+```
+
+## ScyllaDB 首屏加载顺序复验
+
+2026-12-03（北京时间）。使用同机三成员 TLS、RF3、一万任务和只读 Chromium 的相同夹具。前一版浏览器首屏 p95 为 978 ms。尝试让 quorum 桶查询滚动排队，五次首屏为 636、978、1,322、708、894 ms。该样本的 p95 为 1,322 ms，未保留查询调度变更。
+
+看板在受保护的快照内复用预读验证过的任务叶值。仅匹配请求键的叶子进入缓存。调用方仍核对任务与项目标识，返回内容可独立修改。回归覆盖未知键、损坏节点、取消及快照关闭后的读取。
+
+Web 连接成功后先读取并渲染完整任务快照。计划、Agent、事件和 Runner 数据随后加载。其他标签页在数据返回前显示加载状态。SSE 继续使用原快照的游标追上加载期间的新事件。真实浏览器拦住计划响应时，看板已显示授权任务。释放计划响应后，加载期间由另一 Hub 创建的任务自动出现。
+
+首次验证这套加载顺序时，五次首屏为 505、510、512、727、544 ms，p95 为 727 ms。该组任务快照为 391–586 ms。
+
+独立重新建库和启动 Hub 后，五次首屏为 506、477、495、744、478 ms，p50 为 495 ms，p95 为 744 ms。任务快照为 380–545 ms。已完成列翻页、计划筛选入口和全量搜索通过。两组浏览器 p95 均超过 500 ms。测试在同一宿主机运行，背景负载未隔离。最终 Linux Hub SHA-256 为 `b62a78e14c9a2a43c6c42358593bc2323218380d890cccc94834c72157797add`。
+
+同一 Linux Hub 二进制在三成员双 Hub 上通过 7 项共享合同，0 失败、0 跳过。SQLite 双 Hub 浏览器验证首屏期间的更新接力、离线恢复、SSE 重连、撤权及关闭，MUI 看板交互和规则权限用例通过。SQLite 同构建的一万任务容量夹具完成 1,280 笔写入，写入 p95 为 17 ms，首屏 p95 为 111 ms。Web 生产构建、Hub 全量 Go 测试、vet、构建和快照定向竞态检查通过。
+
+## ScyllaDB 独立凭证
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17，CQL 004。独立凭证的 REST 与 MCP 通过类型化的存储能力接入。同一 Agent 的凭证分别绑定 REST 或 MCP。列表按代次倒序分页，仅返回元数据。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 提交后断开 | 回环中继在第一个 Hub 提交签发后关闭真实 HTTP 连接。Owner 在第二个 Hub 用原请求 ID 通过 MCP 恢复原凭证。改名后重用同一请求返回 `CONFLICT`。 |
+| 范围与列表 | REST 和 MCP 凭证按通道生效。普通 Agent 无法列出 Owner 的凭证目录，也查不到撤销工具。代次游标为排他上界。 |
+| 单枚撤销 | MCP 撤销后，REST 重复撤销返回成功，两次调用只写一条审计事件。已撤销凭证返回 `UNAUTHORIZED`，其签发回执返回 `CONFLICT`。主凭证和同 Agent 的另一枚独立凭证继续可用。 |
+| 旧版共库 | 共库的旧 Hub 按到期字段拒绝已撤销凭证，并接受两枚仍有效的凭证。新版元数据显示原到期时间和真实撤销时间。 |
+| 在途命令 | 注入撤销与任务提交争用。旧根的任务提交失败，重新读取当前根后拒绝该凭证，任务和事件均未写入。 |
+| 跨库切换 | 冻结 ScyllaDB 源租户，经真实 PostgreSQL TLS 暂存、封存源并激活目标。目的端保留已撤销凭证的原到期和撤销时间。目标拒绝用旧凭证登录，也拒绝通过原签发回执取回该凭证。 |
+
+| 本机真实数据库报告 | 版本 | 迁移版本 | 通过 / 失败 / 跳过 |
+| --- | --- | --- | --- |
+| SQLite，双 Hub | 3.51.2 | SQL 053 | 7 / 0 / 0 |
+| PostgreSQL TLS，双 Hub | 16.15 | SQL 044 | 7 / 0 / 0 |
+| MongoDB 三成员 TLS，真实中断后 | 8.0.32 | BSON 025 | 7 / 0 / 0 |
+| ScyllaDB 单节点，双 Hub | 2025.1.17 | CQL 004 | 7 / 0 / 0 |
+| ScyllaDB 同机三成员 TLS、RF3，双 Hub | 2025.1.17 | CQL 004 | 7 / 0 / 0 |
+
+共享合同的权限用例增加签发重放、Owner 元数据和逐枚撤销。单节点及同机三成员运行本轮最终 ScyllaDB 版本。SQLite、PostgreSQL 和 MongoDB 测试运行包含同一 REST/MCP 挂载变更的构建。本机四库报告校验、真实 Runner 的 7 项派发回归、Hub 全量 Go 测试、vet、构建和 12 轮定向竞态通过。ScyllaDB 的主凭证轮换、续期和逐凭证活动记录仍待接入。
+
+```sh
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract
+MANTIS_SCYLLA_KNOWLEDGE_CUTOVER=only bash e2e/mantis/postgres-schema.sh
+go -C mantis test -race -count=12 -run '^TestScyllaIndependentCredential' ./hub/storage/scylladb
+```
+
+## ScyllaDB 主凭证生命周期
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17，CQL 004。主凭证轮换与续期由独立的类型化细分接口提供。Owner 可以通过 REST、MCP 或现有 SDK 发起管理操作。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 轮换后断连 | 第一个 Hub 提交轮换后中继断开真实 HTTP 响应。第二个 Hub 用 MCP 重放原请求，取回相同 Token 和代次。修改宽限参数后复用同 ID 返回 `CONFLICT`。 |
+| 宽限与独立凭证 | 旧主凭证可在 5 秒宽限期内使用，到期后返回 `UNAUTHORIZED`。重复轮换只保留直接前代的宽限。正常轮换期间，独立凭证继续可用。 |
+| 续期与回执 | 续期延长当前主凭证有效期并返回元数据。提交后丢失应答的定向测试用相同请求恢复原期限。真实双 Hub 跨 REST 和 MCP 重放不新增审计事件。 |
+| 重新启用 | 禁用后轮换只启用新主凭证。共库的新旧 Hub 均拒绝旧主凭证和旧独立凭证。 |
+| 跨库切换 | ScyllaDB 冻结后向 PostgreSQL TLS 真库暂存、封存并激活。目标重放两类原回执，保留旧主凭证的宽限到期时间。目标成功续期原主凭证，代次更新的独立凭证继续生效。 |
+
+本机 SQLite、PostgreSQL TLS、MongoDB 三成员 TLS 故障恢复以及 ScyllaDB 单节点和三成员 TLS、RF3 的双 Hub 共享合同均为 7 通过、0 失败、0 跳过。共享权限用例新增主凭证轮换、失效、续期和跨实例重放。当前 ScyllaDB 构建的真实 Runner 通过 7 项。Hub 全量 Go 测试、vet、构建和 12 轮主凭证与独立凭证定向竞态通过。
+
+```sh
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract
+MANTIS_SCYLLA_KNOWLEDGE_CUTOVER=only bash e2e/mantis/postgres-schema.sh
+go -C mantis test -race -count=12 -run '^TestScylla(Primary|Independent)Credential' ./hub/storage/scylladb
+```
+
+复验共库兼容时，把 `MANTIS_SCYLLADB_LEGACY_BINARY` 指向上一版已构建的 Hub 二进制。
+
+## 项目授权与分支撤权
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17，CQL 004。Owner 可通过 REST 和 MCP 管理 Agent 的主项目和次级项目授权。已撤销的授权仍可查阅，保留版本，便于后续重新授权。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| 角色和并发 | 单节点双 Hub 并行使用同一预期版本更新次级授权，一次成功，一次返回 HTTP 409。普通 Agent 无权查看或修改授权，MCP 工具发现也隐藏授权管理。主项目不能通过次级撤权入口停用。 |
+| 撤权和重新授权 | 次级项目的旧凭证立即返回 HTTP 401。主项目凭证继续有效。仓库限定模式保持，受影响的分支策略递增一版，旧修改版本被拒绝。新签发的凭证只能在 Owner 显式更新分支策略后重新访问该分支。 |
+| 历史数据迁移 | ScyllaDB 冻结、归档、封存并激活 PostgreSQL TLS 目标。修复前，重新授权会让已撤销项目遗留的一条分支和默认分支重新可见。修复后，目标保留项目授权历史，重新授权时清理遗留条目，旧凭证始终失效，新凭证看不到旧分支。 |
+| MongoDB 主节点故障 | 三成员 TLS 副本集非正常停止主节点后重新选举。修复前新凭证读到已撤销项目的旧分支。修复后，同一项目事务吊销凭证并移除对应分支授权，双 Hub 复验通过。 |
+
+共享合同的权限用例增加主次凭证互相隔离、撤权后凭证失效、重新授权与分支策略版本检查。结果为通过 / 失败 / 跳过。
+
+| 引擎 | 本轮本地拓扑 | 迁移版本 | 结果 |
+| --- | --- | --- | --- |
+| SQLite 3.51.2 | 同机双 Hub | SQL 053 | 7 / 0 / 0 |
+| PostgreSQL 16.15 | TLS 同机双 Hub | SQL 044 | 7 / 0 / 0 |
+| MongoDB 8.0.32 | 同机三成员 TLS 主节点故障后双 Hub | BSON 025 | 7 / 0 / 0 |
+| ScyllaDB 2025.1.17 | 同机三机架 TLS、RF3，双 Hub | CQL 004 | 7 / 0 / 0 |
+
+单节点 ScyllaDB 复验 REST、MCP、stdio、任务接力、审核与 `tasks.md` 回写，七项真实 Runner 用例均通过。Go 全量常规测试、vet、构建、golangci-lint、十轮定向竞态、Node 语法检查及 OpenSpec 严格校验通过。Go 全量竞态套件退出码为 0，Hub 包耗时 405.31 秒。SQLite 授权查询的关闭错误处理调整后，复验定向 HTTP 凭证竞态和 SQLite 共享合同通过。独立 `errcheck` 仍报告维护范围之外的 33 处既有检查项。
+
+本轮未变更 Schema 版本。OpenSpec 的容量、生产拓扑和发布门禁继续跟踪。GitHub 最新 `platform-required` 作业在旧提交上，因付款或消费额度未启动。见 [托管作业记录](https://github.com/bingocatlion/agent-task/actions/runs/46587736938/job/142437667342)。
+
+```sh
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract
+MANTIS_SCYLLA_KNOWLEDGE_CUTOVER=only bash e2e/mantis/postgres-schema.sh
+go -C mantis test -race -count=10 -run '^(TestScylla(ProjectGrant|ArchiveAuthority)|TestMongoGrantRevokedTokens)' ./hub/storage/scylladb ./hub/storage/mongodb
+```
+
+## ScyllaDB 凭证活动
+
+2026-12-03（北京时间）。ScyllaDB 2025.1.17，CQL 004。已有凭证缺少活动字段时兼容读取为空。新字段随原凭证保存。
+
+| 验收项 | 观察结果 |
+| --- | --- |
+| REST 和 stdio | 单节点双 Hub 分别以 REST 和真实 MCP stdio 查询身份。只有实际用于身份报告的凭证获写 `last_used_at`。仅上报机器信息时，不生成任务心跳。 |
+| 授权与节流 | 错误通道被拒，未留下活动。在 30 秒窗口内重复查询保留原时间。定向竞态推进至窗口边界，两个存储会话只发布一版新根。在途撤权后拒绝发布。 |
+| 过期与冻结 | 定向测试验证临近到期和暂存活动时越过写入安全窗口的凭证仍可查询身份，原到期时拒绝。真实写冻结允许身份查询，拒绝机器信息变更。 |
+| 发布应答丢失 | 注入 CAS 成功后丢应答。另一个会话重试已有时间，保持同一权威根。 |
+| 跨库切换 | 真实 ScyllaDB 冻结、封存并激活 PostgreSQL TLS。修复前目的端丢失使用时间。修复后，已撤销凭证的时间按原 ID 写入 SQL 017 已有活动表，未使用的凭证仍为空。 |
+
+本轮四库共享权限合同新增未使用、使用后、重复使用及撤销后活动记录断言。SQLite 3.51.2 SQL 053、PostgreSQL 16.15 SQL 044、MongoDB 8.0.32 BSON 025、ScyllaDB 2025.1.17 CQL 004 各为 7 通过、0 失败、0 跳过。MongoDB 使用同机三成员 TLS 主节点故障夹具。ScyllaDB 使用同机三机架、TLS 和 RF3 的双 Hub。
+
+最终双 Hub 服务复验任务接力、审核、`tasks.md` 回写，七项真实 Runner 用例通过。Go 全量常规测试、vet、构建、golangci-lint、存储包竞态、十轮定向竞态和 OpenSpec 严格校验通过。独立 `errcheck` 仍报告 33 处既有检查项，本轮新增路径未报告。早期版本的 Hub 若共库改写凭证，可能丢弃后续版本增加的活动字段。
+
+一万任务浏览器夹具运行两轮，确认测试凭证启动时未使用，浏览器首次连接后记录了活动。两轮均通过已完成列的 12 张首屏卡片、前后翻页及全量搜索。首轮与其他夹具并行，五个样本为 1,251、661、910、1,344、1,227 ms，p95 为 1,344 ms。其余本轮夹具结束后复测，样本为 630、495、578、829、628 ms，p95 为 829 ms。复测的身份接口耗时 40–78 ms，任务快照为 400–685 ms。两轮使用同一 Linux Hub 构建、同一 12 核 24 GiB Mac 和同机三成员 TLS、RF3 拓扑。500 ms 首屏门槛继续开放。
+
+```sh
+MANTIS_SCYLLA_KNOWLEDGE_CUTOVER=only bash e2e/mantis/postgres-schema.sh
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract
+MANTIS_CAPACITY_REPORT=/tmp/mantis-scylla-board-new.json bash e2e/mantis/scylladb-team-atomicity.sh --browser-board
+go -C mantis test -race -count=10 -run '^TestScylla(CredentialActivity|ProjectAgents|ArchiveAuthority)' ./hub/storage/scylladb
+```
+
+## ScyllaDB 看板固定根读取复测
+
+2026-12-03（北京时间）。同一台 12 核 24 GiB Mac 运行 ScyllaDB 2025.1.17 三成员 TLS、RF3 夹具。看板固定授权后的根并复用已校验的节点。目录页到达后启动该页的任务读取。多个键沿同一分支时共同推进。每个节点的摘要仍由读取层核验，暂存写入的 quorum 回读逐字节核对拟发布内容。
+
+定向测试在旧版复现同一个节点被直接读取两次。改动后，同一固定根的一次看板读取中，授权阶段的节点每个只读取一次。压缩分支含缺失键时依然精确匹配。合成深浅目录用例验证，较早目录页公布的任务已开始读取时，较深目录页仍在等待。真实原生基线导入五份 OpenSpec 清单，共 10,000 个任务、9,995 条依赖，读取游标为 5。单次存储快照为 809.62 ms，包含 78 次直接读取、30 轮批读和 27,696 个批读节点。
+
+同一原生夹具重新建库后，优化版返回 10,000 个任务、9,995 条依赖和游标 5。单次存储快照为 368.01 ms，包含 67 次直接读取、20 轮批读和 27,671 个批读节点。两次原生测量为单次独立样本。最终三成员双 Hub 共享合同为 7 通过、0 失败、0 跳过。Go 全量常规测试、存储包竞态、十轮定向竞态、构建、vet、golangci-lint 和 OpenSpec 严格校验通过。
+
+真实 Chromium 仍从新窗口点击连接开始测量完整授权看板。最近参照组的首屏 p50 为 628 ms，p95 为 829 ms。本轮样本为 748、642、610、694、775 ms，p50 为 694 ms，p95 为 775 ms。其间完整任务快照响应耗时 484–619 ms。已完成列首屏 12 项、前后翻页、全量搜索和新凭证活动均通过。两组都超过 500 ms 首屏门槛。浏览器复测的 Linux Hub SHA-256 为 `afbc4ff3f00a119975129a186f37a0b5beb37225df0df359f7b8fa52d230f926`。
+
+中间一轮夹具在记录指标前超时。复测为准备 10,000 条数据留出单次 45 秒的请求窗口。首屏计时起止、样本数、数据规模、功能断言与门槛沿用原验收约定。
+
+同版本另建库复验写入。单 Agent 顺序建单 40/40 确认，p95 为 30.19 ms。20 Agent 通过两个原生会话提交 80 笔，全部确认及提交，p95 为 802.74 ms。记录到 38 次提交头 CAS、18 次争用、3,782 次节点插入尝试和 827 个可达节点。按 2026-12-03 12:50:44.171 UTC 的测试回收水位计算，有 3,161 个可清理节点。本轮热点写入超过 50 ms 门槛。GitHub 最新平台门禁仍是旧提交的失败记录，作业因付款或额度未启动。见 [托管作业记录](https://github.com/bingocatlion/agent-task/actions/runs/46587736938/job/142437667342)。
+
+```sh
+MANTIS_SCYLLADB_TEST_BOARD=only bash e2e/mantis/scylladb-team-atomicity.sh
+MANTIS_SCYLLADB_TEST_HOTSPOT=only bash e2e/mantis/scylladb-team-atomicity.sh
+MANTIS_CAPACITY_REPORT=/tmp/mantis-scylla-board-prefetch.json bash e2e/mantis/scylladb-team-atomicity.sh --browser-board
+bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract
+go -C mantis test -race -count=10 -run '^TestScylla(Prefetch|ProjectSnapshot|ProjectEventPage|ProjectAgents)' ./hub/storage/scylladb
+```
+
+## ScyllaDB 跨会话写入排队与双 Hub 容量
+
+2026-12-03（北京时间）。同一台 Mac 上的 ScyllaDB `2025.1.17-0.20261111.ba0acfcb6d74` 三成员、三个机架、TLS、RF3，两个独立 CQL 会话共享进程。回归先复现第二个会话在第一个命令完成前进入规划。共享队列之后，等待能在规划前取消，独立租户与独立部署仍可进入。固定提交头及保护记录的条件写维持跨进程顺序。故障注入夹具通过独立本地队列让对端照常触发真实 CQL 竞争。
+
+| 原生样本 | 20 Agent 建单确认 | 成功应答 p95 | 提交头 CAS / 冲突 | 节点插入尝试 | 可达 / 可回收节点 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 每会话独立写入队列 | 80/80 | 680.14 ms | 30 / 9 | 2,777 | 827 / 2,326 |
+| 同一接入配置和租户共享队列 | 80/80 | 308.98 ms | 22 / 0 | 2,038 | 827 / 1,739 |
+
+两个样本的保护记录竞争均为零。每次成功请求均对到同一个持久化任务和原回执。回收水位分别为 `2026-12-03T12:56:25.978Z` 和 `2026-12-03T12:57:20.618Z`。单 Agent 顺序建单两个样本均为 40/40，p95 依次为 25.02 和 40.56 ms。每种队列配置各测一轮。
+
+另用同机三成员的两个真实 Hub 进程跑七项共享 HTTP 合同，获 7 通过、0 失败、0 跳过。探测确认 TLS、RF3、三个机架与 schema 一致，两个 Hub 的 CQL 版本均为 004。新增可选容量检查以 20 个独立 Agent 交替向两个 Hub 提交 80 笔建单，设置 50 ms 门槛。容量字段单独记录直接应答、持久任务、对端原回执和 p95。默认运行的 SQLite SQL 053 共享合同仍为 7 通过、0 失败、0 跳过。
+
+两轮双 Hub HTTP 压测均确认 80 笔写入、80 个持久任务、80 个原回执，错误数为零。首轮成功应答 p95 为 1,235.68 ms，最终复测为 1,086.51 ms。最终复测还核对了 80 个任务各有唯一的创建事件，重放后项目事件游标保持原值。容量进程以非零状态退出，两次均因写入延迟超过门槛。Linux Hub SHA-256 为 `e8ada4d55c5aaa7762b6028c270835877a95456961e7d6b6e913e585e830e516`。跨进程写入门槛和上轮万任务看板首屏门槛均保持开放。ScyllaDB 仍为候选。
+
+三成员的 18 项常规原生测试及 6 项真实副本停机和重入测试最终通过。故障注入重新确认领单及心跳提交后丢失应答可从新根恢复。单节点 ScyllaDB 到 PostgreSQL TLS 的冻结租户切换同样通过。在新版本复验原始编辑、备注、释放与排序的回执。Mantis 模块的全量常规测试、竞态测试、构建、vet 与 golangci-lint 通过。
+
+```sh
+MANTIS_SCYLLADB_TEST_HOTSPOT=only bash e2e/mantis/scylladb-team-atomicity.sh
+bash e2e/mantis/scylladb-team-atomicity.sh
+MANTIS_SCYLLADB_HTTP_HOTSPOT=1 MANTIS_CONTRACT_REPORT=/tmp/mantis-scylla-http-hotspot.json \
+  bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract
+go -C mantis test -race -count=1 ./...
+```
+
+## ScyllaDB 批次暂存与回读对照
+
+2026-12-03（北京时间）。同一台 Mac 上的 ScyllaDB `2025.1.17-0.20261111.ba0acfcb6d74` 三成员、三个机架、TLS、RF3。双 Hub HTTP 样本由 20 个 Agent 提交 80 次建单。夹具比对直接应答、原始持久任务、唯一创建事件、对端原回执以及重放后项目游标。
+
+先试验让第 N 批对象的 quorum 回读与下一批的条件插入重叠。回归确认，在首批回读被阻塞时，下一批已开始暂存，权威头仍保持原值。首批回读有内容冲突时，两批都无法发布。当轮双 Hub 80/80 次建单成功，p95 为 2,591.21 ms。同轮原生单 Agent 样本为 120.29 ms，20 Agent 双会话样本为 2,011.42 ms，提交头冲突为零。已撤回批次重叠试验，现有代码继续逐批完成插入与回读。
+
+撤回试验前后，原实现的两次双 Hub p95 为 1,046.24 ms 和 7,774.89 ms。慢试验期间宿主机在运行 Android 模拟器和其他构建，后一轮有 6 次客户端请求超时。两轮使用同一份 Hub 二进制，说明独立启动的样本受宿主机负载影响。
+
+第二个试验允许建单批次在看到另一 Hub 正暂存时短暂等待。客户端取消可结束等待，等待达到 100 ms 会按原有路径竞争。故障用例验证远端暂停时不提前登记，达到等待上限后仍可继续，旧提案仍受提交头保护。
+
+| 同库交替轮次 | 建单确认 / 持久化 / 对端原回执 | HTTP p95 |
+| --- | --- | --- |
+| 基线 A | 80 / 80 / 80 | 1,903.81 ms |
+| 等待策略 A | 80 / 80 / 80 | 1,381.69 ms |
+| 等待策略 B | 80 / 80 / 80 | 1,178.25 ms |
+| 基线 B | 80 / 80 / 80 | 1,085.67 ms |
+
+四轮的七项共享 HTTP 合同均通过。单独运行等待策略时还观察到五次请求超时，p95 为 8,791.87 ms，79 个持久请求可重放。两种布置都未证实稳定的延迟改善，等待策略已撤回。功能继续使用进程内队列及跨进程的 CQL 原子比较。
+
+新增 `--compare-hotspot` 入口，在同组三成员数据库上依次跑基线 A、候选 A、候选 B 和基线 B。每轮使用不同 keyspace 和两个新 Hub 进程。用相同构建 `e8ada4d55c5aaa7762b6028c270835877a95456961e7d6b6e913e585e830e516` 校验入口，四轮各通过 7 项共享合同并确认 80 笔，p95 依次为 1,262.68、1,957.36、3,684.88 和 2,254.70 ms。四份报告落盘并保留各自的摘要和结果。两轮候选均超过 50 ms，入口以状态 1 退出。已存在报告时以状态 2 拒绝覆盖。7.6 容量验收继续开放。
+
+默认 `--storage-contract` 复跑为 7 通过、0 失败、0 跳过，报告沿用原字段。回退试验代码后，ScyllaDB 包的首轮竞态测试中，Runner 并发预留偶发返回提交结果不确定。定向复跑 20 次及全包复跑 2 次通过，偶发条件仍待定位。Bash 语法检查、ShellCheck 和 OpenSpec 严格校验通过。
+
+```sh
+report_dir=$(mktemp -d)
+bash e2e/mantis/scylladb-team-atomicity.sh --compare-hotspot /path/to/linux-baseline-hub "$report_dir"
+```
+
+## ScyllaDB 自动派发预留对账
+
+2026-12-03（北京时间）。同一租户的两个 Hub 竞争自动 Runner 预留时，提交头可能已经发布，而暂存登记的清理因并发更新耗尽重试。故障注入复现旧版本返回 `ErrCommitUnknown` 和 `ErrHeadChanged`，同时原派发已经进入出站队列。
+
+预留遇到提交不确定时，从受保护的已发布根读取该次生成的原请求 ID。派发行是这次预留的回执。读取校验 Agent、原策略版本、派发目标和请求摘要。读取成功后返回相同的派发标识。回执缺失或无法确认时保留提交不确定错误。出站领取后的启动检查按当前策略和权限进行。
+
+注入提交后的登记清理冲突，恢复原派发，第二个会话只看到一个出站条目，同一发现结果无法再预留一项。原暂存登记继续可恢复，清理时能证明其已经发布。注入提交前失败时，出站队列为空，对端仍能预留原任务。20 轮自动派发竞态用例覆盖这些结果，上轮偶发失败的并发预留用例另复跑 100 次通过。
+
+三成员、三个机架、TLS、RF3 的两个原生 CQL 会话复现头提交后应答丢失。对端先停用自动策略并发布更新，原会话随后从更新后的根恢复派发。对端看到一个待处理派发和一个任务预留事件。领取出站处理权后，当前策略仍拒绝启动 Runner。
+
+三成员夹具的 19 项常规原生测试和 6 项真实副本停机及重入测试全部通过。
+
+真实单节点 ScyllaDB `2025.1.17-0.20261111.ba0acfcb6d74` 和 CQL 004 上的双 Hub 功能夹具通过。真实 Runner 七项用例全部通过，包括创建应答丢失、失败、取消、撤权、启动前封存和两 Hub 自动派发对账。自动派发复验保留原运行、审核和 `tasks.md` 回写。Mantis Go 全量测试、存储包竞态测试、构建、vet、golangci-lint 和 ScyllaDB 生产代码 errcheck 通过。
+
+```sh
+go -C mantis test -race -count=20 -run '^TestScyllaAutomaticRunner' ./hub/storage/scylladb
+bash e2e/mantis/scylladb-team-atomicity.sh
+MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh
+```
+
+## SQLite 审核与回写适配
+
+2026-12-03（北京时间）。`storage/sqlite` 执行提交人和历史审核查询、批准和退回写入、依赖事件、待回写队列、仓库来源及确认回执读写。Hub 在事务内保留角色与提交代次校验，校验文件证明并返回固定业务错误。SQLite 发布审核和待回写队列，或确认回写和退出队列时，多项写入各自共享一笔事务。
+
+SQL 9 捕获库升级到 SQL 053 后仍返回原待回写项 `1.1` 和代次 1。旧格式确认完成回写，带确认 ID 的报告经两个连接重放和读取，项目累计只有一条该任务的回写事件。既有事务故障注入复验审批入队失败和确认退队失败，任务、事件和回执都保留故障前状态。
+
+SQLite 3.51.2 SQL 053 的同机双 Hub 黑盒合同为 7 通过、0 失败、0 跳过。另运行同机双 Agent 的 MCP/CLI 协作夹具。过期租约写入返回 `LEASE_LOST`，独立审核批准代次 2，真实 Git 工作区的 `tasks.md` 只把获批的 `1.1` 改为已完成。Hub 构建 SHA-256 为 `a6bc116cb2d785929e8c15de1c5098da5845e8bb4db0bf76af2df51a3b3f61ea`。
+
+PostgreSQL 16.15 `verify-full` 真库通过审核、退回与回写用例。SQLite 到 PostgreSQL 再返回 SQLite 的切换夹具暂存 18 个任务、3 条回写回执和 126 条任务事件。SQLite 激活后复验领单、到期接力、审核和真实 `tasks.md` 回写。另核对 PostgreSQL 对原 SQLite 确认及冲突回执的重放，以及 CLI 接续回写。
+
+Mantis 模块全量 Go 测试、构建、vet、golangci-lint，SQLite 审核与回写定向竞态测试、适配器竞态测试及 OpenSpec 严格校验通过。独立 errcheck 在适配器现有的 `schema.go` 和 `return_integrity.go` 报告 5 处关闭结果未处理，本次修改的适配器文件没有诊断。
+
+```sh
+go -C mantis test -race -count=1 -run '^Test(SQLiteV9|WritebackOutbox|WritebackReceipt|Review_|IndependentReviewer|BoundWriteback|ConcurrentAgentHandoff)' ./hub
+go -C mantis build -o /tmp/mantis-review-hub ./cmd/mantis-hub
+node e2e/mantis/storage-contract.mjs /tmp/mantis-review-hub
+node e2e/mantis/hub-collaboration.mjs /tmp/mantis-review-hub --local
+```
+
+## SQLite 项目授权与凭证适配
+
+2026-12-03（北京时间）。`storage/sqlite` 执行 Agent 项目授权查询及写入、主凭证轮换和续期，以及独立凭证签发、分页和撤销。授权版本、凭证宽限、请求重放和业务错误沿用现有合同。授权和凭证变更仍与适用的加密回执及审计事件共享事务。
+
+SQLite 故障注入在撤权审计事件写入时中止提交。第二个连接看到原授权版本、仍有效的项目凭证、原分支访问规则和仍启用的自动派发。重试后，目标项目凭证失效，受限分支授权撤销，自动派发停用。主项目凭证仍可认证。再次开放目标项目后，旧独立凭证继续返回 `UNAUTHORIZED`。项目事件中仅有一条该次撤权记录。
+
+SQLite 3.51.2 SQL 053 的同机双 Hub 合同为 7 通过、0 失败、0 跳过。双 Hub 独立凭证夹具在 SQLite 和 PostgreSQL 16.15 上通过，PostgreSQL 使用 `sslmode=verify-full`。夹具覆盖 REST、Streamable HTTP、stdio、项目隔离、独立撤销和规则委托。两库复验文档、任务和记忆的对象权限及租约限制。测试 Hub 的 SHA-256 为 `95738453c520351f88ce3d190d46f05c5200191d0e9748236b0ccd866a8e83c5`。
+
+定向竞态测试覆盖 SQL 9 升级及旧客户端兼容、SQL 37 凭证代次迁移、轮换宽限、续期、签发和撤权回滚。SQLite 适配器包的竞态测试通过。这次提取沿用 SQL 053。
+
+Mantis 模块全量 Go 测试、vet、构建和 golangci-lint 通过。改动的 Go 文件通过格式检查，OpenSpec 严格校验通过。
+
+```sh
+go -C mantis test -race -count=1 -run '^Test(SQLiteProjectRevocation|SQLiteV9|SQLiteCredential|IssueCredential|RenewCredentials|RotateCredentials|RuleGrant_CredentialRotation)' ./hub
+go -C mantis test -race ./hub/storage/sqlite
+go -C mantis build -o /tmp/mantis-credential-hub ./cmd/mantis-hub
+node e2e/mantis/storage-contract.mjs /tmp/mantis-credential-hub
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-credential-hub
+```
+
+## 四库报告发布门禁
+
+2026-12-03（北京时间）。数据库矩阵、`platform-required` 和发布步骤共用报告校验脚本。发布步骤按标签指向的提交查找 `main` 的最新 push 平台运行。该运行成功后，按运行 ID 获取四份报告，逐一验证引擎、拓扑、版本、构建摘要和完整用例。四份报告全部通过后才输出发布参数。 [GitHub CLI 按运行下载产物](https://cli.github.com/manual/gh_run_download)
+
+| 引擎 | 真实测试拓扑 | 版本与 Schema | 通过 / 失败 / 跳过 |
+| --- | --- | --- | --- |
+| SQLite | 同机双 Hub | 3.51.2，SQL 053 | 7 / 0 / 0 |
+| PostgreSQL | TLS `verify-full`，同机双 Hub | 16.15，SQL 044 | 7 / 0 / 0 |
+| MongoDB | 环回三成员 TLS，实际终止主节点并重选 | 8.0.32，BSON 025 | 7 / 0 / 0 |
+| ScyllaDB | 固定镜像，单节点双 Hub | 2025.1.17，CQL 004 | 7 / 0 / 0 |
+
+SQLite、PostgreSQL 和 MongoDB 报告的 Hub SHA-256 为 `4e192ee4460f4f1a447130df13d260b7fb405ddb5c2e7a7bfbe69fdf85cb0b56`。ScyllaDB 使用其脚本构建，SHA-256 为 `95738453c520351f88ce3d190d46f05c5200191d0e9748236b0ccd866a8e83c5`。报告汇总通过全部 28 项。
+
+PostgreSQL 使用 CI 对应的默认脚本 `e2e/mantis/postgres-schema.sh`。脚本完整退出成功，额外完成 TLS 角色权限、迁移审计、真实凭证隔离及 SQLite 往返切换验证。
+
+本地执行发布工作流的原始前置步骤，用测试替身响应下载请求。改造前，只有平台成功结论也会通过前置校验。改造后，含四份真库报告的运行通过。无产物、缺少一个后端、全跳过或平台运行失败都会拒绝。脚本回归另拒绝版本与拓扑错误、Schema 未更新、构建摘要缺失、部分跳过、用例重复和多份 JSON 拼接。工作流结构校验、发布工作流的 Actionlint、共享脚本的 ShellCheck 和 OpenSpec 严格校验通过。平台原有步骤的三项 ShellCheck 诊断与基线相同。
+
+GitHub `main` 最新平台运行 `46587736938` 无测试步骤和报告。托管作业注释显示付款或消费额度阻止了作业启动。本节证据来自本地真库和本地发布前置步骤。 [GitHub 托管作业](https://github.com/bingocatlion/agent-task/actions/runs/46587736938/job/142437667342)
+
+## SQLite 身份与活动读取适配
+
+2026-12-03（北京时间）。SQLite 适配器接管项目目录、Agent 建立及停用、一次性邀请码、认证和事务内权限检查所需的数据查询、活动记录和会话恢复查询。项目身份停用仍与 Runner 派发撤权和审计同事务提交。有效租约提示和旧版规则绑定继续从授权后的快照读取。
+
+回归夹具让一条独立连接持有 SQLite 写事务。改造前，另一连接使用刚更新过观察时间的凭证请求 `whoami`，约 5.3 秒后返回 `SQLITE_BUSY`。改造后，同一测试在请求超时前返回身份，观察时间保持原值。虚拟时钟到达 30 秒边界后复验，凭证活动时间更新到预期值。
+
+已认证但尚未提交的 REST、MCP 请求在另一 Hub 撤权后被拒绝，任务和审计游标没有来自这些拒绝请求的变更。SQLite 3.51.2 SQL 053 的双 Hub 合同为 7 通过、0 失败、0 跳过。双实例独立凭证、REST 和 MCP 通道、规则委托以及角色隔离用例通过。Hub 二进制 SHA-256 为 `2694cb1859085aeac7017ca992e7560a864f6166e64cccec68f6d73e18d0a418`。
+
+SQLite 冻结、备份恢复和代次匹配通过。另一轮用 PostgreSQL 16.15 `verify-full` 完成 SQLite 与 PostgreSQL 的往返夹具。冻结的 SQLite 目标仍允许读取身份，显式机器信息上报返回 `STORAGE_FROZEN`。启用目标后复验并发领单、到期接力、审核及实际 `tasks.md` 回写。
+
+Mantis 模块全量 Go 测试、vet、构建、golangci-lint 通过。定向竞态覆盖旧版 SQL 9、凭证代次和在途撤权。SQLite 适配器包竞态测试、格式检查和 OpenSpec 严格校验通过。
+
+```sh
+go -C mantis test -count=1 -v -run '^TestSQLiteIdentityReportUsesWALWithinObservationInterval$' ./hub
+go -C mantis build -trimpath -o /tmp/mantis-identity-hub ./cmd/mantis-hub
+node e2e/mantis/storage-contract.mjs /tmp/mantis-identity-hub
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-identity-hub
+node e2e/mantis/sqlite-cutover.mjs /tmp/mantis-identity-hub
+```
+
+## SQLite 文档与记忆版本适配
+
+2026-12-03（北京时间）。文档作用域、版本分配和密文行读写进入 SQLite 适配器。OpenSpec 计划发布复用文档版本读取。记忆版本、删除上界及目录分页查询也进入适配器。Hub 继续在调用方事务内验权、校验租约、认证正文并保存事件和适用回执。
+
+真实 SQLite 双连接夹具在写事务中暂改正文的长度字段，但保持事务未提交。改造前，文档正文、文档目录、记忆正文和记忆目录均返回 `SQLITE_BUSY`。改造后，四条查询从 WAL 读到已提交的正文及元数据。
+
+SQLite 3.51.2 SQL 053 双 Hub 合同为 7 通过、0 失败、0 跳过。文档请求重放返回原版本，记忆重放遵循删除上界，旧租约不能写入。独立凭证夹具通过精确文档与记忆授权、目录游标、私有记忆隔离和导出。既有测试覆盖 OpenSpec 发布回执、历史明文迁移、密钥轮换和文件冲突处理。Hub SHA-256 为 `4563ca1e2f5b62fbde2a84e5fc100685f66bf9df2e1266e9bf25f73090a46eed`。
+
+使用 PostgreSQL 16.15 `verify-full` 的往返夹具通过。SQLite 回迁核对 12 个文档版本、19 个记忆版本、3 个删除上界和 9 条记忆回执。切换后再次执行接力、审核和实际 `tasks.md` 回写，并复验 SQLite 备份恢复。
+
+Mantis 模块全量 Go 测试、vet、构建和 golangci-lint 通过。定向竞态覆盖 SQL 9 兼容、正文加密迁移、写入回执及知识读取锁竞争。SQLite 适配器包竞态测试及 OpenSpec 严格校验通过。
+
+```sh
+go -C mantis test -count=1 -run '^TestSQLiteKnowledgeReadsUseCommittedSnapshotWhilePeerWrites$' ./hub
+go -C mantis build -trimpath -o /tmp/mantis-knowledge-hub ./cmd/mantis-hub
+node e2e/mantis/storage-contract.mjs /tmp/mantis-knowledge-hub
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-knowledge-hub
+```
+
+## SQLite 计划导入与发布适配
+
+2026-12-03（北京时间）。SQLite 适配器接管导入预览、分段文件、发布回执、冲突记录、清单依赖和历史计划密文迁移。Hub 保留文件证明、项目权限、预期版本、跨变更依赖和仓库绑定校验。试发布只在保存点内验证，首次发布将计划、任务、文档、来源绑定、项目事件及回执一次提交。
+
+已发布计划按原导入 ID、指纹和预期版本重复提交。改造前，另一连接持有写锁时返回 `SQLITE_BUSY`。改造后，另一 Hub 返回与原发布相同的 API JSON。首次发布仍在写事务内再次核对回执及其预期版本。
+
+故障注入在发布回执写入处中止提交。第二连接查询到计划、任务、文档、项目事件和已发布回执均为零。解除故障后，第二实例使用原预览一次发布版本 1，生成一项任务和两个文档。第一实例核对同一个导入 ID 的发布记录为版本 1。
+
+SQLite 3.51.2 SQL 053 的双 Hub 合同为 7 通过、0 失败、0 跳过。SQLite 冻结和备份夹具通过。PostgreSQL 16.15 `verify-full` 与 SQLite 的往返夹具核对 4 份计划预览、3 个分段阶段、2 个上传文件和 12 个文档版本。回迁后复验领单竞争、掉线接力、审核和实际 `tasks.md` 回写。Hub 二进制 SHA-256 为 `03648e763970536619230e2344819f6687a540369efa225408fddcb608d23a93`。
+
+Mantis 模块全量 Go 测试、vet、构建和 golangci-lint 通过。定向竞态覆盖发布故障、SQL 9 升级、历史密文迁移、分段完整性和 OpenSpec 清单导入。SQLite 适配器包竞态测试及 OpenSpec 严格校验通过。
+
+```sh
+go -C mantis test -count=1 -v -run '^Test(SQLitePlanPublication|PlanBundle|PlanStage|ProtectedDocuments)' ./hub
+go -C mantis build -trimpath -o /tmp/mantis-plan-hub ./cmd/mantis-hub
+node e2e/mantis/storage-contract.mjs /tmp/mantis-plan-hub
+node e2e/mantis/sqlite-cutover.mjs /tmp/mantis-plan-hub
+```
+
+## SQLite Runner 派发与回传适配
+
+2026-12-03（北京时间）。SQLite 适配器接管 Runner 绑定、自动策略、派发预留、出站认领、取消、重试、迟到结果和派发视图的 SQL。Hub 保留 Worker 权限、目标版本和结果验证，派发写入、任务状态和适用事件使用既有事务。执行终态与出站队列移除同笔提交。
+
+原手动派发恢复在另一实例写入时返回 `SQLITE_BUSY`。改造后由 WAL 只读快照返回已提交的派发键、任务代次及状态。另一实例尚未提交的状态更新没有进入响应。SQL 21 升级夹具复验原派发键和出站记录，认领过期后另一工作者复用该键。旧工作者回传被拒。迟到的成功结果保留证据，并继续等待 Owner 释放任务占用。
+
+同机 SQLite 与实际 Runner 验收 6 项通过、0 失败、0 跳过。覆盖成功进入审核、创建应答丢失后找回原运行、租约过期后的迟到结果、执行失败、取消、自动派发重启后对账。Runner 在本地测试平台实际执行脚本。SQLite 3.51.2 SQL 053 双 Hub 合同为 7 通过、0 失败、0 跳过。Hub SHA-256 为 `e0cae6f8be5fbddd2e1884f63314c77ea22773628385938fe3cc9f47498aa61c`。
+
+PostgreSQL 16.15 `verify-full` 与 SQLite 往返夹具核对 4 个已结算的 Runner 尝试。SQLite 回迁后通过领单、接力、审核、实际 `tasks.md` 回写和备份恢复。
+
+Mantis 模块全量 Go 测试、vet、构建及 golangci-lint 通过。SQLite 派发、SQL 9 和 SQL 21 升级、项目撤权的定向竞态测试通过。SQLite 适配器包竞态测试和 OpenSpec 严格校验通过。
+
+```sh
+go -C mantis test -count=1 -run '^Test(SQLiteManualDispatch|RunnerOutbox|Dispatch|AutomaticDispatch)' ./hub
+go -C mantis build -trimpath -o /tmp/mantis-runner-hub ./cmd/mantis-hub
+node e2e/mantis/storage-contract.mjs /tmp/mantis-runner-hub
+GIN_MODE=release MANTIS_HUB_BIN=/tmp/mantis-runner-hub go test -p 1 -count=1 -timeout 4m -run '^TestMantisHub(Dispatch|AutomaticDispatch)' -v ./internal/runner
+```
+
+## SQLite 规则发布与授权适配
+
+2026-12-03（北京时间）。SQLite 适配器保存规则草稿、不可变发布、项目和仓库绑定、覆盖、模板变量、对象委托和工作区同步回执。规则目录与任务渲染共用发布选择，保留固定版本、标签、客户端类型及覆盖顺序。Hub 在授权事务复核操作者、对象、通道及预期版本。
+
+驱动故障注入在 SQLite 完成实际提交后取消调用并丢弃回执。原实现返回 `unexpected EOF`。修复后返回 `COMMIT_UNKNOWN`。另一实例持有独立写事务期间，重放原请求通过 WAL 读回规则发布版本 1。修改发布说明并复用同一请求 ID 返回 `CONFLICT`。项目事件只有一条 `rule.released`。SQL 25/26 夹具保留旧格式规则和不可变发布，事件写入被拒时整笔发布回滚。
+
+使用同一二进制启动两个真实 SQLite Hub 进程。SQLite 3.51.2、SQL 053 存储合同为 7 项通过、0 失败、0 跳过。凭证与规则联调经 REST、MCP 和 CLI 复验固定发布、对象与通道边界、撤销和主凭证轮换、工作区同步回执及其私有范围。Streamable HTTP 和真实 stdio 入口通过。Hub SHA-256 为 `ff2189cff285cd557a166977d23bffad9ec7a263958cae2bb37980893ebf3dd2`。
+
+本机 PostgreSQL 16.15 使用真实 TLS `verify-full`，分别运行源 SQLite、PostgreSQL 及回迁 SQLite Hub。迁移保留 2 个规则集与 3 个发布版本。SQLite 启用后通过并发领单、掉线接力、审核和实际 `tasks.md` 回写。第二个 PostgreSQL 目标从回迁副本启用并重放原请求。
+
+全量 Go 测试、vet、构建、golangci-lint、定向规则竞态、SQLite 适配器包竞态及 OpenSpec 严格校验通过。
+
+```sh
+go -C mantis test -race -count=1 -v -run '^Test(SQLiteRuleRelease|RuleSetMigration|RuleManagement|RuleGrant|MCPRuleSet|RuleDelivery|RuleTemplate|RuleSync)' ./hub
+go -C mantis build -trimpath -o /tmp/mantis-rule-hub ./cmd/mantis-hub
+node e2e/mantis/storage-contract.mjs /tmp/mantis-rule-hub
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-rule-hub
+```
+
+## SQLite 仓库分支与图谱适配
+
+2026-12-03（北京时间）。SQLite 适配器接管仓库绑定、分支清单、分支授权、图谱构建和历史快照、加密对象引用和历史图谱加密迁移 SQL。Hub 保留仓库坐标校验、期望版本、授权、制品校验和图谱发布编排。同步分支时在同一事务移除已删除分支的当前指针，历史快照可按原有权限继续查询。
+
+双连接回归先复现分支清单和图谱制品读取因主库写事务返回 `SQLITE_BUSY`。改为 WAL 只读事务后，授权更新未提交时，另一实例读取开发分支清单和对应加密图谱符号，仍无法访问主分支。提交后，主分支立即可见，原开发分支查询返回 `FORBIDDEN`。Owner 的授权视图也只读取已提交的授权。
+
+模拟另一实例在图谱读取过程中更新密文引用。改造过程中复现保留清理移除旧密文，查询返回 `no such file or directory`。恢复读取与清理之间的互斥后，实际 SQLite 维护锁等待在途读取完成，查询返回原符号，随后保留清理只删除一个已替换对象。主数据库写事务可以独立提交。
+
+SQLite 3.51.2 SQL 053 双 Hub 合同为 7 通过、0 失败、0 跳过。SQLite 冻结夹具复验旧写进程受阻、待审任务和 WAL 快照可读，以及准确代次恢复。SQL 9 升级、备份恢复和旧图谱加密升级通过。Hub SHA-256 为 `7c410d0e79561c4404f7ee3220105e01811e297f53b3aafb6c62cce2435e1857`。
+
+真实 PostgreSQL 16.15 使用 TLS `verify-full` 完成 SQLite 双向切换。CodeGraph 1.5.0 在隔离 Git 仓库生成默认分支、开发分支与历史提交图谱。回迁 SQLite 核对 7 个图谱快照及 7 个分支指针，经 MCP 查询三个坐标并核对实际调用关系。回迁任务继续通过并发领单、接力、审核与 `tasks.md` 回写。
+
+Mantis 全量 Go 测试、vet、构建、golangci-lint、分支与图谱定向竞态、SQLite 适配器竞态和 OpenSpec 严格校验通过。
+
+```sh
+go -C mantis test -race -count=1 -v -run '^Test(SQLiteRepositoryViews|Repository|ProtectedGraphBlob|KnowledgeRetention|SQLiteV9|SQLiteInFlight)' ./hub
+go -C mantis build -trimpath -o /tmp/mantis-repository-hub ./cmd/mantis-hub
+node e2e/mantis/storage-contract.mjs /tmp/mantis-repository-hub
+node e2e/mantis/sqlite-cutover.mjs /tmp/mantis-repository-hub
+MANTIS_VERIFY_CODEGRAPH=1 node e2e/mantis/postgres-cutover.mjs /tmp/mantis-repository-hub
+```
+
+## SQLite 工作区文件与知识清理适配
+
+2026-12-03（北京时间）。SQLite 适配器接管工作区冲突候选、决议、固定版本、保留查询、精确删除、图谱对象引用，以及旧文档、记忆和候选的保护标志、加密状态与密钥标签。Hub 保留内容密封、期望版本校验、审核决策、事务编排及事件。保留候选继续排除最新、固定、软删除边界及冲突引用的版本。
+
+双连接回归复现了审核写事务未提交时，文件头读取返回 `SQLITE_BUSY`。改走 WAL 只读事务后，另一连接读取版本 2、待审列表、冲突候选和三方内容，两类保留预览正常。审核提交后，第二连接读到版本 3，已解决条目退出待审列表。
+
+SQLite 真实触发器使用 `RAISE(IGNORE)` 跳过实际清理中第二条删除。原实现错误报告已删除两个版本。改造后逐条验证实际删除计数，整批回滚。第二连接读到原版本，项目无成功事件。移除故障并重试删除两个旧版本，最新版本仍可读。
+
+SQLite 3.51.2 SQL 053 双 Hub 存储合同为 7 通过、0 失败、0 跳过。真实 SQLite Hub 经 REST 和 CLI 复验五类工作区文件、冲突审核、删除与精确备份。同一夹具在 Streamable HTTP 和 stdio 复验 MCP 接入。SQLite 冻结与恢复夹具通过。Hub SHA-256 为 `859e9252ff35e19a681f87b2b8a00c50dcfb7aba3bb40bad273c6e960e1170af`。
+
+PostgreSQL 16.15 经 TLS `verify-full` 与 SQLite 双向切换。回迁核对 19 个记忆修订、3 个删除边界、3 个工作区文件冲突、2 个固定版本和 9 个记忆回执。复验文件同步和审核的原请求重放、私有范围拒绝及实际 `tasks.md` 回写。后续清理的稳定请求、外部图谱回收及跨库复验参见 [SQLite 组合知识清理回执与回迁](#sqlite-组合知识清理回执与回迁)。
+
+Mantis 全量 Go 测试、vet、构建、golangci-lint 通过。定向竞态覆盖此次两个回归、旧文档和记忆加密迁移、密钥轮换、SQL 9 升级、备份恢复和图谱清理协调。SQLite 适配器竞态和 OpenSpec 严格校验通过。
+
+```sh
+go -C mantis test -race -count=1 -v -run '^Test(SQLiteWorkspace|MemoryFileSync|ProtectedMemory|ProtectedDocuments|PlanBundle|KnowledgeRetention|SQLiteRepositoryViews|SQLiteV9)' ./hub
+go -C mantis build -trimpath -o /tmp/mantis-workspace-hub ./cmd/mantis-hub
+node e2e/mantis/storage-contract.mjs /tmp/mantis-workspace-hub
+node e2e/mantis/hub-independent-credentials.mjs /tmp/mantis-workspace-hub
+node e2e/mantis/sqlite-cutover.mjs /tmp/mantis-workspace-hub
+```
+
+## SQLite 任务写入与桌面升级验收
+
+2026-12-03（北京时间）。任务创建、元数据、依赖与排序、租约释放和恢复、交接和回迁回执、检查点历史、注册决议及备份图谱引用查询进入 SQLite 适配器。Hub 保留权限、流程校验、事务编排及事件。检索 Hub 业务 Go 文件，SQL 查询和执行集中在适配器，Hub 保留通用事务边界。
+
+SQLite 驱动先提交任务编辑后模拟应答丢失，原调用返回 `COMMIT_UNKNOWN`。旧重试在其他实例持有写事务时返回 `SQLITE_BUSY`。改造后，另一实例用原键从 WAL 读回原版本，拒绝异参和撤销后的重放，项目只有一条编辑事件。写事务内再次查重。检查点最新版本、分页历史和 MCP 恢复上下文在另一实例持有写事务期间读取上一已提交版本，提交后读取新版，页面游标未重复或漏读。
+
+SQLite 3.51.2、SQL 053 双 Hub 存储合同为 7 通过、0 失败、0 跳过。真实 MCP HTTP 和 stdio 及 SQLite 冻结、恢复通过。PostgreSQL 16.15 使用 TLS `verify-full` 完成双向迁移。SQLite 回迁复验 11 条原任务详情回执、7 条历史和 7 条原生领单回执、4 条原生交接和 3 条原生续领。中断的续领只创建一次新租约。回迁后并发领单、接力、审核和实际 `tasks.md` 回写通过。Hub CLI SHA-256 为 `e2ad4999d857ec0051a3965feb8530fca034c055477a63f99177d190374c8d82`。
+
+重新构建本地签名的 macOS Tauri 调试版应用包，从隔离安装路径运行随包 Hub。新库复验 WebView 连接、Owner 凭证转入钥匙串和重启持久化。复制 SQL 009 基线后再次启动，随包 Hub 自动升到 SQL 053，保留原 9 条迁移账本，并通过 REST 读到原项目的待办和已审核任务。独立代码测试核对 SQL 009 已发布的 4 个 REST 响应和 17 个 MCP 工具合同，覆盖旧审核回执、`tasks.md` 回写和备份恢复。
+
+Mantis 全量 Go 测试、vet、构建、golangci-lint、任务及注册定向竞态、SQLite 适配器竞态、Go 格式与 OpenSpec 严格校验通过。
+
+```sh
+go -C mantis test -race -count=1 -v -run '^Test(SQLiteTask|TaskSnapshot|MCPSession|TaskRelease|TaskResume|TaskLease|Handoff|TaskBatch|TaskEdit|TaskDependency|TaskReorder|ConcurrentAgentHandoff|SQLiteV9|.*Registration.*)' ./hub
+go -C mantis build -trimpath -o /tmp/mantis-task-hub ./cmd/mantis-hub
+node e2e/mantis/storage-contract.mjs /tmp/mantis-task-hub
+node e2e/mantis/sqlite-cutover.mjs /tmp/mantis-task-hub
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer APPLE_SIGNING_IDENTITY=- npm --prefix mantis/web run desktop -- build --debug --bundles app
+python3 e2e/mantis/desktop-keychain.py mantis/web/src-tauri/target/debug/bundle/macos/Mantis.app
+```
+
+## 四库报告来源与版本验收
+
+2026-12-03（北京时间）。原门禁可放行 PostgreSQL 实际和目标 Schema 同为 1 的报告，也未核对报告内的提交与运行 ID。回归复现六处失败后，将预期 Schema 绑定到当前签出代码的连续迁移目录。报告需同时匹配实际和目标版本。CI 报告附 GitHub 提交 SHA 与运行 ID。矩阵和汇总绑定自身运行，发布绑定标签提交与对应的成功平台运行。重跑同一矩阵后端可覆盖该后端同名产物。 [GitHub Actions 内置变量](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#default-environment-variables) · [GitHub 产物覆盖](https://github.com/actions/upload-artifact#overwriting-an-artifact)
+
+| 引擎 | 本地真库版本和拓扑 | Schema | 通过 / 失败 / 跳过 |
+| --- | --- | --- | --- |
+| SQLite | 3.51.2，同机双 Hub | SQL 053 | 7 / 0 / 0 |
+| PostgreSQL | 16.15，TLS verify-full，同机双 Hub | SQL 044 | 7 / 0 / 0 |
+| MongoDB | 8.0.32，三成员 TLS，骤停原主节点后重选 | BSON 025 | 7 / 0 / 0 |
+| ScyllaDB | 2025.1.17，固定镜像单节点、双 Hub | CQL 004 | 7 / 0 / 0 |
+
+SQLite、PostgreSQL 与 MongoDB Hub 二进制 SHA-256 为 `e2ad4999d857ec0051a3965feb8530fca034c055477a63f99177d190374c8d82`。ScyllaDB 脚本构建的二进制为 `da5ac4711cbe5055cabec77c14e4edbe348cbf582398cf6d5e0f0bcc1f87bea9`。四份报告使用模拟的 CI 提交与运行编号，数据库、Hub 进程、用例结果与构建摘要均为实际测量。PostgreSQL 完整 CI 对应脚本同时验证角色权限、迁移审计和双向切换。
+
+提取发布工作流原始前置步骤，在隔离 Git 仓库用 Bash 5 执行。GitHub 运行查询和下载使用测试替身。匹配报告通过，错提交、错运行、旧 Schema、全跳过、缺库及平台失败均在输出发布参数前被拒绝。报告校验回归 6 项，Reporter 缺失或错误 CI 身份拒绝、Actionlint、ShellCheck、Node 语法和 OpenSpec 严格校验通过。
+
+GitHub API 复查 `man/main` 最新 push 平台运行 `46587736938` 已结束。托管作业因付款或消费额度限制未启动，步骤与报告产物均为 0。1.5 保持待托管验收。 [GitHub 平台运行记录](https://github.com/bingocatlion/agent-task/actions/runs/46587736938/job/142437667342)
+
+```sh
+python3 scripts/test-mantis-storage-contract.py -v
+shellcheck scripts/verify-mantis-storage-contract.sh
+node --check e2e/mantis/storage-contract.mjs
+bash scripts/verify-mantis-storage-contract.sh /path/to/four-reports
+```
+
+## SQLite 组合知识清理回执与回迁
+
+2026-12-04（北京时间）。在真实 SQLite 3.51.2、SQL 053 上打开两个 Hub Store。夹具实际删除第一个图谱对象后注入连接中断。修复前，改参与原请求使用同一请求 ID 仍能继续。补入中断状态后，备份导出仍通过，直到备份检查读取了待处理记录。图谱测试单独复现同一文件等长改写并恢复修改时间后仍保有旧身份。
+
+| 检查 | 结果 |
+| --- | --- |
+| 原批次续跑 | 另一实例用原请求恢复，累计 2 个旧文件版本和 1 个图谱对象。相同请求重放原结果，异参返回 `CONFLICT`，项目只产生一次完成事件。 |
+| 后续写入保护 | 同名、同大小、同修改时间的替换图谱和批次后新增图谱继续存在。写入第 4 版后，原批次选取时的第 3 版亦可读取。 |
+| 本地对象身份 | 实际改写同一 inode 并恢复修改时间。文件标识变化，独立的删除检查拒绝旧候选。 |
+| 备份与切换 | 未结算时拒绝冻结和备份，失败目录未生成。原请求完成后备份成功，SQL 9 备份恢复及升级回归通过。 |
+| 往返切换 | 真 PostgreSQL 16.15 使用 TLS `verify-full`。源 SQLite 回执在 PostgreSQL 可重放，异参返回冲突。回迁 SQLite 核对 19 个记忆修订、3 个删除边界、3 个文件冲突、2 个固定版本和 11 个记忆回执，含两库各自新建的一份知识清理回执。回迁后两份回执均可复用，异参继续拒绝。 |
+| 既有跨库行为 | 继续通过双 Agent 争抢、过期接力、审核、实际 `tasks.md` 回写、备份恢复和二次激活。 |
+
+SQLite 双进程合同为 7 通过、0 失败、0 跳过。本地 PostgreSQL 往返使用同一实际 Hub 二进制，SHA-256 为 `f5c47c9bed5598f6e7b3c8e54367a91a479c0d1e4f441462b31e99ee6018844b`。SQLite 仍使用 SQL 053，PostgreSQL 仍使用 SQL 044。
+
+Mantis 全量 Go 测试、构建、vet、golangci-lint 及格式检查通过。Hub 定向用例、SQLite 与图谱对象存储包通过竞态检测。图谱对象存储测试二进制可交叉编译到 Linux、Windows 和四种 BSD 的 amd64 平台。Node 语法、OpenSpec 严格校验及 HTML 检查通过。
+
+本节覆盖 SQLite 的清理续跑以及两库已完成回执的往返。原生 PostgreSQL 的故障对账见 [PostgreSQL 组合知识清理续跑](#postgresql-组合知识清理续跑)。
+
+## PostgreSQL 组合知识清理续跑
+
+2026-12-04（北京时间）。使用真实 PostgreSQL 16.15、TLS `verify-full`、两个独立连接池及同一图谱目录。修复前，用原请求 ID 改参数会越过中断边界并继续清理，返回的错误为 `nil`。受限运行角色复验还复现了清理完成时删除待处理回执的权限错误。SQL 045 引入独立批次表，保留最终回执的追加权限。
+
+| 场景 | 结果 |
+| --- | --- |
+| 删除首个对象后中断 | 另一连接池改参得到 `CONFLICT`。用原请求续跑累计 2 个文件版本及 1 个图谱对象。保留批次后新增或同名替换的图谱，以及批次准备后才变为可清理的文件版本。 |
+| 最终回执写入失败 | 真实数据库触发器在两个文件已删除后拒绝回执。提交失败未发布完成事件。删除触发器后，重放返回原批次的 2 个对象，再重放获相同结果，完成事件只增加一条。 |
+| 维护竞争 | 两个 Hub 连接池分别执行读取、发布和备份。已有维护锁挡住并发清理，备份捕获选择快照前已提交的图谱。 |
+| 备份和冻结 | 待处理期间，原生备份和 PostgreSQL 回迁冻结检查返回错误。批次对账完成后可再次生成备份。 |
+| 版本审计 | 从 SQL 044 升级时只追加 SQL 045。复验逐条比较前 44 条迁移账本，版本、摘要及应用记录均保留。 |
+| 数据库角色 | 受限运行角色完成真实图谱清理。数据库拒绝此角色删除最终回执和更新已登记批次，也拒绝只读备份角色删除批次。 |
+
+同一 Hub 构建的 PostgreSQL 与 SQLite 双进程存储合同各 7 通过、0 失败、0 跳过。PostgreSQL 报告为 TLS 双进程同机。二进制 SHA-256 为 `f7ab07d9b99f3b904321d54d8aafa8304895a233bc49cfc183aeae0983335d64`。Mantis 全量 Go 测试、构建、vet、golangci-lint 及格式检查通过。共享对象回收使用 SQLite 与图谱包竞态测试复验。
+
+`e2e/mantis/postgres-schema.sh` 整体通过，覆盖 Go 和 CLI 的 SQL 045 升级、角色权限、原生备份恢复及 SQLite 双向切换。回迁再次核对 11 份记忆回执，包含两份知识清理回执。Go 重放验证另一角色被拒绝、Owner 取得原回执、异参冲突及项目快照保持原值。该命令使用默认 CLI 验收范围，Chromium 子用例未启用。
+
+## MongoDB 组合知识清理续跑
+
+2026-12-04（北京时间）。在 Go Driver 模拟部署及实际本机图谱目录上测试。修复前，已有完成回执的请求重新查询仓库并尝试规划候选，无法取得原响应。修复后，Owner 按原请求读取原回执，修改参数被拒。
+
+| 故障与边界 | 结果 |
+| --- | --- |
+| 准备提交未确认 | 返回 `COMMIT_UNKNOWN`。两个图谱对象都保留，未开始外部删除。 |
+| 已删除首个图谱后中断 | 本机真实删除先于模拟中断。另一存储实例用原请求结算 1 个旧文件版本和 1 个图谱对象，未再次扫描候选。改参或改请求 ID 返回冲突。 |
+| 图谱替换与新增 | 第二个候选以相同大小和修改时间替换。替换对象与原批次后新增的对象均保留。原有历史图谱引用保护与图谱锁用例通过。 |
+| 最终提交未确认 | 返回 `COMMIT_UNKNOWN`，没有报告未确认数量。驱动未重复执行清理回调。原请求续跑写入最终回执和完成事件。 |
+| 原生备份和恢复 | 模拟快照读取到待处理记录后拒绝生成备份。离线 BSON 验包拒绝包含该记录的归档，目标连接未收到写入命令。 |
+
+继续使用原回执集合和 BSON 025。MongoDB 真实副本集、共享卷与归档恢复验收由 6.5 跟踪。SQLite 3.51.2、SQL 053 同机双进程合同 7 通过、0 失败、0 跳过。SQLite 回归构建 SHA-256 为 `df2064a0fe43c8deb6194f6c6ffa3a9e4c14ea67e54a1c354847f9832009e2ed`。
+
+Mantis 全量 Go 测试、vet、构建、golangci-lint 与格式检查通过。MongoDB、图谱对象包和 SQLite 清理定向用例通过竞态检测。带 `mongodb_integration` 标签的测试二进制通过编译。OpenSpec 严格校验通过，HTML 验收页在 Chromium 中核对了可见内容。
+
+## 分支清单发布回执与跨库重放
+
+2026-12-04（北京时间）。覆盖两实例 SQLite 3.51.2 及 PostgreSQL 16.15 TLS `verify-full`。修复前，SQLite 已持久化清单，但提交后的响应中断只返回底层 `unexpected EOF`。接入统一回执后，此处返回 `COMMIT_UNKNOWN`，另一实例可用原请求取回首次发布结果。
+
+| 场景 | 结果 |
+| --- | --- |
+| SQLite 提交后断连 | 发布第 1 版后注入提交响应中断，再发布第 2 版。原请求重放得到第 1 版和原观测时间，当前清单仍为第 2 版。 |
+| 参数与项目事件 | 调换分支列表顺序仍重放原回执。使用同一 ID 提交其他分支数据返回 `CONFLICT`。两次带 ID 的发布共写两条事件，重放未追加事件。 |
+| CLI 与 Git | 在真实 Git 广告和 SQLite 服务之间截断首次提交后的 HTTP 连接。CLI 自动重试一次，仍读到第 1 版。用例继续覆盖推送、删分支、改默认分支、force-push 与 Git 读取失败。 |
+| PostgreSQL 原生写入回滚 | 触发器拒绝回执写入。分支清单、项目事件和回执计数保持原值。移除触发器后，同请求完成发布。 |
+| PostgreSQL 和 SQLite 往返 | 从 SQLite 暂存 1 份回执，激活 PostgreSQL 后重放原响应并拒绝改参。迁回 SQLite 时保留来源和原生 PostgreSQL 的两份回执，复验原响应和参数冲突。往返用例同时覆盖 Agent 接力、审核、`tasks.md` 回写与第二个 PostgreSQL 目标激活。 |
+| MongoDB 和 ScyllaDB 适配器 | MongoDB 驱动模拟核对事务内回执和事件写入。ScyllaDB 离线根测试验证历史重放、异参冲突、授权和归档恢复。这两项仍需在最终真实数据库环境复验。 |
+
+SQLite 双进程合同 7 通过、0 失败、0 跳过。SQLite 保持 SQL 053，PostgreSQL 保持 SQL 045。SQLite 合同和 PostgreSQL 往返使用同一二进制，其 SHA-256 为 `94c9f55b7f5c20c06c3a10b1cd27d2e87c458122a79248dd1e8cee1a1d67a87f`。
+
+Mantis Go 全量验证和定向竞态验证通过。PostgreSQL 暂存后原命令重放通过真实 TLS 数据库的集成测试。MongoDB 和 ScyllaDB 集成测试入口通过编译。
+
+## 分支授权回执与撤权复验
+
+2026-12-04（北京时间）。分支访问策略接受可选的 `request_id`。输入摘要绑定仓库、预期策略版本、授权模式和各 Agent 的分支集合。读取回执前，服务仍校验 Owner 和仓库归属。
+
+真实 SQLite 复现提交后断连返回 `unexpected EOF`。接入回执后，被截断的请求返回 `COMMIT_UNKNOWN`。第一版授权了两个分支，第二版撤销全部分支。Owner 调换分支数组顺序重放第一版时取得原回执。Agent 重放被拒，查询仍看不到已撤销的分支。复用同一个 ID 修改授权返回 `CONFLICT`。两次提交只产生两条授权事件。
+
+SQLite 3.51.2、SQL 053 的双进程合同为 7 通过、0 失败、0 跳过。该构建的 SHA-256 为 `931e796dcf9f19a34097b484e0603a201f35ea756fb469db6d376ad8ef0d21b2`。Mantis 全量 Go 测试、构建、vet、golangci-lint、格式及全量竞态测试通过。
+
+PostgreSQL 16.15、SQL 045 使用 TLS `verify-full`。触发器在授权和事件已写入事务后拒绝回执写入。提交失败后，策略、授权行、审计事件和回执计数均保持原值。移除触发器后重发成功。再发布一版缩小授权范围，重放仍返回原版本，当前授权维持收紧后的状态。
+
+SQLite 暂存到 PostgreSQL 时复制一份授权回执，目标端拒绝 Reviewer 重放和 Owner 改参。迁回 SQLite 时复制来源、原生 PostgreSQL 的两份授权回执。复验两个原响应、改参冲突和当前授权版本。另将 ScyllaDB 离线归档暂存到真实 PostgreSQL，复验升级旧暂存记录、旧版本重放以及新授权保留。
+
+`e2e/mantis/postgres-schema.sh` 整体通过。真实 TLS 往返还覆盖了双 Agent 接力、审批、`tasks.md` 回写及再次激活。OpenSpec 严格校验通过，HTML 验收页已用 Chromium 核对。
+
+MongoDB 驱动模拟确认审计与回执同事务提交，另一连接读取历史响应时无需写入授权。ScyllaDB 离线根和归档测试恢复原回执，同时保持新策略。MongoDB 和 ScyllaDB 的真实数据库验收由 6.5 和 7.6 跟踪。两库集成入口已编译。
+
+## PostgreSQL 普通心跳批次与同机容量
+
+2026-12-04（北京时间）。PostgreSQL 16.15、SQL 045。真实 pgx 追踪先测到普通心跳执行 6 次驱动操作。应用修改后为 5 次，计数含开始事务和提交。新批次先取得任务行锁，再校验凭证与租约期限。一次返回续租后的代次和原检查点，并在同一事务更新 Agent 在线状态。
+
+真库夹具让另一个连接持有任务行锁并提交过期租约。等待中的心跳返回 `LEASE_LOST`，租约和在线状态保持原值。验证还保留了项目锁无关的续租、进度事件、接力与旧代次拒绝。
+
+容量夹具使用同一 10,000 任务项目、20 个活跃 Agent、两 Hub 进程和低权限数据库角色。PostgreSQL TLS 启用 `verify-full` 与 `synchronous_commit=on`。两种构建使用同一前端资源。每轮 1,280 次写入均成功。下表为同机交替复验，单位为毫秒。
+
+| 顺序 | 构建 | 混合写入 p95 | 普通心跳 p95 | 看板首屏 p95 |
+| --- | --- | ---: | ---: | ---: |
+| 1 | 修改前 | 187.2 | 172.1 | 174 |
+| 2 | 修改后 | 41.8 | 42.1 | 141 |
+| 3 | 修改后 | 42.3 | 44.8 | 95 |
+| 4 | 修改前 | 54.1 | 54.0 | 96 |
+| 5 | 修改前 | 140.1 | 100.2 | 212 |
+| 6 | 修改后 | 80.3 | 66.5 | 144 |
+
+早一组对照中，修改前一次混合写入 p95 为 41.9 ms。修改后三次分别为 44.0、70.6、104.4 ms。同机负载存在波动，工作站同时运行了其他任务。操作数下降已通过真库追踪证明，整体 p95 改善尚未稳定复现。写入 50 ms、看板 500 ms 的门槛保持。
+
+前后构建 SHA-256 分别为 `931e796dcf9f19a34097b484e0603a201f35ea756fb469db6d376ad8ef0d21b2` 和 `9f4e29bbe7e03fdafa2cd51b115f7d71a62aa954c4f88a6f781420cc3e65908b`。第二台主机在 SSH 版本交换前关闭连接。2026-12-04 的无交互 SSH 复查仍未建立会话。本轮尚未完成双机容量及共享图谱目录复验，5.5 继续开放。
+
+`e2e/mantis/postgres-schema.sh` 完整通过。验证包括带竞态检测的 PostgreSQL 租约生命周期、运行角色权限、原生备份与 SQLite 双向切换。修改后的同一二进制通过 SQLite 双进程存储合同，7 通过、0 失败、0 跳过。Mantis Go 全量测试、构建、vet、golangci-lint 和格式检查通过。
+
+## 图谱发布回执与跨库重放
+
+2026-12-04（北京时间）。图谱上传的请求摘要绑定仓库、构建和制品 SHA-256。请求 ID 可选，Mantis CLI 为每个构建生成固定 ID。提交后断线时，原请求可通过另一实例取回首次结果。
+
+SQLite 实测先复现提交后返回 `unexpected EOF`。接入回执后返回 `COMMIT_UNKNOWN`。另一实例先读到已发布的快照，再发布更新的默认分支快照。原请求重放返回原快照和首次发布时的 `current_for_branch`。状态接口仍显示更新的快照。复用同一个 ID 修改构建或制品返回 `CONFLICT`，两次有效发布共写两条项目事件。
+
+真实 CodeGraph 1.5.0、Git、SQLite 和 CLI 验收在首次发布提交后截断 HTTP 连接。CLI 使用同一构建和制品再发送一次。继续验证默认分支、开发分支、同提交快照复用以及脏工作区内容未进入图谱。
+
+SQLite 3.51.2、SQL 053 同机双进程合同 7 通过、0 失败、0 跳过。验收构建 SHA-256 为 `e80e67a5790296869c41e8c7bf7f7ae6a3a3da4e13765141ecbcfb9e8a53fe7c`。MongoDB 驱动模拟验证加密图谱、审计与回执写入及只读回放。ScyllaDB 离线归档核对构建、快照及原回执一致，恢复后可重放。两库集成测试入口已编译，真库复验列入 6.5 和 7.6。
+
+PostgreSQL 16.15、SQL 045 使用 TLS `verify-full`。注入回执写入失败后，快照引用、就绪构建、当前指针、项目事件及回执计数均不变。移除触发器后，原请求成功发布。目标库可重放 SQLite 生成的历史发布回执，改制品和 Reviewer 越权重放被拒。
+
+SQLite 向 PostgreSQL 暂存 1 份图谱发布回执。回迁 SQLite 时带回 5 份，其中含真实 CodeGraph CLI 生成的 3 份。复验来源回执和 PostgreSQL 原生回执，并核对默认分支仍指向新快照。回迁后经 SQLite MCP 实际查询 CodeGraph 生成的默认、开发及历史图谱，核对 7 份图谱快照和 7 个分支指针。SQLite 再次切到第二个 PostgreSQL 目标也通过。
+
+首次运行可选的真实 CodeGraph 分支时，回迁断言漏计该夹具生成的 2 份分支清单回执。按实际发布路径更新预期计数后，完整往返及 PostgreSQL Go 竞态重放通过。Mantis Go 全量测试、构建、vet、golangci-lint、格式及图谱定向竞态测试通过。OpenSpec 严格校验通过，HTML 验收页经 Chromium 核对。
+
+## ScyllaDB 规则发布与归档迁移
+
+2026-12-04（北京时间）。ScyllaDB 新增租户 Owner 的规则集创建、草稿编辑、不可变发布、目录及历史读取。REST 与 MCP 使用相同的输入校验和业务方法，复用已有 CQL 节点表和迁移账本。
+
+| 场景 | 本轮验收 |
+| --- | --- |
+| 未确认提交 | 离线 CAS 夹具模拟发布前中断，返回 `COMMIT_UNKNOWN` 且没有未提交版本。随后模拟发布成功后丢失应答，通过已提交租户根取回原发布。 |
+| 草稿冻结和回执 | 修改草稿后，旧摘要发布返回 `VERSION_CONFLICT`。用原请求重放返回初始发布，修改请求指纹得到 `CONFLICT`。原冻结版本和继承的默认变量可读。全局规则只为每个跟随项目写一份发布事件。 |
+| REST 和 MCP | Owner 经 REST 写草稿，经真实 Streamable HTTP MCP 发布，再回到 REST 重放相同结果。普通 Agent 的工具发现不显示发布入口，REST 写入和读取均被拒绝。此用例使用所实现的存储适配器和离线租户存储模型。 |
+| 归档和暂存 | 同引擎离线归档恢复后可重放原发布。跨库投影核对草稿版本连续性、冻结文件坐标及原回执。真实 PostgreSQL 暂存 1 个规则集、2 个文件版本和 1 份冻结发布，取回原请求结果，读回编辑后的草稿和原发布正文。 |
+
+真库暂存目标的数据库栅栏原已拦截新发布，接口却返回底层 SQLSTATE。统一事务出口补齐错误映射后，相同用例返回 `STORAGE_FROZEN`。原发布回执仍可重放。删除离线归档中的冻结文件版本时，投影拒绝导入。
+
+最终构建 SHA-256 为 `47d48b3a00cfc5e82069c8e6150c5e968452369a73cda257c3ff997e82366337`。SQLite 3.51.2、SQL 053 双进程回归 7 通过、0 失败、0 跳过。PostgreSQL 16.15、SQL 045 完整数据库回归及冻结错误专项复验通过。Mantis Go 全量测试、构建、vet、golangci-lint、格式及规则发布定向竞态通过。
+
+真实 ScyllaDB 服务夹具已增加双 Hub 断线重放、冻结清单及权限用例。本轮只做了该脚本的语法检查。项目和仓库绑定、规则委托、规则渲染及工作区同步仍待接入。ScyllaDB 真库复验继续由 7.6 跟踪。
+
+## ScyllaDB 项目和仓库规则绑定
+
+2026-12-04（北京时间）。Owner 可按项目或仓库固定一个已发布版本，或跟随最新发布。规则管理接口向 Owner 返回当前绑定及其优先级。更新可校验旧绑定，冲突返回 `VERSION_CONFLICT`。绑定变更和项目事件在同一个 ScyllaDB 租户头生效。
+
+| 场景 | 本轮验收 |
+| --- | --- |
+| 选择规则和发布通知 | 离线双实例测试中，项目固定在第 1 版，仓库跟随到第 2 版。解除仓库绑定后回到项目固定版。第 3 版只通知仍在跟随的项目。 |
+| REST 和 MCP | 通过真实 HTTP 与 MCP Streamable HTTP 验证 Owner 修改绑定、查询绑定和拒绝旧值更新。Agent 可以读授权项目的发布结果，禁止越权修改、读草稿、读其他项目及读取固定版本以上的发布。Agent 的直接规则查询隐藏标签专用正文。 |
+| 归档和恢复 | 离线归档恢复后，两个作用域分别读回第 1 版和第 2 版。真实 PostgreSQL 16.15、SQL 045 经 TLS `verify-full` 暂存 2 条绑定，Owner 可读回准确的固定版本与跟随值，Agent 可读回仓库选中的发布正文。 |
+| 兼容回归 | SQLite 3.51.2、SQL 053 双进程存储合同 7 通过、0 失败、0 跳过。绑定、规则发布和协议定向竞态测试通过。 |
+
+红灯先后复现未实现绑定、MCP 未注册绑定工具、归档出现未映射记录。实现后上述用例均通过。SQLite 合同构建 SHA-256 为 `3c43887fe129c851d1613d6fbb4b801b8ceaee383fa7d0928cf40befffaed871`，合同结果 SHA-256 为 `50cf50e3fd629014b108dcab35392a5705d9c031b42a8d97327966656ee0b535`。
+
+完整 PostgreSQL 回归先发现目标库暂存启动被误报为 Owner 凭证错误。修正后，目标库仍在启动时被写入栅栏拒绝。回迁冻结的原库可用已有 Owner 凭证提供只读查询。重跑 `e2e/mantis/postgres-schema.sh` 后，真实 TLS 数据库、切库往返和 CLI 迁移审计通过。Mantis Go 全量测试、竞态测试、构建、vet、golangci-lint 和格式检查通过。
+
+已扩展真库服务夹具并通过脚本语法和集成编译检查。ScyllaDB 完整真库合同和容量复验仍由 7.6 跟踪。规则委托、任务渲染及工作区同步仍待接入。
+
+## ScyllaDB 任务规则渲染
+
+2026-12-04（北京时间）。ScyllaDB 通过独立的 `RuntimeRuleRenderer` 接口接入共享规则渲染器。项目规则资源、`get_rules`、REST `/rules/resolve` 及 `hub-resume` 复用该入口。权限、标签、计划仓库、规则发布及可见分支在同一租户快照读取。
+
+| 场景 | 本轮验收 |
+| --- | --- |
+| 任务和仓库来源 | 离线双实例测试通过任务的 OpenSpec 计划推断仓库。指定错误仓库得到 `VALIDATION`，别的项目的任务 ID 得到 `NOT_FOUND`，访问别的项目得到 `FORBIDDEN`。 |
+| 生效顺序和可见性 | 通用规则按作用域排序，再应用客户端规则及匹配任务标签的规则。无任务的仓库查询仅使用静态规则。限制分支时隐藏默认分支，授权后重新读取可见默认分支。 |
+| 真实协议 | 经实际 REST 与 Streamable HTTP MCP 返回相同任务规则摘要。项目 MCP 资源只返回静态规则。启动提示显示发布版本，恢复提示附上渲染后的任务规则。覆盖 Cursor 文件头、Claude import 文件清单以及拒绝为任务生成静态文件清单。 |
+| 跨库验收 | 离线 ScyllaDB 生成冻结归档。真实 PostgreSQL 16.15、SQL 045 经 TLS `verify-full` 暂存后，两端 Agent 查询得到相同的规则块、默认变量、顺序及可见默认分支。 |
+
+红灯依次复现存储入口未实现和 MCP 缺少 `get_rules`。修改后两组测试均通过。SQLite 3.51.2、SQL 053 同机双进程合同 7 通过、0 失败、0 跳过。构建 SHA-256 为 `34c341fdb1c6e0bab23669d7add7f94e103dc3ff1431a6cd21f1a6ae095ce766`，合同结果 SHA-256 为 `5eb3980506fc6be0f8d0e1153b3a99719015394a932e07def4595409bd9c45f5`。
+
+PostgreSQL 完整回归通过，覆盖 TLS 真库暂存、双向切库、回执和 CLI 迁移审计。Mantis Go 全量测试、构建、vet、golangci-lint、格式及规则定向竞态通过。
+
+全量竞态首轮触发 Hub 包的 10 分钟总超时，且 SQLite 图谱备份用例未在原定窗口进入复制。该用例单独复跑通过。其余 Hub 用例分为四组，每组 37 项全部通过。按 Go 列出的用例逐项核对，共 149 项执行、0 失败、0 跳过。其他 Go 包在首轮竞态测试中通过。测试断言和超时配置保持原值。
+
+已扩展真库服务夹具并通过 JavaScript 语法检查与 Go 集成编译。ScyllaDB 真库合同与容量复验仍由第 7.6 项跟踪。规则委托、项目变量和覆盖写入、旧式规则及工作区同步仍待接入。
+
+## ScyllaDB 项目变量和规则覆盖
+
+2026-12-04（北京时间）。ScyllaDB 通过 `RuntimeProjectRuleEdits` 接入已有 REST 和 MCP。Owner 根据当前修订或版本管理项目变量、项目覆盖与仓库覆盖。项目变量状态、覆盖正文、版本目录及适用事件经同一个租户头提交。
+
+| 场景 | 本轮验收 |
+| --- | --- |
+| 变量和并发编辑 | 未配置变量的项目返回项目 ID 和修订 0。Owner 经 MCP 更新，经 REST 读回复验。另一实例使用旧修订更新返回 `VERSION_CONFLICT`。Agent 无权读取或改写管理数据。 |
+| 覆盖和渲染 | 验证追加、替换和移除。仓库覆盖只影响该仓库。静态渲染应用项目变量与仓库移除，任务场景随后附上匹配标签的规则。Agent 可读取最终规则，写入及直接查询覆盖记录被拒绝。 |
+| 同库归档 | 离线归档恢复保留项目变量修订、替换正文和仓库移除。覆盖索引的版本与正文不符时，归档投影拒绝迁移。 |
+| PostgreSQL 暂存 | 真实 PostgreSQL 16.15、SQL 045 经 TLS `verify-full` 暂存 2 条覆盖。两端返回相同的项目变量、移除记录、规则输入和层次顺序。目标仍处于暂存阶段时，变量及覆盖写入返回 `STORAGE_FROZEN`。 |
+
+红灯依次复现新存储入口未实现、MCP 发现缺少管理工具和归档含未映射的覆盖记录。相应功能接入后均通过。SQLite 3.51.2、SQL 053 同机双进程合同 7 通过、0 失败、0 跳过。构建 SHA-256 为 `1132006ae3c7e4e0294e49f5b187b91a8506852569a5753fe47dec45e98040b7`，合同结果 SHA-256 为 `ebd7bb8e2b520838a565ccd9b652be33591589aa58fbe37c7e594860b5bc6972`。
+
+PostgreSQL 完整回归通过，包含 TLS 真库暂存、双向切库及 CLI 迁移审计。Mantis Go 全量测试、构建、vet、golangci-lint 和格式检查通过。Hub Go 竞态分组执行 148 项，SQLite 图谱备份用例单独执行，合计 149 项通过、0 失败、0 跳过。其余 Go 包的竞态检查也通过。
+
+ScyllaDB 实库夹具已扩充变量与仓库移除流程，通过脚本语法检查和 Go 集成编译。规则委托、旧式规则、工作区同步及 7.6 的真库与容量复验继续开放。
+
+## ScyllaDB 规则委托与凭证轮换
+
+2026-12-04（北京时间）。Owner 可对当前主凭证配置草稿或项目覆盖委托。授权以项目、规则对象、动作和 REST 或 MCP 通道为坐标，并通过预期版本更新。独立凭证和宽限期内的旧主凭证无法沿用新主凭证的规则权限。
+
+| 场景 | 本轮验收 |
+| --- | --- |
+| 策略与发现 | Owner 经 MCP 创建授权，经 REST 读取版本。只在符合通道的 MCP 工具发现中显示委托入口。未授权对象、别的项目、独立凭证、错误通道及 Agent 发起发布均被拒绝。 |
+| 轮换与撤权 | 启用和撤销版本随主凭证轮换。旧主凭证仍在宽限期时，常规身份验证成功，编辑被拒绝。已打开的 MCP 会话在撤权后隐藏工具，重复调用仍被拒绝。 |
+| 提交栅栏与审计 | 在离线双实例的租户头条件发布前插入撤权。旧操作重读授权后失败，草稿版本和内容保持不变。成功的草稿与覆盖编辑保留 Agent 作者及项目审计事件。 |
+| 同库归档 | 离线恢复后，当前主凭证仍拥有启用的 REST 覆盖权限，已撤销的草稿授权仍关闭。归档拒绝关联独立凭证的授权记录。 |
+| PostgreSQL 暂存 | 真实 PostgreSQL 16.15、SQL 045 经 TLS `verify-full` 暂存两条授权版本。新主凭证可按 MCP 通道读到受托草稿及原作者。旧主凭证、REST 通道和已撤销的覆盖权限均被拒绝。暂存栅栏拦截已有权限的新写入。 |
+
+红灯依次复现原生授权入口未实现、MCP 管理工具未发布和归档授权记录未映射。相应实现接入后通过。SQLite 3.51.2、SQL 053 同机双进程合同 7 通过、0 失败、0 跳过。构建 SHA-256 为 `d0b02f391bc9ce9e2948ae925b4996eeda9fb044f7c4cc571d6f98cbad43730f`，合同结果 SHA-256 为 `da23971e81f71008d409b17da6c1d081b1c429ab9b9358d49d7eb8f69fd5360f`。
+
+PostgreSQL 完整回归通过，覆盖 TLS 暂存、双向切库和 CLI 迁移审计。Mantis Go 全量测试、构建、vet、golangci-lint 和格式检查通过。Hub 竞态分组及独立备份测试合计 149 项通过、0 失败、0 跳过。其余 Go 包的竞态检查通过。
+
+本轮扩展了 ScyllaDB 服务夹具，已通过 JavaScript 语法和 Go 集成编译。真实 ScyllaDB 集群与容量复验仍由 7.6 跟踪。旧式规则及工作区同步仍待接入。
+
+## ScyllaDB 旧式规则兼容与版本迁移
+
+2026-12-04（北京时间）。ScyllaDB 通过 `RuntimeLegacyRules` 接入已有发布、项目绑定、身份版本提示与渲染接口。旧式规则按原文字面渲染，固定绑定和跟随绑定各自选择有效版本。
+
+| 场景 | 本轮验收 |
+| --- | --- |
+| 版本分配与并发发布 | 两个离线实例在同一次条件提交交错。先提交的实例取得第 2 版，后提交的实例重新读取头部并取得第 3 版。Agent 的发布和绑定请求被拒绝。 |
+| 固定版本与跟随最新版 | 一个项目持续读取第 1 版，另一个项目取得最新发布。同优先级按规则标识排列。跨项目读取被拒绝。 |
+| REST 和 MCP | REST 首次发布、MCP 再发布并固定版本。REST 渲染保留旧式模板字面量，并在新版规则块前输出。身份接口返回旧式版本提示，MCP 启动提示汇合新旧规则版本。两个提示均只返回版本坐标。 |
+| 同库归档 | 离线归档恢复保留原文、旧版与最新发布的选择。删除中间版本后，归档投影拒绝迁移。 |
+| PostgreSQL 暂存 | 真实 PostgreSQL 16.15、SQL 045 经 TLS `verify-full` 暂存 2 个旧式规则版本和 2 条项目绑定。保留原字节、作者、时间、固定与跟随选择及启动提示。暂存栅栏拒绝新发布。 |
+
+红灯先后复现旧式入口未实现、MCP 发现缺少发布工具、归档未映射 8 条旧式记录。接入后全部通过。SQLite 3.51.2、SQL 053 同机双进程合同 7 通过、0 失败、0 跳过。构建 SHA-256 为 `2d64ff3b4b4d80fdbd0b8f8e669aa2610f9e059117e1ebcd5c5cc0bb59273d63`，合同结果 SHA-256 为 `c0af5c039ac154614e6fbfc6ba8e95d509d4f8e5f2772a1f9e79174f4c4710c6`。
+
+PostgreSQL 完整回归通过，覆盖 TLS 暂存、双向切库及 CLI 迁移审计。Mantis Go 全量测试、构建、vet、golangci-lint 和格式检查通过。Hub 竞态分组及独立备份测试共 149 项通过、0 失败、0 跳过。其余 Go 包的竞态测试通过。
+
+ScyllaDB 真库夹具已覆盖跨实例发布与绑定切换，通过 JavaScript 语法及 Go 集成编译。工作区同步及 7.6 的真库和容量复验继续开放。
+
+## ScyllaDB 工作区规则同步与回执迁移
+
+2026-12-04（北京时间）。ScyllaDB 的 `RuntimeRuleWorkspaces` 接通 REST 与 MCP。同步状态使用实际规则文件清单的摘要。工作区版本、两个最近目录、原请求回执与项目事件发布到同一租户头。
+
+| 场景 | 本轮验收 |
+| --- | --- |
+| 文件清单和角色 | 真实本地 HTTP 与 MCP 会话使用离线 ScyllaDB 适配器。Claude 导入模式生成入口和规则文件，状态摘要与渲染摘要一致。写入 Agent 可以确认，只读 Agent 无确认权限且看不到其他主体的回执。 |
+| 提交前与提交后断连 | 离线 CAS 注入提交前失败，目录未出现回执。同一请求再次提交并丢失成功应答，恢复原回执，未重复记录项目事件。通过 REST 重放 MCP 的原始请求得到同一结果。 |
+| 版本漂移与撤权 | 并发发布规则后，已暂存的旧摘要确认被拒绝。Claude 切换模式时使用同一工作区版本。Owner 总览使用报告人的当前分支权限。提交前撤销 Agent 凭证使新请求和随后重放均被拒绝。 |
+| 归档与恢复 | 同引擎离线快照恢复后保留原回执。移除历史回执后的租户树仍可导出，业务投影判定归档无效。 |
+| PostgreSQL 暂存 | PostgreSQL 16.15 经 TLS `verify-full` 暂存了 1 个当前工作区和 2 条历史确认。读到第 2 版的当前状态，两次确认均可按原请求重放，异参返回 `CONFLICT`。暂存栅栏拒绝新确认。 |
+
+RED 先复现 ScyllaDB 缺少工作区合同，接入后专项故障、隔离、REST/MCP 与同引擎恢复测试通过。PostgreSQL 完整迁移与回归脚本通过，追加的暂存写入栅栏用例已在单独的 TLS 真库复验。SQLite 3.51.2、SQL 053 同机双实例合同 7 通过、0 失败、0 跳过。二进制 SHA-256 为 `f8eb013c97bd762d307ca70b7b67aac7457ab7813945ace187d1593b5e789cf8`，合同结果 SHA-256 为 `d14042cb1487a65e7294dd7b937a25bdb1f7425dbfa708335bf0438e9f876570`。
+
+Mantis Go 全量测试、构建、vet、golangci-lint 和格式检查通过。Hub 竞态分组共 149 项通过、0 失败、0 跳过。其余 Go 包的竞态测试通过。
+
+ScyllaDB 双 Hub 真库脚本增加 CLI 实际写文件、第二次同步及原请求重放用例，已通过脚本语法和 Go 集成编译。本轮的 ScyllaDB 源为离线夹具，集群、容量与实际 CLI 跨 Hub 复验由 7.6 跟踪。
+
+## MongoDB 跨库迁移预检
+
+2026-12-04（北京时间）。`db-mongo-inspect` 读取经独立密钥认证的 BSON 备份，复核迁移账本以及归档声明的全部图谱对象。命令按请求租户提取业务记录，并输出脱敏计数、未映射记录数和认证清单摘要。
+
+```sh
+mantis-hub db-mongo-inspect -tenant team-a -backup /path/to/backup -backup-key-file /path/to/backup-key.json
+```
+
+| 检查 | 证据 |
+| --- | --- |
+| 队列与历史 | BSON 025 离线夹具保留当前队列位置、依赖来源、审核前置策略、计划修订和事件游标。 |
+| 凭证与提交来源 | 旧代次的 Agent 凭证仍视为无效。最近一次任务提交保留原 Agent、原凭证和修订号。 |
+| 数据边界 | 两个租户使用相同项目 ID，报告只计请求租户的记录及未映射回执。跨租户或跨项目依赖、重复 BSON 租户字段、活动依赖环全部被拒绝。 |
+| 引用完整性 | 缺失仓库、事件游标缺口、与凭证不符的提交人都使预检失败。失败时返回空投影。 |
+| 加密备份入口 | CLI 直接读取真实加密的 BSON 001 夹具，返回租户、计数和清单摘要。报告无原凭证摘要。请求备份内不存在的租户时无报告输出。 |
+
+RED 依次复现缺少投影合同、重复租户字段漏检和提交来源未映射。专项测试通过 Go 竞态检测。MongoDB TLS 夹具已加入故障切换后创建加密备份、切断数据库配置并运行离线预检的步骤。本轮只运行了该脚本语法检查和 Go 集成编译。
+
+Mantis Go 全量测试、构建、vet、golangci-lint 和格式检查通过。除 Hub 主包外的 Go 包通过全包竞态测试，Hub 主包的四项 MongoDB 备份测试通过竞态检测。SQLite 3.51.2、SQL 053 同机双实例合同 7 通过、0 失败、0 跳过。四库报告门禁的六项回归检查通过。
+
+第 6.5 项保持开放。后续验收需要覆盖其余记录映射、源库冻结与封存、目标接写及真实往返。
+
+## MongoDB 源库冻结与解冻
+
+2026-12-04（北京时间）。MongoDB 8.0.32 同机三成员启用强制 TLS，初始主节点退出后由另一成员接任。两个现有 Hub 和一个在冻结期间启动的 Hub 连接同一副本集。
+
+| 检查 | 验收结果 |
+| --- | --- |
+| BSON 026 启动 | 首个 Hub 初始化和审计 26 版目录。第二个 Hub 只审计启动，所有项目仍可访问。BSON 025 已确认、026 已准备的续跑通过驱动夹具。 |
+| 冻结前排空 | Agent 有现存租约时，CLI 返回 `CONFLICT`，源库保持原可写代次。另一 Hub 释放任务后，Owner 冻结成功。 |
+| 冻结期间 | 两个原 Hub 和重启实例均返回 `STORAGE_FROZEN` 拒绝创建任务，项目列表和 Agent 身份继续读回。相邻租户可以新建项目。 |
+| 备份和预检 | 加密 BSON 备份保留租户、同一操作 ID 及冻结代次。无数据库连接参数的 `db-mongo-inspect` 读回一致状态。离线测试拒绝冻结状态与活动租约并存的归档。 |
+| 代次与重放 | 同参冻结和同参解冻返回原转换结果。错误操作 ID 和解冻后晚到的旧冻结请求返回 `VERSION_CONFLICT`。解冻后经重启实例成功写入。 |
+| 双 Hub 共用合同 | 7 通过、0 失败、0 跳过。覆盖并发领取、租约隔离、依赖、鉴权、文档、记忆和事件游标。 |
+
+驱动测试确认写入栅栏和业务写入共享同一个 `snapshot/majority` 事务。冻结在获取九个写入分片后重新检查活动任务、未结算 Runner 和知识清理，活动任务拒绝时整个事务回滚。两个早期真库夹具调用分别修正了领单字段名和缺失的释放原因，随后从新副本集完整重跑。
+
+合同报告 SHA-256 为 `c73c349cf0336f0e7bad2c4daaac92d644bb7ccce7c4da6a8918ed37428d7ec8`。真库日志 SHA-256 为 `ba326c0b2f51b92356c1a10341f919ac5da364b82662b1cdbb63a64da6dbb63d`。
+
+```sh
+mantis-hub db-mongo-freeze -tenant team-a
+mantis-hub db-mongo-freeze -tenant team-a -action begin -operation move-a -epoch 1
+mantis-hub db-mongo-freeze -tenant team-a -action cancel -operation move-a -epoch 2
+```
+
+Mantis Go 全量测试、构建、vet、golangci-lint、格式检查及 MongoDB 与 CLI 的竞态测试通过。SQLite 3.51.2、SQL 053 用同一构建通过 7 项双实例合同。发布门禁的六项报告检查通过。
+
+示例代次取自空白夹具。实际操作使用状态命令返回的当前代次，并先停用未升级的写入实例。唯一目标绑定、永久封存、目标接写和真库往返继续由 OpenSpec 6.5 跟踪。
+
+## MongoDB 冻结原库与备份一致性
+
+2026-12-04（北京时间）。MongoDB 8.0.32 使用同机三成员强制 TLS 副本集。实际终止初始主节点并确认重新选主后，使用 BSON 027 和多个 Hub 验收。驱动测试另外演练了 BSON 026 已确认而 027 已准备时的升级续跑和重复审计。
+
+| 检查 | 真库结果 |
+| --- | --- |
+| 原库身份 | 冻结结果及认证备份包含同一租户、操作 ID、代次和写入栅栏集合 UUID。原库同参重试返回同一冻结记录。 |
+| 恢复副本 | 使用原生 `db-restore` 将同一加密备份写入独立数据库。相同 Owner、操作 ID 和冻结代次在旧二进制可解冻副本，BSON 027 拒绝并返回 `SOURCE_MISMATCH`。在线备份核对同样拒绝副本。 |
+| 原库与备份 | Owner 在线核对返回 `source_verified`，清单摘要与租户 BSON 摘要均和离线预检一致。相邻租户在备份后新建项目也通过核对。 |
+| 未映射记录漂移 | 在隔离夹具中只修改源租户一条尚未映射的命令回执，保持源身份和冻结代次。在线核对返回 `SNAPSHOT_MISMATCH`。还原该回执后再次通过。 |
+| 权限与代次 | 项目 Agent 的凭证返回 `FORBIDDEN`。原库仍可用原操作与代次解冻并恢复写入，解冻后原备份在线校验被拒绝。 |
+| 共用存储合同 | 7 通过、0 失败、0 跳过。 |
+
+```sh
+mantis-hub db-mongo-inspect -tenant team-a -backup /path/to/backup -backup-key-file /path/to/key.json -verify-live-source
+```
+
+在线核对使用源 MongoDB 连接配置和 `MANTIS_OWNER_TOKEN`。BSON 026 的冻结未登记原库 UUID，升级前应由原实例取消已有冻结，升级后再冻结并重新备份。
+
+本轮 Mantis Go 全量测试、构建、vet、golangci-lint、格式检查、MongoDB 与 CLI 竞态测试及六项发布门禁报告检查均通过。合同报告 SHA-256 为 `214364160670ac0008bf5528550bee86e5fa04c81f0740cade236a4af2b705d5`。真库日志 SHA-256 为 `782e2e66de7f9353cbad6e75521c85f9eb6818ae2c7a2cffb7b781819afbcb0f`。
+
+验收覆盖原库冻结身份和备份内容。唯一目标绑定、完整数据映射、永久封存、目标接写、跨引擎往返及跨主机目标负载仍由 OpenSpec 6.5 跟踪。
+
+## MongoDB 到 PostgreSQL 暂存
+
+2026-12-04（北京时间）。同机 MongoDB 8.0.32 强制 TLS 三成员在主节点被终止后重新选主。PostgreSQL 16.15 用 TLS `verify-full` 连接独立目标库。MongoDB 使用 BSON 027，PostgreSQL 使用 SQL 046。SQL 045 已应用的空目标库从旧构建升级到 SQL 046 时记录了新增迁移，并通过重复审计。
+
+| 检查 | 真库结果 |
+| --- | --- |
+| 原库校验 | 加密备份与原库冻结操作、代次、集合 UUID 及内容摘要匹配后，才执行目标暂存。恢复副本和其他冻结操作被拒绝。 |
+| 导入原子性 | 在已经开始导入项目和权限之后，任务表上的注入触发器返回 `P0461`。目标状态保持 `unstaged`，租户与凭证计数均为零。移除触发器后同一请求成功。 |
+| 目标回读 | 原 Owner 与 Agent 凭证通过认证。目标 Hub 回读项目、任务、OpenSpec 依赖及原项目事件游标。`copied` 登记计划、仓库来源及依赖。未迁移的命令回执仍列于 `deferred`。 |
+| 重放与独占 | 同一备份重复暂存返回原目标身份和报告。重新生成的第二份加密备份被拒绝，已有目标状态保持一致。 |
+| 写入栅栏 | 目标 Hub 可以审计启动及读取。用有效写入 Agent 建单返回 `STORAGE_FROZEN`。暂存记录和写入栅栏由同一事务提交。 |
+
+```sh
+mantis-hub db-mongo-stage -tenant team-a -operation move-a -backup /path/to/backup -backup-key-file /path/to/key.json
+mantis-hub db-cutover target-status
+```
+
+`db-mongo-stage` 使用 MongoDB 原库连接、原租户 Owner 凭证和已审计的 PostgreSQL 目标连接。数据库夹具通过 `e2e/mantis/postgres-schema.sh --mongodb-stage <mongod> <mantis-hub>` 启动。GitHub 的 MongoDB 存储作业已经接入这条命令，本轮验收使用本地真库运行。
+
+同步跑过 PostgreSQL 原生回归脚本，覆盖原 SQLite 双向切换、ScyllaDB 暂存与迁移、真实 MCP、权限隔离、仓库和图谱。PostgreSQL 与 MongoDB 的共用存储合同均为 7 通过、0 失败、0 跳过。Mantis Go 全量测试、构建、vet、golangci-lint、竞态测试及 OpenSpec 严格校验通过。
+
+MongoDB 合同报告 SHA-256 为 `c02d72bf4826f43f15216cd2103dc48340950406fc1e1f828902c5269e292829`。双库暂存日志 SHA-256 为 `48d855d839c3561ace36e0f9474927bab95adbfec8c7dde9a0387d41343d897a`。PostgreSQL 回归日志 SHA-256 为 `3b655e2aff1e7e15d5fb62d0e1b7fcfdedba130151caf0641e14e5c145247adb`。
+
+唯一目标选择、剩余数据映射、MongoDB 源端永久封存、PostgreSQL 正式接写与回迁仍由 OpenSpec 6.5 跟踪。
+
+## MongoDB 任务回执迁移与重放
+
+2026-12-04（北京时间）。使用 MongoDB 8.0.32 三成员强制 TLS 副本集和 PostgreSQL 16.15 TLS `verify-full`。真实终止 MongoDB 主节点并重新选主后，使用 BSON 027 的冻结备份在 PostgreSQL SQL 046 暂存。
+
+| 检查 | 验收结果 |
+| --- | --- |
+| 原始响应 | 任务当前标题已修改，单条和批量建单仍返回首次响应。批量结果保留原顺序和依赖。释放、编辑、心跳、检查点和审核回读与首次响应一致。 |
+| 重试授权 | 变更输入后复用同一请求 ID 返回 `CONFLICT`。另一位持有写入权限的 Agent 使用该请求 ID 得不到原响应。新请求由目标写入栅栏拒绝。 |
+| 租约与交接 | 领单和续领回执保持加密。重试已释放的旧领单返回 `LEASE_LOST`，首次空领单仍返回空。交接原任务、状态、版本和提交代次可回读，已释放的续领返回 `next_lease_lost`。 |
+| 旧目标补导 | 先用旧构建生成原暂存记录。在回执表中途注入 `P0462`，暂存状态及已有计数原样保留，回执表仍为空。解除注入后同一备份补导成功，目标身份一致，继续拒绝新写入。 |
+| 离线输入 | 缺失响应、重复响应序号和孤立响应项均被拒绝。合法旧回执的摘要大小写按原字节保留。 |
+
+暂存回执只复制已映射的任务命令。其它领域的待迁移记录仍列于 `deferred`。已核对重放后项目事件游标与源一致，目标尚未接写。
+
+MongoDB 和 PostgreSQL 共用存储合同各为 7 通过、0 失败、0 跳过。通过 PostgreSQL 原生回归、Mantis Go 全量测试、构建、vet、golangci-lint、定向竞态与 OpenSpec 严格校验。MongoDB 合同报告 SHA-256 为 `8f5974a2befb0e6c90df8d8338d114929b8bd1a2d245cf4645d3beb9f53396cf`。双库日志 SHA-256 为 `1569457d4bfd8e475709bd32013e8ee9dc1bf593eec1e0874572548552c5a80a`。PostgreSQL 合同报告 SHA-256 为 `85d618eaf2e02f03eb13065cb76a62318121ba93d59e5d4c23633b36b2d43744`，回归日志 SHA-256 为 `65d8fb2ef4ba43fd6e118e2d0bd6db41dee8662c508bf82c5c163f45863ff1c8`。
+
+## MongoDB 凭证回执迁移与撤权
+
+2026-12-04（北京时间）。使用 MongoDB 8.0.32 强制 TLS 三成员副本集和 PostgreSQL 16.15 TLS `verify-full`。终止 MongoDB 主节点并重新选主后，通过 BSON 027 的冻结备份，分别验证 SQL 046 空目标直导和已有任务回执目标的增补。
+
+| 检查 | 验收结果 |
+| --- | --- |
+| 回执完整性 | 复制两份独立凭证签发、两份主凭证轮换和一份续期回执。当前 Owner 原键重放有效签发和轮换可取得原来返回的凭证，续期只返回原元数据。变更参数复用原键返回 `CONFLICT`。 |
+| 权限与撤销 | 已撤销的签发和已被取代的轮换无法再次取得凭证。三个旧凭证无法通过身份验证。有效的独立凭证仅可访问原授权的相邻项目。非 Owner 请求重放返回 `FORBIDDEN`，新的签发请求返回 `STORAGE_FROZEN`。 |
+| 旧目标增补 | 原暂存只含任务回执。向 `command_receipts` 注入 `P0462` 后，暂存报告和已有回执行数保持不变。移除故障后，同一备份补导成功，目标身份一致。 |
+| 离线输入 | 归档投影拒绝普通 Agent 署名的 Owner 回执、截断密文和绑定到其它项目的续期元数据。 |
+
+两次真库夹具的 MongoDB 共用存储合同各为 7 通过、0 失败、0 跳过。空目标直导日志 SHA-256 为 `dd9883ed72f0e4b14205aaf447f77ea1f650c8f601b23b90142ff9fc7eb8746c`，报告 SHA-256 为 `2e8fecf15ae25aefd543c0cbca2e98e1e61e61f543494ca258e285bd09b2ac0d`。旧目标补导日志 SHA-256 为 `93f20be70be551500a4720e53074f25f14459ce9bc4c910969c10f5269dbbfce`，报告 SHA-256 为 `64815059e94cbe06c1d79be46fa41927e740903da1cc3848711e7b7431ef38d9`。
+
+凭证授权代次及未映射状态继续登记在 `deferred`。唯一目标绑定、源端封存、接写和跨引擎往返仍由 OpenSpec 6.5 跟踪。
+
+## MongoDB 检查点历史迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 同机三成员强制 TLS 副本集在主节点突然终止后完成重新选主。使用 BSON 027 冻结备份，向 PostgreSQL 16.15 TLS `verify-full` 的 SQL 046 目标导入检查点。
+
+| 检查 | 验收结果 |
+| --- | --- |
+| 断点数据 | 暂存保留两个历史版本和一个当前快照。SQL 回读原版本号与正文。空目标直导和已有凭证回执的目标补导结果一致，`deferred` 不再登记已导入的 `task_checkpoints`。 |
+| 在线回读 | REST 任务详情与源库返回相同快照。MCP `get_latest_snapshot` 回读第 2 版及原保存时间，`list_snapshots` 使用 `before_version` 继续读取第 1 版。相邻项目凭证读取任务返回 `FORBIDDEN`。原第 1 版保存请求仍可按原输入重放。 |
+| 事务回滚 | 先导入历史版本，再在最新记录表注入 `P0462`。历史行数、已有回执行数和原暂存报告保持不变。移除触发器后，同一备份补导并保留原目标身份，目标仍拒绝新业务写入。 |
+| 离线输入 | 单元测试覆盖乱序归档、版本缺失、孤立历史、任务最新快照与历史不符、未知作者。旧构建实测暂存报告缺少检查点版本计数。 |
+
+两次真库夹具的 MongoDB 共用存储合同均通过发布报告验证，各为 7 通过、0 失败、0 跳过。直导日志 SHA-256 为 `5c757aea9aa607ccf8cde81c649910300efd2f136c140af7bda2ad53b79854f1`，报告 SHA-256 为 `2761b9a0b6133e7bfe1bce538d3f1b75b12d3f011634d312764af8eba8d5042a`。旧目标补导日志 SHA-256 为 `97e2f74a30dc006ab1e1bb0d183dffb1a6a5ae5ddbdb851c2ef1a0b001c449a5`，报告 SHA-256 为 `7c579fc8d638cd8f93306b83b1857bfca04ca087a65c7f8aff8dde33d248b1e1`。
+
+Mantis Go 全量测试、构建、vet、golangci-lint、MongoDB 与 PostgreSQL 存储包及 Hub CLI 的竞态测试通过。全仓 `errcheck` 另报告其它文件中 17 处未检查的关闭或清理返回值，两家存储包的 `errcheck` 通过。
+
+独立运行原生 PostgreSQL 回归脚本，Go 和 CLI 的数据库迁移、双库往返和回执重放均通过。PostgreSQL 共用存储合同为 7 通过、0 失败、0 跳过。从原始 stdout 提取的合同报告通过门禁，SHA-256 为 `9c0b179bf510f74a162ce181eedf5458f40d5b6732f9a07634b07d9055829b71`，回归日志 SHA-256 为 `1e98d54d8167a398b3dfd22566d8a12723718dbbca47e67d7e73893b867d3463`。
+
+验收覆盖原库冻结到目标暂存。剩余记录映射、唯一目标绑定、源端封存、目标接写和跨引擎往返由 OpenSpec 6.5 跟踪。
+
+## MongoDB 审核来源与待回写迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 同机三成员强制 TLS 副本集在主节点意外退出后重新选主。使用 BSON 027 冻结备份，分别向 PostgreSQL 16.15 TLS `verify-full` 的 SQL 046 空目标和已有回执与检查点历史的旧目标导入。
+
+| 检查 | 验收结果 |
+| --- | --- |
+| 提交凭证来源 | 导入三项提交关系和一项返工关系。SQL 连接原 Token、提交人和任务审核版本，确认打回的任务保留原提交凭证和返工优先期限。数据库检查仅使用测试数据。 |
+| 打回与优先期限 | MongoDB 真实审核打回后，其他有写权限的 Agent 领单收到 `NOT_CLAIMABLE`。目标暂存保留指定 Agent 及有效期限，实际接写后的领单留待切换验收。 |
+| 待回写队列 | 审核通过的 OpenSpec 任务保留原计划、任务键、版本和仓库验证信息。Owner 从两端 REST 读到同一待回写记录，普通写权限 Agent 收到 `FORBIDDEN`。 |
+| 旧目标回滚 | 三类数据已写入事务后，更新暂存清单时注入 `P0462`。提交关系、返工优先权、待回写行数、已有回执行数、检查点历史和报告均回滚。取消故障后用同一备份补导成功，目标身份一致。 |
+| 非法归档 | 单元测试覆盖孤立或主体不符的返工优先权、待回写版本或计划不符及已同步任务的残留意图。旧版真库暂存缺失来源批次，新版消除了对应 `deferred` 计数。 |
+
+两次真库夹具的 MongoDB 共用存储合同均通过报告验证，各为 7 通过、0 失败、0 跳过。空目标日志 SHA-256 为 `578f9f3e122d72cd266093d4275f67150539b7b41195be33795686d30272ab79`，报告为 `9658846a515c55338430deea70802aaf6cc81294175d2e336842c85854211591`。旧目标日志为 `a92c225ad88ceb7ba37a6bcfc3aea0010f0149803117d113e59ca886cd90e80b`，报告为 `92f2c006333c0a0b425fb8231611ac0496432d9b26239db8fa3b15b8aae9369b`。
+
+原生 PostgreSQL 真库回归完成，ScyllaDB 来源关系与接写后的返工权限复验通过。PostgreSQL 共用合同报告为 7 通过、0 失败、0 跳过。日志 SHA-256 为 `8ce47243244d0e35046e7d112205122a58d2a0181358988be15fc1636b98b0e9`，报告为 `2d1ad9a27aa8cba4c10135f87b8ebee9868d7bed69b2ce0aac444fb57b1f4c0f`。
+
+Mantis Go 全量测试、构建、vet、golangci-lint、两家存储包与 Hub CLI 的竞态测试、OpenSpec 严格校验均通过。两家存储包的 `errcheck` 通过，全仓仍报告与本次修改无关的 17 处关闭和清理返回值未检查。
+
+本轮验收涵盖待回写队列的迁移与权限，已完成的回写确认回执、源端封存、目标接写和跨引擎往返仍由 OpenSpec 6.5 跟踪。
+
+## MongoDB 回写确认回执迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 同机三成员强制 TLS 副本集在真实主节点进程终止后重新选主。使用 BSON 027 冻结备份向 PostgreSQL 16.15 TLS `verify-full` 的 SQL 046 目标直导，并补导一套已有审核来源与待回写队列的目标。
+
+| 检查 | 验收结果 |
+| --- | --- |
+| 历史回执 | 在源库分别提交一次 `tasks.md` 冲突和一次确认，并重新导入变更以更新当前清单摘要。目标读取两条原回执，保留原仓库、路径、任务版本、文件摘要、冲突明细和记录时间。 |
+| 原请求重放 | REST 可按原请求重放确认和冲突，MCP `mark_spec_synced` 返回原确认数。重放后项目事件游标保持一致，已确认任务仍不在待回写队列。 |
+| 权限和冲突 | 非 Owner 读取回执返回 `FORBIDDEN`，在其他变更查询相同确认 ID 返回 `NOT_FOUND`。相同确认 ID 使用不同文件摘要返回 `CONFLICT`，新的合法确认请求返回 `STORAGE_FROZEN`。 |
+| 旧目标回滚 | 在 `command_receipts` 的回执增补中注入 `P0462`。原报告、回执行数、检查点历史、提交关系与待回写队列保持原样。解除故障后同一备份补导成功，暂存身份不变。 |
+| 离线输入 | 单元测试拒绝错误的计划键、主体和请求摘要、结果与原文件摘要不符、未来任务版本、异常源路径及其它引擎的摘要模式。旧版真库目标查询已确认回执返回 `NOT_FOUND`，新版修复。 |
+
+两次 MongoDB 共用存储合同均通过报告验证，各为 7 通过、0 失败、0 跳过。空目标日志 SHA-256 为 `a712e49db1098dbb03d97b90b5d075989c7ef0eee430a405af10f0670550a119`，报告为 `2fe8b6ec31bb8d719a6df6b240f29374e079b9a6f611b38e8481ef660f15af0f`。旧目标日志为 `6ab0ba65c42ad86d2362e9f9f13383c42805b4c21d5008be57b9860ec5a4676d`，报告为 `563cb682863532606ed4e7ab983ba7e94871b042f34dd48c9dc89331187a0d62`。
+
+Mantis Go 全量测试、构建、vet、golangci-lint、MongoDB 与 PostgreSQL 存储模块及 Hub CLI 的竞态测试、六项发布门禁测试均通过。两个存储包的 `errcheck` 通过，全仓另报告其它文件有 17 处既有关闭或清理返回值未处理。
+
+原生 PostgreSQL 真库回归通过，覆盖 SQLite 双向迁移、已有回写回执重放和 ScyllaDB 暂存。PostgreSQL 共用合同为 7 通过、0 失败、0 跳过。回归日志 SHA-256 为 `af202b7a81e182b41d2e154c88176d5653dd722a6ecaf5e07629f4a93430bc00`，报告为 `de6c79130bd8664f0155850cc0d581cfd836a2ee0692c5d140c17b7cda0ef3dd`。
+
+阶段验收覆盖待回写任务和历史回执在冻结备份中的迁移。源库封存、目标接写、剩余数据映射和跨引擎往返由 OpenSpec 6.5 跟踪。
+
+## MongoDB 封存前目标核验
+
+2026-12-04（北京时间）。使用 MongoDB 8.0.32 同机三成员强制 TLS 副本集与 PostgreSQL 16.15 TLS `verify-full`。主节点进程终止并完成选主后，使用 BSON 027 冻结备份和已审计的 SQL 046 目标。
+
+| 检查 | 真库结果 |
+| --- | --- |
+| 原 Owner 与坐标 | 同一份认证备份、冻结代次和目标 ID 返回原暂存报告。错误目标、无权凭证及从同一备份恢复的 MongoDB 副本均被拒绝。 |
+| 拒绝不完整数据 | 业务夹具仍含 `projects.lease_clock` 等待映射项，封存前检查返回 `CUTOVER_INCOMPLETE`。完整夹具包含项目、任务、事件和原建单回执，返回 `ready`。 |
+| 检测同数量漂移 | 短暂禁用测试库的写入触发器，修改任务标题并恢复触发器。记录数量维持原值，核验返回 `TARGET_MISMATCH` 并定位 `tasks`。修改暂存报告中的计数也被拒绝。恢复原值后重复验收成功。 |
+| 保持写入栅栏 | 原请求回执可重放。目标的新请求仍返回 `STORAGE_FROZEN`，MongoDB 原冻结代次保持一致。检查仅创建随事务清除的 PostgreSQL 临时表。 |
+
+```sh
+mantis-hub db-mongo-ready -tenant team-a -operation move-a -target-id TARGET_ID \
+  -backup /path/to/backup -backup-key-file /path/to/key.json
+```
+
+MongoDB 夹具与 PostgreSQL 原生真库回归各为 7 通过、0 失败、0 跳过，报告均通过发布门禁。MongoDB 日志 SHA-256 为 `2927e274030c1969d06f9c62c8cd705904e6ca7132e034f7c0aa6fe746c9f5f4`，报告为 `e364d9fa807d599591b373fe6c6118d90586e347c085cda043e749682627c4d8`。PostgreSQL 日志为 `858e49d99b6308e07171462d4fcb91dcfbffae6e33904f843ae8780d54321cf7`，报告为 `dc6bbe724353a9cb3f64bde55214a01ed21dd15c17f3dad7f34b2903c7e617fc`。Go 全量测试、构建、vet、golangci-lint、两家存储包和 CLI 竞态测试及 OpenSpec 严格校验通过。
+
+通过 `MANTIS_OWNER_TOKEN` 和源、目标数据库连接配置校验。数据库核验角色需要读取业务表、审计目录以及在目标库创建临时表的权限。`ready` 表明本次比对通过。唯一目标的永久封存、目标接写、其余数据映射和回迁仍由 OpenSpec 6.5 跟踪。
+
+## MongoDB 唯一目标封存
+
+2026-12-04（北京时间）。MongoDB 8.0.32 同机三成员 TLS 副本集实际终止主节点并重新选举。BSON 028 真库在两个独立的 PostgreSQL 16.15 SQL 046 目标暂存同一认证备份，两个连接均使用 TLS `verify-full`。
+
+| 检查 | 真库结果 |
+| --- | --- |
+| 完整性门禁 | 仍含待映射数据的目标拒绝封存。错误目标 ID 和从冻结备份恢复的副本均被拒绝。 |
+| 唯一目标 | 两个均已就绪的目标并发请求，只提交一个封存回执。回执保留原冻结代次、来源 UUID、清单摘要和胜出目标 ID，封存代次加一。失败的一方收到 `SOURCE_SEALED`。 |
+| 重放与写入栅栏 | 原请求重试返回相同回执。旧取消操作与后续重新冻结均返回 `SOURCE_SEALED`。现有源 Hub 和重启后的源 Hub 均拒绝新写入。两个 PostgreSQL 目标保持暂存。 |
+| 备份恢复 | 封存库可导出原生加密备份。离线预检回读原封存回执。恢复副本可启动，继续拒绝业务写入，不能作为原来源重放封存。 |
+
+```sh
+mantis-hub db-mongo-seal -tenant team-a -operation move-a -target-id TARGET_ID \
+  -backup /path/to/backup -backup-key-file /path/to/key.json
+```
+
+MongoDB 真库合同 7 通过、0 失败、0 跳过。报告通过发布门禁。真库日志 SHA-256 为 `71b9d2491b407f25d9ca27b66c0a9688d9e3f15c186d98b8f3a46ff5a5844f8f`，合同报告为 `2022b8f72bdb73074898cc8e33711dccb459ac4392e9d7d7f54aaf730282114e`。Go 全量测试、构建、vet、golangci-lint、存储与 CLI 竞态测试、升级和非法备份单元测试通过。全仓 `errcheck` 仍报告 17 处其它文件的既有问题。
+
+验收使用隔离库，覆盖源端封存。PostgreSQL 消费实时封存回执并正式接写、剩余数据映射、回迁和目标拓扑负载仍由 OpenSpec 6.5 跟踪。
+
+## MongoDB 到 PostgreSQL 接写
+
+2026-12-04（北京时间）。MongoDB 8.0.32 BSON 028 同机三成员强制 TLS 副本集实际退出主节点并重新选举。两个 PostgreSQL 16.15 目标通过 TLS `verify-full` 连接。夹具用原 SQL 046 构建暂存其中一库，再升级到 SQL 047，逐项核对前 46 条迁移记录及原暂存报告。另一个目标直接安装 SQL 047。
+
+| 检查 | 真库结果 |
+| --- | --- |
+| 原源库与目标 | 冻结尚未封存、恢复的 MongoDB 副本、另一目标 ID、错误 PostgreSQL 连接和封存后的任务行漂移均被拒绝。 |
+| 接写回滚 | 确认目标写入触发器已在事务内移除后，写入接写回执时注入 `P0471`。回滚保留原暂存报告，正常 API 仍拒绝新写入。 |
+| 接写与重复请求 | 两个并发的原请求返回同一接写回执。目标回读精确封存、原激活身份与时间，接写后继续回放原建单请求。目标允许新建任务、重新启动并继续领取迁移任务、交接和审核。源库及竞争目标继续拒绝写入。 |
+| 目标原生恢复 | 备份恢复至独立 PostgreSQL 后获得新目标 ID，保留封存及原接写记录。副本返回 `copy-frozen`，可以使用原 Owner 启动并重放已有请求，新业务写入和以原 ID 接写均被拒绝。 |
+
+```sh
+mantis-hub db-mongo-activate -tenant team-a -operation move-a -target-id TARGET_ID \
+  -backup /path/to/backup -backup-key-file /path/to/key.json
+```
+
+`db-mongo-activate` 从原 MongoDB 读取封存回执，使用原始冻结备份及原 Owner 凭证连接 PostgreSQL。验收使用全部记录可映射的租户。业务夹具仍有租约时钟等映射待完善，切换回 MongoDB 和跨主机目标负载仍由 OpenSpec 6.5 跟踪。
+
+MongoDB 与 PostgreSQL 原生回归的共用存储合同各为 7 通过、0 失败、0 跳过，均通过发布报告门禁。MongoDB 运行日志 SHA-256 为 `ae8850368509a2d2a64cc1cd0437f9b13b0726c52ab8bff63238c4b092b21f7c`，报告为 `6d59e39a05e5027be298195bd95afb2bf08b0944bf69c98b3142c527080c9be0`。PostgreSQL 回归日志为 `38124c7ecea9648297bcd361308ee084ae4cfc0efd67dc0497b1ecd99e81c47e`，报告为 `f1974a3f5e6f3a922d0a89c33470d3680fa50b955d5fb236413cb24561f40e10`。Go 全量测试、构建、vet、golangci-lint、存储与 CLI 竞态测试及 OpenSpec 校验通过。
+
+## MongoDB 项目租约时钟迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 BSON 028 三成员强制 TLS 副本集在主节点退出后重新选举。PostgreSQL 16.15 使用 TLS `verify-full` 和 SQL 048。
+
+| 检查 | 真库结果 |
+| --- | --- |
+| 时钟与原 Agent | 保留 MongoDB 项目最近租约时间，相关计数由 `deferred` 转入 `copied`。目标使用原 Agent Token 领取迁移任务，租约期限不早于来源时钟加默认租期，完成交接与审核。 |
+| 时钟落后保护 | 独立源租户的项目时钟设为比 PostgreSQL 快 30 分钟。暂存保留原时间。`db-mongo-ready` 和 `db-mongo-seal` 均返回 `TARGET_CLOCK_BEHIND`，目标继续暂存，源库仍可取消冻结。接写事务复用同一时间检查。 |
+| SQL 047 旧暂存补导 | SQL 048 保留前 47 条迁移记录。向时钟表注入 `P0481` 时，同一备份补导回滚，表保持为空，原暂存报告保持一致。移除触发器后补导成功，沿用原目标 ID 和源清单摘要。 |
+| 两库写入和恢复 | 正常时钟下复验唯一封存、接写回执回滚和并发重放。原源库、竞争库以及恢复的 PostgreSQL 副本持续拦截新写入。 |
+
+本次保留来源时间，并在切换时核对目标数据库时钟。数据已完整映射的租户可以继续使用原 Agent。仍含其它未映射数据的租户保留封存限制。回迁和跨主机负载仍由 OpenSpec 6.5 跟踪。
+
+首轮 MongoDB 共用合同的批量建单请求超时，报告为 6 通过、1 失败、0 跳过，门禁拒绝。使用同一 Hub 二进制复跑完整 TLS 夹具后，MongoDB BSON 028 与 PostgreSQL SQL 048 共用合同各为 7 通过、0 失败、0 跳过，均通过报告门禁。首轮报告 SHA-256 为 `958a3e62b9a9770ee768ed27e4b08685d57093a68cdc7254c5f654f5f5ce96ec`。MongoDB 复验报告为 `44e41761f6e7cd34ff4d0d9b97a3397f11e16a01e4aeaac5c4bb47488a9d198f`，日志为 `7a4f582673e067367f94b5ec475ffe5f79ffbd4721b843bbd2dccf761e3b3a5c`。PostgreSQL 报告为 `fc26658263cdb7c9e8c01c18760bd92c8819797b967bbfa10ab8274baa72573c`，日志为 `9d0dd70cc9daea29d877bd089aaeb0d1e76c5f89a721a02dbf4bf049b706fdac`。
+
+## MongoDB 项目授权与凭证签发代次迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 BSON 028 同主机三成员强制 TLS 副本集在主节点退出后重新选举。PostgreSQL 16.15 SQL 049 使用 TLS `verify-full`。
+
+| 检查 | 真库结果 |
+| --- | --- |
+| 原授权历史 | Agent 的第二项目授权撤销后恢复为只读。SQL 049 保存授权代次 2 及新 Token 签发代次 2，代次 1 沿用缺省值。 |
+| 旧目标补导 | SQL 047 和 SQL 048 的暂存库保留原账本、目标 ID 与源备份清单。向第二张代次表注入 `P0491` 时，两张新表和暂存报告一起回滚。移除故障后用原备份补导。SQL 047 路径也验证租约时钟补导。 |
+| 数据漂移 | 保持行数不变，改写凭证签发代次时核验返回 `TARGET_MISMATCH`，封存后改写项目授权代次时接写返回 `TARGET_MISMATCH`。两次均保留原目标的停写状态。 |
+| 接写后权限 | 原撤销 Token 返回 401。代次 2 的 Token 可直接读取原授权项目，访问其他项目或发起写入返回 403。原 Agent 主凭证仍可领取迁移任务、交接并提交审核。 |
+
+SQL 048 的失败对照在真库暂存中返回 `undefined !== 1`，证明报告未包含授权代次。对照日志 SHA-256 为 `a8e6d3dfdbc05833120f371ce2bed31ee871d68867a2d9c198ed741d50443fa0`。SQL 049 完整复验的 MongoDB 共用存储合同为 7 通过、0 失败、0 跳过，通过报告门禁。报告 SHA-256 为 `b0750c6b99603641740b68e383193f56575a93cdb8e17b96f2cbd14d4a4e04c7`，日志为 `d3d4bca8abd52c6530bdd82d92bea68d66d9c13df8d5fbef31c455451fe8a113`。
+
+SQL 047 升级路径的 MongoDB 合同同为 7 通过、0 失败、0 跳过，报告 SHA-256 为 `c3ff3dcd4b9ab9d9679a85091d814bff8226d1f23ad29300198c9529690fe54e`，日志为 `c96cc109ed46699116a69e73943f6bf212627e9c2a4965f91ed18303851706b6`。PostgreSQL SQL 049 的真库迁移和双向 SQLite 回归通过，共用合同为 7 通过、0 失败、0 跳过，报告为 `486a7ad43cd2df19b5db2e2660a988c2da12f82412b74b66d2c14ddc0050fa96`，日志为 `7e3668c775dd461ebbe8063143ea7f3b19b91e129c1a775e178c4914cb86f3a9`。Go 全量测试、构建、vet、golangci-lint、存储与 CLI 竞态测试和 OpenSpec 校验通过。
+
+数据已完整映射的租户可按原凭证继续工作。仍有未映射数据或需要回迁 MongoDB 的租户继续由 OpenSpec 6.5 跟踪。此演练使用同主机故障夹具，跨主机负载验收仍待完成。
+
+## MongoDB 加密文档历史迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 BSON 028 同主机三成员强制 TLS 副本集实际退出主节点并重新选举。PostgreSQL 16.15 SQL 049 使用 TLS `verify-full`，内容密钥与原 MongoDB、备份密钥独立。
+
+| 检查 | 真库结果 |
+| --- | --- |
+| 原范围与版本 | 同一项目文档的第 1、2 版及同名任务文档按原版本、作者、媒体类型、时间与正文回读。另一个含 OpenSpec 计划的冻结租户在 PostgreSQL 暂存时读回变更级文档。 |
+| 分离内容密钥 | 仅提供目标内容密钥尝试暂存会被拒绝。显式提供原内容密钥后， PostgreSQL 仅登记自身内容密钥。文档表未出现夹具测试正文。 |
+| 原暂存补导与回滚 | SQL 049 旧暂存保留原目标 ID、源清单摘要及版本账本。文档表写入时注入 `P0511`，文档、目标密钥登记、原写入回执及暂存报告一起回滚。移除故障后以同一备份补导。 |
+| 等行数漂移 | 将版本 2 的密文放入版本 1，封存前核验拒绝。封存后修改版本 1 的媒体类型，目标接写返回 `TARGET_MISMATCH`。恢复原值后才通过。 |
+| 接写与恢复 | 原 Agent Token 可以读回两个历史版本。其他项目 Token 返回 403。相同请求重放原回执，异参返回 409，事件游标不变。PostgreSQL 原生备份恢复的停写副本仍可回读第 1 版。 |
+
+旧构建的失败对照在真实暂存返回 `undefined !== 3`，证明未复制 3 个文档版本。对照日志 SHA-256 为 `c3ebb00bf3bca7a5eeadbf02087a1a82b0e81c37a0b57c7998b7953e958f6e47`。独立密钥首次复验的 MongoDB 原生恢复因夹具使用目标密钥被拒绝，切换该恢复夹具为原 MongoDB 密钥后跑通。两库各通过 7 项共用合同，0 项失败、0 项跳过，均通过报告门禁。MongoDB 报告 SHA-256 为 `6ac8b5fd35973949675c75ff44bd859dd89ec2d3d2daba49ba2fe2758f8d6ee0`，日志为 `a75b92804ab061c50ced0d4ad10bc1f3ade8c1173eac394a535d2d56e7db009d`。PostgreSQL 报告为 `050b35f2019c4415fed231b151afe28453180298b2532f592e911044a265aa28`，日志为 `6833bed78418d335e61ccfb36a7f09d4bd292a9dd34e780e0bd60d7b24d46210`。Go 全量测试、构建、vet、lint、存储与 CLI 竞态测试及 OpenSpec 校验通过。
+
+该演练覆盖文档及原写入回执。OpenSpec 6.5 继续跟踪记忆、计划暂存、其余未映射业务数据、回迁 MongoDB 和跨主机负载。
+
+## MongoDB 记忆历史与删除边界迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 BSON 028 同主机三成员强制 TLS 副本集实际退出主节点并重新选举。PostgreSQL 16.15 SQL 049 使用 TLS `verify-full`，目标内容密钥与 MongoDB 和备份密钥独立。
+
+| 检查 | 真库结果 |
+| --- | --- |
+| 版本与搜索 | 完整接写夹具包含 6 条版本、1 条删除边界、7 条普通写入与删除回执，以及 3 条以目标密钥重建的可见搜索记录。原 Agent 读到项目、任务及私有记忆。另一只读凭证只读到它获授的项目。 |
+| 删除与恢复写入 | 源端删除至第 2 版后写入第 3 版。目标回读历史仅显示第 3 版，原第 1 版读取和写入重放返回 404。重放当前写入与原删除请求返回原结果，事件游标不变。搜索命中第 3 版并排除已删除正文。 |
+| 补导和密钥 | 使用之前已导入文档的同一原备份补导，保留暂存 ID 和账本。写入删除边界时注入 `P0521`，新记忆、回执、搜索待处理项、密钥登记和暂存报告整体回滚，已暂存文档保留。 |
+| 漂移与权限 | 修改搜索词项时拒绝封存前核验，封存后缩小删除边界时拒绝目标接写。保持行数不变的两项变更均返回 `TARGET_MISMATCH`。撤销凭证读取返回 401，跨项目或其他 Agent 私有记忆读取返回 403。 |
+| 文件留存 | 另一个冻结租户的文件留存正文在暂存目标中可以按 Owner 权限回读。其文件同步回执仍计入 `deferred`，继续阻断封存。 |
+
+单元失败对照证实旧预检接受缺失普通记忆版本的备份。真库失败对照显示原暂存报告没有记忆版本，日志 SHA-256 为 `04a5a235357e75f5b6ca95daec0c6745fd65331e3217c9b4a0c5d63d4e69b281`。首次双库复验中的人工删除边界改写触发了正常的搜索写入栅栏，随后在夹具内关闭并恢复该行触发器，仅改变测试目标的指定边界。
+
+两库共用存储合同各为 7 通过、0 失败、0 跳过，均通过报告门禁。MongoDB 报告 SHA-256 为 `5c65a777b105ac722aacba03b48c55afd7551c382c13f27c35b9538ceb53b406`，日志为 `c95a6948c7d4fa4750c643543c3161519ac61559727315ad695f21a6554167a2`。PostgreSQL 报告为 `dcd2ba9b98e929e352753f71ff066412ed0cbedf409915c6582cb5cc41e0a0c7`，日志为 `6ce7c3417db8df3a9cc75d9907cfb9c5afa8ef222d0cd65bac496b1484aaf300`。Go 全量测试、构建、vet、lint、存储和 CLI 竞态测试及 OpenSpec 校验通过。
+
+文件同步回执、冲突与固定版本记录、其他未映射域、回迁 MongoDB 和跨主机负载继续由 6.5 跟踪。
+
+## MongoDB 文件同步与固定版本迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 BSON 028 同主机三成员强制 TLS 副本集实际退出主节点并重新选举。PostgreSQL 16.15 SQL 050 使用 TLS `verify-full` 和独立目标内容密钥。
+
+| 检查 | 验收结果 |
+| --- | --- |
+| 固定版本与来源 | 保留固定版本 1、来源 Owner 和固定时间。目标保留策略保护该版本，取消固定后实际清理，后续读取返回 404。 |
+| 候选与决定 | 保留 2 条冲突、原候选及处理状态。Owner 在接写后可读并处理待处理冲突，后续文件推进到版本 4。单元测试覆盖源已清理基线版本的冲突，保留原基线号和空引用。 |
+| 原回执 | 携带 5 条同步及审核回执。匹配请求重放原结果，异参返回 409，Agent 返回 403，项目事件游标不变。 |
+| 同备份补导 | SQL 049 的暂存目标保留 ID、原备份清单摘要和原账本。注入 `P0531` 时，固定记录、冲突、同步回执及暂存报告整体回滚。已复制的 11 个记忆版本保留。 |
+| 数据漂移与加密 | 替换候选密文时拒绝封存前核验，封存后改动固定时间时拒绝接写。两次均返回 `TARGET_MISMATCH`，保留目标停写。 |
+
+旧构建的真库失败对照在冲突数检查处返回 `undefined !== 2`。对照日志 SHA-256 为 `a80e17ff7720643aa53c72ab6498c5a1823421beb352003fd5f5fd2b846b62f6`。另外，单元失败对照证明旧预检接受指向缺失文件版本的固定记录。首次功能复验走完接写和保留规则，但离线预检仍期待已有映射的同步回执被视为未映射。夹具改用真正待映射的知识保留回执确认相同门禁。
+
+完整复验及离线预检通过。MongoDB 与 PostgreSQL 共用存储合同各为 7 通过、0 失败、0 跳过，并通过报告门禁。MongoDB 报告 SHA-256 为 `0f3591f8acc4a6fab14e7d22c05b670f6e3e980a936807616f1d3c728fb5455d`，日志为 `7857959a38bed16c0c92c4767e8267c1c7fde8c62ac4c7658d43cf91ae262852`。PostgreSQL 报告为 `d8252e4dff3ac501e6c4f436e5843bdaf6ca976af8ad4bc884f95cf9b6381365`，日志为 `137898a5c9465d627290e0d0ae9fe55fefebd251e0e336e92836a63841db9ac0`。Go 全量测试、构建、vet、lint、存储和 CLI 竞态测试及 OpenSpec 校验通过。
+
+6.5 继续跟踪知识保留回执、规则与其他未映射域、回迁 MongoDB 和跨主机负载。
+
+## MongoDB 知识保留回执迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 BSON 028 的同主机三成员 TLS 副本集完成实际主节点退出和重新选举。目标使用 PostgreSQL 16.15 SQL 050 和独立内容密钥。复用现有命令回执表。
+
+| 检查 | 验收结果 |
+| --- | --- |
+| 源操作和未完成批次 | 源清理实际删除一个旧文件版本，回执为一个文件版本、零个图谱对象。源历史读取返回 404。夹具注入未完成批次后，冻结与原生备份均被拒绝，冻结代次保持原值。 |
+| 旧目标补导 | 旧 SQL 050 构建记录一条待映射回执。使用原备份和正确源密钥补导，保留原目标 ID、备份清单摘要和 SQL 账本。注入 `P0541` 后回执与暂存报告均回滚。 |
+| 密钥与内容核验 | 即使旧目标已有加密文档和记忆，错误源密钥仍被拒绝。只改同一回执的删除数时，封存前核验返回 `TARGET_MISMATCH`。 |
+| 接写和恢复 | 相同请求重放原结果，已变为可清理的另一个版本继续可读，项目事件游标保持原值。另用新请求实际删除该版本。异参重试返回 409，Agent 返回 403，撤销凭证返回 401。PostgreSQL 原生备份恢复后的写入隔离副本也能重放原回执。 |
+
+单元失败对照表明旧预检接受负数删除结果。首次补导复验发现旧目标若已有加密内容，错误源密钥可以绕过现有的打开正文检查。补导入口增加按源登记校验内容密钥，复验保留原失败用例中的拒绝断言及暂存状态对照。失败日志 SHA-256 为 `3392a70a83a73bd78593ea900de5ee0ab3f9556d6a643f7814c252d5c4178226`。
+
+MongoDB 和 PostgreSQL 两份报告分别为 7 通过、0 失败、0 跳过，均通过合同门禁。MongoDB 报告 SHA-256 为 `c27e60354d3a4d863ddfd8c31ba1c23f632e5132763dc366c5b136844626044c`，日志为 `e3d66955a3103a743190384c7f81c6f302151151a4b23c8843c7b1765e62a9c6`。PostgreSQL 报告为 `955572df70ed64ea9154661e69d5aaf20ac6f746de89f8391970ad44e868de0f`，日志为 `9240c907ac387597b9ae1106383c46c1eb665cd0ab011ceccace7fac73ab14f1`。Go 全量测试、构建、vet、lint、存储和 CLI 竞态测试通过。首次并行竞态运行中 SQLite 的 Hub 启动用例超时，最终整组复验通过。最终 Go 日志 SHA-256 为 `e2e6e7fb7b7d97c02c335c645761ee7b0d100dae9c047907630ef636eede5025`。
+
+6.5 继续跟踪规则及其他未映射域、回迁 MongoDB、跨主机故障域与目标负载。
+
+## MongoDB 旧式规则迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 BSON 028 同主机三成员 TLS 副本集退出主节点后完成重新选举。目标使用 PostgreSQL 16.15 SQL 050 和原生规则表。
+
+| 检查 | 验收结果 |
+| --- | --- |
+| 原规则与项目坐标 | 迁移两个 slug 的三个历史版本和三个绑定。正文中的 NUL 分隔符、作者、创建时间及排序一致。固定绑定保留版本 1，另一个项目沿用最新版本。 |
+| 同备份补导 | 旧 SQL 050 构建的报告登记两个头、三个历史版本和三个绑定待映射。第二张关系导入时注入 `P0551`，验证版本、绑定与暂存报告均回滚。重试保留原目标 ID、原备份清单摘要和 SQL 账本。 |
+| 行内容核验 | 封存前把固定版本从 1 改为 2 时，核验返回 `TARGET_MISMATCH`。封存后改写规则正文时，接写同样被拒绝。恢复原值后继续。 |
+| 接写、授权与恢复 | 接写后的 Owner 可发布版本 3，跟随项目立即解析到新版本，固定项目继续解析原版本。带跨项目限制的凭证返回 403，撤销凭证返回 401。原生恢复副本继续解析对应版本。 |
+
+单元失败对照确认旧预检会接受绑定到不存在版本的归档，修复后拒绝该归档。离线预检继续报告真实未映射的新版规则集草稿。
+
+MongoDB 和 PostgreSQL 的独立合同报告各为 7 通过、0 失败、0 跳过，均通过报告门禁。MongoDB 报告 SHA-256 为 `98454936f4670f086ec9b5b881a867999804349582484cc640c88866b9cff038`，双库日志为 `0d17b16c0446062d760f90b39ba080ca0a4d9c23ec035b4d2209185b5ab1142f`。PostgreSQL 报告为 `5116441d9772544d6406c196aa555741668c9f1f870df4763f3e15d45ab8fdfb`，完整回归日志为 `675b465d467daf1cd28f5e3c4424a8f605a6f0d9b31faa2ae7b789985950101c`。单元失败对照为 `f0acb227f474a9f4dd305d732a0850f734f9e62b1b2095566634fddba9289f34`。Go 全量测试、构建、vet、lint、存储竞态及 OpenSpec 严格校验通过。
+
+6.5 仍需覆盖新版规则集、图谱等剩余映射、回迁 MongoDB 和跨主机目标负载。
+
+## MongoDB 新版规则集与工作区迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 BSON 028 通过同主机三成员 TLS 副本集故障切主。PostgreSQL 16.15 SQL 050 复用现有规则、授权和命令回执表。
+
+| 场景 | 验收结果 |
+| --- | --- |
+| 历史和发布快照 | 补导 2 个规则集、4 个文件版本、2 次发布和 3 条冻结文件引用。迁移保留未发布草稿、含选择器的文件、默认变量和原作者。旧发布请求按原参数返回同一结果，异参冲突。 |
+| 仓库与凭证 | 2 个仓库绑定、1 个覆盖和 3 条授权保持原坐标。固定仓库保留首版规则及仓库覆盖，跟随仓库保留最新发布默认值。按源凭证映射授权，原 Agent 可以继续写草稿，受限凭证无权读取其他项目规则。 |
+| 补导回滚与目标核验 | 旧构建将规则和工作区记录标记为待映射。注入 `P0561` 后相关行与暂存报告整体回滚。篡改冻结文件版本时拒绝封存前核验，封存后篡改工作区摘要时拒绝接写。 |
+| 工作区确认与续写 | 1 个当前工作区和 2 条历史确认回执迁移后，原请求依次重放原结果，项目游标不变。异参重试返回冲突。原 Agent 继续写文件版本 4，Owner 发布版本 3，跟随仓库更新，固定仓库及其工作区状态保持原版本。原生恢复副本可读回发布效果和工作区状态。 |
+
+失败对照确认旧预检接受缺失冻结文件的发布快照，修复后拒绝。联测夹具改用各端独立的私有对象目录，并统一用读取响应比对覆盖规则。离线预检继续显式报告待映射的 Agent 在线状态。
+
+两库合同各为 7 通过、0 失败、0 跳过，均通过报告门禁。MongoDB 报告 SHA-256 为 `9be6d3b65f14b9fe39cac909c88c80eec19b206d348519fa2ab80f8417360b46`，双库日志为 `66e05f318a4d1fea9cda76d8949a35374e2046c64347591f6a07c6920bf157d0`。PostgreSQL 报告为 `0f24cb8491edd4056ff18bbc96528307a0fd052864ea424e558c5ab250e1c963`，完整回归日志为 `b86d10009b6a0ccc78871215e93ae46e004282bd216655e3f576bc2d29d9eb45`。单元失败对照为 `c1edf1c7fa505fba3a94d500f5f752d0aa07797d6020422fc2924a79cdde17cd`。Go 全量测试、构建、vet、lint、存储竞态及 OpenSpec 严格校验通过。
+
+6.5 继续跟踪 Agent 在线状态、分支清单、图谱等剩余映射、回迁 MongoDB 与跨主机目标负载。
+
+## MongoDB 分支授权与在线状态迁移
+
+2026-12-04（北京时间）。MongoDB 8.0.32 BSON 028 同主机三成员 TLS 副本集完成真实主节点退出和重新选举。目标 PostgreSQL 16.15 SQL 050 复用原仓库、回执和 Agent 状态关系。
+
+| 场景 | 验收结果 |
+| --- | --- |
+| 清单与授权 | 补导 1 个分支清单、1 个当前策略、1 条分支授权和 4 个发布回执。Owner 可读完整清单，受限 Agent 只看到自己的分支，默认分支仍隐藏。 |
+| 历史重放与续写 | 两次原清单发布和两次原策略变更都返回原结果，项目事件游标保持原值。被当前策略收回的访问保持收回。跨角色更新和异参重放均被拒绝。目标接写后从版本 2 延续到版本 3，恢复副本只显示新策略允许的分支。 |
+| 补导与一致性 | 对旧暂存目标注入 `P0571`，分支、授权、回执、Agent 状态和暂存报告一起回滚。切换前改动默认分支、封存后改动授权分支，均被核验门禁拒绝。 |
+| Agent 状态 | 保留已产生的真实心跳时间、机器和模型。另一个只上报机器、模型的 Agent 在接写后仍为离线，接口继续省略心跳时间。PostgreSQL 暂存使用现有 epoch 占位值。 |
+
+失败对照确认旧版会接受默认分支缺失的归档，并跳过心跳前的身份元数据。完整复验按时间点比较两端的心跳，保留毫秒精度。MongoDB 归档遇到 PostgreSQL 文本字段无法存储的 NUL 标签时会中止，保留源库数据。离线预检仍会报告未映射的 OpenSpec 预览。
+
+两库合同各为 7 通过、0 失败、0 跳过，均通过报告门禁。MongoDB 报告 SHA-256 为 `96cd156476ad4dda120215dddde95dad37f23ccde96f7eb77413e814d592ae36`，双库日志为 `53ff4e50b5e49fea3239fa6c61801c282ee3db92e4656f3cc36d90155163101a`。PostgreSQL 报告为 `fb99b6dd9223a172b79ad9235b389ae0d4fe55ca09c91bec7d22b5568a03da52`，完整回归日志为 `0b7327d663725c9bcfae09f025cd53740e10584d4c96d52933345f5447bd9025`。Go 全量测试、构建、vet、lint、存储竞态和 OpenSpec 严格校验通过。
+
+6.5 继续跟踪图谱、OpenSpec 预览等剩余映射、回迁 MongoDB 和跨主机目标负载。

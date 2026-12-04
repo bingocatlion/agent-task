@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createHash, randomBytes } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { arch, cpus, hostname, platform, release, tmpdir, totalmem } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { chromium } from 'playwright';
+import { startCapacityPeer } from './capacity-ssh-peer.mjs';
+
+const args = process.argv.slice(2);
+const scyllaBoard = args[0] === '--scylla-board';
+const [binary, web, reportPath] = scyllaBoard ? args.slice(1) : args;
+assert.ok(binary && web && reportPath, 'Usage: hub-capacity.mjs HUB_BINARY WEB_DIST REPORT.json');
+const dsn = process.env.MANTIS_CAPACITY_POSTGRES_DSN;
+const schemaMode = process.env.MANTIS_POSTGRES_SCHEMA_MODE || 'auto';
+const sshPeer = process.env.MANTIS_CAPACITY_SSH_PEER;
+const directDSN = process.env.MANTIS_CAPACITY_PEER_DSN;
+if (sshPeer) assert.ok(dsn && schemaMode === 'audit', 'Cross-host capacity requires the PostgreSQL runtime-role fixture');
+if (dsn) {
+  const target = new URL(dsn);
+  assert.equal(target.hostname, '127.0.0.1');
+  assert.equal(target.pathname, '/mantis_test_capacity');
+}
+const engine = dsn ? 'postgres' : 'sqlite';
+const project = 'capacity';
+const owner = randomBytes(32).toString('hex');
+const directory = await mkdtemp(join(tmpdir(), 'mantis-capacity-'));
+const children = [];
+const activeAgents = 20;
+const iterations = 64;
+const taskCount = 10_000;
+const archivedTasks = 8000;
+const boardSamples = 5;
+const ceilings = { writeP95: 50, boardP95: 500 };
+const digest = input => createHash('sha256').update(input).digest('hex');
+let peerHub;
+
+async function start(instance) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('MANTIS_')));
+  const args = ['serve', '-driver', engine, '-listen', '127.0.0.1:0', '-print-address', '-web-dir', resolve(web)];
+  if (!dsn) args.push('-db', join(directory, 'capacity.sqlite'));
+  const child = spawn(resolve(binary), args, { env: { ...env, MANTIS_OWNER_TOKEN: owner, MANTIS_POSTGRES_DSN: dsn ?? '',
+    MANTIS_POSTGRES_SCHEMA_MODE: schemaMode, MANTIS_TENANT_ID: 'capacity-fixture', MANTIS_INSTANCE_ID: instance }, stdio: ['ignore', 'pipe', 'pipe'] });
+  children.push(child);
+  const out = createInterface({ input: child.stdout });
+  let diagnostic = '';
+  child.stderr.on('data', data => { diagnostic = (diagnostic + data).slice(-1024); });
+  const [address] = await Promise.race([once(out, 'line', { signal: AbortSignal.timeout(15000) }), once(child, 'exit')]);
+  assert.match(String(address), /^127\.0\.0\.1:\d+$/, diagnostic);
+  return 'http://' + address;
+}
+
+async function call(root, path, input, token = owner, timeout = 15000) {
+  const method = input === undefined ? 'GET' : 'POST';
+  let r;
+  try {
+    r = await fetch(root + '/api/hub/v1' + path, {
+      method,
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: input === undefined ? undefined : JSON.stringify(input),
+      signal: AbortSignal.timeout(timeout),
+    });
+  } catch (error) {
+    throw new Error(`${method} ${path} failed with ${error.name}`, { cause: error });
+  }
+  assert.equal(r.status, 200, path + ' returned HTTP ' + r.status);
+  return r.json();
+}
+
+async function seed(root, credential = owner) {
+  await call(root, '/projects', { id: project }, credential);
+  // The large ScyllaDB setup writes are outside the measured browser samples.
+  const seedTimeout = scyllaBoard ? 45000 : 15000;
+  for (let start = 0; start < archivedTasks; start += 1000) {
+    const entries = Array.from({ length: 1000 }, (_, index) => ({
+      key: '1.' + (start + index + 1), title: 'Capacity archived task ' + (start + index + 1),
+      fingerprint: digest('archived-' + (start + index)), done: true,
+    }));
+    await call(root, '/openspec/import', { project, change: 'archive-' + start, entries }, credential, seedTimeout);
+  }
+  const active = [];
+  for (let start = 0; start < taskCount - archivedTasks; start += 500) {
+    const tasks = Array.from({ length: 500 }, (_, index) => ({
+      ref: 'item-' + index, title: 'Capacity ready task ' + (start + index + 1),
+    }));
+    const page = await call(root, '/tasks/create-batch', { project, request_id: 'capacity-' + start, tasks }, credential, seedTimeout);
+    active.push(...page.tasks.map(item => item.task.id));
+  }
+  return active;
+}
+
+function latency(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const pct = n => Math.round(sorted[Math.ceil(n * sorted.length) - 1] * 10) / 10;
+  return { p50_ms: pct(0.5), p95_ms: pct(0.95), max_ms: pct(1) };
+}
+
+async function measureWrites(roots, tasks) {
+  const ids = await Promise.all(Array.from({ length: activeAgents }, (_, agent) =>
+    call(roots[agent % roots.length], '/agents', { project, name: 'Capacity Agent ' + agent, scope: 'write' })));
+  const measurements = [];
+  const started = performance.now();
+  await Promise.all(ids.map(async (agent, index) => {
+    const instance = index % roots.length;
+    const root = roots[instance];
+    async function write(command, path, body) {
+      const begin = performance.now();
+      try {
+        const result = await call(root, path, body, agent.token);
+        measurements.push({ instance, command, elapsed: performance.now() - begin, ok: true });
+        return result;
+      } catch (error) {
+        measurements.push({ instance, command, elapsed: performance.now() - begin, ok: false, error: error.message.split('\n')[0] });
+        return undefined;
+      }
+    }
+    for (let round = 0; round < iterations / 4; round++) {
+      const ref = { project, task_id: tasks[round * activeAgents + index] };
+      const lease = await write('claim', '/tasks/claim', { ...ref, request_id: 'capacity-claim-' + round });
+      if (!lease) continue;
+      const params = { ...ref, claim_token: lease.claim_token, lease_generation: lease.lease_generation };
+      await write('heartbeat', '/tasks/heartbeat', params);
+      await write('snapshot', '/tasks/snapshot', { ...params, snapshot: { next_step: 'Check fixture evidence', branch: 'dev' } });
+      await write('handoff', '/tasks/handoff', { ...params, to_status: 'review', note: 'Fixture submitted', request_id: 'capacity-handoff-' + round });
+    }
+  }));
+  const elapsed_ms = Math.round(performance.now() - started);
+  const successful = measurements.filter(item => item.ok);
+  const commands = Object.fromEntries(['claim', 'heartbeat', 'snapshot', 'handoff'].map(command => {
+    const attempted = measurements.filter(item => item.command === command);
+    const passed = attempted.filter(item => item.ok);
+    return [command, { attempted: attempted.length, passed: passed.length, ...latency(passed.map(item => item.elapsed)) }];
+  }));
+  const by_instance = roots.map((_, instance) => {
+    const attempted = measurements.filter(item => item.instance === instance);
+    const passed = attempted.filter(item => item.ok);
+    return { attempted: attempted.length, passed: passed.length, ...latency(passed.map(item => item.elapsed)) };
+  });
+  return { attempted: measurements.length, passed: successful.length, expected: activeAgents * iterations, elapsed_ms,
+    ...latency(successful.map(item => item.elapsed)), commands, by_instance, failures: measurements.filter(item => !item.ok) };
+}
+
+async function measureBoard(root, token) {
+  const spki = process.env.MANTIS_CAPACITY_TLS_SPKI;
+  if (scyllaBoard) assert.match(spki ?? '', /^[A-Za-z0-9+/]{43}=$/, 'Expected the dedicated fixture certificate hash');
+  const browser = await chromium.launch({ headless: true,
+    ...(scyllaBoard ? { args: [`--ignore-certificate-errors-spki-list=${spki}`] } : {}) });
+  const samples = [];
+  const requests = [];
+  try {
+    for (let sample = 0; sample < boardSamples; sample++) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      try {
+        const failures = [];
+        page.on('response', response => {
+          if (response.status() >= 400) failures.push(`${response.status()} ${new URL(response.url()).pathname}`);
+        });
+        page.on('requestfailed', request => {
+          failures.push(`${request.failure()?.errorText} ${new URL(request.url()).pathname}`);
+        });
+        await page.goto(root);
+        await page.getByLabel('访问 Token').fill(token);
+        const connect = page.getByRole('button', { name: '连接', exact: true });
+        await connect.evaluate(button => button.addEventListener('click', () => performance.mark('capacity-login'), { once: true }));
+        await connect.click();
+        try {
+          await page.waitForFunction(() => {
+            const article = document.querySelector('section[aria-label="待办"] article');
+            if (!article) return false;
+            const { top, height } = article.getBoundingClientRect();
+            return top < innerHeight && height > 0;
+          }, undefined, { timeout: 20000 });
+        } catch (error) {
+          const alerts = await page.getByRole('alert').allTextContents();
+          throw new Error(`Board sample ${sample + 1} did not render. Alerts: ${JSON.stringify(alerts)}. Requests: ${JSON.stringify(failures)}.`, { cause: error });
+        }
+        samples.push(await page.evaluate(async () => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          return Math.round(performance.now() - performance.getEntriesByName('capacity-login')[0].startTime);
+        }));
+        if (scyllaBoard) {
+          requests.push(await page.evaluate(() => performance.getEntriesByType('resource')
+            .filter(entry => entry.name.includes('/api/hub/v1/') && entry.responseEnd > 0)
+            .map(entry => ({ api: new URL(entry.name).pathname, elapsed_ms: Math.round(entry.duration) }))));
+        }
+        if (sample === boardSamples - 1) {
+          await page.getByRole('combobox', { name: '计划筛选' }).waitFor({ state: 'visible' });
+          const done = page.getByRole('region', { name: '已完成', exact: true });
+          const cards = await done.getByRole('article').count();
+          const before = await done.getByRole('article').first().getAttribute('aria-label');
+          await done.getByRole('button', { name: '已完成下一页', exact: true }).click();
+          const after = await done.getByRole('article').first().getAttribute('aria-label');
+          assert.notEqual(after, before);
+          await done.getByRole('button', { name: '已完成上一页', exact: true }).click();
+          assert.equal(await done.getByRole('article').first().getAttribute('aria-label'), before);
+          const search = page.getByRole('textbox', { name: '搜索任务' });
+          await search.fill('Capacity archived task 8000');
+          await done.getByRole('article', { name: /Capacity archived task 8000/ }).waitFor({ state: 'visible' });
+          return { samples, ...latency(samples), first_render_done_cards: cards, paging_verified: true, full_search_verified: true,
+            ...(scyllaBoard ? { first_render_requests: requests } : {}) };
+        }
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+async function verifyScyllaBoard() {
+  const endpoint = new URL(process.env.MANTIS_CAPACITY_SCYLLA_ENDPOINT);
+  assert.equal(endpoint.href, endpoint.origin + '/');
+  assert.equal(endpoint.hostname, '127.0.0.1');
+  assert.equal(endpoint.protocol, 'https:');
+  const root = endpoint.origin;
+  const credential = process.env.MANTIS_CAPACITY_SCYLLA_OWNER;
+  assert.ok(credential?.length >= 32, 'Supply the isolated fixture Owner credential');
+  const topology = JSON.parse(await readFile(process.env.MANTIS_CAPACITY_SCYLLA_TOPOLOGY, 'utf8'));
+  assert.ok(topology.tls_verified && topology.schema_agreement && topology.keyspace_replication_verified);
+  assert.deepEqual([topology.reported_members, topology.reported_racks, topology.replication_factor], [3, 3, 3]);
+  const identity = await call(root, '/storage/identity', undefined, credential);
+  assert.equal(identity.engine, 'scylladb');
+  assert.equal(identity.engine_version, topology.engine_version);
+  assert.equal(identity.schema_version, identity.target_version);
+  await seed(root, credential);
+  const snapshot = await call(root, `/projects/${project}/snapshot`, undefined, credential);
+  assert.equal(snapshot.tasks.length, taskCount);
+  assert.equal(snapshot.tasks.filter(task => task.status === 'done').length, archivedTasks);
+  assert.equal(snapshot.tasks.filter(task => task.status === 'todo').length, taskCount - archivedTasks);
+  const reader = await call(root, '/agents', { project, name: 'Capacity board reader', scope: 'read' }, credential);
+  const credentials = `/agents/${reader.agent_id}/credentials`;
+  const unused = (await call(root, credentials, undefined, credential)).items.find(row => !row.independent);
+  assert.equal(unused.last_used_at, undefined, 'The browser fixture must start with an unused reader credential');
+  const board = await measureBoard(root, reader.token);
+  const observed = (await call(root, credentials, undefined, credential)).items.find(row => row.token_id === unused.token_id);
+  assert.ok(Number.isFinite(Date.parse(observed.last_used_at)), 'Connecting the real browser did not record credential activity');
+  board.reader_activity_recorded = true;
+  const report = {
+    engine: identity.engine, engine_version: identity.engine_version, schema_version: identity.schema_version,
+    binary_sha256: digest(await readFile(resolve(binary))),
+    topology: 'scylladb-three-rack-tls-rf3-browser-one-host', storage_topology: topology,
+    machine: { platform: platform(), release: release(), cpu: cpus()[0].model, cores: cpus().length, memory_bytes: totalmem() },
+    fixture: { tasks: taskCount, done: archivedTasks, todo: taskCount - archivedTasks },
+    thresholds_ms: { boardP95: ceilings.boardP95 }, board,
+  };
+  await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  console.log(JSON.stringify(report));
+  assert.ok(board.first_render_done_cards <= 24, 'The completed column must paginate');
+  assert.ok(board.p95_ms < ceilings.boardP95, 'Visible task board must have p95 below 500 ms');
+}
+
+async function verifyHubCapacity() {
+  // Start serially so SQLite's first initializer completes before its peer opens the file.
+  const binarySHA = digest(await readFile(resolve(binary)));
+  const hostFingerprint = digest(hostname().toLowerCase());
+  const a = await start('capacity-a');
+  if (sshPeer) {
+    peerHub = await startCapacityPeer({ peer: sshPeer, controlPath: process.env.MANTIS_CAPACITY_SSH_CONTROL_PATH,
+      binary, web, dsn, directDSN, owner, digest, ownHostFingerprint: hostFingerprint, binarySHA });
+  }
+  const b = peerHub?.url ?? await start('capacity-b');
+  const tasks = await seed(a);
+  const identity = await call(a, '/storage/identity');
+  assert.deepEqual(await call(b, '/storage/identity'), identity);
+  const writes = await measureWrites([a, b], tasks);
+  const snapshot = await call(b, `/projects/${project}/snapshot`);
+  assert.equal(snapshot.tasks.length, taskCount);
+  const statuses = Object.fromEntries(['todo', 'doing', 'review', 'done', 'blocked'].map(status =>
+    [status, snapshot.tasks.filter(task => task.status === status).length]));
+  const reader = await call(a, '/agents', { project, name: 'Capacity board reader', scope: 'read' });
+  const board = await measureBoard(a, reader.token);
+  const peerBoard = peerHub ? await measureBoard(b, reader.token) : undefined;
+  const report = {
+    engine, engine_version: identity.engine_version, schema_version: identity.schema_version,
+    binary_sha256: binarySHA,
+    topology: peerHub ? 'two-hub-hosts-ssh-forwarded' : 'two-hub-processes-one-host',
+    machine: { platform: platform(), release: release(), cpu: cpus()[0].model, cores: cpus().length, memory_bytes: totalmem() },
+    ...(peerHub ? { peer_database_route: directDSN ? 'direct-lan-tls' : 'ssh-tunnel-tls', peer_database_tls_evidence: peerHub.databaseTLS,
+      nodes: [{ host_fingerprint: hostFingerprint, platform: platform(), architecture: arch() },
+      { host_fingerprint: peerHub.host_fingerprint, platform: peerHub.platform, architecture: peerHub.architecture }], peer_board: peerBoard } : {}),
+    ...(dsn ? { database_tls: new URL(dsn).searchParams.get('sslmode'), database_role: new URL(dsn).username, database_schema_mode: schemaMode,
+      database_synchronous_commit: process.env.MANTIS_CAPACITY_POSTGRES_SYNCHRONOUS_COMMIT,
+      pool_max_connections_per_hub: Number(new URL(dsn).searchParams.get('pool_max_conns')) }
+      : { journal: 'WAL' }),
+    fixture: { tasks: taskCount, statuses, agents: activeAgents, operations_per_agent: iterations },
+    thresholds_ms: ceilings,
+    writes, board,
+  };
+  await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
+  console.log(JSON.stringify(report));
+  assert.equal(writes.passed, writes.expected, 'Every Agent write must succeed');
+  const reviewedTasks = activeAgents * (iterations / 4);
+  assert.deepEqual(statuses, { todo: taskCount - archivedTasks - reviewedTasks, doing: 0, review: reviewedTasks, done: archivedTasks, blocked: 0 });
+  assert.ok(writes.p95_ms < ceilings.writeP95, 'Agent writes must have p95 below 50 ms');
+  assert.ok(board.p95_ms < ceilings.boardP95, 'Visible task board must have p95 below 500 ms');
+  assert.ok(board.first_render_done_cards <= 24, 'The completed column must paginate');
+  if (peerBoard) {
+    assert.ok(writes.by_instance.every(node => node.p95_ms < ceilings.writeP95), 'Each Hub must meet the write latency target');
+    assert.ok(peerBoard.p95_ms < ceilings.boardP95, 'Peer task board must meet the same latency target');
+    assert.ok(peerBoard.first_render_done_cards <= 24, 'The peer completed column must paginate');
+  }
+}
+
+try {
+  if (scyllaBoard) await verifyScyllaBoard();
+  else await verifyHubCapacity();
+} finally {
+  try {
+    await peerHub?.close();
+  } finally {
+    await Promise.all(children.map(child => {
+      if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+      const done = once(child, 'exit');
+      child.kill('SIGTERM');
+      const timer = setTimeout(() => child.kill('SIGKILL'), 6000);
+      return done.finally(() => clearTimeout(timer));
+    }));
+    await rm(directory, { recursive: true });
+  }
+}

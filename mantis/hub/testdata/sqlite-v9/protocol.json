@@ -1,0 +1,577 @@
+{
+  "source": "88634e43ff50054346a93057056b5f0da071f7ca",
+  "schema_version": 9,
+  "mcp": {
+    "server_info": {
+      "name": "mantis-hub",
+      "version": "0.1.0"
+    },
+    "tools": [
+      {
+        "name": "get_document",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "change": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "project",
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "get_resume_context",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project",
+            "task_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "get_rules",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "handoff",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "claim_token": {
+              "type": "string"
+            },
+            "to_status": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            },
+            "snapshot": {
+              "type": [
+                "null",
+                "object"
+              ],
+              "properties": {
+                "next_step": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "commit": {
+                  "type": "string"
+                },
+                "artifacts": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "next_step"
+              ],
+              "additionalProperties": false
+            },
+            "claim_next": {
+              "type": "boolean"
+            },
+            "request_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project",
+            "task_id",
+            "claim_token",
+            "to_status",
+            "note",
+            "request_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "heartbeat",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "claim_token": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project",
+            "task_id",
+            "claim_token"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "list_documents",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "change": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "list_plans",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "deps_unblock_on": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "deps_unblock_on"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "list_projects",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "list_tasks",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "change": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "memory_history",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "memory_put",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "expected_version": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "claim_token": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project",
+            "body"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "memory_search",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "next_task",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "change": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "put_document",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "change": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "content": {
+              "type": "string"
+            },
+            "claim_token": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project",
+            "name",
+            "media_type",
+            "content"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "review_task",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "verdict": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            },
+            "expected_submission_revision": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "review_request_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "project",
+            "task_id",
+            "verdict"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "save_snapshot",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "task_id": {
+              "type": "string"
+            },
+            "claim_token": {
+              "type": "string"
+            },
+            "snapshot": {
+              "type": "object",
+              "properties": {
+                "next_step": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "commit": {
+                  "type": "string"
+                },
+                "artifacts": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "next_step"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "project",
+            "task_id",
+            "claim_token",
+            "snapshot"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "whoami",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "machine": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "rest": {
+    "/api/hub/v1/whoami": {
+      "agent_id": "owner",
+      "name": "Owner",
+      "owner": true
+    },
+    "/api/hub/v1/projects": [
+      {
+        "id": "baseline",
+        "deps_unblock_on": "done"
+      }
+    ],
+    "/api/hub/v1/projects/baseline/tasks": [
+      {
+        "id": "t_24f099053bcc2cb7d7352df5926fe770d205fef4e1284f9e86c35cd1f6893b04",
+        "project": "baseline",
+        "change": "golden",
+        "spec_key": "1.1",
+        "title": "Approved task",
+        "status": "done",
+        "attempt": 1,
+        "submission_revision": 1,
+        "spec_sync_status": "pending",
+        "priority": 0
+      },
+      {
+        "id": "t_e15a0063256e936a789fd5d22a31675f49ae6b8c8fe82803cd8031b74ef6ced1",
+        "project": "baseline",
+        "change": "golden",
+        "spec_key": "1.2",
+        "title": "Ready downstream task",
+        "status": "todo",
+        "attempt": 0,
+        "priority": 0,
+        "dependencies": [
+          {
+            "id": "t_24f099053bcc2cb7d7352df5926fe770d205fef4e1284f9e86c35cd1f6893b04",
+            "change": "golden",
+            "spec_key": "1.1",
+            "title": "Approved task",
+            "status": "done",
+            "satisfied": true
+          }
+        ]
+      }
+    ],
+    "/api/hub/v1/projects/baseline/tasks/t_24f099053bcc2cb7d7352df5926fe770d205fef4e1284f9e86c35cd1f6893b04": {
+      "id": "t_24f099053bcc2cb7d7352df5926fe770d205fef4e1284f9e86c35cd1f6893b04",
+      "project": "baseline",
+      "change": "golden",
+      "spec_key": "1.1",
+      "title": "Approved task",
+      "status": "done",
+      "attempt": 1,
+      "submission_revision": 1,
+      "spec_sync_status": "pending",
+      "priority": 0,
+      "snapshot_author": "a_b0b5c66fa2251b0e4257d08e0af27936e69bc35e79a2abf88e4d79e6e4a62181",
+      "snapshot": {
+        "next_step": "Verify the implementation",
+        "branch": "synthetic-work"
+      },
+      "notes": [
+        {
+          "id": 1,
+          "author": "a_b0b5c66fa2251b0e4257d08e0af27936e69bc35e79a2abf88e4d79e6e4a62181",
+          "kind": "handoff",
+          "body": "Synthetic review evidence",
+          "created_at": "2026-12-01T06:25:46.166Z"
+        },
+        {
+          "id": 2,
+          "author": "owner",
+          "kind": "review_approve",
+          "body": "Owner verdict: approve",
+          "created_at": "2026-12-01T06:25:46.168Z"
+        }
+      ]
+    }
+  }
+}

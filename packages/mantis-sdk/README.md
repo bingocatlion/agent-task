@@ -4,6 +4,8 @@
 
 参考 miniApp console SDK 的实例隔离、凭证提供器、公共请求处理和业务模块分层。客户端只持有当前服务配置，调用方负责登录和凭证存储。
 
+签发独立凭证时，可向 `hub.issueAgentCredential` 传入最后一个可选参数 `requestId`，或在 `hub.issueResourceCredential` 的输入中提供 `request_id`。中断后以相同的 Owner 凭证、请求 ID 和参数重试，恢复仍有效的原凭证。
+
 ## 接入浏览器
 
 ```ts
@@ -53,6 +55,15 @@ await sdk.hub.whoami();
 `sdk.hub` 提供项目、任务、时间线、审核、Agent 在线状态、计划和记忆检索。Hub 请求使用 Hub 的 Owner 或 Agent Token。上游执行任务通过 `sdk.platform.tasks` 管理。其它已上线端点可使用 `sdk.http.json<T>()` 调用。
 
 服务端集成可用 `sdk.platform.runs.dispatch()` 提交已持久化的派发键与目标，响应丢失后用 `runs.byDispatchKey(projectId, key)` 查询。两项接口均核对响应的项目。Hub 和执行平台分开部署时，用各自地址与凭证初始化独立客户端。
+
+## 记忆版本
+
+```ts
+const ref = { project: "demo", scope: "project", key: "bugfix/retry" } as const;
+const note = await sdk.hub.memory({ ...ref, version: 2 });
+```
+
+`putMemory` 使用 `expected_version` 追加修订。调用 `deleteMemory` 时传入当前版本和由应用保存的 `request_id`，可使用相同请求重放删除回执。任务范围的写入和删除需提供当前租约参数。精确版本 Token 的读取请求需要明确传入 `version`。
 
 ## 运行事件
 

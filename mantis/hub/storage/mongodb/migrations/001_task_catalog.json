@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "version": 1,
+  "ledger": {
+    "name": "schema_migrations",
+    "id_type": "integer",
+    "required": {"sha256": "string", "state": "string", "prepared_at": "date"}
+  },
+  "collections": [
+    {"name": "projects", "id": {"tenant": "string", "project": "string"}, "required": {"unblock_on": "string", "event_cursor": "integer"}},
+    {"name": "credentials", "id": {"tenant": "string", "digest": "string"}, "required": {"actor": "string", "channel": "string", "active": "bool"}},
+    {"name": "agents", "id": {"tenant": "string", "actor": "string"}, "required": {"name": "string", "active": "bool"}},
+    {"name": "project_grants", "id": {"tenant": "string", "project": "string", "actor": "string"}, "required": {"scope": "string", "active": "bool"}},
+    {"name": "plans", "id": {"tenant": "string", "project": "string", "change": "string"}},
+    {"name": "tasks", "id": {"tenant": "string", "project": "string", "task": "string"}, "required": {"value": "object", "position": "integer"}},
+    {"name": "task_dependencies", "id": {"tenant": "string", "project": "string", "task": "string", "prerequisite": "string"}},
+    {"name": "project_events", "id": {"tenant": "string", "project": "string", "cursor": "integer"}, "required": {"value": "object"}},
+    {"name": "command_receipts", "id": {"tenant": "string", "project": "string", "principal": "string", "kind": "string", "request": "string"}, "required": {"fingerprint": "string", "count": "integer"}},
+    {"name": "task_receipt_items", "id": {"receipt": "object", "ordinal": "integer"}, "required": {"value": "object"}}
+  ],
+  "indexes": [
+    {"collection": "project_events", "name": "project_event_cursor", "keys": ["_id.tenant", "_id.project", "_id.cursor"]},
+    {"collection": "task_receipt_items", "name": "task_receipt_order", "keys": ["_id.receipt", "_id.ordinal"]}
+  ]
+}

@@ -10,10 +10,17 @@ export function TeamWorkspace() {
   const [address, setAddress] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
   const opening = useRef(false);
   const title = t("团队工作台", "Team workspace");
   return <>
-    <Button onClick={() => { setError(""); setOpen(true); }}>{title}</Button>
+    <Button disabled={reading} onClick={async () => {
+      setError("");
+      setReading(true);
+      try { setAddress((await invoke<string | null>("stored_team_workspace")) ?? ""); }
+      catch (failure) { setAddress(""); setError(String(failure)); }
+      finally { setReading(false); setOpen(true); }
+    }}>{title}</Button>
     <Dialog open={open} fullWidth maxWidth="sm" aria-labelledby="team-workspace-title" onClose={busy ? undefined : () => setOpen(false)}>
       <Stack component="form" onSubmit={async event => {
         event.preventDefault();

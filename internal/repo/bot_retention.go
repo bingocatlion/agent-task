@@ -13,7 +13,8 @@ import (
 //   - Body: message and reply text, rendered notification content, frozen
 //     write drafts and the native CLI logs of Bot turns are removed. The row
 //     stays for audit and can no longer be sent or executed again.
-//   - Record: the row itself is deleted.
+//   - Record: the row is deleted, or minimized to a Hub event receipt
+//     when the row is required to prevent replay from delivering again.
 //
 // Only terminal states are touched. Interactions in queued, running, ready,
 // sending or reply_unknown, notifications that are pending, sending,
@@ -34,6 +35,7 @@ type BotRetentionPolicy struct {
 type BotRetentionResult struct {
 	InteractionBodies, Interactions int64
 	DeliveryBodies, Deliveries      int64
+	HubReceiptsArchived             int64
 	DraftsExpired                   int64
 	DraftBodies, Drafts             int64
 	NativeMappings                  int64
@@ -43,7 +45,7 @@ type BotRetentionResult struct {
 }
 
 func (r BotRetentionResult) Total() int64 {
-	return r.InteractionBodies + r.Interactions + r.DeliveryBodies + r.Deliveries + r.DraftsExpired + r.DraftBodies + r.Drafts + r.NativeMappings + r.ClarifyBodies + r.ClarifySessions + r.ChatOrigins
+	return r.InteractionBodies + r.Interactions + r.DeliveryBodies + r.Deliveries + r.HubReceiptsArchived + r.DraftsExpired + r.DraftBodies + r.Drafts + r.NativeMappings + r.ClarifyBodies + r.ClarifySessions + r.ChatOrigins
 }
 
 var (
@@ -98,6 +100,7 @@ func (r *BotRetentionResult) Add(o BotRetentionResult) {
 	r.Interactions += o.Interactions
 	r.DeliveryBodies += o.DeliveryBodies
 	r.Deliveries += o.Deliveries
+	r.HubReceiptsArchived += o.HubReceiptsArchived
 	r.DraftsExpired += o.DraftsExpired
 	r.DraftBodies += o.DraftBodies
 	r.Drafts += o.Drafts

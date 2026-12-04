@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "version": 25,
+  "collections": [
+    {
+      "name": "rule_sync_states",
+      "id": {"tenant": "string", "project": "string", "repository": "string", "principal": "string", "machine": "string", "workspace": "string", "target": "string"},
+      "required": {"value": "object"}
+    }
+  ],
+  "indexes": [
+    {"collection": "rule_sync_states", "name": "rule_sync_workspace", "keys": ["_id.tenant", "_id.project", "_id.repository", "_id.principal", "_id.machine", "_id.workspace", "_id.target"]},
+    {"collection": "rule_sync_states", "name": "rule_sync_project_recent", "keys": ["_id.tenant", "_id.project", "value.syncedat", "_id.repository", "_id.principal", "_id.machine", "_id.workspace", "_id.target"], "descending": ["value.syncedat"], "non_unique": true},
+    {"collection": "rule_sync_states", "name": "rule_sync_principal_recent", "keys": ["_id.tenant", "_id.project", "_id.principal", "value.syncedat", "_id.repository", "_id.machine", "_id.workspace", "_id.target"], "descending": ["value.syncedat"], "non_unique": true}
+  ]
+}

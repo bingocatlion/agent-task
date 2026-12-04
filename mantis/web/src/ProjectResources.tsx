@@ -1,34 +1,98 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Box, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from "@mui/material";
-import type { HubApi, HubDocument, HubDocumentScope, HubEffectiveRules, HubPlan, HubRuleTarget, HubTask } from "@mantis/sdk";
+import { Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import type { HubApi, HubDocument, HubDocumentScope, HubEffectiveRules, HubPlan, HubRuleSyncOverview, HubRuleTarget, HubTask } from "@mantis/sdk";
+import { RuleManagementPanel, ruleManagementLabel } from "./RuleManagementPanel";
 
-export function RulesPanel({ api, project }: { api: HubApi; project: string }) {
+const syncStates = {
+  current: { label: "已同步", color: "success" },
+  out_of_date: { label: "规则已过期", color: "warning" },
+  unavailable: { label: "无法核对", color: "default" },
+} as const;
+
+export function RulesPanel({ api, project, owner, ruleEvent }: { api: HubApi; project: string; owner: boolean; ruleEvent?: number }) {
   const [target, setTarget] = useState<HubRuleTarget>("codex");
   const [rules, setRules] = useState<HubEffectiveRules>();
   const [error, setError] = useState("");
+  const [statuses, setStatuses] = useState<HubRuleSyncOverview[]>();
+  const [statusError, setStatusError] = useState("");
+  const [manage, setManage] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    setRules(undefined);
-    setError("");
-    api.projectRules(project, target, { signal: controller.signal })
-      .then((result) => { if (!controller.signal.aborted) setRules(result); })
-      .catch((err: unknown) => { if (!controller.signal.aborted) setError(message(err)); });
-    return () => controller.abort();
-  }, [api, project, target]);
+    const { signal } = controller;
+    let timer: number | undefined;
+    async function refresh() {
+      await Promise.all([
+        api.projectRules(project, target, { signal }).then((result) => {
+          if (!signal.aborted) { setRules(result); setError(""); }
+        }).catch((err: unknown) => {
+          if (!signal.aborted) { setRules(undefined); setError(message(err)); }
+        }),
+        api.projectRuleSyncStatuses(project, { signal }).then((result) => {
+          if (!signal.aborted) { setStatuses(result); setStatusError(""); }
+        }).catch((err: unknown) => {
+          if (!signal.aborted) { setStatuses(undefined); setStatusError(message(err)); }
+        }),
+      ]);
+      if (!signal.aborted) timer = window.setTimeout(refresh, 10_000);
+    }
+    void refresh();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [api, project, ruleEvent, target]);
+  const workspaces = statuses?.filter(({ receipt }) => receipt.target === target);
+  const staleCount = workspaces?.filter(({ state }) => state === "out_of_date").length ?? 0;
 
   return (
     <Stack spacing={1.5}>
       <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-        <TextField select label="规则目标" size="small" value={target} onChange={(event) => setTarget(event.target.value as HubRuleTarget)}>
+        <TextField select label="规则目标" size="small" value={target} onChange={(event) => {
+          setRules(undefined);
+          setError("");
+          setTarget(event.target.value as HubRuleTarget);
+        }}>
           <MenuItem value="codex">Codex</MenuItem>
           <MenuItem value="claude">Claude Code</MenuItem>
           <MenuItem value="cursor">Cursor</MenuItem>
         </TextField>
         {rules && <Typography variant="body2">{rules.filename}</Typography>}
+        <Button size="small" onClick={() => setManage(true)} sx={{ ml: "auto" }}>{ruleManagementLabel}</Button>
       </Stack>
       {error && <Alert severity="error">{error}</Alert>}
-      {rules?.rules.length === 0 && <Typography color="text.secondary">本项目尚未绑定规则。</Typography>}
-      {rules?.rules.map((rule) => (
+      {staleCount > 0 && <Alert severity="warning">{staleCount} 个工作区的规则已过期。请在对应工作区运行 <code>mantis-hub rules-sync -project {project} -target {target}</code>。</Alert>}
+      <Stack spacing={1} component="section" aria-label="工作区规则同步">
+        {statusError && <Alert severity="error">无法读取工作区规则同步状态。{statusError}</Alert>}
+        {workspaces?.length === 0 && <Typography color="text.secondary">此客户端暂无工作区同步回执。</Typography>}
+        {workspaces?.map(({ receipt, state }) => (
+          <Card variant="outlined" key={JSON.stringify([receipt.principal, receipt.machine, receipt.workspace_id, receipt.repository_id])}>
+            <CardContent>
+              <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { sm: "center" }, justifyContent: "space-between" }}>
+                <Box>
+                  <Typography variant="subtitle2">{receipt.machine}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+                    {receipt.principal} · {receipt.workspace_id.slice(0, 12)} · {new Date(receipt.synced_at).toLocaleString()}
+                    {receipt.repository_id && <> · {receipt.repository_id}</>}
+                    {receipt.claude_mode && <> · {receipt.claude_mode}</>}
+                  </Typography>
+                </Box>
+                <Chip label={syncStates[state].label} color={syncStates[state].color} size="small" />
+              </Stack>
+            </CardContent>
+          </Card>
+        ))}
+      </Stack>
+      {rules && !rules.blocks?.length && rules.rules.length === 0 && <Typography color="text.secondary">本项目尚未绑定规则。</Typography>}
+      {rules?.blocks?.length ? (
+        <Card variant="outlined">
+          <CardContent>
+            <Typography variant="subtitle2">生效规则</Typography>
+            <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", my: 0.5 }}>{rules.content}</Typography>
+            {rules.blocks.map((block) => (
+              <Typography key={block.logical_path} variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                {block.logical_path} · {block.sources.map((source) => source.rule_set ? `${source.rule_set}@${source.release} / v${source.version}` : `项目覆盖 v${source.version}`).join(" · ")}
+              </Typography>
+            ))}
+          </CardContent>
+        </Card>
+      ) : rules?.rules.map((rule) => (
         <Card variant="outlined" key={rule.slug}>
           <CardContent>
             <Typography variant="subtitle2">{rule.slug} · v{rule.version}</Typography>
@@ -36,6 +100,7 @@ export function RulesPanel({ api, project }: { api: HubApi; project: string }) {
           </CardContent>
         </Card>
       ))}
+      {manage && <RuleManagementPanel api={api} project={project} owner={owner} ruleEvent={ruleEvent} close={() => setManage(false)} />}
     </Stack>
   );
 }

@@ -56,17 +56,25 @@ func (h *notificationHandlers) managed(c *gin.Context, bot domain.NotificationBo
 		return false
 	}
 	project, _ := h.repo.Project(bot.ProjectID)
-	if bot.OwnerID == user.ID || project.OwnerID == user.ID {
+	if canManageNotificationBot(project, bot, user.ID) {
 		return true
-	}
-	for _, m := range project.Members {
-		if m.UserID == user.ID && strings.EqualFold(strings.TrimSpace(m.Role), "maintainer") {
-			return true
-		}
 	}
 	c.JSON(403, gin.H{"error": "只有创建者或项目管理员可以修改机器人和发送测试通知"})
 	return false
 }
+
+func canManageNotificationBot(project domain.Project, bot domain.NotificationBot, userID int64) bool {
+	if bot.OwnerID == userID || project.OwnerID == userID {
+		return true
+	}
+	for _, member := range project.Members {
+		if member.UserID == userID && strings.EqualFold(strings.TrimSpace(member.Role), "maintainer") {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *notificationHandlers) find(c *gin.Context, write bool) (domain.NotificationBot, bool) {
 	bot, err := h.repo.NotificationBot(c.Param("id"))
 	if err != nil {

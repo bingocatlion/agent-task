@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+func (s *Schema) BeginRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, platform string, cancel bool) (storage.Dispatch, error) {
+	var out storage.Dispatch
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
+		if err != nil {
+			return err
+		}
+		d, err := loadControlledRunnerDispatch(ctx, tx, ref)
+		out = d.Dispatch
+		if err != nil {
+			return err
+		}
+		if d.Target == nil || d.Target.BaseURL != platform {
+			return claimFault("CONFLICT", "The saved dispatch binding does not match the configured platform.")
+		}
+		if !cancel || d.Terminal() || d.CancelRequested {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE mantis.runner_dispatches SET cancel_requested=true
+			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID); err != nil {
+			return err
+		}
+		out.CancelRequested = true
+		_, err = appendTaskEvent(ctx, tx, ref.ProjectKey, d.TaskID, owner.id, "dispatch_cancel_requested", d.Status, now)
+		return err
+	})
+	return out, keyedCommandError(ref.RequestID, err)
+}
+
+func (s *Schema) ApplySettledRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, action string, verified storage.Dispatch) (storage.Dispatch, error) {
+	var out storage.Dispatch
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
+		if err != nil {
+			return err
+		}
+		d, err := loadControlledRunnerDispatch(ctx, tx, ref)
+		out = d.Dispatch
+		if err != nil {
+			return err
+		}
+		if !d.Terminal() || d.Key != verified.Key || d.RunID != verified.RunID || d.Status != verified.Status ||
+			d.TaskID != verified.TaskID || d.Attempt != verified.Attempt {
+			return claimFault("CONFLICT", "The verified result no longer matches the saved dispatch.")
+		}
+		switch action {
+		case "release":
+			if !d.ReleasePending {
+				return nil
+			}
+			if err := releaseSettledRunnerOccupancy(ctx, tx, ref, d, owner.id, now); err != nil {
+				return err
+			}
+			out.ReleasePending = false
+			return nil
+		case "retry":
+			return requeueSettledRunnerTask(ctx, tx, ref, d, owner.id, now)
+		default:
+			return claimFault("VALIDATION", "A release or retry action is required.")
+		}
+	})
+	return out, keyedCommandError(ref.RequestID, err)
+}
+
+func loadControlledRunnerDispatch(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef) (runtimeRunnerDispatch, error) {
+	d, err := loadRunnerDispatch(ctx, tx, ref)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return d, claimFault("NOT_FOUND", "Runner dispatch not found in this project.")
+	}
+	if err == nil && !d.KeyedCreation() {
+		err = claimFault("CONFLICT", "The dispatch has no verifiable keyed platform association.")
+	}
+	return d, err
+}
+
+func releaseSettledRunnerOccupancy(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef, d runtimeRunnerDispatch, owner string, now time.Time) error {
+	updated, err := tx.Exec(ctx, `UPDATE mantis.tasks SET status='blocked',version=version+1,holder_id=NULL,claim_digest=NULL,lease_until=NULL
+		WHERE tenant_id=$1 AND project_id=$2 AND id=$3 AND status='doing' AND attempt=$4 AND lease_generation=$5 AND holder_id=$6`,
+		ref.Tenant, ref.Project, d.TaskID, d.Attempt, d.generation, d.agent)
+	if err != nil {
+		return err
+	}
+	if updated.RowsAffected() != 1 {
+		return claimFault("CONFLICT", "The task has advanced beyond this dispatch attempt.")
+	}
+	removed, err := tx.Exec(ctx, `DELETE FROM mantis.task_dispatch_occupancy WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3 AND attempt=$4`,
+		ref.Tenant, ref.Project, d.TaskID, d.Attempt)
+	if err != nil {
+		return err
+	}
+	if removed.RowsAffected() != 1 {
+		return claimFault("CONFLICT", "The original dispatch occupancy is missing.")
+	}
+	if _, err := tx.Exec(ctx, `UPDATE mantis.runner_dispatches SET release_pending=false
+		WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID); err != nil {
+		return err
+	}
+	_, err = appendTaskEvent(ctx, tx, ref.ProjectKey, d.TaskID, owner, "dispatch_occupancy_released", "blocked", now)
+	return err
+}
+
+func requeueSettledRunnerTask(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef, d runtimeRunnerDispatch, owner string, now time.Time) error {
+	if d.ReleasePending || (d.Status != "failed" && d.Status != "cancelled") {
+		return claimFault("CONFLICT", "Retry requires verified failed or cancelled execution and released occupancy.")
+	}
+	var status string
+	err := tx.QueryRow(ctx, `SELECT t.status FROM mantis.tasks t WHERE t.tenant_id=$1 AND t.project_id=$2 AND t.id=$3
+		AND t.attempt=$4 AND (t.lease_generation=$5 OR $6) AND `+noOccupation,
+		ref.Tenant, ref.Project, d.TaskID, d.Attempt, d.generation, d.sqliteCutover).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && status != "blocked" && status != "todo") {
+		return claimFault("CONFLICT", "The task has advanced beyond this dispatch attempt or remains occupied.")
+	}
+	if err != nil || status == "todo" {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE mantis.tasks SET status='todo',version=version+1 WHERE tenant_id=$1 AND project_id=$2 AND id=$3`,
+		ref.Tenant, ref.Project, d.TaskID); err != nil {
+		return err
+	}
+	_, err = appendTaskEvent(ctx, tx, ref.ProjectKey, d.TaskID, owner, "dispatch_retry_enabled", "todo", now)
+	return err
+}

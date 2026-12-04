@@ -3,6 +3,7 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -13,12 +14,15 @@ import (
 // VerifyCutoverContentKeys authenticates the source keys even when a stage
 // retry will reuse document and memory rows that were already copied.
 func (archive RuntimeArchive) VerifyCutoverContentKeys(ctx context.Context, keys *storage.ContentKeyring) error {
-	for _, registrations := range []map[contentKeyID]contentKeyDocument{archive.documentKeys, archive.memoryKeys} {
+	for _, registrations := range []map[contentKeyID]contentKeyDocument{archive.documentKeys, archive.memoryKeys, archive.planDrafts.keys, archive.planConflictKeys} {
 		if len(registrations) != 0 {
 			if err := verifyArchiveKnowledgeKeys(ctx, keys, registrations); err != nil {
 				return err
 			}
 		}
+	}
+	if len(archive.graphKeys) != 0 {
+		return verifyArchiveContentKeys(ctx, keys, archive.graphKeys, graphContentNamespace)
 	}
 	return nil
 }
@@ -38,6 +42,21 @@ func (archive RuntimeArchive) CutoverProjection(observed time.Time, keys *storag
 		History: storage.RuntimeArchiveHistory{Submissions: archive.Submissions, Checkpoints: archive.CheckpointHistory,
 			CommandReceipts: archive.CommandReceipts}}
 	maps.Copy(image.Unmapped, archive.Unmapped)
+	image.PlanDrafts = archive.planDrafts.cutoverTables(archive.Tenant, keys)
+	image.PlanConflicts = archive.planConflictTable(keys)
+	if len(archive.graphSnapshots) != 0 {
+		image.GraphSnapshotCount = len(archive.graphSnapshots)
+		image.GraphSourceKeyCount = len(archive.graphKeys)
+		image.OpenGraphs = func(ctx context.Context) (storage.CutoverGraphs, error) {
+			if archive.OpenGraphObject == nil {
+				return nil, errors.New("MongoDB graph cutover requires the original backup objects")
+			}
+			if err := verifyArchiveContentKeys(ctx, keys, archive.graphKeys, graphContentNamespace); err != nil {
+				return nil, err
+			}
+			return &mongoArchiveGraphStream{snapshots: archive.graphSnapshots, keys: keys, open: archive.OpenGraphObject}, nil
+		}
+	}
 	if len(archive.documents) != 0 {
 		image.OpenDocuments = func(ctx context.Context) (storage.CutoverDocuments, error) {
 			return archive.openDocuments(ctx, keys)
@@ -71,6 +90,7 @@ func (archive RuntimeArchive) CutoverProjection(observed time.Time, keys *storag
 	for _, project := range archive.Projects {
 		row := storage.RuntimeArchiveProject{Project: project.Project, Cursor: project.Cursor, LeaseClock: project.LeaseClock, DependencyVersion: project.DependencyVersion,
 			Repositories: project.Repositories, RepositoryRefs: project.RepositoryRefs, RuleVariables: project.RuleVariables, Events: project.Events,
+			GraphBuilds: project.GraphBuilds, GraphTargets: project.GraphTargets,
 			LegacyBindings: project.LegacyBindings, RuleBindings: project.RuleBindings, RuleOverrides: project.RuleOverrides}
 		for _, plan := range project.Plans {
 			plan.RuntimeArchivePlan.ImportVersion = int64(plan.ImportVersion)

@@ -39,6 +39,12 @@ type RuntimeArchive struct {
 	RuleSyncReceipts    []storage.RuntimeArchiveReceipt   `json:"-"`
 	RepositoryReceipts  []storage.RuntimeArchiveReceipt   `json:"-"`
 	Presence            []storage.RuntimeArchivePresence  `json:"-"`
+	planDrafts          mongoPlanArchive
+	planConflicts       []archivedPlanConflict
+	planConflictKeys    map[contentKeyID]contentKeyDocument
+	graphSnapshots      []graphSnapshotDocument
+	graphKeys           map[contentKeyID]contentKeyDocument
+	OpenGraphObject     func(context.Context, storage.SnapshotFile) (io.ReadCloser, error) `json:"-"`
 	documents           []documentRevision
 	documentKeys        map[contentKeyID]contentKeyDocument
 	documentReceipts    []storage.RuntimeArchiveReceipt
@@ -65,6 +71,8 @@ type RuntimeArchiveProject struct {
 	RuleOverrides     []storage.RuntimeArchiveRuleOverride `json:"-"`
 	Repositories      []storage.RuntimeRepository
 	RepositoryRefs    []storage.RuntimeArchiveRepositoryRefs `json:"-"`
+	GraphBuilds       []storage.RuntimeArchiveGraphBuild     `json:"-"`
+	GraphTargets      []storage.RuntimeArchiveGraphTarget    `json:"-"`
 	Plans             []RuntimeArchivePlan
 	Tasks             []RuntimeArchiveTask
 	Events            []storage.RuntimeProjectEvent
@@ -91,6 +99,9 @@ type archivedMongoProject struct {
 
 type mongoArchiveRows struct {
 	mongoRuleArchiveRows
+	planDrafts          mongoPlanArchive
+	planConflicts       map[planResourceID]archivedPlanConflict
+	graphArchive        mongoArchiveGraphs
 	tenant              string
 	digest              tenantCatalogDigest
 	projects            map[projectID]archivedMongoProject
@@ -141,7 +152,10 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 		return empty, storage.MigrationStatus{}, nil, errors.New("MongoDB runtime archive requires a valid tenant")
 	}
 	rows := mongoArchiveRows{mongoRuleArchiveRows: newMongoRuleArchiveRows(),
-		tenant: tenant, digest: newTenantCatalogDigest(tenant), projects: make(map[projectID]archivedMongoProject),
+		planDrafts:    newMongoPlanArchive(),
+		planConflicts: make(map[planResourceID]archivedPlanConflict),
+		graphArchive:  newMongoGraphArchive(),
+		tenant:        tenant, digest: newTenantCatalogDigest(tenant), projects: make(map[projectID]archivedMongoProject),
 		repositories: make(map[repositoryID]repositoryBinding), branchInventories: make(map[repositoryID]repositoryBranchInventory),
 		refPolicies: make(map[repositoryID]repositoryRefPolicy), repositoryReceipts: make(map[receiptID]taskResultReceipt),
 		plans: make(map[planID]planDocument), tasks: make(map[taskID]taskDocument),
@@ -228,6 +242,12 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 	if err := rows.projectMemories(ctx, &image); err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
 	}
+	if err := rows.projectPlanDrafts(ctx, &image); err != nil {
+		return empty, storage.MigrationStatus{}, nil, err
+	}
+	if err := rows.projectPlanConflicts(ctx, &image); err != nil {
+		return empty, storage.MigrationStatus{}, nil, err
+	}
 	if err := rows.projectMemoryFiles(ctx, &image); err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
 	}
@@ -242,6 +262,9 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 		return empty, storage.MigrationStatus{}, nil, err
 	}
 	if err := rows.projectRepositoryRefs(ctx, &image); err != nil {
+		return empty, storage.MigrationStatus{}, nil, err
+	}
+	if err := rows.projectGraphs(ctx, &image); err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
 	}
 	image.Presence, err = rows.projectPresence(ctx)
@@ -333,8 +356,24 @@ func (rows *mongoArchiveRows) visit(collection string, raw bson.Raw) error {
 		return collectArchiveRow(raw, rows.branchInventories, func(row repositoryBranchInventory) repositoryID { return row.ID })
 	case repositoryRefPolicyCollection:
 		return collectArchiveRow(raw, rows.refPolicies, func(row repositoryRefPolicy) repositoryID { return row.ID })
+	case graphBuildCollection:
+		return collectArchiveRow(raw, rows.graphArchive.builds, func(row graphBuildDocument) graphBuildID { return row.ID })
+	case graphTargetCollection:
+		return collectArchiveRow(raw, rows.graphArchive.targets, func(row graphTarget) graphTargetID { return row.ID })
+	case graphSnapshotCollection:
+		return collectArchiveRow(raw, rows.graphArchive.snapshots, func(row graphSnapshotDocument) graphSnapshotID { return row.ID })
+	case graphKeyCollection:
+		return collectArchiveRow(raw, rows.graphArchive.keys, func(row contentKeyDocument) contentKeyID { return row.ID })
 	case planCollection:
 		return collectArchiveRow(raw, rows.plans, func(row planDocument) planID { return row.ID })
+	case planPreviewCollection:
+		return collectArchiveRow(raw, rows.planDrafts.previews, func(row planPreviewDocument) planResourceID { return row.ID })
+	case planStageCollection:
+		return collectArchiveRow(raw, rows.planDrafts.stages, func(row planStageDocument) planResourceID { return row.ID })
+	case planBundlePartCollection:
+		return collectArchiveRow(raw, rows.planDrafts.parts, func(row planBundlePart) planBundlePartID { return row.ID })
+	case planConflictCollection:
+		return collectArchiveRow(raw, rows.planConflicts, func(row archivedPlanConflict) planResourceID { return row.Conflict.ID })
 	case taskCollection:
 		return collectArchiveRow(raw, rows.tasks, func(row taskDocument) taskID { return row.ID })
 	case checkpointCollection:
@@ -449,3 +488,21 @@ func collectArchiveRow[K comparable, V any](raw bson.Raw, dst map[K]V, coordinat
 	dst[key] = row
 	return nil
 }
+
+type archiveProjectionRows struct {
+	ctx  context.Context
+	rows []func() ([]any, error)
+	pos  int
+}
+
+func (r *archiveProjectionRows) Next() bool {
+	if r.ctx.Err() != nil || r.pos == len(r.rows) {
+		return false
+	}
+	r.pos++
+	return true
+}
+
+func (r *archiveProjectionRows) Values() ([]any, error) { return r.rows[r.pos-1]() }
+func (r *archiveProjectionRows) Err() error             { return r.ctx.Err() }
+func (r *archiveProjectionRows) Close() error           { return nil }

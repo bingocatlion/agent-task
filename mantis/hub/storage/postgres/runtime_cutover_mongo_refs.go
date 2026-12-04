@@ -15,6 +15,9 @@ func mongoStageRepositoryRefs(image storage.RuntimeArchive) (mongoStageProjectio
 		"command_receipts":              counts["repository_command_receipts"] + counts["repository_ref_policy_receipts"],
 	}}
 	for _, table := range tables {
+		if table.Name == "graph_publication_receipts" {
+			continue
+		}
 		if count := counts[table.Name]; count != 0 {
 			out.batches = append(out.batches, mongoStageBatch{table: table, count: count})
 		}

@@ -128,7 +128,7 @@ PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$po
 export MANTIS_POSTGRES_DSN
 MANTIS_POSTGRES_DSN=$(url mantis_test_cli)
 make -s -C "$repository" MANTIS_OUT="$work/bin" MANTIS_DB_DRIVER=postgres mantis-db-status |
-  jq -e '.version == 0 and .target_version == 50'
+  jq -e '.version == 0 and .target_version == 51'
 "$work/bin/mantis-hub" init -driver postgres >"$work/instance-a.log" 2>&1 &
 instance_a=$!
 "$work/bin/mantis-hub" init -driver postgres >"$work/instance-b.log" 2>&1 &
@@ -142,7 +142,7 @@ if [ "$startup_failed" != 0 ]; then
 fi
 make -s -C "$repository" MANTIS_OUT="$work/bin" MANTIS_DB_DRIVER=postgres mantis-db-upgrade
 make -s -C "$repository" MANTIS_OUT="$work/bin" MANTIS_DB_DRIVER=postgres mantis-db-status |
-  jq -e -c '. as $status | select(.version == 50 and (.history | length) == 50) |
+  jq -e -c '. as $status | select(.version == 51 and (.history | length) == 51) |
     {version: $status.version, history: [$status.history[] | {filename, origin, state, sha256}]}'
 
 cli_sql() {
@@ -172,9 +172,28 @@ for audit_mode in auto audit; do
 done
 test "$(cli_sql -c "$ledger_fingerprint")" = "$ledger_before"
 cli_sql -f "$repository/mantis/hub/storage/postgres/migrations/041_cutover_heartbeat_receipts.sql" >/dev/null
-"$work/bin/mantis-hub" db-status -driver postgres | jq -e '.version == 50 and (.history | length) == 50' >/dev/null
+"$work/bin/mantis-hub" db-status -driver postgres | jq -e '.version == 51 and (.history | length) == 51' >/dev/null
 test "$(cli_sql -c "$ledger_fingerprint")" = "$ledger_before"
 printf 'PostgreSQL auto and audit startup rejected a broadened SQL 041 receipt constraint without changing the ledger.\n'
+
+cli_sql <<'SQL' >/dev/null
+ALTER TABLE mantis.plan_import_conflicts
+  DROP CONSTRAINT plan_conflict_ciphertext_excludes_plaintext,
+  ADD CONSTRAINT plan_conflict_ciphertext_excludes_plaintext CHECK (true);
+SQL
+if "$work/bin/mantis-hub" db-status -driver postgres >"$work/conflict-catalog.log" 2>&1; then
+  printf 'PostgreSQL audit accepted drift in SQL 051 conflict protection.\n' >&2
+  exit 1
+fi
+grep -q 'OpenSpec conflict protection differs from the migration catalog' "$work/conflict-catalog.log"
+cli_sql <<'SQL' >/dev/null
+ALTER TABLE mantis.plan_import_conflicts
+  DROP CONSTRAINT plan_conflict_ciphertext_excludes_plaintext,
+  ADD CONSTRAINT plan_conflict_ciphertext_excludes_plaintext CHECK (message_ciphertext IS NULL OR message = '');
+SQL
+test "$(cli_sql -c "$ledger_fingerprint")" = "$ledger_before"
+"$work/bin/mantis-hub" db-status -driver postgres | jq -e '.version == 51 and (.history | length) == 51' >/dev/null
+printf 'PostgreSQL SQL 051 audit rejected drift in conflict protection without changing the ledger.\n'
 
 if "$work/bin/mantis-hub" serve -driver postgres -db "$work/forbidden.sqlite" >"$work/serve.log" 2>&1; then
   printf 'The PostgreSQL runtime accepted a SQLite database path\n' >&2

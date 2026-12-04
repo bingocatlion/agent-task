@@ -24,12 +24,12 @@ var cutoverPlanTables = []struct {
 	{"bundle_stage_files", cutoverProjection{"plan_stage_files", "project_id change_key stage_id path content",
 		`SELECT s.project,s.change_key,f.stage_id,f.path,f.content,CAST(s.manifest AS BLOB),f.content_protected
 			FROM bundle_stage_files f JOIN bundle_stages s ON s.id=f.stage_id ORDER BY s.project,s.change_key,f.stage_id,f.path`}},
-	{"bundle_import_conflicts", cutoverProjection{"plan_import_conflicts", "project_id change_key id phase source_id code message last_seen reviewed_at reviewed_by",
-		`SELECT project,change_key,id,phase,source_id,code,message,last_seen,reviewed_at,reviewed_by
+	{"bundle_import_conflicts", cutoverProjection{"plan_import_conflicts", "project_id change_key id phase source_id code message message_ciphertext last_seen reviewed_at reviewed_by",
+		`SELECT project,change_key,id,phase,source_id,code,message,message_ciphertext,last_seen,reviewed_at,reviewed_by
 			FROM bundle_import_conflicts ORDER BY project,change_key,id`}},
 }
 
-func projectCutoverPlans(ctx context.Context, db *sql.DB, tenant string, content cutoverContent, image *storage.CutoverImage) error {
+func projectCutoverPlans(ctx context.Context, db *sql.DB, tenant string, content cutoverContent, image *storage.CutoverImage, version int) error {
 	var changed bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM plans WHERE import_version<>1)`).Scan(&changed); err != nil {
 		return err
@@ -43,8 +43,11 @@ func projectCutoverPlans(ctx context.Context, db *sql.DB, tenant string, content
 			continue
 		}
 		projection := relation.cutoverProjection
+		if relation.source == "bundle_import_conflicts" && version < protectedPlanConflictsVersion {
+			projection.query = strings.Replace(projection.query, "message_ciphertext", "NULL", 1)
+		}
 		table := cutoverTables(db, tenant, []cutoverProjection{projection})[0]
-		if relation.source == "bundle_imports" || relation.source == "bundle_stage_files" {
+		if relation.source == "bundle_imports" || relation.source == "bundle_stage_files" || relation.source == "bundle_import_conflicts" {
 			table.Open = func(ctx context.Context) (storage.CutoverRows, error) {
 				return openCutoverPlanRows(ctx, db, tenant, content, projection)
 			}
@@ -71,7 +74,9 @@ func openCutoverPlanRows(ctx context.Context, db *sql.DB, tenant string, content
 	if projection.target == "plan_stage_files" {
 		columns = append(columns, "source_manifest")
 	}
-	columns = append(columns, "source_protected")
+	if projection.target != "plan_import_conflicts" {
+		columns = append(columns, "source_protected")
+	}
 	return &cutoverPlanRows{cutoverRows: cutoverRows{Rows: rows, tenant: tenant, columns: columns},
 		keys: content.keys, namespace: content.namespace, table: projection.target}, nil
 }
@@ -81,6 +86,9 @@ func (r *cutoverPlanRows) Values() ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.table == "plan_import_conflicts" {
+		return r.conflict(values)
+	}
 	if protected, ok := values[len(values)-1].(int64); !ok || protected != 1 {
 		return nil, errors.New("protect legacy SQLite plan content before freezing the source")
 	}
@@ -88,6 +96,31 @@ func (r *cutoverPlanRows) Values() ([]any, error) {
 		return r.preview(values[:len(values)-1])
 	}
 	return r.file(values[:len(values)-1])
+}
+
+func (r *cutoverPlanRows) conflict(values []any) ([]any, error) {
+	project, change, id := values[1].(string), values[2].(string), values[3].(string)
+	message, ok := values[7].(string)
+	if !ok {
+		return nil, errors.New("a frozen SQLite plan conflict has invalid message storage")
+	}
+	body := []byte(message)
+	if values[8] != nil {
+		ciphertext, ok := values[8].([]byte)
+		if !ok || r.keys == nil {
+			return nil, errors.New("a frozen SQLite plan conflict is missing its content protection")
+		}
+		binding, err := storage.PlanConflictMessageBinding(change, id, values[4].(string), values[5].(string), values[6].(string))
+		if err != nil {
+			return nil, err
+		}
+		body, err = r.keys.Open(r.namespace, project, binding, ciphertext)
+		if err != nil {
+			return nil, errors.New("a frozen SQLite plan conflict failed content authentication")
+		}
+	}
+	values[7], values[8] = "", body
+	return values, nil
 }
 
 func (r *cutoverPlanRows) open(project, kind, id, path string, ciphertext []byte) ([]byte, error) {

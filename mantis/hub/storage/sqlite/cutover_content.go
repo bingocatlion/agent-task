@@ -66,11 +66,19 @@ func (c *cutoverContent) verifyLedger(ctx context.Context, db returnContentQuery
 }
 
 func verifyCutoverSourceHeaders(ctx context.Context, db returnContentQuery, ledger map[string]bool) error {
-	rows, err := db.QueryContext(ctx, `SELECT substr(CAST(content AS BLOB),1,?1) FROM documents
+	var version int
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	query := `SELECT substr(CAST(content AS BLOB),1,?1) FROM documents
 		UNION ALL SELECT substr(CAST(payload AS BLOB),1,?1) FROM bundle_imports
 		UNION ALL SELECT substr(CAST(content AS BLOB),1,?1) FROM bundle_stage_files
 		UNION ALL SELECT substr(CAST(body AS BLOB),1,?1) FROM memories
-		UNION ALL SELECT substr(CAST(incoming_body AS BLOB),1,?1) FROM memory_file_sync_conflicts`, storage.ContentEnvelopeHeaderLimit)
+		UNION ALL SELECT substr(CAST(incoming_body AS BLOB),1,?1) FROM memory_file_sync_conflicts`
+	if version >= protectedPlanConflictsVersion {
+		query += ` UNION ALL SELECT substr(message_ciphertext,1,?1) FROM bundle_import_conflicts WHERE message_ciphertext IS NOT NULL`
+	}
+	rows, err := db.QueryContext(ctx, query, storage.ContentEnvelopeHeaderLimit)
 	if err != nil {
 		return err
 	}

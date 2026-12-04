@@ -132,12 +132,16 @@ func (s *Store) savePlanPublication(ctx context.Context, preview planPreviewDocu
 }
 
 func (s *Store) readPlanPublication(ctx context.Context, preview planPreviewDocument) (storage.RuntimePlanPublication, error) {
-	var empty storage.RuntimePlanPublication
 	body, err := s.readPlanParts(ctx, preview.ID, planPartPreviewResult, preview.ResultSize, preview.ResultDigest)
 	if err != nil {
-		return empty, err
+		return storage.RuntimePlanPublication{}, err
 	}
 	defer clear(body)
+	return decodePlanPublication(preview, body)
+}
+
+func decodePlanPublication(preview planPreviewDocument, body []byte) (storage.RuntimePlanPublication, error) {
+	var empty storage.RuntimePlanPublication
 	var out storage.RuntimePlanPublication
 	if err := json.Unmarshal(body, &out); err != nil {
 		return empty, err

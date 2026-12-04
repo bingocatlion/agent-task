@@ -34,6 +34,37 @@ var protectedReturnProjections = []protectedReturnProjection{
 		`SELECT f.project_id,f.change_key,f.stage_id,f.path,f.content,s.manifest FROM mantis.plan_stage_files f
 		JOIN mantis.plan_stages s ON (s.tenant_id,s.project_id,s.change_key,s.id)=(f.tenant_id,f.project_id,f.change_key,f.stage_id)
 		WHERE f.tenant_id=$1 ORDER BY f.project_id,f.change_key,f.stage_id,f.path`}, returnStageFile},
+	{"plan_import_conflicts", returnProjection{"bundle_import_conflicts", "project change_key id phase source_id code message message_ciphertext last_seen reviewed_at reviewed_by",
+		`SELECT project_id,change_key,id,phase,source_id,code,message,message_ciphertext,last_seen,reviewed_at,reviewed_by
+		FROM mantis.plan_import_conflicts WHERE tenant_id=$1 ORDER BY project_id,change_key,id`}, returnPlanConflict},
+}
+
+func returnPlanConflict(keys returnContentKeys, row pgx.Rows) ([]any, error) {
+	var project, change, id, phase, source, code, message string
+	var ciphertext []byte
+	var seen time.Time
+	var reviewed *time.Time
+	var reviewer *string
+	if err := row.Scan(&project, &change, &id, &phase, &source, &code, &message, &ciphertext, &seen, &reviewed, &reviewer); err != nil {
+		return nil, cutoverDatabaseError(err)
+	}
+	binding, err := storage.PlanConflictMessageBinding(change, id, phase, source, code)
+	if err != nil {
+		return nil, err
+	}
+	body := []byte(message)
+	if ciphertext != nil {
+		body, err = keys.open(project, ciphertext, storage.PlanConflictMessageDomain, change, id, phase, source, code)
+		if err != nil {
+			return nil, err
+		}
+	}
+	protected := storage.ReturnContent{Project: project, Binding: binding, Body: body}
+	var reviewTime any
+	if reviewed != nil {
+		reviewTime = *reviewed
+	}
+	return []any{project, change, id, phase, source, code, "", protected, seen, reviewTime, reviewer}, nil
 }
 
 type returnContentKeys struct {

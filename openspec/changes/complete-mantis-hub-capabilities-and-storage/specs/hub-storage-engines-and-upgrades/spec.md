@@ -154,6 +154,30 @@ Hub SHALL preserve domain identifiers, versions, authorization, idempotency, ext
 - **AND** identity metadata without a previous heartbeat leaves the Agent offline and exposes no synthetic heartbeat
 - **AND** augmenting a stage uses the same authenticated backup and retains the staged write fences
 
+#### Scenario: Transfer MongoDB OpenSpec drafts and earlier publications
+
+- **WHEN** the authenticated MongoDB backup contains staged files, previews or publication results
+- **THEN** PostgreSQL preserves the original project and change, stage and preview IDs, expected plan version, manifest fingerprint, and publication result
+- **AND** the stage imports authenticated documents and uploaded file parts under the destination content key and retains any completed stage reference
+- **AND** augmenting an older stage is atomic, and readiness and activation reject metadata or decrypted content drift
+- **AND** after activation the Owner can continue a partial upload or replay a published preview without duplicating tasks, documents or events
+
+#### Scenario: Preserve MongoDB repository graphs, branch pointers and publication receipts
+
+- **WHEN** the authenticated frozen MongoDB backup contains repository graph objects, builds, branch pointers or publication receipts
+- **THEN** the projection verifies the original repository, commit, profile, build, branch and source key relationships
+- **AND** PostgreSQL stages encrypted destination objects with the original snapshot IDs, current pointers and request receipts, and removes newly staged objects after a known rollback
+- **AND** readiness and activation verify the target references, decrypted content and counts against the authenticated source
+- **AND** authorized callers retain their default, branch and commit query scope, and publication replay preserves the original result and project cursor
+
+#### Scenario: Transfer OpenSpec import conflict diagnostics and review provenance
+
+- **WHEN** an authenticated source contains pending or reviewed OpenSpec import conflicts
+- **THEN** the destination preserves the original IDs, project, change, diagnostic and review provenance and seals the body under its own content key
+- **AND** augmentation is atomic and readiness and activation reject changed ciphertext or review metadata
+- **AND** the original Owner can list pending conflicts and a new observation of a reviewed conflict reopens its original record
+- **AND** PostgreSQL and SQLite can read their older diagnostic rows and preserve protection when moving records between those engines
+
 #### Scenario: Seal a ScyllaDB source for a single staged destination
 
 - **WHEN** an operator supplies the active freeze and a verified staged target for the current ScyllaDB archive

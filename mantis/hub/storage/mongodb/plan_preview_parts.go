@@ -122,6 +122,11 @@ func (s *Store) openPlanPreviewView(ctx context.Context, row planPreviewDocument
 		return empty, err
 	}
 	defer clear(body)
+	return decodePlanPreviewView(row, body)
+}
+
+func decodePlanPreviewView(row planPreviewDocument, body []byte) (storage.PlanImportPreview, error) {
+	var empty storage.PlanImportPreview
 	var view storage.PlanImportPreview
 	if err := json.Unmarshal(body, &view); err != nil {
 		return empty, err

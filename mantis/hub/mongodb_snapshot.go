@@ -88,6 +88,23 @@ func VerifyMongoBackup(ctx context.Context, keys *storage.ContentKeyring, source
 	return verifyMongoBackup(ctx, keys, source, inspect, nil)
 }
 
+// OpenMongoBackupGraph opens a regular member of a verified MongoDB backup.
+// The graph reader verifies the member against its authenticated BSON reference.
+func OpenMongoBackupGraph(ctx context.Context, source string, member storage.SnapshotFile) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !validSnapshotGraphMember(member) {
+		return nil, errors.New("invalid MongoDB backup graph reference")
+	}
+	root, err := os.OpenRoot(source)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return openSnapshotMember(root, member.Path)
+}
+
 // RestoreMongoBundle verifies the whole bundle before allowing the caller to
 // open the target database or the target object directory.
 func RestoreMongoBundle(ctx context.Context, keys *storage.ContentKeyring, source string,

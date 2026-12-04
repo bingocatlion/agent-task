@@ -433,6 +433,15 @@ try {
   const recordedConflict = (await ownerRead(planPath + '/import-conflicts'))[0];
   await api('/openspec/import/conflicts/review', { project: 'demo', change: planChange, id: recordedConflict.id });
   await conflict(publishedPlan.input);
+  if (!previousBinary) {
+    const conflictSource = new DatabaseSync(db, { readOnly: true });
+    try {
+      assert.equal(conflictSource.prepare(`SELECT count(*) AS protected FROM bundle_import_conflicts WHERE project='demo'
+        AND message='' AND substr(message_ciphertext,1,4)=x'4d484301'`).get().protected, 2);
+    } finally {
+      conflictSource.close();
+    }
+  }
   const planChecks = {
     owner: env.MANTIS_OWNER_TOKEN, history_path: planPath + '/imports', history: await ownerRead(planPath + '/imports'),
     conflict_path: planPath + '/import-conflicts', conflicts: await ownerRead(planPath + '/import-conflicts'),
@@ -820,7 +829,7 @@ try {
   assert.equal(staged.copied.rules, 3);
   assert.equal(staged.copied.rule_bindings, 4);
   assert.ok(!Object.hasOwn(deferred, 'rules') && !Object.hasOwn(deferred, 'rule_bindings'));
-  assert.equal(await sql(`SELECT max(version) FROM mantis.schema_migrations WHERE state='applied'`), '50');
+  assert.equal(await sql(`SELECT max(version) FROM mantis.schema_migrations WHERE state='applied'`), '51');
   assert.equal(staged.copied.writeback_receipts, 2);
   assert.ok(!Object.hasOwn(deferred, 'writeback_receipts'));
   assert.equal(await sql(`SELECT COUNT(*) FROM mantis.command_receipts WHERE kind LIKE 'writeback:%' AND principal_id='@project'
@@ -1841,10 +1850,15 @@ try {
       assert.equal(sharedCursor.copies, 2);
       assert.equal(stagedDB.prepare(`SELECT id FROM hub_content_keys`).get().id, 'sqlite-return');
       for (const [table, column] of [['documents', 'content'], ['bundle_imports', 'payload'], ['bundle_stage_files', 'content'],
-        ['memories', 'body'], ['memory_file_sync_conflicts', 'incoming_body']]) {
+        ['memories', 'body'], ['memory_file_sync_conflicts', 'incoming_body'], ['bundle_import_conflicts', 'message_ciphertext']]) {
         const result = stagedDB.prepare(`SELECT count(*) AS wrong FROM ${table} WHERE substr(${column},6,13)<>CAST('sqlite-return' AS BLOB)`).get();
         assert.equal(result.wrong, 0, table);
       }
+      assert.equal(stagedDB.prepare(`SELECT count(*) AS protected FROM bundle_import_conflicts WHERE project='demo'
+        AND message='' AND substr(message_ciphertext,1,4)=x'4d484301'`).get().protected, 2);
+      assert.deepEqual(stagedDB.prepare(`SELECT typeof(reviewed_at) AS time_type, reviewed_by FROM bundle_import_conflicts
+        WHERE project='demo' ORDER BY reviewed_at NULLS FIRST`).all().map(row => [row.time_type, row.reviewed_by]),
+      [['null', null], ['integer', 'owner']]);
       assert.equal(stagedDB.prepare(`SELECT version FROM memory_file_retention_pins WHERE project=? AND key=?`)
         .get(evidenceProject, `${nativeFile.machine}/${nativeFile.logical_path}`).version, 1);
       const retainedRunner = stagedDB.prepare(`SELECT return_postgres_tenant,return_lease_generation,return_auto_policy_version
@@ -2280,6 +2294,9 @@ try {
     roundtripSQL.searchParams.delete('pool_max_conns');
     const roundtripValue = async query => (await exec('psql', [roundtripSQL.href, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', query],
       { timeout: 5000 })).stdout.trim();
+    const conflictReviewHistory = `SELECT id,floor(extract(epoch FROM reviewed_at)*1000),reviewed_by
+      FROM mantis.plan_import_conflicts WHERE project_id='demo' ORDER BY id`;
+    assert.equal(await roundtripValue(conflictReviewHistory), await sql(conflictReviewHistory));
     const nativeRunnerRow = `FROM mantis.runner_dispatches WHERE project_id='${evidenceProject}' AND request_id='${nativeRunner.request.request_id}'`;
     const runnerMetadata = `SELECT concat_ws('|',dispatch_key,run_id,status,fingerprint,lease_generation,auto_policy_version,sqlite_cutover) ${nativeRunnerRow}`;
     assert.equal(await roundtripValue(runnerMetadata), await sql(runnerMetadata));

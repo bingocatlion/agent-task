@@ -73,7 +73,15 @@ func (s *Schema) verifyMongoStageContent(ctx context.Context, tx pgx.Tx, version
 		return err
 	}
 	verified := make(map[string]int64)
-	tables := slices.Clone(plan.tables)
+	for _, plans := range []storage.RuntimeArchivePlanDrafts{plan.drafts, plan.conflicts} {
+		if err := s.verifyMongoPlanDrafts(ctx, tx, stage.Tenant, plans, verified, usedKeys); err != nil {
+			return err
+		}
+	}
+	if err := s.verifyMongoGraphs(ctx, tx, stage.Tenant, plan.graphs, verified, usedKeys); err != nil {
+		return err
+	}
+	tables := append(slices.Clone(plan.tables), plan.graphs.tables...)
 	if plan.memory.versions > 0 {
 		verified["memory_entries"] = plan.memory.versions
 		verified["memory_search_projection"] = indexed

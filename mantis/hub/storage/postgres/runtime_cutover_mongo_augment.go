@@ -47,7 +47,7 @@ func mongoStageCheckpoints(image storage.RuntimeArchive) (mongoStageProjection, 
 // augmentMongoStage extends a stage of the same source backup. Each projection
 // is an atomic group, justified by the exact deferred counts from the old stage.
 func (s *Schema) augmentMongoStage(ctx context.Context, tx pgx.Tx, version int, prior storage.CutoverStage,
-	plan mongoStagePlan) (storage.CutoverStage, error) {
+	plan mongoStagePlan, objects map[cutoverGraphCoordinate]runtimeGraphObject) (storage.CutoverStage, error) {
 	previousCoverage := maps.Clone(plan.deferred)
 	var missing []storage.CutoverTable
 	coverageError := errors.New("the PostgreSQL stage has different MongoDB projection coverage")
@@ -90,6 +90,18 @@ func (s *Schema) augmentMongoStage(ctx context.Context, tx pgx.Tx, version int, 
 			previousCoverage["memory_file_pins"] += plan.memory.files.pins
 		}
 	}
+	addDrafts, err := missingMongoPlanDrafts(plan.drafts, prior.Copied, previousCoverage)
+	if err != nil {
+		return storage.CutoverStage{}, err
+	}
+	addConflicts, err := missingMongoPlanDrafts(plan.conflicts, prior.Copied, previousCoverage)
+	if err != nil {
+		return storage.CutoverStage{}, err
+	}
+	addGraphs, err := missingMongoGraphs(plan.graphs, prior.Copied, previousCoverage)
+	if err != nil {
+		return storage.CutoverStage{}, err
+	}
 	for _, projection := range plan.upgrades {
 		var pending []storage.CutoverTable
 		for _, batch := range projection.batches {
@@ -122,7 +134,7 @@ func (s *Schema) augmentMongoStage(ctx context.Context, tx pgx.Tx, version int, 
 	if !maps.Equal(prior.Deferred, previousCoverage) {
 		return storage.CutoverStage{}, coverageError
 	}
-	if len(missing) == 0 && !addDocuments && !addMemory && !addFiles {
+	if len(missing) == 0 && !addDocuments && !addMemory && !addFiles && !addDrafts && !addConflicts && !addGraphs {
 		return prior, nil
 	}
 	copied := maps.Clone(prior.Copied)
@@ -139,6 +151,21 @@ func (s *Schema) augmentMongoStage(ctx context.Context, tx pgx.Tx, version int, 
 	}
 	if addMemory || addFiles {
 		if err := s.stageMongoMemory(ctx, tx, prior.Tenant, plan.memory, copied, true); err != nil {
+			return storage.CutoverStage{}, err
+		}
+	}
+	if addDrafts {
+		if err := s.stageMongoPlanDrafts(ctx, tx, prior.Tenant, plan.drafts, copied, true); err != nil {
+			return storage.CutoverStage{}, err
+		}
+	}
+	if addConflicts {
+		if err := s.stageMongoPlanDrafts(ctx, tx, prior.Tenant, plan.conflicts, copied, true); err != nil {
+			return storage.CutoverStage{}, err
+		}
+	}
+	if addGraphs {
+		if err := s.stageMongoGraphs(ctx, tx, prior.Tenant, plan.graphs, copied, true, objects); err != nil {
 			return storage.CutoverStage{}, err
 		}
 	}

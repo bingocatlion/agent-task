@@ -34,10 +34,27 @@ type RuntimeArchive struct {
 	Indexes             map[string]RuntimeArchiveIndexCounts
 	Unmapped            map[string]int
 	OpenGraphs          func(context.Context) (CutoverGraphs, error)    `json:"-"`
+	GraphSnapshotCount  int                                             `json:"-"`
+	GraphSourceKeyCount int                                             `json:"-"`
 	OpenDocuments       func(context.Context) (CutoverDocuments, error) `json:"-"`
 	MemoryTables        []CutoverTable                                  `json:"-"`
+	PlanDrafts          RuntimeArchivePlanDrafts                        `json:"-"`
+	PlanConflicts       RuntimeArchivePlanConflicts                     `json:"-"`
 	KnowledgeReceipts   []RuntimeArchiveEncryptedReceipt                `json:"-"`
 	Knowledge           RuntimeArchiveKnowledgeCounts
+}
+
+type RuntimeArchivePlanConflicts struct {
+	Table      CutoverTable
+	Rows       int64
+	SourceKeys int64
+}
+
+type RuntimeArchivePlanDrafts struct {
+	Tables      []CutoverTable
+	Counts      map[string]int64
+	SourceParts int64
+	SourceKeys  int64
 }
 
 type RuntimeArchiveKnowledgeCounts struct {

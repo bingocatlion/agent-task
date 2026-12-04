@@ -198,7 +198,7 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 		}
 		delete(image.Deferred, "repository_graph_snapshots")
 	}
-	if err := projectCutoverPlans(ctx, db, tenant, content, &image); err != nil {
+	if err := projectCutoverPlans(ctx, db, tenant, content, &image, version); err != nil {
 		return storage.CutoverImage{}, err
 	}
 	projectCutoverMemory(db, tenant, content, &image)

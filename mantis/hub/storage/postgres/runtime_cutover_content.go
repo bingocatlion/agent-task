@@ -53,6 +53,7 @@ func (keys cutoverTargetKeys) verifyBodies(ctx context.Context, tx pgx.Tx, tenan
 		UNION ALL SELECT project_id,substring(result FROM 1 FOR $2) FROM mantis.plan_previews WHERE tenant_id=$1 AND result IS NOT NULL
 		UNION ALL SELECT project_id,substring(manifest FROM 1 FOR $2) FROM mantis.plan_stages WHERE tenant_id=$1
 		UNION ALL SELECT project_id,substring(content FROM 1 FOR $2) FROM mantis.plan_stage_files WHERE tenant_id=$1
+		UNION ALL SELECT project_id,substring(message_ciphertext FROM 1 FOR $2) FROM mantis.plan_import_conflicts WHERE tenant_id=$1 AND message_ciphertext IS NOT NULL
 		UNION ALL SELECT project_id,substring(body FROM 1 FOR $2) FROM mantis.memory_entries WHERE tenant_id=$1
 		UNION ALL SELECT project_id,substring(incoming_body FROM 1 FOR $2) FROM mantis.memory_file_conflicts WHERE tenant_id=$1`,
 		tenant, storage.ContentEnvelopeHeaderLimit)

@@ -29,6 +29,10 @@ type mongoArchiveInspection struct {
 	Projects                   int                        `json:"projects"`
 	Repositories               int                        `json:"repositories"`
 	Plans                      int                        `json:"plans"`
+	PlanPreviews               int                        `json:"plan_previews"`
+	PlanStages                 int                        `json:"plan_stages"`
+	PlanParts                  int                        `json:"plan_bundle_parts"`
+	PlanConflicts              int                        `json:"plan_import_conflicts"`
 	Tasks                      int                        `json:"tasks"`
 	Dependencies               int                        `json:"dependencies"`
 	Events                     int                        `json:"events"`
@@ -62,6 +66,11 @@ type mongoArchiveInspection struct {
 	RefPolicies                int                        `json:"repository_ref_policies"`
 	RefGrants                  int                        `json:"repository_ref_grants"`
 	RepositoryReceipts         int                        `json:"repository_receipts"`
+	GraphBuilds                int                        `json:"graph_builds"`
+	GraphTargets               int                        `json:"graph_targets"`
+	GraphSnapshots             int                        `json:"graph_snapshots"`
+	GraphKeys                  int                        `json:"graph_content_keys"`
+	GraphReceipts              int                        `json:"graph_publication_receipts"`
 	AgentPresence              int                        `json:"agent_presence"`
 	Unmapped                   map[string]int             `json:"unmapped"`
 }
@@ -106,6 +115,15 @@ func inspectMongoArchive(ctx context.Context, args []string, output io.Writer) e
 		LegacyRuleVersions: len(image.LegacyRules), RuleSets: len(image.RuleSets), RuleGrants: len(image.RuleGrants),
 		RuleSyncStates: len(image.RuleSyncStates), RuleSyncReceipts: len(image.RuleSyncReceipts),
 		RepositoryReceipts: len(image.RepositoryReceipts), AgentPresence: len(image.Presence), Unmapped: image.Unmapped}
+	report.PlanPreviews, report.PlanStages, report.PlanParts = image.PlanDraftCounts()
+	report.PlanConflicts = image.PlanConflictCount()
+	report.GraphBuilds, report.GraphTargets, report.GraphSnapshots, report.GraphKeys = image.GraphCounts()
+	for _, receipt := range image.RepositoryReceipts {
+		if receipt.Kind == storage.GraphPublicationKind {
+			report.GraphReceipts++
+			report.RepositoryReceipts--
+		}
+	}
 	for _, set := range image.RuleSets {
 		report.RuleFileVersions += len(set.Files)
 		report.RuleSetReleases += len(set.Releases)
@@ -154,6 +172,11 @@ func loadMongoRuntimeArchive(ctx context.Context, tenant, directory, keyFile str
 		image = projected
 		return status, files, err
 	})
+	if err == nil {
+		image.OpenGraphObject = func(ctx context.Context, member storage.SnapshotFile) (io.ReadCloser, error) {
+			return hub.OpenMongoBackupGraph(ctx, directory, member)
+		}
+	}
 	return image, manifest, err
 }
 

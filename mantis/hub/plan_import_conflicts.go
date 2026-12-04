@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
 	"mantis.local/mantis/hub/storage"
@@ -20,8 +21,21 @@ func (s *Store) reportPlanImportConflict(ctx context.Context, project, change, p
 		return err
 	}
 	id := "import_conflict_" + hash(project+"\x00"+change+"\x00"+phase+"\x00"+source+"\x00"+f.Code+"\x00"+f.Message)
-	recordErr := sqlite.RecordPlanImportConflict(ctx, s.db, project, change, PlanImportConflict{
-		ID: id, Phase: phase, SourceID: source, Code: f.Code, Message: f.Message, LastSeen: s.now(),
+	_, recordErr := inTx(ctx, s.db, func(tx *sql.Tx) (empty, error) {
+		protection, err := s.planContentWriter(ctx, tx)
+		if err != nil {
+			return empty{}, err
+		}
+		binding, err := storage.PlanConflictMessageBinding(change, id, phase, source, f.Code)
+		if err != nil {
+			return empty{}, err
+		}
+		ciphertext, err := protection.keys.Seal(protection.namespace, project, binding, []byte(f.Message))
+		if err != nil {
+			return empty{}, err
+		}
+		item := PlanImportConflict{ID: id, Phase: phase, SourceID: source, Code: f.Code, LastSeen: s.now()}
+		return empty{}, sqlite.RecordPlanImportConflict(ctx, tx, project, change, item, ciphertext)
 	})
 	return errors.Join(err, recordErr)
 }
@@ -33,7 +47,40 @@ func (s *Store) PlanImportConflicts(ctx context.Context, actor Actor, scope Plan
 	if !validID(scope.Change) {
 		return nil, fault("VALIDATION", "A valid change is required.")
 	}
-	return sqlite.ListPlanImportConflicts(ctx, s.db, scope)
+	return inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) ([]PlanImportConflict, error) {
+		rows, err := sqlite.ListPlanImportConflicts(ctx, tx, scope)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]PlanImportConflict, 0, len(rows))
+		var protection hubContentProtection
+		for _, row := range rows {
+			item := row.PlanImportConflict
+			if row.Ciphertext != nil {
+				if protection.keys == nil {
+					protection, err = s.readContentProtection(ctx, tx)
+					if err != nil {
+						return nil, err
+					}
+					if err := protection.verifyKeys(ctx, tx); err != nil {
+						return nil, err
+					}
+				}
+				binding, err := storage.PlanConflictMessageBinding(scope.Change, item.ID, item.Phase, item.SourceID, item.Code)
+				if err != nil {
+					return nil, err
+				}
+				body, err := protection.keys.Open(protection.namespace, scope.Project, binding, row.Ciphertext)
+				if err != nil {
+					return nil, err
+				}
+				item.Message = string(body)
+				clear(body)
+			}
+			out = append(out, item)
+		}
+		return out, nil
+	})
 }
 
 func (s *Store) ReviewPlanImportConflict(ctx context.Context, actor Actor, in ReviewPlanImportConflictInput) (empty, error) {

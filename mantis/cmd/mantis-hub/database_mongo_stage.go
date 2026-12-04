@@ -18,7 +18,7 @@ func databaseMongoStage(ctx context.Context, args []string, output io.Writer) (r
 	operation := flags.String("operation", "", "Operation ID of the source freeze")
 	directory := flags.String("backup", "", "Directory containing the encrypted backup bundle")
 	keyFile := flags.String("backup-key-file", "", "Path to the independent backup keyring")
-	sourceKeyFile := flags.String("source-content-key-file", "", "Original MongoDB content keyring for archived documents and memory")
+	sourceKeyFile := flags.String("source-content-key-file", "", "Original MongoDB keyring for archived protected content")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}

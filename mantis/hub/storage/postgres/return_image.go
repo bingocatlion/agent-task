@@ -95,8 +95,6 @@ var returnProjections = []returnProjection{
 		FROM mantis.rules WHERE tenant_id=$1 ORDER BY slug,version`},
 	{"rule_bindings", "project slug version position", `SELECT project_id,slug,version,position
 		FROM mantis.rule_bindings WHERE tenant_id=$1 ORDER BY project_id,position,slug`},
-	{"bundle_import_conflicts", "project change_key id phase source_id code message last_seen reviewed_at reviewed_by", `SELECT project_id,change_key,id,phase,source_id,code,message,last_seen,reviewed_at,reviewed_by
-		FROM mantis.plan_import_conflicts WHERE tenant_id=$1 ORDER BY project_id,change_key,id`},
 }
 
 // ReadReturnImage accepts an original frozen database or its verified read-only native restore.
@@ -223,7 +221,7 @@ func returnDeferred(ctx context.Context, tx pgx.Tx, tenant string) (map[string]i
 		"plan_sources": true, "task_dependencies": true, "imported_task_notes": true,
 		"repository_branch_inventories": true, "cutover_review_receipts": true, "cutover_task_receipts": true, "cutover_claim_receipts": true,
 		"cutover_handoff_receipts": true,
-		"task_checkpoints":         true, "task_checkpoint_versions": true, "plan_import_conflicts": true,
+		"task_checkpoints":         true, "task_checkpoint_versions": true,
 		"repository_graph_snapshots": true, "memory_file_pins": true, "memory_tombstones": true,
 		"memory_search_outbox": true, "memory_search_projection": true, "rule_grants": true,
 		"runner_bindings": true, "runner_auto_policies": true, "runner_dispatches": true}

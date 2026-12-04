@@ -29,7 +29,14 @@ func (s *Schema) StageMongoCutover(ctx context.Context, operation, manifest stri
 	if err != nil {
 		return out, err
 	}
+	objects := make(map[cutoverGraphCoordinate]runtimeGraphObject)
 	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if len(objects) != 0 {
+			if err := s.discardCutoverGraphObjects(ctx, objects); err != nil {
+				return err
+			}
+			clear(objects)
+		}
 		if _, err := tx.Exec(ctx, `LOCK TABLE mantis.tenants IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 			return err
 		}
@@ -49,7 +56,7 @@ func (s *Schema) StageMongoCutover(ctx context.Context, operation, manifest stri
 				prior.SourceOperation != operation || prior.SourceSHA256 != manifest {
 				return errors.New("the PostgreSQL target already holds a different staged cutover")
 			}
-			out, err = s.augmentMongoStage(ctx, tx, status.Version, prior, plan)
+			out, err = s.augmentMongoStage(ctx, tx, status.Version, prior, plan, objects)
 			return err
 		}
 		if err := insertCutoverTenant(ctx, tx, image.Tenant); err != nil {
@@ -63,6 +70,14 @@ func (s *Schema) StageMongoCutover(ctx context.Context, operation, manifest stri
 			return err
 		}
 		if err := s.stageMongoMemory(ctx, tx, image.Tenant, plan.memory, copied, false); err != nil {
+			return err
+		}
+		for _, plans := range []storage.RuntimeArchivePlanDrafts{plan.drafts, plan.conflicts} {
+			if err := s.stageMongoPlanDrafts(ctx, tx, image.Tenant, plans, copied, false); err != nil {
+				return err
+			}
+		}
+		if err := s.stageMongoGraphs(ctx, tx, image.Tenant, plan.graphs, copied, false, objects); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO mantis.cutover_target_stage
@@ -82,6 +97,9 @@ func (s *Schema) StageMongoCutover(ctx context.Context, operation, manifest stri
 		return checkCutoverTarget(ctx, tx)
 	})
 	if err != nil {
+		if len(objects) != 0 && !errors.Is(err, errUnknownTaskCommit) {
+			err = errors.Join(err, s.discardCutoverGraphObjects(ctx, objects))
+		}
 		return storage.CutoverStage{}, cutoverDatabaseError(keyedCommandError(operation, err))
 	}
 	return out, nil
@@ -98,6 +116,9 @@ type mongoStagePlan struct {
 	deferred  map[string]int64
 	documents mongoDocuments
 	memory    mongoMemory
+	drafts    storage.RuntimeArchivePlanDrafts
+	conflicts storage.RuntimeArchivePlanDrafts
+	graphs    mongoGraphs
 }
 
 func prepareMongoStage(image storage.RuntimeArchive) (mongoStagePlan, error) {
@@ -111,6 +132,18 @@ func prepareMongoStage(image storage.RuntimeArchive) (mongoStagePlan, error) {
 		return plan, err
 	}
 	plan.tables = tables
+	plan.graphs, err = prepareMongoGraphs(image)
+	if err != nil {
+		return mongoStagePlan{}, err
+	}
+	plan.drafts = image.PlanDrafts
+	if conflicts := image.PlanConflicts; conflicts.Rows != 0 {
+		if conflicts.Rows < 0 || conflicts.Table.Open == nil || conflicts.Table.Name != "plan_import_conflicts" {
+			return mongoStagePlan{}, errors.New("invalid MongoDB OpenSpec conflict coverage in the staging projection")
+		}
+		plan.conflicts = storage.RuntimeArchivePlanDrafts{Tables: []storage.CutoverTable{conflicts.Table},
+			Counts: map[string]int64{"plan_import_conflicts": conflicts.Rows}, SourceKeys: conflicts.SourceKeys}
+	}
 	plan.documents = mongoDocuments{open: image.OpenDocuments, count: int64(image.Knowledge.Documents),
 		sourceKeys: int64(image.Knowledge.DocumentSourceKeys)}
 	plan.memory = mongoMemory{tables: image.MemoryTables, versions: int64(image.Knowledge.MemoryVersions),

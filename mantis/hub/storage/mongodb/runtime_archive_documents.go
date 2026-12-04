@@ -110,6 +110,11 @@ func (archive RuntimeArchive) openDocuments(ctx context.Context, keys *storage.C
 }
 
 func verifyArchiveKnowledgeKeys(ctx context.Context, keys *storage.ContentKeyring, registered map[contentKeyID]contentKeyDocument) error {
+	return verifyArchiveContentKeys(ctx, keys, registered, planContentNamespace)
+}
+
+func verifyArchiveContentKeys(ctx context.Context, keys *storage.ContentKeyring, registered map[contentKeyID]contentKeyDocument,
+	namespace func(projectID) string) error {
 	if keys == nil {
 		return errors.New("protected MongoDB content requires the original content keyring")
 	}
@@ -117,7 +122,7 @@ func verifyArchiveKnowledgeKeys(ctx context.Context, keys *storage.ContentKeyrin
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		scope := planContentNamespace(id.Project) + "\x00" + id.Project.Project
+		scope := namespace(id.Project) + "\x00" + id.Project.Project
 		tag, err := keys.VerificationTag(id.KeyID, scope)
 		if err != nil || !hmac.Equal(tag, row.Tag) {
 			return errors.New("the source content keyring does not match the MongoDB project")

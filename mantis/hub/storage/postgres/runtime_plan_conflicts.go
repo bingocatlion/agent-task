@@ -3,21 +3,40 @@ package postgres
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
 )
 
+func checkPlanConflictProtection(ctx context.Context, db catalog) error {
+	var valid bool
+	err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_attribute
+		WHERE attrelid='mantis.plan_import_conflicts'::regclass AND attname='message_ciphertext'
+		  AND atttypid='bytea'::regtype AND NOT attisdropped AND NOT attnotnull)
+		AND EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='mantis.plan_import_conflicts'::regclass
+		  AND contype='c' AND convalidated AND conname='plan_conflict_ciphertext_excludes_plaintext'
+		  AND pg_get_expr(conbin,conrelid)=$1)`, "((message_ciphertext IS NULL) OR (message = ''::text))").Scan(&valid)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return errors.New("PostgreSQL OpenSpec conflict protection differs from the migration catalog")
+	}
+	return nil
+}
+
 func (s *Schema) RecordRuntimePlanConflict(ctx context.Context, key storage.ProjectKey, token, change string, in storage.PlanImportConflict) error {
-	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		_, now, err := lockReviewActor(ctx, tx, key, token, true)
+	return s.planDraftCommand(ctx, key, token, func(tx pgx.Tx, keys runtimePlanKeys, _ string, now time.Time) error {
+		ciphertext, err := keys.seal([]byte(in.Message), storage.PlanConflictMessageDomain, change, in.ID, in.Phase, in.SourceID, in.Code)
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO mantis.plan_import_conflicts(tenant_id,project_id,change_key,id,phase,source_id,code,message,last_seen)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(tenant_id,project_id,change_key,id) DO UPDATE SET
+		_, err = tx.Exec(ctx, `INSERT INTO mantis.plan_import_conflicts(tenant_id,project_id,change_key,id,phase,source_id,code,message,message_ciphertext,last_seen)
+			VALUES($1,$2,$3,$4,$5,$6,$7,'',$8,$9) ON CONFLICT(tenant_id,project_id,change_key,id) DO UPDATE SET
 			last_seen=EXCLUDED.last_seen,reviewed_at=NULL,reviewed_by=NULL`, key.Tenant, key.Project, change, in.ID,
-			in.Phase, in.SourceID, in.Code, in.Message, now)
+			in.Phase, in.SourceID, in.Code, ciphertext, now)
 		return err
 	})
 }
@@ -28,17 +47,47 @@ func (s *Schema) ListRuntimePlanConflicts(ctx context.Context, key storage.Proje
 		if _, _, err := lockReviewActor(ctx, tx, key, token, true); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT id,phase,source_id,code,message,last_seen FROM mantis.plan_import_conflicts
+		rows, err := tx.Query(ctx, `SELECT id,phase,source_id,code,message,last_seen,message_ciphertext FROM mantis.plan_import_conflicts
 			WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3 AND reviewed_at IS NULL ORDER BY last_seen DESC,id DESC LIMIT 100`,
 			key.Tenant, key.Project, change)
 		if err != nil {
 			return err
 		}
-		out, err = pgx.AppendRows([]storage.PlanImportConflict{}, rows, pgx.RowToStructByPos[storage.PlanImportConflict])
-		for i := range out {
-			out[i].LastSeen = out[i].LastSeen.UTC()
+		type conflictRow struct {
+			item storage.PlanImportConflict
+			body []byte
 		}
-		return err
+		stored, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (conflictRow, error) {
+			var conflict conflictRow
+			item := &conflict.item
+			err := row.Scan(&item.ID, &item.Phase, &item.SourceID, &item.Code, &item.Message, &item.LastSeen, &conflict.body)
+			return conflict, err
+		})
+		if err != nil {
+			return err
+		}
+		out = make([]storage.PlanImportConflict, 0, len(stored))
+		var keys runtimePlanKeys
+		for _, row := range stored {
+			item := row.item
+			if row.body != nil {
+				if keys.keyring == nil {
+					keys, err = s.runtimePlanKeys(ctx, tx, key, false)
+					if err != nil {
+						return err
+					}
+				}
+				raw, err := keys.open(row.body, storage.PlanConflictMessageDomain, change, item.ID, item.Phase, item.SourceID, item.Code)
+				if err != nil {
+					return err
+				}
+				item.Message = string(raw)
+				clear(raw)
+			}
+			item.LastSeen = item.LastSeen.UTC()
+			out = append(out, item)
+		}
+		return nil
 	})
 	return out, err
 }

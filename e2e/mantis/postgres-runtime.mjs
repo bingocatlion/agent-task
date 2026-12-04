@@ -906,6 +906,8 @@ async function verifyStagedPlan(a, b, project, reader) {
   assert.deepEqual(await request(a, conflictPath), conflicts);
   const staleConflict = conflicts.find(item => item.phase === 'apply' && item.code === 'VERSION_CONFLICT');
   assert.equal(staleConflict.source_id, staleDraft.import_id);
+  assert.equal(fixtureSQL(`SELECT count(*) FROM mantis.plan_import_conflicts WHERE tenant_id='${tenant}' AND id='${staleConflict.id}'
+    AND message='' AND substring(message_ciphertext FOR 4)=decode('4d484301','hex')`), '1');
   await tool(a, owner, 'review_openspec_import_conflict', { project, change, id: staleConflict.id });
   assert.ok(!(await request(b, conflictPath)).some(item => item.id === staleConflict.id));
 
@@ -1090,6 +1092,8 @@ try {
     const previous = await start('runtime-legacy', tenant, owner, legacyBinary);
     await request(previous, '/projects', { id: legacyDraft.project });
     previousTask = await request(previous, '/tasks/create', legacyDraft);
+    fixtureSQL(`INSERT INTO mantis.plan_import_conflicts(tenant_id,project_id,change_key,id,phase,source_id,code,message,last_seen)
+      VALUES('${tenant}','legacy','archived-plan','legacy-conflict','apply','','CONFLICT','Legacy diagnostic preserved',statement_timestamp())`);
   }
   const [a, b] = await Promise.all([start('runtime-a'), start('runtime-b')]);
   const identity = await request(a, '/storage/identity');
@@ -1118,6 +1122,10 @@ try {
       tasks: [{ ref: 'task', task: previousTask }],
     });
     assert.equal((await request(a, '/projects/legacy/events')).items.length, 1);
+    const [legacyConflict] = await request(a, '/projects/legacy/changes/archived-plan/import-conflicts');
+    assert.equal(legacyConflict.message, 'Legacy diagnostic preserved');
+    assert.equal(fixtureSQL(`SELECT count(*) FROM mantis.plan_import_conflicts WHERE tenant_id='${tenant}' AND id='legacy-conflict'
+      AND message_ciphertext IS NULL`), '1');
   }
   const [workerA, workerB, reader] = await Promise.all([
     request(a, '/agents', { project, name: 'Worker A', scope: 'write' }),

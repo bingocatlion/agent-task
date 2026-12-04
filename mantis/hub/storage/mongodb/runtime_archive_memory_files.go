@@ -129,7 +129,7 @@ func (archive RuntimeArchive) memoryFileTables(keys *storage.ContentKeyring) []s
 				if err := verifyArchiveKnowledgeKeys(ctx, keys, archive.memoryKeys); err != nil {
 					return nil, err
 				}
-				return &archiveMemoryRows{ctx: ctx, rows: rows}, nil
+				return &archiveProjectionRows{ctx: ctx, rows: rows}, nil
 			}})
 	}
 	if len(archive.memoryFilePins) != 0 {
@@ -143,7 +143,7 @@ func (archive RuntimeArchive) memoryFileTables(keys *storage.ContentKeyring) []s
 		tables = append(tables, storage.CutoverTable{Name: "memory_file_pins", Relation: "memory_file_pins",
 			Columns: strings.Fields("tenant_id project_id memory_key version pinned_by pinned_at"),
 			Open: func(ctx context.Context) (storage.CutoverRows, error) {
-				return &archiveMemoryRows{ctx: ctx, rows: rows}, nil
+				return &archiveProjectionRows{ctx: ctx, rows: rows}, nil
 			},
 		})
 	}

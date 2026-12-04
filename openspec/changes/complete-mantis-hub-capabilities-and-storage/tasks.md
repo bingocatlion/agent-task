@@ -338,6 +338,9 @@
   - BSON 024 增加精确授权坐标、版本和当前凭证索引。模拟从 023 已确认、024 已准备状态续跑，保留原校验和及重复只读审计。见 [MongoDB Planner 规则委托](acceptance.md#mongodb-planner-规则委托)。
   - BSON 025 增加工作区规则回执及项目与主体目录索引，从 024 已确认、025 已准备状态模拟续跑。见 [MongoDB 工作区规则回执](acceptance.md#mongodb-工作区规则回执)。
 - [ ] 6.5 跑真库合同与迁移往返。通过单独标记的多成员拓扑和负载后再声明支持。
+  - MongoDB OpenSpec 导入冲突可通过同一备份补导至 PostgreSQL，保留待审和已审核记录及审核来源。真库验证独立密钥、补导回滚、内容与审核来源漂移拦截、Owner 审核与重新入队。PostgreSQL 和 SQLite 往返保留诊断加密及审核状态。见 [MongoDB OpenSpec 导入冲突迁移](acceptance.md#mongodb-openspec-导入冲突迁移)。
+  - MongoDB 提交级图谱、分支指针、构建和发布回执可迁移至 PostgreSQL。真库通过补导与对象回滚、封存和接写时拦截图谱漂移、原回执重放、按分支权限读取、待构建分支续发及恢复副本回读。见 [MongoDB 代码图谱迁移](acceptance.md#mongodb-代码图谱迁移)。
+  - MongoDB OpenSpec 预览、分段暂存、已上传文件及原发布回执可迁移至 PostgreSQL。真库验证同备份补导回滚、封存与接写前拒绝内容漂移、原 ID 续传、原发布重放和原生恢复后查看发布历史。见 [MongoDB OpenSpec 预览与暂存迁移](acceptance.md#mongodb-openspec-预览与暂存迁移)。
   - MongoDB 分支清单、仓库授权、原发布回执和 Agent 心跳信息可迁移至 PostgreSQL。真库验证补导回滚、清单与授权漂移拦截、历史策略重放不恢复已收回的权限以及恢复副本读取。见 [MongoDB 分支授权与在线状态迁移](acceptance.md#mongodb-分支授权与在线状态迁移)。
   - MongoDB 新版规则集、冻结发布快照、仓库绑定、覆盖、授权与工作区确认已迁移到 PostgreSQL。真库校验同备份补导回滚、发布和确认原请求重放、恢复副本读取及后续委托编辑。见 [MongoDB 新版规则集与工作区迁移](acceptance.md#mongodb-新版规则集与工作区迁移)。
   - MongoDB 旧式规则的完整版本和项目绑定可迁移至 PostgreSQL。真库通过同备份补导回滚、正文字节与绑定漂移拦截、授权隔离、接写后发布及原生恢复。见 [MongoDB 旧式规则迁移](acceptance.md#mongodb-旧式规则迁移)。

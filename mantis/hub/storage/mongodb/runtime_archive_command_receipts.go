@@ -46,6 +46,8 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 		return collectArchiveRow(raw, rows.ruleSyncReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.BranchInventoryKind, storage.RefPolicyKind:
 		return collectArchiveRow(raw, rows.repositoryReceipts, func(row taskResultReceipt) receiptID { return row.ID })
+	case storage.GraphPublicationKind:
+		return collectArchiveRow(raw, rows.graphArchive.receipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind:
 		return collectArchiveRow(raw, rows.credentialReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case "create-task", "edit-task", "reorder-task", "dependency_added", "dependency_removed", releaseTaskCommand,

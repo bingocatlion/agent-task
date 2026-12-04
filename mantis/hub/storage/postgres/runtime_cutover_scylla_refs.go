@@ -77,7 +77,7 @@ func runtimeStageRepositoryRefs(image storage.RuntimeArchive) ([]storage.Cutover
 	return tables, counts, nil
 }
 
-func scyllaStageGraphBuilds(image storage.RuntimeArchive) []storage.CutoverTable {
+func runtimeStageGraphBuilds(image storage.RuntimeArchive) ([]storage.CutoverTable, map[string]int64) {
 	var builds, targets [][]any
 	for _, project := range image.Projects {
 		for _, row := range project.GraphBuilds {
@@ -92,5 +92,5 @@ func scyllaStageGraphBuilds(image storage.RuntimeArchive) []storage.CutoverTable
 	return []storage.CutoverTable{
 		scyllaStageTable("repository_graph_builds", "project_id repository_id id branch commit_oid indexer_version config_sha256 state snapshot_id failure_code created_at", builds),
 		scyllaStageTable("repository_graph_targets", "project_id repository_id branch desired_build_id current_snapshot_id", targets),
-	}
+	}, map[string]int64{"repository_graph_builds": int64(len(builds)), "repository_graph_targets": int64(len(targets))}
 }

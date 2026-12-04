@@ -21,7 +21,7 @@ func databaseMongoTransfer(ctx context.Context, command string, args []string, o
 	targetID := flags.String("target-id", "", "ID returned by db-mongo-stage")
 	directory := flags.String("backup", "", "Directory containing the encrypted backup bundle")
 	keyFile := flags.String("backup-key-file", "", "Path to the independent backup keyring")
-	sourceKeyFile := flags.String("source-content-key-file", "", "Original MongoDB content keyring for archived documents and memory")
+	sourceKeyFile := flags.String("source-content-key-file", "", "Original MongoDB keyring for archived protected content")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -117,7 +117,9 @@ func databaseMongoTransfer(ctx context.Context, command string, args []string, o
 
 func mongoCutoverProjection(ctx context.Context, image mongodb.RuntimeArchive, created time.Time, keyPath string) (storage.RuntimeArchive, error) {
 	var keys *storage.ContentKeyring
-	if image.DocumentVersionCount() != 0 || image.MemoryVersionCount() != 0 {
+	_, _, graphSnapshots, _ := image.GraphCounts()
+	if image.DocumentVersionCount() != 0 || image.MemoryVersionCount() != 0 || image.PlanDraftCount() != 0 ||
+		image.PlanConflictCount() != 0 || graphSnapshots != 0 {
 		if keyPath == "" {
 			keyPath = os.Getenv("MANTIS_CONTENT_KEY_FILE")
 		}

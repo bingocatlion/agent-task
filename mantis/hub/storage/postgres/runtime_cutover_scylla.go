@@ -37,7 +37,7 @@ func (s *Schema) StageScyllaCutover(ctx context.Context, operation string, image
 	if err != nil {
 		return empty, err
 	}
-	links := scyllaStageGraphBuilds(image)
+	links, _ := runtimeStageGraphBuilds(image)
 	objects := make(map[cutoverGraphCoordinate]runtimeGraphObject)
 	deferred := map[string]int64{}
 	var out storage.CutoverStage

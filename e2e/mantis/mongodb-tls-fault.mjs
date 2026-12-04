@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -99,6 +99,16 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     batchResult = await api(first, '/tasks/create-batch', agent.token, batch)
     const repo = await api(first, '/repositories', owner, {project, remote: 'https://fixture.invalid/example/mongo-cutover.git'})
     const digest = value => createHash('sha256').update(value).digest('hex')
+    const head = 'e'.repeat(40)
+    await api(first, '/repositories/branches/sync', owner, {project, repository_id: repo.id,
+      expected_version: 0, default_branch: 'main', branches: [{name: 'main', commit: head}]})
+    await api(first, '/graphs/builds', owner, {project, repository_id: repo.id, branch: 'main',
+      expected_commit: head, indexer_version: 'cutover-fixture', index_config_sha256: digest('graph fixture configuration')})
+    await api(first, '/agents/enrollment', owner, {project, name: 'Deferred enrollment fixture', scope: 'read'})
+    const missingUpload = {project, change: 'pending-import-conflict'}
+    const {stage_id} = await api(first, '/openspec/stages', owner, {bundle: {...missingUpload, files: {}},
+      file_proofs: {'tasks.md': {sha256: digest('Pending checklist'), size: 17}}})
+    assert.equal((await api(first, '/openspec/stages/preview', owner, {...missingUpload, stage_id}, 409)).code, 'CONFLICT')
     planTasks = await api(first, '/openspec/import', owner, {project, change: 'stage-plan', repository_id: repo.id,
       source_sha256: digest('staging checklist'), entries: [
         {key: '1.1', title: 'First task', fingerprint: digest('First task')},
@@ -352,6 +362,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.ok(stage.copied.mongo_project_clock_floors >= 1)
     assert.equal(preflight.checkpoint_versions, 2)
     assert.equal(stage.deferred?.task_checkpoints, undefined)
+    assert.equal(stage.copied.plan_previews, 1)
+    assert.equal(stage.deferred?.plan_previews, undefined)
+    assert.equal(stage.copied.repository_graph_builds, 1)
+    assert.equal(stage.copied.plan_import_conflicts, 1)
+    assert.equal(stage.deferred?.plan_import_conflicts, undefined)
+    assert.equal(stage.deferred?.agent_enrollments, 1)
     assert.equal(sql(`SELECT string_agg(version::text || ':' || (payload->>'next_step'), ',' ORDER BY version)
       FROM mantis.task_checkpoint_versions`), '1:Resume after the checkpoint,2:Review the persisted evidence')
     assert.ok(stage.copied.projects >= 2 && stage.copied.tasks >= 1 && stage.copied.agent_tokens >= 2)
@@ -501,7 +517,28 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const secondPolicy = {...firstPolicy, expected_version: 1, grants: {[worker.agent_id]: ['feature/ref']},
       request_id: 'refs-current-policy'}
     const originalObservations = []
-    for (const input of [firstInventory, secondInventory]) originalObservations.push(await api(source, branchRoute, owner, input))
+    const profile = {indexer_version: 'cutover-fixture', index_config_sha256: 'e'.repeat(64)}
+    const prepare = (branch, commit) => api(source, '/graphs/builds', owner, {...repository, ...profile, branch, expected_commit: commit})
+    const publication = (job, name, requestId) => {
+      const artifact = {commit: job.commit, ...profile, coverage: {scope: '.', files: 1, languages: ['Go'], unresolved: 0, exclusions: []},
+        nodes: [{id: 'entry', name: 'Entry', kind: 'function', path: 'graph.go', line: 1},
+          {id: 'callee', name, kind: 'function', path: 'graph.go', line: 2}],
+        edges: [{source: 'entry', target: 'callee', kind: 'call'}]}
+      return {path: repositoryRoute + '/graphs/builds/' + job.id + '/publish',
+        input: {artifact, content_sha256: createHash('sha256').update(JSON.stringify(artifact)).digest('hex'), request_id: requestId}}
+    }
+    const publish = async (branch, commit, name, requestId) => {
+      const operation = publication(await prepare(branch, commit), name, requestId)
+      return {...operation, result: await api(source, operation.path, owner, operation.input)}
+    }
+    originalObservations.push(await api(source, branchRoute, owner, firstInventory))
+    const historicalGraph = await publish(main.name, main.commit, 'Historical', 'graph-historical')
+    const featureGraph = await publish(feature.name, feature.commit, 'Feature', 'graph-feature')
+    originalObservations.push(await api(source, branchRoute, owner, secondInventory))
+    const currentGraph = await publish(main.name, 'd'.repeat(40), 'Baseline', 'graph-baseline')
+    const pendingBuild = await prepare(review.name, review.commit)
+    assert.equal(pendingBuild.state, 'building')
+    const pendingGraph = publication(pendingBuild, 'Review', 'graph-review-after-cutover')
     const originalPolicies = []
     for (const input of [firstPolicy, secondPolicy]) originalPolicies.push(await api(source, policyRoute, owner, input))
     const workerInventory = await api(source, branchesPath, worker.token)
@@ -512,7 +549,28 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual([presence.machine, presence.model, presence.last_heartbeat_at, presence.state],
       ['ready-ref-source', 'ready-model', undefined, 'offline'])
     return {branchRoute, policyRoute, branchesPath, policyPath, agentsPath, presence, firstInventory, secondInventory,
-      firstPolicy, secondPolicy, originalObservations, originalPolicies, workerInventory, review}
+      firstPolicy, secondPolicy, originalObservations, originalPolicies, workerInventory, review, repository,
+      graphStatus: repositoryRoute + '/graphs/status', historicalGraph, featureGraph, currentGraph, pendingGraph}
+  }
+
+  async function queryCutoverGraph(target, token, refs, scope, coordinate = {}, status = 200) {
+    return await api(target, '/graphs/query', token, {...refs.repository, scope, symbol: 'Entry', depth: 1, ...coordinate}, status)
+  }
+
+  async function verifyGraphCutover(target, owner, worker, refs) {
+    const projectSnapshot = `/projects/${refs.repository.project}/snapshot`
+    const cursor = (await api(target, projectSnapshot, owner)).event_cursor
+    for (const {path, input, result} of [refs.historicalGraph, refs.featureGraph, refs.currentGraph]) {
+      assert.deepEqual(await api(target, path, owner, input), result)
+    }
+    assert.equal((await api(target, projectSnapshot, owner)).event_cursor, cursor)
+    assert.deepEqual((await queryCutoverGraph(target, owner, refs, 'default')).nodes.map(node => node.name), ['Entry', 'Baseline'])
+    assert.deepEqual((await queryCutoverGraph(target, worker.token, refs, 'branch', {branch: 'feature/ref'})).nodes.map(node => node.name), ['Entry', 'Feature'])
+    const historical = {commit: refs.historicalGraph.result.snapshot.commit}
+    assert.deepEqual((await queryCutoverGraph(target, owner, refs, 'commit', historical)).nodes.map(node => node.name), ['Entry', 'Historical'])
+    assert.equal((await queryCutoverGraph(target, worker.token, refs, 'commit', historical)).status.state, 'not_indexed')
+    assert.equal((await queryCutoverGraph(target, worker.token, refs, 'default', {}, 403)).code, 'FORBIDDEN')
+    assert.equal((await api(target, refs.graphStatus + '?branch=review', owner)).state, 'building')
   }
 
   async function verifyRepositoryRefCutover(target, owner, worker, retired, refs) {
@@ -648,6 +706,54 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     return {following, status}
   }
 
+  async function seedPlanCutover(source, owner, project) {
+    const applyInput = (change, preview) => ({project, change, import_id: preview.import_id,
+      manifest_sha256: preview.manifest_sha256, expected_plan_version: preview.expected_plan_version})
+    const proof = content => ({size: Buffer.byteLength(content), sha256: createHash('sha256').update(content).digest('hex')})
+    async function stage(change, files, uploaded) {
+      const bundle = {project, change, files: {}}
+      const input = {bundle, file_proofs: Object.fromEntries(Object.entries(files).map(([path, content]) => [path, proof(content)]))}
+      const {stage_id} = await api(source, '/openspec/stages', owner, input)
+      const ref = {project, change, stage_id}
+      const file = path => ({...ref, path, content_base64: Buffer.from(files[path]).toString('base64')})
+      for (const path of uploaded) await api(source, '/openspec/stages/files', owner, file(path))
+      return {ref, input, file}
+    }
+    const publishedChange = 'published-cutover-plan'
+    const completed = await stage(publishedChange, {'tasks.md': '# Plan\n- [ ] 1.1 Preserve the original publication\n'}, ['tasks.md'])
+    const completedView = await api(source, '/openspec/stages/preview', owner, completed.ref)
+    const originalApply = applyInput(publishedChange, completedView)
+    const publication = await api(source, '/openspec/import/apply', owner, originalApply)
+    const partial = await stage('staged-cutover-plan', {
+      'tasks.md': '# Plan\n- [ ] 1.1 Resume the original upload\n',
+      'design.md': '# Retain the manifest and completed parts\n',
+    }, ['tasks.md'])
+    const draft = {project, change: 'preview-cutover-plan',
+      files: {'tasks.md': '# Plan\n- [ ] 1.1 Apply the frozen preview\n'}}
+    const draftView = await api(source, '/openspec/import/preview', owner, draft)
+    return {completed, completedView, originalApply, publication, partial, draft, draftView, applyInput}
+  }
+
+  async function seedPlanConflictCutover(source, owner, project, openSpec) {
+    const pendingPath = `/projects/${project}/changes/${openSpec.partial.ref.change}/import-conflicts`
+    const reviewedPath = `/projects/${project}/changes/${openSpec.originalApply.change}/import-conflicts`
+    const apply = '/openspec/import/apply', review = '/openspec/import/conflicts/review'
+    const badApply = {...openSpec.originalApply, manifest_sha256: '0'.repeat(64)}
+    assert.equal((await api(source, '/openspec/stages/preview', owner, openSpec.partial.ref, 409)).code, 'CONFLICT')
+    const [pending] = await api(source, pendingPath, owner)
+    assert.equal(pending.source_id, openSpec.partial.ref.stage_id)
+    assert.equal((await api(source, apply, owner, badApply, 409)).code, 'CONFLICT')
+    const [reviewed] = await api(source, reviewedPath, owner)
+    assert.equal(reviewed.source_id, openSpec.originalApply.import_id)
+    const reviewInput = {project, change: openSpec.originalApply.change, id: reviewed.id}
+    await api(source, review, owner, reviewInput)
+    assert.deepEqual(await api(source, reviewedPath, owner), [])
+    const audit = JSON.parse(fixtureAdmin('read-fixture-conflict-review'))
+    assert.equal(audit.reviewed_by, 'owner')
+    assert.ok(Date.parse(audit.reviewed_at) >= Date.parse(reviewed.last_seen))
+    return {pendingPath, reviewedPath, apply, review, badApply, reviewInput, pending, reviewed, audit}
+  }
+
   async function verifyReadyTarget() {
     const readyTenant = 'ready-check-team', readyProject = 'ready-project', readyOperation = 'ready-operation'
     const owner = randomBytes(24).toString('hex')
@@ -658,8 +764,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       mkdirSync(directory, {mode: 0o700})
       return directory
     }
-    const sourceEnv = {...env, MANTIS_TENANT_ID: readyTenant, MANTIS_OWNER_TOKEN: owner,
-      MANTIS_GRAPH_BLOB_DIR: graphStore('ready-mongo-graphs')}
+    const sourceEnv = {...env, MANTIS_TENANT_ID: readyTenant, MANTIS_OWNER_TOKEN: owner}
     const readyEnv = {...sourceEnv, MANTIS_CONTENT_KEY_FILE: targetKey, MANTIS_POSTGRES_DSN: process.env.MANTIS_MONGO_READY_POSTGRES_DSN,
       MANTIS_GRAPH_BLOB_DIR: graphStore('ready-postgres-graphs')}
     const source = await boot('audit', readyTenant, 'mongodb', sourceEnv)
@@ -699,6 +804,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const latestDoc = await api(source, '/documents', worker.token, latestDraft)
     const taskDoc = await api(source, '/documents', owner, {...draft, task_id: task.id, request_id: 'migration-task-doc'})
     assert.deepEqual([firstDoc.version, latestDoc.version, taskDoc.version], [1, 2, 1])
+    const openSpec = await seedPlanCutover(source, owner, readyProject)
+    const planConflicts = await seedPlanConflictCutover(source, owner, readyProject, openSpec)
     const memoryRef = {project: readyProject, scope: 'project', key: 'cutover/repair-guide'}
     const firstMemory = {...memoryRef, body: 'Retired original guidance', request_id: 'memory-before-first', expected_version: 0}
     await api(source, '/memory', worker.token, firstMemory)
@@ -770,7 +877,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const originalFlags = ['-tenant', readyTenant, '-operation', readyOperation, '-backup', readyBackup, '-backup-key-file', key]
     const base = [...originalFlags, '-source-content-key-file', sourceEnv.MANTIS_CONTENT_KEY_FILE]
     const inspected = run(['db-mongo-inspect', '-tenant', readyTenant, '-backup', readyBackup, '-backup-key-file', key])
-    assert.equal(inspected.document_versions, 3)
+    assert.equal(inspected.document_versions, 4)
+    assert.equal(inspected.plan_previews, 2)
+    assert.equal(inspected.plan_stages, 2)
+    assert.equal(inspected.plan_bundle_parts, 6)
+    assert.equal(inspected.plan_import_conflicts, 2)
     assert.equal(inspected.memory_versions, 12)
     assert.equal(inspected.legacy_rule_versions, 3)
     assert.equal(inspected.legacy_rule_bindings, 3)
@@ -786,8 +897,16 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(inspected.repository_ref_policies, 1)
     assert.equal(inspected.repository_ref_grants, 1)
     assert.equal(inspected.repository_receipts, 4)
+    assert.equal(inspected.graph_builds, 4)
+    assert.equal(inspected.graph_targets, 3)
+    assert.equal(inspected.graph_snapshots, 3)
+    assert.equal(inspected.graph_content_keys, 1)
+    assert.equal(inspected.graph_publication_receipts, 3)
     assert.equal(inspected.agent_presence, 1)
-    const previousModernHub = process.env.MANTIS_MONGO_RULES_PREVIOUS_HUB
+    const previousConflictHub = process.env.MANTIS_MONGO_CONFLICTS_PREVIOUS_HUB
+    const previousGraphHub = previousConflictHub ?? process.env.MANTIS_MONGO_GRAPHS_PREVIOUS_HUB
+    const previousPlanHub = previousGraphHub ?? process.env.MANTIS_MONGO_PLANS_PREVIOUS_HUB
+    const previousModernHub = previousPlanHub ?? process.env.MANTIS_MONGO_RULES_PREVIOUS_HUB
     const previousLegacyHub = previousModernHub ?? process.env.MANTIS_MONGO_LEGACY_RULES_PREVIOUS_HUB
     const previousRetentionHub = previousLegacyHub ?? process.env.MANTIS_MONGO_RETENTION_PREVIOUS_HUB
     const previousFilesHub = previousRetentionHub ?? process.env.MANTIS_MONGO_FILES_PREVIOUS_HUB
@@ -803,10 +922,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal(priorStage.deferred?.['projects.lease_clock'], priorVersion.version === 47 ? 2 : undefined)
       assert.equal(priorStage.deferred['project_grants.credential_epoch'], priorVersion.version < 49 ? 1 : undefined)
       assert.equal(priorStage.deferred['credentials.grant_epoch'], priorVersion.version < 49 ? 1 : undefined)
-      assert.equal(priorStage.deferred.plan_documents, previousDocumentHub ? undefined : 3)
+      assert.equal(priorStage.deferred.plan_documents, previousDocumentHub ? undefined : 4)
       assert.equal(priorStage.deferred.plan_content_keys, previousMemoryHub ? undefined : previousDocumentHub ? 1 : 2)
-      assert.equal(priorStage.deferred.command_receipts, previousModernHub ? 4 :
-        previousRetentionHub ? 6 : previousFilesHub ? 7 : previousMemoryHub ? 12 : previousDocumentHub ? 19 : 22)
+      const priorReceipts = previousPlanHub ? 0 : previousModernHub ? 4 : previousRetentionHub ? 6 :
+        previousFilesHub ? 7 : previousMemoryHub ? 12 : previousDocumentHub ? 19 : 22
+      assert.equal(priorStage.deferred.command_receipts, previousConflictHub ? undefined : priorReceipts + 3)
       assert.equal(priorStage.deferred.memory_revisions, previousMemoryHub ? undefined : 12)
       assert.equal(priorStage.deferred.memory_heads, previousMemoryHub ? undefined : 7)
       assert.equal(priorStage.deferred.memory_file_conflicts, previousFilesHub ? undefined : 2)
@@ -822,9 +942,17 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal(priorStage.deferred.project_rule_overrides, previousModernHub ? undefined : 1)
       assert.equal(priorStage.deferred.rule_grants, previousModernHub ? undefined : 3)
       assert.equal(priorStage.deferred.rule_sync_states, previousModernHub ? undefined : 1)
-      assert.equal(priorStage.deferred.repository_branch_inventories, 1)
-      assert.equal(priorStage.deferred.repository_ref_policies, 1)
-      assert.equal(priorStage.deferred['agents.presence'], 1)
+      assert.equal(priorStage.deferred.repository_branch_inventories, previousPlanHub ? undefined : 1)
+      assert.equal(priorStage.deferred.repository_ref_policies, previousPlanHub ? undefined : 1)
+      assert.equal(priorStage.deferred['agents.presence'], previousPlanHub ? undefined : 1)
+      assert.equal(priorStage.deferred.plan_previews, previousGraphHub ? undefined : 2)
+      assert.equal(priorStage.deferred.plan_stages, previousGraphHub ? undefined : 2)
+      assert.equal(priorStage.deferred.plan_bundle_parts, previousGraphHub ? undefined : 6)
+      assert.equal(priorStage.deferred.repository_graph_builds, previousConflictHub ? undefined : 4)
+      assert.equal(priorStage.deferred.repository_graph_targets, previousConflictHub ? undefined : 3)
+      assert.equal(priorStage.deferred.repository_graph_snapshots, previousConflictHub ? undefined : 3)
+      assert.equal(priorStage.deferred.repository_graph_content_keys, previousConflictHub ? undefined : 1)
+      assert.equal(priorStage.deferred.plan_import_conflicts, 2)
     }
     execFileSync(binary, ['init', '-driver', 'postgres'], options)
     if (priorVersion?.version === 47) {
@@ -963,7 +1091,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal(sql("SELECT count(*) FROM mantis.command_receipts WHERE kind='report_rule_sync'"), '0')
       sql('DROP TRIGGER fixture_fail_modern_rule_stage ON mantis.cutover_target_stage; DROP FUNCTION mantis.fixture_fail_modern_rule_stage()')
     }
-    sql(`CREATE FUNCTION mantis.fixture_fail_ref_stage() RETURNS trigger LANGUAGE plpgsql AS $$
+    if (!previousPlanHub) {
+      sql(`CREATE FUNCTION mantis.fixture_fail_ref_stage() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
         IF (SELECT count(*) FROM mantis.repository_branch_inventories) <> 1
           OR (SELECT count(*) FROM mantis.repository_ref_policies) <> 1
@@ -976,17 +1105,73 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       END $$;
       CREATE TRIGGER fixture_fail_ref_stage BEFORE INSERT OR UPDATE ON mantis.cutover_target_stage
       FOR EACH ROW EXECUTE FUNCTION mantis.fixture_fail_ref_stage()`)
-    denied(['db-mongo-stage', ...base], /SQLSTATE P0571/)
+      denied(['db-mongo-stage', ...base], /SQLSTATE P0571/)
+      assert.deepEqual(run(['db-cutover', 'target-status']), beforeDocuments)
+      assert.equal(sql(`SELECT concat_ws(',',(SELECT count(*) FROM mantis.repository_branch_inventories),
+        (SELECT count(*) FROM mantis.repository_ref_policies),(SELECT count(*) FROM mantis.repository_ref_grants),
+        (SELECT count(*) FROM mantis.agent_presence),
+        (SELECT count(*) FROM mantis.command_receipts WHERE kind IN ('publish-branch-inventory','replace-ref-policy')))`), '0,0,0,0,0')
+      sql('DROP TRIGGER fixture_fail_ref_stage ON mantis.cutover_target_stage; DROP FUNCTION mantis.fixture_fail_ref_stage()')
+    }
+    if (!previousGraphHub) {
+      sql(`CREATE FUNCTION mantis.fixture_fail_plan_stage() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF (SELECT count(*) FROM mantis.plan_previews) <> 2
+          OR (SELECT count(*) FROM mantis.plan_stages) <> 2
+          OR (SELECT count(*) FROM mantis.plan_stage_files) <> 1 THEN
+          RAISE EXCEPTION USING ERRCODE='P0582', MESSAGE='fixture did not stage all OpenSpec rows';
+        END IF;
+        RAISE EXCEPTION USING ERRCODE='P0581', MESSAGE='fixture failed OpenSpec stage';
+      END $$;
+      CREATE TRIGGER fixture_fail_plan_stage BEFORE INSERT OR UPDATE ON mantis.cutover_target_stage
+      FOR EACH ROW EXECUTE FUNCTION mantis.fixture_fail_plan_stage()`)
+      denied(['db-mongo-stage', ...base], /SQLSTATE P0581/)
+      assert.deepEqual(run(['db-cutover', 'target-status']), beforeDocuments)
+      assert.equal(sql(`SELECT concat_ws(',',(SELECT count(*) FROM mantis.plan_previews),
+        (SELECT count(*) FROM mantis.plan_stages),(SELECT count(*) FROM mantis.plan_stage_files))`), '0,0,0')
+      sql('DROP TRIGGER fixture_fail_plan_stage ON mantis.cutover_target_stage; DROP FUNCTION mantis.fixture_fail_plan_stage()')
+    }
+    const graphObjectFiles = directory => readdirSync(directory, {recursive: true}).filter(name => /^[a-z0-9_/]+\.json$/.test(name))
+    if (!previousConflictHub) {
+      sql(`CREATE FUNCTION mantis.fixture_fail_graph_stage() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF (SELECT count(*) FROM mantis.repository_graph_builds) <> 4
+          OR (SELECT count(*) FROM mantis.repository_graph_targets) <> 3
+          OR (SELECT count(*) FROM mantis.repository_graph_snapshots) <> 3
+          OR (SELECT count(*) FROM mantis.command_receipts WHERE kind='publish-graph') <> 3 THEN
+          RAISE EXCEPTION USING ERRCODE='P0592', MESSAGE='fixture did not stage all graph rows';
+        END IF;
+        RAISE EXCEPTION USING ERRCODE='P0591', MESSAGE='fixture failed graph stage';
+      END $$;
+      CREATE TRIGGER fixture_fail_graph_stage BEFORE INSERT OR UPDATE ON mantis.cutover_target_stage
+      FOR EACH ROW EXECUTE FUNCTION mantis.fixture_fail_graph_stage()`)
+      denied(['db-mongo-stage', ...base], /SQLSTATE P0591/)
+      assert.deepEqual(run(['db-cutover', 'target-status']), beforeDocuments)
+      assert.equal(sql(`SELECT concat_ws(',',(SELECT count(*) FROM mantis.repository_graph_builds),
+        (SELECT count(*) FROM mantis.repository_graph_targets),(SELECT count(*) FROM mantis.repository_graph_snapshots),
+        (SELECT count(*) FROM mantis.command_receipts WHERE kind='publish-graph'))`), '0,0,0,0')
+      assert.deepEqual(graphObjectFiles(readyEnv.MANTIS_GRAPH_BLOB_DIR), [])
+      sql('DROP TRIGGER fixture_fail_graph_stage ON mantis.cutover_target_stage; DROP FUNCTION mantis.fixture_fail_graph_stage()')
+    }
+    const reviewedFilter = `id='${planConflicts.reviewed.id}'`
+    sql(`CREATE FUNCTION mantis.fixture_fail_conflict_stage() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF (SELECT count(*) FROM mantis.plan_import_conflicts WHERE message='' AND message_ciphertext IS NOT NULL) <> 2
+           OR (SELECT count(*) FROM mantis.plan_import_conflicts WHERE reviewed_by='owner' AND reviewed_at IS NOT NULL) <> 1 THEN
+          RAISE EXCEPTION USING ERRCODE='P0602', MESSAGE='fixture did not stage both protected conflict rows';
+        END IF;
+        RAISE EXCEPTION USING ERRCODE='P0601', MESSAGE='fixture failed the conflict stage';
+      END $$;
+      CREATE TRIGGER fixture_fail_conflict_stage BEFORE INSERT OR UPDATE ON mantis.cutover_target_stage
+      FOR EACH ROW EXECUTE FUNCTION mantis.fixture_fail_conflict_stage()`)
+    denied(['db-mongo-stage', ...base], /SQLSTATE P0601/)
     assert.deepEqual(run(['db-cutover', 'target-status']), beforeDocuments)
-    assert.equal(sql(`SELECT concat_ws(',',(SELECT count(*) FROM mantis.repository_branch_inventories),
-      (SELECT count(*) FROM mantis.repository_ref_policies),(SELECT count(*) FROM mantis.repository_ref_grants),
-      (SELECT count(*) FROM mantis.agent_presence),
-      (SELECT count(*) FROM mantis.command_receipts WHERE kind IN ('publish-branch-inventory','replace-ref-policy')))`), '0,0,0,0,0')
-    sql('DROP TRIGGER fixture_fail_ref_stage ON mantis.cutover_target_stage; DROP FUNCTION mantis.fixture_fail_ref_stage()')
+    assert.equal(sql('SELECT count(*) FROM mantis.plan_import_conflicts'), '0')
+    sql('DROP TRIGGER fixture_fail_conflict_stage ON mantis.cutover_target_stage; DROP FUNCTION mantis.fixture_fail_conflict_stage()')
     const stage = run(['db-mongo-stage', ...base])
     if (priorVersion) {
       const upgraded = run(['db-status', '-driver', 'postgres'])
-      assert.equal(upgraded.version, 50)
+      assert.equal(upgraded.version, 51)
       assert.deepEqual(upgraded.history.slice(0, priorVersion.version), priorVersion.history)
       assert.equal(stage.target_id, priorStage.target_id)
       assert.equal(stage.source_sha256, priorStage.source_sha256)
@@ -995,7 +1180,16 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(stage.copied.mongo_project_clock_floors, 2)
     assert.equal(stage.copied.mongo_project_grant_epochs, 1)
     assert.equal(stage.copied.mongo_credential_grant_epochs, 1)
-    assert.equal(stage.copied.plan_documents, 3)
+    assert.equal(stage.copied.plan_documents, 4)
+    assert.equal(stage.copied.plan_previews, 2)
+    assert.equal(stage.copied.plan_stages, 2)
+    assert.equal(stage.copied.plan_stage_files, 1)
+    assert.equal(stage.copied.plan_import_conflicts, 2)
+    assert.equal(sql(`SELECT (extract(epoch FROM reviewed_at)*1000)::bigint || ',' || reviewed_by
+      FROM mantis.plan_import_conflicts WHERE ${reviewedFilter}`),
+    `${Date.parse(planConflicts.audit.reviewed_at)},${planConflicts.audit.reviewed_by}`)
+    assert.equal(sql(`SELECT count(*) FROM mantis.plan_import_conflicts WHERE message=''
+      AND substring(message_ciphertext FOR 4)=decode('4d484301','hex')`), '2')
     assert.equal(stage.copied.mongo_document_receipts, 3)
     assert.equal(stage.copied.memory_entries, 12)
     assert.equal(stage.copied.mongo_knowledge_retention_receipts, 1)
@@ -1006,6 +1200,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(stage.copied.repository_ref_grants, 1)
     assert.equal(stage.copied.repository_command_receipts, 2)
     assert.equal(stage.copied.repository_ref_policy_receipts, 2)
+    assert.equal(stage.copied.repository_graph_builds, 4)
+    assert.equal(stage.copied.repository_graph_targets, 3)
+    assert.equal(stage.copied.repository_graph_snapshots, 3)
+    assert.equal(stage.copied.graph_publication_receipts, 3)
+    assert.equal(graphObjectFiles(readyEnv.MANTIS_GRAPH_BLOB_DIR).length, 3)
     assert.equal(stage.copied.agent_presence, 1)
     assert.equal(sql('SELECT extract(epoch FROM last_heartbeat_at)::bigint FROM mantis.agent_presence'), '0')
     assert.deepEqual(Object.fromEntries(Object.entries(stage.copied).filter(([name]) =>
@@ -1036,6 +1235,39 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const ready = run(check)
     assert.equal(ready.phase, 'ready')
     assert.deepEqual(ready.stage, stage)
+    assert.deepEqual(run(check), ready)
+    const originalConflictCiphertext = sql(`SELECT encode(message_ciphertext,'hex')
+      FROM mantis.plan_import_conflicts WHERE ${reviewedFilter}`)
+    sql(`ALTER TABLE mantis.plan_import_conflicts DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.plan_import_conflicts SET message_ciphertext=(SELECT message_ciphertext FROM mantis.plan_import_conflicts
+      WHERE reviewed_at IS NULL) WHERE ${reviewedFilter};
+      ALTER TABLE mantis.plan_import_conflicts ENABLE TRIGGER mantis_staged_write_fence`)
+    denied(check, /TARGET_MISMATCH.*plan_import_conflicts/)
+    sql(`ALTER TABLE mantis.plan_import_conflicts DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.plan_import_conflicts SET message_ciphertext=decode('${originalConflictCiphertext}','hex') WHERE ${reviewedFilter};
+      ALTER TABLE mantis.plan_import_conflicts ENABLE TRIGGER mantis_staged_write_fence`)
+    assert.deepEqual(run(check), ready)
+    const graphFilter = `id='${refs.currentGraph.result.snapshot.id}'`
+    const targetGraphDigest = sql(`SELECT object_sha256 FROM mantis.repository_graph_snapshots WHERE ${graphFilter}`)
+    const graphMember = graphObjectFiles(readyEnv.MANTIS_GRAPH_BLOB_DIR).find(name => name.endsWith('/' + targetGraphDigest + '.json'))
+    assert.ok(graphMember)
+    const graphFile = join(readyEnv.MANTIS_GRAPH_BLOB_DIR, graphMember)
+    renameSync(graphFile, graphFile + '.isolated')
+    try {
+      denied(check, /TARGET_MISMATCH.*repository_graph_snapshots/)
+    } finally {
+      renameSync(graphFile + '.isolated', graphFile)
+    }
+    assert.deepEqual(run(check), ready)
+    const previewFilter = "change_key='preview-cutover-plan'"
+    const savedView = sql(`SELECT encode(view,'hex') FROM mantis.plan_previews WHERE ${previewFilter}`)
+    sql(`ALTER TABLE mantis.plan_previews DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.plan_previews SET view=(SELECT view FROM mantis.plan_previews WHERE change_key='published-cutover-plan') WHERE ${previewFilter};
+      ALTER TABLE mantis.plan_previews ENABLE TRIGGER mantis_staged_write_fence`)
+    denied(check, /TARGET_MISMATCH.*plan_previews/)
+    sql(`ALTER TABLE mantis.plan_previews DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.plan_previews SET view=decode('${savedView}','hex') WHERE ${previewFilter};
+      ALTER TABLE mantis.plan_previews ENABLE TRIGGER mantis_staged_write_fence`)
     assert.deepEqual(run(check), ready)
     sql(`ALTER TABLE mantis.repository_branch_inventories DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.repository_branch_inventories SET default_branch='review';
@@ -1110,17 +1342,18 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual(run(check), ready)
     const preservedClock = sql(`SELECT extract(epoch FROM observed_at) FROM mantis.mongo_project_clock_floors WHERE project_id='ready-project'`)
     assert.ok(Number(preservedClock) * 1000 >= Date.parse(worker.expires_at) - 30 * 24 * 60 * 60 * 1000)
-    sql(`UPDATE mantis.cutover_target_stage SET copied=jsonb_set(copied, '{tasks}', '2')`)
+    const originalTaskCount = stage.copied.tasks
+    sql(`UPDATE mantis.cutover_target_stage SET copied=jsonb_set(copied, '{tasks}', '${originalTaskCount + 1}')`)
     denied(check, /TARGET_MISMATCH.*report/)
-    sql(`UPDATE mantis.cutover_target_stage SET copied=jsonb_set(copied, '{tasks}', '1')`)
+    sql(`UPDATE mantis.cutover_target_stage SET copied=jsonb_set(copied, '{tasks}', '${originalTaskCount}')`)
     sql(`ALTER TABLE mantis.tasks DISABLE TRIGGER mantis_staged_write_fence;
-      UPDATE mantis.tasks SET title='Fixture target drift with unchanged row count';
+      UPDATE mantis.tasks SET title='Fixture target drift with unchanged row count' WHERE id='${task.id}';
       ALTER TABLE mantis.tasks ENABLE TRIGGER mantis_staged_write_fence`)
     denied(check, /TARGET_MISMATCH.*tasks/)
     assert.deepEqual(run(freezeStatus), frozen)
     assert.deepEqual(run(['db-cutover', 'target-status']), stage)
     sql(`ALTER TABLE mantis.tasks DISABLE TRIGGER mantis_staged_write_fence;
-      UPDATE mantis.tasks SET title='Ready target preserves original title';
+      UPDATE mantis.tasks SET title='Ready target preserves original title' WHERE id='${task.id}';
       ALTER TABLE mantis.tasks ENABLE TRIGGER mantis_staged_write_fence`)
     assert.deepEqual(run(check), ready)
     const target = await boot('audit', readyTenant, 'postgres', readyEnv)
@@ -1200,6 +1433,22 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const winnerDSN = new URL(winnerEnv.MANTIS_POSTGRES_DSN)
     winnerDSN.searchParams.delete('pool_max_conns')
     const winnerSQL = text => execFileSync('psql', [winnerDSN.href, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', text], winnerOptions).trim()
+    winnerSQL(`ALTER TABLE mantis.plan_import_conflicts DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.plan_import_conflicts SET reviewed_by='different-owner' WHERE ${reviewedFilter};
+      ALTER TABLE mantis.plan_import_conflicts ENABLE TRIGGER mantis_staged_write_fence`)
+    denied(activate, /TARGET_MISMATCH.*plan_import_conflicts/, winnerEnv)
+    winnerSQL(`ALTER TABLE mantis.plan_import_conflicts DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.plan_import_conflicts SET reviewed_by='owner' WHERE ${reviewedFilter};
+      ALTER TABLE mantis.plan_import_conflicts ENABLE TRIGGER mantis_staged_write_fence`)
+    const oldGraphID = refs.historicalGraph.result.snapshot.id
+    const newGraphID = refs.currentGraph.result.snapshot.id
+    winnerSQL(`ALTER TABLE mantis.repository_graph_targets DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.repository_graph_targets SET current_snapshot_id='${oldGraphID}' WHERE branch='main';
+      ALTER TABLE mantis.repository_graph_targets ENABLE TRIGGER mantis_staged_write_fence`)
+    denied(activate, /TARGET_MISMATCH.*repository_graph_targets/, winnerEnv)
+    winnerSQL(`ALTER TABLE mantis.repository_graph_targets DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.repository_graph_targets SET current_snapshot_id='${newGraphID}' WHERE branch='main';
+      ALTER TABLE mantis.repository_graph_targets ENABLE TRIGGER mantis_staged_write_fence`)
     winnerSQL(`ALTER TABLE mantis.memory_file_pins DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.memory_file_pins SET pinned_at=pinned_at+interval '1 second';
       ALTER TABLE mantis.memory_file_pins ENABLE TRIGGER mantis_staged_write_fence`)
@@ -1226,12 +1475,19 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       UPDATE mantis.plan_documents SET media_type='text/plain' WHERE ${historyFilter} AND version=1;
       ALTER TABLE mantis.plan_documents ENABLE TRIGGER mantis_staged_write_fence`)
     winnerSQL(`ALTER TABLE mantis.tasks DISABLE TRIGGER mantis_staged_write_fence;
-      UPDATE mantis.tasks SET title='Drift after source seal';
+      UPDATE mantis.tasks SET title='Drift after source seal' WHERE id='${task.id}';
       ALTER TABLE mantis.tasks ENABLE TRIGGER mantis_staged_write_fence`)
     denied(activate, /TARGET_MISMATCH.*tasks/, winnerEnv)
     winnerSQL(`ALTER TABLE mantis.tasks DISABLE TRIGGER mantis_staged_write_fence;
-      UPDATE mantis.tasks SET title='Ready target preserves original title';
+      UPDATE mantis.tasks SET title='Ready target preserves original title' WHERE id='${task.id}';
       ALTER TABLE mantis.tasks ENABLE TRIGGER mantis_staged_write_fence`)
+    winnerSQL(`ALTER TABLE mantis.plan_stage_files DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.plan_stage_files SET path='design.md';
+      ALTER TABLE mantis.plan_stage_files ENABLE TRIGGER mantis_staged_write_fence`)
+    denied(activate, /TARGET_MISMATCH.*plan_stage_files/, winnerEnv)
+    winnerSQL(`ALTER TABLE mantis.plan_stage_files DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.plan_stage_files SET path='tasks.md';
+      ALTER TABLE mantis.plan_stage_files ENABLE TRIGGER mantis_staged_write_fence`)
     winnerSQL(`ALTER TABLE mantis.rules DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.rules SET body=convert_to('Drift after the source seal','UTF8') WHERE slug='${ruleSlug}' AND version=2;
       ALTER TABLE mantis.rules ENABLE TRIGGER mantis_staged_write_fence`)
@@ -1290,7 +1546,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.notEqual(newTask.id, task.id)
     assert.deepEqual(JSON.parse(execFileSync(binary, activate, winnerOptions)), activation)
     const freshHub = await boot('audit', readyTenant, 'postgres', winnerEnv)
+    await verifyGraphCutover(freshHub, owner, worker, refs)
     const refTarget = await verifyRepositoryRefCutover(freshHub, owner, worker, retired.token, refs)
+    const reviewGraph = await api(freshHub, refs.pendingGraph.path, owner, refs.pendingGraph.input)
+    assert.equal(reviewGraph.current_for_branch, true)
+    assert.deepEqual((await queryCutoverGraph(freshHub, worker.token, refs, 'branch', {branch: 'review'})).nodes.map(node => node.name), ['Entry', 'Review'])
+    assert.equal((await queryCutoverGraph(freshHub, worker.token, refs, 'branch', {branch: 'feature/ref'}, 403)).code, 'FORBIDDEN')
     assert.deepEqual(await api(freshHub, '/tasks/create', owner, afterSeal), newTask)
     const ref = {project: readyProject, name: draft.name}
     assert.deepEqual(await api(freshHub, '/documents/get', worker.token, {...ref, version: 1}), {...firstDoc, content: draft.content})
@@ -1384,12 +1645,42 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const newFollowingRules = await api(freshHub, '/rules/resolve', current.token, followingRules)
     assert.deepEqual(newFollowingRules.rules, [newRule])
     const ruleTarget = await verifyModernRuleCutover(freshHub, modern, owner, worker.token, current.token)
+    const beforePlanReplay = (await api(freshHub, `/projects/${readyProject}/snapshot`, owner)).event_cursor
+    assert.deepEqual(await api(freshHub, planConflicts.pendingPath, owner), [planConflicts.pending])
+    assert.deepEqual(await mcpTool(freshHub, owner, 'list_openspec_import_conflicts',
+      {project: readyProject, change: openSpec.partial.ref.change}), [planConflicts.pending])
+    assert.equal((await api(freshHub, planConflicts.pendingPath, worker.token, undefined, 403)).code, 'FORBIDDEN')
+    assert.deepEqual(await api(freshHub, planConflicts.reviewedPath, owner), [])
+    assert.equal((await api(freshHub, planConflicts.apply, owner, planConflicts.badApply, 409)).code, 'CONFLICT')
+    const [reopened] = await api(freshHub, planConflicts.reviewedPath, owner)
+    assert.deepEqual({...reopened, last_seen: planConflicts.reviewed.last_seen}, planConflicts.reviewed)
+    assert.ok(Date.parse(reopened.last_seen) >= Date.parse(planConflicts.audit.reviewed_at))
+    await api(freshHub, planConflicts.review, owner, planConflicts.reviewInput)
+    assert.deepEqual(await api(freshHub, '/openspec/stages/preview', owner, openSpec.completed.ref), openSpec.completedView)
+    assert.deepEqual(await api(freshHub, '/openspec/import/apply', owner, openSpec.originalApply), openSpec.publication)
+    assert.equal((await api(freshHub, '/openspec/import/apply', worker.token, openSpec.originalApply, 403)).code, 'FORBIDDEN')
+    assert.deepEqual(await api(freshHub, '/openspec/import/preview', owner, openSpec.draft), openSpec.draftView)
+    assert.equal((await api(freshHub, `/projects/${readyProject}/snapshot`, owner)).event_cursor, beforePlanReplay)
+    assert.equal((await api(freshHub, '/openspec/stages', owner, openSpec.partial.input)).stage_id, openSpec.partial.ref.stage_id)
+    await api(freshHub, '/openspec/stages/files', owner, openSpec.partial.file('design.md'))
+    const resumedView = await api(freshHub, '/openspec/stages/preview', owner, openSpec.partial.ref)
+    assert.equal(resumedView.files.length, 2)
+    const resumed = await api(freshHub, '/openspec/import/apply', owner, openSpec.applyInput(openSpec.partial.ref.change, resumedView))
+    assert.equal(resumed.tasks[0].title, '1.1 Resume the original upload')
+    const appliedDraft = await api(freshHub, '/openspec/import/apply', owner, openSpec.applyInput(openSpec.draft.change, openSpec.draftView))
+    assert.equal(appliedDraft.tasks[0].title, '1.1 Apply the frozen preview')
+    const planHistory = `/projects/${readyProject}/changes/${openSpec.originalApply.change}/imports`
+    const publishedHistory = await api(freshHub, planHistory, owner)
+    assert.equal(publishedHistory[0].import_id, openSpec.originalApply.import_id)
+    console.log('MongoDB OpenSpec migration verified rollback, target drift rejection, publication replay, and original upload continuation')
     const activeBackup = join(work, 'active-postgres-backup')
+    const restoredDirectory = join(work, 'isolated-active-restore')
     execFileSync(binary, ['db-backup', '-driver', 'postgres', '-out', activeBackup], winnerOptions)
     const duplicateEnv = {...winnerEnv, MANTIS_POSTGRES_DSN: process.env.MANTIS_MONGO_ACTIVATED_COPY_DSN,
-      MANTIS_GRAPH_BLOB_DIR: graphStore('activated-postgres-copy-graphs')}
+      MANTIS_GRAPH_BLOB_DIR: join(restoredDirectory, 'graphs')}
     const duplicateOptions = {...winnerOptions, env: duplicateEnv}
-    execFileSync(binary, ['db-restore', '-driver', 'postgres', '-backup', activeBackup, '-out', join(work, 'isolated-active-restore')], duplicateOptions)
+    execFileSync(binary, ['db-restore', '-driver', 'postgres', '-backup', activeBackup, '-out', restoredDirectory], duplicateOptions)
+    assert.equal(graphObjectFiles(duplicateEnv.MANTIS_GRAPH_BLOB_DIR).length, 4)
     const restoredActivation = JSON.parse(execFileSync(binary, ['db-cutover', 'target-status'], duplicateOptions))
     assert.equal(restoredActivation.phase, 'copy-frozen')
     assert.notEqual(restoredActivation.target_id, winner.target_id)
@@ -1397,6 +1688,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual(restoredActivation.activation, activation.activation)
     denied(activate, /TARGET_MISMATCH/, duplicateEnv)
     const duplicateHub = await boot('audit', readyTenant, 'postgres', duplicateEnv)
+    assert.deepEqual(await api(duplicateHub, planConflicts.pendingPath, owner), [planConflicts.pending])
+    assert.deepEqual(await api(duplicateHub, planConflicts.reviewedPath, owner), [])
+    console.log('MongoDB OpenSpec conflicts verified independent encryption, atomic augmentation, review provenance, Owner scope, reopening, and native restore')
+    assert.deepEqual((await queryCutoverGraph(duplicateHub, owner, refs, 'default')).nodes.map(node => node.name), ['Entry', 'Baseline'])
+    assert.deepEqual((await queryCutoverGraph(duplicateHub, worker.token, refs, 'branch', {branch: 'review'})).nodes.map(node => node.name), ['Entry', 'Review'])
+    console.log('MongoDB graph migration verified atomic object cleanup, original publication replay, scoped queries, and native restore')
+    assert.deepEqual(await api(duplicateHub, planHistory, owner), publishedHistory)
     assert.deepEqual(await api(duplicateHub, refs.branchesPath, worker.token), refTarget.workerInventory)
     assert.deepEqual(await api(duplicateHub, refs.policyPath, owner), refTarget.latestPolicy)
     assert.deepEqual(await api(duplicateHub, '/tasks/create', owner, afterSeal), newTask)
@@ -1437,6 +1735,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const base = ['-tenant', tenant, '-operation', operation, '-backup', directory, '-backup-key-file', key]
     const staged = run(['db-mongo-stage', ...base])
     assert.equal(staged.copied.mongo_project_clock_floors, 1)
+    assert.equal(staged.copied.repository_graph_snapshots, undefined)
     assert.deepEqual(staged.deferred ?? {}, {})
     for (const command of ['db-mongo-ready', 'db-mongo-seal']) {
       const denied = spawnSync(binary, [command, ...base, '-target-id', staged.target_id], options)
@@ -1500,6 +1799,8 @@ try {
   }
   const addresses = ports.map(port => '127.0.0.1:' + port)
   const owner = randomBytes(32).toString('hex')
+  const mongoGraphDirectory = join(work, 'mongo-graphs')
+  mkdirSync(mongoGraphDirectory, {mode: 0o700})
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('MANTIS_'))),
     MANTIS_MONGODB_URI: plainURI + addresses.join(',') + '/?replicaSet=mantis-native&tls=true&tlsCAFile=' + encodeURIComponent(ca),
@@ -1508,6 +1809,7 @@ try {
     MANTIS_TENANT_ID: 'mongo-contract',
     MANTIS_OWNER_TOKEN: owner,
     MANTIS_CONTENT_KEY_FILE: keyFile,
+    MANTIS_GRAPH_BLOB_DIR: mongoGraphDirectory,
   }
   function start(cmd, args, options) {
     const child = spawn(cmd, args, options)
@@ -1636,7 +1938,7 @@ try {
   assert.equal(preflight.tenant, env.MANTIS_TENANT_ID)
   assert.match(preflight.manifest_sha256, /^[a-f0-9]{64}$/)
   assert.ok(preflight.projects >= 2 && preflight.tasks >= 1 && preflight.events >= 1)
-  assert.ok(preflight.credentials >= 2 && preflight.unmapped.plan_previews >= 1)
+  assert.ok(preflight.credentials >= 2 && preflight.plan_previews >= 1)
   assert.ok(preflight.agent_presence >= 1)
   assert.equal(preflight.legacy_rule_versions, 1)
   assert.equal(preflight.rule_sets, 1)

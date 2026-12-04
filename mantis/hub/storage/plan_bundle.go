@@ -114,6 +114,12 @@ type ReviewPlanImportConflictInput struct {
 	ID string `json:"id"`
 }
 
+const PlanConflictMessageDomain = "plan-conflict-message/v1"
+
+func PlanConflictMessageBinding(change, id, phase, source, code string) ([]byte, error) {
+	return json.Marshal([]string{PlanConflictMessageDomain, change, id, phase, source, code})
+}
+
 type RuntimePlanPublication struct {
 	ImportID         string
 	PlanVersion      int64

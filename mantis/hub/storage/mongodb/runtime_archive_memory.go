@@ -202,33 +202,15 @@ func (archive RuntimeArchive) memoryTables(keys *storage.ContentKeyring) []stora
 			if err := verifyArchiveKnowledgeKeys(ctx, keys, archive.memoryKeys); err != nil {
 				return nil, err
 			}
-			return &archiveMemoryRows{ctx: ctx, rows: versions}, nil
+			return &archiveProjectionRows{ctx: ctx, rows: versions}, nil
 		}}
 	tables := []storage.CutoverTable{entries}
 	if len(tombstones) != 0 {
 		tables = append(tables, storage.CutoverTable{Name: "memory_tombstones", Relation: "memory_tombstones",
 			Columns: strings.Fields("tenant_id project_id scope task_id owner_id memory_key through_version deleted_by deleted_at"),
 			Open: func(ctx context.Context) (storage.CutoverRows, error) {
-				return &archiveMemoryRows{ctx: ctx, rows: tombstones}, nil
+				return &archiveProjectionRows{ctx: ctx, rows: tombstones}, nil
 			}})
 	}
 	return tables
 }
-
-type archiveMemoryRows struct {
-	ctx  context.Context
-	rows []func() ([]any, error)
-	pos  int
-}
-
-func (r *archiveMemoryRows) Next() bool {
-	if r.ctx.Err() != nil || r.pos == len(r.rows) {
-		return false
-	}
-	r.pos++
-	return true
-}
-
-func (r *archiveMemoryRows) Values() ([]any, error) { return r.rows[r.pos-1]() }
-func (r *archiveMemoryRows) Err() error             { return r.ctx.Err() }
-func (r *archiveMemoryRows) Close() error           { return nil }

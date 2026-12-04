@@ -20,6 +20,9 @@ var cutoverPlanSeals = map[string]map[string][]string{
 	},
 	"plan_stages":      {"manifest": {"manifest", "change_key", "id"}},
 	"plan_stage_files": {"content": {"file", "change_key", "stage_id", "path"}},
+	"plan_import_conflicts": {
+		"message_ciphertext": {storage.PlanConflictMessageDomain, "change_key", "id", "phase", "source_id", "code"},
+	},
 }
 
 func (s *Schema) stageCutoverPlans(ctx context.Context, tx pgx.Tx, tenant string, tables []storage.CutoverTable,
@@ -39,9 +42,6 @@ func (s *Schema) stageCutoverPlans(ctx context.Context, tx pgx.Tx, tenant string
 
 func (s *Schema) importCutoverPlanTable(ctx context.Context, tx pgx.Tx, tenant string, table storage.CutoverTable,
 	copied map[string]int64, augment bool) error {
-	if table.Name == "plan_import_conflicts" {
-		return importCutoverProjection(ctx, tx, table, copied, augment)
-	}
 	protected := []string{table.Name, "plan_content_keys"}
 	if table.Name == "plan_import_versions" {
 		protected = []string{"plans"}

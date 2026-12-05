@@ -52,7 +52,7 @@ func importPlanBundle(ctx context.Context, c apiClient, input hub.PlanBundleInpu
 	apply := hub.ApplyPlanBundleInput{Project: input.Project, Change: input.Change, ImportID: preview.ImportID,
 		ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion}
 	var result hub.PlanImportResult
-	err = c.call(ctx, http.MethodPost, "/openspec/import/apply", apply, &result)
+	err = c.postWithReceipt(ctx, "/openspec/import/apply", apply, &result)
 	return result, err
 }
 
@@ -86,11 +86,11 @@ func previewBundleWithClient(ctx context.Context, c apiClient, input hub.PlanBun
 	for path, content := range input.Files {
 		file := hub.PutPlanStageFileInput{PlanStageRef: ref, Path: path, ContentBase64: base64.StdEncoding.EncodeToString([]byte(content))}
 		var receipt hub.PlanStageFile
-		if err := c.call(ctx, http.MethodPost, "/openspec/stages/files", file, &receipt); err != nil {
+		if err := c.postWithReceipt(ctx, "/openspec/stages/files", file, &receipt); err != nil {
 			return preview, err
 		}
 	}
-	err := c.call(ctx, http.MethodPost, "/openspec/stages/preview", ref, &preview)
+	err := c.postWithReceipt(ctx, "/openspec/stages/preview", ref, &preview)
 	return preview, err
 }
 

@@ -99,7 +99,7 @@ func (s *Store) PutPlanStageFile(ctx context.Context, actor Actor, in PutPlanSta
 		return PlanStageFile{}, err
 	}
 	out := PlanStageFile{Path: in.Path, SHA256: hash(string(content))}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (PlanStageFile, error) {
+	return commandTx(ctx, s.db, in.StageID, func(tx *sql.Tx) (PlanStageFile, error) {
 		stage, err := getPlanStage(ctx, tx, in.PlanStageRef)
 		if err != nil {
 			return PlanStageFile{}, err
@@ -142,7 +142,7 @@ func (s *Store) PreviewPlanStage(ctx context.Context, actor Actor, ref PlanStage
 		return PlanImportPreview{}, err
 	}
 	evaluated := false
-	preview, err := inTx(ctx, s.db, func(tx *sql.Tx) (PlanImportPreview, error) {
+	preview, err := commandTx(ctx, s.db, ref.StageID, func(tx *sql.Tx) (PlanImportPreview, error) {
 		stage, err := getPlanStage(ctx, tx, ref)
 		if err != nil {
 			return PlanImportPreview{}, err

@@ -45,7 +45,8 @@ func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
 	runGit("add", "--force", ".")
 	runGit("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "OpenSpec")
 	revision := runGit("rev-parse", "HEAD")
-	store, err := hub.Open(filepath.Join(t.TempDir(), "hub.sqlite"), hub.Options{})
+	sqlitePath := filepath.Join(t.TempDir(), "hub.sqlite")
+	store, err := hub.Open(sqlitePath, hub.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,15 +74,27 @@ func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var attempts atomic.Int32
-	var original atomic.Value
+	peer, err := hub.Open(sqlitePath, hub.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+	peerHandler, err := hub.NewHandler(peer, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type interruptedPost struct {
+		attempts atomic.Int32
+		original atomic.Value
+	}
+	interruptions := map[string]*interruptedPost{
+		"/openspec/stages": {}, "/openspec/stages/files": {},
+		"/openspec/stages/preview": {}, "/openspec/import/apply": {},
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != hub.APIPrefix+"/openspec/stages" {
-			handler.ServeHTTP(w, r)
-			return
-		}
-		attempt := attempts.Add(1)
-		if attempt > 2 {
+		path := strings.TrimPrefix(r.URL.Path, hub.APIPrefix)
+		step := interruptions[path]
+		if r.Method != http.MethodPost || step == nil || step.attempts.Load() >= 2 {
 			handler.ServeHTTP(w, r)
 			return
 		}
@@ -92,22 +105,36 @@ func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
 		}
 		_ = r.Body.Close()
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		var input hub.PlanStageInput
-		if err := json.Unmarshal(body, &input); err != nil || input.RequestID == "" {
-			t.Errorf("CLI staging requires a stable request ID: %v", err)
+		var scope struct {
+			Change string `json:"change"`
+			Bundle struct {
+				Change string `json:"change"`
+			} `json:"bundle"`
+			RequestID string `json:"request_id"`
 		}
-		if attempt == 2 {
-			if original.Load() != string(body) {
-				t.Error("CLI changed its stage request after a lost response")
-			}
+		if err := json.Unmarshal(body, &scope); err != nil {
+			t.Errorf("read %s scope: %v", path, err)
+			return
+		}
+		if scope.Change != "large" && scope.Bundle.Change != "large" {
 			handler.ServeHTTP(w, r)
 			return
 		}
-		original.Store(string(body))
+		if path == "/openspec/stages" && scope.RequestID == "" {
+			t.Error("CLI staging requires a stable request ID")
+		}
+		if step.attempts.Add(1) == 2 {
+			if step.original.Load() != string(body) {
+				t.Errorf("CLI changed %s parameters after a lost response", path)
+			}
+			peerHandler.ServeHTTP(w, r)
+			return
+		}
+		step.original.Store(string(body))
 		committed := httptest.NewRecorder()
 		handler.ServeHTTP(committed, r)
 		if committed.Code != http.StatusOK {
-			t.Errorf("staged import request did not commit: %d %s", committed.Code, committed.Body.String())
+			t.Errorf("%s did not commit: %d %s", path, committed.Code, committed.Body.String())
 			w.WriteHeader(committed.Code)
 			return
 		}
@@ -165,16 +192,35 @@ func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
 	if err := command(ctx, "import", append(large, "-dry-run")); err != nil {
 		t.Fatal(err)
 	}
-	if attempts.Load() != 2 {
-		t.Fatalf("expected one retry of staged creation, got %d attempts", attempts.Load())
-	}
 	if pending, err := store.ListDocuments(ctx, owner, hub.DocumentScope{Project: "demo", Change: "large"}); hub.PublicFault(err).Code != "NOT_FOUND" || len(pending) != 0 {
 		t.Fatalf("staged file upload exposed documents before application: %+v %v", pending, err)
 	}
 	if err := command(ctx, "import", large); err != nil {
 		t.Fatal(err)
 	}
+	for path, step := range interruptions {
+		if attempts := step.attempts.Load(); attempts != 2 {
+			t.Fatalf("expected one exact retry of %s, got %d attempts", path, attempts)
+		}
+	}
 	if documents, err := store.ListDocuments(ctx, owner, hub.DocumentScope{Project: "demo", Change: "large"}); err != nil || len(documents) != len(files)+3 {
 		t.Fatalf("large staged bundle did not publish in full: %+v %v", documents, err)
+	}
+	if history, err := peer.PlanImportHistory(ctx, owner, hub.PlanImportHistoryInput{Project: "demo", Change: "large"}); err != nil ||
+		len(history) != 1 || history[0].PublishedVersion != 1 {
+		t.Fatalf("replayed publication did not retain one plan version: %+v %v", history, err)
+	}
+	events, err := peer.Events(ctx, owner, "demo", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publications := 0
+	for _, event := range events.Items {
+		if event.Kind == "plan_imported" {
+			publications++
+		}
+	}
+	if publications != 2 {
+		t.Fatalf("expected one publication event for each change, got %d", publications)
 	}
 }

@@ -57,6 +57,66 @@ func TestPlanStageCreation_RecoversOriginalStageAfterPlanPublishes(t *testing.T)
 	postPlanControl(t, peer, "/openspec/stages", input, 409, "CONFLICT")
 }
 
+func TestPlanStage_ReplaysCommittedUploadAndPreviewAfterDisconnect(t *testing.T) {
+	for _, operation := range []string{"files", "preview"} {
+		t.Run(operation, func(t *testing.T) {
+			// given
+			ctx := t.Context()
+			writer, peer, fail, owner := openProjectEnrollmentReceiptFixture(t)
+			const project, change = "resume-open-spec", "transfer-plan"
+			if _, err := writer.CreateProject(ctx, owner, Project{ID: project}); err != nil {
+				t.Fatal(err)
+			}
+			const checklist = "- [ ] 1.1 Resume the staged plan without a duplicate\n"
+			digest := hash(checklist)
+			stage, err := writer.StartPlanStage(ctx, owner, PlanStageInput{Bundle: PlanBundleInput{Project: project, Change: change},
+				RequestID: "original-stage", FileProofs: map[string]PlanStageFileProof{"tasks.md": {SHA256: digest, Size: len(checklist)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := PlanStageRef{Project: project, Change: change, StageID: stage.StageID}
+			file := PutPlanStageFileInput{PlanStageRef: ref, Path: "tasks.md", ContentBase64: base64.StdEncoding.EncodeToString([]byte(checklist))}
+			var input any = file
+			if operation == "preview" {
+				if _, err := writer.PutPlanStageFile(ctx, owner, file); err != nil {
+					t.Fatal(err)
+				}
+				input = ref
+			}
+			route := "/openspec/stages/" + operation
+			_, cancel := context.WithCancel(ctx)
+			defer cancel()
+
+			// when
+			postPlanControl(t, fail(cancel), route, input, http.StatusServiceUnavailable, "COMMIT_UNKNOWN")
+
+			// then
+			expectedRows := 1
+			if operation == "preview" {
+				expectedRows = 0
+			}
+			var rows int
+			if err := peer.db.QueryRowContext(ctx, `SELECT count(*) FROM bundle_stage_files WHERE stage_id=?`, stage.StageID).Scan(&rows); err != nil || rows != expectedRows {
+				t.Fatalf("stage did not commit its expected file state: rows=%d, %v", rows, err)
+			}
+			first := postPlanControl(t, peer, route, input, http.StatusOK, digest)
+			if replay := postPlanControl(t, writer, route, input, http.StatusOK, digest); replay != first {
+				t.Fatalf("original stage replay changed its result")
+			}
+			preview, err := peer.PreviewPlanStage(ctx, owner, ref)
+			if err != nil || preview.ImportID == "" || len(preview.Files) != 1 || preview.Files[0].SHA256 != digest {
+				t.Fatalf("replayed stage lost its preview or file: %v", err)
+			}
+			if history, err := peer.PlanImportHistory(ctx, owner, PlanImportHistoryInput{Project: project, Change: change}); err != nil ||
+				len(history) != 1 || history[0].ImportID != preview.ImportID || history[0].PublishedVersion != 0 {
+				t.Fatalf("expected one unpublished preview: %+v, %v", history, err)
+			}
+			file.ContentBase64 = base64.StdEncoding.EncodeToString([]byte("different staged body"))
+			postPlanControl(t, peer, "/openspec/stages/files", file, http.StatusConflict, "CONFLICT")
+		})
+	}
+}
+
 func TestPlanImportReview_ReplaysOldConfirmationWithoutHidingRecurringConflict(t *testing.T) {
 	ctx := t.Context()
 	writer, peer, fail, owner := openProjectEnrollmentReceiptFixture(t)

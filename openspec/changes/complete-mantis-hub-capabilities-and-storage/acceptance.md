@@ -6460,3 +6460,19 @@ MySQL 8.4.13 真库验证接收方切换后，同一代次可补记旧接收方�
 | 当前运行成功结算 | 原派发进入终态，任务只新增一条送审事件。 |
 
 `TestLiveScyllaTenantReconcilesRunnerProgressAfterHeadAdvances` 通过。终态回传、出站认领和释放的两项原生真库回归通过。双 Hub HTTP 合同 7 通过、0 失败、0 跳过。单节点 CQL 004 双 Hub 的真实 Runner 固定脚本验收 7 项通过，覆盖成功、回执丢失、失败、取消、执行身份撤销、启动前封存及自动跨 worker 接手。首次运行因共享 Go 编译缓存读取中断退出。改用该夹具独立缓存复跑通过。三项定向用例各通过三轮竞态检测。Go 测试、构建、vet、变更 lint 和 OpenSpec 严格校验通过。
+
+## 独立 Hub 跨平台安装复验
+
+2026-12-06（北京时间）。从 `cb2490cf` 对应的运行时代码构建 Mantis Hub 0.1.0。三个目标共用本次重新构建的 Web 资源。Linux 在 Docker Desktop 的隔离 Debian 环境运行，根文件系统只读，网络关闭，并使用非 root 账号。Linux amd64 在 Apple Silicon 上仿真。macOS arm64 在本机直接启动独立压缩包中的 Hub。
+
+| 压缩包 | 实际执行环境 | SHA-256 |
+| --- | --- | --- |
+| Linux arm64 | Linux arm64 隔离环境 | `249a90871517cd2a1342ee3cbde89566a631353d6be56b0ce7e3cdc1301272d8` |
+| Linux amd64 | Linux amd64 仿真环境 | `22d7f28906c5675e28684e636b2a87aa78e3c1380f4fa0cbd80bbe0e82e6b4e3` |
+| macOS arm64 | Apple Silicon macOS 原生 | `6a5e6ce94f7c53a8d0a7131ac31c67095548fd9b492fa474628a62bbc7d162fe` |
+
+三个包均在含空格的目录解包并启动，包内包含 Web、运维文档、数据库角色脚本和许可。健康检查与带哈希的 Web 入口资源可访问，匿名 API 请求返回 401。空库启动后审计 SQL 056 及全部 56 条迁移记录。旧库启动时由 SQL 009 升级至 056，原 9 条账本与两条任务记录保持。正常关闭并重启后，旧任务、新项目与迁移账本可读。隔离库的首条摘要被改动后，`db-status`、`init` 和 `serve` 均拒绝，数据库账本未被覆盖。
+
+旧包在 GNU tar 1.34 上复现 Apple 扩展属性警告。调整 Makefile 的归档选项后，三个包解包均为零警告，执行权限保留。Linux 无用户配置目录的验收进程使用单独的 `MANTIS_CONTENT_KEY_FILE`。密钥文件保持私有并独立于数据库目录。两种 tar 实现均接受归档选项。
+
+复验入口为 `make mantis-package` 和 `node e2e/mantis/standalone-package.mjs <mantis-hub.tar.gz>`。在包对应的平台执行后者。Windows 安装与本轮 Tauri 构建复验仍待执行。团队引擎的跨主机拓扑及托管门禁继续由 8.6 汇总。

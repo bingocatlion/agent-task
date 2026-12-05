@@ -106,7 +106,7 @@ mantis-execution-web: mantis-web-deps
 
 mantis-build: mantis-hub mantis-web
 
-# Produce a standalone package containing the executable, Web assets and license.
+# Produce a standalone package with file contents and modes portable across macOS and Linux.
 mantis-package: mantis-build
 	@set -eu; out="$$(cd "$(MANTIS_OUT)" && pwd)"; \
 		stage="$$(mktemp -d "$$out/package.XXXXXX")"; \
@@ -116,7 +116,7 @@ mantis-package: mantis-build
 		cp packages/mantis-sdk/LOOPFORGE-LICENSE.txt "$$stage/packages/mantis-sdk/"; \
 		cp mantis/deploy/postgres/roles.sql "$$stage/deploy/postgres/"; \
 		cp -R mantis/web/dist "$$stage/web"; \
-		tar -C "$$stage" -czf "$$stage/mantis-hub.tar.gz" mantis-hub web README.md database-operations.md LICENSE LICENSE.loopforge LICENSES.md THIRD_PARTY_NOTICES.md packages deploy; \
+		COPYFILE_DISABLE=1 tar --no-xattrs --no-acls -C "$$stage" -czf "$$stage/mantis-hub.tar.gz" mantis-hub web README.md database-operations.md LICENSE LICENSE.loopforge LICENSES.md THIRD_PARTY_NOTICES.md packages deploy; \
 		mv "$$stage/mantis-hub.tar.gz" "$(MANTIS_OUT)/mantis-hub.tar.gz"
 	@printf '%s\n' "$(MANTIS_OUT)/mantis-hub.tar.gz"
 

@@ -201,6 +201,8 @@ Hub 按任务命令、身份、文档和项目事件划分存储边界。任务�
 | ScyllaDB | Hub 适配器，待团队拓扑验收 | 同机三成员通过七项 HTTP 合同。仍需完成全量业务验证，热点写入延迟需要达到目标。[热点与 quorum 复核](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单批量发布与-quorum-复核) |
 | MySQL | Mantis 执行平台标准数据库 | 沿用执行平台独立的部署和迁移流程。 |
 
+SQLite 独立 Hub 压缩包已验证 Linux arm64、Linux amd64 和 macOS arm64 的首次启动、升级与重启。Linux amd64 采用仿真环境，桌面安装从 Tauri 安装包单独验收。 [独立 Hub 跨平台安装复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#独立-hub-跨平台安装复验)
+
 每个 Hub 后端维护独立迁移版本和索引定义，测试空库与上一版本升级。发布门禁校验同一提交和平台运行的四库基础报告及 MongoDB 认证和多数派恢复报告，核对实际引擎、版本、拓扑及通过、失败和跳过数。[报告门禁](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-认证与多数派恢复发布门禁)
 
 Mantis 执行平台的标准部署沿用上游 MySQL。去掉整个平台的 MySQL 要移植账号、项目、凭证、运行和观测等模块，同时替换安装脚本及专用 SQL。迁移通过停写或可核对的切换窗口做导出、导入与核验。回滚以切换前的快照和明确的数据回放范围为准。

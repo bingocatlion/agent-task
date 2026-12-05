@@ -421,6 +421,8 @@ make mantis-run
 ./mantis-hub db-status -db ./mantis.db
 ```
 
+Linux 服务账号需要可写的持久用户配置目录来保存内容密钥。也可以通过 `MANTIS_CONTENT_KEY_FILE` 指定已准备的私有密钥文件。升级和重启时继续使用同一份密钥。
+
 浏览器访问 `http://127.0.0.1:7420`。独立部署前端时把 `/api/hub/v1/` 同源代理到 Hub。远程 Agent 应连接 TLS 服务端，例如从 Hub 主机指定 `-listen 0.0.0.0:7420 -tls-cert /path/hub.crt -tls-key /path/hub.key`，客户端使用证书对应的 HTTPS 主机名。
 
 ### 请求配额与浏览器来源

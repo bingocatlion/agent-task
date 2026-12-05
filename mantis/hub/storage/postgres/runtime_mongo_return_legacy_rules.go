@@ -24,6 +24,16 @@ func (s *Schema) WithVerifiedMongoReturnLegacyRules(ctx context.Context, expecte
 		if err != nil {
 			return err
 		}
-		return consume(ctx, storage.MongoReturnLegacyRules{Source: source, Rules: rules, Bindings: bindings})
+		var receipts []storage.RuntimeArchiveRuleCatalogReceipt
+		if source.Rows["legacy_rule_publish_receipts"] != 0 {
+			receipts, err = collectMongoReturnRows(ctx, tx, tenant, returnLegacyRuleReceipts.query, scanRuntimeRuleReceipt)
+			if err != nil {
+				return err
+			}
+			if err := storage.ValidateLegacyRuleReceipts(rules, receipts); err != nil {
+				return err
+			}
+		}
+		return consume(ctx, storage.MongoReturnLegacyRules{Source: source, Rules: rules, Bindings: bindings, Receipts: receipts})
 	})
 }

@@ -150,7 +150,7 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 			graphRecords[key] = body
 		case graphSnapshotFamily, graphKeyFamily:
 			// These were validated and collected with the encrypted objects.
-		case legacyRuleHeadFamily, legacyRuleVersionFamily, legacyRuleBindingFamily:
+		case legacyRuleHeadFamily, legacyRuleVersionFamily, legacyRuleBindingFamily, storage.LegacyRulePublishKind:
 			legacyRuleRecords[key] = body
 		case ruleSetDirectoryKey, "rule-set", "rule-file", "rule-release", "rule-release-receipt":
 			ruleRecords[key] = body

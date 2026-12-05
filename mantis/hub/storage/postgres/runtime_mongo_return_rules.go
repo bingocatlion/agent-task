@@ -70,11 +70,7 @@ func readMongoReturnRuleCatalog(ctx context.Context, tx pgx.Tx, image *storage.M
 	if image.Source.Rows["rule_catalog_receipts"] == 0 {
 		return nil
 	}
-	receipts, err := collectMongoReturnRows(ctx, tx, tenant, returnRuleCatalogReceipts.query, func(row pgx.CollectableRow) (storage.RuntimeArchiveRuleCatalogReceipt, error) {
-		var entry storage.RuntimeArchiveRuleCatalogReceipt
-		err := row.Scan(&entry.RuleSet, &entry.Principal, &entry.Kind, &entry.RequestID, &entry.Fingerprint, &entry.Body)
-		return entry, err
-	})
+	receipts, err := collectMongoReturnRows(ctx, tx, tenant, returnRuleCatalogReceipts.query, scanRuntimeRuleReceipt)
 	if err != nil {
 		return err
 	}
@@ -90,6 +86,12 @@ func readMongoReturnRuleCatalog(ctx context.Context, tx pgx.Tx, image *storage.M
 		set.Receipts = append(set.Receipts, entry)
 	}
 	return nil
+}
+
+func scanRuntimeRuleReceipt(row pgx.CollectableRow) (storage.RuntimeArchiveRuleCatalogReceipt, error) {
+	var entry storage.RuntimeArchiveRuleCatalogReceipt
+	err := row.Scan(&entry.RuleSet, &entry.Principal, &entry.Kind, &entry.RequestID, &entry.Fingerprint, &entry.Body)
+	return entry, err
 }
 
 func assembleMongoReturnRuleCatalog(image *storage.MongoReturnModernRules, sets []storage.RuntimeArchiveRuleSet,

@@ -43,6 +43,8 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 		return collectArchiveRow(raw, rows.ruleCatalogReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	}
 	switch kind {
+	case storage.LegacyRulePublishKind:
+		return collectArchiveRow(raw, rows.legacyRuleReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.ProjectCreationKind, storage.EnrollmentIssuanceKind:
 		return collectArchiveRow(raw, rows.provisionReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.DocumentWriteKind:
@@ -75,6 +77,23 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 		rows.unmapped[collection]++
 		return nil
 	}
+}
+
+func (rows *mongoArchiveRows) projectLegacyRuleReceipts(ctx context.Context, rules []storage.Rule) ([]storage.RuntimeArchiveRuleCatalogReceipt, error) {
+	var out []storage.RuntimeArchiveRuleCatalogReceipt
+	for _, id := range slices.SortedFunc(maps.Keys(rows.legacyRuleReceipts), compareArchiveReceiptIDs) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		row := rows.legacyRuleReceipts[id]
+		if row.Count != 1 {
+			return nil, errors.New("invalid MongoDB legacy rule publication receipt")
+		}
+		out = append(out, storage.RuntimeArchiveRuleCatalogReceipt{RuleCatalogReceiptKey: storage.RuleCatalogReceiptKey{
+			RuleSet: id.Scope.Project, Principal: id.Principal, Kind: id.Kind, RequestID: id.Request},
+			Receipt: storage.Receipt{Fingerprint: row.Fingerprint, CredentialFingerprint: row.CredentialFingerprint, Body: row.Body}})
+	}
+	return out, storage.ValidateLegacyRuleReceipts(rules, out)
 }
 
 func (rows *mongoArchiveRows) projectCommandReceipts(ctx context.Context) ([]storage.RuntimeArchiveCommandReceipt, []storage.RuntimeArchiveClaimReceipt, error) {

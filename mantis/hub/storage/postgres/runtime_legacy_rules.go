@@ -12,7 +12,7 @@ import (
 const legacyRuleLockNamespace int32 = 0x4d41524c
 
 func (s *Schema) PublishRuntimeLegacyRule(ctx context.Context, tenant, token string, in storage.RuleInput) (storage.Rule, error) {
-	out := storage.Rule{RuleInput: in}
+	var out storage.Rule
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		owner, err := requireRuntimeOwner(ctx, tx, tenant, token)
 		if err != nil {
@@ -22,36 +22,47 @@ func (s *Schema) PublishRuntimeLegacyRule(ctx context.Context, tenant, token str
 			legacyRuleLockNamespace, tenant, in.Slug); err != nil {
 			return err
 		}
-		out.Author = owner.ID
-		err = tx.QueryRow(ctx, `INSERT INTO mantis.rules(tenant_id,slug,version,body,author,created_at)
-			VALUES($1,$2,(SELECT COALESCE(MAX(version),0)+1 FROM mantis.rules WHERE tenant_id=$1 AND slug=$2),$3,$4,clock_timestamp())
-			RETURNING version,created_at`, tenant, in.Slug, []byte(in.Body), owner.ID).Scan(&out.Version, &out.Created)
-		out.Created = out.Created.UTC()
+		out, err = in.RecordPublication(ctx, ruleCatalogReceipts{tx, tenant}, func(input storage.RuleInput) (storage.Rule, error) {
+			result := storage.Rule{RuleInput: input, Author: owner.ID}
+			err := tx.QueryRow(ctx, `INSERT INTO mantis.rules(tenant_id,slug,version,body,author,created_at)
+				VALUES($1,$2,(SELECT COALESCE(MAX(version),0)+1 FROM mantis.rules WHERE tenant_id=$1 AND slug=$2),$3,$4,clock_timestamp())
+				RETURNING version,created_at`, tenant, input.Slug, []byte(input.Body), owner.ID).Scan(&result.Version, &result.Created)
+			result.Created = result.Created.UTC()
+			return result, err
+		})
 		return err
 	})
-	return out, err
+	return out, keyedCommandError(in.RequestID, err)
 }
 
 func (s *Schema) BindRuntimeLegacyRule(ctx context.Context, key storage.ProjectKey, token string, in storage.RuleBinding) (storage.RuleBinding, error) {
+	if in.RequestID != "" && key.Project != in.Project {
+		return storage.RuleBinding{}, claimFault("VALIDATION", "Supply the project for this rule binding.")
+	}
+	var out storage.RuleBinding
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, _, err := lockReviewActor(ctx, tx, key, token, true); err != nil {
 			return err
 		}
-		var found int
-		err := tx.QueryRow(ctx, `SELECT version FROM mantis.rules WHERE tenant_id=$1 AND slug=$2
-			AND ($3::BIGINT IS NULL OR version=$3) ORDER BY version DESC LIMIT 1`, key.Tenant, in.Slug, in.Version).Scan(&found)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return claimFault("NOT_FOUND", "Rule or pinned version not found.")
-		}
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO mantis.rule_bindings(tenant_id,project_id,slug,version,position)
-			VALUES($1,$2,$3,$4,$5) ON CONFLICT(tenant_id,project_id,slug)
-			DO UPDATE SET version=EXCLUDED.version,position=EXCLUDED.position`, key.Tenant, key.Project, in.Slug, in.Version, in.Priority)
+		var err error
+		out, err = in.Record(ctx, commandReceipts{tx, key.Tenant}, func(in storage.RuleBinding) (storage.RuleBinding, error) {
+			var found int
+			err := tx.QueryRow(ctx, `SELECT version FROM mantis.rules WHERE tenant_id=$1 AND slug=$2
+				AND ($3::BIGINT IS NULL OR version=$3) ORDER BY version DESC LIMIT 1`, key.Tenant, in.Slug, in.Version).Scan(&found)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return storage.RuleBinding{}, claimFault("NOT_FOUND", "Rule or pinned version not found.")
+			}
+			if err != nil {
+				return in, err
+			}
+			_, err = tx.Exec(ctx, `INSERT INTO mantis.rule_bindings(tenant_id,project_id,slug,version,position)
+				VALUES($1,$2,$3,$4,$5) ON CONFLICT(tenant_id,project_id,slug)
+				DO UPDATE SET version=EXCLUDED.version,position=EXCLUDED.position`, key.Tenant, key.Project, in.Slug, in.Version, in.Priority)
+			return in, err
+		})
 		return err
 	})
-	return in, err
+	return out, keyedCommandError(in.RequestID, err)
 }
 
 const runtimeLegacyRuleBindings = ` FROM mantis.rule_bindings b

@@ -23,7 +23,7 @@ const returnAgentDeactivationReceiptPredicate = "kind='" + storage.AgentDeactiva
 const returnChecklistImportReceiptPredicate = "(kind='" + storage.ChecklistImportKind + "' OR kind LIKE '" + storage.ChecklistImportPartPrefix + "%')"
 const returnProvisioningReceiptPredicate = "kind IN ('" + storage.ProjectCreationKind + "','" + storage.EnrollmentIssuanceKind + "')"
 const returnRuleProjectEditReceiptPredicate = "kind IN ('" + storage.RuleBindingWriteKind + "','" + storage.RuleVariablesWriteKind +
-	"','" + storage.RuleGrantWriteKind + "','" + storage.RuleOverrideWriteKind + "')"
+	"','" + storage.RuleGrantWriteKind + "','" + storage.RuleOverrideWriteKind + "','" + storage.LegacyRuleBindingKind + "')"
 const returnDocumentReceiptPredicate = "kind='" + storage.DocumentWriteKind + "'"
 const returnRepositoryReceiptPredicate = "kind='" + storage.BranchInventoryKind + "'"
 const returnRepositoryLinkReceiptPredicate = "kind='" + storage.RepositoryLinkKind + "'"
@@ -189,6 +189,13 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 	if hasCatalogReceipts {
 		image.Tables = append(image.Tables, returnTables(tx, tenant, []returnProjection{returnRuleCatalogReceipts})...)
 	}
+	var hasLegacyRuleReceipts bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.legacy_rule_publish_receipts WHERE tenant_id=$1)`, tenant).Scan(&hasLegacyRuleReceipts); err != nil {
+		return err
+	}
+	if hasLegacyRuleReceipts {
+		image.Tables = append(image.Tables, returnTables(tx, tenant, []returnProjection{returnLegacyRuleReceipts})...)
+	}
 	image.Tables = append(image.Tables, returnTables(tx, tenant, returnRunnerProjections)...)
 	image.OpenGraphs = func(ctx context.Context) (storage.CutoverGraphs, error) {
 		return s.openReturnGraphs(ctx, tx, tenant, keys)
@@ -250,7 +257,7 @@ func returnDeferred(ctx context.Context, tx pgx.Tx, tenant string) (map[string]i
 		"cutover_handoff_receipts": true,
 		"task_checkpoints":         true, "task_checkpoint_versions": true,
 		"repository_graph_snapshots": true, "memory_file_pins": true, "memory_tombstones": true,
-		"memory_search_outbox": true, "memory_search_projection": true, "rule_grants": true, "rule_catalog_receipts": true,
+		"memory_search_outbox": true, "memory_search_projection": true, "rule_grants": true, "rule_catalog_receipts": true, "legacy_rule_publish_receipts": true,
 		"runner_bindings": true, "runner_auto_policies": true, "runner_dispatches": true}
 	for _, projection := range returnProjections {
 		mapped[projection.table] = true

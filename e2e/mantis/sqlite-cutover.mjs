@@ -69,7 +69,7 @@ try {
     const legacyResumed = await cutover('abort', ['-id', 'previous', '-expected-epoch', '2'], undefined, legacyFrozen);
     assert.equal(legacyResumed.phase, 'writable');
     await start(legacyFrozen);
-    assert.equal((await cli(['db-status', '-driver', 'sqlite', '-db', legacyFrozen])).version, 55);
+    assert.equal((await cli(['db-status', '-driver', 'sqlite', '-db', legacyFrozen])).version, 56);
   }
   if (oldHistory?.version === 48) {
     const olderArchive = join(root, 'review-archive-v48.sqlite');
@@ -90,7 +90,7 @@ try {
       previousDB.close();
     }
     const upgraded = await start(olderArchive);
-    assert.equal((await cli(['db-status', '-driver', 'sqlite', '-db', olderArchive])).version, 55);
+    assert.equal((await cli(['db-status', '-driver', 'sqlite', '-db', olderArchive])).version, 56);
     const database = new DatabaseSync(olderArchive, { readOnly: true });
     try {
       const row = database.prepare('SELECT kind,source_tenant,fingerprint,body FROM return_postgres_command_receipts WHERE request_id=?').
@@ -137,7 +137,7 @@ try {
   const a = await start();
   const b = await start();
   const history = await cli(['db-status', '-driver', 'sqlite', '-db', db]);
-  assert.equal(history.history.at(-1).filename, '055_rule_catalog_receipts.sql');
+  assert.equal(history.history.at(-1).filename, '056_legacy_rule_publish_receipts.sql');
   if (oldHistory) assert.deepEqual(history.history.slice(0, oldHistory.version), oldHistory.history);
   assert.equal((await cutover('status')).phase, 'writable');
   await rest(a, '/projects', { body: { id: 'demo' } });

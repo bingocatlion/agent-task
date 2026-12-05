@@ -6,6 +6,24 @@ import (
 	"errors"
 )
 
+func checkLegacyRulePublishReceipts(ctx context.Context, db catalog) error {
+	var key, reference, owner, kind bool
+	err := db.QueryRow(ctx, `SELECT
+		COALESCE(bool_or(contype='p' AND pg_get_constraintdef(oid)='PRIMARY KEY (tenant_id, slug, principal_id, kind, request_id)'),false),
+		COALESCE(bool_or(contype='f' AND confrelid='mantis.tenants'::regclass AND
+			pg_get_constraintdef(oid) LIKE 'FOREIGN KEY (tenant_id) REFERENCES %tenants(id)'),false),
+		COALESCE(bool_or(contype='c' AND conname='legacy_rule_receipts_owner' AND pg_get_expr(conbin,conrelid)=$$(principal_id = '@owner'::text)$$),false),
+		COALESCE(bool_or(contype='c' AND conname='legacy_rule_receipts_kind' AND pg_get_expr(conbin,conrelid)=$$(kind = 'legacy-rule-publish'::text)$$),false)
+		FROM pg_constraint WHERE conrelid='mantis.legacy_rule_publish_receipts'::regclass AND convalidated`).Scan(&key, &reference, &owner, &kind)
+	if err != nil {
+		return err
+	}
+	if !key || !reference || !owner || !kind {
+		return errors.New("PostgreSQL legacy rule publication receipt constraints differ from the contract")
+	}
+	return nil
+}
+
 func checkRuleCatalogReceipts(ctx context.Context, db catalog) error {
 	var key, reference, kinds bool
 	err := db.QueryRow(ctx, `SELECT

@@ -134,7 +134,7 @@ PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$po
 export MANTIS_POSTGRES_DSN
 MANTIS_POSTGRES_DSN=$(url mantis_test_cli)
 make -s -C "$repository" MANTIS_OUT="$work/bin" MANTIS_DB_DRIVER=postgres mantis-db-status |
-  jq -e '.version == 0 and .target_version == 54'
+  jq -e '.version == 0 and .target_version == 55'
 "$work/bin/mantis-hub" init -driver postgres >"$work/instance-a.log" 2>&1 &
 instance_a=$!
 "$work/bin/mantis-hub" init -driver postgres >"$work/instance-b.log" 2>&1 &
@@ -148,7 +148,7 @@ if [ "$startup_failed" != 0 ]; then
 fi
 make -s -C "$repository" MANTIS_OUT="$work/bin" MANTIS_DB_DRIVER=postgres mantis-db-upgrade
 make -s -C "$repository" MANTIS_OUT="$work/bin" MANTIS_DB_DRIVER=postgres mantis-db-status |
-  jq -e -c '. as $status | select(.version == 54 and (.history | length) == 54) |
+  jq -e -c '. as $status | select(.version == 55 and (.history | length) == 55) |
     {version: $status.version, history: [$status.history[] | {filename, origin, state, sha256}]}'
 
 cli_sql() {
@@ -178,7 +178,7 @@ for audit_mode in auto audit; do
 done
 test "$(cli_sql -c "$ledger_fingerprint")" = "$ledger_before"
 cli_sql -f "$repository/mantis/hub/storage/postgres/migrations/041_cutover_heartbeat_receipts.sql" >/dev/null
-"$work/bin/mantis-hub" db-status -driver postgres | jq -e '.version == 54 and (.history | length) == 54' >/dev/null
+"$work/bin/mantis-hub" db-status -driver postgres | jq -e '.version == 55 and (.history | length) == 55' >/dev/null
 test "$(cli_sql -c "$ledger_fingerprint")" = "$ledger_before"
 printf 'PostgreSQL auto and audit startup rejected a broadened SQL 041 receipt constraint without changing the ledger.\n'
 
@@ -198,7 +198,7 @@ ALTER TABLE mantis.plan_import_conflicts
   ADD CONSTRAINT plan_conflict_ciphertext_excludes_plaintext CHECK (message_ciphertext IS NULL OR message = '');
 SQL
 test "$(cli_sql -c "$ledger_fingerprint")" = "$ledger_before"
-"$work/bin/mantis-hub" db-status -driver postgres | jq -e '.version == 54 and (.history | length) == 54' >/dev/null
+"$work/bin/mantis-hub" db-status -driver postgres | jq -e '.version == 55 and (.history | length) == 55' >/dev/null
 printf 'PostgreSQL SQL 051 audit rejected drift in conflict protection without changing the ledger.\n'
 
 cli_sql <<'SQL' >/dev/null
@@ -220,7 +220,7 @@ fi
 grep -q 'MongoDB cutover source coordinates differ from the migration catalog' "$work/mongo-return-catalog.log"
 cli_sql -f "$repository/mantis/hub/storage/postgres/migrations/053_mongo_return_seal.sql" >/dev/null
 test "$(cli_sql -c "$ledger_fingerprint")" = "$ledger_before"
-"$work/bin/mantis-hub" db-status -driver postgres | jq -e '.version == 54 and (.history | length) == 54' >/dev/null
+"$work/bin/mantis-hub" db-status -driver postgres | jq -e '.version == 55 and (.history | length) == 55' >/dev/null
 printf 'PostgreSQL SQL 052 audit rejected a non-increasing return epoch without changing the ledger.\n'
 
 if "$work/bin/mantis-hub" serve -driver postgres -db "$work/forbidden.sqlite" >"$work/serve.log" 2>&1; then

@@ -35,7 +35,7 @@ func (archive RuntimeArchive) CutoverProjection(observed time.Time, keys *storag
 		CommittedAt: observed, Unmapped: make(map[string]int, len(archive.Unmapped)),
 		Execution: storage.RuntimeArchiveExecution{Leases: archive.Leases, ClaimReceipts: archive.ClaimReceipts,
 			PendingWritebacks: archive.PendingWritebacks, Writebacks: archive.WritebackReceipts},
-		Preferences: archive.Preferences, LegacyRules: archive.LegacyRules,
+		Preferences: archive.Preferences, LegacyRules: archive.LegacyRules, LegacyRuleReceipts: archive.LegacyRuleReceipts,
 		RuleSets: archive.RuleSets, RuleGrants: archive.RuleGrants, RuleSyncStates: archive.RuleSyncStates,
 		RuleSyncReceipts:   archive.RuleSyncReceipts,
 		RepositoryReceipts: archive.RepositoryReceipts,

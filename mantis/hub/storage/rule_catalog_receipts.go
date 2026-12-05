@@ -96,7 +96,7 @@ func recordRuleCatalog(ctx context.Context, key RuleCatalogReceiptKey, receipts 
 
 func ValidateRuleCatalogReceipt(key RuleCatalogReceiptKey, receipt Receipt) error {
 	invalid := errors.New("invalid rule catalog receipt")
-	if !IsRuleCatalogReceipt(key.Kind) || !ValidRuntimeIdentifier(key.RuleSet) || !ValidRuntimeIdentifier(key.RequestID) ||
+	if (!IsRuleCatalogReceipt(key.Kind) && key.Kind != LegacyRulePublishKind) || !ValidRuntimeIdentifier(key.RuleSet) || !ValidRuntimeIdentifier(key.RequestID) ||
 		!ValidSHA256(receipt.Fingerprint) || receipt.CredentialFingerprint != "" {
 		return invalid
 	}
@@ -106,12 +106,19 @@ func ValidateRuleCatalogReceipt(key RuleCatalogReceiptKey, receipt Receipt) erro
 	if !json.Valid(receipt.Body) || decoder.Decode(&ack) != nil || ack.CreatedAt.IsZero() || !ValidRuntimeIdentifier(ack.Author) {
 		return invalid
 	}
-	if key.Kind == RuleSetCreationKind {
+	switch key.Kind {
+	case RuleSetCreationKind:
 		if key.Principal != "@owner" || ack.Version != 0 {
 			return invalid
 		}
-	} else if ack.Version < 1 || (key.Principal != "@owner" && (key.Principal == "owner" || key.Principal != ack.Author)) {
-		return invalid
+	case LegacyRulePublishKind:
+		if key.Principal != "@owner" || ack.Version < 1 {
+			return invalid
+		}
+	default:
+		if ack.Version < 1 || (key.Principal != "@owner" && (key.Principal == "owner" || key.Principal != ack.Author)) {
+			return invalid
+		}
 	}
 	return nil
 }

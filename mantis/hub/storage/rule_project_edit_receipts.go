@@ -19,7 +19,7 @@ const (
 
 func IsRuleProjectEditReceipt(kind string) bool {
 	switch kind {
-	case RuleBindingWriteKind, RuleVariablesWriteKind, RuleGrantWriteKind, RuleOverrideWriteKind:
+	case RuleBindingWriteKind, RuleVariablesWriteKind, RuleGrantWriteKind, RuleOverrideWriteKind, LegacyRuleBindingKind:
 		return true
 	default:
 		return false
@@ -162,6 +162,15 @@ func ValidateRuleProjectEditReceipt(key CommandKey, receipt Receipt) error {
 		return invalid
 	}
 	switch key.Kind {
+	case LegacyRuleBindingKind:
+		var result RuleBinding
+		if err := json.Unmarshal(receipt.Body, &result); err != nil {
+			return err
+		}
+		if result.Project != key.Project || !ValidRuntimeIdentifier(result.Slug) || result.RequestID != "" ||
+			(result.Version != nil && *result.Version < 1) {
+			return invalid
+		}
 	case RuleBindingWriteKind:
 		var result RuleSetBinding
 		if err := json.Unmarshal(receipt.Body, &result); err != nil {

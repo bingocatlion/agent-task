@@ -28,6 +28,25 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	legacyWrite := storage.RuleInput{Slug: "transferred-literal-rule", Body: "Treat {{value}} literally.", RequestID: "move-literal-publish"}
+	originalLegacy, err := source.PublishRuntimeLegacyRule(ctx, f.key.Tenant, testOwnerBearer, legacyWrite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPin := storage.RuleBinding{Project: provisioned.Project, Slug: originalLegacy.Slug, Version: &originalLegacy.Version, RequestID: "move-literal-pin"}
+	originalLegacyPin, err := source.BindRuntimeLegacyRule(ctx, provisioned, testOwnerBearer, legacyPin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newerLegacy, err := source.PublishRuntimeLegacyRule(ctx, f.key.Tenant, testOwnerBearer,
+		storage.RuleInput{Slug: originalLegacy.Slug, Body: "Current literal rule."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.BindRuntimeLegacyRule(ctx, provisioned, testOwnerBearer,
+		storage.RuleBinding{Project: provisioned.Project, Slug: originalLegacy.Slug}); err != nil {
+		t.Fatal(err)
+	}
 	const editRuleSet = "project-edit-rules"
 	const defaults = `{"suite":"scylla"}`
 	createRules := storage.RuleSetInput{Slug: editRuleSet, Name: "Project edit rules", RequestID: "catalog-edit-create",
@@ -211,7 +230,7 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	for table, expected := range map[string]int64{
 		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
 		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 9, "agent_token_activity": 1, "provisioning_receipts": 1,
-		"rule_project_edit_receipts": 4, "rule_catalog_receipts": 2,
+		"rule_project_edit_receipts": 5, "rule_catalog_receipts": 2, "legacy_rule_publish_receipts": 1,
 	} {
 		if got := stage.Copied[table]; got != expected {
 			t.Fatalf("staged %s = %d, want %d", table, got, expected)
@@ -246,6 +265,14 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	}
 	gotProject, err := target.CreateRuntimeProjectWithReceipt(ctx, provisioned, testOwnerBearer, provision)
 	assertSourceReplay(t, "project creation", gotProject, originalProject, err)
+	gotLegacy, err := target.PublishRuntimeLegacyRule(ctx, f.key.Tenant, testOwnerBearer, legacyWrite)
+	assertSourceReplay(t, "legacy publication", gotLegacy, originalLegacy, err)
+	gotPin, err := target.BindRuntimeLegacyRule(ctx, provisioned, testOwnerBearer, legacyPin)
+	assertSourceReplay(t, "legacy pin", gotPin, originalLegacyPin, err)
+	selectedRules, err := target.ReadRuntimeRuleReferences(ctx, provisioned, testOwnerBearer)
+	if err != nil || len(selectedRules) == 0 || selectedRules[0].Slug != originalLegacy.Slug || selectedRules[0].Version != newerLegacy.Version {
+		t.Fatalf("legacy pin replay changed the current rule selection: %+v (%v)", selectedRules, err)
+	}
 	gotBinding, err := target.SetRuntimeRuleBinding(ctx, f.key.Tenant, testOwnerBearer, editBinding, false)
 	assertSourceReplay(t, "project rule binding", gotBinding, originalBinding, err)
 	gotVars, err := target.WriteRuntimeRuleVariables(ctx, provisioned, testOwnerBearer, editVars, rawVars)

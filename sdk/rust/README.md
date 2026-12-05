@@ -14,6 +14,8 @@ Use `put_rule_grant` for Owner grant updates and `put_project_rule_override` for
 
 `create_rule_set` and `put_rule_file` accept a rule-set-scoped request ID. Reuse the original draft version and input to recover an interrupted write.
 
+`publish_legacy_rule` and `bind_legacy_rule` also accept a request ID. Replaying an old pin or publication preserves the current rule selection.
+
 ```toml
 [dependencies]
 mantis-sdk = { path = "path/to/LoopForge/sdk/rust" }

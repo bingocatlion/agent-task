@@ -170,6 +170,16 @@ func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.M
 	whole := sha256.New()
 	encoder := json.NewEncoder(whole)
 	metadata := mongoReturnFingerprintMetadata(report)
+	if report.SchemaVersion >= legacyRuleReceiptVersion {
+		var hasReceipts bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.legacy_rule_publish_receipts)`).Scan(&hasReceipts); err != nil {
+			return report, err
+		}
+		if !hasReceipts {
+			names = slices.DeleteFunc(names, func(name string) bool { return name == "legacy_rule_publish_receipts" })
+			metadata.SchemaVersion = ruleCatalogReceiptVersion
+		}
+	}
 	if report.SchemaVersion >= ruleCatalogReceiptVersion {
 		var hasReceipts bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.rule_catalog_receipts)`).Scan(&hasReceipts); err != nil {
@@ -178,7 +188,9 @@ func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.M
 		if !hasReceipts {
 			// An empty new relation cannot change the identity of an existing freeze.
 			names = slices.DeleteFunc(names, func(name string) bool { return name == "rule_catalog_receipts" })
-			metadata.SchemaVersion = mongoReturnFreezeVersion
+			if metadata.SchemaVersion == ruleCatalogReceiptVersion {
+				metadata.SchemaVersion = mongoReturnFreezeVersion
+			}
 		}
 	}
 	if err := encoder.Encode(metadata); err != nil {

@@ -16,6 +16,8 @@
 
 使用 `hub.createRuleSet` 或 `hub.saveRuleFile` 时，保持原规则集、输入和 `request_id` 即可恢复丢失的写入响应。
 
+`hub.publishLegacyRule` 和 `hub.bindLegacyRule` 可以用原请求 ID 恢复旧式规则版本或固定版本确认。
+
 ## 接入浏览器
 
 ```ts

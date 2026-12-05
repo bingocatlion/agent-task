@@ -57,4 +57,8 @@ SELECT to_regclass('mantis.rule_catalog_receipts') IS NOT NULL AS has_rule_catal
 \if :has_rule_catalog_receipts
 GRANT INSERT ON mantis.rule_catalog_receipts TO :"runtime_role";
 \endif
+SELECT to_regclass('mantis.legacy_rule_publish_receipts') IS NOT NULL AS has_legacy_rule_receipts \gset
+\if :has_legacy_rule_receipts
+GRANT INSERT ON mantis.legacy_rule_publish_receipts TO :"runtime_role";
+\endif
 COMMIT;

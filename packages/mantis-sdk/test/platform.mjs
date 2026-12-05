@@ -63,6 +63,15 @@ test("TypeScript client matches the live Mantis HTTP contract", { skip: !process
   assert.equal(originalDraft.version, 1);
   assert.deepEqual(await owner.saveRuleFile(draft), originalDraft);
   await assert.rejects(owner.saveRuleFile({ ...draft, body: "Changed draft" }), fault(409, "CONFLICT"));
+  const legacyWrite = { slug: "typescript-literal-rule", body: "Use the literal rule.", request_id: "typescript-legacy-publish" };
+  const literal = await owner.publishLegacyRule(legacyWrite);
+  const pin = { project, slug: literal.slug, version: literal.version, request_id: "typescript-legacy-pin" };
+  const pinnedLiteral = await owner.bindLegacyRule(pin);
+  await owner.publishLegacyRule({ slug: literal.slug, body: "New literal rule." });
+  await owner.bindLegacyRule({ project, slug: literal.slug });
+  assert.deepEqual(await owner.publishLegacyRule(legacyWrite), literal);
+  assert.deepEqual(await owner.bindLegacyRule(pin), pinnedLiteral);
+  await assert.rejects(owner.bindLegacyRule({ ...pin, version: literal.version + 1 }), fault(409, "CONFLICT"));
   const participant = await hub.whoami();
   const manual = { project, name: "typescript-manual.md", media_type: "text/markdown", content: Buffer.from("SDK document").toString("base64") };
   assert.equal((await owner.putDocument(manual)).version, 1);

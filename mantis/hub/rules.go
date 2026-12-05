@@ -38,13 +38,20 @@ func (s *Store) PublishRule(ctx context.Context, actor Actor, in RuleInput) (Rul
 	if err := validateRuleInput(in); err != nil {
 		return Rule{}, err
 	}
-	out := Rule{RuleInput: in, Author: actor.ID, Created: s.now().UTC()}
-	version, err := sqlite.InsertLegacyRule(ctx, s.db, out)
-	out.Version = version
-	return out, err
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (Rule, error) {
+		return in.RecordPublication(ctx, sqlite.RuleCatalogReceipts{Tx: tx}, func(input RuleInput) (Rule, error) {
+			out := Rule{RuleInput: input, Author: actor.ID, Created: s.now().UTC()}
+			version, err := sqlite.InsertLegacyRule(ctx, tx, out)
+			out.Version = version
+			return out, err
+		})
+	})
 }
 
 func validateRuleInput(in RuleInput) error {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return err
+	}
 	if !validID(in.Slug) || strings.TrimSpace(in.Body) == "" || len(in.Body) > 64*1024 {
 		return fault("VALIDATION", "Supply a rule slug and a body up to 64 KiB.")
 	}
@@ -57,18 +64,23 @@ func (s *Store) BindRule(ctx context.Context, actor Actor, in RuleBinding) (Rule
 	if err := projectAccess(actor, in.Project); err != nil {
 		return RuleBinding{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (RuleBinding, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return RuleBinding{}, err
+	}
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleBinding, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return RuleBinding{}, err
 		}
-		err := sqlite.CheckLegacyRuleVersion(ctx, tx, in)
-		if errors.Is(err, sql.ErrNoRows) {
-			return RuleBinding{}, fault("NOT_FOUND", "Rule or pinned version not found.")
-		}
-		if err != nil {
-			return RuleBinding{}, err
-		}
-		return in, sqlite.SaveLegacyRuleBinding(ctx, tx, in)
+		return in.Record(ctx, sqlite.Receipts(tx), func(binding RuleBinding) (RuleBinding, error) {
+			err := sqlite.CheckLegacyRuleVersion(ctx, tx, binding)
+			if errors.Is(err, sql.ErrNoRows) {
+				return RuleBinding{}, fault("NOT_FOUND", "Rule or pinned version not found.")
+			}
+			if err != nil {
+				return RuleBinding{}, err
+			}
+			return binding, sqlite.SaveLegacyRuleBinding(ctx, tx, binding)
+		})
 	})
 }
 

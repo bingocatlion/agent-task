@@ -73,22 +73,24 @@ func (s *TenantStore) PublishRuntimeLegacyRule(ctx context.Context, tenant, cred
 		if err := requireRuntimeOwner(ctx, tx.snapshot, credential); err != nil {
 			return empty, err
 		}
-		prior, err := readLegacyRuleHead(ctx, tx.snapshot, in.Slug)
-		if err != nil {
-			return empty, err
-		}
-		if prior == math.MaxInt {
-			return empty, runtimeFault("CONFLICT", "The legacy rule has reached its version limit.")
-		}
-		ref := storage.RuleVersionReference{Slug: in.Slug, Version: prior + 1}
-		row := runtimeLegacyRule{Slug: in.Slug, Version: ref.Version, Body: []byte(in.Body), Author: runtimeOwner,
-			Created: tx.snapshot.observedTime()}
-		if err := tx.put(legacyRuleVersionKey(ref), row); err != nil {
-			return empty, err
-		}
-		return row.public(), tx.put(legacyRuleHeadKey(in.Slug), ref.Version)
+		return in.RecordPublication(ctx, ruleCatalogReceipts{tx}, func(in storage.RuleInput) (storage.Rule, error) {
+			prior, err := readLegacyRuleHead(ctx, tx.snapshot, in.Slug)
+			if err != nil {
+				return empty, err
+			}
+			if prior == math.MaxInt {
+				return empty, runtimeFault("CONFLICT", "The legacy rule has reached its version limit.")
+			}
+			ref := storage.RuleVersionReference{Slug: in.Slug, Version: prior + 1}
+			row := runtimeLegacyRule{Slug: in.Slug, Version: ref.Version, Body: []byte(in.Body), Author: runtimeOwner,
+				Created: tx.snapshot.observedTime()}
+			if err := tx.put(legacyRuleVersionKey(ref), row); err != nil {
+				return empty, err
+			}
+			return row.public(), tx.put(legacyRuleHeadKey(in.Slug), ref.Version)
+		})
 	})
-	return out, reconcileRuleMutation(err, "Read the latest rule revision before retrying publication.")
+	return out, reconcileRuleEdit(in.RequestID, err, "Read the latest rule revision before retrying publication.")
 }
 
 // BindRuntimeLegacyRule selects a pinned revision or follows a project's current legacy rule head.
@@ -101,37 +103,39 @@ func (s *TenantStore) BindRuntimeLegacyRule(ctx context.Context, key storage.Pro
 		if _, err := ownerProject(ctx, tx.snapshot, key, credential); err != nil {
 			return empty, err
 		}
-		head, err := readLegacyRuleHead(ctx, tx.snapshot, in.Slug)
-		if err != nil {
-			return empty, err
-		}
-		version := head
-		if in.Version != nil {
-			version = *in.Version
-		}
-		if version < 1 || version > head {
-			return empty, runtimeFault("NOT_FOUND", "Rule or pinned version not found.")
-		}
-		if _, err := readLegacyRuleVersion(ctx, tx.snapshot, storage.RuleVersionReference{Slug: in.Slug, Version: version}); err != nil {
-			return empty, err
-		}
-		bindings, err := readLegacyRuleBindings(ctx, tx.snapshot, key.Project)
-		if err != nil {
-			return empty, err
-		}
-		pos, found := slices.BinarySearchFunc(bindings, in, compareLegacyBindingSlugs)
-		if found {
-			prior := bindings[pos]
-			if prior.Priority == in.Priority && equalRulePins(prior.Version, in.Version) {
-				return in, nil
+		return in.Record(ctx, credentialReceipts{tx}, func(in storage.RuleBinding) (storage.RuleBinding, error) {
+			head, err := readLegacyRuleHead(ctx, tx.snapshot, in.Slug)
+			if err != nil {
+				return empty, err
 			}
-			bindings[pos] = in
-		} else {
-			bindings = slices.Insert(bindings, pos, in)
-		}
-		return in, tx.put(legacyRuleBindingsKey(key.Project), bindings)
+			version := head
+			if in.Version != nil {
+				version = *in.Version
+			}
+			if version < 1 || version > head {
+				return empty, runtimeFault("NOT_FOUND", "Rule or pinned version not found.")
+			}
+			if _, err := readLegacyRuleVersion(ctx, tx.snapshot, storage.RuleVersionReference{Slug: in.Slug, Version: version}); err != nil {
+				return empty, err
+			}
+			bindings, err := readLegacyRuleBindings(ctx, tx.snapshot, key.Project)
+			if err != nil {
+				return empty, err
+			}
+			pos, found := slices.BinarySearchFunc(bindings, in, compareLegacyBindingSlugs)
+			if found {
+				prior := bindings[pos]
+				if prior.Priority == in.Priority && equalRulePins(prior.Version, in.Version) {
+					return in, nil
+				}
+				bindings[pos] = in
+			} else {
+				bindings = slices.Insert(bindings, pos, in)
+			}
+			return in, tx.put(legacyRuleBindingsKey(key.Project), bindings)
+		})
 	})
-	return out, reconcileRuleMutation(err, "Read the current legacy rule binding before retrying this edit.")
+	return out, reconcileRuleEdit(in.RequestID, err, "Read the current legacy rule binding before retrying this edit.")
 }
 
 func compareLegacyBindingSlugs(a, b storage.RuleBinding) int { return cmp.Compare(a.Slug, b.Slug) }
@@ -146,7 +150,7 @@ func validLegacyRuleBindings(project string, bindings []storage.RuleBinding) boo
 		return false
 	}
 	for i, entry := range bindings {
-		if !validLegacyRuleBinding(project, entry) || (i > 0 && compareLegacyBindingSlugs(bindings[i-1], entry) >= 0) {
+		if entry.RequestID != "" || !validLegacyRuleBinding(project, entry) || (i > 0 && compareLegacyBindingSlugs(bindings[i-1], entry) >= 0) {
 			return false
 		}
 	}

@@ -125,6 +125,16 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		RequestID: "release-transferred-project-rules"}); err != nil {
 		t.Fatal(err)
 	}
+	sourceLegacyPublish := RuleInput{Slug: "migrated-literal-checklist", Body: "Keep {{value}} literal.", RequestID: "source-legacy-publish"}
+	sourceLegacy, err := live.PublishRule(ctx, owner, sourceLegacyPublish)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceLegacyPin := RuleBinding{Project: secondaryProject, Slug: sourceLegacy.Slug, Version: &sourceLegacy.Version, RequestID: "source-legacy-pin"}
+	sourcePin, err := live.BindRule(ctx, owner, sourceLegacyPin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sourceVars := ProjectRuleVariablesInput{Project: secondaryProject, Name: "SQLite variables", Variables: map[string]any{"suite": "sqlite"},
 		ExpectedRevision: &initialRevision, RequestID: "source-rule-variables"}
 	sourceVarsResult, err := live.SetProjectRuleVariables(ctx, owner, sourceVars)
@@ -255,8 +265,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["agent_deactivation_receipts"] != 1 {
 		t.Fatalf("expected the SQLite Agent deactivation receipt, got %d", stage.Copied["agent_deactivation_receipts"])
 	}
-	if stage.Copied["rule_project_edit_receipts"] != 4 {
-		t.Fatalf("expected four SQLite project rule edit receipts, got %d", stage.Copied["rule_project_edit_receipts"])
+	if stage.Copied["rule_project_edit_receipts"] != 5 || stage.Copied["legacy_rule_publish_receipts"] != 1 {
+		t.Fatalf("SQLite rule edit or legacy publication receipt coverage differs: %d / %d",
+			stage.Copied["rule_project_edit_receipts"], stage.Copied["legacy_rule_publish_receipts"])
 	}
 	if stage.Copied["rule_catalog_receipts"] != 2 {
 		t.Fatalf("expected two SQLite rule catalog receipts, got %d", stage.Copied["rule_catalog_receipts"])
@@ -305,6 +316,12 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	if replay, err := runtime.putRuleFile(ctx, pgOwner, sourceRuleDraft); err != nil || !reflect.DeepEqual(replay, sourceDraftResult) {
 		t.Fatalf("PostgreSQL changed the SQLite rule draft receipt: %+v (%v)", replay, err)
+	}
+	if replay, err := runtime.publishLegacyRule(ctx, pgOwner, sourceLegacyPublish); err != nil || !reflect.DeepEqual(replay, sourceLegacy) {
+		t.Fatalf("PostgreSQL changed the SQLite legacy publication receipt: %+v (%v)", replay, err)
+	}
+	if replay, err := runtime.bindLegacyRule(ctx, pgOwner, sourceLegacyPin); err != nil || !reflect.DeepEqual(replay, sourcePin) {
+		t.Fatalf("PostgreSQL changed the SQLite legacy pin receipt: %+v (%v)", replay, err)
 	}
 	restContext := storage.WithCredentialRequestChannel(ctx, accessREST)
 	pgEditor, err := runtime.authenticate(restContext, ruleEditor.Token)
@@ -438,9 +455,36 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	t.Cleanup(db.Close)
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (
 		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation','faulted-project-creation','faulted-enrollment-issuance','faulted-agent-deactivation','faulted-rule-variables','faulted-rule-binding')
-		AND request_id NOT IN ('faulted-rule-override','faulted-rule-grant')
+		AND request_id NOT IN ('faulted-rule-override','faulted-rule-grant','faulted-legacy-binding')
 		AND NOT (request_id='faulted-checklist-import' AND kind='checklist-import'))`); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.legacy_rule_publish_receipts ADD CONSTRAINT test_legacy_receipt_failure
+		CHECK (request_id<>'faulted-legacy-publish')`); err != nil {
+		t.Fatal(err)
+	}
+	nativeLegacyPublish := RuleInput{Slug: sourceLegacy.Slug, Body: "PostgreSQL legacy revision.", RequestID: "faulted-legacy-publish"}
+	nativeLegacyFollow := RuleBinding{Project: secondaryProject, Slug: sourceLegacy.Slug, RequestID: "faulted-legacy-binding"}
+	if _, err := runtime.publishLegacyRule(ctx, pgOwner, nativeLegacyPublish); err == nil {
+		t.Fatal("a failed receipt committed a legacy publication")
+	}
+	if _, err := runtime.bindLegacyRule(ctx, pgOwner, nativeLegacyFollow); err == nil {
+		t.Fatal("a failed receipt replaced a legacy pin")
+	}
+	var legacyRevision, legacyPinVersion int
+	if err := db.QueryRow(ctx, `SELECT
+		(SELECT max(version) FROM mantis.rules WHERE tenant_id=$1 AND slug=$2),
+		(SELECT version FROM mantis.rule_bindings WHERE tenant_id=$1 AND slug=$2 AND project_id=$3)`,
+		tenant, sourceLegacy.Slug, secondaryProject).Scan(&legacyRevision, &legacyPinVersion); err != nil ||
+		legacyRevision != sourceLegacy.Version || legacyPinVersion != *sourcePin.Version {
+		t.Fatalf("failed legacy receipts changed the rule or its pin: %d / %d (%v)", legacyRevision, legacyPinVersion, err)
+	}
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.legacy_rule_publish_receipts DROP CONSTRAINT test_legacy_receipt_failure`); err != nil {
+		t.Fatal(err)
+	}
+	nativeLegacy, err := runtime.publishLegacyRule(ctx, pgOwner, nativeLegacyPublish)
+	if err != nil || nativeLegacy.Version != sourceLegacy.Version+1 {
+		t.Fatalf("failed legacy publication could not be retried after rollback: %+v (%v)", nativeLegacy, err)
 	}
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.rule_catalog_receipts ADD CONSTRAINT test_catalog_receipt_failure
 		CHECK (request_id NOT IN ('faulted-rule-set','faulted-rule-draft'))`); err != nil {
@@ -771,6 +815,10 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT test_fail_note_receipt`); err != nil {
 		t.Fatal(err)
 	}
+	nativeFollow, err := runtime.bindLegacyRule(ctx, pgOwner, nativeLegacyFollow)
+	if err != nil || nativeFollow.Version != nil {
+		t.Fatalf("failed legacy binding could not be retried after rollback: %+v (%v)", nativeFollow, err)
+	}
 	if err := runtime.revokeAgent(ctx, pgOwner, disabledNative.ID, nativeDeactivation); err != nil {
 		t.Fatal(err)
 	}
@@ -922,6 +970,23 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		if replay, err := restored.PutRuleFile(ctx, restoredOwner, pair.input); err != nil || !reflect.DeepEqual(replay, pair.want) {
 			t.Fatalf("returned SQLite changed a draft receipt: %+v (%v)", replay, err)
 		}
+	}
+	for _, pair := range []struct {
+		input RuleInput
+		want  Rule
+	}{{sourceLegacyPublish, sourceLegacy}, {nativeLegacyPublish, nativeLegacy}} {
+		if replay, err := restored.PublishRule(ctx, restoredOwner, pair.input); err != nil || !reflect.DeepEqual(replay, pair.want) {
+			t.Fatalf("returned SQLite changed a legacy publication receipt: %+v (%v)", replay, err)
+		}
+	}
+	for _, pair := range []struct{ input, want RuleBinding }{{sourceLegacyPin, sourcePin}, {nativeLegacyFollow, nativeFollow}} {
+		if replay, err := restored.BindRule(ctx, restoredOwner, pair.input); err != nil || !reflect.DeepEqual(replay, pair.want) {
+			t.Fatalf("returned SQLite changed a legacy binding receipt: %+v (%v)", replay, err)
+		}
+	}
+	legacyRules, err := restored.Rules(ctx, restoredOwner, RuleQuery{Project: secondaryProject})
+	if err != nil || len(legacyRules.Rules) != 1 || legacyRules.Rules[0].Version != nativeLegacy.Version {
+		t.Fatalf("historical receipts changed the current legacy rule: %+v (%v)", legacyRules.Rules, err)
 	}
 	restoredEditor, err := restored.Authenticate(ctx, ruleEditor.Token, ownerToken)
 	if err != nil {

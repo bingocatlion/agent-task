@@ -114,6 +114,13 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** the mutation, applicable project event and receipt commit together
 - **AND** supported transfers preserve the original acknowledgment and the current rule history
 
+#### Scenario: Replay a literal rule publication or a project binding after later changes
+
+- **WHEN** the Owner retries a literal rule publication or legacy project binding with the original input and request ID
+- **THEN** Hub returns the original revision or binding acknowledgment without altering the current rule or effective project selection
+- **AND** conflicting parameters under the same scoped key are rejected
+- **AND** the publication or binding and its receipt commit together and survive supported transfers
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

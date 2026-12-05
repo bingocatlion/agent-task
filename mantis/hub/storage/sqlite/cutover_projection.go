@@ -40,7 +40,7 @@ const cutoverAgentDeactivationKinds = "'" + storage.AgentDeactivationKind + "'"
 const cutoverChecklistReceiptPredicate = "kind='" + storage.ChecklistImportKind + "' OR kind LIKE '" + storage.ChecklistImportPartPrefix + "%'"
 const cutoverProvisioningReceiptKinds = "'" + storage.ProjectCreationKind + "','" + storage.EnrollmentIssuanceKind + "'"
 const cutoverRuleProjectEditKinds = "'" + storage.RuleBindingWriteKind + "','" + storage.RuleVariablesWriteKind +
-	"','" + storage.RuleGrantWriteKind + "','" + storage.RuleOverrideWriteKind + "'"
+	"','" + storage.RuleGrantWriteKind + "','" + storage.RuleOverrideWriteKind + "','" + storage.LegacyRuleBindingKind + "'"
 
 var cutoverProjections = []cutoverProjection{
 	{"projects", "id deps_unblock_on event_cursor rule_display_name rule_variables rule_variables_revision", `SELECT p.id,p.unblock_on,

@@ -409,6 +409,19 @@ export interface HubRuleGrant {
   enabled: boolean;
   version: number;
 }
+export interface HubLegacyRule {
+  slug: string;
+  body: string;
+  version: number;
+  author: string;
+  created_at: string;
+}
+export interface HubLegacyRuleBinding {
+  project: string;
+  slug: string;
+  version?: number;
+  priority?: number;
+}
 export interface HubRuleVariables {
   name: string;
   variables: Record<string, unknown>;
@@ -730,6 +743,10 @@ export function createHubApi(http: HttpClient) {
       http.json<HubRuleBlock & { version: number }>(`${api}/rule-overrides`, { method: "PUT", json: input }),
     putRuleGrant: (input: Omit<HubRuleGrant, "version"> & { expected_version: number; request_id?: string }) =>
       http.json<HubRuleGrant>(`${api}/rule-grants`, { method: "PUT", json: input }),
+    publishLegacyRule: (input: Pick<HubLegacyRule, "slug" | "body"> & { request_id?: string }) =>
+      http.json<HubLegacyRule>(`${api}/rules`, { method: "POST", json: input }),
+    bindLegacyRule: (input: HubLegacyRuleBinding & { request_id?: string }) =>
+      http.json<HubLegacyRuleBinding>(`${api}/rules/bind`, { method: "POST", json: input }),
     updateRuleVariables: (input: Omit<HubRuleVariables, "revision"> & { project: string; expected_revision: number; request_id?: string }) =>
       http.json<HubRuleVariables>(`${api}/rule-variables`, { method: "PUT", json: input }),
     documents: (scope: HubDocumentScope, options?: CallOptions) =>

@@ -250,8 +250,9 @@ type MongoReturnPlanConflict struct {
 
 type MongoReturnLegacyRules struct {
 	Source   MongoReturnSource
-	Rules    []Rule        `json:"-"`
-	Bindings []RuleBinding `json:"-"`
+	Rules    []Rule                             `json:"-"`
+	Bindings []RuleBinding                      `json:"-"`
+	Receipts []RuntimeArchiveRuleCatalogReceipt `json:"-"`
 }
 
 // MongoReturnModernRules is the authenticated rule catalog and workspace history in the frozen snapshot.

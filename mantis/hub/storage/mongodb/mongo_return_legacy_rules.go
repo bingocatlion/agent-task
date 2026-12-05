@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -44,15 +45,27 @@ func (s *Store) stageMongoReturnLegacyRules(ctx context.Context, wanted storage.
 		return empty, err
 	}
 	result := storage.MongoReturnDataStage{Reservation: reservation, Copied: receipt.Copied, Deferred: receipt.Deferred}
-	if gate.LegacyRules != nil {
+	write := gate.LegacyRules == nil
+	if write {
+		gate, err = s.lockMongoReturnGate(ctx)
+		if err != nil {
+			return empty, err
+		}
+	}
+	rows := make(map[receiptID]taskResultReceipt, len(source.Receipts))
+	for _, receipt := range source.Receipts {
+		key := catalogReceiptCoordinate(receipt.RuleCatalogReceiptKey)
+		id := projectCommandReceiptID(projectID{Tenant: wanted.Tenant, Project: key.Project}, key)
+		rows[id] = taskResultReceipt{ID: id, Count: 1, Fingerprint: receipt.Fingerprint, Body: receipt.Body}
+	}
+	if err := s.writeMongoReturnRuleReceipts(ctx, rows, bson.D{{Key: "_id.kind", Value: storage.LegacyRulePublishKind}}, write); err != nil {
+		return empty, err
+	}
+	if !write {
 		if !maps.Equal(gate.LegacyRules.Copied, receipt.Copied) || !maps.Equal(gate.LegacyRules.Deferred, receipt.Deferred) {
 			return empty, fault("TARGET_MISMATCH", "The MongoDB return legacy rule receipt differs from the verified source.")
 		}
 		return result, s.checkMongoReturnRows(ctx, mongoReturnLegacyCollections, documents)
-	}
-	gate, err = s.lockMongoReturnGate(ctx)
-	if err != nil {
-		return empty, err
 	}
 	return result, s.writeMongoReturnRows(ctx, gate, "legacy_rules", mongoReturnLegacyCollections, documents, receipt)
 }
@@ -77,6 +90,18 @@ func (s *Store) projectMongoReturnLegacyRules(ctx context.Context, tenant string
 		return nil, empty, err
 	}
 	copied := map[string]int64{"rules": versions, "rule_bindings": bindings, legacyRuleHeadCollection: int64(len(heads))}
+	const receipts = "legacy_rule_publish_receipts"
+	count := int64(len(source.Receipts))
+	if count != source.Source.Rows[receipts] || count != previous[receipts] {
+		return nil, empty, fault("SOURCE_MISMATCH", "The PostgreSQL return legacy publication receipt count differs.")
+	}
+	if err := storage.ValidateLegacyRuleReceipts(source.Rules, source.Receipts); err != nil {
+		return nil, empty, fault("SOURCE_MISMATCH", "The PostgreSQL return legacy publication receipts are inconsistent: "+err.Error())
+	}
+	if count != 0 {
+		copied[receipts] = count
+		delete(deferred, receipts)
+	}
 	return documents, mongoReturnDataReceipt{Copied: copied, Deferred: deferred}, nil
 }
 

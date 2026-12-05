@@ -37,13 +37,14 @@ type RuntimeArchive struct {
 	ProvisionReceipts   []storage.RuntimeArchiveReceipt         `json:"-"`
 	RuleEditReceipts    []storage.RuntimeArchiveReceipt         `json:"-"`
 	Unmapped            map[string]int
-	LegacyRules         []storage.Rule                    `json:"-"`
-	RuleSets            []storage.RuntimeArchiveRuleSet   `json:"-"`
-	RuleGrants          []storage.RuntimeArchiveRuleGrant `json:"-"`
-	RuleSyncStates      []storage.RuleSyncReceipt         `json:"-"`
-	RuleSyncReceipts    []storage.RuntimeArchiveReceipt   `json:"-"`
-	RepositoryReceipts  []storage.RuntimeArchiveReceipt   `json:"-"`
-	Presence            []storage.RuntimeArchivePresence  `json:"-"`
+	LegacyRules         []storage.Rule                             `json:"-"`
+	LegacyRuleReceipts  []storage.RuntimeArchiveRuleCatalogReceipt `json:"-"`
+	RuleSets            []storage.RuntimeArchiveRuleSet            `json:"-"`
+	RuleGrants          []storage.RuntimeArchiveRuleGrant          `json:"-"`
+	RuleSyncStates      []storage.RuleSyncReceipt                  `json:"-"`
+	RuleSyncReceipts    []storage.RuntimeArchiveReceipt            `json:"-"`
+	RepositoryReceipts  []storage.RuntimeArchiveReceipt            `json:"-"`
+	Presence            []storage.RuntimeArchivePresence           `json:"-"`
 	planDrafts          mongoPlanArchive
 	planConflicts       []archivedPlanConflict
 	planConflictKeys    map[contentKeyID]contentKeyDocument
@@ -147,6 +148,7 @@ type mongoArchiveRows struct {
 	legacyRuleHeads     map[legacyRuleID]legacyRuleHead
 	legacyRuleVersions  map[legacyRuleVersionID]legacyRuleDocument
 	legacyRuleBindings  map[legacyRuleBindingID]legacyRuleBinding
+	legacyRuleReceipts  map[receiptID]taskResultReceipt
 	unmapped            map[string]int
 	graphs              []storage.SnapshotFile
 
@@ -191,6 +193,7 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 		retentionReceipts:  make(map[receiptID]taskResultReceipt),
 		legacyRuleHeads:    make(map[legacyRuleID]legacyRuleHead), legacyRuleVersions: make(map[legacyRuleVersionID]legacyRuleDocument),
 		legacyRuleBindings: make(map[legacyRuleBindingID]legacyRuleBinding),
+		legacyRuleReceipts: make(map[receiptID]taskResultReceipt),
 		receiptItems:       make(map[receiptID][]receiptItem),
 		writeLanes:         make(map[mongoWriteLaneID]mongoWriteLane), cutoverSeals: make(map[mongoFreezeOriginID]mongoCutoverSealDocument),
 		unmapped:    make(map[string]int),
@@ -312,6 +315,10 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 		return empty, storage.MigrationStatus{}, nil, err
 	}
 	if err := rows.projectLegacyRules(ctx, &image); err != nil {
+		return empty, storage.MigrationStatus{}, nil, err
+	}
+	image.LegacyRuleReceipts, err = rows.projectLegacyRuleReceipts(ctx, image.LegacyRules)
+	if err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
 	}
 	if err := rows.projectModernRules(ctx, &image); err != nil {

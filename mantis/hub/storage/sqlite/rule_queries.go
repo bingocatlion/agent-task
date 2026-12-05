@@ -15,9 +15,9 @@ const effectiveRuleBindings = `FROM rule_bindings b
 	JOIN rules r ON r.slug=b.slug AND r.version=COALESCE(b.version,(SELECT MAX(x.version) FROM rules x WHERE x.slug=b.slug))
 	WHERE b.project=? ORDER BY b.position,b.slug`
 
-func InsertLegacyRule(ctx context.Context, db *sql.DB, rule storage.Rule) (int, error) {
+func InsertLegacyRule(ctx context.Context, tx *sql.Tx, rule storage.Rule) (int, error) {
 	var version int
-	err := db.QueryRowContext(ctx, `INSERT INTO rules(slug,version,body,author,created)
+	err := tx.QueryRowContext(ctx, `INSERT INTO rules(slug,version,body,author,created)
 		VALUES(?,(SELECT COALESCE(MAX(version),0)+1 FROM rules WHERE slug=?),?,?,?) RETURNING version`,
 		rule.Slug, rule.Slug, rule.Body, rule.Author, rule.Created.UnixMilli()).Scan(&version)
 	return version, err

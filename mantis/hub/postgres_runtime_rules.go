@@ -47,6 +47,9 @@ func (s *PostgresRuntime) bindLegacyRule(ctx context.Context, actor Actor, in Ru
 	if err := projectAccess(actor, in.Project); err != nil {
 		return RuleBinding{}, err
 	}
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return RuleBinding{}, err
+	}
 	return s.legacyRules().BindRuntimeLegacyRule(ctx, s.projectKey(in.Project), actor.runtimeCredential, in)
 }
 
@@ -190,8 +193,8 @@ func (s *PostgresRuntime) mcpRulesResource(ctx context.Context, request *mcp.Rea
 }
 
 func (s *PostgresRuntime) registerLegacyRuleTools(registry *mcpRegistry) {
-	tool(registry, ownerTool, "publish_rule", "Publish a version of an existing project-bindable rule.", s.publishLegacyRule)
-	tool(registry, ownerTool, "bind_rule", "Bind a rule to a project and optionally pin the effective version.", s.bindLegacyRule)
+	tool(registry, ownerTool, "publish_rule", "Publish a version of an existing project-bindable rule. Supply request_id to recover the result after a lost response.", s.publishLegacyRule)
+	tool(registry, ownerTool, "bind_rule", "Bind a rule to a project and optionally pin the effective version. Supply request_id to recover the result after a lost response.", s.bindLegacyRule)
 }
 
 func (s *PostgresRuntime) registerRuleWorkspaceTools(registry *mcpRegistry) {

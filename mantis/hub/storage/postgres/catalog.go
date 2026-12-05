@@ -240,6 +240,11 @@ func (s *Schema) inspect(ctx context.Context, db catalog) (storage.MigrationStat
 			return status, err
 		}
 	}
+	if status.Version >= legacyRuleReceiptVersion {
+		if err := checkLegacyRulePublishReceipts(ctx, db); err != nil {
+			return status, err
+		}
+	}
 	if status.Version >= scyllaRecoveryTicketsVersion {
 		if err := checkScyllaRecoveryTickets(ctx, db); err != nil {
 			return status, err

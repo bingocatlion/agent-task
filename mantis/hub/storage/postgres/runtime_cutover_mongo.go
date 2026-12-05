@@ -169,7 +169,11 @@ func prepareMongoStage(image storage.RuntimeArchive) (mongoStagePlan, error) {
 		(plan.memory.versions > 0 && plan.memory.tables[0].Name != "memory_entries") {
 		return mongoStagePlan{}, errors.New("invalid MongoDB memory coverage in the staging projection")
 	}
-	plan.upgrades = append(plan.upgrades, taskReceipts, mongoStageLegacyRules(image), mongoStageRegistrations(image))
+	legacyRules, err := mongoStageLegacyRules(image)
+	if err != nil {
+		return plan, err
+	}
+	plan.upgrades = append(plan.upgrades, taskReceipts, legacyRules, mongoStageRegistrations(image))
 	for _, project := range []func(storage.RuntimeArchive) (mongoStageProjection, error){
 		mongoStageCredentialReceipts, mongoStageCheckpoints, mongoStageProvenance, mongoStageWritebackReceipts, mongoStageChecklistImportReceipts,
 		mongoStageProvisioningReceipts, mongoStageRuleProjectEditReceipts, mongoStageProjectClocks,

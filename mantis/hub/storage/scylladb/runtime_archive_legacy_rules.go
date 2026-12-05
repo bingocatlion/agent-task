@@ -44,6 +44,17 @@ func projectArchiveLegacyRules(ctx context.Context, out *storage.RuntimeArchive,
 				return ErrNodeIntegrity
 			}
 			bindings[coordinate] = rows
+		case storage.LegacyRulePublishKind:
+			slug, coordinate, _ := strings.Cut(coordinate, "/")
+			principal, request, _ := strings.Cut(coordinate, "/")
+			receipt, err := decodeArchiveValue[storage.Receipt](body)
+			if err != nil {
+				return ErrNodeIntegrity
+			}
+			out.LegacyRuleReceipts = append(out.LegacyRuleReceipts, storage.RuntimeArchiveRuleCatalogReceipt{
+				RuleCatalogReceiptKey: storage.RuleCatalogReceiptKey{RuleSet: slug, Principal: principal, Kind: family, RequestID: request},
+				Receipt:               receipt,
+			})
 		}
 	}
 	for _, slug := range slices.Sorted(maps.Keys(heads)) {
@@ -78,5 +89,11 @@ func projectArchiveLegacyRules(ctx context.Context, out *storage.RuntimeArchive,
 	if len(series) != 0 || len(bindings) != 0 {
 		return ErrNodeIntegrity
 	}
+	if err := storage.ValidateLegacyRuleReceipts(out.LegacyRules, out.LegacyRuleReceipts); err != nil {
+		return ErrNodeIntegrity
+	}
+	slices.SortFunc(out.LegacyRuleReceipts, func(a, b storage.RuntimeArchiveRuleCatalogReceipt) int {
+		return cmp.Or(cmp.Compare(a.RuleSet, b.RuleSet), cmp.Compare(a.RequestID, b.RequestID))
+	})
 	return nil
 }

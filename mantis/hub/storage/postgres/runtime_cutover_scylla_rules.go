@@ -12,7 +12,15 @@ func scyllaStageRules(image storage.RuntimeArchive) ([]storage.CutoverTable, err
 	if err != nil {
 		return nil, err
 	}
-	return append(runtimeStageLegacyRules(image), modern...), nil
+	legacy := runtimeStageLegacyRules(image)
+	if len(image.LegacyRuleReceipts) != 0 {
+		receipts, err := runtimeStageLegacyRuleReceipts(image)
+		if err != nil {
+			return nil, err
+		}
+		legacy = append(legacy, receipts)
+	}
+	return append(legacy, modern...), nil
 }
 
 // runtimeStageModernRules builds native SQL batches and records the number of source rows in each.
@@ -121,4 +129,15 @@ func runtimeStageLegacyRules(image storage.RuntimeArchive) []storage.CutoverTabl
 		scyllaStageTable("rules", "slug version body author created_at", revisions),
 		scyllaStageTable("rule_bindings", "project_id slug version position", bindings),
 	}
+}
+
+func runtimeStageLegacyRuleReceipts(image storage.RuntimeArchive) (storage.CutoverTable, error) {
+	if err := storage.ValidateLegacyRuleReceipts(image.LegacyRules, image.LegacyRuleReceipts); err != nil {
+		return storage.CutoverTable{}, err
+	}
+	rows := make([][]any, 0, len(image.LegacyRuleReceipts))
+	for _, row := range image.LegacyRuleReceipts {
+		rows = append(rows, []any{image.Tenant, row.RuleSet, row.Principal, row.Kind, row.RequestID, row.Fingerprint, row.Body})
+	}
+	return scyllaStageTable("legacy_rule_publish_receipts", "slug principal_id kind request_id fingerprint body", rows), nil
 }

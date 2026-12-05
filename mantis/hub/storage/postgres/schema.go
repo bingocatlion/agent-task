@@ -79,7 +79,8 @@ const (
 	mongoReturnFreezeVersion          = 52
 	mongoReturnSealVersion            = 53
 	ruleCatalogReceiptVersion         = 54
-	latestSchemaVersion               = ruleCatalogReceiptVersion
+	legacyRuleReceiptVersion          = 55
+	latestSchemaVersion               = legacyRuleReceiptVersion
 )
 
 type Options struct {
@@ -396,6 +397,8 @@ func (s *Schema) applyTransactionalMigration(ctx context.Context, conn *pgx.Conn
 			check = checkMongoReturnSealCatalog
 		case ruleCatalogReceiptVersion:
 			check = checkRuleCatalogReceipts
+		case legacyRuleReceiptVersion:
+			check = checkLegacyRulePublishReceipts
 		case cutoverNoteReceiptsVersion, cutoverCheckpointReceiptsVersion, cutoverHeartbeatReceiptsVersion:
 			check = func(ctx context.Context, db catalog) error { return checkCutoverTaskReceiptKinds(ctx, db, version) }
 		}

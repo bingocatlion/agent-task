@@ -20,6 +20,9 @@ var cutoverRuleProjections = []struct {
 }{
 	{"rules", cutoverProjection{"rules", "slug version body author created_at",
 		`SELECT slug,version,CAST(body AS BLOB),author,created FROM rules ORDER BY slug,version`}, nil},
+	{"legacy_rule_publish_receipts", cutoverProjection{"legacy_rule_publish_receipts", "slug principal_id kind request_id fingerprint body",
+		`SELECT slug,principal_id,kind,request_id,fingerprint,body FROM legacy_rule_publish_receipts
+		 ORDER BY slug,principal_id,kind,request_id`}, nil},
 	{"rule_bindings", cutoverProjection{"rule_bindings", "project_id slug version position",
 		`SELECT project,slug,version,position FROM rule_bindings ORDER BY project,position,slug`}, nil},
 	{"rule_sets", cutoverProjection{"rule_sets", "slug name is_global author created_at default_vars",

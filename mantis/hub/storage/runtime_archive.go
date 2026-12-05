@@ -28,11 +28,12 @@ type RuntimeArchive struct {
 	Execution           RuntimeArchiveExecution
 	History             RuntimeArchiveHistory
 	Runner              RuntimeArchiveRunner
-	LegacyRules         []Rule                    `json:"-"`
-	RuleSets            []RuntimeArchiveRuleSet   `json:"-"`
-	RuleGrants          []RuntimeArchiveRuleGrant `json:"-"`
-	RuleSyncStates      []RuleSyncReceipt         `json:"-"`
-	RuleSyncReceipts    []RuntimeArchiveReceipt   `json:"-"`
+	LegacyRules         []Rule                             `json:"-"`
+	LegacyRuleReceipts  []RuntimeArchiveRuleCatalogReceipt `json:"-"`
+	RuleSets            []RuntimeArchiveRuleSet            `json:"-"`
+	RuleGrants          []RuntimeArchiveRuleGrant          `json:"-"`
+	RuleSyncStates      []RuleSyncReceipt                  `json:"-"`
+	RuleSyncReceipts    []RuntimeArchiveReceipt            `json:"-"`
 	Presence            []RuntimeArchivePresence
 	Preferences         []RuntimeArchivePreference
 	Indexes             map[string]RuntimeArchiveIndexCounts

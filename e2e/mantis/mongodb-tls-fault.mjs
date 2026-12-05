@@ -1338,7 +1338,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const stage = run(['db-mongo-stage', ...base])
     if (priorVersion) {
       const upgraded = run(['db-status', '-driver', 'postgres'])
-      assert.equal(upgraded.version, 54)
+      assert.equal(upgraded.version, 55)
       assert.deepEqual(upgraded.history.slice(0, priorVersion.version), priorVersion.history)
       assert.equal(stage.target_id, priorStage.target_id)
       assert.equal(stage.source_sha256, priorStage.source_sha256)
@@ -2177,7 +2177,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const inspect = (flags = inspectReturn, options = winnerOptions) => JSON.parse(execFileSync(binary, flags, options))
     const returnSource = inspect()
     assert.equal(returnSource.format, 'mantis-mongo-return-source/v1')
-    assert.equal(returnSource.schema_version, 54)
+    assert.equal(returnSource.schema_version, 55)
     assert.deepEqual(returnSource.postgres_return, returnFrozen.postgres_return)
     assert.deepEqual(returnSource.mongo_seal, seal)
     assert.ok(returnSource.rows.tasks > 0)
@@ -3413,6 +3413,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.deepEqual(await api(root, `/projects/${project}/snapshot`, owner), before)
     }
     const seedRuleEdits = async (root, label) => {
+      const legacy = {slug: label + '-literal', body: 'Keep {{Example}} literal.', request_id: label + '-legacy-publish'}
+      const originalLegacy = await api(root, '/rules', owner, legacy)
+      const legacyPin = {project, slug: legacy.slug, version: originalLegacy.version, request_id: label + '-legacy-pin'}
+      const originalPin = await api(root, '/rules/bind', owner, legacyPin)
+      await api(root, '/rules', owner, {slug: legacy.slug, body: 'Current literal rule.'})
+      await api(root, '/rules/bind', owner, {project, slug: legacy.slug})
       const rule_set = `${label}-rule-set`
       const creation = {slug: rule_set, name: rule_set, request_id: label + '-rule-create'}
       const originalSet = await api(root, '/rule-sets', owner, creation)
@@ -3444,7 +3450,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       const originalOverride = await api(root, '/rule-overrides', editor.token, override, 200, 'PUT')
       const currentOverride = await api(root, '/rule-overrides', owner, {...override, body: 'Current override for ' + label,
         expected_version: originalOverride.version, request_id: undefined}, 200, 'PUT')
-      return {creation, originalSet, draft, originalDraft, binding, originalBinding, removal, originalRemoval, vars, originalVars, editor, permission,
+      return {legacy, originalLegacy, legacyPin, originalPin, creation, originalSet, draft, originalDraft, binding, originalBinding, removal, originalRemoval, vars, originalVars, editor, permission,
         originalGrant, override, originalOverride, currentOverride}
     }
     const verifyRuleEdits = async (root, saved) => {
@@ -3452,6 +3458,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       const snapshot = `/projects/${project}/snapshot`
       const before = await api(root, path, owner)
       const cursor = (await api(root, snapshot, owner)).event_cursor
+      assert.deepEqual(await api(root, '/rules', owner, saved.legacy), saved.originalLegacy)
+      assert.deepEqual(await api(root, '/rules/bind', owner, saved.legacyPin), saved.originalPin)
+      const effective = await api(root, '/rules/resolve', owner, {project})
+      assert.equal(effective.rules.find(rule => rule.slug === saved.legacy.slug).version, 2)
       assert.deepEqual(await api(root, '/rule-sets', owner, saved.creation), saved.originalSet)
       assert.deepEqual(await api(root, '/rule-sets/files', saved.editor.token, saved.draft, 200, 'PUT'), saved.originalDraft)
       const currentDraft = await api(root, '/rule-sets/' + saved.creation.slug + '?draft=true', owner)
@@ -3489,6 +3499,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const sealForward = run(['db-mongo-seal', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     run(['db-mongo-activate', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     const postgres = await boot('audit', tenant, 'postgres', config, previous)
+    const previousPostgresVersion = previous ? run(['db-status', '-driver', 'postgres'], config, previous).version : null
+    const priorCatalogInput = previousPostgresVersion === 54 ?
+      {slug: 'catalog-with-frozen-receipt', name: 'Catalog with frozen receipt', request_id: 'catalog-before-legacy-upgrade'} : null
+    const priorCatalog = priorCatalogInput ? await api(postgres, '/rule-sets', owner, priorCatalogInput) : null
     const nativeInviteInput = {project, scope: 'read', request_id: 'return-seal-native-enrollment'}
     const nativeInvite = previous ? null : await api(postgres, '/agents/enrollment', owner, nativeInviteInput)
     if (mongoDeactivation) await verifyDeactivation(postgres, mongoDeactivation)
@@ -3502,6 +3516,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const version = frozen.postgres_return.epoch
     const inspect = ['db-mongo-return-inspect', ...expected(version)]
     const original = run(inspect, config, previous)
+    if (priorCatalog) assert.equal(original.rows.rule_catalog_receipts, 1)
     const reserve = ['db-mongo-return-reserve', ...expected(version), '-expected-sha256', original.source_sha256]
     const targets = ['a', 'b'].map(suffix => ({...config, MANTIS_MONGODB_DATABASE: 'mantis_return_seal_' + suffix,
       MANTIS_GRAPH_BLOB_DIR: graphStore('return-seal-mongo-graphs-' + suffix)}))
@@ -3519,13 +3534,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     })
     if (previous) {
       const oldStatus = run(['db-status', '-driver', 'postgres'], config, previous)
-      assert.ok([52, 53].includes(oldStatus.version))
+      assert.ok([52, 53, 54].includes(oldStatus.version))
       assert.equal(oldStatus.version, original.schema_version)
       call(['init', '-driver', 'postgres'])
       const upgraded = run(['db-status', '-driver', 'postgres'])
-      assert.equal(upgraded.version, 54)
+      assert.equal(upgraded.version, 55)
       assert.deepEqual(upgraded.history.slice(0, oldStatus.version), oldStatus.history)
-      assert.deepEqual(run(inspect), {...original, schema_version: 54})
+      assert.deepEqual(run(inspect), {...original, schema_version: 55})
       for (const [index, target] of targets.entries()) {
         assert.equal(readyReports[index].schema_version, oldStatus.version === 52 ? 29 : 30)
         call(['init', '-driver', 'mongodb'], target)
@@ -3613,6 +3628,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(active.write_epoch, version + 1)
     const hub = await boot('audit', tenant, 'mongodb', target)
     assert.deepEqual(await api(hub, '/tasks/create', owner, taskInput), originalTask)
+    if (priorCatalog) assert.deepEqual(await api(hub, '/rule-sets', owner, priorCatalogInput), priorCatalog)
     await verifyPostgresReturnCommands(hub, owner, project, seededCommands)
     if (pgDeactivation) {
       await verifyDeactivation(hub, mongoDeactivation)
@@ -3622,7 +3638,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (pgRuleEdits) {
       await verifyRuleEdits(hub, mongoRuleEdits)
       await verifyRuleEdits(hub, pgRuleEdits)
-      console.log('MongoDB and PostgreSQL preserved rule catalog and project rule receipts across cutover and return')
+      console.log('MongoDB and PostgreSQL preserved legacy publication and pin receipts alongside rule catalog and project rule receipts')
     }
     if (nativeInvite) {
       const before = await api(hub, `/projects/${project}/snapshot`, owner)
@@ -3662,7 +3678,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       JSON.stringify({write_epoch: active.write_epoch, open_lanes: 9, restored_fenced_lanes: 9, original_create_replayed: true, receipt_rollback_verified: true, next_archive_verified: true,
         source_digest_preserved: Boolean(previous), target_digest_preserved: Boolean(previous)}))
     console.log('PostgreSQL MongoDB return seal verified one original destination, rollback, exact replay and fenced restore',
-      JSON.stringify({competing_targets: 2, sealed: 1, source_schema: 54, preserved_pre_upgrade_digest: Boolean(previous),
+      JSON.stringify({competing_targets: 2, sealed: 1, source_schema: 55, preserved_pre_upgrade_digest: Boolean(previous),
         target_sha256: sealed.return_seal.target_sha256}))
   }
 

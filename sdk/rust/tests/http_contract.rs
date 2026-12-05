@@ -5,7 +5,9 @@ use mantis_sdk::credentials::{
 use mantis_sdk::documents::{DocumentRef, DocumentScope, DocumentWrite};
 use mantis_sdk::memory::{MemoryDelete, MemoryKey, MemoryRef, MemoryScope};
 use mantis_sdk::platform::{DispatchRequest, PlatformClient};
-use mantis_sdk::project_rules::{RuleDraftBlock, RuleDraftEdit, RuleSetCreation};
+use mantis_sdk::project_rules::{
+    LegacyRuleBinding, LegacyRuleWrite, RuleDraftBlock, RuleDraftEdit, RuleSetCreation,
+};
 use mantis_sdk::{Error, HubClient, MemoryQuery, SaveMemory};
 use std::env;
 use std::time::Duration;
@@ -48,6 +50,46 @@ async fn rust_client_matches_the_live_mantis_http_contract() {
 
     let owner = HubClient::new(&hub_url, setting("MANTIS_WIRE_OWNER_TOKEN")).unwrap();
     assert!(owner.capabilities().await.unwrap().credential_channels);
+    let legacy_write = LegacyRuleWrite {
+        slug: "rust-literal-rule",
+        body: "Use the literal rule.",
+        request_id: Some("rust-legacy-publish"),
+    };
+    let literal = owner.publish_legacy_rule(&legacy_write).await.unwrap();
+    let pin = LegacyRuleBinding {
+        project: hub_project.clone(),
+        slug: literal.slug.clone(),
+        version: Some(literal.version),
+        priority: 0,
+    };
+    let original_pin = owner
+        .bind_legacy_rule(&pin, Some("rust-legacy-pin"))
+        .await
+        .unwrap();
+    let follow = LegacyRuleBinding {
+        version: None,
+        ..pin.clone()
+    };
+    owner.bind_legacy_rule(&follow, None).await.unwrap();
+    assert_eq!(
+        owner.publish_legacy_rule(&legacy_write).await.unwrap(),
+        literal
+    );
+    assert_eq!(
+        owner
+            .bind_legacy_rule(&pin, Some("rust-legacy-pin"))
+            .await
+            .unwrap(),
+        original_pin
+    );
+    fault(
+        owner
+            .bind_legacy_rule(&follow, Some("rust-legacy-pin"))
+            .await
+            .unwrap_err(),
+        409,
+        "CONFLICT",
+    );
     let creation = RuleSetCreation {
         slug: "rust-sdk-rules",
         name: "Rust SDK rules",

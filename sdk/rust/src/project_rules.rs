@@ -6,6 +6,41 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+#[derive(Debug, Clone, Serialize)]
+pub struct LegacyRuleWrite<'a> {
+    pub slug: &'a str,
+    pub body: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct LegacyRule {
+    pub slug: String,
+    pub body: String,
+    pub version: u64,
+    pub author: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LegacyRuleBinding {
+    pub project: String,
+    pub slug: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u64>,
+    #[serde(default)]
+    pub priority: i64,
+}
+
+#[derive(Serialize)]
+struct LegacyRuleBind<'a> {
+    #[serde(flatten)]
+    binding: &'a LegacyRuleBinding,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_id: Option<&'a str>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RuleBinding {
     pub project: String,
@@ -182,6 +217,31 @@ pub struct RuleGrantEdit<'a> {
 }
 
 impl HubClient {
+    pub async fn publish_legacy_rule(
+        &self,
+        input: &LegacyRuleWrite<'_>,
+    ) -> Result<LegacyRule, Error> {
+        let endpoint = self.endpoint(&["rules"])?;
+        self.transport
+            .json(Method::POST, endpoint, Some(input))
+            .await
+    }
+
+    pub async fn bind_legacy_rule(
+        &self,
+        binding: &LegacyRuleBinding,
+        request_id: Option<&str>,
+    ) -> Result<LegacyRuleBinding, Error> {
+        let endpoint = self.endpoint(&["rules", "bind"])?;
+        let input = LegacyRuleBind {
+            binding,
+            request_id,
+        };
+        self.transport
+            .json(Method::POST, endpoint, Some(&input))
+            .await
+    }
+
     pub async fn create_rule_set(&self, input: &RuleSetCreation<'_>) -> Result<RuleSet, Error> {
         let endpoint = self.endpoint(&["rule-sets"])?;
         self.transport

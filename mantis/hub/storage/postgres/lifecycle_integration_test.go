@@ -802,4 +802,7 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 	exec("UPDATE mantis.agent_tokens SET revoked_at=clock_timestamp() WHERE tenant_id='team' AND token_id='b'")
 	_, err = second.Handoff(ctx, handoff)
 	wantFault(err, "UNAUTHORIZED")
+	t.Run("review submission batch preserves MongoDB return provenance", func(t *testing.T) {
+		verifyReviewHandoffBatch(t, ctx, db, a, b, key, bearerA)
+	})
 }

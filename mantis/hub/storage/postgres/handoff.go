@@ -84,11 +84,6 @@ func recordHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent
 	if err := completeHandoff(ctx, tx, in, agent, snapshot, authority.now, &result); err != nil {
 		return result, err
 	}
-	if in.ToStatus == "review" {
-		if err := saveMongoReturnSubmissionCredential(ctx, tx, in.TaskAccess, agent, credentialDigest(in.Credential), result.SubmissionRevision); err != nil {
-			return result, err
-		}
-	}
 	body, err := json.Marshal(result)
 	if err != nil {
 		return result, err
@@ -97,26 +92,36 @@ func recordHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent
 	return result, (commandReceipts{tx: tx, tenant: in.Tenant}).Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, Body: body})
 }
 
-// Only an activated MongoDB cutover can use this provenance on a return.
-func saveMongoReturnSubmissionCredential(ctx context.Context, tx pgx.Tx, in storage.TaskAccess, agent, digest string, revision int64) error {
-	var complete bool
-	err := tx.QueryRow(ctx, `WITH source AS (
+// Only an activated MongoDB cutover needs provenance. The updated task row
+// supplies the revision when the statements are sent together in a batch.
+const mongoReturnSubmissionCredentialSQL = `WITH source AS (
 		SELECT tenant_id FROM mantis.cutover_target_stage
 		WHERE tenant_id=$1 AND activated_at IS NOT NULL AND mongo_source_id IS NOT NULL
 	), recorded AS (
 		INSERT INTO mantis.scylla_task_credential_provenance (tenant_id,project_id,task_id,submission_revision,kind,token_id)
-		SELECT t.tenant_id,$2,$3,$4,'submission',t.token_id FROM mantis.agent_tokens t
-		JOIN source s USING (tenant_id) WHERE t.agent_id=$5 AND t.token_hash=$6
+		SELECT t.tenant_id,t.project_id,t.id,t.submission_revision,'submission',token.token_id
+		FROM mantis.tasks t JOIN source s USING (tenant_id)
+		JOIN mantis.agent_tokens token ON token.tenant_id=t.tenant_id AND token.agent_id=$5 AND token.token_hash=$6
+		WHERE ` + taskPointPredicate + ` AND t.status='review' AND t.submitted_by=$5
+			AND ($4::bigint IS NULL OR t.submission_revision=$4)
 		RETURNING 1
-	) SELECT (EXISTS (SELECT 1 FROM source)) = (EXISTS (SELECT 1 FROM recorded))`,
-		in.Tenant, in.Project, in.TaskID, revision, agent, digest).Scan(&complete)
+	) SELECT (EXISTS (SELECT 1 FROM source)) = (EXISTS (SELECT 1 FROM recorded))`
+
+func saveMongoReturnSubmissionCredential(ctx context.Context, tx pgx.Tx, in storage.TaskAccess, agent, digest string, revision int64) error {
+	row := tx.QueryRow(ctx, mongoReturnSubmissionCredentialSQL, in.Tenant, in.Project, in.TaskID, revision, agent, digest)
+	return checkMongoReturnSubmissionCredential(row)
+}
+
+func checkMongoReturnSubmissionCredential(row pgx.Row) error {
+	var complete bool
+	err := row.Scan(&complete)
 	if err == nil && !complete {
 		return errors.New("review submission is missing its authenticated credential")
 	}
 	return err
 }
 
-// completeHandoff applies the state, optional checkpoint and event note in one batch.
+// completeHandoff batches the task state, optional checkpoint, event and review provenance.
 func completeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent string, snapshot []byte, now time.Time, result *storage.TaskHandoffResult) error {
 	var batch pgx.Batch
 	batch.Queue(`UPDATE mantis.tasks AS t SET status=$4,submitted_by=CASE WHEN $4='review' THEN $5 ELSE submitted_by END,holder_id=NULL,claim_digest=NULL,
@@ -138,6 +143,10 @@ func completeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, age
 		result.Checkpoint, err = scanTaskCheckpoint(row)
 		return err
 	})
+	if in.ToStatus == "review" {
+		batch.Queue(mongoReturnSubmissionCredentialSQL, in.Tenant, in.Project, in.TaskID, nil, agent, credentialDigest(in.Credential)).
+			QueryRow(checkMongoReturnSubmissionCredential)
+	}
 	return tx.SendBatch(ctx, &batch).Close()
 }
 

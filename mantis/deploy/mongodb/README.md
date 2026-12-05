@@ -120,3 +120,15 @@ MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-tls-failover.json \
 ```
 
 该验收覆盖同主机成员进程故障及 TLS 服务端证书验证。分布式团队部署另需在目标多主机拓扑验证故障域及数据库账号权限。[MongoDB 8.0 TLS 配置](https://www.mongodb.com/docs/v8.0/tutorial/configure-ssl/)
+
+## X.509、SCRAM 和多数派故障夹具
+
+复用本机的 MongoDB 8.0 `mongod`、Go、Node.js、OpenSSL 和已构建的 Hub。三个进程使用独立证书和数据目录，成员间使用 X.509。夹具生成两个数据库级 SCRAM 账号。迁移以 `dbOwner` 执行，两个 Hub 使用 `readWrite` 并以审计模式启动。[MongoDB X.509 成员认证](https://www.mongodb.com/docs/manual/tutorial/configure-x509-member-authentication/)
+
+```sh
+MANTIS_MONGO_AUTH_QUORUM=1 \
+MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-auth-quorum.json \
+  node e2e/mantis/mongodb-tls-fault.mjs "$(command -v mongod)" bin/mantis/mantis-hub
+```
+
+夹具拒绝错误证书主机名、缺少账号、错误密码、明文和跳过 TLS 校验的连接。杀掉主节点后，其余两员选举并继续写入。随后暂停另一个成员，验证少数派期间的探测和写入均未成功。脚本区分服务端错误和客户端超时，并在恢复后确认少数派写入没有留下数据。两个原 Hub 实例还会运行七项存储合同。报告记录同机环回拓扑，目标集群的跨主机网络和故障域继续按 OpenSpec 6.1、6.5 验收。

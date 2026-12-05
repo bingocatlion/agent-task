@@ -60,11 +60,19 @@ func main() {
 		}}}).Err(); err != nil {
 			panic(err)
 		}
-		fmt.Println("MongoDB fixture primary ready", awaitPrimary(ctx, replica, ""))
+		primary := awaitPrimary(ctx, replica, "")
+		if os.Getenv("MANTIS_FIXTURE_RUNTIME_PASSWORD") != "" {
+			createFixtureAccounts(ctx, primary, addresses, tls)
+		}
+		fmt.Println("MongoDB fixture primary ready", primary)
 	case "primary":
 		fmt.Println(awaitPrimary(ctx, replica, ""))
 	case "after-loss":
 		fmt.Println(awaitPrimary(ctx, replica, os.Getenv("MANTIS_FIXTURE_OLD_PRIMARY")))
+	case "members-ready":
+		awaitFixtureMemberStates(ctx, addresses, tls, false)
+	case "minority":
+		awaitFixtureMemberStates(ctx, []string{os.Getenv("MANTIS_FIXTURE_SURVIVING_MEMBER")}, tls, true)
 	case "start-claim-profile":
 		setClaimProfile(ctx, replica, 2)
 	case "stop-claim-profile":
@@ -2107,6 +2115,74 @@ func changeFixtureReceipt(ctx context.Context, client *mongo.Client, delta int32
 	if err != nil || result.ModifiedCount != 1 {
 		panic(fmt.Sprintf("failed to change the fixture receipt: %v %v", result, err))
 	}
+}
+
+func createFixtureAccounts(ctx context.Context, primary string, addresses []string, tls string) {
+	if primary != addresses[0] && primary != addresses[1] && primary != addresses[2] {
+		panic("expected the primary of the isolated replica set")
+	}
+	database := os.Getenv("MANTIS_MONGODB_DATABASE")
+	adminPassword := os.Getenv("MANTIS_FIXTURE_ADMIN_PASSWORD")
+	migrationPassword := os.Getenv("MANTIS_FIXTURE_MIGRATION_PASSWORD")
+	runtimePassword := os.Getenv("MANTIS_FIXTURE_RUNTIME_PASSWORD")
+	if database != "mantis_contract" || len(adminPassword) < 32 || len(migrationPassword) < 32 || len(runtimePassword) < 32 {
+		panic("expected generated credentials for the isolated MongoDB fixture")
+	}
+	uri := "mongodb://" + primary + "/?directConnection=true" + tls
+	direct := connection(uri)
+	defer func() { _ = direct.Disconnect(context.Background()) }()
+	create := func(client *mongo.Client, database, user, password, role string) {
+		cmd := bson.D{{Key: "createUser", Value: user}, {Key: "pwd", Value: password}, {Key: "roles", Value: bson.A{role}},
+			{Key: "writeConcern", Value: bson.D{{Key: "w", Value: "majority"}}}}
+		if err := client.Database(database).RunCommand(ctx, cmd).Err(); err != nil {
+			panic("could not grant the isolated MongoDB fixture role " + role)
+		}
+	}
+	create(direct, "admin", "fixture-admin", adminPassword, "root")
+	admin, err := mongo.Connect(options.Client().ApplyURI(uri).SetServerSelectionTimeout(time.Second).SetAuth(options.Credential{
+		Username: "fixture-admin", Password: adminPassword, AuthSource: "admin",
+	}))
+	if err != nil {
+		panic("could not configure the isolated MongoDB fixture administrator")
+	}
+	defer func() { _ = admin.Disconnect(context.Background()) }()
+	create(admin, database, "fixture-migration", migrationPassword, "dbOwner")
+	create(admin, database, "fixture-runtime", runtimePassword, "readWrite")
+}
+
+func awaitFixtureMemberStates(ctx context.Context, addresses []string, tls string, minority bool) {
+	clients := make([]*mongo.Client, 0, len(addresses))
+	for _, address := range addresses {
+		if !strings.HasPrefix(address, "127.0.0.1:") {
+			panic("expected a loopback address for the isolated MongoDB fixture")
+		}
+		client := connection("mongodb://" + address + "/?directConnection=true" + tls)
+		clients = append(clients, client)
+		defer func() { _ = client.Disconnect(context.Background()) }()
+	}
+	for ctx.Err() == nil {
+		var primaries, secondaries int
+		for _, client := range clients {
+			var state struct {
+				Set       string `bson:"setName"`
+				Primary   bool   `bson:"isWritablePrimary"`
+				Secondary bool   `bson:"secondary"`
+			}
+			if client.Database("admin").RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Decode(&state) != nil || state.Set != "mantis-native" {
+				continue
+			}
+			if state.Primary {
+				primaries++
+			} else if state.Secondary {
+				secondaries++
+			}
+		}
+		if (minority && secondaries == 1) || (!minority && primaries == 1 && secondaries == len(clients)-1) {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	panic("MongoDB did not reach the expected replica set member states")
 }
 
 func awaitPrimary(ctx context.Context, client *mongo.Client, exclude string) string {

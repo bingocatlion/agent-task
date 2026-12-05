@@ -319,6 +319,14 @@ jobs:
           dpkg-deb --extract "$download" "$mongo_dir"
           go -C mantis build -trimpath -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
           bash e2e/mantis/postgres-schema.sh --mongodb-stage "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
+          MANTIS_MONGO_AUTH_QUORUM=1 MANTIS_CONTRACT_REPORT="$RUNNER_TEMP/mantis-mongodb-auth-quorum.json" \
+            node e2e/mantis/mongodb-tls-fault.mjs "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
+      - uses: actions/upload-artifact@v7
+        if: matrix.engine == 'mongodb'
+        with:
+          name: mantis-mongodb-auth-quorum
+          path: ${{ runner.temp }}/mantis-mongodb-auth-quorum.json
+          if-no-files-found: error
       - name: Verify ScyllaDB single-node Hub storage contracts
         if: matrix.engine == 'scylladb'
         env:

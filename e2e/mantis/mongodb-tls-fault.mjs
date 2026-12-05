@@ -21,7 +21,8 @@ const work = mkdtempSync(join(tmpdir(), 'mantis-mongodb-tls-'))
 const onlyChecklist = process.env.MANTIS_MONGO_CHECKLIST_ONLY === '1'
 const onlyReturnSeal = process.env.MANTIS_MONGO_RETURN_SEAL_ONLY === '1'
 const onlyReconciliation = process.env.MANTIS_MONGO_RECONCILIATION_ONLY === '1'
-assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation].filter(Boolean).length <= 1, 'Select at most one focused fixture')
+const onlyAuthQuorum = process.env.MANTIS_MONGO_AUTH_QUORUM === '1'
+assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation, onlyAuthQuorum].filter(Boolean).length <= 1, 'Select at most one focused fixture')
 let passed = false
 let runnerPlatform
 
@@ -4029,17 +4030,18 @@ try {
     cwd: join(root, 'mantis'), stdio: 'inherit',
   })
   const ca = work + '/ca.pem'
-  const key = work + '/server.key'
-  const cert = work + '/server.crt'
-  const csr = work + '/server.csr'
-  const leaf = work + '/server.pem'
   const ext = work + '/server.cnf'
   writeFileSync(ext, 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth,clientAuth\n')
   function openssl(args) { execFileSync('openssl', args, {stdio: 'ignore'}) }
   openssl(['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', work + '/ca.key', '-out', ca, '-days', '1', '-subj', '/CN=Mantis Test CA'])
-  openssl(['req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', csr, '-subj', '/CN=mantis-fixture'])
-  openssl(['x509', '-req', '-in', csr, '-CA', ca, '-CAkey', work + '/ca.key', '-CAcreateserial', '-days', '1', '-out', cert, '-extfile', ext])
-  writeFileSync(leaf, Buffer.concat([readFileSync(cert), readFileSync(key)]), {mode: 0o600})
+  function memberCertificate(name) {
+    const [key, cert, csr, leaf] = ['key', 'crt', 'csr', 'pem'].map(ext => join(work, name + '.' + ext))
+    openssl(['req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', csr, '-subj', '/O=Mantis Fixture/CN=' + name])
+    openssl(['x509', '-req', '-in', csr, '-CA', ca, '-CAkey', work + '/ca.key', '-CAcreateserial', '-days', '1', '-out', cert, '-extfile', ext])
+    writeFileSync(leaf, Buffer.concat([readFileSync(cert), readFileSync(key)]), {mode: 0o600})
+    return leaf
+  }
+  const certificates = onlyAuthQuorum ? [1, 2, 3].map(n => memberCertificate('mantis-member-' + n)) : [memberCertificate('mantis-fixture')]
   const plainURI = 'mongodb://'
   const keyFile = work + '/content-keys.json'
   writeFileSync(keyFile, JSON.stringify({active: 'fixture-v1', keys: {'fixture-v1': randomBytes(32).toString('base64')}}), { mode: 0o600 })
@@ -4104,15 +4106,16 @@ try {
       socket.once('connect', () => { socket.end(); resolve(true) })
     })
   }
-  const members = []
-  for (const [id, port] of ports.entries()) {
-    const member = work + '/member-' + id
-    mkdirSync(member, { mode: 0o700 })
-    members.push(start(embedded, ['--dbpath', member, '--bind_ip', '127.0.0.1', '--port', String(port),
+  function startMember(id) {
+    const member = join(work, 'member-' + id)
+    mkdirSync(member, { mode: 0o700, recursive: true })
+    return start(embedded, ['--dbpath', member, '--bind_ip', '127.0.0.1', '--port', String(ports[id]),
       '--replSet', 'mantis-native', '--wiredTigerCacheSizeGB', '0.25',
       '--setParameter', 'enableTestCommands=1', '--logpath', member + '/mongod.log', '--tlsMode', 'requireTLS',
-      '--tlsCertificateKeyFile', leaf, '--tlsCAFile', ca, '--tlsAllowConnectionsWithoutCertificates'], { stdio: 'ignore' }))
+      '--tlsCertificateKeyFile', certificates[onlyAuthQuorum ? id : 0], '--tlsCAFile', ca, '--tlsAllowConnectionsWithoutCertificates',
+      ...(onlyAuthQuorum ? ['--clusterAuthMode', 'x509'] : [])], { stdio: 'ignore' })
   }
+  const members = ports.map((_, id) => startMember(id))
   let ready = false
   for (let attempt = 0; attempt < 50; attempt++) {
     if ((await Promise.all(ports.map(canConnect))).every(Boolean)) {
@@ -4122,25 +4125,49 @@ try {
     await delay(200)
   }
   assert.ok(ready, 'native MongoDB did not listen on loopback')
-  console.log(execFileSync(mongoInit, ['configure', ...addresses], {encoding: 'utf8', env}).trim())
+  const anonymousURI = env.MANTIS_MONGODB_URI
+  const execProbe = uri => spawnSync(binary, ['db-probe', '-driver', 'mongodb'], {
+    env: {...env, MANTIS_MONGODB_URI: uri}, encoding: 'utf8', timeout: 15_000,
+  })
+  const authenticationRejections = []
+  if (onlyAuthQuorum) {
+    const passwords = {
+      MANTIS_FIXTURE_ADMIN_PASSWORD: randomBytes(24).toString('hex'),
+      MANTIS_FIXTURE_MIGRATION_PASSWORD: randomBytes(24).toString('hex'),
+      MANTIS_FIXTURE_RUNTIME_PASSWORD: randomBytes(24).toString('hex'),
+    }
+    console.log(execFileSync(mongoInit, ['configure', ...addresses], {encoding: 'utf8', env: {...env, ...passwords}}).trim())
+    const credentialURI = (user, password) => anonymousURI.replace(plainURI, `${plainURI}${user}:${password}@`) +
+      '&authSource=' + env.MANTIS_MONGODB_DATABASE + '&authMechanism=SCRAM-SHA-256&serverSelectionTimeoutMS=3000'
+    env.MANTIS_MONGODB_URI = credentialURI('fixture-runtime', passwords.MANTIS_FIXTURE_RUNTIME_PASSWORD)
+    execFileSync(binary, ['init', '-driver', 'mongodb'], {
+      env: {...env, MANTIS_MONGODB_URI: credentialURI('fixture-migration', passwords.MANTIS_FIXTURE_MIGRATION_PASSWORD)},
+      stdio: 'inherit', timeout: 60_000,
+    })
+    authenticationRejections.push(['no runtime credential', anonymousURI], ['wrong SCRAM password', credentialURI('fixture-runtime', 'wrong-password')],
+      ['wrong certificate name', env.MANTIS_MONGODB_URI.replaceAll('127.0.0.1:', 'localhost:')])
+    execFileSync(mongoInit, ['members-ready', ...addresses], {encoding: 'utf8', env, timeout: 50_000})
+  } else {
+    console.log(execFileSync(mongoInit, ['configure', ...addresses], {encoding: 'utf8', env}).trim())
+  }
   console.log('Fixture directory', work)
   const probe = JSON.parse(execFileSync(binary, ['db-probe', '-driver', 'mongodb'], {env, encoding: 'utf8'}))
   assert.equal(probe.tls_verified, true)
   assert.equal(probe.snapshot_read, true)
   assert.equal(probe.reported_data_members, 3)
   console.log(probe)
+  const withoutCA = env.MANTIS_MONGODB_URI.replace(/&tlsCAFile=[^&]+/, '')
   for (const [label, uri] of [
-    ['plaintext', env.MANTIS_MONGODB_URI.split('&tls=true')[0]],
-    ['untrusted-CA', env.MANTIS_MONGODB_URI.split('&tlsCAFile=')[0]],
+    ...authenticationRejections,
+    ['plaintext', withoutCA.replace('&tls=true', '')],
+    ['untrusted-CA', withoutCA],
     ['skip-verification', env.MANTIS_MONGODB_URI + '&tlsInsecure=true'],
   ]) {
-    const result = spawnSync(binary, ['db-probe', '-driver', 'mongodb'], {
-      env: {...env, MANTIS_MONGODB_URI: uri}, encoding: 'utf8', timeout: 15_000
-    })
+    const result = execProbe(uri)
     assert.equal(result.status, 1, label + ' must be rejected by the probe')
     console.log('Rejected:', label)
   }
-  if (!onlyChecklist && !onlyReturnSeal) {
+  if (!onlyChecklist && !onlyReturnSeal && !onlyAuthQuorum) {
     execFileSync('go', ['test', '-tags=mongodb_integration', '-count=1', '-timeout=2m', '-run', '^TestMongoLiveReconciliation$', '-v',
       './hub/storage/mongodb'], {
       cwd: join(root, 'mantis'),
@@ -4149,7 +4176,7 @@ try {
       stdio: 'inherit',
     })
   }
-  const first = await boot('auto')
+  const first = await boot(onlyAuthQuorum ? 'audit' : 'auto')
   const second = await boot('audit')
   const read = async (url, route) => {
     const response = await fetch(url + '/api/hub/v1' + route, {
@@ -4180,16 +4207,53 @@ try {
   for (const endpoint of [first, second]) {
     assert.ok((await read(endpoint, '/projects')).some(project => project.id === 'before-primary-change'))
   }
+  if (onlyAuthQuorum) {
+    const write = (endpoint, id, deadline = 10_000) => fetch(endpoint + '/api/hub/v1/projects', {
+      method: 'POST', headers: {Authorization: 'Bearer ' + owner, 'Content-Type': 'application/json'},
+      body: JSON.stringify({id}), signal: AbortSignal.timeout(deadline),
+    })
+    assert.equal((await write(second, 'after-primary-change')).status, 200)
+    assert.ok((await read(first, '/projects')).some(project => project.id === 'after-primary-change'))
+    const held = members[addresses.findIndex(address => address !== oldPrimary && address !== newPrimary)]
+    assert.ok(held.child.kill('SIGSTOP'))
+    try {
+      execFileSync(mongoInit, ['minority', ...addresses], {
+        env: {...env, MANTIS_FIXTURE_SURVIVING_MEMBER: newPrimary}, encoding: 'utf8', timeout: 50_000,
+      })
+      assert.equal(execProbe(env.MANTIS_MONGODB_URI).status, 1, 'the read-only primary probe must fail without a majority')
+      const denied = await write(first, 'rejected-without-majority', 8_000).catch(error => {
+        if (error.name !== 'TimeoutError') throw error
+        return null
+      })
+      if (denied) {
+        assert.ok(denied.status >= 500 && denied.status < 600)
+        assert.equal(typeof (await denied.json()).code, 'string')
+      }
+      console.log('MongoDB without a majority rejected the probe and did not acknowledge the Hub write',
+        denied ? 'HTTP ' + denied.status : 'client deadline')
+    } finally {
+      held.child.kill('SIGCONT')
+    }
+    startMember(id)
+    execFileSync(mongoInit, ['members-ready', ...addresses], {env, encoding: 'utf8', timeout: 50_000})
+    assert.deepEqual(JSON.parse(execProbe(env.MANTIS_MONGODB_URI).stdout), probe)
+    for (const endpoint of [first, second]) {
+      const ids = (await read(endpoint, '/projects')).map(project => project.id)
+      assert.ok(ids.includes('before-primary-change') && ids.includes('after-primary-change'))
+      assert.ok(!ids.includes('rejected-without-majority'))
+    }
+    console.log('MongoDB restored three authenticated members and both original Hub processes recovered without a partial minority write')
+  }
   const fixtureAdmin = (action, overrides = {}) =>
     execFileSync(mongoInit, [action, ...addresses], {env: {...env, ...overrides}, encoding: 'utf8', timeout: 15_000})
-  if (!onlyReturnSeal && !onlyReconciliation) {
+  if (!onlyReturnSeal && !onlyReconciliation && !onlyAuthQuorum) {
     const checklistEnv = {...env, MANTIS_MONGODB_DATABASE: 'mantis_checklist_fixture'}
     const checklistWriter = await boot('auto', 'mongo-checklist', 'mongodb', checklistEnv)
     const checklistPeer = await boot('audit', 'mongo-checklist', 'mongodb', checklistEnv)
     await verifyMongoChecklist(checklistWriter, checklistPeer, binary, work, checklistEnv, owner,
       action => fixtureAdmin(action, {MANTIS_MONGODB_DATABASE: checklistEnv.MANTIS_MONGODB_DATABASE}))
   }
-  if (process.env.MANTIS_MONGODB_VERIFY_REAL_RUNNER === '1') {
+  if (!onlyAuthQuorum && process.env.MANTIS_MONGODB_VERIFY_REAL_RUNNER === '1') {
     execFileSync('go', ['test', '-p', '1', '-count=1', '-timeout', '6m', '-run', '^TestMantisMongoDBDispatch$', '-v', './internal/runner'], {
       cwd: root,
       env: {...env, GIN_MODE: 'release', MANTIS_HUB_BIN: binary, MANTIS_MONGODB_DATABASE: 'mantis_runner_fixture',
@@ -4198,7 +4262,7 @@ try {
       stdio: 'inherit',
     })
   }
-  if (!onlyChecklist && !onlyReconciliation) {
+  if (!onlyChecklist && !onlyReconciliation && !onlyAuthQuorum) {
     await verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAdmin)
   }
   execFileSync(process.execPath, ['e2e/mantis/storage-contract.mjs', '--endpoints', first, second], {
@@ -4206,7 +4270,7 @@ try {
       ...env,
       MANTIS_CONTRACT_OWNER_TOKEN: owner,
       MANTIS_CONTRACT_ENGINE: 'mongodb',
-      MANTIS_CONTRACT_TOPOLOGY: 'mongodb-three-member-loopback-tls-after-loss',
+      MANTIS_CONTRACT_TOPOLOGY: onlyAuthQuorum ? 'mongodb-three-member-loopback-x509-scram-after-quorum-recovery' : 'mongodb-three-member-loopback-tls-after-loss',
       MANTIS_CONTRACT_BINARY_SHA256: createHash('sha256').update(readFileSync(binary)).digest('hex'),
       ...(process.env.MANTIS_CONTRACT_REPORT && { MANTIS_CONTRACT_REPORT: resolve(process.env.MANTIS_CONTRACT_REPORT) }),
     },
@@ -4214,7 +4278,7 @@ try {
     timeout: 150_000,
     stdio: 'inherit',
   })
-  if (!onlyReturnSeal && !onlyChecklist && !onlyReconciliation) {
+  if (!onlyReturnSeal && !onlyChecklist && !onlyReconciliation && !onlyAuthQuorum) {
     const backup = join(work, 'preflight-backup')
     const backupKey = join(work, 'preflight-key.json')
     writeFileSync(backupKey, JSON.stringify({active: 'preflight', keys: {preflight: randomBytes(32).toString('base64')}}), {mode: 0o600})

@@ -4,6 +4,8 @@ package scylladb
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"maps"
 	"slices"
 	"strings"
@@ -193,9 +195,10 @@ func projectArchivedRunnerTasks(image *storage.RuntimeArchive, out *storage.Runt
 			if row.ownsTask(ref, task) {
 				return ErrNodeIntegrity
 			}
+			digest := sha256.Sum256([]byte(row.Evidence))
 			out.Dispatches = append(out.Dispatches, storage.RuntimeArchiveRunnerDispatch{RunnerDispatchRef: ref, Dispatch: d,
 				AgentID: row.Agent, CredentialDigest: strings.TrimPrefix(row.CredentialKey, "credential/"), Fingerprint: row.Fingerprint,
-				LeaseGeneration: row.Generation, PolicyVersion: row.PolicyVersion})
+				LeaseGeneration: row.Generation, PolicyVersion: row.PolicyVersion, ResultEvidenceSHA256: hex.EncodeToString(digest[:])})
 		}
 		if observed != len(notes) {
 			return ErrNodeIntegrity

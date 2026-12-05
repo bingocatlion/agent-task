@@ -183,6 +183,26 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	runCLI(append([]string{"db-scylla-cutover", "seal"}, coords...)...)
 	runCLI(append([]string{"db-scylla-cutover", "activate"}, coords...)...)
 
+	for _, terminal := range []struct {
+		ref      storage.RunnerDispatchRef
+		expected storage.Dispatch
+		evidence string
+	}{
+		{failedRef, failed, "original failure evidence"},
+		{automaticRef, succeeded, "original automatic evidence"},
+		{pendingRef, released, "late Runner result"},
+	} {
+		in := storage.RunnerObservation{RunID: terminal.expected.RunID, Status: terminal.expected.Status, Evidence: terminal.evidence}
+		replay, err := target.ObserveRunnerDispatch(ctx, terminal.ref, "fixture_replay", in)
+		if err != nil || replay.Key != terminal.expected.Key || replay.Status != in.Status || replay.RunID != in.RunID {
+			t.Fatalf("activated PostgreSQL lost the original terminal result: %+v (%v)", replay, err)
+		}
+		in.Evidence += " changed"
+		_, err = target.ObserveRunnerDispatch(ctx, terminal.ref, "fixture_replay", in)
+		assertRuntimeFault(t, err, "CONFLICT")
+	}
+	t.Log("ScyllaDB Runner terminal evidence survived PostgreSQL activation for manual, automatic and late results")
+
 	controlReplay, found, err := target.ReadRunnerControlReceipt(ctx, key.Tenant, testOwnerBearer, control)
 	if err != nil || !found {
 		t.Fatalf("activated PostgreSQL did not find the source release receipt: %v", err)

@@ -49,6 +49,7 @@
   - SQLite 与 MongoDB 按原派发、运行 ID、终态和证据摘要恢复已提交的 Runner 结果。真库复验提交前未知、提交后应答丢失及同一运行异参拒绝。见 [SQLite 与 MongoDB Runner 终态断连复验](acceptance.md#sqlite-与-mongodb-runner-终态断连复验)。
   - MongoDB 与 PostgreSQL 往返归档按原派发携带已验证的证据摘要。两个目标激活后可重放原证据，变更证据返回 `CONFLICT`。见 [Runner 终态证据往返验收](acceptance.md#mongodb-与-postgresql-runner-终态证据往返验收)。
   - SQLite 原响应及终态摘要经 PostgreSQL 往返后均可重放。原生 PostgreSQL 摘要回迁 SQLite 后同样拒绝异参证据。见 [SQLite 与 PostgreSQL Runner 终态回执往返](acceptance.md#sqlite-与-postgresql-runner-终态回执往返)。
+  - ScyllaDB 归档将已核对的终态证据摘要带入 PostgreSQL。目标激活后复验手工、自动和迟到结果，三类均接受原证据并拒绝变更。见 [ScyllaDB 到 PostgreSQL 的 Runner 终态证据](acceptance.md#scylladb-到-postgresql-的-runner-终态证据)。
   - ScyllaDB Runner 出站认领和释放在提交应答丢失后只读确认原租约。取消、到期和被接手的场景验证旧认领无法启动执行或提交结果。见 [Runner 出站租约断连复验](acceptance.md#scylladb-runner-出站租约断连复验)。
   - ScyllaDB Runner 的待确认和运行中状态按本次轮询标记对账。已提交时从当前根确认同一运行。另一轮结果覆盖原标记时保留 `COMMIT_UNKNOWN`。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - OpenSpec 分段上传与预览在 SQLite 提交断连时返回 `COMMIT_UNKNOWN`。真实 CLI 以相同参数跨 Hub 重试暂存创建、单文件上传、预览和发布，恢复一个计划版本。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。
@@ -569,6 +570,7 @@
   - SQL 044 已暂存提交及返工凭证来源，并以当前授权判断原 Agent 的返工资格。已接通按租户、原冻结代次和目标身份封存及激活，用模拟 ScyllaDB 源与 PostgreSQL 真库验证。见 [ScyllaDB 提交凭证与目标激活](acceptance.md#scylladb-提交凭证与目标激活)。
   - 真实 ScyllaDB 冻结后重连，向 PostgreSQL TLS 真库暂存、封存源并激活目标。原领单和心跳回执完整重放，目标接受新任务。三成员 RF3 冻结后实际停止一员，余下 quorum 完成同引擎文件导出和异 keyspace 恢复，第三成员重启加入后复核并清理。见 [ScyllaDB 冻结归档与真实跨库切换](acceptance.md#scylladb-冻结归档与真实跨库切换)。
 - [ ] 7.6 运行全套真库合同与热点租户压测。记录 CAS 争用、p95、树写放大和回收水位。达标后声明实际支持拓扑。
+  - 同机三机架 TLS、RF3 通过双 Hub 真库合同 7 项。补验自动预留和终态证据的 CQL 提交应答丢失。单节点源库经 PostgreSQL TLS 切换后，三种 Runner 终态均验证原证据重放与异参拒绝。见 [Runner 终态证据迁移](acceptance.md#scylladb-到-postgresql-的-runner-终态证据)。
   - 同分桶节点条件批次在三成员双 Hub 的配对样本中将协调器 CAS 写入减少约 17% 和 22%。四轮各确认 80 笔及原回执。候选 p95 为 829.09 和 924.73 ms，尾延迟未稳定下降，50 ms 与跨主机门禁继续验收。见 [同分桶条件批次容量复验](acceptance.md#scylladb-同分桶条件批次容量复验)。
   - 传输鉴权在同一权威头内省去保护记录写入，观察到头变化后回到固定快照。双 Hub 的冷协调器采样复验四轮各确认 80 笔，完整对照候选 p95 为 802.30 和 935.08 ms。CAS 写入仍有波动，50 ms 门槛和跨主机拓扑继续验收。见 [传输鉴权与冷计数器复验](acceptance.md#scylladb-传输鉴权与冷计数器复验)。
   - 同机三成员 TLS、RF3 的 64 节点暂存窗口复验，候选两轮均确认 80 笔，批量节点读取从 237/253 次降到 152/158 次，同分桶条件写重叠为零。热点 p95 为 444.17 和 203.51 ms。50 ms 门槛及跨主机容量继续验收。见 [分桶与暂存窗口对照](acceptance.md#scylladb-同分桶条件写与暂存窗口对照)。

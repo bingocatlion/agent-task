@@ -2,6 +2,7 @@
 package scylladb
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -106,6 +107,10 @@ func TestScyllaRunnerPreservesExpiredOccupationAndFencesAnOldOutboxClaim(t *test
 	if err != nil || len(projection.Unmapped) != 0 || len(projection.Runner.Dispatches) != 1 ||
 		projection.Runner.Dispatches[0].Key != dispatch.Key || projection.Runner.Dispatches[0].LeaseGeneration != held.Generation {
 		t.Fatalf("cross-engine planning did not preserve the Runner history: %v, %v", projection.Unmapped, err)
+	}
+	digest := sha256.Sum256([]byte(result.Evidence))
+	if proof := projection.Runner.Dispatches[0].ResultEvidenceSHA256; proof != hex.EncodeToString(digest[:]) {
+		t.Fatalf("archive omitted the verified ScyllaDB Runner result digest: %q", proof)
 	}
 	if err := peer.EndTenantWriteFreeze(ctx, freeze); err != nil {
 		t.Fatal(err)

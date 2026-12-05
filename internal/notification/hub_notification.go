@@ -13,13 +13,9 @@ import (
 
 var errHubNotificationTargetChanged = errors.New("Hub 通知接收方已变更或不可用")
 
-func (s *Service) checkHubNotificationTarget(item domain.NotificationDelivery) error {
-	bot, err := s.Store.NotificationBot(item.BotID)
-	if err != nil || !bot.Enabled || bot.ProjectID != item.ProjectID ||
-		bot.Target == nil || bot.Target.ID != item.TargetID || bot.Target.Type != item.TargetType {
-		return errHubNotificationTargetChanged
-	}
-	return nil
+func hasHubNotificationTarget(bot domain.NotificationBot, item domain.NotificationDelivery) bool {
+	return bot.Enabled && bot.ProjectID == item.ProjectID && bot.Target != nil &&
+		bot.Target.ID == item.TargetID && bot.Target.Type == item.TargetType
 }
 
 // processHubWeCom persists intent immediately before calling the provider.
@@ -33,16 +29,13 @@ func (s *Service) processHubWeCom(ctx context.Context, item domain.NotificationD
 	if item.SendStartedAtUS > 0 {
 		return finish("send_unknown", "上一次发送中断，无法确认是否送达", now)
 	}
-	if err := s.checkHubNotificationTarget(item); err != nil {
-		return finish("target_unavailable", err.Error(), now)
+	if !hasHubNotificationTarget(bot, item) {
+		return finish("target_unavailable", errHubNotificationTargetChanged.Error(), now)
 	}
 
 	var began, resumed bool
 	var intentErr error
 	err := s.send(ctx, bot, item.TargetID, content, func() error {
-		if err := s.checkHubNotificationTarget(item); err != nil {
-			return err
-		}
 		_, _, resumed, intentErr = s.Store.BeginNotificationPush(item)
 		began = intentErr == nil && !resumed
 		if resumed {
@@ -61,9 +54,6 @@ func (s *Service) processHubWeCom(ctx context.Context, item domain.NotificationD
 	}
 	if resumed || (began && classifyProviderSend(err).Outcome == botinteraction.Unknown) {
 		return finish("send_unknown", "发送结果待核对，无法确认是否送达", now)
-	}
-	if errors.Is(err, errHubNotificationTargetChanged) {
-		return finish("target_unavailable", err.Error(), now)
 	}
 	var providerErr *ProviderError
 	if errors.As(err, &providerErr) {

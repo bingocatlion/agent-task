@@ -52,10 +52,10 @@ func (r *NotificationsRepo) BotPushTargets(bot domain.NotificationBot) ([]domain
 // BotPushTarget returns the active binding of a target sender of bot.
 func (r *NotificationsRepo) BotPushTarget(bot domain.NotificationBot, sender string) (domain.BotUserBinding, error) {
 	binding, err := r.users.BotUserBinding(bot.IdentityScope(), sender)
-	if err != nil || binding.ConfigID != bot.ID {
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && binding.ConfigID != bot.ID) {
 		return binding, ErrNotificationTargetUnverified
 	}
-	return binding, nil
+	return binding, err
 }
 
 // MarkBotPushTargetVerified records a successful trial send. The binding

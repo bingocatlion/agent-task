@@ -1069,6 +1069,8 @@ SQLite SQL 040 和 PostgreSQL SQL 018 验证 REST 与 MCP 双向访问拒绝，�
 
 2026-12-05 复验接收人配置与队列写入的事务。配置切换后，尚未开始发送的通知按管理员选择迁移或取消。结果未知的通知保留原接收人、发送键、代次及首次发送时间，进入待核对状态。试发期间刚入队的通知会在保存时再次检查。 [配置切换验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#通知接收人切换与送达对账)
 
+2026-12-06 复验配置和接收人绑定查询故障。平台保留原投递，恢复后由工作进程接手。中继在入队后丢失应答时仍使用原事件坐标。测试通过缩时租约触发接手，验证一条平台收据和一次接收端调用。 [投递恢复验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#通知配置读取故障与投递恢复)
+
 ```sh
 hub_fixture="$(mktemp -d)"
 (cd mantis && go build -o "$hub_fixture/mantis-hub" ./cmd/mantis-hub)

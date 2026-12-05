@@ -229,12 +229,36 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 	service := notification.New(store)
 	provider := &hubRelayProvider{target: target}
 	service.Provider = provider
+	receipts, err := store.NotificationDeliveries(project.ID)
+	if err != nil || len(receipts) != 1 || receipts[0].Status != "pending" {
+		t.Fatalf("expected one queued delivery after relay restart: %+v (%v)", receipts, err)
+	}
+	queued := receipts[0]
+	if err := store.DB.Exec("ALTER TABLE notification_bots RENAME TO unavailable_notification_bots").Error; err != nil {
+		t.Fatal(err)
+	}
+	processed, processErr := service.ProcessOne(ctx)
+	if err := store.DB.Exec("ALTER TABLE unavailable_notification_bots RENAME TO notification_bots").Error; err != nil {
+		t.Fatal(err)
+	}
+	retained, err := store.NotificationDelivery(queued.ID)
+	if !processed || processErr == nil || err != nil || retained.Status != "sending" ||
+		retained.LeaseUntil == nil || retained.SendStartedAtUS != 0 || len(provider.sent) != 0 {
+		t.Fatalf("config read failure lost the queued delivery: status=%q, sends=%d, worker=%v, read=%v",
+			retained.Status, len(provider.sent), processErr, err)
+	}
+	if err := store.DB.Model(&domain.NotificationDelivery{}).Where("id = ?", queued.ID).
+		Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	service = notification.New(store)
+	service.Provider = provider
 	if processed, err := service.ProcessOne(ctx); !processed || err != nil {
 		t.Fatalf("process: %v (%v)", processed, err)
 	}
-	receipts, err := store.NotificationDeliveries(project.ID)
-	if err != nil || len(receipts) != 1 || receipts[0].Status != "sent" ||
-		receipts[0].SentAt == nil || receipts[0].ReceiptSource != "platform" {
+	receipts, err = store.NotificationDeliveries(project.ID)
+	if err != nil || len(receipts) != 1 || receipts[0].ID != queued.ID || receipts[0].Status != "sent" ||
+		receipts[0].Attempts != 2 || receipts[0].SentAt == nil || receipts[0].ReceiptSource != "platform" {
 		t.Fatalf("unexpected deliveries: %+v (%v)", receipts, err)
 	}
 	if len(provider.sent) != 1 || !strings.Contains(provider.sent[0], "1 项任务待审核") || strings.Contains(provider.sent[0], "private") {

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 type Service struct {
@@ -265,6 +267,10 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	}
 	bot, err := s.Store.NotificationBot(item.BotID)
 	if err != nil {
+		if item.SourceType == domain.NotificationSourceHub && !errors.Is(err, gorm.ErrRecordNotFound) {
+			// Keep the claim and send intent recoverable after a storage failure.
+			return true, err
+		}
 		return stop("cancelled", "机器人已删除")
 	}
 	if !bot.Enabled {

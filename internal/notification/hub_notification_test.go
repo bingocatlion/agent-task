@@ -11,6 +11,8 @@ import (
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+
+	"gorm.io/gorm"
 )
 
 func TestHubEventNotice_TargetSwitchPreservesAnUnconfirmedPush(t *testing.T) {
@@ -94,6 +96,123 @@ func TestHubEventNotice_ReplaysOneDelivery_WhenReceiptIsLost(t *testing.T) {
 	if provider.sent != 1 || !strings.Contains(provider.content, "1 项任务待审核") ||
 		strings.Contains(provider.content, event.Source) || strings.Contains(provider.content, event.Project) {
 		t.Fatalf("expected one count-only delivery, got %d %q", provider.sent, provider.content)
+	}
+}
+
+func TestHubEventNotice_RecoversWhenBotConfigurationReadFails(t *testing.T) {
+	// given
+	store, service, provider, bot, event := hubNotificationFixture(t)
+	queued, err := store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.Exec("ALTER TABLE notification_bots RENAME TO unavailable_notification_bots").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// when
+	processed, processErr := service.ProcessOne(t.Context())
+	if err := store.DB.Exec("ALTER TABLE unavailable_notification_bots RENAME TO notification_bots").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// then
+	stored, err := store.NotificationDelivery(queued.ID)
+	if !processed || processErr == nil || err != nil || stored.Status != "sending" || stored.LeaseUntil == nil ||
+		stored.SendStartedAtUS != 0 || provider.sent != 0 {
+		t.Fatalf("configuration read failure settled the delivery: status=%q, sends=%d, process=%v, read=%v",
+			stored.Status, provider.sent, processErr, err)
+	}
+	if err := store.DB.Model(&domain.NotificationDelivery{}).Where("id = ?", queued.ID).
+		Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	drain(t, service)
+	stored, err = store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event)
+	if err != nil || stored.ID != queued.ID || stored.Status != "sent" || stored.ReceiptSource != "platform" ||
+		stored.Attempts != 2 || provider.sent != 1 {
+		t.Fatalf("recovery did not send the original delivery once: status=%q, sends=%d, read=%v", stored.Status, provider.sent, err)
+	}
+}
+
+func TestHubEventNotice_RetainsClaimWhenBotRecheckFails(t *testing.T) {
+	// given
+	store, service, provider, bot, event := hubNotificationFixture(t)
+	queued, err := store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readFailure := errors.New("temporary configuration query failure")
+	checkedSessions := false
+	if err := store.DB.Callback().Update().After("gorm:update").Register("test_hub_notice_mark_session_check", func(tx *gorm.DB) {
+		if tx.Statement.Table == "notification_bots" && tx.Error == nil {
+			checkedSessions = true
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.Callback().Query().Before("gorm:query").Register("test_hub_notice_recheck_fault", func(tx *gorm.DB) {
+		if tx.Statement.Table == "notification_bots" && checkedSessions {
+			_ = tx.AddError(readFailure)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// when
+	processed, processErr := service.ProcessOne(t.Context())
+
+	// then
+	stored, err := store.NotificationDelivery(queued.ID)
+	if !processed || !errors.Is(processErr, readFailure) || err != nil || stored.Status != "sending" ||
+		stored.LeaseUntil == nil || stored.SendStartedAtUS != 0 || provider.sent != 0 {
+		t.Fatalf("configuration recheck settled the delivery: status=%q, sends=%d, process=%v, read=%v",
+			stored.Status, provider.sent, processErr, err)
+	}
+}
+
+func TestHubEventNotice_RecoversDingTalkDeliveryWhenBindingReadFails(t *testing.T) {
+	// given
+	service, provider, bot := pushFixture(t, domain.BotChannelDingTalk)
+	bot = verifyTarget(t, service, bot)
+	store := service.Store
+	bot.SecretConfigured = true
+	if err := store.SaveNotificationBot(bot, ""); err != nil {
+		t.Fatal(err)
+	}
+	event := domain.HubEventNotice{Source: "test-hub", Project: "agent-work", Cursor: 42, Kind: "task_handoff", Status: "review"}
+	queued, err := store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trialSends := provider.count()
+	if err := store.DB.Exec("ALTER TABLE bot_user_bindings RENAME TO unavailable_bot_user_bindings").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// when
+	processed, processErr := service.ProcessOne(t.Context())
+	if err := store.DB.Exec("ALTER TABLE unavailable_bot_user_bindings RENAME TO bot_user_bindings").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// then
+	stored, err := store.NotificationDelivery(queued.ID)
+	if !processed || processErr == nil || err != nil || stored.Status != "sending" || stored.LeaseUntil == nil ||
+		stored.SendStartedAtUS != 0 || provider.count() != trialSends {
+		t.Fatalf("binding read failure settled the delivery: status=%q, sends=%d, process=%v, read=%v",
+			stored.Status, provider.count()-trialSends, processErr, err)
+	}
+	if err := store.DB.Model(&domain.NotificationDelivery{}).Where("id = ?", queued.ID).
+		Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	drain(t, service)
+	stored, err = store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event)
+	if err != nil || stored.ID != queued.ID || stored.Status != "sent" || stored.PlatformMessageID == "" ||
+		stored.ReceiptSource != "platform" || stored.Attempts != 2 || provider.count() != trialSends+1 {
+		t.Fatalf("recovery did not send the original delivery once: status=%q, sends=%d, read=%v",
+			stored.Status, provider.count()-trialSends, err)
 	}
 }
 

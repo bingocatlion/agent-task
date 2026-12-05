@@ -25,6 +25,11 @@ const pushIdempotencyWindow = 55 * time.Minute
 // configuration or no trial send succeeded.
 var ErrPushTargetUnverified = repo.ErrNotificationTargetUnverified
 
+type pushTargetReadError struct{ cause error }
+
+func (e *pushTargetReadError) Error() string { return "暂时无法核对通知接收成员" }
+func (e *pushTargetReadError) Unwrap() error { return e.cause }
+
 // PushTargetError is a failed trial send with the classified evidence.
 type PushTargetError struct{ Result botinteraction.SendResult }
 
@@ -54,7 +59,10 @@ func (s *Service) checkPushTarget(bot domain.NotificationBot, sender string, req
 	}
 	binding, err := s.Store.BotPushTarget(bot, sender)
 	if err != nil {
-		return binding, ErrPushTargetUnverified
+		if errors.Is(err, ErrPushTargetUnverified) {
+			return binding, err
+		}
+		return binding, &pushTargetReadError{cause: err}
 	}
 	if requireVerified && binding.TargetVerifiedAt == nil {
 		return binding, ErrPushTargetUnverified
@@ -137,12 +145,14 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 		}
 		return done(repo.NotificationPushResult{Status: status, Detail: detail})
 	}
-	if item.SourceType == domain.NotificationSourceHub {
-		if err := s.checkHubNotificationTarget(*item); err != nil {
-			return stop("target_unavailable", err.Error())
-		}
+	if item.SourceType == domain.NotificationSourceHub && !hasHubNotificationTarget(bot, *item) {
+		return stop("target_unavailable", errHubNotificationTargetChanged.Error())
 	}
 	if _, err := s.checkDeliveryTarget(bot, *item); err != nil {
+		var readErr *pushTargetReadError
+		if item.SourceType == domain.NotificationSourceHub && errors.As(err, &readErr) {
+			return true, err
+		}
 		return stop("target_unavailable", err.Error())
 	}
 	if beforeSend != nil {

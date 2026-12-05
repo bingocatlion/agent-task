@@ -25,6 +25,24 @@ func (s *Schema) applyRuntimeKnowledgeRetention(ctx context.Context, key storage
 	if err != nil {
 		return result, err
 	}
+	command := storage.KnowledgeRetentionReceiptKey(key.Project, in.RequestID)
+	if command.RequestID != "" {
+		var prior *storage.RuntimeKnowledgeRetentionResult
+		err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+			if _, err := requireRuntimeOwner(ctx, tx, key.Tenant, token); err != nil {
+				return err
+			}
+			var err error
+			prior, err = findRuntimeRetentionReceipt(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, command, fingerprint)
+			return err
+		})
+		if err != nil {
+			return result, err
+		}
+		if prior != nil {
+			return *prior, nil
+		}
+	}
 	err = s.withGraphMaintenanceConnection(ctx, true, func(conn *pgx.Conn) error {
 		var batch *postgresRetentionBatch
 		if err := taskTransaction(ctx, conn, pgx.ReadCommitted, func(tx pgx.Tx) error {
@@ -43,6 +61,23 @@ func (s *Schema) applyRuntimeKnowledgeRetention(ctx context.Context, key storage
 	return result, keyedCommandError(in.RequestID, err)
 }
 
+func findRuntimeRetentionReceipt(ctx context.Context, receipts commandReceipts, key storage.CommandKey,
+	fingerprint string,
+) (*storage.RuntimeKnowledgeRetentionResult, error) {
+	prior, found, err := receipts.Find(ctx, key)
+	if err != nil || !found {
+		return nil, err
+	}
+	if prior.Fingerprint != fingerprint {
+		return nil, claimFault("CONFLICT", "Request ID was already used with different command parameters.")
+	}
+	var result storage.RuntimeKnowledgeRetentionResult
+	if err := json.Unmarshal(prior.Body, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
 // prepareRuntimeRetention commits version deletion and the original graph candidates before external deletion.
 func (s *Schema) prepareRuntimeRetention(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string,
 	in storage.RuntimeKnowledgeRetention, fingerprint string,
@@ -58,16 +93,12 @@ func (s *Schema) prepareRuntimeRetention(ctx context.Context, tx pgx.Tx, key sto
 	receipts := commandReceipts{tx: tx, tenant: key.Tenant}
 	command := storage.KnowledgeRetentionReceiptKey(key.Project, in.RequestID)
 	if command.RequestID != "" {
-		prior, found, err := receipts.Find(ctx, command)
+		prior, err := findRuntimeRetentionReceipt(ctx, receipts, command, fingerprint)
 		if err != nil {
 			return nil, result, err
 		}
-		if found {
-			if prior.Fingerprint != fingerprint {
-				return nil, result, claimFault("CONFLICT", "Request ID was already used with different command parameters.")
-			}
-			err := json.Unmarshal(prior.Body, &result)
-			return nil, result, err
+		if prior != nil {
+			return nil, *prior, nil
 		}
 	}
 	var pending postgresRetentionBatch

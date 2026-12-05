@@ -59,6 +59,15 @@ func (s *TenantStore) RetainRuntimeKnowledge(ctx context.Context, key storage.Pr
 	if s.graphBlobs != nil {
 		guard, err := s.lockGraphProject(ctx, key, in.Apply)
 		if err != nil {
+			if in.Apply && in.RequestID != "" {
+				prior, readErr := s.replaySettledKnowledgeRetention(ctx, key, owner, in)
+				if readErr != nil && !errors.Is(readErr, ErrCollectionActive) {
+					return empty, readErr
+				}
+				if readErr == nil && prior != nil {
+					return *prior, nil
+				}
+			}
 			return empty, err
 		}
 		defer func() { resultErr = errors.Join(resultErr, guard.Close()) }()
@@ -79,6 +88,35 @@ func (s *TenantStore) RetainRuntimeKnowledge(ctx context.Context, key storage.Pr
 		return empty, err
 	}
 	return s.finishKnowledgeRetention(ctx, key, owner, start.work, removed)
+}
+
+// replaySettledKnowledgeRetention reads a pinned snapshot after a graph lock
+// failure. An active collection can still prevent a new snapshot pin.
+func (s *TenantStore) replaySettledKnowledgeRetention(ctx context.Context, key storage.ProjectKey, owner string,
+	in storage.RuntimeKnowledgeRetention,
+) (_ *storage.RuntimeKnowledgeRetentionResult, resultErr error) {
+	fingerprint, err := in.Fingerprint()
+	if err != nil {
+		return nil, err
+	}
+	view, err := s.OpenSnapshot(ctx, key.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer view.finishSnapshotRead(ctx, &resultErr)
+	if _, err := ownerProject(ctx, view, key, owner); err != nil {
+		return nil, err
+	}
+	command := knowledgeRetentionCommand(key.Project, in.RequestID)
+	prior, found, err := record[storage.Receipt](ctx, view, claimReceiptKey(command))
+	if err != nil || !found {
+		return nil, err
+	}
+	result, err := decodeKnowledgeRetentionReceipt(prior, fingerprint, in.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 func (s *TenantStore) previewKnowledgeRetention(ctx context.Context, key storage.ProjectKey, owner string,

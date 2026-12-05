@@ -8,6 +8,11 @@ import (
 	"testing"
 )
 
+func TestLiveScyllaTenantReplaysKnowledgeRetentionWithGraphStorageOffline(t *testing.T) {
+	_, writer, peer := liveRuntimeStores(t)
+	verifyKnowledgeRetentionReplayWithGraphStorageOffline(t, writer, peer)
+}
+
 func TestLiveScyllaTenantResumesKnowledgeRetentionWithAvailableQuorum(t *testing.T) {
 	_, writer, peer := liveRuntimeStores(t)
 	key, ref, file, blobs, protected, orphans := setupKnowledgeRetentionFixture(t, writer, peer)

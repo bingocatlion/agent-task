@@ -353,6 +353,50 @@ func verifyRuntimeRetentionResume(ctx context.Context, t *testing.T, writer, pee
 	if replay != result {
 		t.Fatalf("wrong replay: %+v, want %+v", replay, result)
 	}
+	t.Run("settled receipt survives a held maintenance lock", func(t *testing.T) {
+		// given
+		const agentToken = "postgres-retention-replay-fixture-agent"
+		if _, _, err := writer.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{ProjectKey: key, ID: "retention-replay-agent",
+			Name: "Retention replay fixture", Scope: "write", Credential: agentToken, OwnerCredential: owner}); err != nil {
+			t.Fatal(err)
+		}
+		before, err := writer.SnapshotRuntimeProject(ctx, key, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = peer.withGraphMaintenanceConnection(ctx, false, func(_ *pgx.Conn) error {
+			// when
+			got, err := writer.RetainRuntimeKnowledge(ctx, key, owner, policy)
+
+			// then
+			if err != nil || got != result {
+				return fmt.Errorf("settled PostgreSQL receipt depended on the maintenance lock: %+v (%w)", got, err)
+			}
+			var failure *storage.TaskClaimError
+			_, err = writer.RetainRuntimeKnowledge(ctx, key, owner, changed)
+			if !errors.As(err, &failure) || failure.Code != "CONFLICT" || !strings.Contains(failure.Message, "different command parameters") {
+				return fmt.Errorf("changed parameters did not produce a receipt conflict: %w", err)
+			}
+			_, err = writer.RetainRuntimeKnowledge(ctx, key, agentToken, policy)
+			if !errors.As(err, &failure) || failure.Code != "FORBIDDEN" {
+				return fmt.Errorf("the receipt was readable by a non-Owner: %w", err)
+			}
+			newRequest := policy
+			newRequest.RequestID = "needs-graph-advisory-lock"
+			_, err = writer.RetainRuntimeKnowledge(ctx, key, owner, newRequest)
+			if !errors.As(err, &failure) || failure.Code != "CONFLICT" || !strings.Contains(failure.Message, "Graph maintenance is busy") {
+				return fmt.Errorf("new cleanup did not respect the advisory lock: %w", err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := writer.ReadRuntimeProjectEvents(ctx, key, owner, before.Cursor, true)
+		if err != nil || after.Next != before.Cursor || len(after.Items) != 0 {
+			t.Fatalf("replay or a rejected request changed the event stream: %+v (%v)", after, err)
+		}
+	})
 	_, err = peer.DumpSnapshotWithGraphs(ctx, dsn, io.Discard, nil)
 	check(err)
 	verifyFinalRetentionReceiptRetry(ctx, t, peer, key, owner, policy, replacement, late)

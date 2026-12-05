@@ -81,6 +81,56 @@ func TestScyllaKnowledgeRetentionPreservesReplacedCandidate(t *testing.T) {
 	}
 }
 
+func TestScyllaKnowledgeRetentionReplaysWithGraphStorageOffline(t *testing.T) {
+	db := newProtectionTestBackend()
+	verifyKnowledgeRetentionReplayWithGraphStorageOffline(t, &TenantStore{db: db}, &TenantStore{db: db})
+}
+
+func verifyKnowledgeRetentionReplayWithGraphStorageOffline(t *testing.T, writer, peer *TenantStore) {
+	t.Helper()
+	// given
+	key, _, _, blobs, _, _ := setupKnowledgeRetentionFixture(t, writer, peer)
+	ctx := t.Context()
+	in := knowledgeRetentionFixturePolicy(key)
+	in.Apply = true
+	want, err := writer.RetainRuntimeKnowledge(ctx, key, testOwnerBearer, in)
+	if err != nil || want != (storage.RuntimeKnowledgeRetentionResult{FileVersions: 1, GraphObjects: 1}) {
+		t.Fatalf("could not settle the original knowledge cleanup: %+v (%v)", want, err)
+	}
+	before, err := peer.SnapshotRuntimeProject(ctx, key, testOwnerBearer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(blobs.Directory, blobs.Directory+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blobs.Directory, []byte("unavailable graph directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// when
+	got, err := peer.RetainRuntimeKnowledge(ctx, key, testOwnerBearer, in)
+
+	// then
+	if err != nil || got != want {
+		t.Fatalf("settled ScyllaDB receipt depended on the offline graph volume: %+v (%v)", got, err)
+	}
+	changed := in
+	changed.Limit++
+	_, err = peer.RetainRuntimeKnowledge(ctx, key, testOwnerBearer, changed)
+	assertRuntimeFault(t, err, "CONFLICT")
+	_, err = peer.RetainRuntimeKnowledge(ctx, key, testAgentBearer, in)
+	assertRuntimeFault(t, err, "FORBIDDEN")
+	changed.RequestID = "needs-the-graph-volume"
+	if _, err := peer.RetainRuntimeKnowledge(ctx, key, testOwnerBearer, changed); err == nil {
+		t.Fatal("a new cleanup ran with the graph volume offline")
+	}
+	after, err := peer.ReadRuntimeProjectEvents(ctx, key, testOwnerBearer, before.Cursor, true)
+	if err != nil || after.Next != before.Cursor || len(after.Items) != 0 {
+		t.Fatalf("replay or a rejected request changed the event stream: %+v (%v)", after, err)
+	}
+}
+
 func TestScyllaKnowledgeRetentionBootDoesNotReleaseLiveGraphFence(t *testing.T) {
 	db := newProtectionTestBackend()
 	writer, peer := &TenantStore{db: db}, &TenantStore{db: db}
@@ -100,6 +150,8 @@ func TestScyllaKnowledgeRetentionBootDoesNotReleaseLiveGraphFence(t *testing.T) 
 		t.Fatal(err)
 	}
 	assertRuntimeFault(t, peer.BootstrapRuntimeOwner(ctx, key.Tenant, testOwnerBearer), "CONFLICT")
+	_, err = peer.RetainRuntimeKnowledge(ctx, key, testOwnerBearer, in)
+	assertRuntimeFault(t, err, "CONFLICT")
 	state, err := writer.tenantProtection(ctx, key.Tenant)
 	if err != nil || !sameTenantCollection(fence, state.Collection) {
 		t.Fatalf("live graph fence was altered: %+v, %v", state.Collection, err)

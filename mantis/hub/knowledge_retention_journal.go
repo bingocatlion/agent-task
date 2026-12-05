@@ -31,6 +31,33 @@ func (s *Store) applyKnowledgeRetention(ctx context.Context, actor Actor, in Kno
 		return out, err
 	}
 	key := storage.KnowledgeRetentionReceiptKey(in.Project, in.RequestID)
+	if key.RequestID != "" {
+		prior, err := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (*storage.RuntimeKnowledgeRetentionResult, error) {
+			return findKnowledgeRetentionReceipt(ctx, tx, key, fingerprint)
+		})
+		if err != nil {
+			return out, err
+		}
+		if prior != nil {
+			return knowledgeRetentionReport(in.Project, *prior), nil
+		}
+	}
+	return withGraphMaintenance(ctx, s, func() (KnowledgeRetentionReport, error) {
+		if err := s.graphProtectionReady(ctx); err != nil {
+			return out, err
+		}
+		return s.commitKnowledgeRetention(ctx, actor, in, key, fingerprint)
+	})
+}
+
+func knowledgeRetentionReport(project string, result storage.RuntimeKnowledgeRetentionResult) KnowledgeRetentionReport {
+	return KnowledgeRetentionReport{Project: project, Applied: true, FileVersions: result.FileVersions, GraphObjects: result.GraphObjects}
+}
+
+func (s *Store) commitKnowledgeRetention(ctx context.Context, actor Actor, in KnowledgeRetentionInput,
+	key storage.CommandKey, fingerprint string,
+) (KnowledgeRetentionReport, error) {
+	var out KnowledgeRetentionReport
 	start, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (knowledgeRetentionStart, error) {
 		return s.startKnowledgeRetention(ctx, tx, actor, in, key, fingerprint)
 	})
@@ -46,7 +73,24 @@ func (s *Store) applyKnowledgeRetention(ctx context.Context, actor Actor, in Kno
 			return out, err
 		}
 	}
-	return KnowledgeRetentionReport{Project: in.Project, Applied: true, FileVersions: result.FileVersions, GraphObjects: result.GraphObjects}, nil
+	return knowledgeRetentionReport(in.Project, result), nil
+}
+
+func findKnowledgeRetentionReceipt(ctx context.Context, tx *sql.Tx, key storage.CommandKey,
+	fingerprint string,
+) (*storage.RuntimeKnowledgeRetentionResult, error) {
+	prior, found, err := sqlite.Receipts(tx).Find(ctx, key)
+	if err != nil || !found {
+		return nil, err
+	}
+	if prior.Fingerprint != fingerprint {
+		return nil, fault("CONFLICT", "Request ID was already used with different command parameters.")
+	}
+	var result storage.RuntimeKnowledgeRetentionResult
+	if err := json.Unmarshal(prior.Body, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
 }
 
 func (s *Store) startKnowledgeRetention(ctx context.Context, tx *sql.Tx, actor Actor, in KnowledgeRetentionInput,
@@ -54,16 +98,12 @@ func (s *Store) startKnowledgeRetention(ctx context.Context, tx *sql.Tx, actor A
 ) (knowledgeRetentionStart, error) {
 	var start knowledgeRetentionStart
 	if key.RequestID != "" {
-		receipt, found, err := sqlite.Receipts(tx).Find(ctx, key)
+		prior, err := findKnowledgeRetentionReceipt(ctx, tx, key, fingerprint)
 		if err != nil {
 			return start, err
 		}
-		if found {
-			if receipt.Fingerprint != fingerprint {
-				return start, fault("CONFLICT", "Request ID was already used with different command parameters.")
-			}
-			err = json.Unmarshal(receipt.Body, &start.result)
-			return start, err
+		if prior != nil {
+			return knowledgeRetentionStart{result: *prior}, nil
 		}
 	}
 	if err := sqlite.RequireCutoverWritable(ctx, tx); err != nil {

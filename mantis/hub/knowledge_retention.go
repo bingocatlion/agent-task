@@ -108,12 +108,12 @@ func (s *Store) RetainKnowledge(ctx context.Context, actor Actor, in KnowledgeRe
 	if err := in.normalize(); err != nil {
 		return KnowledgeRetentionReport{}, err
 	}
+	if in.Apply {
+		return s.applyKnowledgeRetention(ctx, actor, in)
+	}
 	return withGraphMaintenance(ctx, s, func() (KnowledgeRetentionReport, error) {
 		if err := s.graphProtectionReady(ctx); err != nil {
 			return KnowledgeRetentionReport{}, err
-		}
-		if in.Apply {
-			return s.applyKnowledgeRetention(ctx, actor, in)
 		}
 		return inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (KnowledgeRetentionReport, error) {
 			files, graphs, err := s.planKnowledgeRetention(ctx, tx, in)

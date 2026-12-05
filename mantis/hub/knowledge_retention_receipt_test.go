@@ -124,6 +124,40 @@ func TestSQLiteKnowledgeRetention_ResumesOriginalBatchAfterObjectRemoval(t *test
 	if replay != result {
 		t.Fatalf("replay did not return the original final receipt: %+v", replay)
 	}
+	t.Run("settled receipt survives an unavailable maintenance lock", func(t *testing.T) {
+		// given
+		originalLock := peer.graphMaintenancePath
+		peer.graphMaintenancePath = t.TempDir()
+		t.Cleanup(func() { peer.graphMaintenancePath = originalLock })
+		before, err := peer.Events(ctx, owner, project, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// when
+		got, err := peer.RetainKnowledge(ctx, owner, request)
+
+		// then
+		if err != nil || got != result {
+			t.Fatalf("settled SQLite receipt depended on the maintenance lock: %+v (%v)", got, err)
+		}
+		if _, err := peer.RetainKnowledge(ctx, owner, changed); PublicFault(err).Code != "CONFLICT" {
+			t.Fatalf("same request with a changed policy returned %v", err)
+		}
+		actor := Actor{ID: "worker", Project: project, Scope: "write"}
+		if _, err := peer.RetainKnowledge(ctx, actor, request); PublicFault(err).Code != "FORBIDDEN" {
+			t.Fatalf("a non-Owner could read the receipt: %v", err)
+		}
+		newRequest := request
+		newRequest.RequestID = "needs-maintenance-lock"
+		if _, err := peer.RetainKnowledge(ctx, owner, newRequest); err == nil {
+			t.Fatal("a new cleanup ran without the maintenance lock")
+		}
+		after, err := peer.Events(ctx, owner, project, before.Next)
+		if err != nil || after.Next != before.Next || len(after.Items) != 0 {
+			t.Fatalf("replay or a rejected request changed the event stream: %+v (%v)", after, err)
+		}
+	})
 	file.Version = 3
 	current, err := peer.GetMemoryFile(ctx, owner, file)
 	check(err)

@@ -44,10 +44,20 @@ func runRuntimeReceiptCommand[T any](ctx context.Context, s *TenantStore, tenant
 func runRuntimeKeyedCommand[T, K any](ctx context.Context, s *TenantStore, tenant, request string, coordinate func(K) string,
 	plan func(*runtimeMutation, runtimeKeyedReceipts[K]) (T, error),
 ) (T, error) {
-	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (T, error) {
-		return plan(tx, runtimeKeyedReceipts[K]{tx: tx, coordinate: coordinate})
+	return runRuntimeReconciledCommand(ctx, s, tenant, request != "", func(tx *runtimeMutation, replayOnly bool) (T, error) {
+		return plan(tx, runtimeKeyedReceipts[K]{tx: tx, coordinate: coordinate, replayOnly: replayOnly})
 	})
-	if request == "" || !errors.Is(err, ErrCommitUnknown) || ctx.Err() != nil {
+}
+
+// In replay mode the plan must use only previously published state and must
+// return ErrCommitUnknown if it cannot prove the original outcome.
+func runRuntimeReconciledCommand[T any](ctx context.Context, s *TenantStore, tenant string, reconcile bool,
+	plan func(*runtimeMutation, bool) (T, error),
+) (T, error) {
+	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (T, error) {
+		return plan(tx, false)
+	})
+	if !reconcile || !errors.Is(err, ErrCommitUnknown) || ctx.Err() != nil {
 		return out, err
 	}
 	var empty T
@@ -56,7 +66,7 @@ func runRuntimeKeyedCommand[T, K any](ctx context.Context, s *TenantStore, tenan
 		return empty, err
 	}
 	tx := &runtimeMutation{snapshot: view}
-	replay, readErr := plan(tx, runtimeKeyedReceipts[K]{tx: tx, coordinate: coordinate, replayOnly: true})
+	replay, readErr := plan(tx, true)
 	view.finishSnapshotRead(ctx, &readErr)
 	if readErr == nil {
 		return replay, nil

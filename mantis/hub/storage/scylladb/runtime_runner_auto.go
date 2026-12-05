@@ -73,12 +73,12 @@ func (s *TenantStore) PutRunnerAutoPolicy(ctx context.Context, key storage.Proje
 		return empty, runtimeFault("VALIDATION", "Supply a valid project and, when enabling, a Runner binding and Agent.")
 	}
 	in.Project = key.Project
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.AutoDispatchPolicy, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.AutoDispatchPolicy, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, credential)
 		if err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, credentialReceipts{tx}, func(in storage.AutoDispatchPolicy) (storage.AutoDispatchPolicy, error) {
+		return in.Record(ctx, receipts, func(in storage.AutoDispatchPolicy) (storage.AutoDispatchPolicy, error) {
 			prior, err := readRunnerAutoPolicy(ctx, tx.snapshot, key.Project)
 			if err != nil {
 				return empty, err
@@ -99,7 +99,8 @@ func (s *TenantStore) PutRunnerAutoPolicy(ctx context.Context, key storage.Proje
 			}
 			return next.Value, tx.put("project/"+project.ID, project)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, key.Tenant, in.RequestID, credentialReceiptKey, plan)
 	return out, reconcileRequestMutation(in.RequestID, err, "Read the current automatic dispatch policy before retrying this edit.")
 }
 

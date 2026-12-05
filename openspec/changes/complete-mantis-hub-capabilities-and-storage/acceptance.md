@@ -6067,3 +6067,16 @@ DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c1
 | 项目事件 | 八种写入各恢复原响应，并与第二会话重放结果逐值一致。项目只产生九条预期事件。 |
 
 复验入口为 `TestLiveScyllaTenantReconcilesRuleCommandsAfterHeadAdvances`。同轮三个真库回归覆盖图谱对账、知识命令对账及提交前不重发。`e2e/mantis/scylladb-team-atomicity.sh --storage-contract` 在同机三成员运行双 Hub HTTP 合同，7 通过、0 失败、0 跳过。Go 全量测试、构建、vet、存储竞态和带集成标签的变更 lint 通过。2.2 和 2.3 继续跟踪其他写入及企业通知送达。
+
+## ScyllaDB 执行派发与控制断连验收
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17，CQL 004，同机三成员 TLS、RF3，两个独立 CQL 会话。修复前，绑定提交后第二会话推进租户根，原调用返回 `COMMIT_UNKNOWN`。修复后，五类设置和控制操作恢复原命令回执，手工派发凭当前根已发布的原 outbox 行确认结果。
+
+| 验收场景 | 实测结果 |
+| --- | --- |
+| 绑定与自动策略 | 提交前断连未建立绑定。提交后恢复原绑定版本及原启用策略，保留新版绑定和后续停用。异参返回 `CONFLICT`，Agent 不能读取 Owner 的回执。 |
+| 手工派发 | 提交前返回 `COMMIT_UNKNOWN`，队列与游标保持。提交后能确认同一派发键及第 1 次尝试。`MayStartRunnerDispatch` 拒绝使用已停用的绑定启动。 |
+| 取消、释放与重试 | 原取消意图与后续取消终态都可核对。起始 Agent 凭证被换代后，对已结算的派发完成释放并恢复原释放确认。重试原响应保持第 1 次尝试，第二会话已预留的第 2 次尝试保留。 |
+| 项目事件与审核 | 只产生两条预留事件及各一条取消、释放、重试和审前交接事件。第二次尝试的成功回报只让原任务进入审核一次，待处理 outbox 清空。 |
+
+复验入口为 `TestLiveScyllaTenantReconcilesRunnerCommandsAfterHeadAdvances`。测试用夹具回报执行结果，使用真实 CQL 提交和独立会话验证故障恢复。同轮原生自动派发预留、执行终态和规则写入三项断连回归通过。`e2e/mantis/scylladb-team-atomicity.sh --storage-contract` 在同机三成员运行双 Hub HTTP 合同，7 通过、0 失败、0 跳过。Go 全量测试、构建、vet、存储竞态和带集成标签的变更 lint 通过。

@@ -143,12 +143,12 @@ func (s *TenantStore) PutRunnerBinding(ctx context.Context, key storage.ProjectK
 		!storage.ValidRuntimeIdentifier(input.PlatformProject) || !storage.ValidRuntimeIdentifier(input.WorkflowID) || !storage.ValidRuntimeIdentifier(input.RunnerID) {
 		return empty, runtimeFault("VALIDATION", "Supply a project, platform URL, workflow and Runner.")
 	}
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.DispatchBinding, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.DispatchBinding, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, credential)
 		if err != nil {
 			return empty, err
 		}
-		return input.Record(ctx, credentialReceipts{tx}, func(in storage.DispatchBinding) (storage.DispatchBinding, error) {
+		return input.Record(ctx, receipts, func(in storage.DispatchBinding) (storage.DispatchBinding, error) {
 			in.ID = runnerBindingID(in.BaseURL, in.PlatformProject, in.WorkflowID)
 			prior, found, err := readRunnerBinding(ctx, tx.snapshot, key.Project, in.ID)
 			if err != nil {
@@ -174,7 +174,8 @@ func (s *TenantStore) PutRunnerBinding(ctx context.Context, key storage.ProjectK
 			}
 			return in, nil
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, key.Tenant, input.RequestID, credentialReceiptKey, plan)
 	return out, reconcileRequestMutation(input.RequestID, err, "Read the current Runner binding before retrying this edit.")
 }
 
@@ -200,7 +201,7 @@ func (s *TenantStore) ReserveRunnerDispatch(ctx context.Context, in storage.Runn
 	}
 	ref := storage.RunnerDispatchRef{ProjectKey: in.ProjectKey, RequestID: in.RequestID}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (*storage.Dispatch, error) {
+	out, err := runRuntimeReconciledCommand(ctx, s, ref.Tenant, true, func(tx *runtimeMutation, replayOnly bool) (*storage.Dispatch, error) {
 		actor, expiry, err := worker(ctx, tx.snapshot, ref.Project, in.Credential)
 		if err != nil {
 			return nil, err
@@ -222,6 +223,9 @@ func (s *TenantStore) ReserveRunnerDispatch(ctx context.Context, in storage.Runn
 				return nil, runtimeFault("CONFLICT", "This dispatch request belongs to another Agent, credential or input.")
 			}
 			return &prior.Value, nil
+		}
+		if replayOnly {
+			return nil, ErrCommitUnknown
 		}
 		target, found, err := readRunnerBinding(ctx, tx.snapshot, ref.Project, runnerBindingID(in.BaseURL, in.PlatformProject, in.WorkflowID))
 		if err != nil {
@@ -252,6 +256,7 @@ func (s *TenantStore) ReserveRunnerDispatch(ctx context.Context, in storage.Runn
 		tx.deadline = expiry.Add(-leaseClockMargin)
 		return tx.reserveRunnerTask(ctx, ref, &project, *task, target, actor.ID, credential, fingerprint, at, 0)
 	})
+	return out, reconcileRequestMutation(in.RequestID, err, "")
 }
 
 func (tx *runtimeMutation) reserveRunnerTask(ctx context.Context, ref storage.RunnerDispatchRef, project *runtimeProject, task storage.RuntimeTask,

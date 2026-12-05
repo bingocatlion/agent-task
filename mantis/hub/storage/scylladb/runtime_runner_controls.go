@@ -28,12 +28,12 @@ func (s *TenantStore) beginRunnerControl(ctx context.Context, ref storage.Runner
 	if !validRunnerRef(ref) || !validRunnerEndpoint(platform) {
 		return empty, runtimeFault("VALIDATION", "Supply a valid Runner dispatch and platform.")
 	}
-	return runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.Dispatch, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.Dispatch, error) {
 		project, err := ownerProject(ctx, tx.snapshot, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, credentialReceipts{tx}, func() (storage.Dispatch, error) {
+		return in.Record(ctx, receipts, func() (storage.Dispatch, error) {
 			row, err := requireRunnerDispatch(ctx, tx.snapshot, ref)
 			if err != nil {
 				return empty, err
@@ -54,7 +54,8 @@ func (s *TenantStore) beginRunnerControl(ctx context.Context, ref storage.Runner
 			}
 			return row.Value, tx.runnerEvent(&project, row.Value.TaskID, runtimeOwner, "dispatch_cancel_requested", row.Value.Status, at)
 		})
-	})
+	}
+	return runRuntimeKeyedCommand(ctx, s, ref.Tenant, in.ControlRequestID, credentialReceiptKey, plan)
 }
 
 func (s *TenantStore) ReadRunnerControlReceipt(ctx context.Context, tenant, credential string, in storage.RunnerControlCommand) (_ storage.Dispatch, _ bool, resultErr error) {
@@ -84,12 +85,12 @@ func (s *TenantStore) ApplySettledRunnerControlWithReceipt(ctx context.Context, 
 	if !validRunnerRef(ref) || (action != "release" && action != "retry") {
 		return empty, runtimeFault("VALIDATION", "Supply a Runner dispatch and a release or retry action.")
 	}
-	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (storage.Dispatch, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.Dispatch, error) {
 		project, err := ownerProject(ctx, tx.snapshot, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, credentialReceipts{tx}, func() (storage.Dispatch, error) {
+		return in.Record(ctx, receipts, func() (storage.Dispatch, error) {
 			row, err := requireRunnerDispatch(ctx, tx.snapshot, ref)
 			if err != nil {
 				return empty, err
@@ -111,7 +112,8 @@ func (s *TenantStore) ApplySettledRunnerControlWithReceipt(ctx context.Context, 
 			}
 			return d, tx.retrySettledRunnerTask(&project, task, row)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, tenant, in.ControlRequestID, credentialReceiptKey, plan)
 	if in.ControlRequestID != "" {
 		err = reconcileRequestMutation(in.ControlRequestID, err, "")
 	}

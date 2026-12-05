@@ -99,12 +99,12 @@ func (s *TenantStore) RebuildRuntimeMemorySearchWithReceipt(ctx context.Context,
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	in := storage.MemorySearchRebuild{Project: key.Project, RequestID: request}
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.MemorySearchIndexReport, error) {
+	out, err := runRuntimeReceiptCommand(ctx, s, key.Tenant, request, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.MemorySearchIndexReport, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, bearer)
 		if err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, knowledgeReceipts{tx}, func() (storage.MemorySearchIndexReport, error) {
+		return in.Record(ctx, receipts, func() (storage.MemorySearchIndexReport, error) {
 			report, err := s.rebuildRuntimeMemorySearch(ctx, tx, &project)
 			if err == nil && request != "" {
 				err = tx.event(&project, storage.RuntimeProjectEvent{Actor: runtimeOwner,

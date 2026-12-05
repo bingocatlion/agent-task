@@ -46,12 +46,12 @@ func (s *TenantStore) ApplyRuntimeRepositoryLink(ctx context.Context, key storag
 	if binding.Remote == "" || (https != binding.Remote && ssh != binding.Remote) {
 		return empty, runtimeFault("VALIDATION", "Supply a canonical repository remote.")
 	}
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.RuntimeRepository, error) {
+	out, err := runRuntimeReceiptCommand(ctx, s, key.Tenant, cmd.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.RuntimeRepository, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, credential)
 		if err != nil {
 			return empty, err
 		}
-		return cmd.Record(ctx, knowledgeReceipts{tx}, func() (storage.RuntimeRepository, error) {
+		return cmd.Record(ctx, receipts, func() (storage.RuntimeRepository, error) {
 			return tx.linkRuntimeRepository(ctx, project, cmd)
 		})
 	})

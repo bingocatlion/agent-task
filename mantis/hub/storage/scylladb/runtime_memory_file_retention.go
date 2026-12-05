@@ -34,12 +34,12 @@ func (s *TenantStore) PinRuntimeMemoryFileWithReceipt(ctx context.Context, key s
 	}
 	ref := in.Address()
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.MemoryFilePin, error) {
+	out, err := runRuntimeReceiptCommand(ctx, s, key.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.MemoryFilePin, error) {
 		held, err := s.authorizeFileMaintenance(ctx, tx, key, bearer)
 		if err != nil {
 			return storage.MemoryFilePin{}, err
 		}
-		return in.Record(ctx, knowledgeReceipts{tx}, func() error {
+		return in.Record(ctx, receipts, func() error {
 			if err := tx.setWorkspaceFilePin(ctx, ref, *in.Pinned); err != nil || in.RequestID == "" {
 				return err
 			}
@@ -104,12 +104,17 @@ func (s *TenantStore) RetainRuntimeMemoryFiles(ctx context.Context, key storage.
 		return storage.MemoryFileRetentionReport{}, err
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.MemoryFileRetentionReport, error) {
+	// Only an applied batch has a durable acknowledgment. Preview stays live.
+	request := in.RequestID
+	if !in.Apply {
+		request = ""
+	}
+	out, err := runRuntimeReceiptCommand(ctx, s, key.Tenant, request, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.MemoryFileRetentionReport, error) {
 		held, err := s.authorizeFileMaintenance(ctx, tx, key, bearer)
 		if err != nil {
 			return storage.MemoryFileRetentionReport{}, err
 		}
-		return in.Record(ctx, knowledgeReceipts{tx}, func() (storage.MemoryFileRetentionReport, error) {
+		return in.Record(ctx, receipts, func() (storage.MemoryFileRetentionReport, error) {
 			state, expired, err := planMemoryFileRetention(ctx, tx.snapshot, key, in, held.at)
 			if err != nil {
 				return storage.MemoryFileRetentionReport{}, err
@@ -124,8 +129,8 @@ func (s *TenantStore) RetainRuntimeMemoryFiles(ctx context.Context, key storage.
 			return out, tx.publishKnowledgeEvent(&held, "knowledge_retention_applied")
 		})
 	})
-	if in.Apply && in.RequestID != "" {
-		err = reconcileRequestMutation(in.RequestID, err, "")
+	if request != "" {
+		err = reconcileRequestMutation(request, err, "")
 	}
 	return out, err
 }

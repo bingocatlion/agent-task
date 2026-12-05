@@ -20,11 +20,19 @@ func TestScyllaRepositoryLinkRecoversAfterLostPublicationReply(t *testing.T) {
 	ctx := t.Context()
 	cmd := storage.RepositoryLinkCommand{Binding: storage.RuntimeRepository{ID: "repo", Project: key.Project,
 		Remote: "example.test/team/service", OpenSpecRoot: "spec"}, RequestID: "link-original"}
-	db.loseCASReply = true
+	db.failBeforeCAS = true
 	_, err := writer.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, cmd)
 	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
-	if linked, err := peer.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, cmd); err != nil || linked != cmd.Binding {
-		t.Fatalf("lookup did not recover the committed repository: %v", err)
+	if repos, err := peer.ListRuntimeRepositories(ctx, key, testOwnerBearer, ""); err != nil || len(repos) != 0 {
+		t.Fatalf("prepublication failure left a visible binding: %+v (%v)", repos, err)
+	}
+	db.loseCASReply = true
+	committed, err := writer.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, cmd)
+	if err != nil || committed != cmd.Binding {
+		t.Fatalf("original call did not recover the committed repository: %v", err)
+	}
+	if linked, err := peer.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, cmd); err != nil || linked != committed {
+		t.Fatalf("peer replay did not recover the committed repository: %v", err)
 	}
 	cmd.Binding.OpenSpecRoot = "elsewhere"
 	_, err = peer.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, cmd)

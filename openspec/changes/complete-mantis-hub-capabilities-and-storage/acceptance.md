@@ -6239,3 +6239,20 @@ DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c1
 复现入口为 `TestLiveScyllaTenantReconcilesRegistrationCommandsAfterHeadAdvances`。基础用例先复现已提交的申请和直接入驻返回 `COMMIT_UNKNOWN`，定向竞态覆盖三轮。迁移账本版本保持 CQL 004。OpenSpec 2.2 和 2.3 继续跟踪其余领域命令与企业通知投递。
 
 同机三成员的双 Hub HTTP 合同 7 项通过、0 失败、0 跳过，涵盖直接入驻和审批型注册。Hub SHA-256 为 `15e2c87fa482f8389100c40e3f82bad398fef32db764aa6821b6510452c416e9`。Go 全量测试、构建、vet、带集成标签的变更 lint、格式检查及 OpenSpec 严格校验通过。
+
+## ScyllaDB 维护命令断连复验
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17、CQL 004，同机三成员 TLS、RF3，两个独立原生 CQL 会话。四类命令沿用原回执坐标、格式、项目权限和租户根发布。指定 `request_id` 后，如果提交应答丢失，就从当前受保护的根读取原回执。找不到原回执时保留 `COMMIT_UNKNOWN`。
+
+| 场景 | 真库结果 |
+| --- | --- |
+| 仓库绑定 | 另一会话新增仓库后取回原绑定 ID 和规范远端。同键改远端返回 `CONFLICT`。 |
+| 文件固定 | 后续取消固定仍生效，旧请求可取回原固定确认。非 Owner 不能取回回执。 |
+| 文件保留清理 | 提交前断连时旧文件版本及事件游标保留。提交后从原回执取回一条清理计数，后续批次的删除保留。同键改批大小返回 `CONFLICT`。 |
+| 空清理批次 | 仍返回原来的零条结果。后来保存新版本，旧版本进入可清理范围，重放原空批次保留该版本。 |
+| 记忆搜索重建 | 后续加入记忆并重新索引两条记录后，旧请求取回原代次及一条索引计数。 |
+| 项目事件 | 五个受测操作和后续变更共十条预期事件。只读对账、空清理批次及回执重放未额外推进事件游标。 |
+
+定向用例先复现已提交的搜索索引重建返回 `COMMIT_UNKNOWN`，修复后定向竞态三轮通过。真库验收入口为 `TestLiveScyllaTenantReconcilesMaintenanceCommandsAfterHeadAdvances`，另复验三项知识命令原子性和授权。其余领域命令及企业通知继续由 OpenSpec 2.2、2.3 跟踪。
+
+同机三成员的双 Hub HTTP 合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `cc465d4b3b1c0e318d9a1dd6b5fac783950dc53cb43694d7cd681b42e01b65cc`。Go 全量测试、构建、vet、带集成标签的变更 lint、格式检查及 OpenSpec 严格校验通过。

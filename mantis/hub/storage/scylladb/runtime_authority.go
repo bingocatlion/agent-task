@@ -335,7 +335,7 @@ func (s *TenantStore) IssueRuntimeCredential(ctx context.Context, in storage.Run
 		return empty, runtimeFault("VALIDATION", "Invalid credential permission policy.")
 	}
 	id := "token_" + rand.Text()
-	return runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.RuntimeIssuedCredential, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuntimeIssuedCredential, error) {
 		agent, err := credentialIdentity(ctx, tx.snapshot, in)
 		if err != nil {
 			return empty, err
@@ -355,7 +355,7 @@ func (s *TenantStore) IssueRuntimeCredential(ctx context.Context, in storage.Run
 		if !exists || !grant.Enabled || agent.Disabled {
 			return empty, runtimeFault("FORBIDDEN", "An active Agent and project grant are required.")
 		}
-		return in.RecordIssuance(ctx, agent.Home, target.Project, credentialReceipts{tx}, storage.CredentialRotationKey(in.OwnerCredential),
+		return in.RecordIssuance(ctx, agent.Home, target.Project, receipts, storage.CredentialRotationKey(in.OwnerCredential),
 			func(prior storage.RuntimeIssuedCredential) (bool, error) {
 				credential, found, err := record[runtimeCredential](ctx, tx.snapshot, credentialKey(prior.Token))
 				return found && credential.ID == prior.TokenID && credential.Agent == target.AgentID && credential.Project == target.Project &&
@@ -364,7 +364,8 @@ func (s *TenantStore) IssueRuntimeCredential(ctx context.Context, in storage.Run
 			}, func() (storage.RuntimeIssuedCredential, error) {
 				return issueRuntimeCredential(ctx, tx, target, id, agent, project, grant)
 			})
-	})
+	}
+	return runRuntimeKeyedCommand(ctx, s, in.Tenant, in.RequestID, credentialReceiptKey, plan)
 }
 
 // issueRuntimeCredential writes authority, the generation index and the event under one tenant root.

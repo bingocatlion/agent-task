@@ -2,7 +2,6 @@
 package scylladb
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -22,13 +21,15 @@ func TestScyllaPrimaryCredentialReceiptsAndImmediatePredecessor(t *testing.T) {
 	rotation := storage.RuntimeCredentialChange{Tenant: key.Tenant, AgentID: "agent", OwnerCredential: testOwnerBearer,
 		Lifetime: time.Hour, Grace: time.Minute, NewCredential: "first-primary-replacement", RequestID: "rotate-first"}
 	db.loseCASReply = true
-	if result, err := source.RotateRuntimeAgent(ctx, rotation); !errors.Is(err, ErrCommitUnknown) || result.Token != "" {
-		t.Fatalf("unknown rotation returned token %t, error %v", result.Token != "", err)
+	committed, err := source.RotateRuntimeAgent(ctx, rotation)
+	if err != nil || committed.Token != rotation.NewCredential {
+		t.Fatalf("could not prove rotation after losing the commit reply: %v", err)
 	}
 	replay := rotation
 	replay.NewCredential = "replacement-key-must-not-be-used-on-replay"
 	first, err := peer.RotateRuntimeAgent(ctx, replay)
-	if err != nil || first.Token != rotation.NewCredential || first.PreviousExpiresAt == nil || first.Generation != independent.Generation+1 {
+	if err != nil || !first.Expires.Equal(committed.Expires) || first.Token != committed.Token || first.TokenID != committed.TokenID ||
+		first.PreviousExpiresAt == nil || first.Generation != independent.Generation+1 {
 		t.Fatalf("rotation did not recover the original generation %d and expiry: %v", first.Generation, err)
 	}
 	if _, err := peer.AuthenticateRuntime(ctx, key.Tenant, testAgentBearer); err != nil {
@@ -42,11 +43,12 @@ func TestScyllaPrimaryCredentialReceiptsAndImmediatePredecessor(t *testing.T) {
 	renewal := storage.RuntimeCredentialChange{Tenant: key.Tenant, AgentID: "agent", OwnerCredential: testOwnerBearer,
 		Lifetime: 2 * time.Hour, RequestID: "renew-first"}
 	db.loseCASReply = true
-	if result, err := peer.RenewRuntimeAgent(ctx, renewal); !errors.Is(err, ErrCommitUnknown) || result.TokenID != "" {
-		t.Fatalf("unknown renewal returned metadata %t, error %v", result.TokenID != "", err)
+	renewed, err := peer.RenewRuntimeAgent(ctx, renewal)
+	if err != nil || renewed.TokenID != first.TokenID || !renewed.Expires.After(first.Expires) {
+		t.Fatalf("could not prove the new expiry after losing the renewal reply: %v", err)
 	}
 	updated, err := source.RenewRuntimeAgent(ctx, renewal)
-	if err != nil || updated.TokenID != first.TokenID || !updated.Expires.After(first.Expires) {
+	if err != nil || updated.TokenID != renewed.TokenID || !updated.Expires.Equal(renewed.Expires) {
 		t.Fatalf("renewal did not recover the original expiry for the first primary: %v", err)
 	}
 	rotation.RequestID, rotation.NewCredential = "rotate-second", "second-primary-replacement"

@@ -65,6 +65,7 @@
   - 单枚 Agent 凭证撤销接入 REST、MCP、CLI、管理台及两个 SDK 的稳定 `request_id`。已核对提交确认丢失、同键异参拒绝、越权拒绝及迁移后重放。见 [单枚 Agent 凭证撤销回执](acceptance.md#单枚-agent-凭证撤销回执)。
   - ScyllaDB 接入独立凭证签发、分页和撤销。REST 提交后断开连接，另一 Hub 通过 MCP 恢复原凭证。改参或重放已撤销凭证时返回冲突。见 [ScyllaDB 独立凭证](acceptance.md#scylladb-独立凭证)。
   - ScyllaDB 主凭证轮换与续期使用统一 `request_id`。REST 断线后可经另一 Hub 的 MCP 恢复原轮换结果。真实 ScyllaDB 到 PostgreSQL 切换保留原凭证分类及两类回执。见 [ScyllaDB 主凭证生命周期](acceptance.md#scylladb-主凭证生命周期)。
+  - ScyllaDB 的独立凭证签发、主凭证轮换与续期、单枚凭证撤销在 CQL 提交后断连可从当前根恢复原回执。撤销或替换后拒绝返回旧凭证，已取消请求可由另一会话按原键重放。见 [凭证生命周期断连复验](acceptance.md#scylladb-凭证生命周期断连复验)。
   - ScyllaDB 自动 Runner 预留在提交结果不确定时按原请求 ID 读取已发布的派发记录。核对原 Agent、策略版本、目标绑定和请求摘要。故障注入复验暂存登记清理争用与提交前无回执两种结果。见 [ScyllaDB 自动派发预留对账](acceptance.md#scylladb-自动派发预留对账)。
   - 版本化文档上传在 REST、MCP 和 Rust SDK 支持稳定请求 ID。验证 SQLite 提交后断线、PostgreSQL 写回执失败回滚、两库并发去重、旧租约拒绝及双向切换重放。见 [文档上传回执](acceptance.md#文档上传回执)。
   - 普通记忆写入支持稳定请求 ID。SQLite 提交后断线可取回原版本，两库复核删除、重建后不可读取原记忆及旧租约拒绝。见 [记忆写入回执](acceptance.md#记忆写入回执)。
@@ -146,6 +147,7 @@
   - ScyllaDB 通过同一租户根发布任务、文档版本、事件及原发布结果。两个 Hub 并发提交相同预览时只发布一次。见 [ScyllaDB 分段导入验收](acceptance.md#scylladb-openspec-分段导入与跨库接写)。
   - ScyllaDB 单枚撤销的凭证状态和事件经同一根发布。已暂存的任务命令在根变化后重新核对凭证，拒绝写入。跨库转移保留原撤销时间。见 [ScyllaDB 独立凭证](acceptance.md#scylladb-独立凭证)。
   - ScyllaDB 将主凭证代次、旧代次截止时间、回执及项目审计写入同一根。续期在旧期限前完成提交，重新启用已禁用的身份时阻止旧凭证恢复。见 [ScyllaDB 主凭证生命周期](acceptance.md#scylladb-主凭证生命周期)。
+  - 三成员 ScyllaDB 故障注入核对凭证状态、原回执和九条项目事件同步发布。提交前断连不产生事件，提交后对账与跨会话重放均保持原游标。见 [凭证生命周期断连复验](acceptance.md#scylladb-凭证生命周期断连复验)。
   - SQLite 规则集发布在同一事务冻结可发布的草稿文件、保存请求回执并通知跟随发布的项目。项目事件写入失败时，发布及冻结版本一起回滚。见 [SQLite 规则发布与授权适配](acceptance.md#sqlite-规则发布与授权适配)。
   - SQLite 与 PostgreSQL 将旧文件版本删除、外部图谱回收批次和准备事件一起提交。图谱核对结束后提交最终回执及完成事件。备份和切换冻结等待未结算批次完成。见 [SQLite 组合知识清理回执与回迁](acceptance.md#sqlite-组合知识清理回执与回迁) 和 [PostgreSQL 组合知识清理续跑](acceptance.md#postgresql-组合知识清理续跑)。
   - MongoDB 组合清理以两个事务提交准备批次和最终回执，覆盖实际文件删除后的中断及备份、恢复拦截。三成员 TLS 真库核对旧文件版本、待结算批次、原回执与两条项目事件，离线重放保持游标。见 [MongoDB 图谱存储离线时的原回执](acceptance.md#mongodb-图谱存储离线时的原回执)。

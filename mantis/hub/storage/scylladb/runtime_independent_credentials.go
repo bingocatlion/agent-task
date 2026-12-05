@@ -100,15 +100,16 @@ func (s *TenantStore) RevokeRuntimeCredential(ctx context.Context, in storage.Ru
 		(in.RequestID != "" && !storage.ValidRuntimeIdentifier(in.RequestID)) {
 		return runtimeFault("VALIDATION", "Supply a valid Agent and credential ID.")
 	}
-	_, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (struct{}, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (struct{}, error) {
 		agent, err := credentialIdentity(ctx, tx.snapshot, in)
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, in.RecordRevocation(ctx, agent.Home, credentialReceipts{tx}, func() error {
+		return struct{}{}, in.RecordRevocation(ctx, agent.Home, receipts, func() error {
 			return tx.revokeRuntimeCredential(ctx, in, agent.Generation)
 		})
-	})
+	}
+	_, err := runRuntimeKeyedCommand(ctx, s, in.Tenant, in.RequestID, credentialReceiptKey, plan)
 	return err
 }
 

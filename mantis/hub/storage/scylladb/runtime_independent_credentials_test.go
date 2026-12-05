@@ -24,12 +24,13 @@ func TestScyllaIndependentCredentialRecoversIssuanceAndRevocation(t *testing.T) 
 		t.Fatalf("unpublished token became visible: credentials %d, error %v", len(got), err)
 	}
 	db.loseCASReply = true
-	if got, err := writer.IssueRuntimeCredential(ctx, in); !errors.Is(err, ErrCommitUnknown) || got.Token != "" {
-		t.Fatalf("unknown publication disclosed the result: token present %t, error %v", got.Token != "", err)
+	committed, err := writer.IssueRuntimeCredential(ctx, in)
+	if err != nil || committed.Token != in.NewCredential {
+		t.Fatalf("could not prove the issued token after losing the commit reply: %v", err)
 	}
 	in.NewCredential = "fixture-retry-must-not-be-issued"
 	issued, err := peer.IssueRuntimeCredential(ctx, in)
-	if err != nil || issued.Token == "" || issued.Token == in.NewCredential || issued.Actor.Project != key.Project {
+	if err != nil || issued != committed || issued.Actor.Project != key.Project {
 		t.Fatalf("the original issuance receipt was not recovered: generation %d, error %v", issued.Generation, err)
 	}
 	changed := in
@@ -43,7 +44,7 @@ func TestScyllaIndependentCredentialRecoversIssuanceAndRevocation(t *testing.T) 
 
 	in.TokenID = issued.TokenID
 	db.loseCASReply = true
-	if err := writer.RevokeRuntimeCredential(ctx, in); !errors.Is(err, ErrCommitUnknown) {
+	if err := writer.RevokeRuntimeCredential(ctx, in); err != nil {
 		t.Fatalf("lost revocation reply returned %v", err)
 	}
 	if err := peer.RevokeRuntimeCredential(ctx, in); err != nil {

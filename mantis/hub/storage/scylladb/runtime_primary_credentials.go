@@ -89,7 +89,7 @@ func (s *TenantStore) RotateRuntimeAgent(ctx context.Context, in storage.Runtime
 		return zero, runtimeFault("VALIDATION", "Supply a valid primary credential, lifetime and grace period.")
 	}
 	id := "token_" + rand.Text()
-	return runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.RuntimeCredentialRotation, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuntimeCredentialRotation, error) {
 		current, err := readPrimaryCredential(ctx, tx.snapshot, in)
 		if err != nil {
 			return zero, err
@@ -98,11 +98,12 @@ func (s *TenantStore) RotateRuntimeAgent(ctx context.Context, in storage.Runtime
 		if current.active() {
 			activeID = current.token.ID
 		}
-		return in.RecordRotation(ctx, current.project.ID, credentialReceipts{tx}, storage.CredentialRotationKey(in.OwnerCredential), activeID,
+		return in.RecordRotation(ctx, current.project.ID, receipts, storage.CredentialRotationKey(in.OwnerCredential), activeID,
 			func() (storage.RuntimeCredentialRotation, error) {
 				return tx.rotatePrimaryCredential(ctx, in, current, id)
 			})
-	})
+	}
+	return runRuntimeKeyedCommand(ctx, s, in.Tenant, in.RequestID, credentialReceiptKey, plan)
 }
 
 func (tx *runtimeMutation) rotatePrimaryCredential(ctx context.Context, in storage.RuntimeCredentialChange, current primaryCredential, id string) (storage.RuntimeCredentialRotation, error) {
@@ -177,12 +178,12 @@ func (s *TenantStore) RenewRuntimeAgent(ctx context.Context, in storage.RuntimeC
 	if !validPrimaryCredential(in) {
 		return zero, runtimeFault("VALIDATION", "Supply a valid Agent, request ID and renewal lifetime.")
 	}
-	return runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.RuntimeCredentialMetadata, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuntimeCredentialMetadata, error) {
 		current, err := readPrimaryCredential(ctx, tx.snapshot, in)
 		if err != nil {
 			return zero, err
 		}
-		return in.RecordRenewal(ctx, current.project.ID, credentialReceipts{tx}, func() (storage.RuntimeCredentialMetadata, error) {
+		return in.RecordRenewal(ctx, current.project.ID, receipts, func() (storage.RuntimeCredentialMetadata, error) {
 			if !current.active() {
 				return zero, runtimeFault("CONFLICT", "Renewal requires an active current credential.")
 			}
@@ -197,7 +198,8 @@ func (s *TenantStore) RenewRuntimeAgent(ctx context.Context, in storage.RuntimeC
 			}
 			return current.metadata(token), tx.publishPrimaryEvent(current, "agent_credential_renewed")
 		})
-	})
+	}
+	return runRuntimeKeyedCommand(ctx, s, in.Tenant, in.RequestID, credentialReceiptKey, plan)
 }
 
 func (tx *runtimeMutation) publishPrimaryEvent(current primaryCredential, kind string) error {

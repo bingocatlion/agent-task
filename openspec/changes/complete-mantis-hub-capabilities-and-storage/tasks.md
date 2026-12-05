@@ -45,6 +45,7 @@
   - ScyllaDB 知识清理结算前断连返回 `COMMIT_UNKNOWN`，保留原批次。结算后丢失应答且租户根已推进时，按原请求恢复回执。见 [ScyllaDB 图谱对象身份与清理恢复](acceptance.md#scylladb-图谱对象身份与清理恢复)。
   - 四库已有已结算知识清理回执遇到图谱维护故障的复验。SQLite 维护锁库不可用、PostgreSQL 图谱咨询锁被占用、MongoDB 与 ScyllaDB 图谱目录离线时，Owner 可按原参数读取原结果。见 [跨后端维护故障与知识清理回执](acceptance.md#跨后端维护故障与知识清理回执)。
   - ScyllaDB 的 Runner 终态回传在提交前断连时返回 `COMMIT_UNKNOWN`。提交后断连且租户根已推进时，按派发键、运行 ID、终态和证据确认原结果。同键改变证据返回冲突。见 [Runner 终态回传对账](acceptance.md#scylladb-runner-终态回传断连对账)。
+  - ScyllaDB Runner 出站认领和释放在提交应答丢失后只读确认原租约。取消、到期和被接手的场景验证旧认领无法启动执行或提交结果。见 [Runner 出站租约断连复验](acceptance.md#scylladb-runner-出站租约断连复验)。
   - OpenSpec 分段上传与预览在 SQLite 提交断连时返回 `COMMIT_UNKNOWN`。真实 CLI 以相同参数跨 Hub 重试暂存创建、单文件上传、预览和发布，恢复一个计划版本。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。
   - ScyllaDB 通过上传内容、原暂存预览指针和清单请求回执，在 CQL 提交应答丢失后恢复原响应。查不到已发布记录时不重发写入。见 [ScyllaDB 分段导入与回执恢复验收](acceptance.md#scylladb-分段导入与回执恢复验收)。
   - SQLite 和 PostgreSQL 票据兑换的提交结果不确定时返回 `COMMIT_UNKNOWN`。复验 SQLite 已提交与回滚两种结果、PostgreSQL 在提交阶段断开连接。原票据重试只推进一个租约代次并提交一条事件。见 [恢复票据兑换对账](acceptance.md#恢复票据兑换与提交断连对账)。
@@ -127,6 +128,7 @@
   - ScyllaDB 工作区头、最近回执目录、原请求回执及项目事件经同一条件提交发布。规则或权限先变更时，从新根重新校验请求。见 [ScyllaDB 工作区规则同步](acceptance.md#scylladb-工作区规则同步与回执迁移)。
   - Runner 的释放和重试将占用或任务状态、适用审计事件和原回执一起提交。PostgreSQL 约束故障验证回执写入失败时，重新入队及审计一并回滚。见 [Runner 已结算释放与重试回执](acceptance.md#runner-已结算释放与重试回执)。
   - Runner 取消意图、审计事件和原回执一起提交，已有出站任务继续处理取消。PostgreSQL 拒绝写入回执后，取消标记、事件游标和待处理记录保持原值。见 [Runner 取消意图回执](acceptance.md#runner-取消意图回执)。
+  - 三成员 ScyllaDB 核对 Runner 出站认领提交前失败仍可由下一轮领取，释放应答丢失不影响后来者。只读对账与过时租约均未额外推进项目游标，接手方只提交一次原任务审核。见 [Runner 出站租约断连复验](acceptance.md#scylladb-runner-出站租约断连复验)。
   - Runner、tasks.md 回写和项目事件已有 SQLite 与 PostgreSQL 验收。项目通知中继在两个 Hub 后端完成实际 HTTP 联调，验证提交后断连、重放和接收方变更。连接真实企业通道的通知送达，以及尚未接入域命令的适用原子写入随 2.2 继续复核。见 [通知投递验收](acceptance.md#项目机器人通知回执)。
   - 管理台切换通知接收人时，同一事务提交新设置和队列调整。已开始发送但结果未知的记录保留原接收人和发送凭证，等待核对。真实 HTTP 与数据库故障注入复验配置回滚、试发期间新增事件，以及旧接收方的发送栅栏。见 [通知接收人切换与送达对账](acceptance.md#通知接收人切换与送达对账)。
   - 执行平台 MySQL 8.4.13 真库通过接收人切换及钉钉五类故障演练。两个测试均开启 Go 竞态检测。真实企业通道送达仍待验收。见 [通知接收人切换与送达对账](acceptance.md#通知接收人切换与送达对账)。

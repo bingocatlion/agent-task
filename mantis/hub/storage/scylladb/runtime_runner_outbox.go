@@ -103,7 +103,7 @@ func (s *TenantStore) ClaimRunnerDispatch(ctx context.Context, platform string, 
 		return empty, runtimeFault("VALIDATION", "Supply a valid Runner dispatch and platform.")
 	}
 	claim := "outbox_" + rand.Text()
-	return runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.RunnerDispatchWork, error) {
+	return runRuntimeReconciledCommand(ctx, s, ref.Tenant, true, func(tx *runtimeMutation, replayOnly bool) (storage.RunnerDispatchWork, error) {
 		row, err := requireRunnerDispatch(ctx, tx.snapshot, ref)
 		if err != nil {
 			return empty, err
@@ -113,13 +113,21 @@ func (s *TenantStore) ClaimRunnerDispatch(ctx context.Context, platform string, 
 		}
 		out := storage.RunnerDispatchWork{Dispatch: row.Value}
 		if row.Value.Terminal() {
+			if replayOnly {
+				return empty, ErrCommitUnknown
+			}
 			return out, nil
 		}
 		at, err := leaseTime(ctx, tx.snapshot)
 		if err != nil {
 			return empty, err
 		}
-		if row.WorkUntil.After(at) {
+		if replayOnly {
+			// The digest and current deadline prove this attempt owns the slot.
+			if !ownsRunnerClaim(row, claim, at) {
+				return empty, ErrCommitUnknown
+			}
+		} else if row.WorkUntil.After(at) {
 			out.Dispatch.Reconciling = true
 			return out, nil
 		}
@@ -127,8 +135,11 @@ func (s *TenantStore) ClaimRunnerDispatch(ctx context.Context, platform string, 
 		if err != nil {
 			return empty, err
 		}
-		row.WorkClaim, row.WorkUntil = contentRef([]byte(claim)), at.Add(runnerWorkDuration)
 		out.ClaimID, out.CanAdvance = claim, allowed && !row.Value.CancelRequested
+		if replayOnly {
+			return out, nil
+		}
+		row.WorkClaim, row.WorkUntil = contentRef([]byte(claim)), at.Add(runnerWorkDuration)
 		tx.fenceLeaseTime(at, row.WorkUntil)
 		return out, tx.put(runnerDispatchKey(ref), row)
 	})
@@ -172,10 +183,15 @@ func (s *TenantStore) ReleaseRunnerDispatch(ctx context.Context, ref storage.Run
 	if !validRunnerRef(ref) || !storage.ValidRuntimeIdentifier(claim) {
 		return runtimeFault("VALIDATION", "Supply a valid Runner dispatch and outbox claim.")
 	}
-	_, err := runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (bool, error) {
+	_, err := runRuntimeReconciledCommand(ctx, s, ref.Tenant, true, func(tx *runtimeMutation, replayOnly bool) (bool, error) {
 		row, err := requireRunnerDispatch(ctx, tx.snapshot, ref)
 		if err != nil || row.Value.Terminal() || row.WorkClaim != contentRef([]byte(claim)) {
 			return false, err
+		}
+		// A released or superseded claim was handled above. If the original
+		// claim remains, a read cannot prove that release succeeded.
+		if replayOnly {
+			return false, ErrCommitUnknown
 		}
 		at, err := leaseTime(ctx, tx.snapshot)
 		if err != nil {

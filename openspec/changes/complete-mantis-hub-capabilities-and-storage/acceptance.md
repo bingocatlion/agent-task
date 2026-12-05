@@ -6273,3 +6273,20 @@ DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c1
 定向用例先分别复现四类已提交命令返回 `COMMIT_UNKNOWN`。修复后定向竞态三轮通过。原生入口为 `TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances` 和 `TestLiveScyllaTenantReconcilesInlinePreviewAfterPlanVersionAdvances`，另复验暂存密文和任务原子发布。原回执格式保留，CQL 账本仍为 004。其余领域命令与企业通知投递继续由 OpenSpec 2.2、2.3 跟踪。
 
 同机三成员的双 Hub HTTP 合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `b9474702bff18fc5b023be4957469c6fcb99917267c0214145c0e91002cebe24`。Go 全量测试、构建、vet、带集成标签的变更 lint、格式检查和 OpenSpec 严格校验通过。
+
+## ScyllaDB Runner 出站租约断连复验
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17、CQL 004，同机三成员 TLS、RF3，两个独立原生 CQL 会话。Runner 出站认领仍由派发的当前租约保护。在提交应答丢失且租户根已推进时，Hub 只读取当前派发，核对本次生成的认领摘要和数据库时钟。释放对账确认旧认领已退出后返回，保留后来者的认领和到期时间。
+
+| 场景 | 真库结果 |
+| --- | --- |
+| 认领提交前断连 | 返回未知提交、没有可用认领。派发保持在待处理队列。 |
+| 认领提交后断连 | 根推进后恢复原有效认领。第二个工作者不能同时取得同一派发。 |
+| 释放提交后断连 | 另一会话已接手同一派发时，原调用确认旧认领退出。重复释放保留后来者。 |
+| 对账期间请求取消 | 返回当前取消状态和仍有效的处理认领，启动新运行的权限为否。 |
+| 对账前租约到期并被接手 | 原调用保持未知提交，不返回过期认领。后来者仍可启动该派发。 |
+| 项目事件 | 已释放的认领不能启动或提交结果。接手方提交同一派发的结果后，原任务只产生一次审核交接事件。 |
+
+定向测试原先复现认领已提交但原调用返回未知提交。修复后定向竞态三轮通过。原生验收入口为 `TestLiveScyllaTenantReconcilesOutboxClaimAndReleaseAfterHeadAdvances`，另覆盖 Runner 终态回传、配置和控制回执、自动派发预留。数据格式和 CQL 004 账本沿用原版本。OpenSpec 2.2、2.3 继续跟踪其余领域命令与企业通知投递。
+
+同机三成员的双 Hub HTTP 合同 7 项通过、0 失败、0 跳过，Hub SHA-256 为 `4ea8a4646a5347f356136d7834c352a7dcdc0a5c2e27eb14f7b5a1ef3db7ef4d`。通过 `MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh` 在单节点 ScyllaDB 上复验真实原生 Runner，七项覆盖成功、平台回执丢失、失败、取消、凭证撤销、创建前封存和自动派发接力。Go 全量测试、构建、vet、带集成标签的变更 lint、格式检查和 OpenSpec 严格校验通过。

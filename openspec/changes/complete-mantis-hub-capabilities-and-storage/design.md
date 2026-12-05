@@ -472,6 +472,8 @@ SQLite、PostgreSQL 和已配置图谱存储的 MongoDB 在取得图谱维护锁
 
 [SQLite 事务文档](https://www.sqlite.org/lang_transaction.html) · [SQLite 备份 API](https://www.sqlite.org/backup.html)
 
+SQLite SQL 057 在出站表保存本次 Runner 进度标记。正常运行和接力对账共用出站租约栅栏。首次请求平台创建前再次核对工作租约、原任务凭证和适用的自动派发策略。运行中状态、标记与仍适用的任务续租同事务提交。待确认状态的首次事件与标记同时提交。提交应答丢失后用独立 WAL 快照核对原标记、状态及运行 ID。后续轮询覆盖标记时返回 `COMMIT_UNKNOWN`。终态结算随出站项移除标记并保留原证据回执。
+
 ### 6.2 PostgreSQL
 
 团队多实例首选 PostgreSQL。一个事务执行候选读取、权限和依赖校验、更新任务、登记幂等和事件。领取可用 `FOR UPDATE SKIP LOCKED` 跳过竞争候选。项目依赖写入与候选再验证共同使用依赖版本栅栏。

@@ -123,21 +123,17 @@ func processRunnerDispatch(ctx context.Context, store *hub.Store, platform apiCl
 			return store.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observed)
 		})
 	}
-	in := hub.DispatchInput{ClaimInput: hub.ClaimInput{Project: ref.Project}, RequestID: ref.RequestID,
-		BaseURL: work.Dispatch.Target.BaseURL, PlatformProject: work.Dispatch.Target.PlatformProject, WorkflowID: work.Dispatch.Target.WorkflowID}
-	return advanceManagedDispatch(ctx, store, platform, work.Actor, in, work.Dispatch)
+	return advanceManagedDispatch(ctx, store, platform, ref, work)
 }
 
-func advanceManagedDispatch(ctx context.Context, store *hub.Store, platform apiClient, actor hub.Actor, in hub.DispatchInput, current hub.Dispatch) (hub.Dispatch, error) {
+func advanceManagedDispatch(ctx context.Context, store *hub.Store, platform apiClient, ref hub.RunnerDispatchRef, work hub.RunnerDispatchWork) (hub.Dispatch, error) {
+	current := work.Dispatch
 	if current.CancelRequested {
 		return current, nil
 	}
-	update := hub.DispatchUpdate{Project: in.Project, RequestID: in.RequestID, RunID: current.RunID, Status: "running"}
+	update := hub.DispatchUpdate{RunID: current.RunID, Status: "running"}
 	switch current.Status {
 	case "submitting", "unresolved":
-		if !current.KeyedCreation() {
-			return current, &hub.Fault{Code: "CONFLICT", Message: "A legacy submission has no safe replay path. Verify it on the execution platform."}
-		}
 		run, err := getLoopForgeRunByDispatch(ctx, platform, current)
 		if errors.Is(err, errLoopForgeDispatchMissing) {
 			if current.Automatic {
@@ -145,19 +141,20 @@ func advanceManagedDispatch(ctx context.Context, store *hub.Store, platform apiC
 				if err != nil || !ready {
 					return current, err
 				}
-				allowed, err := store.AutomaticDispatchPermitted(ctx, actor, *current.Target)
-				if err != nil || !allowed {
-					return current, err
-				}
 			}
+			allowed, checkErr := store.MayStartRunnerDispatch(ctx, platform.base, ref, work.ClaimID)
+			if checkErr != nil || !allowed {
+				return current, checkErr
+			}
+			in := hub.DispatchInput{BaseURL: platform.base, PlatformProject: current.Target.PlatformProject, WorkflowID: current.Target.WorkflowID}
 			run, err = startLoopForgeRun(ctx, platform, in, current)
 		}
 		if err != nil {
-			slog.Warn("Hub could not confirm platform dispatch", "project", in.Project, "request", in.RequestID, "error", err)
+			slog.Warn("Hub could not confirm platform dispatch", "project", ref.Project, "request", ref.RequestID, "error", err)
 			update.Status = "unresolved"
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			recorded, recordErr := store.UpdateDispatch(cleanup, actor, update)
+			recorded, recordErr := store.ObserveRunnerDispatch(cleanup, ref, work.ClaimID, update)
 			if recordErr != nil {
 				return recorded, errors.Join(err, recordErr)
 			}
@@ -169,7 +166,7 @@ func advanceManagedDispatch(ctx context.Context, store *hub.Store, platform apiC
 	default:
 		return current, nil
 	}
-	linked, err := store.UpdateDispatch(ctx, actor, update)
+	linked, err := store.ObserveRunnerDispatch(ctx, ref, work.ClaimID, update)
 	if err != nil || linked.Status != "running" || linked.CancelRequested {
 		return linked, err
 	}
@@ -177,29 +174,24 @@ func advanceManagedDispatch(ctx context.Context, store *hub.Store, platform apiC
 	if err != nil {
 		return linked, err
 	}
-	if (linked.KeyedCreation() && !run.matchesDispatch(linked)) ||
-		(!linked.KeyedCreation() && linked.Target != nil && run.ExecutionContext.RunnerID != linked.Target.RunnerID) {
+	if !run.matchesDispatch(linked) {
 		return linked, &hub.Fault{Code: "CONFLICT", Message: "The platform run does not match the Hub's authorized Runner."}
 	}
-	if run.terminal() {
-		if linked.KeyedCreation() {
-			confirmed, err := getLoopForgeRunByDispatch(ctx, platform, linked)
-			if err != nil {
-				return linked, err
-			}
-			if confirmed.ID != linked.RunID {
-				return linked, &hub.Fault{Code: "CONFLICT", Message: "The platform run does not match the Hub's dispatch key."}
-			}
-			if !confirmed.Settled || !confirmed.terminal() {
-				return linked, nil
-			}
-			update.Status, update.Result = confirmed.outcome()
-			return store.ApplyVerifiedDispatchResult(ctx, actor, update)
-		}
-		update.Status, update.Result = run.outcome()
-		return store.UpdateDispatch(ctx, actor, update)
+	if !run.terminal() {
+		return linked, nil
 	}
-	return linked, nil
+	confirmed, err := getLoopForgeRunByDispatch(ctx, platform, linked)
+	if err != nil {
+		return linked, err
+	}
+	if confirmed.ID != linked.RunID {
+		return linked, &hub.Fault{Code: "CONFLICT", Message: "The platform run does not match the Hub's dispatch key."}
+	}
+	if !confirmed.Settled || !confirmed.terminal() {
+		return linked, nil
+	}
+	update.Status, update.Result = confirmed.outcome()
+	return store.ObserveRunnerDispatch(ctx, ref, work.ClaimID, update)
 }
 
 // dispatchBindingCommand configures the execution placement using an Owner credential.

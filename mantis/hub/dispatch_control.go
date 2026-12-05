@@ -122,7 +122,8 @@ func (s *Store) ApplyVerifiedDispatchResult(ctx context.Context, actor Actor, in
 	if !validID(in.RunID) || !validID(in.RequestID) || !(Dispatch{Status: in.Status}).Terminal() || len(in.Result) > MaxDispatchResult {
 		return Dispatch{}, fault("VALIDATION", "A verified terminal run result is required.")
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (Dispatch, error) {
+	ref := RunnerDispatchRef{Project: in.Project, RequestID: in.RequestID}
+	result, err := commandTx(ctx, s.db, ref.RequestID, func(tx *sql.Tx) (Dispatch, error) {
 		d, err := controlDispatch(ctx, tx, in.Project, in.RequestID)
 		if err != nil {
 			return Dispatch{}, err
@@ -131,7 +132,13 @@ func (s *Store) ApplyVerifiedDispatchResult(ctx context.Context, actor Actor, in
 			return Dispatch{}, fault("CONFLICT", "The observed run does not belong to this dispatch Agent.")
 		}
 		if d.Terminal() {
-			return d.Dispatch, nil
+			// A late callback can observe a different final state after cancellation.
+			// Keep the settled outcome and fence the new task attempt.
+			if d.Status != in.Status {
+				return d.Dispatch, nil
+			}
+			replayed, _, err := readRunnerTerminalReceipt(ctx, tx, ref, d, in)
+			return replayed, err
 		}
 		now := s.now().UnixMilli()
 		auth := requireActive(ctx, tx, actor, now)
@@ -144,6 +151,7 @@ func (s *Store) ApplyVerifiedDispatchResult(ctx context.Context, actor Actor, in
 		}
 		return d.Dispatch, nil
 	})
+	return s.reconcileRunnerObservation(ctx, ref, in, "", result, err)
 }
 
 // RequeueSettledDispatch restores eligibility only for the original blocked

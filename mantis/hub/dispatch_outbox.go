@@ -74,6 +74,30 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref Ru
 	})
 }
 
+// MayStartRunnerDispatch rechecks the claimed reservation before requesting a new upstream run.
+func (s *Store) MayStartRunnerDispatch(ctx context.Context, platform string, ref RunnerDispatchRef, claim string) (bool, error) {
+	return inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (bool, error) {
+		d, err := getDispatch(ctx, tx, ref.Project, ref.RequestID)
+		if err != nil || !d.KeyedCreation() || d.Terminal() || d.RunID != "" || d.CancelRequested ||
+			d.Target == nil || d.Target.BaseURL != platform {
+			return false, err
+		}
+		now := s.now().UnixMilli()
+		current, err := sqlite.RunnerOutboxClaimCurrent(ctx, tx, sqlite.RunnerOutboxRef(ref), claim, now)
+		if err != nil || !current {
+			return false, err
+		}
+		actor, digest, err := sqlite.ReadRunnerOutboxAuthority(ctx, tx, ref.Project, d.RunnerDispatchRecord, now)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil || !d.Automatic {
+			return err == nil, err
+		}
+		return sqlite.AutomaticRunnerPermitted(ctx, tx, actor.ID, digest, *d.Target, now)
+	})
+}
+
 // ReleaseRunnerDispatch clears only the exact claim acquired by this worker.
 func (s *Store) ReleaseRunnerDispatch(ctx context.Context, ref RunnerDispatchRef, claim string) error {
 	return sqlite.ReleaseRunnerOutbox(ctx, s.db, sqlite.RunnerOutboxRef(ref), claim)
@@ -81,6 +105,10 @@ func (s *Store) ReleaseRunnerDispatch(ctx context.Context, ref RunnerDispatchRef
 
 // ObserveRunnerDispatch records verified reconciliation under the worker's exact outbox claim.
 func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref RunnerDispatchRef, claim string, observed DispatchUpdate) (Dispatch, error) {
+	progressMarker := ""
+	if observed.Status == "unresolved" || observed.Status == "running" {
+		progressMarker = randomID("")
+	}
 	result, err := commandTx(ctx, s.db, ref.RequestID, func(tx *sql.Tx) (Dispatch, error) {
 		d, err := controlDispatch(ctx, tx, ref.Project, ref.RequestID)
 		if err != nil {
@@ -98,18 +126,40 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref RunnerDispatchRef
 		if !current {
 			return Dispatch{}, fault("LEASE_LOST", "Another worker owns the Runner outbox entry.")
 		}
+		if progressMarker != "" {
+			return s.recordRunnerOutboxProgress(ctx, tx, ref, d, observed, now, progressMarker)
+		}
 		in := DispatchControlInput{Project: ref.Project, RequestID: ref.RequestID}
 		err = recordDispatchObservation(ctx, tx, Actor{ID: "system"}, &d, in, observed, now, false)
 		return d.Dispatch, err
 	})
+	return s.reconcileRunnerObservation(ctx, ref, observed, progressMarker, result, err)
+}
+
+// reconcileRunnerObservation only accepts proof from a fresh snapshot after an uncertain commit.
+func (s *Store) reconcileRunnerObservation(ctx context.Context, ref RunnerDispatchRef, observed DispatchUpdate, progressMarker string,
+	result Dispatch, err error,
+) (Dispatch, error) {
 	var uncertain *Fault
-	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil ||
-		!(Dispatch{Status: observed.Status}).Terminal() {
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return result, err
 	}
 	result, readErr := inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (Dispatch, error) {
 		d, readErr := controlDispatch(ctx, tx, ref.Project, ref.RequestID)
-		if readErr != nil || !d.Terminal() {
+		if readErr != nil {
+			return Dispatch{}, uncertain
+		}
+		if progressMarker != "" {
+			if d.Status != observed.Status || d.RunID != observed.RunID {
+				return Dispatch{}, uncertain
+			}
+			found, err := sqlite.HasRunnerOutboxProgress(ctx, tx, sqlite.RunnerOutboxRef(ref), progressMarker)
+			if err != nil || !found {
+				return Dispatch{}, uncertain
+			}
+			return d.Dispatch, nil
+		}
+		if !d.Terminal() {
 			return Dispatch{}, uncertain
 		}
 		replay, found, readErr := readRunnerTerminalReceipt(ctx, tx, ref, d, observed)
@@ -122,6 +172,44 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref RunnerDispatchRef
 		return Dispatch{}, uncertain
 	}
 	return result, readErr
+}
+
+// recordRunnerOutboxProgress writes the run state, eligible lease renewal, and marker atomically.
+func (s *Store) recordRunnerOutboxProgress(ctx context.Context, tx *sql.Tx, ref RunnerDispatchRef, d storedDispatch,
+	observed DispatchUpdate, now int64, progressMarker string,
+) (Dispatch, error) {
+	if observed.Status == "unresolved" {
+		if observed.RunID != "" {
+			return Dispatch{}, fault("CONFLICT", "An unresolved observation cannot identify a Runner run.")
+		}
+		if d.RunID != "" {
+			return d.Dispatch, nil
+		}
+		if d.Status != "unresolved" {
+			if err := event(ctx, tx, ref.Project, d.TaskID, d.AgentID, "dispatch_unresolved", "doing", now); err != nil {
+				return Dispatch{}, err
+			}
+			if err := sqlite.UpdateRunnerStatus(ctx, tx, ref.Project, ref.RequestID, "unresolved", ""); err != nil {
+				return Dispatch{}, err
+			}
+			d.Status = "unresolved"
+		}
+	} else {
+		in := DispatchControlInput{Project: ref.Project, RequestID: ref.RequestID}
+		if err := recordDispatchObservation(ctx, tx, Actor{ID: "system"}, &d, in, observed, now, false); err != nil {
+			return Dispatch{}, err
+		}
+		current, active, err := sqlite.ReadRunnerObservationAuthority(ctx, tx, ref.Project, d.RunnerDispatchRecord, now)
+		if err != nil {
+			return Dispatch{}, err
+		}
+		if current && active && !d.CancelRequested {
+			if err := s.renew(ctx, tx, d.TaskID, d.AgentID, now, PresenceInput{}); err != nil {
+				return Dispatch{}, err
+			}
+		}
+	}
+	return d.Dispatch, sqlite.SaveRunnerOutboxProgress(ctx, tx, sqlite.RunnerOutboxRef(ref), progressMarker)
 }
 
 func saveRunnerTerminalReceipt(ctx context.Context, tx *sql.Tx, ref RunnerDispatchRef, d Dispatch, observed DispatchUpdate) error {

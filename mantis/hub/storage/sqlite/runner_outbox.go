@@ -76,6 +76,21 @@ func RunnerOutboxClaimCurrent(ctx context.Context, tx *sql.Tx, ref RunnerOutboxR
 	return current, err
 }
 
+// SaveRunnerOutboxProgress records the last observation in the current write transaction.
+func SaveRunnerOutboxProgress(ctx context.Context, tx *sql.Tx, ref RunnerOutboxRef, observation string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE runner_dispatch_outbox SET progress_observation_id=?
+		WHERE project=? AND request_id=?`, observation, ref.Project, ref.RequestID)
+	return err
+}
+
+// HasRunnerOutboxProgress checks the original observation in the caller's read snapshot.
+func HasRunnerOutboxProgress(ctx context.Context, tx *sql.Tx, ref RunnerOutboxRef, observation string) (bool, error) {
+	var found bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runner_dispatch_outbox
+		WHERE project=? AND request_id=? AND progress_observation_id=?)`, ref.Project, ref.RequestID, observation).Scan(&found)
+	return found, err
+}
+
 func CompleteRunnerOutbox(ctx context.Context, tx *sql.Tx, project, request string) error {
 	_, err := tx.ExecContext(ctx, "DELETE FROM runner_dispatch_outbox WHERE project=? AND request_id=?", project, request)
 	return err

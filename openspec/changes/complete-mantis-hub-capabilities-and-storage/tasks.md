@@ -51,6 +51,7 @@
   - SQLite 原响应及终态摘要经 PostgreSQL 往返后均可重放。原生 PostgreSQL 摘要回迁 SQLite 后同样拒绝异参证据。见 [SQLite 与 PostgreSQL Runner 终态回执往返](acceptance.md#sqlite-与-postgresql-runner-终态回执往返)。
   - ScyllaDB 归档将已核对的终态证据摘要带入 PostgreSQL。目标激活后复验手工、自动和迟到结果，三类均接受原证据并拒绝变更。见 [ScyllaDB 到 PostgreSQL 的 Runner 终态证据](acceptance.md#scylladb-到-postgresql-的-runner-终态证据)。
   - ScyllaDB Runner 出站认领和释放在提交应答丢失后只读确认原租约。取消、到期和被接手的场景验证旧认领无法启动执行或提交结果。见 [Runner 出站租约断连复验](acceptance.md#scylladb-runner-出站租约断连复验)。
+  - SQLite SQL 057 按本次轮询标记恢复待确认和运行中状态。真库验证提交前断连、已提交应答丢失、同状态覆盖及旧工作者过期后的接手。见 [SQLite Runner 进度断连复验](acceptance.md#sqlite-runner-进度断连复验)。
   - MongoDB 的待确认和运行中进度使用本次轮询标记恢复。真库故障注入验证已提交应答丢失、提交前拒绝和新一轮相同状态覆盖时的处理。见 [MongoDB Runner 进度断连复验](acceptance.md#mongodb-runner-进度断连复验)。
   - PostgreSQL SQL 057 用本次轮询独立标记识别待确认和运行中状态。提交前断连、另一轮相同状态覆盖标记以及工作者租约失效继续使用各自错误语义。见 [PostgreSQL Runner 进度断连复验](acceptance.md#postgresql-runner-进度断连复验)。
   - ScyllaDB Runner 的待确认和运行中状态按本次轮询标记对账。已提交时从当前根确认同一运行。另一轮结果覆盖原标记时保留 `COMMIT_UNKNOWN`。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
@@ -132,6 +133,7 @@
   - ScyllaDB 真库核对 Runner 终态、原任务待审、同一份结果证据、项目交接事件和 outbox 移除在同一次发布中生效。丢失提交应答时另一 CQL 会话可验证原结果，且只有一条交接事件。见 [Runner 终态回传对账](acceptance.md#scylladb-runner-终态回传断连对账)。
   - PostgreSQL 将 Runner 终态、证据摘要、原任务审核状态、事件和出站任务结算写入同一事务。拒绝摘要写入时整批回滚。见 [PostgreSQL Runner 终态断连复验](acceptance.md#postgresql-runner-终态断连复验)。
   - SQLite 核对回执写入失败后终态、事件及出站队列整体回滚。MongoDB 核对新终态与证据、任务审核、事件和出站结算一起提交，重放只读回原结果。见 [SQLite 与 MongoDB Runner 终态断连复验](acceptance.md#sqlite-与-mongodb-runner-终态断连复验)。
+  - SQLite 的正常 Runner 调度与掉线对账共用出站租约校验。标记与进度、适用的任务续租同事务提交。实际 Runner 复验六种执行与恢复场景。见 [SQLite Runner 进度断连复验](acceptance.md#sqlite-runner-进度断连复验)。
   - MongoDB 将进度标记写入 Runner 工作项，与派发状态、适用的任务续租同事务提交。终态结算删除工作项和标记，项目只推进一次审核事件。见 [MongoDB Runner 进度断连复验](acceptance.md#mongodb-runner-进度断连复验)。
   - PostgreSQL 将 Runner 进度标记、派发状态和适用的任务续租放入同一事务。已提交的进度可从另一个只读快照确认，终态结算原子移除 outbox 和进度标记。见 [PostgreSQL Runner 进度断连复验](acceptance.md#postgresql-runner-进度断连复验)。
   - Runner 的非终态进度与适用的原任务续租使用同一 ScyllaDB 租户根发布。进度对账只读取原状态标记。终态结算继续原任务送审并产生一条交接事件。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。

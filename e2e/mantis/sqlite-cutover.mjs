@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -137,7 +137,9 @@ try {
   const a = await start();
   const b = await start();
   const history = await cli(['db-status', '-driver', 'sqlite', '-db', db]);
-  assert.equal(history.history.at(-1).filename, '056_legacy_rule_publish_receipts.sql');
+  const migrations = (await readdir(new URL('../../mantis/hub/migrations/', import.meta.url)))
+    .filter(name => /^[0-9]{3}_.+\.sql$/.test(name)).sort();
+  assert.deepEqual(history.history.map(entry => entry.filename), migrations);
   if (oldHistory) assert.deepEqual(history.history.slice(0, oldHistory.version), oldHistory.history);
   assert.equal((await cutover('status')).phase, 'writable');
   await rest(a, '/projects', { body: { id: 'demo' } });

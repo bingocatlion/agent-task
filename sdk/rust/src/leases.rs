@@ -240,10 +240,47 @@ impl HubClient {
         task_id: &str,
         lease_generation: u64,
     ) -> Result<RecoveryCredential, Error> {
+        self.prepare_recovery(project, task_id, lease_generation, None)
+            .await
+    }
+
+    /// Prepares a recovery ticket with a stable request identifier.
+    pub async fn prepare_task_resume_with_request_id(
+        &self,
+        project: &str,
+        task_id: &str,
+        lease_generation: u64,
+        request_id: &str,
+    ) -> Result<RecoveryCredential, Error> {
+        self.prepare_recovery(project, task_id, lease_generation, Some(request_id))
+            .await
+    }
+
+    async fn prepare_recovery(
+        &self,
+        project: &str,
+        task_id: &str,
+        lease_generation: u64,
+        request_id: Option<&str>,
+    ) -> Result<RecoveryCredential, Error> {
+        #[derive(Serialize)]
+        struct Input<'a> {
+            project: &'a str,
+            task_id: &'a str,
+            lease_generation: u64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_id: Option<&'a str>,
+        }
         self.post(
             &["tasks", "resume", "prepare"],
-            &serde_json::json!({"project": project, "task_id": task_id, "lease_generation": lease_generation}),
-        ).await
+            &Input {
+                project,
+                task_id,
+                lease_generation,
+                request_id,
+            },
+        )
+        .await
     }
 
     /// Consumes or retries the ticket and returns the new generation.
@@ -421,6 +458,33 @@ mod tests {
             .unwrap();
         server.join().unwrap();
         assert_eq!(response.rules_target, Some(RuleTarget::Codex));
+    }
+
+    #[tokio::test]
+    async fn prepares_recovery_with_a_stable_request_identifier() {
+        let (base, server) = serve_once(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                r#"{"recovery_token":"fixture-ticket","expires_at":"2026-12-05T12:00:00Z"}"#,
+            ),
+            |line, _, body| {
+                assert_eq!(
+                    line,
+                    "POST /mantis/api/hub/v1/tasks/resume/prepare HTTP/1.1"
+                );
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(body).unwrap(),
+                    serde_json::json!({"project": "demo", "task_id": "t_2", "lease_generation": 4, "request_id": "prepare-retry"}),
+                );
+            },
+        );
+        let client = HubClient::new(&format!("{base}/mantis"), "worker-fixture").unwrap();
+        let ticket = client
+            .prepare_task_resume_with_request_id("demo", "t_2", 4, "prepare-retry")
+            .await
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(ticket.recovery_token, "fixture-ticket");
     }
 
     #[tokio::test]

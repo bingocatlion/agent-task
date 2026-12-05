@@ -926,6 +926,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const refs = await seedRepositoryRefCutover(source, owner, worker, modern.pinned)
     const args = {project: readyProject, request_id: 'readiness-task', title: 'Ready target preserves original title'}
     const task = await api(source, '/tasks/create', owner, args)
+    const sourceRecoveryLease = await api(source, '/tasks/claim', worker.token,
+      {project: readyProject, task_id: task.id, request_id: 'source-recovery-claim'})
+    const sourceRecovery = {project: readyProject, task_id: task.id, lease_generation: sourceRecoveryLease.lease_generation,
+      request_id: 'source-recovery-preparation'}
+    assert.ok((await api(source, '/tasks/resume/prepare', worker.token, sourceRecovery)).recovery_token)
+    await api(source, '/tasks/release', worker.token, {...sourceRecovery, request_id: 'drain-source-recovery',
+      claim_token: sourceRecoveryLease.claim_token, reason: 'Drain the source lease before migration'})
     const draft = {project: readyProject, name: 'migration-notes', media_type: 'text/plain',
       content: Buffer.from('First protected notes').toString('base64'), request_id: 'migration-1'}
     const firstDoc = await api(source, '/documents', worker.token, draft)
@@ -1832,7 +1839,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal((await api(freshHub, `/projects/${readyProject}/snapshot`, current.token, undefined, 403)).code, 'FORBIDDEN')
     assert.equal((await api(freshHub, '/tasks/create', current.token,
       {project: reviewProject, request_id: 'read-scope-no-write', title: 'Must be rejected'}, 403)).code, 'FORBIDDEN')
+    assert.equal((await api(freshHub, '/tasks/resume/prepare', worker.token, sourceRecovery, 409)).code, 'LEASE_LOST')
+    assert.equal((await api(freshHub, '/tasks/resume/prepare', worker.token,
+      {...sourceRecovery, lease_generation: sourceRecovery.lease_generation + 1}, 409)).code, 'CONFLICT')
     const held = await api(freshHub, '/tasks/claim', worker.token, {project: readyProject, task_id: task.id, request_id: 'target-claim'})
+    const targetRecovery = {project: readyProject, task_id: task.id, lease_generation: held.lease_generation,
+      request_id: 'postgres-recovery-preparation'}
+    assert.ok((await api(freshHub, '/tasks/resume/prepare', worker.token, targetRecovery)).recovery_token)
     assert.ok(Date.parse(held.lease_until) >= Number(preservedClock) * 1000 + 30 * 60 * 1000)
     const handed = await api(freshHub, '/tasks/handoff', worker.token, {project: readyProject, task_id: task.id,
       claim_token: held.claim_token, lease_generation: held.lease_generation, to_status: 'review', note: 'Target finished migrated task', request_id: 'target-handoff'})
@@ -2289,6 +2302,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     for (const name of coreCollections) assert.equal(returnCore.copied[name], returnSource.rows[name], name)
     assert.ok(returnCore.copied.task_dependencies > 0)
     assert.ok(returnCore.deferred.plan_documents > 0)
+    assert.equal(returnSource.rows.task_lease_recoveries, 1, 'the frozen source must contain a retired ticket digest')
+    assert.equal(returnCore.deferred.task_lease_recoveries, undefined, 'drained ticket digests must not block the return')
     const stagedCore = inspectReturnCore('read-fixture-mongo-return-core')
     assert.deepEqual(stagedCore.counts, returnCore.copied)
     assert.equal(stagedCore.task.id, newTask.id)
@@ -2923,6 +2938,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.ok(returnedControlReceipts.copied.credential_rotation_receipts > 0)
     assert.equal(returnedControlReceipts.copied.credential_renewal_receipts, 1)
     assert.equal(returnedControlReceipts.copied.writeback_receipts, 2)
+    assert.equal(returnedControlReceipts.copied.task_recovery_preparation_receipts, 2)
     const newReceiptCount = Object.values(returnedControlReceipts.copied).reduce((sum, count) => sum + count, 0)
     assert.equal((returnedControlReceipts.deferred.command_receipts ?? 0) + newReceiptCount, returnedRunner.deferred.command_receipts)
     assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnControlReceipts, returnTargetOptions)), returnedControlReceipts)

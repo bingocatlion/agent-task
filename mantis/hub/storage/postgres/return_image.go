@@ -29,6 +29,8 @@ const returnDocumentReceiptPredicate = "kind='" + storage.DocumentWriteKind + "'
 const returnRepositoryReceiptPredicate = "kind='" + storage.BranchInventoryKind + "'"
 const returnRepositoryLinkReceiptPredicate = "kind='" + storage.RepositoryLinkKind + "'"
 const returnRefPolicyReceiptPredicate = "kind='" + storage.RefPolicyKind + "'"
+const returnRecoveryPreparationPredicate = "kind='" + storage.TaskRecoveryPreparationKind + "'"
+
 const returnPlanControlReceiptPredicate = "kind IN ('" + storage.PlanStageStartKind + "','" + storage.PlanConflictReviewKind + "')"
 const returnGraphBuildReceiptPredicate = "kind IN ('" + storage.GraphPrepareKind + "','" + storage.GraphFailureKind + "')"
 const returnGraphPublicationReceiptPredicate = "kind='" + storage.GraphPublicationKind + "'"
@@ -190,6 +192,13 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 	if hasPlanControlReceipts {
 		image.Tables = append(image.Tables, returnRawCommandReceipts(tx, tenant, "plan_control_receipts", returnPlanControlReceiptPredicate))
 	}
+	var hasRecoveryPreparations bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.command_receipts WHERE tenant_id=$1 AND `+returnRecoveryPreparationPredicate+`)`, tenant).Scan(&hasRecoveryPreparations); err != nil {
+		return err
+	}
+	if hasRecoveryPreparations {
+		image.Tables = append(image.Tables, returnRawCommandReceipts(tx, tenant, "task_recovery_preparation_receipts", returnRecoveryPreparationPredicate))
+	}
 	image.Tables = append(image.Tables, returnPostgresCommandReceipts(tx, tenant, "return_postgres_review_receipts", "review-task"),
 		returnPostgresCommandReceipts(tx, tenant, "return_postgres_creation_receipts", "create-task"))
 	image.Tables = append(image.Tables, returnClaimReceipts(tx, tenant)...)
@@ -314,7 +323,7 @@ func returnDeferred(ctx context.Context, tx pgx.Tx, tenant string) (map[string]i
 		query := "SELECT count(*) FROM " + pgx.Identifier{"mantis", name}.Sanitize()
 		if name == "command_receipts" {
 			query += " WHERE NOT (" + returnWritebackPredicate + " OR " + returnMemoryReceiptPredicate + " OR " + returnDocumentReceiptPredicate + " OR " + returnRepositoryReceiptPredicate + " OR " +
-				returnRepositoryLinkReceiptPredicate + " OR " + returnRefPolicyReceiptPredicate + " OR " + returnGraphPublicationReceiptPredicate + " OR " + returnGraphBuildReceiptPredicate + " OR " + returnPlanControlReceiptPredicate + " OR " + returnRuleReceiptPredicate + " OR " +
+				returnRepositoryLinkReceiptPredicate + " OR " + returnRefPolicyReceiptPredicate + " OR " + returnGraphPublicationReceiptPredicate + " OR " + returnGraphBuildReceiptPredicate + " OR " + returnPlanControlReceiptPredicate + " OR " + returnRecoveryPreparationPredicate + " OR " + returnRuleReceiptPredicate + " OR " +
 				returnTaskDetailPredicate + " OR " + returnRegistrationReceiptPredicate + " OR " + returnRegistrationClaimReceiptPredicate + " OR " +
 				returnCredentialRenewalReceiptPredicate + " OR " + returnCredentialRevocationReceiptPredicate + " OR " + returnProjectGrantReceiptPredicate + " OR " +
 				returnCredentialRotationReceiptPredicate + " OR " + returnCredentialIssuanceReceiptPredicate + " OR " + returnAgentCreationReceiptPredicate + " OR " +

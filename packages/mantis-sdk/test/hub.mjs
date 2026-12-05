@@ -285,7 +285,7 @@ test("recovers an exact lease generation using the authenticated ticket", async 
       return Response.json({ id: "task", attempt: 4, lease_generation: 5, claim_token: "fixture-claim" });
     },
   });
-  const task = { project: "demo", task_id: "task", lease_generation: 4 };
+  const task = { project: "demo", task_id: "task", lease_generation: 4, request_id: "prepare-retry" };
   const ticket = await hub.prepareTaskResume(task);
   const resumed = await hub.resumeTask({ project: task.project, task_id: task.task_id, recovery_token: ticket.recovery_token });
   assert.equal(resumed.attempt, 4);

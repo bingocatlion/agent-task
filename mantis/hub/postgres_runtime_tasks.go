@@ -136,7 +136,9 @@ func (s *PostgresRuntime) prepareResume(ctx context.Context, actor Actor, in Pre
 	if err := workerAccess(actor, in.Project); err != nil {
 		return ResumeCredential{}, err
 	}
-	ticket, err := s.schema.TaskLeases().PrepareResume(ctx, s.taskAccess(actor, in.Project, in.TaskID), in.LeaseGeneration)
+	ticket, err := s.schema.TaskLeases().PrepareResumeWithReceipt(ctx, storage.TaskRecoveryPreparation{
+		TaskAccess: s.taskAccess(actor, in.Project, in.TaskID), LeaseGeneration: in.LeaseGeneration, RequestID: in.RequestID,
+	})
 	return ResumeCredential{RecoveryToken: ticket.Token, ExpiresAt: ticket.ExpiresAt}, err
 }
 

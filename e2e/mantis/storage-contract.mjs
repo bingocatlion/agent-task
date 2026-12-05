@@ -49,6 +49,31 @@ function at(node, token = owner) {
   };
 }
 
+async function dropCommittedResponse(path, token, input) {
+  let committed;
+  let upstreamError;
+  const relay = createServer(async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const payload = JSON.parse(Buffer.concat(chunks));
+      committed = await at(0, token)(path, payload);
+    } catch (error) {
+      upstreamError = error;
+    } finally {
+      res.destroy();
+    }
+  });
+  try {
+    await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve));
+    await assert.rejects(request('http://127.0.0.1:' + relay.address().port, path, token, input));
+    if (upstreamError) throw upstreamError;
+  } finally {
+    await new Promise((resolve, reject) => relay.close(err => err ? reject(err) : resolve()));
+  }
+  return committed;
+}
+
 async function runCase(name, run) {
   try {
     await run();
@@ -308,8 +333,22 @@ try {
     const oldLease = { project, task_id: target.id, claim_token: winner.claim.claim_token,
       lease_generation: winner.claim.lease_generation };
     const worker = at(1, winner.token);
-    const ticket = await worker('/tasks/resume/prepare', { project, task_id: target.id, lease_generation: oldLease.lease_generation });
-    const resumed = await at(0, winner.token)('/tasks/resume', { project, task_id: target.id, recovery_token: ticket.recovery_token });
+    const prepareRoute = '/tasks/resume/prepare';
+    const prepare = { project, task_id: target.id, lease_generation: oldLease.lease_generation, request_id: 'prepare-lost' };
+    const original = await dropCommittedResponse(prepareRoute, winner.token, prepare);
+    const ticket = await worker(prepareRoute, prepare);
+    assert.ok(ticket.recovery_token === original.recovery_token, 'replay changed the committed recovery token');
+    assert.equal(ticket.expires_at, original.expires_at, 'replay changed the original expiry');
+    const conflict = await worker(prepareRoute, { ...prepare, lease_generation: prepare.lease_generation + 1 }, 409);
+    assert.equal(conflict.code, 'CONFLICT');
+    const other = await at(0, winner.token)(prepareRoute, { ...prepare, request_id: 'prepare-new' });
+    assert.ok(other.recovery_token !== ticket.recovery_token, 'new request did not replace the ticket');
+    assert.equal((await worker(prepareRoute, prepare, 409)).code, 'LEASE_LOST');
+    const resumed = await at(0, winner.token)('/tasks/resume', { project, task_id: target.id, recovery_token: other.recovery_token });
+    assert.equal((await worker(prepareRoute, { ...prepare, request_id: 'prepare-new' }, 409)).code, 'LEASE_LOST');
+    const events = await at(1)(`/projects/${project}/events?after=0`);
+    assert.equal(events.items.filter(event => event.kind === 'task_recovery_prepared').length, 2,
+      'only the two successful ticket issuances should publish events');
     assert.equal(resumed.attempt, winner.claim.attempt);
     assert.equal(resumed.lease_generation, winner.claim.lease_generation + 1);
     const old = await worker('/tasks/heartbeat', oldLease, 409);
@@ -340,28 +379,8 @@ try {
     const { project, a, task } = await newProject('receipt');
     const target = await task('replay');
     const input = { project, task_id: target.id, request_id: 'lost-response' };
-    let committed;
-    let upstreamError;
-    const relay = createServer(async (req, res) => {
-      try {
-        const chunks = [];
-        for await (const chunk of req) chunks.push(chunk);
-        const payload = JSON.parse(Buffer.concat(chunks));
-        committed = await at(0, a.token)('/tasks/claim', payload);
-      } catch (error) {
-        upstreamError = error;
-      } finally {
-        res.destroy();
-      }
-    });
-    try {
-      await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve));
-      await assert.rejects(request('http://127.0.0.1:' + relay.address().port, '/tasks/claim', a.token, input));
-      if (upstreamError) throw upstreamError;
-      assert.ok(committed?.claim_token, 'the upstream must commit before the relay drops the response');
-    } finally {
-      await new Promise((resolve, reject) => relay.close(err => err ? reject(err) : resolve()));
-    }
+    const committed = await dropCommittedResponse('/tasks/claim', a.token, input);
+    assert.ok(committed?.claim_token, 'the upstream must commit before the relay drops the response');
     const replay = await at(1, a.token)('/tasks/claim', input);
     assert.equal(replay.id, committed.id);
     assert.equal(replay.lease_generation, committed.lease_generation);

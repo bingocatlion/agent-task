@@ -28,6 +28,15 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **WHEN** an Agent replays a receipt key after its original lease has expired, been released, or been replaced
 - **THEN** Hub returns the identifiable lease failure without claiming more work or returning an obsolete lease credential
 
+#### Scenario: Recover the original lease recovery ticket after a lost response
+
+- **WHEN** an authorized Agent retries ticket preparation with the original credential, project, task, lease generation and request ID
+- **THEN** Hub returns the original ticket and expiry while the ticket remains current, unconsumed and unexpired
+- **AND** the ticket digest, encrypted receipt and issuance audit event commit together
+- **AND** another task or generation under the same request ID returns `CONFLICT`
+- **AND** a replaced, consumed, expired or invalidated ticket returns `LEASE_LOST` when the Agent still has request access
+- **AND** supported transfers preserve the original request binding and enforce the destination lease state
+
 #### Scenario: Replay a repository binding by canonical coordinates
 
 - **WHEN** an Owner retries a committed repository link with the original request ID and equivalent Git remote and OpenSpec root

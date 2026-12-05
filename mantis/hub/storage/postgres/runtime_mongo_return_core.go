@@ -74,6 +74,10 @@ func readMongoReturnCore(ctx context.Context, tx pgx.Tx, source storage.MongoRet
 	for name, count := range source.Rows {
 		switch name {
 		case "projects", "repository_bindings", "plans", "plan_sources", "tasks", "task_dependencies", "project_events", "mongo_project_clock_floors":
+		case "task_lease_recoveries":
+			// The verified snapshot requires every task lease to be drained. These
+			// retired digests cannot authenticate a task in the destination. The
+			// portable preparation receipts retain their request bindings.
 		default:
 			if count != 0 {
 				core.Deferred[name] = count

@@ -20,12 +20,17 @@ func validTaskAccess(in storage.TaskAccess) bool {
 }
 
 func observeHeldTask(ctx context.Context, snap Snapshot, in storage.TaskAccess) (heldTask, error) {
-	var held heldTask
-	var err error
-	held.actor, held.expiry, err = worker(ctx, snap, in.Project, in.Credential)
+	actor, expiry, err := worker(ctx, snap, in.Project, in.Credential)
 	if err != nil {
 		return heldTask{}, err
 	}
+	return observeAuthorizedHeldTask(ctx, snap, in, actor, expiry)
+}
+
+// observeAuthorizedHeldTask observes the target after the caller authenticates the worker.
+func observeAuthorizedHeldTask(ctx context.Context, snap Snapshot, in storage.TaskAccess, actor storage.RuntimeActor, expiry time.Time) (heldTask, error) {
+	held := heldTask{actor: actor, expiry: expiry}
+	var err error
 	held.project, err = projectRecord(ctx, snap, in.Project)
 	if err != nil {
 		return heldTask{}, err

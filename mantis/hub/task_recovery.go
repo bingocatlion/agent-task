@@ -16,6 +16,7 @@ type PrepareResumeInput struct {
 	Project         string `json:"project"`
 	TaskID          string `json:"task_id"`
 	LeaseGeneration int64  `json:"lease_generation"`
+	RequestID       string `json:"request_id,omitempty"`
 }
 
 // ResumeCredential is presented only to the Agent that holds the active lease.
@@ -40,23 +41,50 @@ func (s *Store) PrepareResume(ctx context.Context, actor Actor, in PrepareResume
 	if !validID(in.TaskID) || in.LeaseGeneration <= 0 {
 		return ResumeCredential{}, fault("VALIDATION", "Task and current lease generation are required.")
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (ResumeCredential, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return ResumeCredential{}, err
+	}
+	command := storage.TaskRecoveryPreparation{TaskAccess: storage.TaskAccess{
+		ProjectKey: storage.ProjectKey{Project: in.Project}, TaskID: in.TaskID}, LeaseGeneration: in.LeaseGeneration, RequestID: in.RequestID}
+	ticket, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (storage.TaskRecoveryTicket, error) {
 		now := s.now().UnixMilli()
 		if err := requireActive(ctx, tx, actor, now); err != nil {
-			return ResumeCredential{}, err
+			return storage.TaskRecoveryTicket{}, err
 		}
-		until, err := sqlite.ReadHeldTaskLeaseDeadline(ctx, tx, in.Project, in.TaskID, actor.ID, in.LeaseGeneration, now)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ResumeCredential{}, fault("LEASE_LOST", "This Agent no longer holds the inspected lease.")
-		}
-		if err != nil {
-			return ResumeCredential{}, err
-		}
-		expires := min(until, now+storage.TaskRecoveryLifetime.Milliseconds())
-		key := randomID(storage.TaskRecoveryPrefix)
-		err = sqlite.SaveTaskRecoveryTicket(ctx, tx, in.TaskID, hash(key), in.LeaseGeneration, expires)
-		return ResumeCredential{RecoveryToken: key, ExpiresAt: time.UnixMilli(expires).UTC()}, err
+		return command.Record(ctx, sqlite.Receipts(tx), actor.ID, actor.credentialHash, actor.claimReceiptKey,
+			func(ticket storage.TaskRecoveryTicket) (bool, error) {
+				state, err := sqlite.ReadTaskRecoveryState(ctx, tx, in.Project, in.TaskID, actor.ID, hash(ticket.Token), now)
+				if errors.Is(err, sql.ErrNoRows) {
+					return false, nil
+				}
+				return !state.Consumed && state.TicketGeneration == in.LeaseGeneration && state.CurrentGeneration == in.LeaseGeneration, err
+			}, func() (storage.TaskRecoveryTicket, error) {
+				return issueTaskRecovery(ctx, tx, actor.ID, in, now)
+			})
 	})
+	return ResumeCredential{RecoveryToken: ticket.Token, ExpiresAt: ticket.ExpiresAt}, err
+}
+
+// issueTaskRecovery stores the current digest and logs keyed issuance without including the ticket.
+func issueTaskRecovery(ctx context.Context, tx *sql.Tx, agent string, in PrepareResumeInput, now int64) (storage.TaskRecoveryTicket, error) {
+	until, err := sqlite.ReadHeldTaskLeaseDeadline(ctx, tx, in.Project, in.TaskID, agent, in.LeaseGeneration, now)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storage.TaskRecoveryTicket{}, fault("LEASE_LOST", "This Agent no longer holds the inspected lease.")
+	}
+	if err != nil {
+		return storage.TaskRecoveryTicket{}, err
+	}
+	expires := min(until, now+storage.TaskRecoveryLifetime.Milliseconds())
+	key := randomID(storage.TaskRecoveryPrefix)
+	if err := sqlite.SaveTaskRecoveryTicket(ctx, tx, in.TaskID, hash(key), in.LeaseGeneration, expires); err != nil {
+		return storage.TaskRecoveryTicket{}, err
+	}
+	if in.RequestID != "" {
+		if err := event(ctx, tx, in.Project, in.TaskID, agent, storage.TaskRecoveryPreparedEvent, "doing", now); err != nil {
+			return storage.TaskRecoveryTicket{}, err
+		}
+	}
+	return storage.TaskRecoveryTicket{Token: key, ExpiresAt: time.UnixMilli(expires).UTC()}, nil
 }
 
 // ResumeTask rotates the token and generation without creating a different

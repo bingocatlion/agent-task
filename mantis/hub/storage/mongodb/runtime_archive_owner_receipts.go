@@ -19,8 +19,8 @@ func (rows *mongoArchiveRows) projectControlReceiptRows(ctx context.Context, rec
 		}
 		row := records[key]
 		_, agentKnown := rows.agents[agentID{Tenant: rows.tenant, Actor: key.Principal}]
-		delegatedOverride := key.Kind == storage.RuleOverrideWriteKind && agentKnown
-		if _, found := rows.projects[key.Scope]; !found || row.Count != 1 || (key.Principal != "@owner" && !delegatedOverride) {
+		forKnownAgent := agentKnown && (key.Kind == storage.RuleOverrideWriteKind || key.Kind == storage.TaskRecoveryPreparationKind)
+		if _, found := rows.projects[key.Scope]; !found || row.Count != 1 || (key.Principal != "@owner" && !forKnownAgent) {
 			return nil, errors.New("MongoDB archive control receipt has invalid coordinates")
 		}
 		out = append(out, storage.RuntimeArchiveReceipt{CommandKey: storage.CommandKey{Project: key.Scope.Project,

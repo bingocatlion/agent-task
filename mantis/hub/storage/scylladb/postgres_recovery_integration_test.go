@@ -72,14 +72,26 @@ func TestScyllaRecoveryTicketsStageAndResumeInPostgres(t *testing.T) {
 	}
 
 	stage, err := target.StageScyllaCutover(ctx, freeze.ID, projection)
-	if err != nil || stage.Copied["scylla_recovery_tickets"] != 5 || stage.Deferred["recovery-tickets"] != 0 {
-		t.Fatalf("recovery tickets did not advance from deferred to staged: %+v %v", stage.Deferred, err)
+	if err != nil || stage.Copied["scylla_recovery_tickets"] != 5 || stage.Deferred["recovery-tickets"] != 0 || stage.Copied["task_recovery_preparation_receipts"] != 5 {
+		t.Fatalf("recovery and preparation receipts did not advance from deferred to staged: copied=%+v deferred=%+v (%v)", stage.Copied, stage.Deferred, err)
 	}
 	// Replays requiring a write use a disposable writable fixture after checking the stored projection.
 	verifyStoredRecovery(t, query, consumed, original)
 	verifyRecoveryAfterFencedRestage(t, query, target, projection, freeze.ID, stage)
 	verifyRecoveryFenceAudit(t, query, target)
 	enableDisposableRecoveryFixtureWrites(t, query)
+	retry := storage.TaskRecoveryPreparation{TaskAccess: unused.access, LeaseGeneration: unused.lease.LeaseGeneration, RequestID: "unused"}
+	prepared, err := target.TaskLeases().PrepareResumeWithReceipt(ctx, retry)
+	if err != nil || prepared.Token != unused.ticket.Token || !prepared.ExpiresAt.Equal(unused.ticket.ExpiresAt) {
+		t.Fatalf("target did not return the original live preparation receipt: %v", err)
+	}
+	changed := retry
+	changed.LeaseGeneration++
+	_, err = target.TaskLeases().PrepareResumeWithReceipt(ctx, changed)
+	assertRuntimeFault(t, err, "CONFLICT")
+	_, err = target.TaskLeases().PrepareResumeWithReceipt(ctx, storage.TaskRecoveryPreparation{TaskAccess: consumed.access,
+		LeaseGeneration: consumed.lease.LeaseGeneration, RequestID: "used"})
+	assertRuntimeFault(t, err, "LEASE_LOST")
 	actual, err := target.TaskLeases().Resume(ctx, consumed.access, consumed.ticket.Token)
 	assertSourceReplay(t, "imported consumed recovery", actual, original, err)
 	assertRecoveryLost(t, target, stale)
@@ -167,7 +179,7 @@ func sourceRecoveryFixture(t *testing.T, source *TenantStore, key storage.Projec
 	if err != nil || lease == nil {
 		t.Fatalf("source recovery lease creation failed: %v", err)
 	}
-	ticket, err := source.PrepareResume(ctx, access, lease.LeaseGeneration)
+	ticket, err := source.PrepareResumeWithReceipt(ctx, storage.TaskRecoveryPreparation{TaskAccess: access, LeaseGeneration: lease.LeaseGeneration, RequestID: request})
 	if err != nil || ticket.Token == "" {
 		t.Fatalf("source recovery ticket creation failed: %v", err)
 	}

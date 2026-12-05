@@ -243,6 +243,8 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	checkpoint, firstCheckpoint, sourceHeartbeat, firstHeartbeat, workerToken := seedCutoverLeaseCommands(t, live, owner, ownerToken)
+	sourceRecovery := PrepareResumeInput{Project: checkpoint.Project, TaskID: checkpoint.TaskID,
+		LeaseGeneration: checkpoint.LeaseGeneration, RequestID: "source-recovery-preparation"}
 	sourceSchema := sqlite.NewSchema(live.db, nil)
 	phase, err := sourceSchema.Cutover(ctx)
 	if err != nil {
@@ -317,6 +319,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	if stage.Copied["graph_build_receipts"] != 2 {
 		t.Fatalf("expected the original SQLite graph build and failure receipts, got %d", stage.Copied["graph_build_receipts"])
+	}
+	if stage.Copied["task_recovery_preparation_receipts"] != 1 {
+		t.Fatalf("missing SQLite recovery preparation receipt: %v", stage.Copied)
 	}
 	if stage.Copied["plan_control_receipts"] != 2 {
 		t.Fatalf("expected both SQLite plan control receipts, got %d", stage.Copied["plan_control_receipts"])
@@ -462,6 +467,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if _, err := runtime.saveSnapshot(ctx, pgWorker, stale); PublicFault(err).Code != "LEASE_LOST" {
 		t.Fatalf("old lease could write a new checkpoint: %v", err)
 	}
+	assertRetiredPreparation(t, sourceRecovery, func(input PrepareResumeInput) (ResumeCredential, error) {
+		return runtime.prepareResume(ctx, pgWorker, input)
+	})
 	beat, err := runtime.heartbeat(ctx, pgWorker, heartbeatRuleInput{HeartbeatInput: sourceHeartbeat})
 	assertCutoverHeartbeat(t, beat.TaskDetail, firstHeartbeat, err)
 	staleHeartbeat := sourceHeartbeat
@@ -483,6 +491,8 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil || claimed == nil {
 		t.Fatalf("claiming migrated task in PostgreSQL: %v", err)
 	}
+	nativeRecovery := PrepareResumeInput{Project: claimed.Project, TaskID: claimed.ID,
+		LeaseGeneration: claimed.LeaseGeneration, RequestID: "target-recovery-preparation"}
 	nativeCheckpoint := cutoverSnapshotInput(claimed, "Native PostgreSQL checkpoint", "target-checkpoint")
 	secondCheckpoint, err := runtime.saveSnapshot(ctx, nativeWorker, nativeCheckpoint)
 	if err != nil {
@@ -512,6 +522,25 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT fixture_reject_recovery
+		CHECK (kind <> 'prepare-task-recovery') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	if ticket, err := runtime.prepareResume(ctx, nativeWorker, nativeRecovery); err == nil || ticket.RecoveryToken != "" {
+		t.Fatal("failed recovery receipt returned a ticket")
+	}
+	var rolledBack bool
+	if err := db.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM mantis.task_lease_recoveries WHERE task_id=$1 AND lease_generation=$2)
+		AND NOT EXISTS(SELECT 1 FROM mantis.project_events WHERE task_id=$1 AND kind=$3 AND actor=$4)`,
+		claimed.ID, claimed.LeaseGeneration, storage.TaskRecoveryPreparedEvent, nativeWorker.ID).Scan(&rolledBack); err != nil || !rolledBack {
+		t.Fatalf("receipt failure left the current digest or audit event: %v", err)
+	}
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT fixture_reject_recovery`); err != nil {
+		t.Fatal(err)
+	}
+	if ticket, err := runtime.prepareResume(ctx, nativeWorker, nativeRecovery); err != nil || ticket.RecoveryToken == "" {
+		t.Fatalf("PostgreSQL could not retry the rolled-back preparation: %v", err)
+	}
 	nativeRunner := sourceRunner
 	nativeRunner.RunnerID, nativeRunner.RequestID = "postgres-runner", "native-runner-binding"
 	nativeAuto := sourceAuto
@@ -1313,6 +1342,12 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertRetiredPreparation(t, sourceRecovery, func(input PrepareResumeInput) (ResumeCredential, error) {
+		return restored.PrepareResume(ctx, restoredWorker, input)
+	})
+	assertRetiredPreparation(t, nativeRecovery, func(input PrepareResumeInput) (ResumeCredential, error) {
+		return restored.PrepareResume(ctx, restoredNativeWorker, input)
+	})
 	restoredHeartbeat, err := restored.HeartbeatWithProgress(ctx, restoredWorker, sourceHeartbeat)
 	assertCutoverHeartbeat(t, restoredHeartbeat, firstHeartbeat, err)
 	restoredHeartbeat, err = restored.HeartbeatWithProgress(ctx, restoredNativeWorker, nativeHeartbeat)
@@ -1363,6 +1398,10 @@ func seedCutoverLeaseCommands(t *testing.T, live *Store, owner Actor, ownerToken
 		t.Fatalf("claiming initial checkpoint task: %v", err)
 	}
 	in := cutoverSnapshotInput(claim, "SQLite checkpoint", "source-checkpoint")
+	if _, err := live.PrepareResume(ctx, worker, PrepareResumeInput{Project: project, TaskID: claim.ID,
+		LeaseGeneration: claim.LeaseGeneration, RequestID: "source-recovery-preparation"}); err != nil {
+		t.Fatal(err)
+	}
 	first, err := live.SaveSnapshot(ctx, worker, in)
 	if err != nil {
 		t.Fatal(err)
@@ -1376,6 +1415,18 @@ func seedCutoverLeaseCommands(t *testing.T, live *Store, owner Actor, ownerToken
 		t.Fatal(err)
 	}
 	return in, first, heartbeat, receipt, issued.Token
+}
+
+// assertRetiredPreparation verifies that a drained lease retains the request binding without returning its ticket.
+func assertRetiredPreparation(t *testing.T, input PrepareResumeInput, prepare func(PrepareResumeInput) (ResumeCredential, error)) {
+	t.Helper()
+	if ticket, err := prepare(input); PublicFault(err).Code != "LEASE_LOST" || ticket.RecoveryToken != "" {
+		t.Fatalf("retired recovery preparation was replayed: %v", err)
+	}
+	input.LeaseGeneration++
+	if ticket, err := prepare(input); PublicFault(err).Code != "CONFLICT" || ticket.RecoveryToken != "" {
+		t.Fatalf("migrated recovery preparation forgot its original parameters: %v", err)
+	}
 }
 
 func cutoverSnapshotInput(claim *Claim, step, request string) SnapshotInput {

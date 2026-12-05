@@ -5627,3 +5627,17 @@ SQLite 从 SQL 055 升至 SQL 056，复核升级账本与待审核任务。带�
 | 2 核、1,536 MiB | 2,027.08 ms | 4,742 | 577 | 4,165 |
 
 HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保护状态和节点操作计数。50 ms 写入门槛与生产跨主机拓扑仍待验收。
+
+## 恢复票据签发回执
+
+2026-12-05（北京时间）。`prepare_resume` 与 `POST /api/hub/v1/tasks/resume/prepare` 接受可选 `request_id`。同一项目和 Agent 下，重试需要原凭证、任务 ID 和租约代次。Hub 校验票据仍有效后给出首次签发的原票及到期时间。同键异参返回 `CONFLICT`。消费、到期或替换后的原票返回 `LEASE_LOST`。
+
+- 双 Hub 黑盒在服务端提交签发后丢弃 HTTP 响应。第二个 Hub 返回原票和原到期时间。同键异参、替换、消费和事件计数均有断言。
+- SQLite 在真实事务提交边界注入连接断开，得到 `COMMIT_UNKNOWN`。对端读取同一票据摘要和加密回执。MCP 签发可经 REST 重试。虚拟时钟复验过期拒绝。
+- PostgreSQL 拒绝插入回执时，票据摘要和 `task_recovery_prepared` 事件一同回滚。解除故障后原请求可以提交。SQLite → PostgreSQL → SQLite 切换保留原请求绑定，提前排空的租约继续拒绝原票。
+- 原生 ScyllaDB → PostgreSQL 执行冻结、暂存、封存和激活。目标成功取回并消费仍有效的原票。消费后再重放签发返回 `LEASE_LOST`。
+- MongoDB → PostgreSQL → MongoDB 返回就绪检查通过。源迁移保留 MongoDB 原回执，PostgreSQL 签发的新回执一起暂存到返回目标。已排空租约的票据摘要仍计入源 PostgreSQL 审计。
+- 四库本地真库合同各 7 通过、0 失败、0 跳过。MongoDB 使用同机三成员 TLS 副本集，切主后运行合同。ScyllaDB 使用单节点与两个 Hub 进程。
+- 新记录复用现有数据库回执表。SQLite SQL 56、PostgreSQL SQL 55、MongoDB BSON 30、ScyllaDB CQL 4 均沿用现有版本。
+
+复现入口为 `e2e/mantis/storage-contract.mjs` 的 `same-task contention and lease-generation fencing`、`TestPrepareResume_RecoversCurrentTicketAfterCommittedDisconnect`、`TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections` 和 `TestLiveScyllaPostgresTransfersPlanWorkspace`。Rust SDK 使用 `prepare_task_resume_with_request_id`。TypeScript SDK 通过 `prepareTaskResume` 透传请求 ID。

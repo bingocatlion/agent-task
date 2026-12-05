@@ -457,6 +457,8 @@ PostgreSQL SQL 012 通过真实 CodeGraph 1.5.0、两进程、TLS 和共享加�
 - REST 复验任务元数据和依赖操作可回放原版本，同键异参拒绝。交接续领使用密封回执。旧格式续领回执在受权重放时迁移，已经失效的下一项租约返回 `next_lease_lost`，同时保留原交接结果。
 - 当前构建通过 Go 全量 race、integration、构建、vet、格式和 golangci-lint。SQLite 3.51.2、SQL 21 的双进程黑盒为 5 通过、0 失败、0 跳过。二进制 SHA-256 为 `f01e5d48d3a262ff8554862aaa07c74d7dcb0cd5431435c239c28916b6d130d6`。 [复验入口](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#存储黑盒合同与恢复)
 
+`prepare_resume` 和 `POST /api/hub/v1/tasks/resume/prepare` 支持可选 `request_id`。客户端保存项目、任务和租约代次，断连后以原凭证重试。重放只返回当前有效且未消费的原票和到期时间。原签发命令只产生一次审计事件。 [恢复票据签发验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#恢复票据签发回执)
+
 ### Runner 事务出站与恢复
 
 2026-12-01（北京时间）。Hub/SQLite 在本机独立进程运行，执行平台通过真实原生终端 Runner 运行。Hub 构建 SHA-256 为 `3ee17cc9537746a42839a19bc7527caeb2988adea01bb65e929589b2d58a45dd`。SQLite 3.51.2 账本校验 SQL 22，迁移 SHA-256 为 `c927bb637d8bfa4462105c8d03ef98f8021baeac527900a67133965b930427e8`。

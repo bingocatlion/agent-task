@@ -88,6 +88,8 @@ func TestLiveScyllaPostgresTransfersPlanWorkspace(t *testing.T) {
 	if err := source.RecordRuntimePlanConflict(ctx, key, testOwnerBearer, change, conflict); err != nil {
 		t.Fatal(err)
 	}
+	const recoveryRequest = "prepare-before-native-cutover"
+	initialRecovery := sourceRecoveryFixture(t, source, key, testAgentBearer, recoveryRequest)
 	fence, err := source.BeginTenantWriteFreeze(ctx, key.Tenant, "native-workspace-transfer")
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +104,7 @@ func TestLiveScyllaPostgresTransfersPlanWorkspace(t *testing.T) {
 	}
 	staged, err := target.StageScyllaCutover(ctx, fence.ID, image)
 	if err != nil || staged.Copied["plan_previews"] != 1 || staged.Copied["plan_stages"] != 2 || staged.Copied["plan_stage_files"] != 1 ||
-		staged.Copied["plan_import_conflicts"] != 1 || staged.Copied["plan_control_receipts"] != 3 {
+		staged.Copied["plan_import_conflicts"] != 1 || staged.Copied["plan_control_receipts"] != 3 || staged.Copied["task_recovery_preparation_receipts"] != 1 {
 		t.Fatalf("unexpected PostgreSQL stage coverage: %+v %v", staged.Copied, err)
 	}
 	repeated, err := target.StageScyllaCutover(ctx, fence.ID, image)
@@ -122,6 +124,17 @@ func TestLiveScyllaPostgresTransfersPlanWorkspace(t *testing.T) {
 	if _, err := target.ActivateScyllaCutover(ctx, seal, testOwnerBearer); err != nil {
 		t.Fatal(err)
 	}
+	prepare := storage.TaskRecoveryPreparation{TaskAccess: initialRecovery.access,
+		LeaseGeneration: initialRecovery.lease.LeaseGeneration, RequestID: recoveryRequest}
+	recoveredTicket, err := target.TaskLeases().PrepareResumeWithReceipt(ctx, prepare)
+	if err != nil || recoveredTicket.Token != initialRecovery.ticket.Token || !recoveredTicket.ExpiresAt.Equal(initialRecovery.ticket.ExpiresAt) {
+		t.Fatalf("activated PostgreSQL did not recover the original live ScyllaDB ticket: %v", err)
+	}
+	if _, err := target.TaskLeases().Resume(ctx, prepare.TaskAccess, recoveredTicket.Token); err != nil {
+		t.Fatal(err)
+	}
+	_, err = target.TaskLeases().PrepareResumeWithReceipt(ctx, prepare)
+	assertRuntimeFault(t, err, "LEASE_LOST")
 	recovered, err := target.StartRuntimePlanStage(ctx, key, testOwnerBearer, input)
 	assertSourceReplay(t, "original stage", recovered, stage, err)
 	oldPreview, err := target.PreviewRuntimePlanStage(ctx, key, testOwnerBearer, ref, compile)

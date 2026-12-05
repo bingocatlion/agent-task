@@ -93,6 +93,7 @@ func (archive RuntimeArchive) CutoverProjection(observed time.Time, keys *storag
 	image.RuleEditReceipts = archive.RuleEditReceipts
 	image.RunnerReceipts = archive.RunnerReceipts
 	image.PlanControlReceipts = archive.PlanControlReceipts
+	image.RecoveryReceipts = archive.RecoveryReceipts
 	for _, project := range archive.Projects {
 		row := storage.RuntimeArchiveProject{Project: project.Project, Cursor: project.Cursor, LeaseClock: project.LeaseClock, DependencyVersion: project.DependencyVersion,
 			Repositories: project.Repositories, RepositoryRefs: project.RepositoryRefs, RuleVariables: project.RuleVariables, Events: project.Events,

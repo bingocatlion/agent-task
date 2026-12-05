@@ -42,6 +42,8 @@ const cutoverProvisioningReceiptKinds = "'" + storage.ProjectCreationKind + "','
 const cutoverRuleProjectEditKinds = "'" + storage.RuleBindingWriteKind + "','" + storage.RuleVariablesWriteKind +
 	"','" + storage.RuleGrantWriteKind + "','" + storage.RuleOverrideWriteKind + "','" + storage.LegacyRuleBindingKind + "'"
 
+const cutoverRecoveryPreparationKind = "'" + storage.TaskRecoveryPreparationKind + "'"
+
 const cutoverPlanControlKinds = "'" + storage.PlanStageStartKind + "','" + storage.PlanConflictReviewKind + "'"
 
 const cutoverGraphBuildKinds = "'" + storage.GraphPrepareKind + "','" + storage.GraphFailureKind + "'"
@@ -219,6 +221,13 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 	if hasPlanControlReceipts {
 		image.Tables = append(image.Tables, cutoverCommandReceipts(db, tenant, "plan_control_receipts", cutoverPlanControlKinds))
 	}
+	var hasRecoveryReceipts bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM command_receipts WHERE kind=`+cutoverRecoveryPreparationKind+`)`).Scan(&hasRecoveryReceipts); err != nil {
+		return storage.CutoverImage{}, err
+	}
+	if hasRecoveryReceipts {
+		image.Tables = append(image.Tables, cutoverCommandReceipts(db, tenant, "task_recovery_preparation_receipts", cutoverRecoveryPreparationKind))
+	}
 	var err error
 	image.Deferred, err = deferredCutoverTables(ctx, db)
 	if err != nil {
@@ -329,7 +338,7 @@ func deferredCutoverTables(ctx context.Context, db *sql.DB) (map[string]int64, e
 				cutoverRefPolicyReceiptKinds + `,` + cutoverGraphPublicationReceiptKinds + `,` + cutoverRuleReceiptKinds + `,` + cutoverRegistrationReceiptKinds + `,` +
 				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` +
 				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `,` +
-				cutoverAgentDeactivationKinds + `,` + cutoverProvisioningReceiptKinds + `,` + cutoverRuleProjectEditKinds + `,` + cutoverRunnerSettingsKinds + `,` + cutoverGraphBuildKinds + `,` + cutoverPlanControlKinds + `)` +
+				cutoverAgentDeactivationKinds + `,` + cutoverProvisioningReceiptKinds + `,` + cutoverRuleProjectEditKinds + `,` + cutoverRunnerSettingsKinds + `,` + cutoverGraphBuildKinds + `,` + cutoverPlanControlKinds + `,` + cutoverRecoveryPreparationKind + `)` +
 				` AND NOT (` + cutoverChecklistReceiptPredicate + `)`
 		}
 		if object.name == "dispatches" {

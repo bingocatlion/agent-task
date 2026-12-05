@@ -93,6 +93,13 @@ func scyllaStageReceipts(image storage.RuntimeArchive) ([]storage.CutoverTable, 
 		}
 		tables = append(tables, scyllaReceiptTable("plan_control_receipts", rows))
 	}
+	if len(image.RecoveryReceipts) != 0 {
+		table, err := controlStageReceipts(image.Tenant, "task_recovery_preparation_receipts", image.RecoveryReceipts, storage.ValidateTaskRecoveryPreparationReceipt)
+		if err != nil {
+			return nil, err
+		}
+		tables = append(tables, table)
+	}
 	if len(knowledge) != 0 {
 		tables = append(tables, scyllaReceiptTable("scylla_knowledge_receipts", knowledge))
 	}

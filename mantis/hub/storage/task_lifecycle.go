@@ -156,6 +156,7 @@ type TaskLeases interface {
 	Heartbeat(context.Context, TaskHeartbeat) (*TaskLease, error)
 	SaveCheckpoint(context.Context, ActiveTaskLease, TaskSnapshot) (*TaskLease, error)
 	PrepareResume(context.Context, TaskAccess, int64) (TaskRecoveryTicket, error)
+	PrepareResumeWithReceipt(context.Context, TaskRecoveryPreparation) (TaskRecoveryTicket, error)
 	Resume(context.Context, TaskAccess, string) (*TaskLease, error)
 	Handoff(context.Context, TaskHandoff) (TaskHandoffResult, error)
 }

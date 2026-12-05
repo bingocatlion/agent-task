@@ -24,12 +24,17 @@ type taskRecovery struct {
 	Result     *storage.TaskLease `bson:"result,omitempty"`
 }
 
-// PrepareResume issues a one-task ticket with a lifetime bounded by its lease and credential.
+// PrepareResume issues a ticket without a retry identifier.
 func (s *Store) PrepareResume(ctx context.Context, in storage.TaskAccess, generation int64) (storage.TaskRecoveryTicket, error) {
-	if err := validateTaskAccess(in); err != nil {
+	return s.PrepareResumeWithReceipt(ctx, storage.TaskRecoveryPreparation{TaskAccess: in, LeaseGeneration: generation})
+}
+
+// PrepareResumeWithReceipt issues a ticket bounded by the lease and credential.
+func (s *Store) PrepareResumeWithReceipt(ctx context.Context, in storage.TaskRecoveryPreparation) (storage.TaskRecoveryTicket, error) {
+	if err := validateTaskAccess(in.TaskAccess); err != nil {
 		return storage.TaskRecoveryTicket{}, err
 	}
-	if generation <= 0 {
+	if in.LeaseGeneration <= 0 {
 		return storage.TaskRecoveryTicket{}, fault("VALIDATION", "The current lease generation is required.")
 	}
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskResume)
@@ -39,39 +44,74 @@ func (s *Store) PrepareResume(ctx context.Context, in storage.TaskAccess, genera
 		if err != nil {
 			return storage.TaskRecoveryTicket{}, err
 		}
-		task, err := s.loadHeldTask(ctx, project, in.TaskID)
-		if err != nil {
-			return storage.TaskRecoveryTicket{}, err
-		}
-		if task.Runner != nil || !heldBy(task.Value, actor.ID, project.LeaseClock) || task.Value.Generation != generation {
-			return storage.TaskRecoveryTicket{}, leaseLost()
-		}
-		epoch, err := s.recoveryGrantEpoch(ctx, project.ID, actor.ID)
-		if err != nil {
-			return storage.TaskRecoveryTicket{}, err
-		}
-		expires := project.LeaseClock.Add(storage.TaskRecoveryLifetime)
-		for _, limit := range []time.Time{*task.Value.LeaseUntil, expiry} {
-			if limit.Before(expires) {
-				expires = limit
-			}
-		}
-		ticket := taskRecovery{Digest: digestCredential(bearer), Agent: actor.ID, Generation: generation, GrantEpoch: epoch, Expires: expires}
-		result, err := s.db.Collection(taskCollection).UpdateByID(ctx, task.ID,
-			bson.D{{Key: "$set", Value: bson.D{{Key: "recovery", Value: ticket}}}})
-		if err != nil {
-			return storage.TaskRecoveryTicket{}, err
-		}
-		if result.MatchedCount != 1 {
-			return storage.TaskRecoveryTicket{}, leaseLost()
-		}
-		return storage.TaskRecoveryTicket{Token: bearer, ExpiresAt: expires.UTC()}, nil
+		return in.Record(ctx, credentialReceipts{s, in.Tenant}, actor.ID, digestCredential(in.Credential), storage.ClaimReceiptKey(in.Credential),
+			func(prior storage.TaskRecoveryTicket) (bool, error) {
+				return s.currentRecoveryTicket(ctx, in, project, actor.ID, prior.Token)
+			}, func() (storage.TaskRecoveryTicket, error) {
+				return s.issueRecoveryTicket(ctx, in, project, actor.ID, bearer, expiry)
+			})
 	})
 	var domain *storage.TaskClaimError
-	if errors.As(err, &domain) && domain.Code == "COMMIT_UNKNOWN" {
+	if in.RequestID == "" && errors.As(err, &domain) && domain.Code == "COMMIT_UNKNOWN" {
 		return storage.TaskRecoveryTicket{}, fault("COMMIT_UNKNOWN", "The recovery ticket could not be confirmed. Request a new ticket.")
 	}
 	return out, err
+}
+
+// currentRecoveryTicket verifies the same grant and original lease still own the saved digest.
+func (s *Store) currentRecoveryTicket(ctx context.Context, in storage.TaskRecoveryPreparation, project projectState, agent, bearer string) (bool, error) {
+	task, err := s.loadHeldTask(ctx, project, in.TaskID)
+	if err != nil {
+		var domain *storage.TaskClaimError
+		if errors.As(err, &domain) && (domain.Code == "LEASE_LOST" || domain.Code == "NOT_FOUND") {
+			return false, nil
+		}
+		return false, err
+	}
+	prior := task.Recovery
+	if task.Runner != nil || !heldBy(task.Value, agent, project.LeaseClock) || task.Value.Generation != in.LeaseGeneration ||
+		prior == nil || prior.Result != nil || prior.Generation != in.LeaseGeneration || prior.Agent != agent ||
+		!prior.Expires.After(project.LeaseClock) || subtle.ConstantTimeCompare([]byte(prior.Digest), []byte(digestCredential(bearer))) != 1 {
+		return false, nil
+	}
+	epoch, err := s.recoveryGrantEpoch(ctx, project.ID, agent)
+	return prior.GrantEpoch == epoch, err
+}
+
+// issueRecoveryTicket writes the current digest and applicable event inside the fenced transaction.
+func (s *Store) issueRecoveryTicket(ctx context.Context, in storage.TaskRecoveryPreparation, project projectState, agent, bearer string, expiry time.Time) (storage.TaskRecoveryTicket, error) {
+	task, err := s.loadHeldTask(ctx, project, in.TaskID)
+	if err != nil {
+		return storage.TaskRecoveryTicket{}, err
+	}
+	if task.Runner != nil || !heldBy(task.Value, agent, project.LeaseClock) || task.Value.Generation != in.LeaseGeneration {
+		return storage.TaskRecoveryTicket{}, leaseLost()
+	}
+	epoch, err := s.recoveryGrantEpoch(ctx, project.ID, agent)
+	if err != nil {
+		return storage.TaskRecoveryTicket{}, err
+	}
+	expires := project.LeaseClock.Add(storage.TaskRecoveryLifetime)
+	for _, limit := range []time.Time{*task.Value.LeaseUntil, expiry} {
+		if limit.Before(expires) {
+			expires = limit
+		}
+	}
+	ticket := taskRecovery{Digest: digestCredential(bearer), Agent: agent, Generation: in.LeaseGeneration, GrantEpoch: epoch, Expires: expires}
+	result, err := s.db.Collection(taskCollection).UpdateByID(ctx, task.ID,
+		bson.D{{Key: "$set", Value: bson.D{{Key: "recovery", Value: ticket}}}})
+	if err != nil {
+		return storage.TaskRecoveryTicket{}, err
+	}
+	if result.MatchedCount != 1 {
+		return storage.TaskRecoveryTicket{}, leaseLost()
+	}
+	if in.RequestID != "" {
+		if err := s.appendLeaseEvent(ctx, &project, task.Value.ID, agent, storage.TaskRecoveryPreparedEvent, task.Value.Status); err != nil {
+			return storage.TaskRecoveryTicket{}, err
+		}
+	}
+	return storage.TaskRecoveryTicket{Token: bearer, ExpiresAt: expires.UTC()}, nil
 }
 
 // Resume rotates the claim secret and returns the same result when the same ticket is retried.

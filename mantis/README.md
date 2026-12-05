@@ -689,7 +689,11 @@ Rust 客户端提供 `hub.capabilities().await` 和 `hub.claim_task("demo", task
 - `next_task` 或 `POST /api/hub/v1/tasks/next` 可按 `change` 和 `labels` 筛选。传入多个标签时须全部匹配，候选还需满足项目依赖、人工路由和派发状态。领单返回 `attempt` 和 `lease_generation`。
 - `save_snapshot` 或 `POST /api/hub/v1/tasks/snapshot` 可携带稳定的 `request_id`。初次保存更新当前检查点、版本、项目事件和租约期限。响应丢失后复用原请求，Hub 返回初次回执。重放保持当前检查点和租约期限。Rust SDK 使用 `save_snapshot_with_request_id` 并显式传入租约代次。
 - `heartbeat` 可携带当前 `lease_generation`、`machine`、`model` 和最多 500 字的 `progress`。每次新的心跳都会验证凭证和租约后续期。同一 Agent 同一任务的自动进度笔记最多每十分钟一条。为显式心跳传入 `request_id` 后，原请求重试返回首次续租回执。规则提示每次读取当前有效规则。Rust SDK 提供 `heartbeat_with_request_id`。`add_note` 或 `POST /api/hub/v1/tasks/notes` 提交显式笔记时，持有中的 Agent 任务要求当前租约，成功提交时一同续期。 可选的 `request_id` 将笔记、租约续期、项目事件和回执一同提交。响应丢失后复用原请求和标识。不同参数复用同一标识会返回 `CONFLICT`。Rust SDK 可调用 `add_task_note_with_request_id`。
-- `whoami` 报告当前认领、返工反馈和生效规则版本。新会话用当前 Agent Token 和报告中的代次调用 `prepare_resume`，REST 路径为 `POST /api/hub/v1/tasks/resume/prepare`。再用返回的短时票据调用 `resume_task` 或 `POST /api/hub/v1/tasks/resume`。有效窗口内重试返回同一代次的凭证，旧凭证收到 `LEASE_LOST`。
+- `whoami` 报告当前认领、返工反馈和生效规则版本。新会话用当前 Agent Token 和报告中的代次调用 `prepare_resume`，REST 路径为 `POST /api/hub/v1/tasks/resume/prepare`。再用返回的短时票据调用 `resume_task` 或 `POST /api/hub/v1/tasks/resume`。使用同一 `request_id` 重试签发可取回仍然有效的原票和到期时间。同键换任务或租约代次返回 `CONFLICT`。票据过期、消费或被替换后，签发重放返回 `LEASE_LOST`。票据兑换在当前租约有效时返回同一代次的凭证。
+
+  ```json
+  { "project": "demo", "task_id": "t_42", "lease_generation": 3, "request_id": "recover-t42-3" }
+  ```
 - `release_task` 对应 `POST /api/hub/v1/tasks/release`。Agent 提供当前 `claim_token`，Owner 强制释放需提供已查看的 `expected_version` 和 `lease_generation`。两种方式均提供原因和稳定 `request_id`。运行中的 Runner 需先对账，手工交接同样受此限制。
 
 SQLite SQL 11 为迁移前已认领的任务初始化租约代次并保留原凭证。旧客户端仍可发送原租约字段。Rust SDK 在 `leases` 模块提供进度、恢复和释放类型，TypeScript SDK 提供同名业务方法。

@@ -138,10 +138,14 @@ func TestTaskResume_RotatesOnlyItsLeaseGeneration(t *testing.T) {
 	if bytes.Contains(public, []byte(original.Token)) || bytes.Contains(public, []byte("claim_token")) {
 		t.Fatal("identity included a lease credential")
 	}
-	prepare := map[string]any{"project": "demo", "task_id": original.ID, "lease_generation": original.LeaseGeneration}
-	ticket := exercise[struct {
-		RecoveryToken string `json:"recovery_token"`
-	}](t, worker, "prepare_resume", prepare)
+	prepare := map[string]any{"project": "demo", "task_id": original.ID, "lease_generation": original.LeaseGeneration,
+		"request_id": "prepare-worker-recovery"}
+	ticket := exercise[hub.ResumeCredential](t, worker, "prepare_resume", prepare)
+	var retried hub.ResumeCredential
+	f.request(t, http.MethodPost, "/tasks/resume/prepare", f.token, prepare, http.StatusOK, &retried)
+	if retried.RecoveryToken != ticket.RecoveryToken || !retried.ExpiresAt.Equal(ticket.ExpiresAt) {
+		t.Fatal("REST retry did not recover the MCP ticket and expiry")
+	}
 	if ticket.RecoveryToken == "" {
 		t.Fatal("missing recovery credential")
 	}

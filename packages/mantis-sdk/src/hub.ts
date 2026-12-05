@@ -205,6 +205,7 @@ export interface HubTaskNoteInput extends HubTaskCoordinates {
 }
 export interface HubPrepareTaskResumeInput extends HubTaskCoordinates {
   lease_generation: number;
+  request_id?: string;
 }
 export interface HubResumeCredential {
   recovery_token: string;

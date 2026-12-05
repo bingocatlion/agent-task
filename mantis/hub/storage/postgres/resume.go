@@ -13,46 +13,80 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
+// PrepareResume issues a ticket without a retry identifier.
 func (p *taskStore) PrepareResume(ctx context.Context, in storage.TaskAccess, generation int64) (storage.TaskRecoveryTicket, error) {
+	return p.PrepareResumeWithReceipt(ctx, storage.TaskRecoveryPreparation{TaskAccess: in, LeaseGeneration: generation})
+}
+
+// PrepareResumeWithReceipt resolves an unknown issuance against the current lease.
+func (p *taskStore) PrepareResumeWithReceipt(ctx context.Context, in storage.TaskRecoveryPreparation) (storage.TaskRecoveryTicket, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskResume)
-	if err := validateTaskAccess(in); err != nil {
+	if err := validateTaskAccess(in.TaskAccess); err != nil {
 		return storage.TaskRecoveryTicket{}, err
 	}
-	if generation <= 0 {
+	if in.LeaseGeneration <= 0 {
 		return storage.TaskRecoveryTicket{}, claimFault("VALIDATION", "The current lease generation is required.")
 	}
+	digest := credentialDigest(in.Credential)
 	var ticket storage.TaskRecoveryTicket
 	err := taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
-		agent, _, now, err := lockAuthorizedTaskProject(ctx, tx, in.ProjectKey, credentialDigest(in.Credential))
+		agent, _, now, err := lockAuthorizedTaskProject(ctx, tx, in.ProjectKey, digest)
 		if err != nil {
 			return err
 		}
-		var until time.Time
-		err = tx.QueryRow(ctx, `SELECT lease_until FROM mantis.tasks t WHERE tenant_id=$1 AND project_id=$2
-			AND id=$3 AND status='doing' AND holder_id=$4 AND lease_generation=$5 AND lease_until>$6 AND `+noOccupation,
-			in.Tenant, in.Project, in.TaskID, agent, generation, now).Scan(&until)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return claimFault("LEASE_LOST", "This Agent no longer holds the inspected lease.")
-		}
-		if err != nil {
-			return err
-		}
-		expires := now.Add(storage.TaskRecoveryLifetime)
-		if until.Before(expires) {
-			expires = until.UTC()
-		}
-		ticket = storage.TaskRecoveryTicket{Token: generateTaskToken(storage.TaskRecoveryPrefix), ExpiresAt: expires}
-		_, err = tx.Exec(ctx, `INSERT INTO mantis.task_lease_recoveries
-			(tenant_id,project_id,task_id,lease_generation,recovery_digest,expires_at)
-			VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(tenant_id,project_id,task_id) DO UPDATE SET
-			lease_generation=excluded.lease_generation,recovery_digest=excluded.recovery_digest,
-			expires_at=excluded.expires_at,consumed=false,
-			source_agent_id=NULL,source_grant_epoch=NULL,source_result=NULL,source_revoked=false`, in.Tenant, in.Project, in.TaskID, generation,
-			credentialDigest(ticket.Token), ticket.ExpiresAt)
+		ticket, err = in.Record(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, agent, digest, storage.ClaimReceiptKey(in.Credential),
+			func(prior storage.TaskRecoveryTicket) (bool, error) {
+				var active bool
+				err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.task_lease_recoveries r JOIN mantis.tasks t
+					ON t.tenant_id=r.tenant_id AND t.project_id=r.project_id AND t.id=r.task_id
+					WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.task_id=$3 AND t.holder_id=$4 AND t.status='doing'
+					AND t.lease_until>$5 AND r.expires_at>$5 AND r.recovery_digest=$6 AND r.lease_generation=$7
+					AND t.lease_generation=$7 AND NOT r.consumed AND NOT r.source_revoked
+					AND (r.source_agent_id IS NULL OR r.source_agent_id=$4) AND `+noOccupation+`)`,
+					in.Tenant, in.Project, in.TaskID, agent, now, credentialDigest(prior.Token), in.LeaseGeneration).Scan(&active)
+				return active, err
+			}, func() (storage.TaskRecoveryTicket, error) {
+				return issueRecoveryTicket(ctx, tx, in, agent, now)
+			})
 		return err
 	})
 	if err != nil {
+		return storage.TaskRecoveryTicket{}, keyedCommandError(in.RequestID, err)
+	}
+	return ticket, nil
+}
+
+// issueRecoveryTicket replaces the active digest and records the issuance in the project timeline.
+func issueRecoveryTicket(ctx context.Context, tx pgx.Tx, in storage.TaskRecoveryPreparation, agent string, now time.Time) (storage.TaskRecoveryTicket, error) {
+	var until time.Time
+	err := tx.QueryRow(ctx, `SELECT lease_until FROM mantis.tasks t WHERE tenant_id=$1 AND project_id=$2
+		AND id=$3 AND status='doing' AND holder_id=$4 AND lease_generation=$5 AND lease_until>$6 AND `+noOccupation,
+		in.Tenant, in.Project, in.TaskID, agent, in.LeaseGeneration, now).Scan(&until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storage.TaskRecoveryTicket{}, claimFault("LEASE_LOST", "This Agent no longer holds the inspected lease.")
+	}
+	if err != nil {
 		return storage.TaskRecoveryTicket{}, err
+	}
+	expires := now.Add(storage.TaskRecoveryLifetime)
+	if until.Before(expires) {
+		expires = until.UTC()
+	}
+	ticket := storage.TaskRecoveryTicket{Token: generateTaskToken(storage.TaskRecoveryPrefix), ExpiresAt: expires}
+	_, err = tx.Exec(ctx, `INSERT INTO mantis.task_lease_recoveries
+		(tenant_id,project_id,task_id,lease_generation,recovery_digest,expires_at)
+		VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(tenant_id,project_id,task_id) DO UPDATE SET
+		lease_generation=excluded.lease_generation,recovery_digest=excluded.recovery_digest,
+		expires_at=excluded.expires_at,consumed=false,
+		source_agent_id=NULL,source_grant_epoch=NULL,source_result=NULL,source_revoked=false`, in.Tenant, in.Project, in.TaskID,
+		in.LeaseGeneration, credentialDigest(ticket.Token), ticket.ExpiresAt)
+	if err != nil {
+		return storage.TaskRecoveryTicket{}, err
+	}
+	if in.RequestID != "" {
+		if _, err := appendTaskEvent(ctx, tx, in.ProjectKey, in.TaskID, agent, storage.TaskRecoveryPreparedEvent, "doing", now); err != nil {
+			return storage.TaskRecoveryTicket{}, err
+		}
 	}
 	return ticket, nil
 }

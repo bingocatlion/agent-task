@@ -252,6 +252,17 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 				repositoryRefRecords[key] = body
 			} else if family == "receipt" && archiveGraphReceipt(coordinate) {
 				graphReceipts[key] = body
+			} else if family == "receipt" && strings.HasPrefix(coordinate, storage.TaskRecoveryPreparationKind+"/") {
+				fields := strings.Split(coordinate, "/")
+				if len(fields) != 4 || projects[fields[1]] == nil {
+					return empty, ErrNodeIntegrity
+				}
+				key := storage.CommandKey{Kind: fields[0], Project: fields[1], Principal: fields[2], RequestID: fields[3]}
+				receipt, err := decodeArchiveValue[storage.Receipt](body)
+				if err != nil || storage.ValidateTaskRecoveryPreparationReceipt(key, receipt) != nil {
+					return empty, ErrNodeIntegrity
+				}
+				out.RecoveryReceipts = append(out.RecoveryReceipts, storage.RuntimeArchiveReceipt{CommandKey: key, Receipt: receipt})
 			} else if archiveKnowledgeFamily(family, coordinate) {
 				if keys == nil {
 					out.Unmapped[family]++
@@ -314,6 +325,11 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 	out.Authority, err = projectArchiveAuthority(ctx, authorityRecords, projects, out.CommittedAt)
 	if err != nil {
 		return empty, err
+	}
+	for _, prior := range out.RecoveryReceipts {
+		if authorityRecords["agent/"+prior.Principal] == nil {
+			return empty, ErrNodeIntegrity
+		}
 	}
 	for _, prior := range out.CredentialLifecycle {
 		if prior.Kind == storage.AgentDeactivationKind {

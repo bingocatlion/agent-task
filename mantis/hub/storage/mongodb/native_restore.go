@@ -248,6 +248,11 @@ func (s *Store) publishCatalogRestore(ctx context.Context, archive string, count
 				return false, fault("CONFLICT", "MongoDB restore cannot publish a catalog with incomplete collections.")
 			}
 		}
+		if counts[mongoReturnActivationCollection] != 0 {
+			if err := s.fenceRestoredMongoReturn(ctx, counts[mongoReturnActivationCollection]); err != nil {
+				return false, err
+			}
+		}
 		ledger := s.db.Collection(ledgerCollection)
 		if _, err := ledger.ReplaceOne(ctx, restoreReservationFilter(archive), first); err != nil {
 			return false, err
@@ -274,4 +279,33 @@ func markPublishedRestore(first bson.Raw, archive string) (bson.D, error) {
 		}
 	}
 	return append(marked, bson.E{Key: "restore_archive", Value: archive}), nil
+}
+
+// Native restore assigns a new collection UUID. An imported activation is
+// an audit receipt only, so an open lane must be fenced before the ledger publishes.
+func (s *Store) fenceRestoredMongoReturn(ctx context.Context, count int64) error {
+	active, err := s.readMongoReturnActivation(ctx)
+	if err != nil {
+		return err
+	}
+	gate, err := s.readMongoReturnGate(ctx)
+	if err != nil {
+		return err
+	}
+	if count != 1 || active == nil || gate.Reservation == nil || *gate.Reservation != active.Reservation {
+		return errors.New("MongoDB restored activation has no consistent reservation")
+	}
+	prior, err := s.tenantWriteState(ctx, active.Reservation.Tenant)
+	if err != nil {
+		return err
+	}
+	if prior.Epoch < active.WriteEpoch {
+		return errors.New("MongoDB restored activation has an invalid write epoch")
+	}
+	if prior.Phase != tenantWriteOpen {
+		return nil
+	}
+	next := prior
+	next.Phase, next.Operation, next.LastCancelled = tenantWriteSealed, active.Reservation.ReturnID, ""
+	return s.applyTenantWriteTransition(ctx, prior, next)
 }

@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "version": 30,
+  "collections": [
+    {
+      "name": "mongo_return_activations",
+      "id_type": "string",
+      "required": {"reservation": "object", "seal": "object", "write_epoch": "integer", "activated_at": "date"}
+    }
+  ]
+}

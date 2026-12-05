@@ -122,6 +122,7 @@ type mongoArchiveRows struct {
 	credentials         map[credentialID]archivedMongoCredential
 	writeLanes          map[mongoWriteLaneID]mongoWriteLane
 	freezeOrigin        *mongoFreezeOrigin
+	returnActivation    *storage.MongoReturnActivation
 	cutoverSeals        map[mongoFreezeOriginID]mongoCutoverSealDocument
 	commandReceipts     map[receiptID]taskResultReceipt
 	credentialReceipts  map[receiptID]taskResultReceipt
@@ -337,6 +338,21 @@ func uniqueArchiveFields(raw bson.Raw) error {
 }
 
 func (rows *mongoArchiveRows) visit(collection string, raw bson.Raw) error {
+	if collection == mongoReturnActivationCollection {
+		var row mongoReturnActivationDocument
+		if err := uniqueArchiveFields(raw); err != nil {
+			return err
+		}
+		if err := bson.Unmarshal(raw, &row); err != nil || rows.returnActivation != nil {
+			return errors.New("MongoDB archive contains an invalid return activation")
+		}
+		active, err := row.activation()
+		if err != nil {
+			return err
+		}
+		rows.returnActivation = &active
+		return nil
+	}
 	if collection == mongoReturnGateCollection {
 		var gate mongoReturnGate
 		if err := uniqueArchiveFields(raw); err != nil {
@@ -345,8 +361,11 @@ func (rows *mongoArchiveRows) visit(collection string, raw bson.Raw) error {
 		if err := bson.Unmarshal(raw, &gate); err != nil || !gate.valid() {
 			return errors.New("MongoDB archive contains an invalid return gate")
 		}
-		if gate.Reservation != nil {
+		if gate.Reservation != nil && (rows.returnActivation == nil || rows.returnActivation.Reservation != *gate.Reservation) {
 			return errors.New("MongoDB archive is reserved for a PostgreSQL return")
+		}
+		if gate.Reservation == nil && rows.returnActivation != nil {
+			return errors.New("MongoDB archive activation has no original reservation")
 		}
 		return nil
 	}

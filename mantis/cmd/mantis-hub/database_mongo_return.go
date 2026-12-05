@@ -35,10 +35,11 @@ func databaseMongoReturn(ctx context.Context, command string, args []string, out
 	reserve := command == "db-mongo-return-reserve"
 	ready := command == "db-mongo-return-ready"
 	seal := command == "db-mongo-return-seal"
-	stage := ready || seal || slices.Contains(mongoReturnStages, command)
+	activate := command == "db-mongo-return-activate"
+	stage := ready || seal || activate || slices.Contains(mongoReturnStages, command)
 	protected, graph := mongoReturnStageKeys(command)
-	if seal != (*targetDigest != "") {
-		return errors.New("Use -expected-target-sha256 from the readiness report for MongoDB return sealing")
+	if (seal || activate) != (*targetDigest != "") {
+		return errors.New("Use -expected-target-sha256 from the readiness report for MongoDB return sealing or activation")
 	}
 	if (reserve || stage) && (*digest == "" || os.Getenv("MANTIS_MONGODB_DATABASE") == "") {
 		return errors.New(command + " requires -expected-sha256 and an explicit MANTIS_MONGODB_DATABASE")
@@ -74,6 +75,37 @@ func databaseMongoReturn(ctx context.Context, command string, args []string, out
 			return err
 		}
 		return json.NewEncoder(output).Encode(receipt)
+	}
+	if activate {
+		seal, err := schema.ReadMongoReturnSeal(ctx, coordinates, owner)
+		if err != nil {
+			return err
+		}
+		if seal.SourceSHA256 != *digest {
+			return &storage.TaskClaimError{Code: "SOURCE_MISMATCH", Message: "The live PostgreSQL return seal has a different source digest."}
+		}
+		if seal.TargetSHA256 != *targetDigest {
+			return &storage.TaskClaimError{Code: "TARGET_MISMATCH", Message: "The live PostgreSQL return seal has a different target digest."}
+		}
+		destination, err := openMongoSchema(ctx, flags, config)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = (mongoDatabaseCloser{destination}).Close() }()
+		result, err := destination.ActivatePostgresReturnTarget(ctx, coordinates, *mongoTarget, seal,
+			func(ctx context.Context) (storage.MongoReturnReady, error) {
+				var ready storage.MongoReturnReady
+				err := schema.WithVerifiedSealedMongoReturnSource(ctx, coordinates, owner, seal, func(ctx context.Context, source storage.MongoReturnSource) error {
+					output, verifyErr := verifyMongoReturnDestination(ctx, schema, destination, coordinates, owner, *mongoTarget, source)
+					ready = output
+					return verifyErr
+				})
+				return ready, err
+			})
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(result)
 	}
 	if stage {
 		destination, err := openMongoSchema(ctx, flags, config)
@@ -131,7 +163,7 @@ var mongoReturnStages = []string{
 
 func mongoReturnStageKeys(command string) (protected, graph bool) {
 	switch command {
-	case "db-mongo-return-ready", "db-mongo-return-seal", "db-mongo-return-graphs":
+	case "db-mongo-return-ready", "db-mongo-return-seal", "db-mongo-return-activate", "db-mongo-return-graphs":
 		return true, true
 	case "db-mongo-return-documents", "db-mongo-return-memory", "db-mongo-return-files", "db-mongo-return-plans", "db-mongo-return-catalog":
 		return true, false

@@ -4,8 +4,6 @@ package postgres
 import (
 	"context"
 	"regexp"
-	"strconv"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
@@ -123,10 +121,8 @@ func (s *Schema) originalMongoReturn(ctx context.Context, tx pgx.Tx, expected st
 }
 
 func newMongoReturnSeal(expected storage.CutoverReturn, sourceDigest, targetID, targetDigest string) storage.ReturnSeal {
-	witness := strings.Join([]string{"mantis/mongo-return-seal/v1", expected.Tenant, expected.TargetID, expected.CutoverID,
-		strconv.FormatInt(expected.Epoch, 10), targetID, sourceDigest, targetDigest}, "\x00")
 	return storage.ReturnSeal{TargetID: "mongodb-" + targetID, SourceSHA256: sourceDigest,
-		TargetSHA256: targetDigest, WitnessSHA256: credentialDigest(witness)}
+		TargetSHA256: targetDigest, WitnessSHA256: storage.MongoReturnWitness(expected, sourceDigest, targetID, targetDigest)}
 }
 
 func sameMongoReturnSeal(saved, wanted storage.ReturnSeal) bool {

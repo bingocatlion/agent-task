@@ -256,6 +256,16 @@ Hub SHALL preserve domain identifiers, versions, authorization, idempotency, ext
 - **AND** a native PostgreSQL restore preserves the receipt and write fences but has a different physical authority identity
 - **AND** MongoDB remains fenced until activation verifies the live PostgreSQL seal
 
+#### Scenario: Activate only the original MongoDB destination after PostgreSQL return sealing
+
+- **WHEN** the original Owner requests activation for a destination bound by the live, original PostgreSQL return seal
+- **THEN** Hub revalidates the protected content and staging projection, rechecks the exact destination digest in a majority transaction, and requires the database clock to reach all imported lease observations
+- **AND** that transaction opens all nine write lanes at the next epoch and records a durable activation receipt
+- **AND** a failed receipt write rolls back the lane changes, and an exact retry after successful activation returns the original receipt even after business writes
+- **AND** old command receipts retain their original request semantics and the original PostgreSQL writer remains sealed
+- **AND** a restored MongoDB backup preserves the receipt and closes imported writable lanes before publishing its catalog
+- **AND** a later authorized freeze of the activated original can be verified and exported using its new MongoDB authority epoch
+
 #### Scenario: Preserve the last MongoDB lease observation when moving a project
 
 - **WHEN** a frozen MongoDB project has a recorded lease clock observation

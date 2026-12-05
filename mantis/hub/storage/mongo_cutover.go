@@ -3,7 +3,9 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -68,6 +70,22 @@ type MongoReturnReady struct {
 }
 
 const MongoReturnReadyFormat = "mantis-mongo-return-ready/v1"
+
+// MongoReturnWitness binds a sealed PostgreSQL epoch to both verified digests and the original MongoDB UUID.
+func MongoReturnWitness(expected CutoverReturn, sourceDigest, targetID, targetDigest string) string {
+	input := strings.Join([]string{"mantis/mongo-return-seal/v1", expected.Tenant, expected.TargetID, expected.CutoverID,
+		strconv.FormatInt(expected.Epoch, 10), targetID, sourceDigest, targetDigest}, "\x00")
+	sum := sha256.Sum256([]byte(input))
+	return hex.EncodeToString(sum[:])
+}
+
+// MongoReturnActivation records the durable transfer of write authority.
+type MongoReturnActivation struct {
+	Reservation MongoReturnReservation `json:"reservation" bson:"reservation"`
+	Seal        ReturnSeal             `json:"seal" bson:"seal"`
+	WriteEpoch  int64                  `json:"write_epoch" bson:"write_epoch"`
+	ActivatedAt time.Time              `json:"activated_at" bson:"activated_at"`
+}
 
 // MongoReturnCore carries the project and task projection from the same snapshot as Source.
 type MongoReturnCore struct {

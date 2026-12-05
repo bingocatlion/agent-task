@@ -140,6 +140,10 @@ func main() {
 		verifyReturnRunner(ctx, replica)
 	case "flip-fixture-mongo-return-runner":
 		flipReturnRunner(ctx, replica)
+	case "fail-fixture-mongo-activation-insert", "clear-fixture-mongo-activation-insert":
+		mongoReturnActivationInsertFault(ctx, replica, os.Args[1] == "fail-fixture-mongo-activation-insert")
+	case "bump-fixture-mongo-activation-project", "reset-fixture-mongo-activation-project", "inspect-fixture-mongo-activation":
+		mongoReturnActivationFixture(ctx, replica, os.Args[1])
 	case "verify-fixture-mongo-return-control-receipt":
 		verifyReturnControlReceipt(ctx, replica)
 	case "flip-fixture-mongo-return-control-receipt":
@@ -409,6 +413,57 @@ func flipReturnControlReceipt(ctx context.Context, client *mongo.Client) {
 	db := client.Database(database)
 	command := storage.CommandKey{Project: "ready-project", Principal: "@project", Kind: "writeback:" + controlReceiptFixtureChange, RequestID: request}
 	flipReturnReceiptBody(ctx, db, tenant, command)
+}
+
+func mongoReturnActivationInsertFault(ctx context.Context, client *mongo.Client, enabled bool) {
+	command := bson.D{{Key: "configureFailPoint", Value: "failCommand"}}
+	if enabled {
+		command = append(command, bson.E{Key: "mode", Value: bson.D{{Key: "times", Value: 1}}},
+			bson.E{Key: "data", Value: bson.D{{Key: "failCommands", Value: bson.A{"insert"}},
+				{Key: "errorCode", Value: 121}, {Key: "appName", Value: "mantis-hub"}}})
+	} else {
+		command = append(command, bson.E{Key: "mode", Value: "off"})
+	}
+	if err := client.Database("admin").RunCommand(ctx, command).Err(); err != nil {
+		panic(err)
+	}
+}
+
+func mongoReturnActivationFixture(ctx context.Context, client *mongo.Client, action string) {
+	database := os.Getenv("MANTIS_FIXTURE_RETURN_DB")
+	switch database {
+	case "mantis_return_seal_a", "mantis_return_seal_b", "mantis_return_activated_copy":
+	default:
+		panic("activation fixture requires the isolated return database")
+	}
+	db := client.Database(database)
+	filter := bson.D{{Key: "_id.tenant", Value: "postgres-return-seal"}}
+	if action == "inspect-fixture-mongo-activation" {
+		count := func(phase string) int64 {
+			value, err := db.Collection("tenant_write_lanes").CountDocuments(ctx, append(filter, bson.E{Key: "phase", Value: phase}))
+			if err != nil {
+				panic(err)
+			}
+			return value
+		}
+		receipts, err := db.Collection("mongo_return_activations").CountDocuments(ctx, bson.D{})
+		if err != nil || receipts > 1 {
+			panic("could not read unique activation receipt")
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"open": count("writable"), "sealed": count("sealed"), "receipt": receipts == 1}); err != nil {
+			panic(err)
+		}
+		return
+	}
+	delta := 1
+	if action == "reset-fixture-mongo-activation-project" {
+		delta = -1
+	}
+	filter = append(filter, bson.E{Key: "_id.project", Value: "return-seal-project"})
+	result, err := db.Collection("projects").UpdateOne(ctx, filter, bson.D{{Key: "$inc", Value: bson.D{{Key: "event_cursor", Value: delta}}}})
+	if err != nil || result.ModifiedCount != 1 {
+		panic("failed to change the isolated activation project fixture")
+	}
 }
 
 func changeReturnUnknownReceipt(ctx context.Context, client *mongo.Client, insert bool) {

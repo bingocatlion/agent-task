@@ -83,6 +83,7 @@ func (s *Store) BootstrapRuntimeOwner(ctx context.Context, tenant, credential st
 	if !identifier.MatchString(tenant) || len(credential) < 16 {
 		return fault("VALIDATION", "Supply a tenant and a valid Owner credential.")
 	}
+	metadataCtx := ctx // The collection UUID is not available inside a MongoDB transaction.
 	digest := digestCredential(credential)
 	const owner = "owner"
 	_, err := runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (bool, error) {
@@ -92,7 +93,20 @@ func (s *Store) BootstrapRuntimeOwner(ctx context.Context, tenant, credential st
 				return false, err
 			}
 			if gate.Reservation != nil {
-				return false, mongoReturnReserved()
+				active, err := s.readMongoReturnActivation(ctx)
+				if err != nil {
+					return false, err
+				}
+				if active == nil || active.Reservation.Tenant != tenant {
+					return false, mongoReturnReserved()
+				}
+				id, err := s.freezeSourceID(metadataCtx)
+				if err != nil {
+					return false, err
+				}
+				if err := authorizeMongoReturnBootstrap(gate.Reservation, active, tenant, id); err != nil {
+					return false, err
+				}
 			}
 			_, exists, err := s.readTenantWriteLane(ctx, mongoWriteLaneID{Tenant: tenant})
 			if err != nil {

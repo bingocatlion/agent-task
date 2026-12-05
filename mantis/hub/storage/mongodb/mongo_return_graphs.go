@@ -4,14 +4,12 @@ package mongodb
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
 	"slices"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"mantis.local/mantis/hub/storage"
-	"mantis.local/mantis/hub/storage/graphblob"
 )
 
 var mongoReturnGraphCollections = []string{graphBuildCollection, graphTargetCollection, graphSnapshotCollection, graphKeyCollection}
@@ -34,14 +32,13 @@ func (s *Store) StagePostgresReturnGraphs(ctx context.Context, targetID string, 
 	frozen := source.Source.PostgresReturn
 	wanted := storage.MongoReturnReservation{Phase: mongoReturnPhaseReserved, TargetID: targetID, Tenant: frozen.Tenant,
 		PostgresTargetID: frozen.TargetID, ReturnID: frozen.CutoverID, ReturnEpoch: frozen.Epoch, SourceSHA256: source.Source.SourceSHA256}
-	guard, err := s.graphBlobs.TryLock(ctx, "return_"+targetID, true)
-	if errors.Is(err, graphblob.ErrLockBusy) {
-		return empty, fault("CONFLICT", "A graph staging operation is already using this MongoDB target. Retry the original request.")
-	}
+	guard, err := s.lockMongoReturnGraphs(ctx, targetID)
 	if err != nil {
-		return empty, probeError(ctx, "MongoDB return graph storage lock could not be acquired")
+		return empty, err
 	}
-	defer func() { _ = guard.Close() }()
+	if guard != nil {
+		defer func() { _ = guard.Close() }()
+	}
 	gate, _, err := s.readMongoGraphReturn(ctx, wanted)
 	if err != nil {
 		return empty, err

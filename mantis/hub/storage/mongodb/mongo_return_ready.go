@@ -111,7 +111,9 @@ func (s *Store) fingerprintMongoReturnTarget(ctx context.Context, plans []migrat
 	if report.Rows[receiptCollection] != receiptCount {
 		return mongoReturnCoreMismatch(receiptCollection)
 	}
-	report.TargetSHA256 = digest.finish(report.SchemaVersion)
+	// BSON 030 adds an empty activation receipt collection to staged targets.
+	// Existing v1 readiness digests retain their BSON 029 domain.
+	report.TargetSHA256 = digest.finish(mongoReturnGateVersion)
 	return nil
 }
 

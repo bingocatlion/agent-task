@@ -39,7 +39,7 @@ func TestMongoMigrationLedgerRetainsPreparedStateAndRejectsDrift(t *testing.T) {
 func TestMongoEmptyCatalogAuditDoesNotCreateLedger(t *testing.T) {
 	store, commands := mockTaskStore(t, findTasksReply("$cmd.listCollections"))
 	status, err := store.Audit(t.Context())
-	if err != nil || status.Version != 0 || status.TargetVersion != 29 || len(status.Pending) != 29 || status.Pending[0].State != "pending" {
+	if err != nil || status.Version != 0 || status.TargetVersion != 30 || len(status.Pending) != 30 || status.Pending[0].State != "pending" {
 		t.Fatalf("expected an unapplied migration on an empty database: %+v, %v", status, err)
 	}
 	if len(*commands) != 1 || (*commands)[0].CommandName != "listCollections" {
@@ -162,6 +162,10 @@ func TestMongoMigrationUpgradesPreparedAdditiveCatalog(t *testing.T) {
 	t.Run("029 MongoDB return destination gate", func(t *testing.T) {
 		verifyMongoPreparedUpgrade(t, plans[:29], mongoReturnGateCollection)
 	})
+	t.Run("return activation", func(t *testing.T) {
+		verifyMongoPreparedUpgrade(t, plans[:30], mongoReturnActivationCollection)
+	})
+
 }
 
 func TestMongoMemoryCatalogIndexAuditsItsMixedDirection(t *testing.T) {

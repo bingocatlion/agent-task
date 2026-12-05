@@ -151,12 +151,12 @@ type ReturnStage struct {
 
 // ReturnSeal records the only audited destination eligible to take write authority.
 type ReturnSeal struct {
-	TargetID      string    `json:"target_id"`
+	TargetID      string    `json:"target_id" bson:"target_id"`
 	SourceSHA256  string    `json:"source_sha256"`
 	TargetSHA256  string    `json:"target_sha256"`
 	WitnessSHA256 string    `json:"witness_sha256"`
-	SealedAt      time.Time `json:"sealed_at"`
-	SealedBy      string    `json:"sealed_by"`
+	SealedAt      time.Time `json:"sealed_at" bson:"sealed_at"`
+	SealedBy      string    `json:"sealed_by" bson:"sealed_by"`
 }
 
 func (s ReturnSeal) Matches(stage ReturnStage, witness string) bool {

@@ -60,6 +60,19 @@ func (s *Schema) withMongoReturnSnapshot(ctx context.Context, expected storage.C
 		}
 		return consume(ctx, scope.tx, scope.source)
 	}
+	return s.readMongoReturnSnapshot(ctx, expected, owner, expectedDigest, nil, consume)
+}
+
+// WithVerifiedSealedMongoReturnSource opens the same frozen business image after the source is irrevocably sealed.
+func (s *Schema) WithVerifiedSealedMongoReturnSource(ctx context.Context, expected storage.CutoverReturn, owner string,
+	seal storage.ReturnSeal, consume func(context.Context, storage.MongoReturnSource) error) error {
+	return s.readMongoReturnSnapshot(ctx, expected, owner, seal.SourceSHA256, &seal, func(ctx context.Context, tx pgx.Tx, source storage.MongoReturnSource) error {
+		return consume(s.mongoReturnSnapshotContext(ctx, tx, expected, owner, source), source)
+	})
+}
+
+func (s *Schema) readMongoReturnSnapshot(ctx context.Context, expected storage.CutoverReturn, owner, expectedDigest string,
+	seal *storage.ReturnSeal, consume func(context.Context, pgx.Tx, storage.MongoReturnSource) error) error {
 	if !identifier.MatchString(expected.Tenant) || !identifier.MatchString(expected.TargetID) ||
 		!identifier.MatchString(expected.CutoverID) || expected.Epoch < 3 ||
 		(expectedDigest != "" && (!storage.ValidSHA256(expectedDigest) || strings.ToLower(expectedDigest) != expectedDigest)) {
@@ -70,7 +83,7 @@ func (s *Schema) withMongoReturnSnapshot(ctx context.Context, expected storage.C
 	}
 	err := s.withGraphMaintenanceConnection(ctx, false, func(conn *pgx.Conn) error {
 		return pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-			report, err := s.inspectMongoReturnSource(ctx, tx, expected, owner)
+			report, err := s.inspectMongoReturnSnapshot(ctx, tx, expected, owner, seal)
 			if err != nil {
 				return err
 			}
@@ -84,6 +97,11 @@ func (s *Schema) withMongoReturnSnapshot(ctx context.Context, expected storage.C
 }
 
 func (s *Schema) inspectMongoReturnSource(ctx context.Context, tx pgx.Tx, expected storage.CutoverReturn, owner string) (storage.MongoReturnSource, error) {
+	return s.inspectMongoReturnSnapshot(ctx, tx, expected, owner, nil)
+}
+
+func (s *Schema) inspectMongoReturnSnapshot(ctx context.Context, tx pgx.Tx, expected storage.CutoverReturn, owner string,
+	seal *storage.ReturnSeal) (storage.MongoReturnSource, error) {
 	var report storage.MongoReturnSource
 	status, err := s.inspect(ctx, tx)
 	if err != nil {
@@ -97,7 +115,14 @@ func (s *Schema) inspectMongoReturnSource(ctx context.Context, tx pgx.Tx, expect
 		return report, err
 	}
 	frozen := stage.PostgresReturn
-	if stage.Phase != "return-frozen" || stage.MongoSeal == nil || stage.Activation == nil || stage.TargetID != expected.TargetID ||
+	phase := "return-frozen"
+	if seal != nil {
+		phase = "return-sealed"
+		if stage.ReturnSeal == nil || *stage.ReturnSeal != *seal {
+			return report, claimFault("SOURCE_MISMATCH", "The live PostgreSQL return seal does not match the activation request.")
+		}
+	}
+	if stage.Phase != phase || stage.MongoSeal == nil || stage.Activation == nil || stage.TargetID != expected.TargetID ||
 		stage.Activation.TargetID != expected.TargetID || frozen == nil || frozen.TargetID != expected.TargetID ||
 		frozen.Tenant != expected.Tenant || frozen.CutoverID != expected.CutoverID || frozen.Epoch != expected.Epoch {
 		return report, claimFault("SOURCE_MISMATCH", "The PostgreSQL database does not match the original frozen MongoDB return source, operation and epoch.")

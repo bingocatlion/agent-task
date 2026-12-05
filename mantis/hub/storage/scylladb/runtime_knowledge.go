@@ -38,6 +38,51 @@ func (r knowledgeReceipts) Save(_ context.Context, key storage.CommandKey, recei
 	return r.tx.put(claimReceiptKey(key), receipt)
 }
 
+// A reconciliation can only consume a receipt from the observed root. A
+// missing receipt stops the command before its apply callback can run.
+type replayKnowledgeReceipts struct{ knowledgeReceipts }
+
+func (r replayKnowledgeReceipts) Find(ctx context.Context, key storage.CommandKey) (storage.Receipt, bool, error) {
+	prior, found, err := r.knowledgeReceipts.Find(ctx, key)
+	if !found && err == nil {
+		err = ErrCommitUnknown
+	}
+	return prior, found, err
+}
+
+func (replayKnowledgeReceipts) Save(context.Context, storage.CommandKey, storage.Receipt) error {
+	return ErrCommitUnknown
+}
+
+// runKnowledgeCommand shares authorization and response decoding between a
+// normal keyed write and reconciliation against a fresh pinned snapshot.
+func runKnowledgeCommand[T any](ctx context.Context, s *TenantStore, tenant, request string,
+	plan func(*runtimeMutation, storage.ReceiptWriter) (T, error),
+) (T, error) {
+	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (T, error) {
+		return plan(tx, knowledgeReceipts{tx: tx})
+	})
+	if request == "" || !errors.Is(err, ErrCommitUnknown) || ctx.Err() != nil {
+		return out, err
+	}
+	var empty T
+	view, readErr := s.OpenSnapshot(ctx, tenant)
+	if readErr != nil {
+		return empty, err
+	}
+	tx := &runtimeMutation{snapshot: view}
+	replay, readErr := plan(tx, replayKnowledgeReceipts{knowledgeReceipts{tx: tx}})
+	view.finishSnapshotRead(ctx, &readErr)
+	if readErr == nil {
+		return replay, nil
+	}
+	var fault *storage.TaskClaimError
+	if errors.As(readErr, &fault) {
+		return empty, readErr
+	}
+	return empty, err
+}
+
 func (tx *runtimeMutation) authorizeKnowledgeWrite(ctx context.Context, key storage.ProjectKey, bearer string) (heldTask, error) {
 	var held heldTask
 	var err error

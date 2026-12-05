@@ -159,7 +159,7 @@ func (s *TenantStore) PutRuntimeMemory(ctx context.Context, key storage.ProjectK
 		return empty, runtimeFault("VALIDATION", "Supply a valid memory address and content up to 256 KiB.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryWrite)
-	return runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.RuntimeMemoryRecord, error) {
+	return runKnowledgeCommand(ctx, s, key.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.RuntimeMemoryRecord, error) {
 		held, err := tx.authorizeKnowledgeWrite(ctx, key, bearer)
 		if err != nil {
 			return empty, err
@@ -177,7 +177,7 @@ func (s *TenantStore) PutRuntimeMemory(ctx context.Context, key storage.ProjectK
 		if err != nil {
 			return empty, err
 		}
-		return in.RecordRevision(ctx, knowledgeReceipts{tx}, held.actor.ID, held.actor.Owner,
+		return in.RecordRevision(ctx, receipts, held.actor.ID, held.actor.Owner,
 			func(ref storage.MemoryRef) (storage.RuntimeMemoryRecord, error) {
 				return s.readMemoryRevision(ctx, tx.snapshot, ref, head)
 			}, func() (storage.RuntimeMemoryRecord, error) {
@@ -308,7 +308,7 @@ func (s *TenantStore) DeleteRuntimeMemory(ctx context.Context, key storage.Proje
 		return empty, runtimeFault("VALIDATION", "Supply the current version and a valid request ID.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryDelete)
-	return runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.MemoryDeletion, error) {
+	return runKnowledgeCommand(ctx, s, key.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.MemoryDeletion, error) {
 		held, err := tx.authorizeKnowledgeWrite(ctx, key, bearer)
 		if err != nil {
 			return empty, err
@@ -317,7 +317,6 @@ func (s *TenantStore) DeleteRuntimeMemory(ctx context.Context, key storage.Proje
 			return empty, err
 		}
 		command := storage.CommandKey{Project: key.Project, Principal: held.actor.ID, Kind: "memory-delete", RequestID: in.RequestID}
-		receipts := knowledgeReceipts{tx}
 		prior, found, err := receipts.Find(ctx, command)
 		if err != nil {
 			return empty, err

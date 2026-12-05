@@ -64,7 +64,7 @@ func (s *TenantStore) memoryFileCommand(ctx context.Context, key storage.Project
 ) (storage.MemoryFileSyncResult, error) {
 	var out storage.MemoryFileSyncResult
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.MemoryFileSyncResult, error) {
+	return runKnowledgeCommand(ctx, s, key.Tenant, request, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.MemoryFileSyncResult, error) {
 		held, err := tx.authorizeKnowledgeWrite(ctx, key, bearer)
 		if err != nil {
 			return out, err
@@ -75,7 +75,6 @@ func (s *TenantStore) memoryFileCommand(ctx context.Context, key storage.Project
 		if err := s.requireKnowledgeKeys(); err != nil {
 			return out, err
 		}
-		receipts := knowledgeReceipts{tx}
 		command := storage.CommandKey{Project: key.Project, Principal: held.actor.ID, Kind: kind, RequestID: request}
 		prior, found, err := receipts.Find(ctx, command)
 		if err != nil {

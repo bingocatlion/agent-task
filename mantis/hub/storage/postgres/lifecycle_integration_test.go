@@ -650,6 +650,37 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 	if err != nil || ticket.Token == "" || ticket.ExpiresAt.Before(time.Now()) {
 		t.Fatalf("resume ticket missing: %v", err)
 	}
+	t.Run("reports an interrupted commit before retrying the same ticket", func(t *testing.T) {
+		// given
+		if _, err := db.Exec(ctx, `CREATE FUNCTION mantis.fixture_interrupt_resume_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$;
+			CREATE CONSTRAINT TRIGGER fixture_interrupt_resume_commit AFTER UPDATE ON mantis.tasks
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+			WHEN (OLD.tenant_id='team' AND OLD.project_id='demo' AND OLD.id='first' AND OLD.lease_generation<>NEW.lease_generation)
+			EXECUTE FUNCTION mantis.fixture_interrupt_resume_commit()`); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := db.Exec(ctx, `DROP TRIGGER fixture_interrupt_resume_commit ON mantis.tasks;
+				DROP FUNCTION mantis.fixture_interrupt_resume_commit()`); err != nil {
+				t.Error(err)
+			}
+		})
+
+		// when
+		lease, err := first.Resume(ctx, task, ticket.Token)
+
+		// then
+		var fault *storage.TaskClaimError
+		if !errors.As(err, &fault) || fault.Code != "COMMIT_UNKNOWN" || lease != nil {
+			t.Fatalf("expected COMMIT_UNKNOWN without a recovery credential, got %v", err)
+		}
+		var events int
+		if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events
+			WHERE tenant_id='team' AND project_id='demo' AND kind='task_resumed'`).Scan(&events); err != nil || events != 0 {
+			t.Fatalf("interrupted commit left %d recovery events: %v", events, err)
+		}
+	})
 	type resumeOutcome struct {
 		lease *storage.TaskLease
 		err   error

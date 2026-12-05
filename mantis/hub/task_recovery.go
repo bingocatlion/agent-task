@@ -101,7 +101,7 @@ func (s *Store) ResumeTask(ctx context.Context, actor Actor, in ResumeTaskInput)
 	// requires the original secret, while storage holds only digests of both.
 	replacement := storage.ResumeTaskToken(in.RecoveryToken)
 	digest := hash(replacement)
-	return inTx(ctx, s.db, func(tx *sql.Tx) (*Claim, error) {
+	claim, err := inTx(ctx, s.db, func(tx *sql.Tx) (*Claim, error) {
 		now := s.now().UnixMilli()
 		if err := requireActive(ctx, tx, actor, now); err != nil {
 			return nil, err
@@ -134,4 +134,9 @@ func (s *Store) ResumeTask(ctx context.Context, actor Actor, in ResumeTaskInput)
 		}
 		return &Claim{TaskDetail: detail, Token: replacement}, nil
 	})
+	var commit *transactionCommitError
+	if errors.As(err, &commit) {
+		return nil, fault("COMMIT_UNKNOWN", "Replay the same recovery ticket to reconcile the result.")
+	}
+	return claim, err
 }

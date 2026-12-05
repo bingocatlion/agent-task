@@ -71,6 +71,102 @@ func (tx commitFaultTx) Commit() error {
 	return io.ErrUnexpectedEOF
 }
 
+func TestResumeTask_ReusesTicketWhenCommitOutcomeIsUnknown(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		committed bool
+	}{{"committed", true}, {"rolled back", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			// given
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "hub.sqlite")
+			live, err := Open(path, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = live.Close() })
+			if err := live.Init(ctx); err != nil {
+				t.Fatal(err)
+			}
+			const ownerKey = "fixture-recovery-commit-owner-key"
+			owner, err := live.Authenticate(ctx, ownerKey, ownerKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := live.CreateProject(ctx, owner, Project{ID: "demo"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := live.CreateTasks(ctx, owner, CreateTasksInput{Project: "demo", RequestID: "fixture-task",
+				Tasks: []BatchTaskDraft{{Ref: "work", TaskDraft: TaskDraft{Title: "Recover work"}}}}); err != nil {
+				t.Fatal(err)
+			}
+			agent, err := live.CreateAgent(ctx, owner, AgentInput{Project: "demo", Name: "Worker", Scope: "write"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			worker, err := live.Authenticate(ctx, agent.Token, ownerKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim, err := live.ClaimNext(ctx, worker, ClaimInput{Project: "demo", RequestID: "initial-lease"})
+			if err != nil || claim == nil {
+				t.Fatalf("initial lease: %v", err)
+			}
+			ticket, err := live.PrepareResume(ctx, worker, PrepareResumeInput{Project: "demo", TaskID: claim.ID,
+				LeaseGeneration: claim.LeaseGeneration, RequestID: "fixture-ticket"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := ResumeTaskInput{Project: "demo", TaskID: claim.ID, RecoveryToken: ticket.RecoveryToken}
+			canceled, cancel := context.WithCancel(ctx)
+			defer cancel()
+			dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_pragma=foreign_keys(1)&_txlock=immediate"}
+			faultDB := sql.OpenDB(&commitFaultConnector{dsn: dsn.String(), cancel: cancel, commitData: tc.committed})
+			t.Cleanup(func() { _ = faultDB.Close() })
+			broken := *live
+			broken.db = faultDB
+
+			// when
+			uncertain, err := broken.ResumeTask(canceled, worker, in)
+
+			// then
+			if fault := PublicFault(err); fault.Code != "COMMIT_UNKNOWN" || uncertain != nil || canceled.Err() == nil {
+				t.Fatalf("uncertain recovery returned %s, want COMMIT_UNKNOWN without a claim", fault.Code)
+			}
+			before, err := live.GetTask(ctx, owner, "demo", claim.ID)
+			wantGeneration := claim.LeaseGeneration
+			if tc.committed {
+				wantGeneration++
+			}
+			if err != nil || before.LeaseGeneration != wantGeneration {
+				t.Fatalf("unexpected lease generation after injected commit: %d, %v", before.LeaseGeneration, err)
+			}
+			recovered, err := live.ResumeTask(ctx, worker, in)
+			if err != nil || recovered == nil || recovered.Token == "" || recovered.Token == claim.Token ||
+				recovered.LeaseGeneration != claim.LeaseGeneration+1 || recovered.Attempt != claim.Attempt {
+				t.Fatalf("original ticket did not recover the next generation: %v", err)
+			}
+			replayed, err := live.ResumeTask(ctx, worker, in)
+			if err != nil || replayed == nil || replayed.Token != recovered.Token || replayed.LeaseGeneration != recovered.LeaseGeneration {
+				t.Fatalf("second recovery did not resolve the same claim: %v", err)
+			}
+			page, err := live.Events(ctx, owner, "demo", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := 0
+			for _, item := range page.Items {
+				if item.Kind == "task_resumed" {
+					count++
+				}
+			}
+			if count != 1 {
+				t.Fatalf("expected one recovery event, got %d", count)
+			}
+		})
+	}
+}
+
 func TestPutDocument_ReconcilesCanceledResponseWithoutAnotherRevision(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "hub.sqlite")

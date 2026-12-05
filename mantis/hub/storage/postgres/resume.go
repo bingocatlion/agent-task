@@ -109,6 +109,9 @@ func (p *taskStore) Resume(ctx context.Context, in storage.TaskAccess, token str
 		lease, err = resumeTaskInTx(ctx, tx, in, agent, token, replacement, now)
 		return err
 	})
+	if errors.Is(err, errUnknownTaskCommit) {
+		return nil, claimFault("COMMIT_UNKNOWN", "Replay the same recovery ticket to reconcile the result.")
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -55,7 +55,7 @@ func (s *TenantStore) PublishRuntimeGraph(ctx context.Context, ref storage.Runti
 	if err != nil {
 		return empty, err
 	}
-	out, err := runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.GraphPublication, error) {
+	out, err := runRuntimeReceiptCommand(ctx, s, ref.Tenant, artifact.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.GraphPublication, error) {
 		project, err := ownerProject(ctx, tx.snapshot, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
@@ -70,7 +70,6 @@ func (s *TenantStore) PublishRuntimeGraph(ctx context.Context, ref storage.Runti
 		if !sameGraphBuild(row.GraphBuild, build) {
 			return empty, graphBuildConflict()
 		}
-		receipts := knowledgeReceipts{tx: tx}
 		if saved, found, err := request.Find(ctx, receipts.Find); err != nil || found {
 			return saved, err
 		}

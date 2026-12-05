@@ -6039,3 +6039,17 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c10`。独立 Hub 压缩包 SHA-256 为 `92a95fef6135c24ac31a20ec223d66b53551b23c0d0f2f8d0c9959481bbe7263`。本地签名未经过 Apple 公证。跨平台安装及托管发布条件继续由 8.6 跟踪。
 
 复验入口为 `make mantis-package-desktop`、`python3 e2e/mantis/desktop-package.py <已安装的 Mantis.app>` 和 `e2e/mantis/hub-realtime-ui.mjs`。
+
+## ScyllaDB 分支与图谱命令断连验收
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17，CQL 004，同机三成员 TLS、RF3，两个独立 CQL 会话。修复前，分支清单经 CQL 条件写入成功，第二会话推进租户根后，丢失应答的原调用仍返回 `COMMIT_UNKNOWN`。修复后，从新根只读恢复原回执，复核当前 Owner 权限和请求摘要。查不到回执时保留提交结果未知。
+
+| 注入点 | 实测结果 |
+| --- | --- |
+| 分支清单 | 条件写入前断连返回 `COMMIT_UNKNOWN`，清单版本为 0，项目游标保持。写入后断连返回原版本、默认分支和观察时间。同键更改分支列表返回 `CONFLICT`。 |
+| 分支授权 | 原授权提交后，另一会话撤销该授权。原调用及跨会话重放返回首次授权结果，Agent 仍看不到被撤销的分支。 |
+| 图谱准备与失败 | 返回原构建 ID、固定的提交及输入对应的失败原因。同键改变失败原因返回 `CONFLICT`。 |
+| 图谱发布 | 恢复原快照与首次发布的 `Current`。默认分支指向另一会话后来发布的快照，读取正文与新产物一致。 |
+| 项目事件 | 五次应答丢失均恢复原回执，第二会话重放逐值一致。项目仅有八条预期事件，包括后续授权撤销、分支观察和新图谱发布。 |
+
+复验入口为 `TestLiveScyllaTenantReconcilesGraphCommandsAfterHeadAdvances`。同轮另外三项原生真库用例通过，覆盖授权并发、构建之前的分支变更，以及加密发布和历史查询。`e2e/mantis/scylladb-team-atomicity.sh --storage-contract` 在同机三成员运行双 Hub HTTP 合同，7 通过、0 失败、0 跳过。Go 全量测试、构建、vet、存储竞态和带集成标签的变更 lint 通过。2.2 和 2.3 继续跟踪其余命令及企业通知送达。

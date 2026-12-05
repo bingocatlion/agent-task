@@ -75,7 +75,7 @@ func (s *TenantStore) ApplyRuntimeRefPolicy(ctx context.Context, ref storage.Run
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	key := command.ReceiptKey(ref.Project)
 	policy := command.Policy
-	out, err := runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.RuntimeRefPolicy, error) {
+	out, err := runRuntimeReceiptCommand(ctx, s, ref.Tenant, command.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.RuntimeRefPolicy, error) {
 		project, err := ownerProject(ctx, tx.snapshot, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
@@ -83,7 +83,6 @@ func (s *TenantStore) ApplyRuntimeRefPolicy(ctx context.Context, ref storage.Run
 		if err := requireRuntimeRepository(ctx, tx.snapshot, ref); err != nil {
 			return empty, err
 		}
-		receipts := knowledgeReceipts{tx: tx}
 		saved, found, err := storage.FindRefPolicyReceipt(ctx, receipts, key, ref.RepositoryID, fingerprint)
 		if err != nil || found {
 			return saved, err

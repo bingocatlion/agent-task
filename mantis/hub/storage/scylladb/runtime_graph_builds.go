@@ -65,7 +65,7 @@ func (s *TenantStore) PrepareRuntimeGraph(ctx context.Context, ref storage.Runti
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	id := "graphjob_" + rand.Text()
-	out, err := runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.GraphBuild, error) {
+	out, err := runRuntimeReceiptCommand(ctx, s, ref.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.GraphBuild, error) {
 		project, err := ownerProject(ctx, tx.snapshot, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
@@ -73,7 +73,7 @@ func (s *TenantStore) PrepareRuntimeGraph(ctx context.Context, ref storage.Runti
 		if err := requireRuntimeRepository(ctx, tx.snapshot, ref); err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, knowledgeReceipts{tx}, func(input storage.GraphBuildInput) (storage.GraphBuild, error) {
+		return in.Record(ctx, receipts, func(input storage.GraphBuildInput) (storage.GraphBuild, error) {
 			inventory, err := readRuntimeBranchInventory(ctx, tx.snapshot, ref)
 			if err != nil {
 				return empty, err
@@ -191,7 +191,7 @@ func (s *TenantStore) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeR
 		return empty, runtimeFault("VALIDATION", "Supply a valid repository, graph build identifier and failure code.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	out, err := runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.GraphBuild, error) {
+	out, err := runRuntimeReceiptCommand(ctx, s, ref.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.GraphBuild, error) {
 		project, err := ownerProject(ctx, tx.snapshot, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
@@ -199,7 +199,7 @@ func (s *TenantStore) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeR
 		if err := requireRuntimeRepository(ctx, tx.snapshot, ref); err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, knowledgeReceipts{tx}, graphRepositoryRef(ref), id, func() (storage.GraphBuild, error) {
+		return in.Record(ctx, receipts, graphRepositoryRef(ref), id, func() (storage.GraphBuild, error) {
 			row, err := readRuntimeGraphBuild(ctx, tx.snapshot, ref, id)
 			if err != nil || row.State != "building" {
 				return row.GraphBuild, err

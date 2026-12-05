@@ -98,7 +98,7 @@ func (s *TenantStore) PublishRuntimeBranchObservation(ctx context.Context, ref s
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	key := cmd.ReceiptKey(ref.Project)
-	out, err := runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.RuntimeBranchInventory, error) {
+	out, err := runRuntimeReceiptCommand(ctx, s, ref.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.RuntimeBranchInventory, error) {
 		project, err := ownerProject(ctx, tx.snapshot, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
@@ -106,7 +106,6 @@ func (s *TenantStore) PublishRuntimeBranchObservation(ctx context.Context, ref s
 		if err := requireRuntimeRepository(ctx, tx.snapshot, ref); err != nil {
 			return empty, err
 		}
-		receipts := knowledgeReceipts{tx: tx}
 		saved, found, err := storage.FindBranchInventoryReceipt(ctx, receipts, key, ref.RepositoryID, cmd.Fingerprint)
 		if err != nil || found {
 			return saved, err

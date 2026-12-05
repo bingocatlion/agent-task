@@ -148,7 +148,8 @@ func command(ctx context.Context, name string, args []string) error {
 	reviewRevision := flags.Int("expected-submission-revision", 0, "Review the inspected submission revision")
 	reviewRequest := flags.String("review-request-id", "", "Stable request ID for retrying a review")
 	linkRequest := flags.String("repository-request-id", "", "Stable request ID for retrying a repository link")
-	registrationRequest := flags.String("registration-request-id", "", "Stable request ID for retrying a registration submission, decision or claim")
+	projectRequest := flags.String("project-request-id", "", "Stable request ID for retrying project creation")
+	registrationRequest := flags.String("registration-request-id", "", "Stable request ID for retrying enrollment issuance or a registration submission, decision or claim")
 	credentialRequest := flags.String("credential-request-id", "", "Stable request ID for retrying credential issuance, rotation, renewal or revocation")
 	agentRequest := flags.String("agent-request-id", "", "Stable request ID for retrying Agent creation")
 	if err := flags.Parse(args); err != nil {
@@ -166,7 +167,7 @@ func command(ctx context.Context, name string, args []string) error {
 	p := url.PathEscape(*project)
 	switch name {
 	case "project":
-		err = c.call(ctx, http.MethodPost, "/projects", hub.Project{ID: *project, UnblockOn: *unblock}, &result)
+		err = c.call(ctx, http.MethodPost, "/projects", hub.Project{ID: *project, UnblockOn: *unblock, RequestID: *projectRequest}, &result)
 	case "agent":
 		err = c.call(ctx, http.MethodPost, "/agents", hub.AgentInput{Project: *project, Name: *agentName, Scope: *scope, RequestID: *agentRequest}, &result)
 	case "enrollment":
@@ -174,7 +175,7 @@ func command(ctx context.Context, name string, args []string) error {
 		if *requireApproval {
 			path += "/approval"
 		}
-		err = c.call(ctx, http.MethodPost, path, hub.AgentInput{Project: *project, Scope: *scope}, &result)
+		err = c.call(ctx, http.MethodPost, path, hub.AgentInput{Project: *project, Scope: *scope, RequestID: *registrationRequest}, &result)
 	case "enroll":
 		if *code == "" {
 			*code = os.Getenv("MANTIS_ENROLL_CODE")

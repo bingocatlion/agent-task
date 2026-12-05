@@ -550,8 +550,8 @@ export function createHubApi(http: HttpClient) {
       http.json<HubIdentity>(`${api}/whoami`, options),
     projects: (options?: CallOptions) =>
       http.json<HubProject[]>(`${api}/projects`, options),
-    createProject: (input: HubProject) =>
-      http.json<HubProject>(`${api}/projects`, { method: "POST", json: input }),
+    createProject: (input: HubProject, requestId?: string) =>
+      http.json<HubProject>(`${api}/projects`, { method: "POST", json: { ...input, request_id: requestId } }),
     projectSnapshot: (project: string, options?: CallOptions) =>
       http.json<HubProjectSnapshot>(`${projectPath(project)}/snapshot`, options),
     streamProjectEvents: (project: string, after: number, options?: CallOptions) =>
@@ -597,8 +597,10 @@ export function createHubApi(http: HttpClient) {
       http.json<HubAgent[]>(`${projectPath(project)}/agents`, options),
     createAgent: (project: string, name: string, scope: HubAgentScope, requestId?: string) =>
       http.json<HubIssuedAgent>(`${api}/agents`, { method: "POST", json: { project, name, scope, request_id: requestId } }),
-    createApprovalEnrollment: (project: string, scope: HubAgentScope) =>
-      http.json<HubEnrollmentCode>(`${api}/agents/enrollment/approval`, { method: "POST", json: { project, scope } }),
+    createEnrollment: (project: string, scope: HubAgentScope, requestId?: string) =>
+      http.json<HubEnrollmentCode>(`${api}/agents/enrollment`, { method: "POST", json: { project, scope, request_id: requestId } }),
+    createApprovalEnrollment: (project: string, scope: HubAgentScope, requestId?: string) =>
+      http.json<HubEnrollmentCode>(`${api}/agents/enrollment/approval`, { method: "POST", json: { project, scope, request_id: requestId } }),
     agentRegistrations: (project: string, options?: CallOptions) =>
       http.json<HubAgentRegistration[]>(`${projectPath(project)}/registrations`, options),
     decideRegistration: (project: string, id: string, decision: "approve" | "reject", requestId?: string) =>

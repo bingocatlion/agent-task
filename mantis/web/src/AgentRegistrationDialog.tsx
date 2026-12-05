@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import { MantisSdkError } from "@mantis/sdk";
 import type { HubAgentRegistration, HubAgentScope, HubApi, HubEnrollmentCode } from "@mantis/sdk";
 
 const stateLabels: Record<HubAgentRegistration["state"], string> = {
@@ -25,6 +26,7 @@ export function AgentRegistrationDialog({ api, project, eventHead, close }: {
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const decisionRequests = useRef(new Map<string, string>());
+  const invitationRequests = useRef(new Map<string, string>());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -61,6 +63,24 @@ export function AgentRegistrationDialog({ api, project, eventHead, close }: {
     });
   }
 
+  function issueInvitation() {
+    void run(async () => {
+      const key = `${project}/${scope}`;
+      const requestId = invitationRequests.current.get(key) ?? crypto.randomUUID();
+      invitationRequests.current.set(key, requestId);
+      setInvitation(undefined);
+      try {
+        setInvitation(await api.createApprovalEnrollment(project, scope, requestId));
+        invitationRequests.current.delete(key);
+      } catch (failure) {
+        if (failure instanceof MantisSdkError && failure.code === "CONFLICT") {
+          invitationRequests.current.delete(key);
+        }
+        throw failure;
+      }
+    });
+  }
+
   return (
     <Dialog open onClose={busy ? undefined : close} fullWidth maxWidth="sm" aria-labelledby="agent-registration-title">
       <DialogTitle id="agent-registration-title">Agent 注册审批</DialogTitle>
@@ -73,10 +93,7 @@ export function AgentRegistrationDialog({ api, project, eventHead, close }: {
               {Object.entries(scopeLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
             </TextField>
             <Button variant="contained" sx={{ flexShrink: 0 }} disabled={busy}
-              onClick={() => void run(async () => {
-                setInvitation(undefined);
-                setInvitation(await api.createApprovalEnrollment(project, scope));
-              })}>
+              onClick={issueInvitation}>
               生成注册码
             </Button>
           </Stack>

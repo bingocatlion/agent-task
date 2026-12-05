@@ -73,6 +73,7 @@ type RuntimeRegistration struct {
 // RuntimeRegistrations owns invitation redemption and approval as atomic commands.
 type RuntimeRegistrations interface {
 	CreateRuntimeEnrollment(context.Context, RuntimeEnrollmentDraft) (time.Time, error)
+	CreateRuntimeEnrollmentWithReceipt(context.Context, RuntimeEnrollmentIssuance) (RuntimeIssuedEnrollment, error)
 	EnrollRuntimeAgent(context.Context, RuntimeEnrollmentUse) (RuntimeActor, time.Time, error)
 	BeginRuntimeRegistration(context.Context, RuntimeRegistrationSubmission) (RegistrationReference, error)
 	ListRuntimeRegistrations(context.Context, ProjectKey, string) ([]RuntimeRegistration, error)

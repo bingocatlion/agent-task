@@ -193,6 +193,16 @@ async function verifyAgentCreation(writer, peer) {
   console.log('Two ScyllaDB Hubs recovered original Agent and Reviewer credentials and refused a rotated primary during grace');
 }
 
+async function verifyProjectCreation(writer, peer) {
+  const input = {id: 'keyed-project', request_id: 'project-original'};
+  const original = await loseOwnerResponse(writer, '/projects', input, result => result?.id === input.id);
+  assert.deepEqual(await tool(peer, owner, 'create_project', {...input, deps_unblock_on: 'review'}), original);
+  assert.equal((await request(peer, '/projects', {...input, deps_unblock_on: 'done'}, owner, 409)).code, 'CONFLICT');
+  const events = await request(writer, `/projects/${input.id}/events?after=0`);
+  assert.equal(events.items.filter(event => event.kind === 'project_created').length, 1);
+  console.log('Two ScyllaDB Hubs replayed project creation after response loss and published one event');
+}
+
 async function verifyChecklistImportReceipts(writer, peer) {
   const project = 'checklist-receipts';
   await request(writer, '/projects', {id: project});
@@ -478,6 +488,7 @@ try {
   await verifyCredentialActivity(a.url, b.url);
   await verifyProjectGrants(a.url, b.url);
   await verifyAgentCreation(a.url, b.url);
+  await verifyProjectCreation(a.url, b.url);
   await verifyChecklistImportReceipts(a.url, b.url);
   await verifyRulePublishing(a.url, b.url, workers[0].token, binding.id, task.id);
   const reviewer = await request(a.url, '/reviewers', { project, name: 'Verifier' });

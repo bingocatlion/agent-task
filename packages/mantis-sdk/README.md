@@ -6,6 +6,8 @@
 
 签发独立凭证时，可向 `hub.issueAgentCredential` 传入最后一个可选参数 `requestId`，或在 `hub.issueResourceCredential` 的输入中提供 `request_id`。中断后以相同的 Owner 凭证、请求 ID 和参数重试，恢复仍有效的原凭证。
 
+`hub.createProject`、`hub.createEnrollment` 和 `hub.createApprovalEnrollment` 接受可选的 `requestId`。响应中断后，用原参数和请求 ID 重试。注册码只可由原 Owner 凭证取回，并且必须尚未使用且仍有效。
+
 ## 接入浏览器
 
 ```ts

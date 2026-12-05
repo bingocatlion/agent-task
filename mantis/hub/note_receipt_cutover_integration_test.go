@@ -86,7 +86,14 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	const secondaryProject = "permissions"
-	if _, err := live.CreateProject(ctx, owner, Project{ID: secondaryProject}); err != nil {
+	sourceProject := Project{ID: secondaryProject, RequestID: "source-project-creation"}
+	sourceProjectResult, err := live.CreateProject(ctx, owner, sourceProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceEnrollment := AgentInput{Project: secondaryProject, Scope: "read", RequestID: "source-enrollment-issuance"}
+	sourceEnrollmentResult, err := live.CreateApprovalEnrollment(ctx, owner, sourceEnrollment)
+	if err != nil {
 		t.Fatal(err)
 	}
 	sourceChecklist := ImportInput{Project: secondaryProject, Change: "source-checklist", RequestID: "source-checklist-original",
@@ -181,6 +188,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["checklist_import_receipts"] != 2 {
 		t.Fatalf("missing imported checklist receipt header or fragment: %v", stage.Copied["checklist_import_receipts"])
 	}
+	if stage.Copied["provisioning_receipts"] != 2 {
+		t.Fatalf("expected both provisioning receipts, got %d", stage.Copied["provisioning_receipts"])
+	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -200,6 +210,11 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	if original, err := runtime.createProject(ctx, pgOwner, sourceProject); err != nil || original != sourceProjectResult {
+		t.Fatalf("PostgreSQL changed the original SQLite project: %v", err)
+	}
+	recoveredEnrollment, err := runtime.CreateApprovalEnrollment(ctx, pgOwner, sourceEnrollment)
+	assertEnrollmentReceipt(t, recoveredEnrollment, sourceEnrollmentResult, err)
 	if replayed, err := runtime.putProjectGrant(ctx, pgOwner, sourceGrant); err != nil || replayed != granted {
 		t.Fatalf("PostgreSQL did not recover the SQLite grant: %+v (%v)", replayed, err)
 	}
@@ -320,7 +335,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	t.Cleanup(db.Close)
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (
-		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation')
+		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation','faulted-project-creation','faulted-enrollment-issuance')
 		AND NOT (request_id='faulted-checklist-import' AND kind='checklist-import'))`); err != nil {
 		t.Fatal(err)
 	}
@@ -545,7 +560,34 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		Scan(&taskRows, &planRows, &receiptRows, &checklistEvents); err != nil || taskRows != 0 || planRows != 0 || receiptRows != 0 || checklistEvents != 1 {
 		t.Fatalf("failed checklist publication left partial state: tasks=%d plans=%d receipt rows=%d events=%d (%v)", taskRows, planRows, receiptRows, checklistEvents, err)
 	}
+	nativeProject := Project{ID: "native-provisioning", UnblockOn: "done", RequestID: "faulted-project-creation"}
+	if _, err := runtime.createProject(ctx, pgOwner, nativeProject); err == nil {
+		t.Fatal("a rejected receipt committed the project")
+	}
+	nativeEnrollment := AgentInput{Project: secondaryProject, Scope: "write", RequestID: "faulted-enrollment-issuance"}
+	if result, err := runtime.CreateEnrollment(ctx, pgOwner, nativeEnrollment); err == nil || result.Code != "" {
+		t.Fatal("a rejected receipt committed or disclosed the invitation")
+	}
+	var partialProjects, partialGrants, partialEnrollments, provisioningEvents int
+	if err := db.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM mantis.projects WHERE tenant_id=$1 AND id=$2),
+		(SELECT count(*) FROM mantis.project_grants WHERE tenant_id=$1 AND project_id=$2),
+		(SELECT count(*) FROM mantis.agent_enrollments WHERE tenant_id=$1 AND project_id=$3),
+		(SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id IN ($2,$3) AND kind IN ('project_created','enrollment_issued'))`,
+		tenant, nativeProject.ID, secondaryProject).Scan(&partialProjects, &partialGrants, &partialEnrollments, &provisioningEvents); err != nil ||
+		partialProjects != 0 || partialGrants != 0 || partialEnrollments != 1 || provisioningEvents != 2 {
+		t.Fatalf("failed provisioning left state or events: projects=%d grants=%d enrollments=%d events=%d (%v)",
+			partialProjects, partialGrants, partialEnrollments, provisioningEvents, err)
+	}
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT test_fail_note_receipt`); err != nil {
+		t.Fatal(err)
+	}
+	nativeProjectResult, err := runtime.createProject(ctx, pgOwner, nativeProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeEnrollmentResult, err := runtime.CreateEnrollment(ctx, pgOwner, nativeEnrollment)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := runtime.revokeCredential(ctx, pgOwner, nativeRotationAgent.ID, nativeRevoked.TokenID, nativeRevoke); err != nil {
@@ -608,6 +650,15 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, pair := range []struct{ input, expected Project }{{sourceProject, sourceProjectResult}, {nativeProject, nativeProjectResult}} {
+		if original, err := restored.CreateProject(ctx, restoredOwner, pair.input); err != nil || original != pair.expected {
+			t.Fatalf("returned SQLite changed a provisioning project: %v", err)
+		}
+	}
+	recoveredEnrollment, err = restored.CreateApprovalEnrollment(ctx, restoredOwner, sourceEnrollment)
+	assertEnrollmentReceipt(t, recoveredEnrollment, sourceEnrollmentResult, err)
+	recoveredEnrollment, err = restored.CreateEnrollment(ctx, restoredOwner, nativeEnrollment)
+	assertEnrollmentReceipt(t, recoveredEnrollment, nativeEnrollmentResult, err)
 	if replayed, err := restored.putProjectGrant(ctx, restoredOwner, sourceGrant); err != nil || replayed != granted {
 		t.Fatalf("returned SQLite changed the original grant receipt: %+v (%v)", replayed, err)
 	}
@@ -901,6 +952,13 @@ func assertCreatedAgentReceipt(t *testing.T, got, want IssuedAgent, err error) {
 	if err != nil || got.ID != want.ID || got.Token != want.Token || got.Scope != want.Scope ||
 		got.Reviewer != want.Reviewer || !got.Expires.Equal(want.Expires) {
 		t.Fatalf("cutover changed the original Agent creation response: %v", err)
+	}
+}
+
+func assertEnrollmentReceipt(t *testing.T, got, want EnrollCode, err error) {
+	t.Helper()
+	if err != nil || want.Code == "" || got.Code != want.Code || !got.Expires.Equal(want.Expires) {
+		t.Fatalf("the original enrollment code and expiry were not recovered: %v", err)
 	}
 }
 

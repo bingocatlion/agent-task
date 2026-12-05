@@ -185,6 +185,7 @@ type RuntimeCommandStore interface {
 	BootstrapRuntimeOwner(context.Context, string, string) error
 	ReportRuntimeIdentity(context.Context, string, string, RuntimePresence) (RuntimeIdentityReport, error)
 	CreateRuntimeProject(context.Context, ProjectKey, string, string) (RuntimeProject, error)
+	CreateRuntimeProjectWithReceipt(context.Context, ProjectKey, string, ProjectCreationCommand) (RuntimeProject, error)
 	CreateRuntimeAgent(context.Context, RuntimeAgentDraft) (RuntimeActor, time.Time, error)
 	CreateRuntimeAgentWithReceipt(context.Context, RuntimeAgentCreation) (RuntimeIssuedCredential, error)
 	RevokeRuntimeAgent(context.Context, string, string, string) error

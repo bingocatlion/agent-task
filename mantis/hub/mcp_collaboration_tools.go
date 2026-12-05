@@ -22,7 +22,7 @@ type auditQuery struct {
 }
 
 func registerCollaborationTools(r *mcpRegistry, s *Store) {
-	tool(r, ownerTool, "create_project", "Create a Hub project with its prerequisite policy.", s.CreateProject)
+	tool(r, ownerTool, "create_project", "Create a Hub project with its prerequisite policy. Reuse request_id to recover the original project.", s.CreateProject)
 	tool(r, readerTool, "list_changes", "List the imported changes for a project.", func(ctx context.Context, a Actor, in projectRef) ([]Plan, error) {
 		return s.Plans(ctx, a, in.Project)
 	})

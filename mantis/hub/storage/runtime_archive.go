@@ -22,6 +22,7 @@ type RuntimeArchive struct {
 	CredentialIssuances []RuntimeArchiveEncryptedReceipt
 	CredentialLifecycle []RuntimeArchiveReceipt `json:",omitempty"`
 	ChecklistReceipts   []RuntimeArchiveReceipt `json:"-"`
+	ProvisionReceipts   []RuntimeArchiveReceipt `json:"-"`
 	RepositoryReceipts  []RuntimeArchiveReceipt `json:",omitempty"`
 	Execution           RuntimeArchiveExecution
 	History             RuntimeArchiveHistory

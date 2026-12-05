@@ -780,10 +780,17 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     return {pendingPath, reviewedPath, apply, review, badApply, reviewInput, pending, reviewed, audit}
   }
 
-  async function seedRegistrationCutover(source, owner, project, prefix = '') {
+  async function seedRegistrationCutover(source, owner, project, prefix = '', unusedRequestID) {
     const route = '/agents/registrations', inbox = `/projects/${project}/registrations`
     const invite = approval => api(source, '/agents/enrollment' + (approval ? '/approval' : ''), owner, {project, scope: 'read'})
-    const unused = await invite(false), consumed = await invite(false)
+    const unusedInput = {project, scope: 'read', request_id: unusedRequestID}
+    const unused = await api(source, '/agents/enrollment', owner, unusedInput)
+    const consumed = await invite(false)
+    if (unusedRequestID) {
+      const replayed = await api(source, '/agents/enrollment', owner, unusedInput)
+      assert.ok(unused.code && isDeepStrictEqual(replayed, unused), 'MongoDB changed the original invitation')
+      assert.equal((await api(source, '/agents/enrollment/approval', owner, unusedInput, 409)).code, 'CONFLICT')
+    }
     await api(source, '/agents/enroll', '', {code: consumed.code, name: 'Already enrolled'})
     const submit = async (key, name, decision) => {
       const {code} = await invite(true)
@@ -804,7 +811,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const rejected = await submit('rejected', 'Rejected registration', 'reject')
     await api(source, `${route}/claim`, '', rotated.claim, 409)
     const history = await api(source, inbox, owner)
-    return {route, inbox, unused, consumed, pending, claimed, rotated, rejected, active, history}
+    return {route, inbox, unused, unusedInput, consumed, pending, claimed, rotated, rejected, active, history}
   }
 
   async function verifyRegistrationCutover(target, owner, worker, project, registration) {
@@ -859,6 +866,19 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
 
   async function verifyReadyTarget() {
     const readyTenant = 'ready-check-team', readyProject = 'ready-project', readyOperation = 'ready-operation'
+    const previousRunnerRetryHub = process.env.MANTIS_MONGO_RUNNER_RETRY_PREVIOUS_HUB
+    const previousRunnerHub = previousRunnerRetryHub ?? process.env.MANTIS_MONGO_RUNNER_PREVIOUS_HUB
+    const previousRegistrationHub = previousRunnerHub ?? process.env.MANTIS_MONGO_REGISTRATIONS_PREVIOUS_HUB
+    const previousConflictHub = previousRegistrationHub ?? process.env.MANTIS_MONGO_CONFLICTS_PREVIOUS_HUB
+    const previousGraphHub = previousConflictHub ?? process.env.MANTIS_MONGO_GRAPHS_PREVIOUS_HUB
+    const previousPlanHub = previousGraphHub ?? process.env.MANTIS_MONGO_PLANS_PREVIOUS_HUB
+    const previousModernHub = previousPlanHub ?? process.env.MANTIS_MONGO_RULES_PREVIOUS_HUB
+    const previousLegacyHub = previousModernHub ?? process.env.MANTIS_MONGO_LEGACY_RULES_PREVIOUS_HUB
+    const previousRetentionHub = previousLegacyHub ?? process.env.MANTIS_MONGO_RETENTION_PREVIOUS_HUB
+    const previousFilesHub = previousRetentionHub ?? process.env.MANTIS_MONGO_FILES_PREVIOUS_HUB
+    const previousMemoryHub = previousFilesHub ?? process.env.MANTIS_MONGO_MEMORY_PREVIOUS_HUB
+    const previousDocumentHub = previousMemoryHub ?? process.env.MANTIS_MONGO_DOCUMENT_PREVIOUS_HUB
+    const previousActivationHub = previousDocumentHub ?? process.env.MANTIS_MONGO_ACTIVATION_PREVIOUS_HUB
     const owner = randomBytes(24).toString('hex')
     const targetKey = join(work, 'ready-postgres-content-keys.json')
     writeFileSync(targetKey, JSON.stringify({active: 'destination', keys: {destination: randomBytes(32).toString('base64')}}), {mode: 0o600})
@@ -872,7 +892,9 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const workerDraft = {project: readyProject, name: 'Existing migration worker', scope: 'write', request_id: 'mongo-original-agent'}
     const worker = await api(source, '/agents', owner, workerDraft)
     const reviewProject = 'migrated-review-scope'
-    await api(source, '/projects', owner, {id: reviewProject})
+    const provisioningProject = {id: reviewProject, request_id: previousActivationHub ? undefined : 'mongo-project-original'}
+    const projectOriginal = await api(source, '/projects', owner, provisioningProject)
+    if (!previousActivationHub) assert.deepEqual(await api(source, '/projects', owner, provisioningProject), projectOriginal)
     const mongoChecklist = {project: reviewProject, change: 'source-checklist-receipt', request_id: 'mongo-checklist-original',
       entries: [{key: '1.1', title: 'Keep completed source task', fingerprint: createHash('sha256').update('Keep completed source task').digest('hex'), done: true}]}
     const mongoChecklistTasks = await api(source, '/openspec/import', owner, mongoChecklist)
@@ -913,7 +935,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual([firstDoc.version, latestDoc.version, taskDoc.version], [1, 2, 1])
     const openSpec = await seedPlanCutover(source, owner, readyProject)
     const planConflicts = await seedPlanConflictCutover(source, owner, readyProject, openSpec)
-    const registration = await seedRegistrationCutover(source, owner, readyProject)
+    const registration = await seedRegistrationCutover(source, owner, readyProject, '', previousActivationHub ? undefined : 'mongo-invite-original')
     const memoryRef = {project: readyProject, scope: 'project', key: 'cutover/repair-guide'}
     const firstMemory = {...memoryRef, body: 'Retired original guidance', request_id: 'memory-before-first', expected_version: 0}
     await api(source, '/memory', worker.token, firstMemory)
@@ -1018,19 +1040,6 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(inspected.graph_content_keys, 1)
     assert.equal(inspected.graph_publication_receipts, 3)
     assert.equal(inspected.agent_presence, 1)
-    const previousRunnerRetryHub = process.env.MANTIS_MONGO_RUNNER_RETRY_PREVIOUS_HUB
-    const previousRunnerHub = previousRunnerRetryHub ?? process.env.MANTIS_MONGO_RUNNER_PREVIOUS_HUB
-    const previousRegistrationHub = previousRunnerHub ?? process.env.MANTIS_MONGO_REGISTRATIONS_PREVIOUS_HUB
-    const previousConflictHub = previousRegistrationHub ?? process.env.MANTIS_MONGO_CONFLICTS_PREVIOUS_HUB
-    const previousGraphHub = previousConflictHub ?? process.env.MANTIS_MONGO_GRAPHS_PREVIOUS_HUB
-    const previousPlanHub = previousGraphHub ?? process.env.MANTIS_MONGO_PLANS_PREVIOUS_HUB
-    const previousModernHub = previousPlanHub ?? process.env.MANTIS_MONGO_RULES_PREVIOUS_HUB
-    const previousLegacyHub = previousModernHub ?? process.env.MANTIS_MONGO_LEGACY_RULES_PREVIOUS_HUB
-    const previousRetentionHub = previousLegacyHub ?? process.env.MANTIS_MONGO_RETENTION_PREVIOUS_HUB
-    const previousFilesHub = previousRetentionHub ?? process.env.MANTIS_MONGO_FILES_PREVIOUS_HUB
-    const previousMemoryHub = previousFilesHub ?? process.env.MANTIS_MONGO_MEMORY_PREVIOUS_HUB
-    const previousDocumentHub = previousMemoryHub ?? process.env.MANTIS_MONGO_DOCUMENT_PREVIOUS_HUB
-    const previousActivationHub = previousDocumentHub ?? process.env.MANTIS_MONGO_ACTIVATION_PREVIOUS_HUB
     let priorVersion, priorStage
     if (previousActivationHub) {
       execFileSync(previousActivationHub, ['init', '-driver', 'postgres'], options)
@@ -1729,6 +1738,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.notEqual(newTask.id, task.id)
     assert.deepEqual(JSON.parse(execFileSync(binary, activate, winnerOptions)), activation)
     const freshHub = await boot('audit', readyTenant, 'postgres', winnerEnv)
+    if (!previousActivationHub) {
+      assert.deepEqual(await api(freshHub, '/projects', owner, provisioningProject), projectOriginal)
+      assert.equal((await api(freshHub, '/projects', owner, {...provisioningProject, deps_unblock_on: 'done'}, 409)).code, 'CONFLICT')
+      const migratedInvite = await mcpTool(freshHub, owner, 'admin_create_enrollment', registration.unusedInput)
+      assert.ok(isDeepStrictEqual(migratedInvite, registration.unused), 'PostgreSQL changed the original MongoDB invitation')
+      console.log('MongoDB-to-PostgreSQL cutover preserved the project creation and encrypted invitation receipts')
+    }
     assert.deepEqual(await api(freshHub, '/openspec/import', owner, mongoChecklist), mongoChecklistTasks)
     assert.equal((await api(freshHub, '/openspec/import', owner, {...mongoChecklist, goal: 'Different plan'}, 409)).code, 'CONFLICT')
     assert.deepEqual(await api(freshHub, '/agents', owner, workerDraft), worker)
@@ -3386,7 +3402,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const sourceConfig = previous ? {...config, MANTIS_MONGODB_DATABASE: 'mantis_return_source_bson_029',
       MANTIS_GRAPH_BLOB_DIR: graphStore('return-original-bson-029')} : config
     const source = await boot(previous ? 'auto' : 'audit', tenant, 'mongodb', sourceConfig, previous)
-    await api(source, '/projects', owner, {id: project, deps_unblock_on: 'done'})
+    const projectInput = {id: project, deps_unblock_on: 'done', request_id: previous ? undefined : 'return-seal-project-original'}
+    const originalProject = await api(source, '/projects', owner, projectInput)
     const taskInput = {project, title: 'Preserve one task across both transfers', request_id: 'return-seal-task'}
     const originalTask = await api(source, '/tasks/create', owner, taskInput)
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'begin', '-operation', operation, '-epoch', '1'], sourceConfig, previous)
@@ -3398,6 +3415,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const sealForward = run(['db-mongo-seal', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     run(['db-mongo-activate', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     const postgres = await boot('audit', tenant, 'postgres', config, previous)
+    const nativeInviteInput = {project, scope: 'read', request_id: 'return-seal-native-enrollment'}
+    const nativeInvite = previous ? null : await api(postgres, '/agents/enrollment', owner, nativeInviteInput)
     const seededCommands = await seedPostgresReturnCommands(postgres, owner, project, originalTask)
     const returnFlags = ['-id', 'seal-return-to-mongo', '-target-id', staged.target_id]
     const expected = epoch => [...returnFlags, '-expected-epoch', String(epoch)]
@@ -3516,6 +3535,15 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const hub = await boot('audit', tenant, 'mongodb', target)
     assert.deepEqual(await api(hub, '/tasks/create', owner, taskInput), originalTask)
     await verifyPostgresReturnCommands(hub, owner, project, seededCommands)
+    if (nativeInvite) {
+      const before = await api(hub, `/projects/${project}/snapshot`, owner)
+      assert.deepEqual(await api(hub, '/projects', owner, projectInput), originalProject)
+      const invitation = await api(hub, '/agents/enrollment', owner, nativeInviteInput)
+      assert.ok(isDeepStrictEqual(invitation, nativeInvite), 'MongoDB changed the original PostgreSQL invitation')
+      assert.equal((await api(hub, '/agents/enrollment/approval', owner, nativeInviteInput, 409)).code, 'CONFLICT')
+      assert.deepEqual(await api(hub, `/projects/${project}/snapshot`, owner), before)
+      console.log('PostgreSQL-to-MongoDB return preserved the original project and native direct invitation receipts')
+    }
     assert.equal((await api(hub, '/tasks/create', owner, {...taskInput, title: 'Conflicting replay'}, 409)).code, 'CONFLICT')
     const newTask = await api(hub, '/tasks/create', owner, {...taskInput, request_id: 'after-activation', title: 'Write after activation'})
     assert.notEqual(newTask.id, originalTask.id)

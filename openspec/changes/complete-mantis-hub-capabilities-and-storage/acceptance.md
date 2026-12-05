@@ -5466,3 +5466,15 @@ SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的共享合同均为 7 项通过、0
 | ScyllaDB 2025.1.17 | 两个真实 Hub 在 REST 提交后断开连接，经另一个 Hub 的 MCP 恢复 70 个任务和超过 256 KiB 的原响应。实时任务仍处于已领取状态，导入事件只有一条。来源归档经 PostgreSQL TLS 暂存后也可重放，当前任务状态保持。 |
 
 四库共享合同各通过 7 项。TypeScript 和 Rust SDK 测试核对原请求 ID、源摘要和有序条目。
+
+## 项目创建与注册码签发回执
+
+2026-12-05（北京时间）。Owner 可为项目创建和 Agent 注册码签发提供 `request_id`。重放取回原项目及依赖解锁策略，或取回原注册码及到期时间。直接注册和须审批注册共用请求键，变更范围或审批模式时拒绝重放。注册码与原 Owner 凭证绑定，已使用或已过期的码无法取回。
+
+| 夹具 | 结果 |
+| --- | --- |
+| SQLite 3.51.2 | 真实提交后取消，第二个 Store 恢复原项目、原注册码及到期时间。等价默认参数可重放。依赖策略、范围、审批模式变化时拒绝重放，错误 Owner 凭证无法解封。复验已消费、已过期和无键重复创建。每个请求只留下一个业务记录、一个事件和一个回执。注册码在库中以摘要和加密回执保存。 |
+| PostgreSQL 16.15 TLS | 注入回执约束失败，确认项目、初始 Owner 授权、注册码摘要及对应事件回滚。SQLite 与 PostgreSQL 双向迁移保留两端各自的项目和注册码回执。 |
+| MongoDB 8.0.32 三成员 TLS | 切主后从 MongoDB 迁往 PostgreSQL，恢复 MongoDB 原生项目和注册码。PostgreSQL 回迁至重新接写的 MongoDB 后，恢复原项目及 PostgreSQL 新签发的注册码。切换审批模式被拒绝，项目游标保持原值。 |
+| ScyllaDB 2025.1.17 | 两个真库 Hub 在 REST 提交后断开响应，用另一个 Hub 的 MCP 恢复原项目。从真实 ScyllaDB 冻结、封存及切换到 PostgreSQL TLS 后继续恢复原项目。重放只保留一个创建事件，变更依赖策略返回冲突。ScyllaDB 当前提供项目创建，Agent 注册码签发仍由支持该能力的后端提供。 |
+| MUI 与客户端 | SQLite 和 PostgreSQL 的 Chromium 测试丢弃已提交的注册码和项目创建响应。浏览器重发同一个请求 ID，CLI 取回同一结果。Go CLI 使用 `-project-request-id` 或 `-registration-request-id`。TypeScript 和 Rust SDK 核对请求 ID 和路由。 |

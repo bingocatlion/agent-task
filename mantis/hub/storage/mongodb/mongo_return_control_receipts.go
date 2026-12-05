@@ -22,7 +22,7 @@ var mongoReturnCredentialReceiptNames = map[string]string{
 	storage.AgentCreationKind:        "agent_creation_receipts",
 }
 
-// StagePostgresReturnControlReceipts preserves credential and writeback idempotency behind the target fence.
+// StagePostgresReturnControlReceipts preserves control command idempotency behind the target fence.
 func (s *Store) StagePostgresReturnControlReceipts(ctx context.Context, targetID string, source storage.MongoReturnControlReceipts) (storage.MongoReturnDataStage, error) {
 	var empty storage.MongoReturnDataStage
 	if err := s.auditMongoReturnTarget(ctx, targetID); err != nil {
@@ -73,6 +73,7 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 		bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{
 			storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
 			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.ChecklistImportKind,
+			storage.ProjectCreationKind, storage.EnrollmentIssuanceKind,
 		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^" + storage.ChecklistImportPartPrefix}}},
@@ -108,7 +109,7 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 				return mongoReturnDataReceipt{}, err
 			}
 			counts[name]++
-		} else if storage.IsChecklistImportReceiptKind(id.Kind) {
+		} else if storage.IsChecklistImportReceiptKind(id.Kind) || storage.IsProvisioningReceiptKind(id.Kind) {
 			if _, found := rows.projects[id.Scope]; !found {
 				var project archivedMongoProject
 				if err := s.findMongoReturnReceiptReference(ctx, projectCollection, id.Scope, &project); err != nil {
@@ -116,8 +117,15 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 				}
 				rows.projects[id.Scope] = project
 			}
-			checklistReceipts = append(checklistReceipts, item)
-			counts["checklist_import_receipts"]++
+			if storage.IsProvisioningReceiptKind(id.Kind) {
+				if err := storage.ValidateProvisioningReceipt(item.CommandKey, item.Receipt); err != nil {
+					return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL provisioning receipt is inconsistent: "+err.Error())
+				}
+				counts["provisioning_receipts"]++
+			} else {
+				checklistReceipts = append(checklistReceipts, item)
+				counts["checklist_import_receipts"]++
+			}
 		} else if strings.HasPrefix(id.Kind, "writeback:") {
 			if err := s.projectMongoReturnWritebackReceipt(ctx, &rows, record); err != nil {
 				return mongoReturnDataReceipt{}, err

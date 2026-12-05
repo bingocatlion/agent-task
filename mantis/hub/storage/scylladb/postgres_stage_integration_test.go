@@ -25,6 +25,14 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 
 	source := &TenantStore{db: newProtectionTestBackend()}
 	key, followingProject := setupRuntimeFixture(t, source)
+	newProject := storage.ProjectKey{Tenant: key.Tenant, Project: "receipt-project"}
+	projectCommand := storage.ProjectCreationCommand{
+		Project: storage.RuntimeProject{ID: newProject.Project, UnblockOn: "done"}, RequestID: "archived-project-creation",
+	}
+	projectOriginal, err := source.CreateRuntimeProjectWithReceipt(ctx, newProject, testOwnerBearer, projectCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
 	creation := storage.RuntimeAgentCreation{RuntimeAgentDraft: storage.RuntimeAgentDraft{ProjectKey: followingProject,
 		OwnerCredential: testOwnerBearer, ID: "archived-reviewer", Name: "Archived reviewer", Scope: "read", Reviewer: true,
 		Credential: "fixture-original-archived-reviewer-credential"}, RequestID: "archive-creation"}
@@ -300,7 +308,7 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 		stage.Copied["scylla_claim_receipts"] != 3 || stage.Copied["scylla_task_receipts"] != 7 ||
 		stage.Copied["scylla_writeback_receipts"] != 1 || stage.Copied["repository_ref_policy_receipts"] != 1 || stage.Deferred["claim-receipts"] != 0 ||
 		stage.Copied["repository_link_receipts"] != 1 ||
-		stage.Copied["checklist_import_receipts"] != 2 ||
+		stage.Copied["checklist_import_receipts"] != 2 || stage.Copied["provisioning_receipts"] != 1 ||
 		stage.Copied["rule_sets"] != 1 || stage.Copied["rule_file_versions"] != 2 || stage.Copied["rule_set_releases"] != 1 ||
 		stage.Copied["rule_set_release_files"] != 1 || stage.Copied["project_rule_sets"] != 2 ||
 		stage.Copied["project_rule_overrides"] != 2 || stage.Copied["rule_grants"] != 2 ||
@@ -311,6 +319,9 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 		t.Fatalf("native source stage missed a business record or its deferred protocol: %+v %v", stage, err)
 	}
 	verifyReceiptStageUpgrade(t, ctx, query, target, projection, freeze.ID, stage)
+	if original, err := target.CreateRuntimeProjectWithReceipt(ctx, newProject, testOwnerBearer, projectCommand); err != nil || original != projectOriginal {
+		t.Fatalf("PostgreSQL did not recover the original ScyllaDB project: %+v (%v)", original, err)
+	}
 	if replayed, err := target.ImportRuntimePlan(ctx, draft); err != nil || len(replayed) != 2 || replayed[0].ID != tasks[0].ID || replayed[0].Status != "todo" {
 		t.Fatalf("PostgreSQL changed the original checklist import response: %+v (%v)", replayed, err)
 	}
@@ -542,7 +553,7 @@ func verifyReceiptStageUpgrade(t *testing.T, ctx context.Context, query *pgx.Con
 	_, err := query.Exec(ctx, `ALTER TABLE mantis.command_receipts DISABLE TRIGGER mantis_staged_write_fence;
 		TRUNCATE mantis.command_receipts;
 		ALTER TABLE mantis.command_receipts ENABLE TRIGGER mantis_staged_write_fence;
-		UPDATE mantis.cutover_target_stage SET copied=copied - ARRAY['scylla_claim_receipts','scylla_task_receipts','scylla_writeback_receipts','repository_ref_policy_receipts','repository_link_receipts','rule_sync_command_receipts','credential_lifecycle_receipts','checklist_import_receipts'],
+		UPDATE mantis.cutover_target_stage SET copied=copied - ARRAY['scylla_claim_receipts','scylla_task_receipts','scylla_writeback_receipts','repository_ref_policy_receipts','repository_link_receipts','rule_sync_command_receipts','credential_lifecycle_receipts','checklist_import_receipts','provisioning_receipts'],
 			deferred=deferred || '{"claim-receipts":3,"command-receipts":7,"writeback-receipts":1}'::jsonb WHERE id=1`)
 	if err != nil {
 		t.Fatal(err)

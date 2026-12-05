@@ -19,12 +19,21 @@ type mcpAgentAdministration struct {
 	events      func(context.Context, Actor, string, int64) (EventPage, error)
 }
 
+type mcpEnrollmentInput struct {
+	projectRef
+	Scope     string `json:"scope,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+	Name      string `json:"name,omitempty"` // Accepted for compatibility with the previous direct tool schema.
+}
+
 func registerAgentAdministrationTools(r *mcpRegistry, service mcpAgentAdministration) {
 	registerAgentCoreTools(r, service.createAgent, service.revoke, service.events)
 	tool(r, ownerTool, "admin_list_agents", "List project Agent identities and credential metadata without tokens.", func(ctx context.Context, a Actor, in projectRef) ([]Presence, error) {
 		return service.listAgents(ctx, a, in.Project)
 	})
-	tool(r, ownerTool, "admin_create_enrollment", "Issue a one-time enrollment code for a project identity.", service.CreateEnrollment)
+	tool(r, ownerTool, "admin_create_enrollment", "Issue a one-time enrollment code. Reuse request_id to recover its original unused code.", func(ctx context.Context, a Actor, in mcpEnrollmentInput) (EnrollCode, error) {
+		return service.CreateEnrollment(ctx, a, AgentInput{Project: in.Project, Scope: in.Scope, RequestID: in.RequestID})
+	})
 	tool(r, ownerTool, "admin_rotate_agent", "Replace one Agent's credential and invalidate the old credential.", func(ctx context.Context, a Actor, in agentRef) (IssuedAgent, error) {
 		out, err := service.rotate(ctx, a, in.AgentID, RotateCredentialInput{})
 		return IssuedAgent{Actor: out.Actor, Token: out.Token, Expires: out.Expires}, err
@@ -46,11 +55,8 @@ func registerAgentCoreTools(r *mcpRegistry, create func(context.Context, Actor, 
 }
 
 func registerEnrollmentAdminTools(r *mcpRegistry, service enrollmentService) {
-	tool(r, ownerTool, "admin_create_approval_enrollment", "Issue a one-time enrollment code that requires approval.", func(ctx context.Context, a Actor, in struct {
-		projectRef
-		Scope string `json:"scope,omitempty"`
-	}) (EnrollCode, error) {
-		return service.CreateApprovalEnrollment(ctx, a, AgentInput{Project: in.Project, Scope: in.Scope})
+	tool(r, ownerTool, "admin_create_approval_enrollment", "Issue a one-time approval enrollment code. Reuse request_id to recover its original unused code.", func(ctx context.Context, a Actor, in mcpEnrollmentInput) (EnrollCode, error) {
+		return service.CreateApprovalEnrollment(ctx, a, AgentInput{Project: in.Project, Scope: in.Scope, RequestID: in.RequestID})
 	})
 	tool(r, ownerTool, "admin_list_registrations", "List pending and recently decided registrations for one project.", func(ctx context.Context, a Actor, in projectRef) ([]AgentRegistration, error) {
 		return service.ListRegistrations(ctx, a, in.Project)

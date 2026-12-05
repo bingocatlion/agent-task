@@ -37,6 +37,7 @@ const cutoverCredentialRotationKinds = "'" + storage.CredentialRotationKind + "'
 const cutoverCredentialIssuanceKinds = "'" + storage.CredentialIssuanceKind + "'"
 const cutoverAgentCreationKinds = "'" + storage.AgentCreationKind + "'"
 const cutoverChecklistReceiptPredicate = "kind='" + storage.ChecklistImportKind + "' OR kind LIKE '" + storage.ChecklistImportPartPrefix + "%'"
+const cutoverProvisioningReceiptKinds = "'" + storage.ProjectCreationKind + "','" + storage.EnrollmentIssuanceKind + "'"
 
 var cutoverProjections = []cutoverProjection{
 	{"projects", "id deps_unblock_on event_cursor rule_display_name rule_variables rule_variables_revision", `SELECT p.id,p.unblock_on,
@@ -184,7 +185,8 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 		cutoverCommandReceipts(db, tenant, "credential_rotation_receipts", cutoverCredentialRotationKinds),
 		cutoverCommandReceipts(db, tenant, "credential_issuance_receipts", cutoverCredentialIssuanceKinds),
 		cutoverCommandReceipts(db, tenant, "agent_creation_receipts", cutoverAgentCreationKinds),
-		cutoverFilteredCommandReceipts(db, tenant, "checklist_import_receipts", cutoverChecklistReceiptPredicate))
+		cutoverFilteredCommandReceipts(db, tenant, "checklist_import_receipts", cutoverChecklistReceiptPredicate),
+		cutoverCommandReceipts(db, tenant, "provisioning_receipts", cutoverProvisioningReceiptKinds))
 	var err error
 	image.Deferred, err = deferredCutoverTables(ctx, db)
 	if err != nil {
@@ -294,7 +296,7 @@ func deferredCutoverTables(ctx context.Context, db *sql.DB) (map[string]int64, e
 				cutoverMemoryReceiptKinds + `,` + cutoverDocumentReceiptKinds + `,` + cutoverRepositoryReceiptKinds + `,` + cutoverRepositoryLinkReceiptKinds + `,` +
 				cutoverRefPolicyReceiptKinds + `,` + cutoverGraphPublicationReceiptKinds + `,` + cutoverRuleReceiptKinds + `,` + cutoverRegistrationReceiptKinds + `,` +
 				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` +
-				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `)` +
+				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `,` + cutoverProvisioningReceiptKinds + `)` +
 				` AND NOT (` + cutoverChecklistReceiptPredicate + `)`
 		}
 		if object.name == "dispatches" {

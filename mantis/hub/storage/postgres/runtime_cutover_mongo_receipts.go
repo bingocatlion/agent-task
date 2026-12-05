@@ -104,3 +104,16 @@ func mongoStageChecklistImportReceipts(image storage.RuntimeArchive) (mongoStage
 	return mongoStageProjection{batches: []mongoStageBatch{{table, count}},
 		oldDeferred: map[string]int64{"command_receipts": count}}, nil
 }
+
+func mongoStageProvisioningReceipts(image storage.RuntimeArchive) (mongoStageProjection, error) {
+	if len(image.ProvisionReceipts) == 0 {
+		return mongoStageProjection{}, nil
+	}
+	table, err := provisioningStageReceipts(image.Tenant, image.ProvisionReceipts)
+	if err != nil {
+		return mongoStageProjection{}, err
+	}
+	count := int64(len(image.ProvisionReceipts))
+	return mongoStageProjection{batches: []mongoStageBatch{{table, count}},
+		oldDeferred: map[string]int64{"command_receipts": count}}, nil
+}

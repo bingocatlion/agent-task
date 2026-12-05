@@ -34,6 +34,7 @@ type RuntimeArchive struct {
 	ClaimReceipts       []storage.RuntimeArchiveClaimReceipt    `json:"-"`
 	CredentialReceipts  []storage.RuntimeArchiveReceipt         `json:"-"`
 	ChecklistReceipts   []storage.RuntimeArchiveReceipt         `json:"-"`
+	ProvisionReceipts   []storage.RuntimeArchiveReceipt         `json:"-"`
 	Unmapped            map[string]int
 	LegacyRules         []storage.Rule                    `json:"-"`
 	RuleSets            []storage.RuntimeArchiveRuleSet   `json:"-"`
@@ -128,6 +129,7 @@ type mongoArchiveRows struct {
 	commandReceipts     map[receiptID]taskResultReceipt
 	credentialReceipts  map[receiptID]taskResultReceipt
 	checklistReceipts   map[receiptID]taskResultReceipt
+	provisionReceipts   map[receiptID]taskResultReceipt
 	writebackReceipts   map[receiptID]taskResultReceipt
 	receiptItems        map[receiptID][]receiptItem
 	documents           map[documentID]documentRevision
@@ -175,6 +177,7 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 		grants: make(map[grantID]managedGrant), credentials: make(map[credentialID]archivedMongoCredential),
 		commandReceipts: make(map[receiptID]taskResultReceipt), credentialReceipts: make(map[receiptID]taskResultReceipt),
 		checklistReceipts: make(map[receiptID]taskResultReceipt),
+		provisionReceipts: make(map[receiptID]taskResultReceipt),
 		writebackReceipts: make(map[receiptID]taskResultReceipt),
 		documents:         make(map[documentID]documentRevision), planKeys: make(map[contentKeyID]contentKeyDocument),
 		documentReceipts: make(map[receiptID]taskResultReceipt),
@@ -231,9 +234,21 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 	if err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
 	}
-	checklistReceipts, err := rows.projectChecklistReceipts(ctx)
+	checklistReceipts, err := rows.projectOwnerReceiptRows(ctx, rows.checklistReceipts)
+	if err == nil {
+		err = storage.ValidateChecklistImportReceiptSet(checklistReceipts)
+	}
 	if err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
+	}
+	provisioningReceipts, err := rows.projectOwnerReceiptRows(ctx, rows.provisionReceipts)
+	if err != nil {
+		return empty, storage.MigrationStatus{}, nil, err
+	}
+	for _, prior := range provisioningReceipts {
+		if err := storage.ValidateProvisioningReceipt(prior.CommandKey, prior.Receipt); err != nil {
+			return empty, storage.MigrationStatus{}, nil, err
+		}
 	}
 	writebackReceipts, err := rows.projectWritebackReceipts(ctx)
 	if err != nil {
@@ -262,7 +277,7 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 	image := RuntimeArchive{Tenant: tenant, CatalogVersion: status.Version, TenantSHA256: rows.digest.finish(status.Version), WriteFreeze: freeze, Seal: seal, Projects: projects,
 		Authority: authority, Registrations: registrations, Runner: runner, Leases: leases, Submissions: submissions, Preferences: preferences, PendingWritebacks: pendingWritebacks,
 		CheckpointHistory: checkpoints, CommandReceipts: commandReceipts, ClaimReceipts: claimReceipts,
-		CredentialReceipts: credentialReceipts, ChecklistReceipts: checklistReceipts,
+		CredentialReceipts: credentialReceipts, ChecklistReceipts: checklistReceipts, ProvisionReceipts: provisioningReceipts,
 		WritebackReceipts: writebackReceipts, Unmapped: maps.Clone(rows.unmapped)}
 	if err := rows.projectDocuments(ctx, &image); err != nil {
 		return empty, storage.MigrationStatus{}, nil, err

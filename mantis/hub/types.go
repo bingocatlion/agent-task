@@ -58,6 +58,7 @@ type Actor struct {
 type Project struct {
 	ID        string `json:"id"`
 	UnblockOn string `json:"deps_unblock_on"`
+	RequestID string `json:"request_id,omitempty"`
 }
 
 type AgentInput struct {

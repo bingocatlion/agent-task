@@ -10,8 +10,12 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
+type writeExecutor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
 // InsertProject creates a project without replacing an existing policy.
-func InsertProject(ctx context.Context, db *sql.DB, project storage.RuntimeProject) (bool, error) {
+func InsertProject(ctx context.Context, db writeExecutor, project storage.RuntimeProject) (bool, error) {
 	result, err := db.ExecContext(ctx, `INSERT INTO projects(id,unblock_on) VALUES(?,?) ON CONFLICT(id) DO NOTHING`,
 		project.ID, project.UnblockOn)
 	if err != nil {

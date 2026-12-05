@@ -37,6 +37,8 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 		return collectArchiveRow(raw, rows.checklistReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	}
 	switch kind {
+	case storage.ProjectCreationKind, storage.EnrollmentIssuanceKind:
+		return collectArchiveRow(raw, rows.provisionReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.DocumentWriteKind:
 		return collectArchiveRow(raw, rows.documentReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.MemoryWriteKind, memoryDeleteKind:

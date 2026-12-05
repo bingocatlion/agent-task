@@ -139,20 +139,15 @@ func (s *PostgresRuntime) taskAccess(actor Actor, project, id string) storage.Ta
 }
 
 func (s *PostgresRuntime) createProject(ctx context.Context, actor Actor, in Project) (Project, error) {
-	if err := ownerOnly(actor); err != nil {
+	cmd, err := projectCreationCommand(actor, in)
+	if err != nil {
 		return Project{}, err
 	}
-	if err := projectAccess(actor, in.ID); err != nil {
+	project, err := s.schema.CreateRuntimeProjectWithReceipt(ctx, s.projectKey(in.ID), actor.runtimeCredential, cmd)
+	if err != nil {
 		return Project{}, err
 	}
-	if in.UnblockOn == "" {
-		in.UnblockOn = "review"
-	}
-	if in.UnblockOn != "review" && in.UnblockOn != "done" {
-		return Project{}, fault("VALIDATION", "Unknown dependency policy.")
-	}
-	_, err := s.schema.CreateRuntimeProject(ctx, s.projectKey(in.ID), actor.runtimeCredential, in.UnblockOn)
-	return in, err
+	return Project{ID: project.ID, UnblockOn: project.UnblockOn}, nil
 }
 
 func (s *PostgresRuntime) projects(ctx context.Context, actor Actor) ([]Project, error) {

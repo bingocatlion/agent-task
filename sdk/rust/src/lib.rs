@@ -80,6 +80,12 @@ pub struct Project {
     pub deps_unblock_on: String,
 }
 
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+pub struct EnrollmentCode {
+    pub code: String,
+    pub expires_at: String,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Task {
     pub id: String,
@@ -416,6 +422,40 @@ impl HubClient {
         self.get(&["projects"]).await
     }
 
+    /// Reuse the request ID and policy to recover the project after a lost response.
+    pub async fn create_project(
+        &self,
+        id: &str,
+        deps_unblock_on: &str,
+        request_id: Option<&str>,
+    ) -> Result<Project, Error> {
+        self.post(
+            &["projects"],
+            &serde_json::json!({ "id": id, "deps_unblock_on": deps_unblock_on, "request_id": request_id }),
+        )
+        .await
+    }
+
+    /// Reuse the request ID to recover the original unused, unexpired code.
+    pub async fn create_enrollment(
+        &self,
+        project: &str,
+        scope: &str,
+        require_approval: bool,
+        request_id: Option<&str>,
+    ) -> Result<EnrollmentCode, Error> {
+        let path: &[&str] = if require_approval {
+            &["agents", "enrollment", "approval"]
+        } else {
+            &["agents", "enrollment"]
+        };
+        self.post(
+            path,
+            &serde_json::json!({ "project": project, "scope": scope, "request_id": request_id }),
+        )
+        .await
+    }
+
     pub async fn tasks(&self, project: &str) -> Result<Vec<Task>, Error> {
         self.get(&["projects", project, "tasks"]).await
     }
@@ -544,6 +584,60 @@ impl HubClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn project_and_approval_enrollment_use_stable_request_ids() {
+        use crate::test_support::serve_once;
+
+        let (base, server) = serve_once(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                r#"{"id":"demo","deps_unblock_on":"done"}"#,
+            ),
+            |line, _, body| {
+                assert_eq!(line, "POST /mantis/api/hub/v1/projects HTTP/1.1");
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(body).unwrap(),
+                    serde_json::json!({"id": "demo", "deps_unblock_on": "done", "request_id": "original-project"}),
+                );
+            },
+        );
+        let hub = HubClient::new(&format!("{base}/mantis"), "hub-fixture-token").unwrap();
+        assert_eq!(
+            hub.create_project("demo", "done", Some("original-project"))
+                .await
+                .unwrap()
+                .id,
+            "demo"
+        );
+        server.join().unwrap();
+
+        let (base, server) = serve_once(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                r#"{"code":"enroll_fixture","expires_at":"2030-01-01T00:00:00Z"}"#,
+            ),
+            |line, _, body| {
+                assert_eq!(
+                    line,
+                    "POST /mantis/api/hub/v1/agents/enrollment/approval HTTP/1.1"
+                );
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(body).unwrap(),
+                    serde_json::json!({"project": "demo", "scope": "read", "request_id": "original-invite"}),
+                );
+            },
+        );
+        let hub = HubClient::new(&format!("{base}/mantis"), "hub-fixture-token").unwrap();
+        let invite = hub
+            .create_enrollment("demo", "read", true, Some("original-invite"))
+            .await
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(invite.code, "enroll_fixture");
+        assert_eq!(invite.expires_at, "2030-01-01T00:00:00Z");
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]

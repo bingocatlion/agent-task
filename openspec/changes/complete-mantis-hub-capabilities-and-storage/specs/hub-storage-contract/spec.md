@@ -64,6 +64,22 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** the checklist, tasks, dependencies, project event and every response fragment are committed or rolled back together
 - **AND** a supported storage transfer preserves the original response for an authorized replay
 
+#### Scenario: Recover a project creation after a lost response
+
+- **WHEN** an Owner replays a project creation with the same target project, dependency policy and request ID
+- **THEN** Hub returns the original project and policy without another creation event
+- **AND** changing the policy under the original key returns a conflict
+- **AND** the project, any initial Owner grant, creation event and receipt are committed together
+- **AND** supported storage transfers preserve the receipt
+
+#### Scenario: Recover an unused Agent enrollment code
+
+- **WHEN** the same authorized Owner retries a keyed invitation issuance with the same project, scope and approval mode
+- **THEN** Hub returns exactly the original code and expiry while the invitation remains unused and unexpired
+- **AND** changing scope or approval mode, authenticating with a different Owner credential, or retrying after use or expiry cannot disclose the saved code
+- **AND** the invitation digest, issuance event and encrypted receipt are committed together
+- **AND** supported transfers preserve the receipt and the invitation's current eligibility
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

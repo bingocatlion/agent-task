@@ -8,6 +8,7 @@ export const labels: Record<HubStatus, string> = {
   blocked: "已阻塞",
 };
 export const timelineLabels: Record<string, string> = {
+  project_created: "创建项目",
   task_created: "任务创建",
   task_updated: "任务更新",
   task_reordered: "任务排序",
@@ -29,6 +30,7 @@ export const timelineLabels: Record<string, string> = {
   dispatch_occupancy_released: "已释放派发占用",
   dispatch_retry_enabled: "任务恢复待领",
   registration_pending: "Agent 注册待批准",
+  enrollment_issued: "签发 Agent 注册码",
   registration_approved: "批准 Agent 注册",
   registration_rejected: "拒绝 Agent 注册",
   registration_expired: "Agent 注册过期",

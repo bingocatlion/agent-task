@@ -64,6 +64,26 @@ func TestMCPDiscovery_UsesAuthenticatedScope(t *testing.T) {
 	}
 }
 
+func TestMCPEnrollmentReplaysWithoutAnAgentName(t *testing.T) {
+	f := newDispatchFixture(t)
+	server := httptest.NewServer(f.server)
+	t.Cleanup(server.Close)
+	client := connect(t, server.URL, dispatchOwner)
+	ctx := t.Context()
+	for _, tool := range []string{"admin_create_enrollment", "admin_create_approval_enrollment"} {
+		input := map[string]string{"project": "demo", "scope": "read", "request_id": tool}
+		issued, err := call[hub.EnrollCode](ctx, client, tool, input)
+		requireNoError(t, err)
+		// Older direct MCP clients supplied a name before the code was redeemed.
+		input["name"] = "Legacy client"
+		replayed, err := call[hub.EnrollCode](ctx, client, tool, input)
+		requireNoError(t, err)
+		if issued.Code == "" || issued.Code != replayed.Code || !issued.Expires.Equal(replayed.Expires) {
+			t.Fatal("MCP did not return the original unused invitation")
+		}
+	}
+}
+
 // TestMCPToolFault_UsesAnObjectWhenProjectAccessIsDenied verifies the error
 // envelope accepted by clients that strictly validate structuredContent.
 func TestMCPToolFault_UsesAnObjectWhenProjectAccessIsDenied(t *testing.T) {

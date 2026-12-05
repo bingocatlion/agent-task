@@ -96,6 +96,29 @@ test("sends a stable request ID when creating an Agent or Reviewer", async () =>
   ]);
 });
 
+test("uses the original request ID for project creation and both enrollment routes", async () => {
+  const requests = [];
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      assert.equal(options.method, "POST");
+      requests.push([new URL(url).pathname, JSON.parse(options.body)]);
+      return Response.json({});
+    },
+  });
+  const project = { id: "demo", deps_unblock_on: "done" };
+  await hub.createProject(project, "original-project");
+  await hub.createEnrollment("demo", "read", "direct-invite");
+  await hub.createApprovalEnrollment("demo", "read", "reviewed-invite");
+  await hub.createApprovalEnrollment("demo", "read", "reviewed-invite");
+  const approval = ["/api/hub/v1/agents/enrollment/approval", { project: "demo", scope: "read", request_id: "reviewed-invite" }];
+  assert.deepEqual(requests, [
+    ["/api/hub/v1/projects", { ...project, request_id: "original-project" }],
+    ["/api/hub/v1/agents/enrollment", { project: "demo", scope: "read", request_id: "direct-invite" }],
+    approval, approval,
+  ]);
+});
+
 test("preserves the checklist source, entry order and reconciliation key on import retries", async () => {
   const payload = { project: "demo", change: "deploy", request_id: "original-checklist", repository_id: "repo-demo",
     source_sha256: "a".repeat(64), entries: [

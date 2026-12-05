@@ -7,7 +7,7 @@ import (
 )
 
 // InsertEnrollment stores an invitation digest and its designated flow.
-func InsertEnrollment(ctx context.Context, db *sql.DB, project, scope, digest string, expires int64, approval bool) (bool, error) {
+func InsertEnrollment(ctx context.Context, db writeExecutor, project, scope, digest string, expires int64, approval bool) (bool, error) {
 	result, err := db.ExecContext(ctx, `INSERT INTO enrollments(code_hash,project,scope,expires,approval_required)
 		SELECT ?,id,?,?,? FROM projects WHERE id=?`, digest, scope, expires, approval, project)
 	if err != nil {
@@ -15,6 +15,14 @@ func InsertEnrollment(ctx context.Context, db *sql.DB, project, scope, digest st
 	}
 	count, err := result.RowsAffected()
 	return count != 0, err
+}
+
+// EnrollmentAvailable checks the current invitation row before recovering a saved code.
+func EnrollmentAvailable(ctx context.Context, tx *sql.Tx, project, scope, digest string, approval bool, now int64) (bool, error) {
+	var active bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM enrollments WHERE code_hash=? AND project=?
+		AND scope=? AND approval_required=? AND used IS NULL AND expires>?)`, digest, project, scope, approval, now).Scan(&active)
+	return active, err
 }
 
 // ConsumeEnrollment atomically spends an invitation in its designated flow.

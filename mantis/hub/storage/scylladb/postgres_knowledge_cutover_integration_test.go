@@ -20,6 +20,14 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	_, keys := testGraphStorage(t)
 	source.contentKeys, peer.contentKeys = keys, keys
 	f := seedArchiveKnowledge(t, source)
+	provisioned := storage.ProjectKey{Tenant: f.key.Tenant, Project: "provisioned-at-source"}
+	provision := storage.ProjectCreationCommand{
+		Project: storage.RuntimeProject{ID: provisioned.Project, UnblockOn: "review"}, RequestID: "move-project-receipt",
+	}
+	originalProject, err := source.CreateRuntimeProjectWithReceipt(ctx, provisioned, testOwnerBearer, provision)
+	if err != nil {
+		t.Fatal(err)
+	}
 	credential := storage.RuntimeCredentialChange{Tenant: f.key.Tenant, AgentID: "agent", OwnerCredential: testOwnerBearer,
 		NewCredential: "fixture-revoked-before-knowledge-cutover", RequestID: "credential-before-knowledge-cutover",
 		Channel: storage.CredentialChannelBoth, Lifetime: time.Hour, Label: "Revoked before cutover"}
@@ -116,7 +124,7 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	}
 	for table, expected := range map[string]int64{
 		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
-		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 9, "agent_token_activity": 1,
+		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 9, "agent_token_activity": 1, "provisioning_receipts": 1,
 	} {
 		if got := stage.Copied[table]; got != expected {
 			t.Fatalf("staged %s = %d, want %d", table, got, expected)
@@ -148,6 +156,16 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	}
 	if _, err := target.ActivateScyllaCutover(ctx, proof, testOwnerBearer); err != nil {
 		t.Fatal(err)
+	}
+	gotProject, err := target.CreateRuntimeProjectWithReceipt(ctx, provisioned, testOwnerBearer, provision)
+	assertSourceReplay(t, "project creation", gotProject, originalProject, err)
+	changed := provision
+	changed.Project.UnblockOn = "done"
+	_, err = target.CreateRuntimeProjectWithReceipt(ctx, provisioned, testOwnerBearer, changed)
+	assertRuntimeFault(t, err, "CONFLICT")
+	events, err := target.ReadRuntimeProjectEvents(ctx, provisioned, testOwnerBearer, 0, true)
+	if err != nil || len(events.Items) != 1 || events.Items[0].Kind != "project_created" {
+		t.Fatalf("target did not retain exactly one project creation event: %+v (%v)", events, err)
 	}
 	if err := source.EndTenantWriteFreeze(ctx, fence); !errors.Is(err, ErrTenantSourceSealed) {
 		t.Fatalf("original freeze could release the sealed source: %v", err)

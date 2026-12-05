@@ -629,6 +629,7 @@ function App() {
   const [id, setID] = useState("");
   const [unblock, setUnblock] = useState<HubProject["deps_unblock_on"]>("done");
   const [creating, setCreating] = useState(false);
+  const pendingProjects = useRef(new Map<string, string>());
   const { view, loading, loadingDetails, error: syncError, denied, syncedAt, refresh } = useProject(api, project);
   const offline = Boolean(syncError) && !denied;
   useEffect(() => {
@@ -684,12 +685,14 @@ function App() {
     if (!api || offline || denied) return;
     setCreating(true);
     setError("");
+    const input = { id: id.trim(), deps_unblock_on: unblock };
+    const signature = JSON.stringify(input);
+    const requestID = pendingProjects.current.get(signature) ?? crypto.randomUUID();
+    pendingProjects.current.set(signature, requestID);
     try {
-      const item = await api.createProject({
-        id: id.trim(),
-        deps_unblock_on: unblock,
-      });
+      const item = await api.createProject(input, requestID);
       setProjects(await api.projects());
+      pendingProjects.current.delete(signature);
       setProject(item.id);
       setAdd(false);
       setID("");

@@ -189,26 +189,49 @@ func (s *Store) Authenticate(ctx context.Context, key, ownerKey string) (Actor, 
 }
 
 func (s *Store) CreateProject(ctx context.Context, actor Actor, p Project) (Project, error) {
-	if err := ownerOnly(actor); err != nil {
+	cmd, err := projectCreationCommand(actor, p)
+	if err != nil {
 		return Project{}, err
 	}
-	if err := projectAccess(actor, p.ID); err != nil {
+	project, err := commandTx(ctx, s.db, cmd.RequestID, func(tx *sql.Tx) (storage.RuntimeProject, error) {
+		return cmd.Record(ctx, sqlite.Receipts(tx), func() (storage.RuntimeProject, error) {
+			inserted, err := sqlite.InsertProject(ctx, tx, cmd.Project)
+			if err != nil {
+				return storage.RuntimeProject{}, err
+			}
+			if !inserted {
+				return storage.RuntimeProject{}, fault("CONFLICT", "Project already exists.")
+			}
+			if cmd.RequestID != "" {
+				err = event(ctx, tx, cmd.Project.ID, "", actor.ID, "project_created", "active", s.now().UnixMilli())
+			}
+			return cmd.Project, err
+		})
+	})
+	if err != nil {
 		return Project{}, err
+	}
+	return Project{ID: project.ID, UnblockOn: project.UnblockOn}, nil
+}
+
+func projectCreationCommand(actor Actor, p Project) (storage.ProjectCreationCommand, error) {
+	var zero storage.ProjectCreationCommand
+	if err := ownerOnly(actor); err != nil {
+		return zero, err
+	}
+	if err := projectAccess(actor, p.ID); err != nil {
+		return zero, err
+	}
+	if err := validateOptionalCommandRequestID(p.RequestID); err != nil {
+		return zero, err
 	}
 	if p.UnblockOn == "" {
 		p.UnblockOn = "review"
 	}
 	if p.UnblockOn != "review" && p.UnblockOn != "done" {
-		return Project{}, fault("VALIDATION", "Unknown dependency policy.")
+		return zero, fault("VALIDATION", "Unknown dependency policy.")
 	}
-	inserted, err := sqlite.InsertProject(ctx, s.db, storage.RuntimeProject(p))
-	if err != nil {
-		return Project{}, err
-	}
-	if !inserted {
-		return Project{}, fault("CONFLICT", "Project already exists.")
-	}
-	return p, nil
+	return storage.ProjectCreationCommand{Project: storage.RuntimeProject{ID: p.ID, UnblockOn: p.UnblockOn}, RequestID: p.RequestID}, nil
 }
 
 func (s *Store) Projects(ctx context.Context, actor Actor) ([]Project, error) {
@@ -219,7 +242,7 @@ func (s *Store) Projects(ctx context.Context, actor Actor) ([]Project, error) {
 		}
 		out := make([]Project, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, Project(row))
+			out = append(out, Project{ID: row.ID, UnblockOn: row.UnblockOn})
 		}
 		return out, nil
 	})

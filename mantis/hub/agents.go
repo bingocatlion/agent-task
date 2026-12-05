@@ -15,10 +15,7 @@ type EnrollInput struct {
 	Code string `json:"code"`
 	Name string `json:"name"`
 }
-type EnrollCode struct {
-	Code    string    `json:"code"`
-	Expires time.Time `json:"expires_at"`
-}
+type EnrollCode = storage.RuntimeIssuedEnrollment
 type PresenceInput struct {
 	Machine string `json:"machine,omitempty"`
 	Model   string `json:"model,omitempty"`
@@ -143,13 +140,33 @@ func (s *Store) createEnrollment(ctx context.Context, actor Actor, in AgentInput
 	if err != nil {
 		return EnrollCode{}, err
 	}
-	out := EnrollCode{Code: randomID("enroll_"), Expires: s.now().UTC().Add(enrollmentLifetime)}
-	inserted, err := sqlite.InsertEnrollment(ctx, s.db, in.Project, scope, hash(out.Code), out.Expires.UnixMilli(), approval)
-	if err != nil {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
 		return EnrollCode{}, err
 	}
-	if !inserted {
-		return EnrollCode{}, fault("NOT_FOUND", "Project not found.")
+	cmd := storage.RuntimeEnrollmentIssuance{RuntimeEnrollmentDraft: storage.RuntimeEnrollmentDraft{
+		ProjectKey: storage.ProjectKey{Project: in.Project}, Scope: scope, Approval: approval,
+	}, RequestID: in.RequestID}
+	out, err := commandTx(ctx, s.db, cmd.RequestID, func(tx *sql.Tx) (EnrollCode, error) {
+		now := s.now().UTC()
+		return cmd.Record(ctx, sqlite.Receipts(tx), actor.rotationReceiptKey, func(prior EnrollCode) (bool, error) {
+			return sqlite.EnrollmentAvailable(ctx, tx, in.Project, scope, hash(prior.Code), approval, now.UnixMilli())
+		}, func() (EnrollCode, error) {
+			created := EnrollCode{Code: randomID("enroll_"), Expires: now.Add(enrollmentLifetime)}
+			inserted, err := sqlite.InsertEnrollment(ctx, tx, in.Project, scope, hash(created.Code), created.Expires.UnixMilli(), approval)
+			if err != nil {
+				return EnrollCode{}, err
+			}
+			if !inserted {
+				return EnrollCode{}, fault("NOT_FOUND", "Project not found.")
+			}
+			if cmd.RequestID != "" {
+				err = event(ctx, tx, in.Project, "", actor.ID, "enrollment_issued", "active", now.UnixMilli())
+			}
+			return created, err
+		})
+	})
+	if err != nil {
+		return EnrollCode{}, err
 	}
 	return out, nil
 }

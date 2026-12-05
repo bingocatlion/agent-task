@@ -14,23 +14,47 @@ import (
 
 // CreateRuntimeEnrollment stores a one-use project invitation by digest.
 func (s *Store) CreateRuntimeEnrollment(ctx context.Context, in storage.RuntimeEnrollmentDraft) (time.Time, error) {
+	issued, err := s.CreateRuntimeEnrollmentWithReceipt(ctx, storage.RuntimeEnrollmentIssuance{RuntimeEnrollmentDraft: in})
+	return issued.Expires, err
+}
+
+func (s *Store) CreateRuntimeEnrollmentWithReceipt(ctx context.Context, in storage.RuntimeEnrollmentIssuance) (storage.RuntimeIssuedEnrollment, error) {
+	var empty storage.RuntimeIssuedEnrollment
 	if !validProjectKey(in.ProjectKey) || !validAgentScope(in.Scope) || !validEnrollmentCode(in.Code) {
-		return time.Time{}, fault("VALIDATION", "Supply a valid project, scope and invitation code.")
+		return empty, fault("VALIDATION", "Supply a valid project, scope and invitation code.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), "", func(ctx context.Context) (time.Time, error) {
-		_, project, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.OwnerCredential)
+	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context) (storage.RuntimeIssuedEnrollment, error) {
+		actor, project, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.OwnerCredential)
 		if err != nil {
-			return time.Time{}, err
+			return empty, err
 		}
-		row := enrollmentDocument{ID: enrollmentID{Tenant: in.Tenant, Digest: digestCredential(in.Code)},
-			Project: in.Project, Scope: in.Scope, Approval: in.Approval, Expires: project.LeaseClock.Add(storage.EnrollmentLifetime).UTC()}
-		_, err = s.db.Collection(enrollmentCollection).InsertOne(ctx, row)
-		if mongo.IsDuplicateKeyError(err) {
-			err = fault("CONFLICT", "An enrollment code already exists.")
-		}
-		return row.Expires, err
+		return in.Record(ctx, credentialReceipts{store: s, tenant: in.Tenant}, storage.CredentialRotationKey(in.OwnerCredential),
+			func(prior storage.RuntimeIssuedEnrollment) (bool, error) {
+				return s.enrollmentAvailable(ctx, in, prior.Code, project.LeaseClock)
+			}, func() (storage.RuntimeIssuedEnrollment, error) {
+				row := enrollmentDocument{ID: enrollmentID{Tenant: in.Tenant, Digest: digestCredential(in.Code)},
+					Project: in.Project, Scope: in.Scope, Approval: in.Approval, Expires: project.LeaseClock.Add(storage.EnrollmentLifetime).UTC()}
+				_, err := s.db.Collection(enrollmentCollection).InsertOne(ctx, row)
+				if mongo.IsDuplicateKeyError(err) {
+					return empty, fault("CONFLICT", "An enrollment code already exists.")
+				}
+				if err == nil && in.RequestID != "" {
+					err = s.appendLeaseEvent(ctx, &project, "", actor.ID, "enrollment_issued", "active")
+				}
+				return storage.RuntimeIssuedEnrollment{Code: in.Code, Expires: row.Expires}, err
+			})
 	})
+}
+
+func (s *Store) enrollmentAvailable(ctx context.Context, in storage.RuntimeEnrollmentIssuance, code string, now time.Time) (bool, error) {
+	var row enrollmentDocument
+	id := enrollmentID{Tenant: in.Tenant, Digest: digestCredential(code)}
+	err := s.db.Collection(enrollmentCollection).FindOne(ctx, bson.D{{Key: "_id", Value: id}}).Decode(&row)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return false, nil
+	}
+	return err == nil && row.Project == in.Project && row.Scope == in.Scope && row.Approval == in.Approval && row.Used == nil && row.originalExpiry().After(now), err
 }
 
 // EnrollRuntimeAgent activates a direct invitation and its primary credential atomically.

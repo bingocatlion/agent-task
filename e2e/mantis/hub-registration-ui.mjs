@@ -62,7 +62,33 @@ try {
   await expect(reader.getByRole('button', { name: '注册审批' })).toHaveCount(0);
   await admin.getByRole('button', { name: '注册审批', exact: true }).click({ timeout: 5000 });
   const dialog = admin.getByRole('dialog', { name: 'Agent 注册审批' });
-  let previousCode = '';
+  const issuanceURL = base + '/api/hub/v1/agents/enrollment/approval';
+  const issuanceKeys = [];
+  let committedInvite;
+  await admin.route(issuanceURL, async route => {
+    issuanceKeys.push(route.request().postDataJSON().request_id);
+    if (issuanceKeys.length === 1) {
+      const committed = await route.fetch();
+      assert.equal(committed.status(), 200);
+      committedInvite = await committed.json();
+      await route.abort('failed');
+    } else {
+      await route.continue();
+    }
+  });
+  await dialog.getByRole('button', { name: '生成注册码', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await dialog.getByRole('button', { name: '生成注册码', exact: true }).click();
+  await expect(dialog.getByLabel('一次性注册码')).toBeVisible();
+  assert.match(issuanceKeys[0], /^[a-f0-9-]{36}$/);
+  assert.deepEqual(issuanceKeys, [issuanceKeys[0], issuanceKeys[0]]);
+  assert.ok((await dialog.getByLabel('一次性注册码').inputValue()) === committedInvite.code);
+  const cliInvitation = await command(['enrollment', '-project', 'demo', '-require-approval',
+    '-registration-request-id', issuanceKeys[0]], { MANTIS_OWNER_TOKEN: owner });
+  assert.ok(cliInvitation.code === committedInvite.code && cliInvitation.expires_at === committedInvite.expires_at,
+    'CLI recovered a different invitation after the browser lost its response');
+  await admin.unroute(issuanceURL);
+  let previousCode = committedInvite.code;
   const invite = async () => {
     await dialog.getByRole('button', { name: '生成注册码', exact: true }).click();
     const code = dialog.getByLabel('一次性注册码');
@@ -356,6 +382,36 @@ try {
   assert.equal((await identify(reviewCredential)).status, 401);
   assert.equal((await identify(immediate.token)).status, 200);
   await inventory.getByRole('button', { name: '关闭', exact: true }).click();
+  await admin.setViewportSize({ width: 1280, height: 720 });
+  await admin.getByRole('button', { name: '新建项目', exact: true }).click();
+  const newProject = admin.getByRole('dialog', { name: '新建项目' });
+  await newProject.getByLabel('项目 ID').fill('browser-provisioning');
+  const projectURL = base + '/api/hub/v1/projects';
+  const projectKeys = [];
+  let committedProject;
+  await admin.route(projectURL, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    projectKeys.push(route.request().postDataJSON().request_id);
+    if (projectKeys.length === 1) {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      committedProject = await response.json();
+      await route.abort('failed');
+    } else {
+      await route.continue();
+    }
+  });
+  await newProject.getByRole('button', { name: '创建', exact: true }).click();
+  await expect(newProject.getByRole('alert')).toBeVisible();
+  await newProject.getByRole('button', { name: '创建', exact: true }).click();
+  await expect(newProject).toBeHidden();
+  assert.match(projectKeys[0], /^[a-f0-9-]{36}$/);
+  assert.deepEqual(projectKeys, [projectKeys[0], projectKeys[0]]);
+  await admin.unroute(projectURL);
+  const replayedProject = await command(['project', '-project', 'browser-provisioning', '-unblock-on', 'done',
+    '-project-request-id', projectKeys[0]], { MANTIS_OWNER_TOKEN: owner });
+  assert.deepEqual(replayedProject, committedProject);
+  console.log('PASS ' + (postgresDSN ? 'PostgreSQL' : 'SQLite') + ' MUI and CLI recovered original project and enrollment after response loss');
   console.log('PASS ' + (postgresDSN ? 'PostgreSQL' : 'SQLite') + ' MUI exact-task, action and channel credential issuance');
   console.log('PASS ' + (postgresDSN ? 'PostgreSQL' : 'SQLite') + ' MUI project grant, project-scoped issuance, and selective revocation');
   console.log('PASS ' + (postgresDSN ? 'PostgreSQL' : 'SQLite') +

@@ -10,20 +10,20 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
-func (rows *mongoArchiveRows) projectChecklistReceipts(ctx context.Context) ([]storage.RuntimeArchiveReceipt, error) {
-	keys := slices.SortedFunc(maps.Keys(rows.checklistReceipts), compareArchiveReceiptIDs)
+func (rows *mongoArchiveRows) projectOwnerReceiptRows(ctx context.Context, records map[receiptID]taskResultReceipt) ([]storage.RuntimeArchiveReceipt, error) {
+	keys := slices.SortedFunc(maps.Keys(records), compareArchiveReceiptIDs)
 	out := make([]storage.RuntimeArchiveReceipt, 0, len(keys))
 	for _, key := range keys {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		row := rows.checklistReceipts[key]
-		if _, found := rows.projects[key.Scope]; !found || row.Count != 1 {
-			return nil, errors.New("MongoDB archive checklist receipt has invalid coordinates")
+		row := records[key]
+		if _, found := rows.projects[key.Scope]; !found || row.Count != 1 || key.Principal != "@owner" {
+			return nil, errors.New("MongoDB archive Owner receipt has invalid coordinates")
 		}
 		out = append(out, storage.RuntimeArchiveReceipt{CommandKey: storage.CommandKey{Project: key.Scope.Project,
 			Principal: key.Principal, Kind: key.Kind, RequestID: key.Request},
 			Receipt: storage.Receipt{Fingerprint: row.Fingerprint, CredentialFingerprint: row.CredentialFingerprint, Body: row.Body}})
 	}
-	return out, storage.ValidateChecklistImportReceiptSet(out)
+	return out, nil
 }

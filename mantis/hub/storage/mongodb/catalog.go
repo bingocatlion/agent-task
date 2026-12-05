@@ -154,10 +154,18 @@ func (s *Store) BootstrapRuntimeOwner(ctx context.Context, tenant, credential st
 
 // CreateRuntimeProject establishes the project write fence and cursor root.
 func (s *Store) CreateRuntimeProject(ctx context.Context, key storage.ProjectKey, credential, unblockOn string) (storage.RuntimeProject, error) {
-	if !identifier.MatchString(key.Tenant) || !identifier.MatchString(key.Project) || (unblockOn != "done" && unblockOn != "review") {
-		return storage.RuntimeProject{}, fault("VALIDATION", "Supply a valid project and dependency policy.")
+	return s.CreateRuntimeProjectWithReceipt(ctx, key, credential, storage.ProjectCreationCommand{
+		Project: storage.RuntimeProject{ID: key.Project, UnblockOn: unblockOn},
+	})
+}
+
+func (s *Store) CreateRuntimeProjectWithReceipt(ctx context.Context, key storage.ProjectKey, credential string, cmd storage.ProjectCreationCommand) (storage.RuntimeProject, error) {
+	var empty storage.RuntimeProject
+	if !identifier.MatchString(key.Tenant) || !identifier.MatchString(key.Project) || cmd.Project.ID != key.Project ||
+		(cmd.Project.UnblockOn != "done" && cmd.Project.UnblockOn != "review") {
+		return empty, fault("VALIDATION", "Supply a valid project and dependency policy.")
 	}
-	return runTenantMutation(ctx, s, tenantWriteScope(key.Tenant), "", func(ctx context.Context) (storage.RuntimeProject, error) {
+	return runTenantMutation(ctx, s, tenantWriteScope(key.Tenant), cmd.RequestID, func(ctx context.Context) (storage.RuntimeProject, error) {
 		actor, err := s.fenceActor(ctx, key.Tenant, key.Project, credential)
 		if err != nil {
 			return storage.RuntimeProject{}, err
@@ -165,10 +173,19 @@ func (s *Store) CreateRuntimeProject(ctx context.Context, key storage.ProjectKey
 		if !actor.Owner {
 			return storage.RuntimeProject{}, fault("FORBIDDEN", "Owner access is required.")
 		}
-		_, err = s.db.Collection(projectCollection).InsertOne(ctx, projectState{ID: keyForProject(key), UnblockOn: unblockOn})
-		if mongo.IsDuplicateKeyError(err) {
-			return storage.RuntimeProject{}, fault("CONFLICT", "Project already exists.")
-		}
-		return storage.RuntimeProject{ID: key.Project, UnblockOn: unblockOn}, err
+		return cmd.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, func() (storage.RuntimeProject, error) {
+			_, err := s.db.Collection(projectCollection).InsertOne(ctx, projectState{ID: keyForProject(key), UnblockOn: cmd.Project.UnblockOn})
+			if mongo.IsDuplicateKeyError(err) {
+				return empty, fault("CONFLICT", "Project already exists.")
+			}
+			if err != nil || cmd.RequestID == "" {
+				return cmd.Project, err
+			}
+			project, err := s.fenceLeaseProject(ctx, key)
+			if err != nil {
+				return empty, err
+			}
+			return cmd.Project, s.appendLeaseEvent(ctx, &project, "", actor.ID, "project_created", "active")
+		})
 	})
 }

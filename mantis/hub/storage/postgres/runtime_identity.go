@@ -211,23 +211,65 @@ func requireRuntimeOwner(ctx context.Context, tx pgx.Tx, tenant, token string) (
 }
 
 func (s *Schema) CreateRuntimeProject(ctx context.Context, key storage.ProjectKey, token, unblock string) (storage.RuntimeProject, error) {
-	out := storage.RuntimeProject{ID: key.Project, UnblockOn: unblock}
+	return s.CreateRuntimeProjectWithReceipt(ctx, key, token, storage.ProjectCreationCommand{
+		Project: storage.RuntimeProject{ID: key.Project, UnblockOn: unblock},
+	})
+}
+
+const projectCreationLockNamespace = 0x4d50524a
+
+func (s *Schema) CreateRuntimeProjectWithReceipt(ctx context.Context, key storage.ProjectKey, token string, cmd storage.ProjectCreationCommand) (storage.RuntimeProject, error) {
+	var out storage.RuntimeProject
+	if cmd.Project.ID != key.Project {
+		return out, claimFault("VALIDATION", "The new project must match the command coordinates.")
+	}
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		owner, err := requireRuntimeOwner(ctx, tx, key.Tenant, token)
 		if err != nil {
 			return err
 		}
-		insert, err := tx.Exec(ctx, `INSERT INTO mantis.projects(tenant_id,id,deps_unblock_on) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, key.Tenant, key.Project, unblock)
-		if err != nil {
-			return err
+		if cmd.RequestID != "" {
+			// The project row cannot serve as a write lock until the first request creates it.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2 || chr(31) || $3))`,
+				projectCreationLockNamespace, key.Tenant, key.Project); err != nil {
+				return err
+			}
 		}
-		if insert.RowsAffected() == 0 {
-			return claimFault("CONFLICT", "Project already exists.")
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO mantis.project_grants(tenant_id,project_id,agent_id,scope,is_owner) VALUES($1,$2,$3,'admin',true)`, key.Tenant, key.Project, owner.ID)
+		out, err = cmd.Record(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, func() (storage.RuntimeProject, error) {
+			return insertRuntimeProject(ctx, tx, key, cmd, owner.ID)
+		})
 		return err
 	})
-	return out, err
+	if err != nil {
+		return storage.RuntimeProject{}, keyedCommandError(cmd.RequestID, err)
+	}
+	return out, nil
+}
+
+func insertRuntimeProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, cmd storage.ProjectCreationCommand, owner string) (storage.RuntimeProject, error) {
+	var empty storage.RuntimeProject
+	insert, err := tx.Exec(ctx, `INSERT INTO mantis.projects(tenant_id,id,deps_unblock_on) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,
+		key.Tenant, key.Project, cmd.Project.UnblockOn)
+	if err != nil {
+		return empty, err
+	}
+	if insert.RowsAffected() == 0 {
+		return empty, claimFault("CONFLICT", "Project already exists.")
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO mantis.project_grants(tenant_id,project_id,agent_id,scope,is_owner) VALUES($1,$2,$3,'admin',true)`,
+		key.Tenant, key.Project, owner); err != nil {
+		return empty, err
+	}
+	if cmd.RequestID != "" {
+		_, at, err := lockTaskProject(ctx, tx, key)
+		if err != nil {
+			return empty, err
+		}
+		if _, err := appendTaskEvent(ctx, tx, key, "", owner, "project_created", "active", at); err != nil {
+			return empty, err
+		}
+	}
+	return cmd.Project, nil
 }
 
 func (s *Schema) RuntimeProjects(ctx context.Context, tenant, token string) ([]storage.RuntimeProject, error) {

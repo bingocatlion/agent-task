@@ -25,14 +25,12 @@ func (s *PostgresRuntime) createEnrollment(ctx context.Context, actor Actor, in 
 	if err != nil {
 		return EnrollCode{}, err
 	}
-	code := randomID("enroll_")
-	expires, err := s.features.CreateRuntimeEnrollment(ctx, storage.RuntimeEnrollmentDraft{
-		ProjectKey: s.projectKey(in.Project), OwnerCredential: actor.runtimeCredential, Scope: scope, Code: code, Approval: approval,
-	})
-	if err != nil {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
 		return EnrollCode{}, err
 	}
-	return EnrollCode{Code: code, Expires: expires}, nil
+	return s.features.CreateRuntimeEnrollmentWithReceipt(ctx, storage.RuntimeEnrollmentIssuance{RuntimeEnrollmentDraft: storage.RuntimeEnrollmentDraft{
+		ProjectKey: s.projectKey(in.Project), OwnerCredential: actor.runtimeCredential, Scope: scope, Code: randomID("enroll_"), Approval: approval,
+	}, RequestID: in.RequestID})
 }
 
 // Enroll directly activates an invitation that has no approval requirement.

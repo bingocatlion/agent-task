@@ -23,22 +23,44 @@ const (
 
 // CreateRuntimeEnrollment issues a project-scoped direct or approval invitation.
 func (s *Schema) CreateRuntimeEnrollment(ctx context.Context, in storage.RuntimeEnrollmentDraft) (time.Time, error) {
-	var expires time.Time
+	issued, err := s.CreateRuntimeEnrollmentWithReceipt(ctx, storage.RuntimeEnrollmentIssuance{RuntimeEnrollmentDraft: in})
+	return issued.Expires, err
+}
+
+func (s *Schema) CreateRuntimeEnrollmentWithReceipt(ctx context.Context, in storage.RuntimeEnrollmentIssuance) (storage.RuntimeIssuedEnrollment, error) {
+	var out storage.RuntimeIssuedEnrollment
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := requireRuntimeOwner(ctx, tx, in.Tenant, in.OwnerCredential); err != nil {
+		owner, err := requireRuntimeOwner(ctx, tx, in.Tenant, in.OwnerCredential)
+		if err != nil {
 			return err
 		}
 		_, now, err := lockTaskProject(ctx, tx, in.ProjectKey)
 		if err != nil {
 			return err
 		}
-		expires = now.Add(storage.EnrollmentLifetime)
-		_, err = tx.Exec(ctx, `INSERT INTO mantis.agent_enrollments
-			(tenant_id,project_id,code_hash,scope,approval_required,expires_at) VALUES($1,$2,$3,$4,$5,$6)`,
-			in.Tenant, in.Project, credentialDigest(in.Code), in.Scope, in.Approval, expires)
+		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, storage.CredentialRotationKey(in.OwnerCredential),
+			func(prior storage.RuntimeIssuedEnrollment) (bool, error) {
+				var active bool
+				err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.agent_enrollments
+					WHERE tenant_id=$1 AND project_id=$2 AND code_hash=$3 AND scope=$4 AND approval_required=$5 AND used_at IS NULL AND expires_at>$6)`,
+					in.Tenant, in.Project, credentialDigest(prior.Code), in.Scope, in.Approval, now).Scan(&active)
+				return active, err
+			}, func() (storage.RuntimeIssuedEnrollment, error) {
+				issued := storage.RuntimeIssuedEnrollment{Code: in.Code, Expires: now.Add(storage.EnrollmentLifetime)}
+				_, err := tx.Exec(ctx, `INSERT INTO mantis.agent_enrollments
+					(tenant_id,project_id,code_hash,scope,approval_required,expires_at) VALUES($1,$2,$3,$4,$5,$6)`,
+					in.Tenant, in.Project, credentialDigest(in.Code), in.Scope, in.Approval, issued.Expires)
+				if err == nil && in.RequestID != "" {
+					_, err = appendTaskEvent(ctx, tx, in.ProjectKey, "", owner.ID, "enrollment_issued", "active", now)
+				}
+				return issued, err
+			})
 		return err
 	})
-	return expires, err
+	if err != nil {
+		return storage.RuntimeIssuedEnrollment{}, keyedCommandError(in.RequestID, err)
+	}
+	return out, nil
 }
 
 // EnrollRuntimeAgent consumes a direct invitation and activates its identity.

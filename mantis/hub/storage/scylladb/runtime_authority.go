@@ -177,40 +177,63 @@ func (s *TenantStore) bootstrapRuntimeOwner(ctx context.Context, tenant, bearer 
 
 // CreateRuntimeProject creates the project and its initial event cursor.
 func (s *TenantStore) CreateRuntimeProject(ctx context.Context, key storage.ProjectKey, bearer, unblockOn string) (storage.RuntimeProject, error) {
-	if !validProject(key) || (unblockOn != "done" && unblockOn != "review") {
+	return s.CreateRuntimeProjectWithReceipt(ctx, key, bearer, storage.ProjectCreationCommand{
+		Project: storage.RuntimeProject{ID: key.Project, UnblockOn: unblockOn},
+	})
+}
+
+func (s *TenantStore) CreateRuntimeProjectWithReceipt(ctx context.Context, key storage.ProjectKey, bearer string, cmd storage.ProjectCreationCommand) (storage.RuntimeProject, error) {
+	if !validProject(key) || cmd.Project.ID != key.Project || (cmd.Project.UnblockOn != "done" && cmd.Project.UnblockOn != "review") {
 		return storage.RuntimeProject{}, runtimeFault("VALIDATION", "Supply a valid project and dependency policy.")
 	}
-	return runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.RuntimeProject, error) {
+	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.RuntimeProject, error) {
 		if err := requireRuntimeOwner(ctx, tx.snapshot, bearer); err != nil {
 			return storage.RuntimeProject{}, err
 		}
-		_, exists, err := record[runtimeProject](ctx, tx.snapshot, "project/"+key.Project)
-		if err != nil {
-			return storage.RuntimeProject{}, err
-		}
-		if exists {
-			return storage.RuntimeProject{}, runtimeFault("CONFLICT", "Project already exists.")
-		}
-		projects, err := readProjectDirectory(ctx, tx.snapshot)
-		if err != nil {
-			return storage.RuntimeProject{}, err
-		}
-		position, indexed := slices.BinarySearch(projects, key.Project)
-		if indexed {
-			return storage.RuntimeProject{}, ErrNodeIntegrity
-		}
-		if err := tx.put(projectDirectoryKey, slices.Insert(projects, position, key.Project)); err != nil {
-			return storage.RuntimeProject{}, err
-		}
-		out := storage.RuntimeProject{ID: key.Project, UnblockOn: unblockOn}
-		if err := tx.put(taskDirectoryKey(key.Project), 0); err != nil {
-			return storage.RuntimeProject{}, err
-		}
-		if err := tx.put(leaseBucketsKey(key.Project), []int64{}); err != nil {
-			return storage.RuntimeProject{}, err
-		}
-		return out, tx.put("project/"+key.Project, runtimeProject{RuntimeProject: out, Agents: []string{}, MemoryCatalogReady: true})
+		return cmd.Record(ctx, credentialReceipts{tx}, func() (storage.RuntimeProject, error) {
+			return cmd.Project, tx.insertRuntimeProject(ctx, cmd)
+		})
 	})
+	if cmd.RequestID != "" && errors.Is(err, ErrCommitUnknown) {
+		return storage.RuntimeProject{}, runtimeFault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
+	}
+	return out, err
+}
+
+func (tx *runtimeMutation) insertRuntimeProject(ctx context.Context, cmd storage.ProjectCreationCommand) error {
+	id := cmd.Project.ID
+	_, exists, err := record[runtimeProject](ctx, tx.snapshot, "project/"+id)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return runtimeFault("CONFLICT", "Project already exists.")
+	}
+	projects, err := readProjectDirectory(ctx, tx.snapshot)
+	if err != nil {
+		return err
+	}
+	position, indexed := slices.BinarySearch(projects, id)
+	if indexed {
+		return ErrNodeIntegrity
+	}
+	if err := tx.put(projectDirectoryKey, slices.Insert(projects, position, id)); err != nil {
+		return err
+	}
+	if err := tx.put(taskDirectoryKey(id), 0); err != nil {
+		return err
+	}
+	if err := tx.put(leaseBucketsKey(id), []int64{}); err != nil {
+		return err
+	}
+	project := runtimeProject{RuntimeProject: cmd.Project, Agents: []string{}, MemoryCatalogReady: true}
+	if cmd.RequestID != "" {
+		err := tx.event(&project, storage.RuntimeProjectEvent{Actor: runtimeOwner, Kind: "project_created", Status: "active", At: tx.snapshot.observedTime()})
+		if err != nil {
+			return err
+		}
+	}
+	return tx.put("project/"+id, project)
 }
 
 // CreateRuntimeAgent publishes an identity, primary grant and project-bound token together.

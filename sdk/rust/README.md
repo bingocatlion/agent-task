@@ -4,6 +4,8 @@ This crate provides typed access to the Mantis Hub for native Rust clients. It s
 
 For independent credential issuance, keep one request ID per intended token. Reuse it with the original inputs via `issue_agent_credential_with_request_id` or `issue_agent_resource_credential_with_request_id` after an interrupted response. Hub returns the original token while it remains active and the original Owner can authenticate.
 
+`create_project` and `create_enrollment` accept an optional request ID. Reuse the ID and original parameters after a lost response. Enrollment replay requires the original Owner credential and an unused, unexpired code.
+
 ```toml
 [dependencies]
 mantis-sdk = { path = "path/to/LoopForge/sdk/rust" }

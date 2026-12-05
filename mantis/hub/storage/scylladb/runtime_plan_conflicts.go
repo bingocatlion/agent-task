@@ -2,6 +2,7 @@
 package scylladb
 
 import (
+	"bytes"
 	"context"
 	"slices"
 	"time"
@@ -49,25 +50,39 @@ func (s *TenantStore) RecordRuntimePlanConflict(ctx context.Context, key storage
 		return runtimeFault("VALIDATION", "Supply a valid change and OpenSpec import conflict.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	_, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (struct{}, error) {
+	var result struct{}
+	var envelope []byte
+	_, err := runRuntimeReconciledCommand(ctx, s, key.Tenant, true, func(tx *runtimeMutation, replayOnly bool) (struct{}, error) {
 		if _, err := ownerProject(ctx, tx.snapshot, key, token); err != nil {
-			return struct{}{}, err
+			return result, err
 		}
-		return struct{}{}, s.recordRuntimePlanConflict(ctx, tx, key.Project, change, in)
+		if replayOnly {
+			row, found, err := readRuntimePlanConflict(ctx, tx.snapshot, key.Project, change, in.ID)
+			if err != nil {
+				return result, err
+			}
+			// Review keeps the envelope. A later observation seals with a new nonce.
+			if !found || !bytes.Equal(row.Envelope, envelope) {
+				return result, ErrCommitUnknown
+			}
+			return result, nil
+		}
+		if err := s.requireKnowledgeKeys(); err != nil {
+			return result, err
+		}
+		row := runtimePlanConflict{ID: in.ID, Phase: in.Phase, SourceID: in.SourceID, Code: in.Code, LastSeen: tx.snapshot.observedTime()}
+		var err error
+		envelope, err = s.contentKeys.Seal(key.Tenant, key.Project, planConflictBinding(key.Project, change, row), []byte(in.Message))
+		if err != nil {
+			return result, err
+		}
+		row.Envelope = envelope
+		return result, recordRuntimePlanConflict(ctx, tx, key.Project, change, row)
 	})
 	return planCommitError(err)
 }
 
-func (s *TenantStore) recordRuntimePlanConflict(ctx context.Context, tx *runtimeMutation, project, change string, in storage.PlanImportConflict) error {
-	if err := s.requireKnowledgeKeys(); err != nil {
-		return err
-	}
-	row := runtimePlanConflict{ID: in.ID, Phase: in.Phase, SourceID: in.SourceID, Code: in.Code, LastSeen: tx.snapshot.observedTime()}
-	envelope, err := s.contentKeys.Seal(tx.snapshot.tenant, project, planConflictBinding(project, change, row), []byte(in.Message))
-	if err != nil {
-		return err
-	}
-	row.Envelope = envelope
+func recordRuntimePlanConflict(ctx context.Context, tx *runtimeMutation, project, change string, row runtimePlanConflict) error {
 	ids, _, err := record[[]string](ctx, tx.snapshot, planConflictIndexKey(project, change))
 	if err != nil {
 		return err

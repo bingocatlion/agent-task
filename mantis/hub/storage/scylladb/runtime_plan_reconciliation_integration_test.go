@@ -264,3 +264,73 @@ func TestLiveScyllaTenantReconcilesInlinePreviewAfterPlanVersionAdvances(t *test
 	}
 	t.Log("Original inline preview recovered after two published plan versions with one original compilation")
 }
+
+func TestLiveScyllaTenantReconcilesConflictObservationAfterHeadAdvances(t *testing.T) {
+	faults, writer, peer := liveRuntimeRaceStores(t)
+	project, other := setupRuntimeFixture(t, writer)
+	_, keys := testGraphStorage(t)
+	writer.contentKeys, peer.contentKeys = keys, keys
+	ctx := t.Context()
+	const change = "native-conflict-observation"
+	conflict := storage.PlanImportConflict{ID: "observed-conflict", Phase: "apply", SourceID: "original-preview",
+		Code: "VERSION_CONFLICT", Message: "The inspected plan changed."}
+	record := func(store *TenantStore) error {
+		return store.RecordRuntimePlanConflict(ctx, project, testOwnerBearer, change, conflict)
+	}
+	pending := func(want int) []storage.PlanImportConflict {
+		t.Helper()
+		out, err := peer.ListRuntimePlanConflicts(ctx, project, testOwnerBearer, change)
+		if err != nil || len(out) != want {
+			t.Fatalf("expected %d pending conflicts, got %+v (%v)", want, out, err)
+		}
+		return out
+	}
+	cursor := liveProjectCursor(t, peer, project)
+	faults.interruptResult = func() error {
+		if _, err := peer.CreateRuntimeTasks(ctx, taskBatch(other, testOwnerBearer, "advance-after-observation")); err != nil {
+			t.Fatal(err)
+		}
+		return context.DeadlineExceeded
+	}
+	if err := record(writer); err != nil {
+		t.Fatalf("the original observation could not be confirmed after the root advanced: %v", err)
+	}
+	if first := pending(1)[0]; first.ID != conflict.ID || first.Message != conflict.Message {
+		t.Fatalf("did not recover the original pending conflict: %+v", first)
+	}
+
+	review := storage.ReviewPlanImportConflictInput{PlanImportHistoryInput: storage.PlanImportHistoryInput{Project: project.Project, Change: change},
+		ID: conflict.ID, RequestID: "review-in-flight-observation"}
+	faults.interruptResult = func() error {
+		if err := peer.ReviewRuntimePlanConflict(ctx, project, testOwnerBearer, review); err != nil {
+			t.Fatal(err)
+		}
+		return context.DeadlineExceeded
+	}
+	if err := record(writer); err != nil {
+		t.Fatalf("a later review should still confirm the same observation: %v", err)
+	}
+	pending(0)
+
+	var replacement storage.PlanImportConflict
+	faults.interruptResult = func() error {
+		if err := record(peer); err != nil {
+			t.Fatal(err)
+		}
+		replacement = pending(1)[0]
+		return context.DeadlineExceeded
+	}
+	assertRuntimeFault(t, record(writer), "COMMIT_UNKNOWN")
+	if got := pending(1)[0]; got != replacement {
+		t.Fatalf("the uncertain original call modified the replacement: got %+v, want %+v", got, replacement)
+	}
+	if err := peer.ReviewRuntimePlanConflict(ctx, project, testOwnerBearer, review); err != nil {
+		t.Fatal(err)
+	}
+	pending(1)
+	events, err := peer.ReadRuntimeProjectEvents(ctx, project, testOwnerBearer, cursor, true)
+	if err != nil || len(events.Items) != 1 || events.Items[0].Kind != storage.PlanConflictReviewEvent {
+		t.Fatalf("reconciliation or repeated review published unexpected events: %+v (%v)", events.Items, err)
+	}
+	t.Log("Conflict observation recovered after a newer head and review; identical replacement retained without confirming the original write")
+}

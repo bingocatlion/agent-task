@@ -6290,3 +6290,20 @@ DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c1
 定向测试原先复现认领已提交但原调用返回未知提交。修复后定向竞态三轮通过。原生验收入口为 `TestLiveScyllaTenantReconcilesOutboxClaimAndReleaseAfterHeadAdvances`，另覆盖 Runner 终态回传、配置和控制回执、自动派发预留。数据格式和 CQL 004 账本沿用原版本。OpenSpec 2.2、2.3 继续跟踪其余领域命令与企业通知投递。
 
 同机三成员的双 Hub HTTP 合同 7 项通过、0 失败、0 跳过，Hub SHA-256 为 `4ea8a4646a5347f356136d7834c352a7dcdc0a5c2e27eb14f7b5a1ef3db7ef4d`。通过 `MANTIS_SCYLLADB_VERIFY_REAL_RUNNER=1 bash e2e/mantis/scylladb-runtime.sh` 在单节点 ScyllaDB 上复验真实原生 Runner，七项覆盖成功、平台回执丢失、失败、取消、凭证撤销、创建前封存和自动派发接力。Go 全量测试、构建、vet、带集成标签的变更 lint、格式检查和 OpenSpec 严格校验通过。
+
+## ScyllaDB 冲突记录断连复验
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17、CQL 004，同机三成员 TLS、RF3，两个独立 CQL 会话。导入冲突的记录和待审索引仍在同一次提交中发布。对账复核 Owner 授权，并从当前受保护的根读取本次尝试写入的加密信封。它沿用既有随机 nonce 密文，无需新增数据字段或迁移。
+
+| 场景 | 结果 |
+| --- | --- |
+| 提交前断连且没有待审项 | 保留 `COMMIT_UNKNOWN`。未创建待审项。 |
+| 提交前断连且已有同内容待审项 | 保留 `COMMIT_UNKNOWN`。保留旧记录的正文与观察时间。 |
+| 提交后应答丢失，另一会话推进根 | 取回原提交确认，只留一条待审项。 |
+| 另一会话在对账前审核 | 找到原加密信封并确认提交，保留已审核状态。 |
+| 另一会话先写入同内容的新记录 | 找不到原信封，保留 `COMMIT_UNKNOWN`。新记录继续待审，旧审核的原请求重放不关闭它。 |
+| 项目游标 | 只增加一条真实审核事件。对账没有重复写入或隐去冲突。 |
+
+定向用例先复现原调用无法确认已入库的冲突，修复后三轮竞态测试通过。原生用例 `TestLiveScyllaTenantReconcilesConflictObservationAfterHeadAdvances` 通过，同批复验暂存、上传、直接预览、发布、任务清单及冲突审核断连恢复。OpenSpec 2.2 与 2.3 继续跟踪其余领域命令和企业通知。
+
+同机三成员的双 Hub HTTP 合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `abe572d7596c042ad9afa161bd83ff18480003121f9e1c318018f833a44b260f`。Go 全量测试、构建、vet、带集成标签的变更 lint、格式检查和 OpenSpec 严格校验通过。

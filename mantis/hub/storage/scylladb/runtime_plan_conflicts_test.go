@@ -51,3 +51,39 @@ func TestScyllaPlanConflictReviewPreservesRecurringConflict(t *testing.T) {
 		t.Fatalf("expected one committed review event: %+v, %v", events.Items, err)
 	}
 }
+
+func TestScyllaPlanConflictObservationRecoversOnlyItsOwnCommit(t *testing.T) {
+	db, writer, key, _ := runtimeFixture(t)
+	_, keys := testGraphStorage(t)
+	writer.contentKeys = keys
+	peer := &TenantStore{db: db, contentKeys: keys}
+	ctx := t.Context()
+	const change = "conflict-observation"
+	conflict := storage.PlanImportConflict{ID: "observed-conflict", Phase: "apply", SourceID: "source-preview",
+		Code: "VERSION_CONFLICT", Message: "The inspected plan changed."}
+	record := func(store *TenantStore) error {
+		return store.RecordRuntimePlanConflict(ctx, key, testOwnerBearer, change, conflict)
+	}
+	db.failBeforeCAS = true
+	assertRuntimeFault(t, record(writer), "COMMIT_UNKNOWN")
+	pending, err := peer.ListRuntimePlanConflicts(ctx, key, testOwnerBearer, change)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("unconfirmed observation created a pending conflict: %+v (%v)", pending, err)
+	}
+
+	db.loseCASReply = true
+	if err := record(writer); err != nil {
+		t.Fatalf("original call could not prove the committed conflict observation: %v", err)
+	}
+	pending, err = peer.ListRuntimePlanConflicts(ctx, key, testOwnerBearer, change)
+	if err != nil || len(pending) != 1 || pending[0].ID != conflict.ID || pending[0].Message != conflict.Message {
+		t.Fatalf("peer did not find one committed observation: %+v (%v)", pending, err)
+	}
+	original := pending[0]
+	db.failBeforeCAS = true
+	assertRuntimeFault(t, record(writer), "COMMIT_UNKNOWN")
+	pending, err = peer.ListRuntimePlanConflicts(ctx, key, testOwnerBearer, change)
+	if err != nil || len(pending) != 1 || pending[0] != original {
+		t.Fatalf("later unconfirmed observation disturbed the original: %+v (%v)", pending, err)
+	}
+}

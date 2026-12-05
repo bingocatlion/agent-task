@@ -182,6 +182,13 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 	image.Tables = append(image.Tables, returnProtectedTables(tx, tenant, keys, protectedReturnProjections)...)
 	image.Tables = append(image.Tables, returnMemoryTables(tx, tenant, keys)...)
 	image.Tables = append(image.Tables, returnRuleTables(tx, tenant)...)
+	hasCatalogReceipts, err := hasRuleCatalogReceipts(ctx, tx, tenant)
+	if err != nil {
+		return err
+	}
+	if hasCatalogReceipts {
+		image.Tables = append(image.Tables, returnTables(tx, tenant, []returnProjection{returnRuleCatalogReceipts})...)
+	}
 	image.Tables = append(image.Tables, returnTables(tx, tenant, returnRunnerProjections)...)
 	image.OpenGraphs = func(ctx context.Context) (storage.CutoverGraphs, error) {
 		return s.openReturnGraphs(ctx, tx, tenant, keys)
@@ -243,7 +250,7 @@ func returnDeferred(ctx context.Context, tx pgx.Tx, tenant string) (map[string]i
 		"cutover_handoff_receipts": true,
 		"task_checkpoints":         true, "task_checkpoint_versions": true,
 		"repository_graph_snapshots": true, "memory_file_pins": true, "memory_tombstones": true,
-		"memory_search_outbox": true, "memory_search_projection": true, "rule_grants": true,
+		"memory_search_outbox": true, "memory_search_projection": true, "rule_grants": true, "rule_catalog_receipts": true,
 		"runner_bindings": true, "runner_auto_policies": true, "runner_dispatches": true}
 	for _, projection := range returnProjections {
 		mapped[projection.table] = true

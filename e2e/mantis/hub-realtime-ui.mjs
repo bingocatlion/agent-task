@@ -162,11 +162,11 @@ async function verifyRuleManagement(browser, readerPage, read, write) {
     await page.getByRole("button", { name: "新建规则集", exact: true }).click();
     await page.getByLabel("标识").fill("browser-rules");
     await page.getByLabel("规则集名称").fill("Browser rules");
-    await page.getByRole("button", { name: "创建", exact: true }).click();
+    await retrySetting(page, "/rule-sets", "POST", "新建规则集", "创建");
     await page.getByRole("button", { name: "新建规则文件", exact: true }).click();
     await page.getByLabel("规则路径").fill("quality/checklist.md");
     await page.getByLabel("Markdown 正文").fill("Review the baseline draft.");
-    await page.getByRole("button", { name: "保存草稿", exact: true }).click();
+    await retrySetting(page, "/rule-sets/files", "PUT", "新建规则文件", "保存草稿");
     await page.getByRole("button", { name: "发布规则集", exact: true }).click();
     await page.getByRole("button", { name: "确认发布", exact: true }).click();
     await page.getByText("已发布版本 1", { exact: true }).waitFor();
@@ -198,7 +198,7 @@ async function verifyRuleManagement(browser, readerPage, read, write) {
     await plannerPage.getByRole("button", { name: "quality/checklist.md", exact: false }).click();
     await plannerPage.getByRole("button", { name: "编辑规则文件", exact: true }).click();
     await plannerPage.getByLabel("Markdown 正文").fill("Review the Planner revision.");
-    await plannerPage.getByRole("button", { name: "保存草稿", exact: true }).click();
+    await retrySetting(plannerPage, "/rule-sets/files", "PUT", "编辑规则文件", "保存草稿");
     await plannerPage.getByText("Review the Planner revision.", { exact: true }).waitFor();
     assert.equal(await plannerPage.getByRole("button", { name: "发布规则集", exact: true }).count(), 0);
 
@@ -249,7 +249,7 @@ async function verifyRuleManagement(browser, readerPage, read, write) {
     assert.match(scoped.content, /Repository-specific rule\./u);
     assert.doesNotMatch(global.content, /Repository-specific rule\./u);
     console.log("MUI rule management verified draft editing, publication, project pinning and following, repository overrides, version comparison, Reader access and live Planner revocation.");
-    console.log("MUI recovered project rule variable, binding, removal and override requests with their original request IDs.");
+    console.log("MUI recovered rule creation, Owner and Planner drafts, and project rule edits with their original request IDs.");
   } finally {
     await plannerBrowser.close();
     await admin.close();

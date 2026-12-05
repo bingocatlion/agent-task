@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -168,7 +169,19 @@ func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.M
 	}
 	whole := sha256.New()
 	encoder := json.NewEncoder(whole)
-	if err := encoder.Encode(mongoReturnFingerprintMetadata(report)); err != nil {
+	metadata := mongoReturnFingerprintMetadata(report)
+	if report.SchemaVersion >= ruleCatalogReceiptVersion {
+		var hasReceipts bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.rule_catalog_receipts)`).Scan(&hasReceipts); err != nil {
+			return report, err
+		}
+		if !hasReceipts {
+			// An empty new relation cannot change the identity of an existing freeze.
+			names = slices.DeleteFunc(names, func(name string) bool { return name == "rule_catalog_receipts" })
+			metadata.SchemaVersion = mongoReturnFreezeVersion
+		}
+	}
+	if err := encoder.Encode(metadata); err != nil {
 		return report, err
 	}
 	report.Rows = make(map[string]int64, len(names))

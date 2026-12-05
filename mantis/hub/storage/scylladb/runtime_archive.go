@@ -129,6 +129,10 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 			out.RuleEditReceipts = append(out.RuleEditReceipts, storage.RuntimeArchiveReceipt{CommandKey: key, Receipt: receipt})
 			continue
 		}
+		if storage.IsRuleCatalogReceipt(family) {
+			ruleRecords[key] = body
+			continue
+		}
 		switch family {
 		case "project":
 		case projectDirectoryKey:

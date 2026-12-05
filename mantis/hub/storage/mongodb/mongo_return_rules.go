@@ -44,7 +44,8 @@ func (s *Store) stageMongoReturnRules(ctx context.Context, wanted storage.MongoR
 		return empty, err
 	}
 	documents := mongoReturnRuleDocuments(rows)
-	receipt, err := mongoReturnRuleReceipt(source.Source.Rows, gate.LegacyRules.Deferred, documents, len(rows.ruleSyncReceipts))
+	receipt, err := mongoReturnRuleReceipt(source.Source.Rows, gate.LegacyRules.Deferred, documents,
+		len(rows.ruleSyncReceipts), len(rows.ruleCatalogReceipts))
 	if err != nil {
 		return empty, err
 	}
@@ -57,7 +58,12 @@ func (s *Store) stageMongoReturnRules(ctx context.Context, wanted storage.MongoR
 	} else if !maps.Equal(gate.Rules.Copied, receipt.Copied) || !maps.Equal(gate.Rules.Deferred, receipt.Deferred) {
 		return empty, fault("TARGET_MISMATCH", "The MongoDB return rule receipt differs from the verified source.")
 	}
-	if err := s.writeMongoReturnRuleReceipts(ctx, rows.ruleSyncReceipts, write); err != nil {
+	syncFilter := bson.D{{Key: "_id.kind", Value: ruleSyncCommand}}
+	if err := s.writeMongoReturnRuleReceipts(ctx, rows.ruleSyncReceipts, syncFilter, write); err != nil {
+		return empty, err
+	}
+	catalogFilter := bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{storage.RuleSetCreationKind, storage.RuleDraftWriteKind}}}}}
+	if err := s.writeMongoReturnRuleReceipts(ctx, rows.ruleCatalogReceipts, catalogFilter, write); err != nil {
 		return empty, err
 	}
 	result := storage.MongoReturnDataStage{Reservation: reservation, Copied: receipt.Copied, Deferred: receipt.Deferred}
@@ -86,7 +92,7 @@ func appendMongoReturnRuleRows[K comparable, V any](docs map[string][]any, colle
 	}
 }
 
-func mongoReturnRuleReceipt(source, previous map[string]int64, documents map[string][]any, receipts int) (mongoReturnDataReceipt, error) {
+func mongoReturnRuleReceipt(source, previous map[string]int64, documents map[string][]any, receipts, catalogReceipts int) (mongoReturnDataReceipt, error) {
 	deferred := make(map[string]int64, len(previous))
 	maps.Copy(deferred, previous)
 	copied := make(map[string]int64, len(mongoReturnRuleCollections)+1)
@@ -108,14 +114,22 @@ func mongoReturnRuleReceipt(source, previous map[string]int64, documents map[str
 		deferred["command_receipts"] = remaining
 	}
 	copied["rule_sync_receipts"] = int64(receipts)
+	const catalogName = "rule_catalog_receipts"
+	if int64(catalogReceipts) != source[catalogName] || int64(catalogReceipts) != previous[catalogName] {
+		return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL return rule catalog receipt count differs.")
+	}
+	if catalogReceipts != 0 {
+		copied[catalogName] = int64(catalogReceipts)
+		delete(deferred, catalogName)
+	}
 	return mongoReturnDataReceipt{Copied: copied, Deferred: deferred}, nil
 }
 
-func (s *Store) writeMongoReturnRuleReceipts(ctx context.Context, receipts map[receiptID]taskResultReceipt, write bool) error {
+func (s *Store) writeMongoReturnRuleReceipts(ctx context.Context, receipts map[receiptID]taskResultReceipt, filter bson.D, write bool) error {
 	for id, row := range receipts {
 		if err := s.storeMongoReturnResultReceipt(ctx, id, storage.Receipt{Fingerprint: row.Fingerprint, Body: row.Body}, write); err != nil {
 			return err
 		}
 	}
-	return s.checkMongoReturnRowCount(ctx, receiptCollection, bson.D{{Key: "_id.kind", Value: ruleSyncCommand}}, int64(len(receipts)))
+	return s.checkMongoReturnRowCount(ctx, receiptCollection, filter, int64(len(receipts)))
 }

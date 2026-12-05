@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, List, ListItemButton, ListItemText, MenuItem, Stack, Tab, Tabs, TextField, Typography } from "@mui/material";
 import type { HubApi, HubRuleFile, HubRuleManagement, HubRuleRepository, HubRuleSetDetails, HubRuleSetSelection } from "@mantis/sdk";
 import { errorMessage, parseRuleRelease, RuleBlockForm, ruleVariableObject } from "./RuleBlockForm";
-import { RuleProjectSettings } from "./RuleProjectSettings";
+import { RuleProjectSettings, useRuleEditRequestIDs } from "./RuleProjectSettings";
 
 const title = "规则库与项目配置";
 
@@ -95,12 +95,17 @@ function CreateRuleSet({ api, close, created }: { api: HubApi; close(): void; cr
   const [global, setGlobal] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const requestID = useRuleEditRequestIDs();
   return <Dialog open fullWidth maxWidth="sm" onClose={pending ? undefined : close} aria-labelledby="create-rule-set-title">
     <DialogTitle id="create-rule-set-title">新建规则集</DialogTitle>
     <DialogContent dividers>
       <Stack component="form" id="create-rule-set" spacing={2} onSubmit={async (event) => {
         event.preventDefault(); setPending(true); setError("");
-        try { const result = await api.createRuleSet({ slug: slug.trim(), name: name.trim(), global }); created(result.slug); close(); }
+        try {
+          const input = { slug: slug.trim(), name: name.trim(), global };
+          const result = await api.createRuleSet({ ...input, request_id: requestID("create", input) });
+          created(result.slug); close();
+        }
         catch (err) { setError(errorMessage(err)); } finally { setPending(false); }
       }}>
         {error && <Alert severity="error">{error}</Alert>}
@@ -127,6 +132,7 @@ function RuleLibrary({ api, project, repository, selection, published, canEdit, 
   const [editing, setEditing] = useState<HubRuleFile | "new">();
   const [publish, setPublish] = useState<HubRuleSetDetails>();
   const [compare, setCompare] = useState(false);
+  const requestID = useRuleEditRequestIDs();
   const draftViewed = mode === "draft";
   const availableRelease = owner ? selection.release : published?.release ?? 0;
   useEffect(() => {
@@ -145,7 +151,8 @@ function RuleLibrary({ api, project, repository, selection, published, canEdit, 
   const selected = active?.files.find((item) => ruleFileID(item) === file);
 
   async function saveFile(block: Omit<HubRuleFile, "version">, expectedVersion: number) {
-    const saved = await api.saveRuleFile({ ...block, rule_set: slug, expected_version: expectedVersion });
+    const input = { ...block, rule_set: slug, expected_version: expectedVersion };
+    const saved = await api.saveRuleFile({ ...input, request_id: requestID("draft", input) });
     setFile(ruleFileID(saved));
     setNotice(`草稿已保存 · v${saved.version}`);
     setRevision((value) => value + 1);

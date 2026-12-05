@@ -16,15 +16,16 @@ import (
 
 // mongoRuleArchiveRows holds authoritative rule catalog and confirmation records from BSON.
 type mongoRuleArchiveRows struct {
-	ruleSets         map[ruleSetID]ruleSetDocument
-	ruleFiles        map[ruleFileVersionID]ruleFileDocument
-	ruleReleases     map[ruleReleaseID]ruleReleaseDocument
-	ruleReleaseFiles map[ruleReleaseFileID]ruleReleaseFile
-	ruleBindings     map[ruleSetBindingID]ruleSetBindingDocument
-	ruleOverrides    map[ruleOverrideID]ruleOverrideDocument
-	ruleGrants       map[ruleGrantID]ruleGrantDocument
-	ruleSyncStates   map[ruleSyncID]ruleSyncDocument
-	ruleSyncReceipts map[receiptID]taskResultReceipt
+	ruleSets            map[ruleSetID]ruleSetDocument
+	ruleFiles           map[ruleFileVersionID]ruleFileDocument
+	ruleReleases        map[ruleReleaseID]ruleReleaseDocument
+	ruleReleaseFiles    map[ruleReleaseFileID]ruleReleaseFile
+	ruleBindings        map[ruleSetBindingID]ruleSetBindingDocument
+	ruleOverrides       map[ruleOverrideID]ruleOverrideDocument
+	ruleGrants          map[ruleGrantID]ruleGrantDocument
+	ruleSyncStates      map[ruleSyncID]ruleSyncDocument
+	ruleSyncReceipts    map[receiptID]taskResultReceipt
+	ruleCatalogReceipts map[receiptID]taskResultReceipt
 }
 
 // newMongoRuleArchiveRows prepares the filtered archive collections.
@@ -33,7 +34,7 @@ func newMongoRuleArchiveRows() mongoRuleArchiveRows {
 		ruleReleases: make(map[ruleReleaseID]ruleReleaseDocument), ruleReleaseFiles: make(map[ruleReleaseFileID]ruleReleaseFile),
 		ruleBindings: make(map[ruleSetBindingID]ruleSetBindingDocument), ruleOverrides: make(map[ruleOverrideID]ruleOverrideDocument),
 		ruleGrants: make(map[ruleGrantID]ruleGrantDocument), ruleSyncStates: make(map[ruleSyncID]ruleSyncDocument),
-		ruleSyncReceipts: make(map[receiptID]taskResultReceipt)}
+		ruleSyncReceipts: make(map[receiptID]taskResultReceipt), ruleCatalogReceipts: make(map[receiptID]taskResultReceipt)}
 }
 
 // projectModernRules materializes the catalog before resolving project and credential references.
@@ -64,6 +65,9 @@ func (rows *mongoArchiveRows) projectModernRulesAtPrecision(ctx context.Context,
 	if err := rows.projectRuleFileHistory(ctx, image.RuleSets, sets); err != nil {
 		return err
 	}
+	if err := rows.projectRuleCatalogReceipts(ctx, image.RuleSets, sets); err != nil {
+		return err
+	}
 	if err := rows.projectRuleReleases(ctx, image.RuleSets, sets); err != nil {
 		return err
 	}
@@ -71,6 +75,24 @@ func (rows *mongoArchiveRows) projectModernRulesAtPrecision(ctx context.Context,
 		return err
 	}
 	return rows.projectRuleSync(ctx, image, eventPrecision)
+}
+
+func (rows *mongoArchiveRows) projectRuleCatalogReceipts(ctx context.Context, sets []storage.RuntimeArchiveRuleSet, indexes map[ruleSetID]int) error {
+	for _, id := range slices.SortedFunc(maps.Keys(rows.ruleCatalogReceipts), compareArchiveReceiptIDs) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		row := rows.ruleCatalogReceipts[id]
+		index, setKnown := indexes[ruleSetID{Tenant: rows.tenant, Slug: id.Scope.Project}]
+		_, principalKnown := rows.agents[agentID{Tenant: rows.tenant, Actor: id.Principal}]
+		key := storage.RuleCatalogReceiptKey{RuleSet: id.Scope.Project, Principal: id.Principal, Kind: id.Kind, RequestID: id.Request}
+		receipt := storage.Receipt{Fingerprint: row.Fingerprint, CredentialFingerprint: row.CredentialFingerprint, Body: row.Body}
+		if !setKnown || (!principalKnown && id.Principal != "@owner") || row.Count != 1 || storage.ValidateRuleCatalogReceipt(key, receipt) != nil {
+			return errors.New("MongoDB archive rule catalog receipt has invalid coordinates")
+		}
+		sets[index].Receipts = append(sets[index].Receipts, storage.RuntimeArchiveRuleCatalogReceipt{RuleCatalogReceiptKey: key, Receipt: receipt})
+	}
+	return nil
 }
 
 // projectRuleFileHistory preserves every draft revision, including files never published.

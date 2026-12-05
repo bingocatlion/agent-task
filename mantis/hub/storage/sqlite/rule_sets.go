@@ -10,9 +10,9 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
-func InsertRuleSet(ctx context.Context, db *sql.DB, out storage.RuleSet, defaults string) error {
+func InsertRuleSet(ctx context.Context, tx *sql.Tx, out storage.RuleSet, defaults string) error {
 	var slug string
-	return db.QueryRowContext(ctx, `INSERT INTO rule_sets(slug,name,is_global,author,created,default_vars)
+	return tx.QueryRowContext(ctx, `INSERT INTO rule_sets(slug,name,is_global,author,created,default_vars)
 		VALUES(?,?,?,?,?,?) ON CONFLICT(slug) DO NOTHING RETURNING slug`,
 		out.Slug, out.Name, out.Global, out.Author, out.CreatedAt.UnixMilli(), defaults).Scan(&slug)
 }

@@ -33,15 +33,22 @@ func (s *Store) CreateRuleSet(ctx context.Context, actor Actor, in RuleSetInput)
 	if err != nil {
 		return RuleSet{}, err
 	}
-	out := RuleSet{RuleSetInput: in, Author: actor.ID, CreatedAt: s.now().UTC().Truncate(time.Millisecond)}
-	err = sqlite.InsertRuleSet(ctx, s.db, out, defaults)
-	if errors.Is(err, sql.ErrNoRows) {
-		return RuleSet{}, fault("CONFLICT", "This rule set already exists.")
-	}
-	return out, err
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleSet, error) {
+		return in.RecordCreation(ctx, sqlite.RuleCatalogReceipts{Tx: tx}, defaults, func(input RuleSetInput) (RuleSet, error) {
+			out := RuleSet{RuleSetInput: input, Author: actor.ID, CreatedAt: s.now().UTC().Truncate(time.Millisecond)}
+			err := sqlite.InsertRuleSet(ctx, tx, out, defaults)
+			if errors.Is(err, sql.ErrNoRows) {
+				return RuleSet{}, fault("CONFLICT", "This rule set already exists.")
+			}
+			return out, err
+		})
+	})
 }
 
 func prepareRuleSet(in *RuleSetInput) (string, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return "", err
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	if !validID(in.Slug) || in.Name == "" || len(in.Name) > 256 || !utf8.ValidString(in.Name) {
 		return "", fault("VALIDATION", "Supply a rule set slug and display name.")
@@ -72,7 +79,7 @@ func (s *Store) PutRuleFile(ctx context.Context, actor Actor, in RuleFileInput) 
 	if err != nil {
 		return RuleFileVersion{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (RuleFileVersion, error) {
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleFileVersion, error) {
 		if err := s.authorizeRuleGrant(ctx, tx, actor, actor.Project, ruleSetResource, in.RuleSet, editRuleDraft); err != nil {
 			return RuleFileVersion{}, err
 		}
@@ -83,26 +90,31 @@ func (s *Store) PutRuleFile(ctx context.Context, actor Actor, in RuleFileInput) 
 		if err != nil {
 			return RuleFileVersion{}, err
 		}
-		out := RuleFileVersion{RuleSet: in.RuleSet, LogicalPath: in.LogicalPath, Target: in.Target,
-			MergeMode: in.MergeMode, Body: in.Body, Author: actor.ID, CreatedAt: s.now().UTC().Truncate(time.Millisecond),
-			AppliesToLabels: in.AppliesToLabels, Template: template, RuleDelivery: in.RuleDelivery}
-		version, err := sqlite.ReadRuleDraftVersion(ctx, tx, in.RuleSet, in.LogicalPath, in.Target, labels)
-		if err != nil {
-			return RuleFileVersion{}, err
-		}
-		if version != *in.ExpectedVersion {
-			return RuleFileVersion{}, fault("VERSION_CONFLICT", "The draft changed. Read its current version before editing it.")
-		}
-		out.Version = version + 1
-		err = sqlite.InsertRuleFileVersion(ctx, tx, out, labels, delivery)
-		if err != nil || actor.Owner {
-			return out, err
-		}
-		return out, event(ctx, tx, actor.Project, "", actor.ID, "rule.draft_changed", in.RuleSet, out.CreatedAt.UnixMilli())
+		principal := storage.RuntimeActor{ID: actor.ID, Project: actor.Project, Owner: actor.Owner}
+		return in.RecordDraft(ctx, sqlite.RuleCatalogReceipts{Tx: tx}, principal, actor.credentialHash, labels, template, func() (RuleFileVersion, error) {
+			version, err := sqlite.ReadRuleDraftVersion(ctx, tx, in.RuleSet, in.LogicalPath, in.Target, labels)
+			if err != nil {
+				return RuleFileVersion{}, err
+			}
+			if version != *in.ExpectedVersion {
+				return RuleFileVersion{}, fault("VERSION_CONFLICT", "The draft changed. Read its current version before editing it.")
+			}
+			out := RuleFileVersion{RuleSet: in.RuleSet, LogicalPath: in.LogicalPath, Target: in.Target, Version: version + 1,
+				MergeMode: in.MergeMode, Body: in.Body, Author: actor.ID, CreatedAt: s.now().UTC().Truncate(time.Millisecond),
+				AppliesToLabels: in.AppliesToLabels, Template: template, RuleDelivery: in.RuleDelivery}
+			err = sqlite.InsertRuleFileVersion(ctx, tx, out, labels, delivery)
+			if err != nil || actor.Owner {
+				return out, err
+			}
+			return out, event(ctx, tx, actor.Project, "", actor.ID, "rule.draft_changed", in.RuleSet, out.CreatedAt.UnixMilli())
+		})
 	})
 }
 
 func normalizeRuleFile(in *RuleFileInput) (string, string, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return "", "", err
+	}
 	if !validID(in.RuleSet) {
 		return "", "", fault("VALIDATION", "A valid rule set slug is required.")
 	}

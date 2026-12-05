@@ -54,6 +54,15 @@ test("TypeScript client matches the live Mantis HTTP contract", { skip: !process
 
   const owner = client(env.MANTIS_WIRE_HUB_URL, env.MANTIS_WIRE_OWNER_TOKEN).hub;
   assert.equal((await owner.capabilities()).credential_channels, true);
+  const creation = { slug: "typescript-sdk-rules", name: "TypeScript SDK rules", global: false, request_id: "typescript-rule-create" };
+  const ruleSet = await owner.createRuleSet(creation);
+  assert.deepEqual(await owner.createRuleSet(creation), ruleSet);
+  const draft = { rule_set: ruleSet.slug, logical_path: "AGENTS.md", target: "all", merge_mode: "append",
+    body: "Review the TypeScript SDK contract.", expected_version: 0, request_id: "typescript-rule-draft" };
+  const originalDraft = await owner.saveRuleFile(draft);
+  assert.equal(originalDraft.version, 1);
+  assert.deepEqual(await owner.saveRuleFile(draft), originalDraft);
+  await assert.rejects(owner.saveRuleFile({ ...draft, body: "Changed draft" }), fault(409, "CONFLICT"));
   const participant = await hub.whoami();
   const manual = { project, name: "typescript-manual.md", media_type: "text/markdown", content: Buffer.from("SDK document").toString("base64") };
   assert.equal((await owner.putDocument(manual)).version, 1);

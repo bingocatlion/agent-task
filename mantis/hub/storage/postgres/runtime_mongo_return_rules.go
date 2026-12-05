@@ -64,7 +64,32 @@ func readMongoReturnRuleCatalog(ctx context.Context, tx pgx.Tx, image *storage.M
 	if err != nil {
 		return err
 	}
-	return assembleMongoReturnRuleCatalog(image, sets, files, releases, frozen)
+	if err := assembleMongoReturnRuleCatalog(image, sets, files, releases, frozen); err != nil {
+		return err
+	}
+	if image.Source.Rows["rule_catalog_receipts"] == 0 {
+		return nil
+	}
+	receipts, err := collectMongoReturnRows(ctx, tx, tenant, returnRuleCatalogReceipts.query, func(row pgx.CollectableRow) (storage.RuntimeArchiveRuleCatalogReceipt, error) {
+		var entry storage.RuntimeArchiveRuleCatalogReceipt
+		err := row.Scan(&entry.RuleSet, &entry.Principal, &entry.Kind, &entry.RequestID, &entry.Fingerprint, &entry.Body)
+		return entry, err
+	})
+	if err != nil {
+		return err
+	}
+	index := make(map[string]*storage.RuntimeArchiveRuleSet, len(image.Sets))
+	for i := range image.Sets {
+		index[image.Sets[i].Set.Slug] = &image.Sets[i]
+	}
+	for _, entry := range receipts {
+		set := index[entry.RuleSet]
+		if set == nil || storage.ValidateRuleCatalogReceipt(entry.RuleCatalogReceiptKey, entry.Receipt) != nil {
+			return claimFault("SOURCE_MISMATCH", "A PostgreSQL return catalog receipt does not match its rule set.")
+		}
+		set.Receipts = append(set.Receipts, entry)
+	}
+	return nil
 }
 
 func assembleMongoReturnRuleCatalog(image *storage.MongoReturnModernRules, sets []storage.RuntimeArchiveRuleSet,

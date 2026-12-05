@@ -83,6 +83,15 @@ func (rows *mongoArchiveRows) addMongoReturnRuleCatalog(catalog []storage.Runtim
 		row := ruleSetDocument{ID: id, Name: set.Name, Global: set.Global, Author: set.Author, Defaults: entry.Defaults,
 			LatestRelease: set.LatestRelease, CreatedAt: set.CreatedAt.UTC().Truncate(time.Millisecond), CreatedSubmillis: ruleSubmillis(set.CreatedAt)}
 		row.DraftClock = row.CreatedAt
+		for _, receipt := range entry.Receipts {
+			key := catalogReceiptCoordinate(receipt.RuleCatalogReceiptKey)
+			coordinate := projectCommandReceiptID(projectID{Tenant: rows.tenant, Project: key.Project}, key)
+			if _, duplicate := rows.ruleCatalogReceipts[coordinate]; duplicate || key.Project != set.Slug {
+				return invalid
+			}
+			rows.ruleCatalogReceipts[coordinate] = taskResultReceipt{ID: coordinate, Fingerprint: receipt.Fingerprint,
+				Count: 1, CredentialFingerprint: receipt.CredentialFingerprint, Body: receipt.Body}
+		}
 		for _, entry := range entry.Files {
 			file := entry.File
 			key := ruleFileVersionID{File: ruleFileID{Set: id, Path: file.LogicalPath, Target: file.Target, Selector: entry.Selector}, Version: file.Version}

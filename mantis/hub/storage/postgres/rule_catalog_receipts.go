@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+type ruleCatalogReceipts struct {
+	tx     pgx.Tx
+	tenant string
+}
+
+func hasRuleCatalogReceipts(ctx context.Context, tx pgx.Tx, tenant string) (bool, error) {
+	var present bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.rule_catalog_receipts WHERE tenant_id=$1)`, tenant).Scan(&present)
+	return present, err
+}
+
+func (r ruleCatalogReceipts) Find(ctx context.Context, key storage.RuleCatalogReceiptKey) (storage.Receipt, bool, error) {
+	var receipt storage.Receipt
+	err := r.tx.QueryRow(ctx, `SELECT fingerprint,body FROM mantis.rule_catalog_receipts
+		WHERE tenant_id=$1 AND slug=$2 AND principal_id=$3 AND kind=$4 AND request_id=$5`,
+		r.tenant, key.RuleSet, key.Principal, key.Kind, key.RequestID).Scan(&receipt.Fingerprint, &receipt.Body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return receipt, false, nil
+	}
+	return receipt, err == nil, err
+}
+
+func (r ruleCatalogReceipts) Save(ctx context.Context, key storage.RuleCatalogReceiptKey, receipt storage.Receipt) error {
+	_, err := r.tx.Exec(ctx, `INSERT INTO mantis.rule_catalog_receipts(tenant_id,slug,principal_id,kind,request_id,fingerprint,body)
+		VALUES($1,$2,$3,$4,$5,$6,$7)`, r.tenant, key.RuleSet, key.Principal, key.Kind, key.RequestID,
+		receipt.Fingerprint, receipt.Body)
+	return err
+}

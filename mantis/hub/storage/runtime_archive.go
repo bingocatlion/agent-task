@@ -146,6 +146,12 @@ type RuntimeArchiveRuleSet struct {
 	Defaults string
 	Files    []RuntimeArchiveRuleFile
 	Releases []RuntimeArchiveRuleRelease
+	Receipts []RuntimeArchiveRuleCatalogReceipt `json:"-"`
+}
+
+type RuntimeArchiveRuleCatalogReceipt struct {
+	RuleCatalogReceiptKey
+	Receipt
 }
 
 type RuntimeArchiveRuleFile struct {

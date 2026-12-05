@@ -102,6 +102,17 @@ func recordRuleProjectEdit[T any](ctx context.Context, key CommandKey, receipts 
 	if !ValidRuntimeIdentifier(key.Project) || !ValidRuntimeIdentifier(key.RequestID) {
 		return zero, &TaskClaimError{Code: "VALIDATION", Message: "Supply a valid project and request ID."}
 	}
+	return recordRuleCommand(ctx, key, receipts, parameters, ValidateRuleProjectEditReceipt, change)
+}
+
+type ruleReceiptWriter[K any] interface {
+	Find(context.Context, K) (Receipt, bool, error)
+	Save(context.Context, K, Receipt) error
+}
+
+func recordRuleCommand[K any, T any](ctx context.Context, key K, receipts ruleReceiptWriter[K], parameters any,
+	validate func(K, Receipt) error, change func() (T, error)) (T, error) {
+	var zero T
 	input, err := json.Marshal(parameters)
 	if err != nil {
 		return zero, err
@@ -116,7 +127,7 @@ func recordRuleProjectEdit[T any](ctx context.Context, key CommandKey, receipts 
 		if prior.Fingerprint != fingerprint {
 			return zero, &TaskClaimError{Code: "CONFLICT", Message: "Request ID was already used with different command parameters."}
 		}
-		if err := ValidateRuleProjectEditReceipt(key, prior); err != nil {
+		if err := validate(key, prior); err != nil {
 			return zero, err
 		}
 		var result T
@@ -134,7 +145,7 @@ func recordRuleProjectEdit[T any](ctx context.Context, key CommandKey, receipts 
 		return zero, err
 	}
 	receipt := Receipt{Fingerprint: fingerprint, Body: body}
-	if err := ValidateRuleProjectEditReceipt(key, receipt); err != nil {
+	if err := validate(key, receipt); err != nil {
 		return zero, err
 	}
 	if err := receipts.Save(ctx, key, receipt); err != nil {

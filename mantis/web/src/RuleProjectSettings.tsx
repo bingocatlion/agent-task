@@ -4,7 +4,7 @@ import { Alert, Button, Card, CardContent, Dialog, DialogActions, DialogContent,
 import type { HubApi, HubRuleBinding, HubRuleBlockKey, HubRuleFile, HubRuleManagement, HubRuleSetSelection, HubRuleVariables } from "@mantis/sdk";
 import { errorMessage, parseRuleRelease, RuleBlockForm, ruleVariableObject } from "./RuleBlockForm";
 
-function useRuleEditRequestIDs() {
+export function useRuleEditRequestIDs() {
   const pending = useRef(new Map<string, string>());
   return (operation: string, input: object) => {
     const key = JSON.stringify([operation, input]);

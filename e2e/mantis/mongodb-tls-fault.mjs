@@ -1338,7 +1338,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const stage = run(['db-mongo-stage', ...base])
     if (priorVersion) {
       const upgraded = run(['db-status', '-driver', 'postgres'])
-      assert.equal(upgraded.version, 53)
+      assert.equal(upgraded.version, 54)
       assert.deepEqual(upgraded.history.slice(0, priorVersion.version), priorVersion.history)
       assert.equal(stage.target_id, priorStage.target_id)
       assert.equal(stage.source_sha256, priorStage.source_sha256)
@@ -2177,7 +2177,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const inspect = (flags = inspectReturn, options = winnerOptions) => JSON.parse(execFileSync(binary, flags, options))
     const returnSource = inspect()
     assert.equal(returnSource.format, 'mantis-mongo-return-source/v1')
-    assert.equal(returnSource.schema_version, 53)
+    assert.equal(returnSource.schema_version, 54)
     assert.deepEqual(returnSource.postgres_return, returnFrozen.postgres_return)
     assert.deepEqual(returnSource.mongo_seal, seal)
     assert.ok(returnSource.rows.tasks > 0)
@@ -3414,10 +3414,18 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     }
     const seedRuleEdits = async (root, label) => {
       const rule_set = `${label}-rule-set`
-      await api(root, '/rule-sets', owner, {slug: rule_set, name: rule_set})
-      await api(root, '/rule-sets/files', owner, {rule_set, logical_path: 'AGENTS.md',
-        body: 'Verify project settings after migration.', expected_version: 0}, 200, 'PUT')
+      const creation = {slug: rule_set, name: rule_set, request_id: label + '-rule-create'}
+      const originalSet = await api(root, '/rule-sets', owner, creation)
+      const editor = await api(root, '/agents', owner, {project, name: label + ' rule editor', scope: 'write'})
+      const draftGrant = {project, agent_id: editor.agent_id, resource: 'rule_set', resource_id: rule_set,
+        action: 'edit_draft', channel: 'rest', enabled: true, expected_version: 0}
+      await api(root, '/rule-grants', owner, draftGrant, 200, 'PUT')
+      const draft = {rule_set, logical_path: 'AGENTS.md', body: 'Verify project settings after migration.',
+        expected_version: 0, request_id: label + '-draft-original'}
+      const originalDraft = await api(root, '/rule-sets/files', editor.token, draft, 200, 'PUT')
       await api(root, '/rule-sets/releases', owner, {rule_set, expected_release: 0, request_id: `${label}-rule-release`})
+      await api(root, '/rule-sets/files', owner, {...draft, body: 'Current unpromoted edit.',
+        expected_version: originalDraft.version, request_id: undefined}, 200, 'PUT')
       const binding = {project, rule_set, priority: 3, expected_binding: {exists: false}, request_id: `${label}-rule-binding`}
       const originalBinding = await api(root, '/rule-sets/bindings', owner, binding, 200, 'PUT')
       const removal = {project, rule_set, priority: 3, request_id: `${label}-rule-unbind`}
@@ -3428,7 +3436,6 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       const originalVars = await api(root, '/rule-variables', owner, vars, 200, 'PUT')
       await api(root, '/rule-variables', owner, {project, variables: {suite: label + '-current'},
         expected_revision: originalVars.revision}, 200, 'PUT')
-      const editor = await api(root, '/agents', owner, {project, name: label + ' rule editor', scope: 'write'})
       const permission = {project, agent_id: editor.agent_id, resource: 'project_rules', resource_id: project,
         action: 'edit_override', channel: 'rest', enabled: true, expected_version: 0, request_id: label + '-grant'}
       const originalGrant = await api(root, '/rule-grants', owner, permission, 200, 'PUT')
@@ -3437,7 +3444,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       const originalOverride = await api(root, '/rule-overrides', editor.token, override, 200, 'PUT')
       const currentOverride = await api(root, '/rule-overrides', owner, {...override, body: 'Current override for ' + label,
         expected_version: originalOverride.version, request_id: undefined}, 200, 'PUT')
-      return {binding, originalBinding, removal, originalRemoval, vars, originalVars, editor, permission,
+      return {creation, originalSet, draft, originalDraft, binding, originalBinding, removal, originalRemoval, vars, originalVars, editor, permission,
         originalGrant, override, originalOverride, currentOverride}
     }
     const verifyRuleEdits = async (root, saved) => {
@@ -3445,6 +3452,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       const snapshot = `/projects/${project}/snapshot`
       const before = await api(root, path, owner)
       const cursor = (await api(root, snapshot, owner)).event_cursor
+      assert.deepEqual(await api(root, '/rule-sets', owner, saved.creation), saved.originalSet)
+      assert.deepEqual(await api(root, '/rule-sets/files', saved.editor.token, saved.draft, 200, 'PUT'), saved.originalDraft)
+      const currentDraft = await api(root, '/rule-sets/' + saved.creation.slug + '?draft=true', owner)
+      assert.equal(currentDraft.files[0].version, 2)
       assert.deepEqual(await api(root, '/rule-sets/bindings', owner, saved.binding, 200, 'PUT'), saved.originalBinding)
       assert.deepEqual(await api(root, '/rule-sets/bindings', owner, saved.removal, 200, 'DELETE'), saved.originalRemoval)
       assert.deepEqual(await api(root, '/rule-variables', owner, saved.vars, 200, 'PUT'), saved.originalVars)
@@ -3508,14 +3519,15 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     })
     if (previous) {
       const oldStatus = run(['db-status', '-driver', 'postgres'], config, previous)
-      assert.equal(oldStatus.version, 52)
+      assert.ok([52, 53].includes(oldStatus.version))
+      assert.equal(oldStatus.version, original.schema_version)
       call(['init', '-driver', 'postgres'])
       const upgraded = run(['db-status', '-driver', 'postgres'])
-      assert.equal(upgraded.version, 53)
-      assert.deepEqual(upgraded.history.slice(0, 52), oldStatus.history)
-      assert.deepEqual(run(inspect), {...original, schema_version: 53})
+      assert.equal(upgraded.version, 54)
+      assert.deepEqual(upgraded.history.slice(0, oldStatus.version), oldStatus.history)
+      assert.deepEqual(run(inspect), {...original, schema_version: 54})
       for (const [index, target] of targets.entries()) {
-        assert.equal(readyReports[index].schema_version, 29)
+        assert.equal(readyReports[index].schema_version, oldStatus.version === 52 ? 29 : 30)
         call(['init', '-driver', 'mongodb'], target)
         assert.deepEqual(run(stage(target, index, 'ready'), target), {...readyReports[index], schema_version: 30,
           rows: {...readyReports[index].rows, mongo_return_activations: 0}})
@@ -3610,7 +3622,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (pgRuleEdits) {
       await verifyRuleEdits(hub, mongoRuleEdits)
       await verifyRuleEdits(hub, pgRuleEdits)
-      console.log('MongoDB and PostgreSQL preserved variables, bindings, grants and delegated override receipts across cutover and return')
+      console.log('MongoDB and PostgreSQL preserved rule catalog and project rule receipts across cutover and return')
     }
     if (nativeInvite) {
       const before = await api(hub, `/projects/${project}/snapshot`, owner)
@@ -3650,7 +3662,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       JSON.stringify({write_epoch: active.write_epoch, open_lanes: 9, restored_fenced_lanes: 9, original_create_replayed: true, receipt_rollback_verified: true, next_archive_verified: true,
         source_digest_preserved: Boolean(previous), target_digest_preserved: Boolean(previous)}))
     console.log('PostgreSQL MongoDB return seal verified one original destination, rollback, exact replay and fenced restore',
-      JSON.stringify({competing_targets: 2, sealed: 1, source_schema: 53, preserved_pre_upgrade_digest: Boolean(previous),
+      JSON.stringify({competing_targets: 2, sealed: 1, source_schema: 54, preserved_pre_upgrade_digest: Boolean(previous),
         target_sha256: sealed.return_seal.target_sha256}))
   }
 

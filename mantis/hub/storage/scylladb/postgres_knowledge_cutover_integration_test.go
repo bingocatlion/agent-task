@@ -29,8 +29,11 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 		t.Fatal(err)
 	}
 	const editRuleSet = "project-edit-rules"
-	if _, err := source.CreateRuntimeRuleSet(ctx, f.key.Tenant, testOwnerBearer,
-		storage.RuleSetInput{Slug: editRuleSet, Name: "Project edit rules"}, "{}"); err != nil {
+	const defaults = `{"suite":"scylla"}`
+	createRules := storage.RuleSetInput{Slug: editRuleSet, Name: "Project edit rules", RequestID: "catalog-edit-create",
+		DefaultVars: map[string]any{"suite": "scylla"}}
+	originalSet, err := source.CreateRuntimeRuleSet(ctx, f.key.Tenant, testOwnerBearer, createRules, defaults)
+	if err != nil {
 		t.Fatal(err)
 	}
 	zero := 0
@@ -72,6 +75,18 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 		t.Fatal(err)
 	}
 	mcpContext := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelMCP)
+	draftGrant := ruleGrant
+	draftGrant.Resource, draftGrant.ResourceID, draftGrant.Action, draftGrant.RequestID =
+		storage.RuleSetResource, editRuleSet, storage.EditRuleDraft, ""
+	if _, err := source.WriteRuntimeRuleGrant(ctx, f.key.Tenant, testOwnerBearer, draftGrant); err != nil {
+		t.Fatal(err)
+	}
+	draftEdit := storage.RuleFileInput{RuleSet: editRuleSet, LogicalPath: "delegated.md", Target: "all", MergeMode: "append",
+		Body: "Recover this delegated revision.", ExpectedVersion: &zero, RequestID: "catalog-delegated-draft"}
+	originalDraft, err := source.WriteRuntimeRuleFile(mcpContext, f.key.Tenant, editorBearer, draftEdit, "[]", false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	override := storage.RuleOverrideInput{Project: provisioned.Project, LogicalPath: "overrides/receipt.md", Target: "all", MergeMode: "replace",
 		Body: "Original delegated override.", ExpectedVersion: &zero, RequestID: "move-delegated-override"}
 	originalOverride, err := source.WriteRuntimeRuleOverride(mcpContext, provisioned, editorBearer, override, false)
@@ -196,7 +211,7 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	for table, expected := range map[string]int64{
 		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
 		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 9, "agent_token_activity": 1, "provisioning_receipts": 1,
-		"rule_project_edit_receipts": 4,
+		"rule_project_edit_receipts": 4, "rule_catalog_receipts": 2,
 	} {
 		if got := stage.Copied[table]; got != expected {
 			t.Fatalf("staged %s = %d, want %d", table, got, expected)
@@ -237,6 +252,10 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	assertSourceReplay(t, "project rule variables", gotVars, originalVars, err)
 	gotRuleGrant, err := target.WriteRuntimeRuleGrant(ctx, f.key.Tenant, testOwnerBearer, ruleGrant)
 	assertSourceReplay(t, "rule grant", gotRuleGrant, originalGrant, err)
+	gotSet, err := target.CreateRuntimeRuleSet(ctx, f.key.Tenant, testOwnerBearer, createRules, defaults)
+	assertSourceReplay(t, "rule set creation", gotSet, originalSet, err)
+	gotDraft, err := target.WriteRuntimeRuleFile(mcpContext, f.key.Tenant, editorBearer, draftEdit, "[]", false)
+	assertSourceReplay(t, "delegated draft", gotDraft, originalDraft, err)
 	gotOverride, err := target.WriteRuntimeRuleOverride(mcpContext, provisioned, editorBearer, override, false)
 	assertSourceReplay(t, "delegated rule override", gotOverride, originalOverride, err)
 	gotOverride, err = target.ReadRuntimeRuleOverride(mcpContext, provisioned, editorBearer,

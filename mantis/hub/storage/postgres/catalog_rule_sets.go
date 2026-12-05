@@ -6,6 +6,24 @@ import (
 	"errors"
 )
 
+func checkRuleCatalogReceipts(ctx context.Context, db catalog) error {
+	var key, reference, kinds bool
+	err := db.QueryRow(ctx, `SELECT
+		COALESCE(bool_or(contype='p' AND pg_get_constraintdef(oid)='PRIMARY KEY (tenant_id, slug, principal_id, kind, request_id)'),false),
+		COALESCE(bool_or(contype='f' AND confrelid='mantis.rule_sets'::regclass AND
+			pg_get_constraintdef(oid) LIKE 'FOREIGN KEY (tenant_id, slug) REFERENCES %rule_sets(tenant_id, slug)'),false),
+		COALESCE(bool_or(contype='c' AND conname='rule_catalog_receipts_kind' AND
+			pg_get_expr(conbin,conrelid)=$$(kind = ANY (ARRAY['rule-set-create'::text, 'rule-draft-write'::text]))$$),false)
+		FROM pg_constraint WHERE conrelid='mantis.rule_catalog_receipts'::regclass AND convalidated`).Scan(&key, &reference, &kinds)
+	if err != nil {
+		return err
+	}
+	if !key || !reference || !kinds {
+		return errors.New("PostgreSQL rule catalog receipt constraints differ from the contract")
+	}
+	return nil
+}
+
 func checkRuleSetReleases(ctx context.Context, db catalog) error {
 	var keys, references, index bool
 	err := db.QueryRow(ctx, `WITH expected_keys(relation,kind,definition) AS (VALUES

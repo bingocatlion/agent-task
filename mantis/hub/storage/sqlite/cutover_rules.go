@@ -24,6 +24,9 @@ var cutoverRuleProjections = []struct {
 		`SELECT project,slug,version,position FROM rule_bindings ORDER BY project,position,slug`}, nil},
 	{"rule_sets", cutoverProjection{"rule_sets", "slug name is_global author created_at default_vars",
 		`SELECT slug,name,is_global,author,created,default_vars FROM rule_sets ORDER BY slug`}, nil},
+	{"rule_catalog_receipts", cutoverProjection{"rule_catalog_receipts", "slug principal_id kind request_id fingerprint body",
+		`SELECT slug,principal_id,kind,request_id,fingerprint,body FROM rule_catalog_receipts
+		 ORDER BY slug,principal_id,kind,request_id`}, nil},
 	{"rule_file_versions", cutoverProjection{"rule_file_versions", "slug logical_path target selector version payload",
 		`SELECT slug,logical_path,target,applies_to_labels,version,merge_mode,body,author,created,template_enabled,delivery,created_submillis
 		 FROM rule_file_versions ORDER BY slug,logical_path,target,applies_to_labels,version`}, cutoverRuleFile},

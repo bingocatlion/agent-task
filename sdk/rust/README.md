@@ -12,6 +12,8 @@ Use `bind_rule_set`, `unbind_rule_set` and `set_project_rule_variables` for Owne
 
 Use `put_rule_grant` for Owner grant updates and `put_project_rule_override` for Owner or delegated edits. A delegated retry requires the original credential and an active grant on the current channel.
 
+`create_rule_set` and `put_rule_file` accept a rule-set-scoped request ID. Reuse the original draft version and input to recover an interrupted write.
+
 ```toml
 [dependencies]
 mantis-sdk = { path = "path/to/LoopForge/sdk/rust" }

@@ -17,10 +17,18 @@ func scyllaStageRules(image storage.RuntimeArchive) ([]storage.CutoverTable, err
 
 // runtimeStageModernRules builds native SQL batches and records the number of source rows in each.
 func runtimeStageModernRules(image storage.RuntimeArchive) ([]storage.CutoverTable, map[string]int64, error) {
-	var sets, files, releases, frozen, bindings, overrides, grants [][]any
+	var sets, files, catalogReceipts, releases, frozen, bindings, overrides, grants [][]any
 	for _, row := range image.RuleSets {
 		set := row.Set
 		sets = append(sets, []any{image.Tenant, set.Slug, set.Name, set.Global, set.Author, set.CreatedAt, row.Defaults})
+		for _, prior := range row.Receipts {
+			key := prior.RuleCatalogReceiptKey
+			if err := storage.ValidateRuleCatalogReceipt(key, prior.Receipt); err != nil || key.RuleSet != set.Slug {
+				return nil, nil, claimFault("SOURCE_MISMATCH", "A rule catalog receipt does not match its rule set.")
+			}
+			catalogReceipts = append(catalogReceipts, []any{image.Tenant, key.RuleSet, key.Principal, key.Kind,
+				key.RequestID, prior.Fingerprint, prior.Body})
+		}
 		for _, entry := range row.Files {
 			file := entry.File
 			body, err := json.Marshal(file)
@@ -69,6 +77,9 @@ func runtimeStageModernRules(image storage.RuntimeArchive) ([]storage.CutoverTab
 		add("rule_file_versions", "slug logical_path target selector version payload", files)
 		add("rule_set_releases", "slug release request_id fingerprint notes author created_at default_vars", releases)
 		add("rule_set_release_files", "slug release logical_path target selector version", frozen)
+	}
+	if len(catalogReceipts) != 0 {
+		add("rule_catalog_receipts", "slug principal_id kind request_id fingerprint body", catalogReceipts)
 	}
 	if len(bindings) != 0 {
 		add("project_rule_sets", "project_id repository_id slug pinned_release priority", bindings)

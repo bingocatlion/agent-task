@@ -82,30 +82,33 @@ func (s *Store) CreateRuntimeRuleSet(ctx context.Context, tenant, token string, 
 		return empty, fault("VALIDATION", "Supply a defaults JSON object up to 32 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, tenantWriteScope(tenant), "", func(ctx context.Context) (storage.RuleSet, error) {
+	return runTenantMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.RuleSet, error) {
 		actor, err := s.fenceRuleOwner(ctx, tenant, token)
 		if err != nil {
 			return empty, err
 		}
-		filter := bson.D{{Key: "_id", Value: id}, {Key: "name", Value: bson.D{{Key: "$exists", Value: false}}}}
-		update := bson.D{
-			{Key: "$setOnInsert", Value: bson.D{{Key: "name", Value: in.Name}, {Key: "global", Value: in.Global},
-				{Key: "author", Value: actor.ID}, {Key: "defaults", Value: defaults}, {Key: "latest_release", Value: 0}}},
-			{Key: "$currentDate", Value: bson.D{{Key: "created_at", Value: true}}},
-		}
-		query := options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After)
-		var created ruleSetDocument
-		err = s.db.Collection(ruleSetCollection).FindOneAndUpdate(ctx, filter, update, query).Decode(&created)
-		if mongo.IsDuplicateKeyError(err) {
-			return empty, fault("CONFLICT", "This rule set already exists.")
-		}
-		if err != nil {
-			return empty, err
-		}
-		if !created.valid(id) || created.LatestRelease != 0 || created.Author != actor.ID {
-			return empty, errors.New("MongoDB returned an invalid new rule set")
-		}
-		return storage.RuleSet{RuleSetInput: in, Author: actor.ID, CreatedAt: created.CreatedAt.UTC()}, nil
+		receipts := ruleCatalogReceipts{credentialReceipts{store: s, tenant: tenant}}
+		return in.RecordCreation(ctx, receipts, defaults, func(in storage.RuleSetInput) (storage.RuleSet, error) {
+			filter := bson.D{{Key: "_id", Value: id}, {Key: "name", Value: bson.D{{Key: "$exists", Value: false}}}}
+			update := bson.D{
+				{Key: "$setOnInsert", Value: bson.D{{Key: "name", Value: in.Name}, {Key: "global", Value: in.Global},
+					{Key: "author", Value: actor.ID}, {Key: "defaults", Value: defaults}, {Key: "latest_release", Value: 0}}},
+				{Key: "$currentDate", Value: bson.D{{Key: "created_at", Value: true}}},
+			}
+			query := options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After)
+			var created ruleSetDocument
+			err = s.db.Collection(ruleSetCollection).FindOneAndUpdate(ctx, filter, update, query).Decode(&created)
+			if mongo.IsDuplicateKeyError(err) {
+				return empty, fault("CONFLICT", "This rule set already exists.")
+			}
+			if err != nil {
+				return empty, err
+			}
+			if !created.valid(id) || created.LatestRelease != 0 || created.Author != actor.ID {
+				return empty, errors.New("MongoDB returned an invalid new rule set")
+			}
+			return storage.RuleSet{RuleSetInput: in, Author: actor.ID, CreatedAt: created.CreatedAt.UTC()}, nil
+		})
 	})
 }
 
@@ -120,42 +123,45 @@ func (s *Store) WriteRuntimeRuleFile(ctx context.Context, tenant, token string, 
 		return empty, fault("VALIDATION", "Supply a normalized rule file, expected version and a UTF-8 body up to 64 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, tenantWriteScope(tenant), "", func(ctx context.Context) (storage.RuleFileVersion, error) {
+	return runTenantMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.RuleFileVersion, error) {
 		actor, err := s.authorizeRuleDelegate(ctx, storage.ProjectKey{Tenant: tenant}, token, storage.RuleSetResource, id.Set.Slug, storage.EditRuleDraft)
 		if err != nil {
 			return empty, err
 		}
-		set, err := s.fenceRuleSet(ctx, id.Set)
-		if err != nil {
-			return empty, err
-		}
-		current, err := s.readDraftRuleVersion(ctx, id)
-		if err != nil {
-			return empty, err
-		}
-		if current != *in.ExpectedVersion {
-			return empty, fault("VERSION_CONFLICT", "The draft changed. Read its current version before editing it.")
-		}
-		if current == math.MaxInt {
-			return empty, errors.New("MongoDB draft version is exhausted")
-		}
-		out := storage.RuleFileVersion{RuleSet: in.RuleSet, LogicalPath: in.LogicalPath, Target: in.Target,
-			MergeMode: in.MergeMode, Body: in.Body, AppliesToLabels: in.AppliesToLabels,
-			Template: template, RuleDelivery: in.RuleDelivery, Version: current + 1, Author: actor.ID, CreatedAt: set.DraftClock.UTC()}
-		row := ruleFileDocument{ID: ruleFileVersionID{File: id, Version: out.Version}, Value: out}
-		_, err = s.db.Collection(ruleFileCollection).InsertOne(ctx, row)
-		if err != nil || actor.Owner {
-			return out, err
-		}
-		key := storage.ProjectKey{Tenant: tenant, Project: actor.Project}
-		p, err := s.fenceLeaseProject(ctx, key)
-		if err != nil {
-			return empty, err
-		}
-		if p.ID != keyForProject(key) {
-			return empty, errors.New("MongoDB returned an invalid delegated draft project")
-		}
-		return out, s.appendLeaseEvent(ctx, &p, "", actor.ID, "rule.draft_changed", id.Set.Slug)
+		receipts := ruleCatalogReceipts{credentialReceipts{store: s, tenant: tenant}}
+		return in.RecordDraft(ctx, receipts, actor, digestCredential(token), selector, template, func() (storage.RuleFileVersion, error) {
+			set, err := s.fenceRuleSet(ctx, id.Set)
+			if err != nil {
+				return empty, err
+			}
+			current, err := s.readDraftRuleVersion(ctx, id)
+			if err != nil {
+				return empty, err
+			}
+			if current != *in.ExpectedVersion {
+				return empty, fault("VERSION_CONFLICT", "The draft changed. Read its current version before editing it.")
+			}
+			if current == math.MaxInt {
+				return empty, errors.New("MongoDB draft version is exhausted")
+			}
+			out := storage.RuleFileVersion{RuleSet: in.RuleSet, LogicalPath: in.LogicalPath, Target: in.Target,
+				MergeMode: in.MergeMode, Body: in.Body, AppliesToLabels: in.AppliesToLabels,
+				Template: template, RuleDelivery: in.RuleDelivery, Version: current + 1, Author: actor.ID, CreatedAt: set.DraftClock.UTC()}
+			row := ruleFileDocument{ID: ruleFileVersionID{File: id, Version: out.Version}, Value: out}
+			_, err = s.db.Collection(ruleFileCollection).InsertOne(ctx, row)
+			if err != nil || actor.Owner {
+				return out, err
+			}
+			key := storage.ProjectKey{Tenant: tenant, Project: actor.Project}
+			p, err := s.fenceLeaseProject(ctx, key)
+			if err != nil {
+				return empty, err
+			}
+			if p.ID != keyForProject(key) {
+				return empty, errors.New("MongoDB returned an invalid delegated draft project")
+			}
+			return out, s.appendLeaseEvent(ctx, &p, "", actor.ID, "rule.draft_changed", id.Set.Slug)
+		})
 	})
 }
 

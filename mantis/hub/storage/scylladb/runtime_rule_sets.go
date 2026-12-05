@@ -108,27 +108,32 @@ func (s *TenantStore) CreateRuntimeRuleSet(ctx context.Context, tenant, credenti
 	if err != nil {
 		return storage.RuleSet{}, err
 	}
+	if in.RequestID != "" {
+		in.DefaultVars = values
+	}
 	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (storage.RuleSet, error) {
 		if err := requireRuntimeOwner(ctx, tx.snapshot, credential); err != nil {
 			return storage.RuleSet{}, err
 		}
-		slugs, err := readRuntimeRuleDirectory(ctx, tx.snapshot)
-		if err != nil {
-			return storage.RuleSet{}, err
-		}
-		position, exists := slices.BinarySearch(slugs, in.Slug)
-		if exists {
-			return storage.RuleSet{}, runtimeFault("CONFLICT", "This rule set already exists.")
-		}
-		out := storage.RuleSet{RuleSetInput: in, Author: runtimeOwner, CreatedAt: tx.snapshot.observedTime()}
-		out.DefaultVars = nil
-		if err := tx.put(runtimeRuleSetKey(in.Slug), runtimeRuleSet{RuleSet: out, Defaults: defaults}); err != nil {
-			return storage.RuleSet{}, err
-		}
-		out.DefaultVars = values
-		return out, tx.put(ruleSetDirectoryKey, slices.Insert(slugs, position, in.Slug))
+		return in.RecordCreation(ctx, ruleCatalogReceipts{tx}, defaults, func(in storage.RuleSetInput) (storage.RuleSet, error) {
+			slugs, err := readRuntimeRuleDirectory(ctx, tx.snapshot)
+			if err != nil {
+				return storage.RuleSet{}, err
+			}
+			position, exists := slices.BinarySearch(slugs, in.Slug)
+			if exists {
+				return storage.RuleSet{}, runtimeFault("CONFLICT", "This rule set already exists.")
+			}
+			out := storage.RuleSet{RuleSetInput: in, Author: runtimeOwner, CreatedAt: tx.snapshot.observedTime()}
+			out.DefaultVars = nil
+			if err := tx.put(runtimeRuleSetKey(in.Slug), runtimeRuleSet{RuleSet: out, Defaults: defaults}); err != nil {
+				return storage.RuleSet{}, err
+			}
+			out.DefaultVars = values
+			return out, tx.put(ruleSetDirectoryKey, slices.Insert(slugs, position, in.Slug))
+		})
 	})
-	return out, reconcileRuleMutation(err, "Read the rule set before retrying creation.")
+	return out, reconcileRuleEdit(in.RequestID, err, "Read the rule set before retrying creation.")
 }
 
 func compareRuntimeRuleRefs(a, b runtimeRuleFileRef) int {
@@ -168,43 +173,45 @@ func (s *TenantStore) WriteRuntimeRuleFile(ctx context.Context, tenant, credenti
 			return storage.RuleFileVersion{}, err
 		}
 		tx.deadline = access.expires
-		set, err := loadRuntimeRuleSet(ctx, tx.snapshot, in.RuleSet)
-		if err != nil {
-			return storage.RuleFileVersion{}, err
-		}
-		at, found := slices.BinarySearchFunc(set.Drafts, ref, compareRuntimeRuleRefs)
-		current := 0
-		if found {
-			current = set.Drafts[at].Version
-		}
-		if current != *in.ExpectedVersion {
-			return storage.RuleFileVersion{}, runtimeFault("VERSION_CONFLICT", "The draft changed. Read its current version before editing it.")
-		}
-		out := storage.RuleFileVersion{RuleDelivery: in.RuleDelivery, RuleSet: in.RuleSet, LogicalPath: in.LogicalPath,
-			Target: in.Target, MergeMode: in.MergeMode, Body: in.Body, Version: ref.Version, Author: access.actor.ID,
-			CreatedAt: tx.snapshot.observedTime(), AppliesToLabels: in.AppliesToLabels, Template: template}
-		if err := tx.put(runtimeRuleVersionKey(in.RuleSet, ref), out); err != nil {
-			return storage.RuleFileVersion{}, err
-		}
-		if found {
-			set.Drafts[at] = ref
-		} else {
-			set.Drafts = slices.Insert(set.Drafts, at, ref)
-		}
-		if err := tx.put(runtimeRuleSetKey(in.RuleSet), set); err != nil || access.actor.Owner {
-			return out, err
-		}
-		project, err := projectRecord(ctx, tx.snapshot, access.actor.Project)
-		if err != nil {
-			return storage.RuleFileVersion{}, err
-		}
-		if err := tx.event(&project, storage.RuntimeProjectEvent{Actor: access.actor.ID, Kind: "rule.draft_changed",
-			Status: in.RuleSet, At: out.CreatedAt}); err != nil {
-			return storage.RuleFileVersion{}, err
-		}
-		return out, tx.put("project/"+project.ID, project)
+		return in.RecordDraft(ctx, ruleCatalogReceipts{tx}, access.actor, contentRef([]byte(credential)), selector, template, func() (storage.RuleFileVersion, error) {
+			set, err := loadRuntimeRuleSet(ctx, tx.snapshot, in.RuleSet)
+			if err != nil {
+				return storage.RuleFileVersion{}, err
+			}
+			at, found := slices.BinarySearchFunc(set.Drafts, ref, compareRuntimeRuleRefs)
+			current := 0
+			if found {
+				current = set.Drafts[at].Version
+			}
+			if current != *in.ExpectedVersion {
+				return storage.RuleFileVersion{}, runtimeFault("VERSION_CONFLICT", "The draft changed. Read its current version before editing it.")
+			}
+			out := storage.RuleFileVersion{RuleDelivery: in.RuleDelivery, RuleSet: in.RuleSet, LogicalPath: in.LogicalPath,
+				Target: in.Target, MergeMode: in.MergeMode, Body: in.Body, Version: ref.Version, Author: access.actor.ID,
+				CreatedAt: tx.snapshot.observedTime(), AppliesToLabels: in.AppliesToLabels, Template: template}
+			if err := tx.put(runtimeRuleVersionKey(in.RuleSet, ref), out); err != nil {
+				return storage.RuleFileVersion{}, err
+			}
+			if found {
+				set.Drafts[at] = ref
+			} else {
+				set.Drafts = slices.Insert(set.Drafts, at, ref)
+			}
+			if err := tx.put(runtimeRuleSetKey(in.RuleSet), set); err != nil || access.actor.Owner {
+				return out, err
+			}
+			project, err := projectRecord(ctx, tx.snapshot, access.actor.Project)
+			if err != nil {
+				return storage.RuleFileVersion{}, err
+			}
+			if err := tx.event(&project, storage.RuntimeProjectEvent{Actor: access.actor.ID, Kind: "rule.draft_changed",
+				Status: in.RuleSet, At: out.CreatedAt}); err != nil {
+				return storage.RuleFileVersion{}, err
+			}
+			return out, tx.put("project/"+project.ID, project)
+		})
 	})
-	return out, reconcileRuleMutation(err, "Read the current draft before retrying this edit.")
+	return out, reconcileRuleEdit(in.RequestID, err, "Read the current draft before retrying this edit.")
 }
 
 func readRuntimeRuleFiles(ctx context.Context, snap Snapshot, slug string, refs []runtimeRuleFileRef) ([]storage.RuleFileVersion, error) {

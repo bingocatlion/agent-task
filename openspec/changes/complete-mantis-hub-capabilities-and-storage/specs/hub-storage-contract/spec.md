@@ -105,6 +105,15 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** the rule mutation, its project event and the receipt commit together
 - **AND** supported transfers preserve the original response and the current rule policy
 
+#### Scenario: Replay an unbound rule set creation or a draft revision
+
+- **WHEN** an Owner retries rule set creation or an authorized editor retries a draft write with the original request ID and input
+- **THEN** Hub scopes the receipt to the rule set and returns the original response even after publication or a later edit
+- **AND** a different input with the same rule-set-scoped request ID is rejected
+- **AND** a draft replay requires its current rule authorization and, for a delegated editor, the original credential
+- **AND** the mutation, applicable project event and receipt commit together
+- **AND** supported transfers preserve the original acknowledgment and the current rule history
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

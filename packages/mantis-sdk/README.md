@@ -14,6 +14,8 @@
 
 `hub.putRuleGrant` 和 `hub.saveRuleOverride` 也支持 `request_id`。Agent 重试覆盖时需要原凭证和当前通道的有效委托。
 
+使用 `hub.createRuleSet` 或 `hub.saveRuleFile` 时，保持原规则集、输入和 `request_id` 即可恢复丢失的写入响应。
+
 ## 接入浏览器
 
 ```ts

@@ -208,8 +208,8 @@ func (s *PostgresRuntime) registerRulePublicationTools(registry *mcpRegistry) {
 	if s.ruleBindings() != nil {
 		readAccess = readerTool
 	}
-	tool(registry, ownerTool, "create_rule_set", "Create a rule set with no published release.", s.createRuleSet)
-	tool(registry, draftAccess, "put_rule_file", "Write a draft rule file revision.", s.putRuleFile)
+	tool(registry, ownerTool, "create_rule_set", "Create a rule set with no published release. Supply request_id to recover the original result after a lost response.", s.createRuleSet)
+	tool(registry, draftAccess, "put_rule_file", "Write a draft rule file revision. Supply request_id to recover the original result after a lost response.", s.putRuleFile)
 	tool(registry, ownerTool, "release_rule_set", "Publish an immutable rule set release.", s.releaseRuleSet)
 	tool(registry, readAccess, "list_rule_sets", "List rule sets visible in the selected scope.", s.listRuleSets)
 	tool(registry, readAccess, "get_rule_set", "Read a visible rule set release.", s.readRuleSet)

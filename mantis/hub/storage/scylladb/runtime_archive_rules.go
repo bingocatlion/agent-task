@@ -25,6 +25,10 @@ func projectArchiveRuleSets(ctx context.Context, records map[string][]byte,
 	if err != nil {
 		return nil, err
 	}
+	receipts, err := collectArchiveRuleCatalogReceipts(ctx, records, authors)
+	if err != nil {
+		return nil, err
+	}
 	result := make([]storage.RuntimeArchiveRuleSet, 0, len(slugs))
 	for i, slug := range slugs {
 		if err := ctx.Err(); err != nil {
@@ -50,17 +54,48 @@ func projectArchiveRuleSets(ctx context.Context, records map[string][]byte,
 		if err != nil {
 			return nil, err
 		}
-		published := storage.RuntimeArchiveRuleSet{Set: set.RuleSet, Defaults: set.Defaults, Releases: releases}
+		published := storage.RuntimeArchiveRuleSet{Set: set.RuleSet, Defaults: set.Defaults, Releases: releases, Receipts: receipts[slug]}
 		for _, ref := range sortedArchiveRuleRefs(drafts) {
 			published.Files = append(published.Files, storage.RuntimeArchiveRuleFile{File: drafts[ref], Selector: ref.Selector})
 		}
 		result = append(result, published)
 		delete(files, slug)
+		delete(receipts, slug)
 	}
-	if len(records) != 0 || len(files) != 0 {
+	if len(records) != 0 || len(files) != 0 || len(receipts) != 0 {
 		return nil, ErrNodeIntegrity
 	}
 	return result, nil
+}
+
+func collectArchiveRuleCatalogReceipts(ctx context.Context, records map[string][]byte,
+	authors map[string]storage.RuntimeArchiveAgent) (map[string][]storage.RuntimeArchiveRuleCatalogReceipt, error) {
+	var keys []string
+	for key := range records {
+		kind, _, _ := strings.Cut(key, "/")
+		if storage.IsRuleCatalogReceipt(kind) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	out := make(map[string][]storage.RuntimeArchiveRuleCatalogReceipt)
+	for _, key := range keys {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		kind, coordinate, _ := strings.Cut(key, "/")
+		slug, coordinate, _ := strings.Cut(coordinate, "/")
+		principal, request, _ := strings.Cut(coordinate, "/")
+		catalogKey := storage.RuleCatalogReceiptKey{RuleSet: slug, Principal: principal, Kind: kind, RequestID: request}
+		receipt, err := decodeArchiveValue[storage.Receipt](records[key])
+		_, known := authors[principal]
+		if err != nil || (!known && principal != "@owner") || storage.ValidateRuleCatalogReceipt(catalogKey, receipt) != nil {
+			return nil, ErrNodeIntegrity
+		}
+		out[slug] = append(out[slug], storage.RuntimeArchiveRuleCatalogReceipt{RuleCatalogReceiptKey: catalogKey, Receipt: receipt})
+		delete(records, key)
+	}
+	return out, nil
 }
 
 func collectArchiveRuleFiles(ctx context.Context, records map[string][]byte,

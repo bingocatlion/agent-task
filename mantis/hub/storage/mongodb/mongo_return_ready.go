@@ -84,7 +84,8 @@ func (s *Store) VerifyPostgresReturnTarget(ctx context.Context, targetID string,
 		return empty, err
 	}
 	report := storage.MongoReturnReady{Format: storage.MongoReturnReadyFormat, Reservation: reservation, SchemaVersion: len(plans)}
-	if err := s.fingerprintMongoReturnTarget(ctx, plans, &report, source.Rows["command_receipts"]); err != nil {
+	receiptCount := source.Rows["command_receipts"] + source.Rows["rule_catalog_receipts"]
+	if err := s.fingerprintMongoReturnTarget(ctx, plans, &report, receiptCount); err != nil {
 		return empty, err
 	}
 	return report, nil

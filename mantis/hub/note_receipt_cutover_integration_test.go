@@ -109,12 +109,16 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	const ruleSlug = "transferred-project-rules"
-	if _, err := live.CreateRuleSet(ctx, owner, RuleSetInput{Slug: ruleSlug, Name: "Transferred project rules"}); err != nil {
+	sourceRuleSet := RuleSetInput{Slug: ruleSlug, Name: "Transferred project rules", RequestID: "source-rule-set"}
+	sourceRuleSetResult, err := live.CreateRuleSet(ctx, owner, sourceRuleSet)
+	if err != nil {
 		t.Fatal(err)
 	}
 	initialRevision := 0
-	if _, err := live.PutRuleFile(ctx, owner, RuleFileInput{RuleSet: ruleSlug, LogicalPath: "AGENTS.md",
-		Body: "Validate migrated rules.", ExpectedVersion: &initialRevision}); err != nil {
+	sourceRuleDraft := RuleFileInput{RuleSet: ruleSlug, LogicalPath: "AGENTS.md",
+		Body: "Validate migrated rules.", ExpectedVersion: &initialRevision, RequestID: "source-rule-draft"}
+	sourceDraftResult, err := live.PutRuleFile(ctx, owner, sourceRuleDraft)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := live.ReleaseRuleSet(ctx, owner, RuleSetReleaseInput{RuleSet: ruleSlug, ExpectedRelease: &initialRevision,
@@ -254,6 +258,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["rule_project_edit_receipts"] != 4 {
 		t.Fatalf("expected four SQLite project rule edit receipts, got %d", stage.Copied["rule_project_edit_receipts"])
 	}
+	if stage.Copied["rule_catalog_receipts"] != 2 {
+		t.Fatalf("expected two SQLite rule catalog receipts, got %d", stage.Copied["rule_catalog_receipts"])
+	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -292,6 +299,12 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	if replay, err := runtime.bindRuleSet(ctx, pgOwner, sourceBindingEdit); err != nil || !reflect.DeepEqual(replay, sourceBindingResult) {
 		t.Fatalf("PostgreSQL changed the SQLite binding receipt: %+v (%v)", replay, err)
+	}
+	if replay, err := runtime.createRuleSet(ctx, pgOwner, sourceRuleSet); err != nil || !reflect.DeepEqual(replay, sourceRuleSetResult) {
+		t.Fatalf("PostgreSQL changed the SQLite rule set creation receipt: %+v (%v)", replay, err)
+	}
+	if replay, err := runtime.putRuleFile(ctx, pgOwner, sourceRuleDraft); err != nil || !reflect.DeepEqual(replay, sourceDraftResult) {
+		t.Fatalf("PostgreSQL changed the SQLite rule draft receipt: %+v (%v)", replay, err)
 	}
 	restContext := storage.WithCredentialRequestChannel(ctx, accessREST)
 	pgEditor, err := runtime.authenticate(restContext, ruleEditor.Token)
@@ -428,6 +441,37 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		AND request_id NOT IN ('faulted-rule-override','faulted-rule-grant')
 		AND NOT (request_id='faulted-checklist-import' AND kind='checklist-import'))`); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.rule_catalog_receipts ADD CONSTRAINT test_catalog_receipt_failure
+		CHECK (request_id NOT IN ('faulted-rule-set','faulted-rule-draft'))`); err != nil {
+		t.Fatal(err)
+	}
+	nativeRuleSet := RuleSetInput{Slug: "native-rule-set", Name: "PostgreSQL rule set", RequestID: "faulted-rule-set"}
+	nativeRuleDraft := RuleFileInput{RuleSet: ruleSlug, LogicalPath: sourceRuleDraft.LogicalPath,
+		Body: "Newer PostgreSQL draft.", ExpectedVersion: &sourceDraftResult.Version, RequestID: "faulted-rule-draft"}
+	if _, err := runtime.createRuleSet(ctx, pgOwner, nativeRuleSet); err == nil {
+		t.Fatal("a failed receipt committed the new rule set")
+	}
+	if _, err := runtime.putRuleFile(ctx, pgOwner, nativeRuleDraft); err == nil {
+		t.Fatal("a failed receipt committed the draft")
+	}
+	var rejectedRuleSet, rejectedDraft bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.rule_sets WHERE tenant_id=$1 AND slug=$2),
+		EXISTS(SELECT 1 FROM mantis.rule_file_versions WHERE tenant_id=$1 AND slug=$3 AND version>$4)`,
+		tenant, nativeRuleSet.Slug, ruleSlug, sourceDraftResult.Version).Scan(&rejectedRuleSet, &rejectedDraft); err != nil ||
+		rejectedRuleSet || rejectedDraft {
+		t.Fatalf("rule catalog receipt failure left state: set=%t draft=%t (%v)", rejectedRuleSet, rejectedDraft, err)
+	}
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.rule_catalog_receipts DROP CONSTRAINT test_catalog_receipt_failure`); err != nil {
+		t.Fatal(err)
+	}
+	nativeRuleSetResult, err := runtime.createRuleSet(ctx, pgOwner, nativeRuleSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeRuleDraftResult, err := runtime.putRuleFile(ctx, pgOwner, nativeRuleDraft)
+	if err != nil || nativeRuleDraftResult.Version != 2 {
+		t.Fatalf("failed PostgreSQL draft could not be retried after rollback: %+v (%v)", nativeRuleDraftResult, err)
 	}
 	changed.RequestID = "faulted-note"
 	if _, err := runtime.addTaskNote(ctx, pgOwner, changed); err == nil {
@@ -861,6 +905,22 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		got, err := restored.BindRuleSet(ctx, restoredOwner, pair.input)
 		if err != nil || !reflect.DeepEqual(got, pair.want) {
 			t.Fatalf("returned SQLite changed a binding receipt: %+v, %v", got, err)
+		}
+	}
+	for _, pair := range []struct {
+		input RuleSetInput
+		want  RuleSet
+	}{{sourceRuleSet, sourceRuleSetResult}, {nativeRuleSet, nativeRuleSetResult}} {
+		if replay, err := restored.CreateRuleSet(ctx, restoredOwner, pair.input); err != nil || !reflect.DeepEqual(replay, pair.want) {
+			t.Fatalf("returned SQLite changed a rule set creation receipt: %+v (%v)", replay, err)
+		}
+	}
+	for _, pair := range []struct {
+		input RuleFileInput
+		want  RuleFileVersion
+	}{{sourceRuleDraft, sourceDraftResult}, {nativeRuleDraft, nativeRuleDraftResult}} {
+		if replay, err := restored.PutRuleFile(ctx, restoredOwner, pair.input); err != nil || !reflect.DeepEqual(replay, pair.want) {
+			t.Fatalf("returned SQLite changed a draft receipt: %+v (%v)", replay, err)
 		}
 	}
 	restoredEditor, err := restored.Authenticate(ctx, ruleEditor.Token, ownerToken)

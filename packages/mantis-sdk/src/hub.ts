@@ -714,9 +714,9 @@ export function createHubApi(http: HttpClient) {
       http.json<HubRuleManagement>(`${projectPath(project)}/rule-management`, { ...options, query: { repository_id: repositoryId || undefined } }),
     ruleSetDetails: (slug: string, query: { project?: string; repository_id?: string; release?: number; draft?: boolean }, options?: CallOptions) =>
       http.json<HubRuleSetDetails>(`${api}/rule-sets/${encodePathSegment(slug)}`, { ...options, query }),
-    createRuleSet: (input: { slug: string; name: string; global: boolean }) =>
+    createRuleSet: (input: { slug: string; name: string; global: boolean; default_vars?: Record<string, unknown>; request_id?: string }) =>
       http.json<{ slug: string }>(`${api}/rule-sets`, { method: "POST", json: input }),
-    saveRuleFile: (input: Omit<HubRuleFile, "version"> & { rule_set: string; expected_version: number }) =>
+    saveRuleFile: (input: Omit<HubRuleFile, "version"> & { rule_set: string; expected_version: number; request_id?: string }) =>
       http.json<HubRuleFile>(`${api}/rule-sets/files`, { method: "PUT", json: input }),
     publishRuleSet: (input: { rule_set: string; expected_release: number; expected_draft_digest: string; request_id: string; notes: string; default_vars?: Record<string, unknown> }) =>
       http.json<{ release: number }>(`${api}/rule-sets/releases`, { method: "POST", json: input }),

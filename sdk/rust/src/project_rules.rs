@@ -54,6 +54,68 @@ pub struct RuleVariablesEdit<'a> {
     pub request_id: Option<&'a str>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct RuleSetCreation<'a> {
+    pub slug: &'a str,
+    pub name: &'a str,
+    pub global: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_vars: Option<&'a Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct RuleSet {
+    pub slug: String,
+    pub name: String,
+    #[serde(default)]
+    pub global: bool,
+    #[serde(default)]
+    pub default_vars: Map<String, Value>,
+    pub latest_release: u64,
+    pub author: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RuleDraftBlock {
+    pub rule_set: String,
+    pub logical_path: String,
+    pub target: String,
+    pub merge_mode: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applies_to_labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apply_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub globs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RuleDraftEdit<'a> {
+    #[serde(flatten)]
+    pub block: &'a RuleDraftBlock,
+    pub expected_version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct RuleDraftVersion {
+    #[serde(flatten)]
+    pub block: RuleDraftBlock,
+    pub version: u64,
+    pub template: bool,
+    pub author: String,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuleOverrideBlock {
     pub project: String,
@@ -120,6 +182,18 @@ pub struct RuleGrantEdit<'a> {
 }
 
 impl HubClient {
+    pub async fn create_rule_set(&self, input: &RuleSetCreation<'_>) -> Result<RuleSet, Error> {
+        let endpoint = self.endpoint(&["rule-sets"])?;
+        self.transport
+            .json(Method::POST, endpoint, Some(input))
+            .await
+    }
+
+    pub async fn put_rule_file(&self, edit: &RuleDraftEdit<'_>) -> Result<RuleDraftVersion, Error> {
+        let endpoint = self.endpoint(&["rule-sets", "files"])?;
+        self.transport.json(Method::PUT, endpoint, Some(edit)).await
+    }
+
     pub async fn bind_rule_set(
         &self,
         binding: &RuleBinding,

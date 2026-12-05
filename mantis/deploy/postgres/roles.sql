@@ -53,4 +53,8 @@ SELECT to_regclass('mantis.knowledge_retention_batches') IS NOT NULL AS has_rete
 \if :has_retention_batches
 GRANT INSERT, DELETE ON mantis.knowledge_retention_batches TO :"runtime_role";
 \endif
+SELECT to_regclass('mantis.rule_catalog_receipts') IS NOT NULL AS has_rule_catalog_receipts \gset
+\if :has_rule_catalog_receipts
+GRANT INSERT ON mantis.rule_catalog_receipts TO :"runtime_role";
+\endif
 COMMIT;

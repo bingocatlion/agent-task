@@ -122,6 +122,8 @@ status | jq -e '
 ' >/dev/null
 test "$(sql "$ddl_runtime" -c "SELECT bool_and(applied_by IS NOT NULL) FROM mantis.schema_migrations")" = t
 test "$(sql "$runtime" -c 'SELECT session_user, current_user, ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()')" = "$runtime_role|$runtime_role|t"
+test "$(sql "$runtime" -c "SELECT has_table_privilege('mantis.rule_catalog_receipts','INSERT'),
+  has_table_privilege('mantis.rule_catalog_receipts','UPDATE'),has_table_privilege('mantis.rule_catalog_receipts','DELETE')")" = 't|f|f'
 
 deny() {
   local dsn=$1 statement=$2 failure

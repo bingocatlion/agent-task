@@ -5,6 +5,7 @@ use mantis_sdk::credentials::{
 use mantis_sdk::documents::{DocumentRef, DocumentScope, DocumentWrite};
 use mantis_sdk::memory::{MemoryDelete, MemoryKey, MemoryRef, MemoryScope};
 use mantis_sdk::platform::{DispatchRequest, PlatformClient};
+use mantis_sdk::project_rules::{RuleDraftBlock, RuleDraftEdit, RuleSetCreation};
 use mantis_sdk::{Error, HubClient, MemoryQuery, SaveMemory};
 use std::env;
 use std::time::Duration;
@@ -47,6 +48,48 @@ async fn rust_client_matches_the_live_mantis_http_contract() {
 
     let owner = HubClient::new(&hub_url, setting("MANTIS_WIRE_OWNER_TOKEN")).unwrap();
     assert!(owner.capabilities().await.unwrap().credential_channels);
+    let creation = RuleSetCreation {
+        slug: "rust-sdk-rules",
+        name: "Rust SDK rules",
+        global: false,
+        default_vars: None,
+        request_id: Some("rust-rule-create"),
+    };
+    let rule_set = owner.create_rule_set(&creation).await.unwrap();
+    assert_eq!(owner.create_rule_set(&creation).await.unwrap(), rule_set);
+    let draft_block = RuleDraftBlock {
+        rule_set: rule_set.slug,
+        logical_path: "AGENTS.md".into(),
+        target: "all".into(),
+        merge_mode: "append".into(),
+        body: "Review the Rust SDK contract.".into(),
+        applies_to_labels: Vec::new(),
+        apply_mode: None,
+        globs: Vec::new(),
+        description: None,
+    };
+    let edit = RuleDraftEdit {
+        block: &draft_block,
+        expected_version: 0,
+        template: None,
+        request_id: Some("rust-rule-draft"),
+    };
+    let original = owner.put_rule_file(&edit).await.unwrap();
+    assert_eq!(original.version, 1);
+    assert_eq!(owner.put_rule_file(&edit).await.unwrap(), original);
+    let changed_block = RuleDraftBlock {
+        body: "Changed draft".into(),
+        ..draft_block.clone()
+    };
+    let changed = RuleDraftEdit {
+        block: &changed_block,
+        ..edit
+    };
+    fault(
+        owner.put_rule_file(&changed).await.unwrap_err(),
+        409,
+        "CONFLICT",
+    );
     let participant = hub.whoami().await.unwrap();
     let scope = DocumentScope {
         project: &hub_project,

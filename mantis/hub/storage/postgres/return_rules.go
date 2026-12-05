@@ -13,6 +13,10 @@ import (
 
 const returnRuleReceiptPredicate = `kind='report_rule_sync'`
 
+var returnRuleCatalogReceipts = returnProjection{"rule_catalog_receipts", "slug principal_id kind request_id fingerprint body",
+	`SELECT slug,principal_id,kind,request_id,fingerprint,body FROM mantis.rule_catalog_receipts
+		WHERE tenant_id=$1 ORDER BY slug,principal_id,kind,request_id`}
+
 var returnRuleProjections = []returnProjection{
 	{"rule_sets", "slug name is_global author created default_vars", `SELECT slug,name,is_global,author,created_at,default_vars
 		FROM mantis.rule_sets WHERE tenant_id=$1 ORDER BY slug`},

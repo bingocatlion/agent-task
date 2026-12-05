@@ -14,6 +14,7 @@ type RuleSetInput struct {
 	Name        string         `json:"name"`
 	Global      bool           `json:"global,omitempty"`
 	DefaultVars map[string]any `json:"default_vars,omitempty"`
+	RequestID   string         `json:"request_id,omitempty"`
 }
 
 type RuleSet struct {
@@ -25,6 +26,7 @@ type RuleSet struct {
 
 type RuleFileInput struct {
 	RuleDelivery
+	RequestID       string   `json:"request_id,omitempty"`
 	RuleSet         string   `json:"rule_set"`
 	LogicalPath     string   `json:"logical_path"`
 	Target          string   `json:"target,omitempty"`

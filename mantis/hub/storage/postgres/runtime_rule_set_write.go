@@ -12,24 +12,35 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
+const ruleSetReceiptLockNamespace = 0x4d525345
+
 func (s *Schema) CreateRuntimeRuleSet(ctx context.Context, tenant, token string, in storage.RuleSetInput, defaults string) (storage.RuleSet, error) {
-	out := storage.RuleSet{RuleSetInput: in}
+	var out storage.RuleSet
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, err := requireRuntimeOwner(ctx, tx, tenant, token)
 		if err != nil {
 			return err
 		}
-		out.Author = actor.ID
-		err = tx.QueryRow(ctx, `INSERT INTO mantis.rule_sets(tenant_id,slug,name,is_global,author,created_at,default_vars)
-			VALUES($1,$2,$3,$4,$5,clock_timestamp(),$6) ON CONFLICT DO NOTHING RETURNING created_at`,
-			tenant, in.Slug, in.Name, in.Global, out.Author, defaults).Scan(&out.CreatedAt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return claimFault("CONFLICT", "This rule set already exists.")
+		if in.RequestID != "" {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2 || chr(31) || $3))`,
+				ruleSetReceiptLockNamespace, tenant, in.Slug); err != nil {
+				return err
+			}
 		}
-		out.CreatedAt = out.CreatedAt.UTC()
+		out, err = in.RecordCreation(ctx, ruleCatalogReceipts{tx, tenant}, defaults, func(input storage.RuleSetInput) (storage.RuleSet, error) {
+			result := storage.RuleSet{RuleSetInput: input, Author: actor.ID}
+			err := tx.QueryRow(ctx, `INSERT INTO mantis.rule_sets(tenant_id,slug,name,is_global,author,created_at,default_vars)
+				VALUES($1,$2,$3,$4,$5,clock_timestamp(),$6) ON CONFLICT DO NOTHING RETURNING created_at`,
+				tenant, input.Slug, input.Name, input.Global, actor.ID, defaults).Scan(&result.CreatedAt)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return storage.RuleSet{}, claimFault("CONFLICT", "This rule set already exists.")
+			}
+			result.CreatedAt = result.CreatedAt.UTC()
+			return result, err
+		})
 		return err
 	})
-	return out, err
+	return out, keyedCommandError(in.RequestID, err)
 }
 
 func lockRuntimeRuleSet(ctx context.Context, tx pgx.Tx, tenant, slug string) error {
@@ -48,8 +59,7 @@ func runtimeLatestRuleRelease(ctx context.Context, tx pgx.Tx, tenant, slug strin
 }
 
 func (s *Schema) WriteRuntimeRuleFile(ctx context.Context, tenant, token string, in storage.RuleFileInput, selector string, template bool) (storage.RuleFileVersion, error) {
-	out := storage.RuleFileVersion{RuleSet: in.RuleSet, LogicalPath: in.LogicalPath, Target: in.Target, MergeMode: in.MergeMode, Body: in.Body,
-		AppliesToLabels: in.AppliesToLabels, Template: template, RuleDelivery: in.RuleDelivery}
+	var out storage.RuleFileVersion
 	if in.ExpectedVersion == nil {
 		return out, claimFault("VALIDATION", "Supply an expected draft version.")
 	}
@@ -62,29 +72,34 @@ func (s *Schema) WriteRuntimeRuleFile(ctx context.Context, tenant, token string,
 		if err := lockRuntimeRuleSet(ctx, tx, tenant, in.RuleSet); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(version),0),clock_timestamp() FROM mantis.rule_file_versions
-			WHERE tenant_id=$1 AND slug=$2 AND logical_path=$3 AND target=$4 AND selector=$5`,
-			tenant, in.RuleSet, in.LogicalPath, in.Target, selector).Scan(&out.Version, &out.CreatedAt); err != nil {
-			return err
-		}
-		if out.Version != *in.ExpectedVersion {
-			return claimFault("VERSION_CONFLICT", "The draft changed. Read its current version before editing it.")
-		}
-		out.Version++
-		out.Author, out.CreatedAt = actor.ID, out.CreatedAt.UTC()
-		payload, err := json.Marshal(out)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO mantis.rule_file_versions(tenant_id,slug,logical_path,target,selector,version,payload)
-			VALUES($1,$2,$3,$4,$5,$6,$7)`, tenant, in.RuleSet, in.LogicalPath, in.Target, selector, out.Version, string(payload))
-		if err != nil || actor.Owner {
-			return err
-		}
-		_, err = appendTaskEvent(ctx, tx, storage.ProjectKey{Tenant: tenant, Project: actor.Project}, "", actor.ID, "rule.draft_changed", in.RuleSet, out.CreatedAt)
+		out, err = in.RecordDraft(ctx, ruleCatalogReceipts{tx, tenant}, actor, credentialDigest(token), selector, template, func() (storage.RuleFileVersion, error) {
+			result := storage.RuleFileVersion{RuleSet: in.RuleSet, LogicalPath: in.LogicalPath, Target: in.Target, MergeMode: in.MergeMode,
+				Body: in.Body, AppliesToLabels: in.AppliesToLabels, Template: template, RuleDelivery: in.RuleDelivery}
+			if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(version),0),clock_timestamp() FROM mantis.rule_file_versions
+				WHERE tenant_id=$1 AND slug=$2 AND logical_path=$3 AND target=$4 AND selector=$5`,
+				tenant, in.RuleSet, in.LogicalPath, in.Target, selector).Scan(&result.Version, &result.CreatedAt); err != nil {
+				return result, err
+			}
+			if result.Version != *in.ExpectedVersion {
+				return result, claimFault("VERSION_CONFLICT", "The draft changed. Read its current version before editing it.")
+			}
+			result.Version++
+			result.Author, result.CreatedAt = actor.ID, result.CreatedAt.UTC()
+			payload, err := json.Marshal(result)
+			if err != nil {
+				return result, err
+			}
+			_, err = tx.Exec(ctx, `INSERT INTO mantis.rule_file_versions(tenant_id,slug,logical_path,target,selector,version,payload)
+				VALUES($1,$2,$3,$4,$5,$6,$7)`, tenant, in.RuleSet, in.LogicalPath, in.Target, selector, result.Version, string(payload))
+			if err != nil || actor.Owner {
+				return result, err
+			}
+			_, err = appendTaskEvent(ctx, tx, storage.ProjectKey{Tenant: tenant, Project: actor.Project}, "", actor.ID, "rule.draft_changed", in.RuleSet, result.CreatedAt)
+			return result, err
+		})
 		return err
 	})
-	return out, err
+	return out, keyedCommandError(in.RequestID, err)
 }
 
 func (s *Schema) ReleaseRuntimeRuleSet(ctx context.Context, tenant, token string, in storage.RuleSetReleaseInput, defaults, fingerprint string) (storage.RuleSetRelease, error) {

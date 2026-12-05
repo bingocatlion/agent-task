@@ -174,40 +174,57 @@ func lockAuthorizedTaskProject(ctx context.Context, tx pgx.Tx, key storage.Proje
 // Commands that observe or change eligibility lock authorization rows before
 // the project row. Dependency, lease and Runner writers share the project lock.
 func lockClaimActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, digest string) (string, time.Time, error) {
-	agent, project, _, expiry, err := lockAgentCredential(ctx, tx, key.Tenant, digest, false)
-	if err != nil {
+	var agent, project, channel, policy, scope string
+	var expiry time.Time
+	// The correlated grant read runs after the credential row is locked. Keep
+	// the authorization fences in the same order without another client round trip.
+	err := tx.QueryRow(ctx, `WITH credential(id,expires_at,channel,project_id,permission_policy) AS MATERIALIZED (`+lockAgentCredentialSQL+`
+	) SELECT c.*,COALESCE((SELECT g.scope FROM mantis.project_grants g
+		WHERE g.tenant_id=$1 AND g.project_id=$3 AND g.agent_id=c.id AND c.project_id=$3
+			AND g.enabled AND NOT g.reviewer AND NOT g.is_owner FOR SHARE OF g),'')
+	FROM credential c`, key.Tenant, digest, key.Project).Scan(&agent, &expiry, &channel, &project, &policy, &scope)
+	if err := checkLockedAgentCredential(ctx, err, channel, policy, project, false); err != nil {
 		return "", time.Time{}, err
 	}
 	if project != key.Project {
 		return "", time.Time{}, claimFault("FORBIDDEN", "This credential is bound to another project.")
 	}
-	var scope string
-	err = tx.QueryRow(ctx, `SELECT scope FROM mantis.project_grants WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3
-		AND enabled AND NOT reviewer AND NOT is_owner FOR SHARE`, key.Tenant, key.Project, agent).Scan(&scope)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && scope != "write" && scope != "admin") {
+	if scope != "write" && scope != "admin" {
 		return "", time.Time{}, claimFault("FORBIDDEN", "Worker permission is required for this project.")
 	}
-	return agent, expiry, err
+	return agent, expiry, nil
 }
+
+const lockAgentCredentialSQL = `SELECT a.id,t.expires_at,t.channel,COALESCE(t.project_id,a.home_project,''),t.permission_policy
+		FROM mantis.agent_tokens t JOIN mantis.agents a ON a.tenant_id=t.tenant_id AND a.id=t.agent_id
+		WHERE t.tenant_id=$1 AND t.token_hash=$2 AND t.revoked_at IS NULL AND a.disabled_at IS NULL
+			AND t.expires_at>clock_timestamp()
+		FOR SHARE OF t,a`
 
 func lockAgentCredential(ctx context.Context, tx pgx.Tx, tenant, digest string, authenticationOnly bool) (string, string, string, time.Time, error) {
 	var agent, project, channel, policy string
 	var expiry time.Time
-	err := tx.QueryRow(ctx, `SELECT a.id,t.expires_at,t.channel,COALESCE(t.project_id,a.home_project,''),t.permission_policy
-		FROM mantis.agent_tokens t JOIN mantis.agents a ON a.tenant_id=t.tenant_id AND a.id=t.agent_id
-		WHERE t.tenant_id=$1 AND t.token_hash=$2 AND t.revoked_at IS NULL AND a.disabled_at IS NULL
-			AND t.expires_at>clock_timestamp()
-		FOR SHARE OF t,a`, tenant, digest).Scan(&agent, &expiry, &channel, &project, &policy)
+	err := tx.QueryRow(ctx, lockAgentCredentialSQL, tenant, digest).Scan(&agent, &expiry, &channel, &project, &policy)
+	if err := checkLockedAgentCredential(ctx, err, channel, policy, project, authenticationOnly); err != nil {
+		return "", "", "", time.Time{}, err
+	}
+	return agent, project, policy, expiry, nil
+}
+
+func checkLockedAgentCredential(ctx context.Context, err error, channel, policy, project string, authenticationOnly bool) error {
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", "", time.Time{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+		return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 	}
-	if err == nil && !storage.AllowsCredentialChannel(ctx, channel) {
-		return "", "", "", time.Time{}, claimFault("FORBIDDEN", "This credential is not allowed on the requested channel.")
+	if err != nil {
+		return err
 	}
-	if err == nil && !authenticationOnly && !storage.AllowsCredentialOperation(ctx, policy, project) {
-		return "", "", "", time.Time{}, claimFault("FORBIDDEN", "This credential is not allowed to perform the requested resource operation.")
+	if !storage.AllowsCredentialChannel(ctx, channel) {
+		return claimFault("FORBIDDEN", "This credential is not allowed on the requested channel.")
 	}
-	return agent, project, policy, expiry, err
+	if !authenticationOnly && !storage.AllowsCredentialOperation(ctx, policy, project) {
+		return claimFault("FORBIDDEN", "This credential is not allowed to perform the requested resource operation.")
+	}
+	return nil
 }
 
 func lockTaskProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey) (string, time.Time, error) {

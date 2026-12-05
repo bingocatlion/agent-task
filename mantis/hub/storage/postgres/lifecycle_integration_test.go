@@ -505,7 +505,7 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 		t.Fatalf("upgrade did not retain SQL 003 lease: %v", err)
 	}
 	active := storage.ActiveTaskLease{TaskAccess: task, LeaseGeneration: original.LeaseGeneration, ClaimToken: original.Token}
-	t.Run("ordinary heartbeat needs one renewal batch", func(t *testing.T) {
+	t.Run("ordinary heartbeat needs one authority query and one renewal batch", func(t *testing.T) {
 		tracer := &runtimeQueryCount{}
 		configuration := a.pool.Config()
 		configuration.ConnConfig.Tracer = tracer
@@ -519,8 +519,8 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 		if err != nil || renewed == nil || renewed.LeaseGeneration != active.LeaseGeneration {
 			t.Fatalf("plain heartbeat did not renew the original generation: %+v %v", renewed, err)
 		}
-		if queries := tracer.count.Load(); queries != 5 {
-			t.Fatalf("plain heartbeat used %d database operations, expected five including begin and commit", queries)
+		if queries := tracer.count.Load(); queries != 4 {
+			t.Fatalf("plain heartbeat used %d database operations, expected four including begin and commit", queries)
 		}
 		var at time.Time
 		var machine, model string

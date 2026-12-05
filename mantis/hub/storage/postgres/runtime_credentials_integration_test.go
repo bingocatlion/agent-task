@@ -94,7 +94,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		})
 		claim <- err
 	}()
-	waitForPostgresLock(t, ctx, a.pool, "SELECT a.id,t.expires_at%")
+	waitForPostgresLock(t, ctx, a.pool, "%SELECT a.id,t.expires_at%")
 	if err := barrier.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}

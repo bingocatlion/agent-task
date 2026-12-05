@@ -271,7 +271,7 @@ func TestPostgresTaskClaims_AuthorityAndReceiptsAcrossTwoPools(t *testing.T) {
 		lease, err := second.Claim(ctx, pending)
 		waiting <- claimReply{lease, err}
 	}()
-	waitForPostgresLock(t, ctx, a.pool, "SELECT scope FROM mantis.project_grants%")
+	waitForPostgresLock(t, ctx, a.pool, "%SELECT g.scope FROM mantis.project_grants%")
 	if err := grantTx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}

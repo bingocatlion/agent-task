@@ -75,7 +75,7 @@
   - 旧式规则发布、固定与跟随绑定支持按原请求 ID 恢复。重放保留后续规则版本及项目选择。见 [旧式规则发布和绑定回执](acceptance.md#旧式规则发布和绑定回执)。
   - Runner 绑定和自动派发策略支持稳定请求 ID。重放保留后续版本及已经停用的调度策略。CLI 通过 `-request-id` 使用同一合同。见 [Runner 配置写入回执](acceptance.md#runner-配置写入回执)。
   - 图谱构建准备与失败上报支持稳定请求 ID。重放返回最初提交、构建 ID 和确认状态，主分支推进和后续构建保留。见 [图谱构建与失败回执](acceptance.md#图谱构建与失败回执)。
-  - SQLite、PostgreSQL 和 MongoDB 的 OpenSpec 暂存创建及导入冲突审核支持稳定请求 ID。发布后仍可取回原暂存。旧审核保留再次出现的冲突。ScyllaDB 分段导入和审核仍待实现。见 [OpenSpec 暂存与冲突审核回执](acceptance.md#openspec-暂存与冲突审核回执)。
+  - 四库的 OpenSpec 暂存创建及导入冲突审核支持稳定请求 ID。发布后仍可取回原暂存。旧审核保留再次出现的冲突。见 [OpenSpec 暂存与冲突审核回执](acceptance.md#openspec-暂存与冲突审核回执) 和 [ScyllaDB 分段导入验收](acceptance.md#scylladb-openspec-分段导入与跨库接写)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
   - ScyllaDB 工作区头、最近回执目录、原请求回执及项目事件经同一条件提交发布。规则或权限先变更时，从新根重新校验请求。见 [ScyllaDB 工作区规则同步](acceptance.md#scylladb-工作区规则同步与回执迁移)。
@@ -98,6 +98,7 @@
   - Runner 绑定或自动派发策略、适用项目审计与请求回执同事务。PostgreSQL 复验回执插入失败时配置、版本及事件全部回滚。见 [Runner 配置写入回执](acceptance.md#runner-配置写入回执)。
   - 图谱构建及当前目标变化、失败状态、适用审计与回执同事务。PostgreSQL 回执插入失败时回滚构建或失败更新，不发布事件。见 [图谱构建与失败回执](acceptance.md#图谱构建与失败回执)。
   - OpenSpec 暂存创建或冲突审核与项目事件和回执同事务。PostgreSQL 拒绝插入回执时，不创建暂存、不确认冲突，项目事件游标保持。见 [OpenSpec 暂存与冲突审核回执](acceptance.md#openspec-暂存与冲突审核回执)。
+  - ScyllaDB 通过同一租户根发布任务、文档版本、事件及原发布结果。两个 Hub 并发提交相同预览时只发布一次。见 [ScyllaDB 分段导入验收](acceptance.md#scylladb-openspec-分段导入与跨库接写)。
   - ScyllaDB 单枚撤销的凭证状态和事件经同一根发布。已暂存的任务命令在根变化后重新核对凭证，拒绝写入。跨库转移保留原撤销时间。见 [ScyllaDB 独立凭证](acceptance.md#scylladb-独立凭证)。
   - ScyllaDB 将主凭证代次、旧代次截止时间、回执及项目审计写入同一根。续期在旧期限前完成提交，重新启用已禁用的身份时阻止旧凭证恢复。见 [ScyllaDB 主凭证生命周期](acceptance.md#scylladb-主凭证生命周期)。
   - SQLite 规则集发布在同一事务冻结可发布的草稿文件、保存请求回执并通知跟随发布的项目。项目事件写入失败时，发布及冻结版本一起回滚。见 [SQLite 规则发布与授权适配](acceptance.md#sqlite-规则发布与授权适配)。
@@ -450,7 +451,7 @@
   - 已接入快照续租、版本历史及短时票据恢复。模拟两实例覆盖暂存不可见、并发兑换、CAS 响应丢失重放、旧租约和过期票据拒绝。见 [ScyllaDB 快照与租约恢复](acceptance.md#scylladb-快照与租约恢复)。
   - 已接入原任务交接、提交修订记录及独立的 `claim_next` 回执。模拟验收覆盖交接响应丢失、续领中断重试、空结果重放和过期续领。Hub 审核接线、故障迁移与真实节点时钟继续验收。见 [ScyllaDB 交接与独立续领](acceptance.md#scylladb-交接与独立续领)。
   - 已接入独立 Reviewer、逐项批量审核、打回及返工优先。模拟验收核对旧修订和自审拒绝、答复丢失重放、下游依赖重开及 OpenSpec 待回写记录。见 [ScyllaDB 审核与返工](acceptance.md#scylladb-审核与返工)。
-  - 已接入原生单清单导入、仓库绑定、待回写查询、冲突记录及确认回执。通过 Go 模拟存储和真实临时文件验证任务身份、依赖、领取、批准、回写以及未知提交对账。继续推进 Hub 服务接线、分阶段计划发布和真库验收。见 [ScyllaDB OpenSpec 导入与回写](acceptance.md#scylladb-openspec-导入与回写)。
+  - 已接入原生单清单导入、仓库绑定、待回写查询、冲突记录及确认回执。验证任务身份、依赖、领取、批准、回写以及未知提交对账。分段导入、预览、发布、历史和冲突审核也已接入 REST 与 MCP。见 [ScyllaDB OpenSpec 导入与回写](acceptance.md#scylladb-openspec-导入与回写) 和 [ScyllaDB 分段导入验收](acceptance.md#scylladb-openspec-分段导入与跨库接写)。
   - 真实 ScyllaDB 复验应答中断后的原回执、提交未确认后同请求安全重试、短时 fixture 到期后换代、未来提交水位及错误写入数据中心。见 [ScyllaDB 未知提交对账与租约换代真库验收](acceptance.md#scylladb-未知提交对账与租约换代真库验收)。
   - 带请求键的 `HeartbeatRuntimeTask` 与租约、在线状态及进度一次提交。单节点和同主机三成员 TLS、RF3 均复验超时对账、原响应重放及异参拒绝。PostgreSQL 真库从测试源归档恢复同键回执。见 [ScyllaDB 显式心跳回执与跨库重放](acceptance.md#scylladb-显式心跳回执与跨库重放)。
 - [x] 7.4 实现按项目和过期桶的候选索引、投影重建、对象保护与回收。用旧候选和在途清理测试权威验证。
@@ -467,6 +468,7 @@
   - 已接入 ScyllaDB 租户冻结、冻结视图归档与按代次解冻。模拟验收覆盖跨实例重启、丢失应答、备份期间读写隔离、旧代次失效、邻租户继续写入，以及归档恢复。见 [ScyllaDB 权威根冻结与备份](acceptance.md#scylladb-权威根冻结与备份)。
   - `db-backup`、`db-restore` 和 Makefile 已支持 ScyllaDB 加密备份包，`db-scylla-freeze` 可查询和按代次解冻。文件测试覆盖密钥轮换、错误租户、密文和清单篡改及拒绝覆盖。见 [ScyllaDB 加密备份包与 CLI](acceptance.md#scylladb-加密备份包与-cli)。
   - 已接入离线归档认证、跨引擎核心业务投影和 `db-scylla-inspect`。核对任务顺序、依赖、计划来源、事件游标及未映射数据清单。见 [ScyllaDB 跨引擎恢复预检](acceptance.md#scylladb-跨引擎恢复预检)。
+  - ScyllaDB 冻结归档迁入 PostgreSQL 时保留 OpenSpec 预览、未上传完的暂存、版本、冲突与回执。两库以独立密钥完成转移，目标接写后可补传并继续发布。见 [ScyllaDB 分段导入与跨库接写](acceptance.md#scylladb-openspec-分段导入与跨库接写)。
   - 已核对并投影 Owner、Agent、项目授权与凭证代次。授权撤销后重新开放时，旧凭证仍标记撤销，报告仅输出计数。见 [ScyllaDB 跨引擎授权与凭证投影](acceptance.md#scylladb-跨引擎授权与凭证投影)。
   - 已投影当前租约、恢复票据、加密领单回执、待回写条目和确认回执。预检校验来源范围、代次、条目指纹与确认摘要。见 [ScyllaDB 跨引擎租约与回写投影](acceptance.md#scylladb-跨引擎租约与回写投影)。
   - ScyllaDB 规则归档保留草稿历史、冻结文件清单和发布回执。离线源归档暂存到真实 PostgreSQL 后，仍可重放原发布和读回后续草稿。见 [ScyllaDB 规则发布与归档迁移](acceptance.md#scylladb-规则发布与归档迁移)。

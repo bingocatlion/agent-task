@@ -83,6 +83,16 @@ func scyllaStageReceipts(image storage.RuntimeArchive) ([]storage.CutoverTable, 
 		writebacks,
 		scyllaReceiptTable("credential_issuance_receipts", issuances),
 	}
+	if len(image.PlanControlReceipts) > 0 {
+		rows := make([][]any, 0, len(image.PlanControlReceipts))
+		for _, prior := range image.PlanControlReceipts {
+			if err := storage.ValidatePlanControlReceipt(prior.CommandKey, prior.Receipt); err != nil {
+				return nil, err
+			}
+			rows = append(rows, scyllaReceiptRow(image.Tenant, prior.CommandKey, prior.Receipt))
+		}
+		tables = append(tables, scyllaReceiptTable("plan_control_receipts", rows))
+	}
 	if len(knowledge) != 0 {
 		tables = append(tables, scyllaReceiptTable("scylla_knowledge_receipts", knowledge))
 	}

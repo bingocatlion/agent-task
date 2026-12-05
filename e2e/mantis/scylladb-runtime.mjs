@@ -535,10 +535,75 @@ async function checkStdio(root, token, id, projectID = project, agentID) {
   }
 }
 
+// A draft in one Hub must become one versioned publication in either Hub.
+async function verifySegmentedPlan(writer, peer) {
+  const project = 'segmented-plan-service';
+  const change = 'publish-multiple-files';
+  await request(writer, '/projects', {id: project});
+  const reader = await request(writer, '/agents', {project, name: 'Plan reader', scope: 'read'});
+  const largeDocument = 'Synthetic plan document contents.\n'.repeat(22000);
+  const files = {'tasks.md': '# ScyllaDB\r\n- [ ] 1.1 Verify staged publication\r\n',
+    'design.md': largeDocument, 'proposal.md': largeDocument, 'specs/fixture/spec.md': largeDocument};
+  assert.ok(Object.values(files).reduce((total, file) => total + Buffer.byteLength(file), 0) > 2 * 1024 * 1024);
+  const input = {bundle: {project, change, files: {}}, request_id: 'segment-plan',
+    file_proofs: Object.fromEntries(Object.entries(files).map(([path, content]) => [path, {
+      size: Buffer.byteLength(content), sha256: createHash('sha256').update(content).digest('hex'),
+    }]))};
+  const stage = await loseResponse(writer, '/openspec/stages', input, value => value?.stage_id);
+  assert.deepEqual(await tool(peer, owner, 'start_openspec_stage', input), stage);
+  assert.equal((await request(peer, '/openspec/stages', {...input, bundle: {...input.bundle, goal: 'Different'}}, owner, 409)).code, 'CONFLICT');
+  await request(peer, '/openspec/stages', input, reader.token, 403);
+
+  const ref = {project, change, stage_id: stage.stage_id};
+  const upload = (path, content) => ({...ref, path, content_base64: Buffer.from(content).toString('base64')});
+  await request(writer, '/openspec/stages/files', upload('tasks.md', 'changed'), owner, 409);
+  await request(writer, '/openspec/stages/files', upload('tasks.md', files['tasks.md']));
+  await request(peer, '/openspec/stages/preview', ref, owner, 409);
+  for (const name of ['design.md', 'proposal.md', 'specs/fixture/spec.md']) {
+    await request(peer, '/openspec/stages/files', upload(name, files[name]));
+  }
+  const snapshotPath = `/projects/${project}/snapshot`;
+  const before = await request(writer, snapshotPath);
+  const preview = await tool(peer, owner, 'preview_openspec_stage', ref);
+  assert.deepEqual(preview.tasks.map(task => [task.key, task.action]), [['1.1', 'add']]);
+  assert.deepEqual(await request(writer, snapshotPath), before);
+
+  const apply = {project, change, import_id: preview.import_id, manifest_sha256: preview.manifest_sha256,
+    expected_plan_version: preview.expected_plan_version};
+  const [published, replayed] = await Promise.all([
+    request(writer, '/openspec/import/apply', apply), tool(peer, owner, 'apply_openspec', apply),
+  ]);
+  assert.equal(published.plan_version, 1);
+  const specName = 'spec-' + createHash('sha256').update('specs/fixture/spec.md').digest('hex') + '.md';
+  assert.deepEqual(published.documents.map(document => document.name), ['design.md', 'proposal.md', specName, 'tasks.md']);
+  assert.deepEqual(replayed, published);
+  assert.equal((await request(peer, '/documents/get', {project, change, name: 'design.md'}, reader.token)).content,
+    Buffer.from(files['design.md']).toString('base64'));
+  assert.deepEqual(await request(peer, '/openspec/stages', input), stage);
+  const latest = await request(peer, '/openspec/stages', {...input, request_id: undefined});
+  assert.notEqual(latest.stage_id, stage.stage_id);
+
+  const invalid = {...apply, manifest_sha256: '0'.repeat(64)};
+  const conflicts = `/projects/${project}/changes/${change}/import-conflicts`;
+  const priorConflicts = (await request(peer, conflicts)).map(item => item.id);
+  assert.equal(priorConflicts.length, 1);
+  await request(writer, '/openspec/import/apply', invalid, owner, 409);
+  const conflict = (await request(peer, conflicts)).find(item => item.phase === 'apply');
+  assert.equal(conflict.source_id, preview.import_id);
+  const review = {project, change, id: conflict.id, request_id: 'review-conflict'};
+  const original = await loseResponse(writer, '/openspec/import/conflicts/review', review, value => value && Object.keys(value).length === 0);
+  assert.deepEqual((await request(peer, conflicts)).map(item => item.id), priorConflicts);
+  await request(peer, '/openspec/import/apply', invalid, owner, 409);
+  assert.deepEqual(await tool(peer, owner, 'review_openspec_import_conflict', review), original);
+  assert.deepEqual((await request(peer, conflicts)).map(item => item.id), [conflict.id, ...priorConflicts]);
+  console.log('ScyllaDB segmented draft published once across two Hubs; stage and conflict receipts replayed.');
+}
+
 try {
   rejectedStartup('audit', owner, /ScyllaDB.*(CQL 000|migration audit failed)/i);
   const a = await serve('auto');
   const b = await serve('audit');
+  await verifySegmentedPlan(a.url, b.url);
   rejectedStartup('audit', randomBytes(32).toString('hex'), /Owner|credential/i);
   const storage = await request(b.url, '/storage/identity');
   assert.equal(storage.engine, 'scylladb');
@@ -601,10 +666,10 @@ try {
   const discovery = await request(b.url, '/capabilities');
   assert.ok(discovery.mcp_tools.includes('review_task'));
   assert.ok(discovery.mcp_tools.includes('memory_put') && discovery.mcp_tools.includes('put_document'));
-  assert.ok(!discovery.mcp_tools.includes('preview_openspec'));
+  assert.ok(discovery.mcp_tools.includes('preview_openspec'));
   assert.equal(Boolean(discovery.registration_approval), false);
   const models = (await mcp(a.url, workers[0].token, 'tools/list')).tools.map(item => item.name);
-  assert.ok(models.includes('claim_task') && !models.includes('review_task'));
+  assert.ok(models.includes('claim_task') && !models.includes('review_task') && !models.includes('preview_openspec'));
 
   const contenders = [a, b];
   const attempts = await Promise.all(contenders.map((hub, index) => raw(hub.url, '/tasks/claim', {

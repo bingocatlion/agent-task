@@ -56,7 +56,7 @@ func (s *Schema) stageMongoPlanDrafts(ctx context.Context, tx pgx.Tx, tenant str
 	return nil
 }
 
-func (s *Schema) verifyMongoPlanDrafts(ctx context.Context, tx pgx.Tx, tenant string, drafts storage.RuntimeArchivePlanDrafts,
+func (s *Schema) verifyRuntimePlanDrafts(ctx context.Context, tx pgx.Tx, tenant string, drafts storage.RuntimeArchivePlanDrafts,
 	verified map[string]int64, usedKeys map[mongoContentKey]bool) error {
 	if len(drafts.Tables) == 0 {
 		return nil
@@ -66,7 +66,7 @@ func (s *Schema) verifyMongoPlanDrafts(ctx context.Context, tx pgx.Tx, tenant st
 		return err
 	}
 	for _, table := range drafts.Tables {
-		count, err := verifyMongoPlanDraftRows(ctx, tx, ring, tenant, table, usedKeys)
+		count, err := verifyRuntimePlanDraftRows(ctx, tx, ring, tenant, table, usedKeys)
 		if err != nil {
 			return err
 		}
@@ -78,11 +78,11 @@ func (s *Schema) verifyMongoPlanDrafts(ctx context.Context, tx pgx.Tx, tenant st
 	return nil
 }
 
-func verifyMongoPlanDraftRows(ctx context.Context, tx pgx.Tx, ring *storage.ContentKeyring, tenant string,
+func verifyRuntimePlanDraftRows(ctx context.Context, tx pgx.Tx, ring *storage.ContentKeyring, tenant string,
 	table storage.CutoverTable, usedKeys map[mongoContentKey]bool) (_ int64, resultErr error) {
 	seals, known := cutoverPlanSeals[table.Name]
 	if !known || table.Name != table.Relation {
-		return 0, errors.New("unrecognized MongoDB OpenSpec cutover relation")
+		return 0, errors.New("unrecognized OpenSpec cutover relation")
 	}
 	relation := pgx.Identifier{"mantis", table.Relation}.Sanitize()
 	var count int64

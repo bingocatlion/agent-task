@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,15 @@ type runtimePlan struct {
 	storage.RuntimePlan
 	RepositoryID, Digest string
 	Keys                 []string
+	ImportVersion        int64 `json:",omitempty"`
+}
+
+// version preserves the first published revision of plans saved before the version field was added.
+func (plan runtimePlan) version() int64 {
+	if plan.ImportVersion == 0 && plan.Change != "" {
+		return 1
+	}
+	return plan.ImportVersion
 }
 
 type checklistTask struct{ ID, Fingerprint string }
@@ -97,8 +107,13 @@ func (tx *runtimeMutation) importRuntimePlan(ctx context.Context, project runtim
 	if in.Goal != "" {
 		plan.Goal = in.Goal
 	}
+	version := plan.version()
+	if version < 0 || version == math.MaxInt64 {
+		return nil, ErrNodeIntegrity
+	}
 	plan.Change, plan.Updated = in.Change, tx.snapshot.observedTime()
 	plan.RepositoryID, plan.Digest = in.RepositoryID, in.Digest
+	plan.ImportVersion = version + 1
 	if err := tx.put(key, plan); err != nil {
 		return nil, err
 	}

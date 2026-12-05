@@ -203,7 +203,7 @@ func (s *TenantStore) ReadRuntimePlanDocument(ctx context.Context, key storage.P
 	if !found {
 		return empty, runtimeFault("NOT_FOUND", "Document not found.")
 	}
-	if row.Meta.DocumentRef != ref || row.Meta.Size < 1 || row.Meta.Size > 1<<20 {
+	if row.Meta.DocumentRef != ref || row.Meta.Size < 0 || row.Meta.Size > 1<<20 {
 		return empty, ErrNodeIntegrity
 	}
 	body, err := s.contentKeys.Open(key.Tenant, key.Project, []byte(rowKey), row.Envelope)

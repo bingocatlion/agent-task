@@ -581,7 +581,9 @@ hub="$PWD/bin/mantis/mantis-hub"
 
 Agent B 在自己的主机使用 `MANTIS_ENROLL_CODE` 环境变量运行 `mantis-hub enroll -url https://hub.example -name 'Agent B'`。Agent Token 项目隔离，默认 30 天有效。通过 `rotate -id <agent_id>` 更换 Token，通过 `revoke -id <agent_id>` 撤销。签发结果中的 Token 只交给对应 Agent。
 
-SQLite、PostgreSQL 和 MongoDB 的 `POST /api/hub/v1/openspec/stages` 与 `POST /api/hub/v1/openspec/import/conflicts/review` 接受可选的 `request_id`。MCP 的 `start_openspec_stage` 与 `review_openspec_import_conflict` 使用相同字段。Owner 在应答丢失后以相同参数重试，可以取回原暂存 ID 或审核确认。同一命令复用 ID 并更改参数返回 `CONFLICT`。同一条冲突再次出现时，使用新 ID 发起审核。CLI 在单次大文件导入执行期间自动沿用原暂存请求 ID 重试。
+SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的 `POST /api/hub/v1/openspec/stages` 与 `POST /api/hub/v1/openspec/import/conflicts/review` 接受可选的 `request_id`。MCP 的 `start_openspec_stage` 与 `review_openspec_import_conflict` 使用相同字段。Owner 在应答丢失后以相同参数重试，可以取回原暂存 ID 或审核确认。同一命令复用 ID 并更改参数返回 `CONFLICT`。同一条冲突再次出现时，使用新 ID 发起审核。CLI 在单次大文件导入执行期间自动沿用原暂存请求 ID 重试。
+
+ScyllaDB 的 OpenSpec 分段导入使用 `MANTIS_CONTENT_KEY_FILE` 保护暂存、预览、原发布结果和冲突正文。执行冻结、封存与 PostgreSQL 接写时，保留原计划版本、待补传文件及两类回执。各环境分别配置源和目标内容密钥。[ScyllaDB 真库验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-openspec-分段导入与跨库接写)
 
 - Streamable HTTP MCP 地址为 `<Hub URL>/mcp`，使用 `Authorization: Bearer <agent-token>`。
 - stdio 启动 `mantis-hub stdio -url <Hub URL>`，在 Agent 工具配置的环境中设置 `MANTIS_TOKEN`。代理默认每 10 分钟续租，工具会话连续 60 分钟无调用后停止自动续租。

@@ -17,7 +17,7 @@ func (s *PostgresRuntime) applyPlanBundle(ctx context.Context, actor Actor, in A
 		return PlanImportResult{}, fault("VALIDATION", "Supply the inspected change, import ID and plan version.")
 	}
 	key := s.projectKey(in.Project)
-	applied, err := s.features.ApplyRuntimePlanBundle(ctx, key, actor.runtimeCredential, in, compileRuntimePlan(key))
+	applied, err := s.planBundles().ApplyRuntimePlanBundle(ctx, key, actor.runtimeCredential, in, compileRuntimePlan(key))
 	if err != nil {
 		return PlanImportResult{}, s.reportRuntimePlanConflict(ctx, actor, in.Project, in.Change, "apply", in.ImportID, err)
 	}
@@ -44,7 +44,7 @@ func (s *PostgresRuntime) planImportHistory(ctx context.Context, actor Actor, in
 	if !validID(in.Change) {
 		return nil, fault("VALIDATION", "A valid change is required.")
 	}
-	return s.features.ListRuntimePlanImports(ctx, s.projectKey(in.Project), actor.runtimeCredential, in.Change)
+	return s.planBundles().ListRuntimePlanImports(ctx, s.projectKey(in.Project), actor.runtimeCredential, in.Change)
 }
 
 func (s *PostgresRuntime) listPlanConflicts(ctx context.Context, actor Actor, in PlanImportHistoryInput) ([]PlanImportConflict, error) {
@@ -54,7 +54,7 @@ func (s *PostgresRuntime) listPlanConflicts(ctx context.Context, actor Actor, in
 	if !validID(in.Change) {
 		return nil, fault("VALIDATION", "A valid change is required.")
 	}
-	return s.features.ListRuntimePlanConflicts(ctx, s.projectKey(in.Project), actor.runtimeCredential, in.Change)
+	return s.planBundles().ListRuntimePlanConflicts(ctx, s.projectKey(in.Project), actor.runtimeCredential, in.Change)
 }
 
 func (s *PostgresRuntime) reviewPlanConflict(ctx context.Context, actor Actor, in ReviewPlanImportConflictInput) (empty, error) {
@@ -64,7 +64,7 @@ func (s *PostgresRuntime) reviewPlanConflict(ctx context.Context, actor Actor, i
 	if !validID(in.Change) || !validID(in.ID) {
 		return empty{}, fault("VALIDATION", "Supply a valid change and conflict ID.")
 	}
-	return empty{}, s.features.ReviewRuntimePlanConflict(ctx, s.projectKey(in.Project), actor.runtimeCredential, in)
+	return empty{}, s.planBundles().ReviewRuntimePlanConflict(ctx, s.projectKey(in.Project), actor.runtimeCredential, in)
 }
 
 func (s *PostgresRuntime) reportRuntimePlanConflict(ctx context.Context, actor Actor, project, change, phase, source string, err error) error {
@@ -76,7 +76,7 @@ func (s *PostgresRuntime) reportRuntimePlanConflict(ctx context.Context, actor A
 		return err
 	}
 	id := "import_conflict_" + hash(project+"\x00"+change+"\x00"+phase+"\x00"+source+"\x00"+f.Code+"\x00"+f.Message)
-	return errors.Join(err, s.features.RecordRuntimePlanConflict(ctx, s.projectKey(project), actor.runtimeCredential, change,
+	return errors.Join(err, s.planBundles().RecordRuntimePlanConflict(ctx, s.projectKey(project), actor.runtimeCredential, change,
 		PlanImportConflict{ID: id, Phase: phase, SourceID: source, Code: f.Code, Message: f.Message}))
 }
 

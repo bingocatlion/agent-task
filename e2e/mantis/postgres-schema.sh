@@ -100,6 +100,10 @@ if [ "${MANTIS_SCYLLA_KNOWLEDGE_CUTOVER:-}" = only ]; then
   MANTIS_SCYLLADB_TEST_LOOPBACK=1 MANTIS_POSTGRES_SCYLLA_KNOWLEDGE_TEST_DSN="$(url mantis_test_scylla_knowledge)" \
     go -C "$repository/mantis" test -race -tags=scylladb_integration,postgres_integration ./hub/storage/scylladb \
       -run '^TestLiveScyllaPostgresTransfersProtectedKnowledge$' -count=1 -v
+  createdb -h "$work/socket" -p "$port" -U mantis_fixture mantis_test_scylla_plan
+  MANTIS_SCYLLADB_TEST_LOOPBACK=1 MANTIS_POSTGRES_SCYLLA_PLAN_TEST_DSN="$(url mantis_test_scylla_plan)" \
+    go -C "$repository/mantis" test -race -tags=scylladb_integration,postgres_integration ./hub/storage/scylladb \
+      -run '^TestLiveScyllaPostgresTransfersPlanWorkspace$' -count=1 -v
   exit
 fi
 if [ -n "${MANTIS_CAPACITY_REPORT:-}" ]; then

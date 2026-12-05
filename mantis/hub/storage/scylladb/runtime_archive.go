@@ -83,6 +83,7 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 	graphReceipts := make(map[string][]byte)
 	runnerRecords := make(map[string][]byte)
 	knowledgeRecords := make(map[string][]byte)
+	planRecords := make(map[string][]byte)
 	legacyRuleRecords := make(map[string][]byte)
 	ruleRecords := make(map[string][]byte)
 	ruleSyncRecords := make(map[string][]byte)
@@ -95,6 +96,14 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 			return empty, err
 		}
 		family, coordinate, _ := strings.Cut(key, "/")
+		if archivePlanFamily(family) {
+			if keys == nil {
+				out.Unmapped[family]++
+			} else {
+				planRecords[key] = body
+			}
+			continue
+		}
 		if storage.IsChecklistImportReceiptKind(family) {
 			project, request, _ := strings.Cut(coordinate, "/")
 			receipt, err := decodeArchiveValue[storage.Receipt](body)
@@ -382,6 +391,9 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 	if err != nil {
 		return empty, err
 	}
+	if err := projectArchivePlans(ctx, &out, keys, projects, planRecords); err != nil {
+		return empty, err
+	}
 	return out, nil
 }
 
@@ -409,7 +421,7 @@ func (p *archiveProject) addRecord(family, id string, body []byte) error {
 		p.dependencyEdges[id] = edges
 	case "plan":
 		plan, err := decodeArchiveValue[runtimePlan](body)
-		if err != nil || plan.Change != id || plan.TaskCount < 0 || plan.Updated.IsZero() ||
+		if err != nil || plan.Change != id || plan.TaskCount < 0 || plan.Updated.IsZero() || plan.ImportVersion < 0 ||
 			(plan.Digest != "" && !validNodeRef(plan.Digest)) {
 			return ErrNodeIntegrity
 		}
@@ -488,7 +500,7 @@ func (p *archiveProject) projectRuntime(ctx context.Context, records map[string]
 		}
 		usedPlans[id] = true
 		out.Plans = append(out.Plans, storage.RuntimeArchivePlan{RuntimePlan: plan.RuntimePlan,
-			RepositoryID: plan.RepositoryID, InputSHA256: plan.Digest, ChecklistKeys: plan.Keys})
+			ImportVersion: plan.version(), RepositoryID: plan.RepositoryID, InputSHA256: plan.Digest, ChecklistKeys: plan.Keys})
 	}
 	slices.SortFunc(p.events, func(a, b storage.RuntimeProjectEvent) int { return cmp.Compare(a.Cursor, b.Cursor) })
 	out.Events = p.events

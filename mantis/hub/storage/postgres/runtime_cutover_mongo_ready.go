@@ -74,7 +74,7 @@ func (s *Schema) verifyMongoStageContent(ctx context.Context, tx pgx.Tx, version
 	}
 	verified := make(map[string]int64)
 	for _, plans := range []storage.RuntimeArchivePlanDrafts{plan.drafts, plan.conflicts} {
-		if err := s.verifyMongoPlanDrafts(ctx, tx, stage.Tenant, plans, verified, usedKeys); err != nil {
+		if err := s.verifyRuntimePlanDrafts(ctx, tx, stage.Tenant, plans, verified, usedKeys); err != nil {
 			return err
 		}
 	}

@@ -105,7 +105,10 @@ func (s *PostgresRuntime) ManagedRunnerHandler(platform string, process RunnerDi
 	}
 	if s.features != nil {
 		registerEnrollmentRoutes(root, rest, s)
-		s.registerTeamRoutes(rest)
+	}
+	if s.planBundles() != nil {
+		s.registerPlanBundleRoutes(rest)
+		s.registerPlanBundleTools(registry)
 	}
 	return root
 }
@@ -297,6 +300,9 @@ func (s *PostgresRuntime) registerTeamTools(registry *mcpRegistry) {
 		listAgents: s.listAgents, createAgent: s.createAgent, rotate: s.rotateRuntimeCredential, renew: s.renewRuntimeCredential,
 		revoke: s.revokeAgent, events: s.pollEvents,
 	})
+}
+
+func (s *PostgresRuntime) registerPlanBundleTools(registry *mcpRegistry) {
 	tool(registry, ownerTool, "start_openspec_stage", "Register a file manifest for a segmented OpenSpec import.", s.startPlanStage)
 	tool(registry, ownerTool, "put_openspec_stage_file", "Upload one immutable OpenSpec file from a registered manifest.", s.putPlanStageFile)
 	tool(registry, ownerTool, "preview_openspec_stage", "Build an immutable preview from a complete staged OpenSpec manifest.", s.previewPlanStage)
@@ -333,7 +339,7 @@ func (s *PostgresRuntime) registerRunnerRoutes(rest *http.ServeMux, platform str
 	}
 }
 
-func (s *PostgresRuntime) registerTeamRoutes(rest *http.ServeMux) {
+func (s *PostgresRuntime) registerPlanBundleRoutes(rest *http.ServeMux) {
 	rest.HandleFunc("POST "+APIPrefix+"/openspec/stages", action(s.startPlanStage))
 	rest.HandleFunc("POST "+APIPrefix+"/openspec/stages/files", action(s.putPlanStageFile))
 	rest.HandleFunc("POST "+APIPrefix+"/openspec/stages/preview", action(s.previewPlanStage))

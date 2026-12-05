@@ -58,7 +58,7 @@ func (k archivedKnowledge) validDocument(scope storage.DocumentScope) bool {
 
 func (k archivedKnowledge) validDocumentMeta(meta storage.DocumentMeta) bool {
 	return storage.ValidRuntimeIdentifier(meta.Name) && meta.Version > 0 && k.validActor(meta.Author) && !meta.Created.IsZero() &&
-		meta.Size > 0 && meta.Size <= 1<<20 && len(meta.MediaType) <= 128 && storage.ValidTaskText(meta.MediaType) &&
+		meta.Size >= 0 && meta.Size <= 1<<20 && len(meta.MediaType) <= 128 && storage.ValidTaskText(meta.MediaType) &&
 		!strings.ContainsAny(meta.MediaType, "\r\n")
 }
 

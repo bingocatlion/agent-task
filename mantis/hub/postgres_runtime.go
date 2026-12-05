@@ -38,6 +38,11 @@ type PostgresRuntime struct {
 	publicURL       string
 }
 
+func (s *PostgresRuntime) planBundles() storage.RuntimePlanBundles {
+	backend, _ := s.schema.(storage.RuntimePlanBundles)
+	return backend
+}
+
 func (s *PostgresRuntime) documents() storage.RuntimeDocuments {
 	backend, _ := s.schema.(storage.RuntimeDocuments)
 	return backend

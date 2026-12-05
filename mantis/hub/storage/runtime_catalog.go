@@ -233,6 +233,19 @@ type RuntimeKnowledgeMaintenance interface {
 	RetainRuntimeKnowledge(context.Context, ProjectKey, string, RuntimeKnowledgeRetention) (RuntimeKnowledgeRetentionResult, error)
 }
 
+// RuntimePlanBundles stores staged OpenSpec files, publications and conflict reviews.
+type RuntimePlanBundles interface {
+	StartRuntimePlanStage(context.Context, ProjectKey, string, PlanStageInput) (PlanStage, error)
+	PutRuntimePlanStageFile(ctx context.Context, key ProjectKey, credential string, ref PlanStageRef, path string, body []byte, proof PlanStageFileProof) error
+	PreviewRuntimePlanStage(context.Context, ProjectKey, string, PlanStageRef, CompilePlanBundle) (PlanImportPreview, error)
+	PreviewRuntimePlanBundle(context.Context, ProjectKey, string, PlanBundleInput, CompilePlanBundle) (PlanImportPreview, error)
+	ApplyRuntimePlanBundle(context.Context, ProjectKey, string, ApplyPlanBundleInput, CompilePlanBundle) (RuntimePlanPublication, error)
+	ListRuntimePlanImports(context.Context, ProjectKey, string, string) ([]PlanImportHistoryEntry, error)
+	RecordRuntimePlanConflict(context.Context, ProjectKey, string, string, PlanImportConflict) error
+	ListRuntimePlanConflicts(context.Context, ProjectKey, string, string) ([]PlanImportConflict, error)
+	ReviewRuntimePlanConflict(context.Context, ProjectKey, string, ReviewPlanImportConflictInput) error
+}
+
 // RuntimeCatalog defines the records and authority checks shared by task transports.
 type RuntimeCatalog interface {
 	RuntimeCommandStore
@@ -243,19 +256,11 @@ type RuntimeCatalog interface {
 	RuntimeProjectGrantManagement
 	RuntimeAgentPresence
 	ListRuntimeDispatches(ctx context.Context, key ProjectKey, credential string) ([]RuntimeProjectDispatch, error)
-	StartRuntimePlanStage(context.Context, ProjectKey, string, PlanStageInput) (PlanStage, error)
-	PutRuntimePlanStageFile(ctx context.Context, key ProjectKey, credential string, ref PlanStageRef, path string, body []byte, proof PlanStageFileProof) error
-	PreviewRuntimePlanStage(context.Context, ProjectKey, string, PlanStageRef, CompilePlanBundle) (PlanImportPreview, error)
-	PreviewRuntimePlanBundle(context.Context, ProjectKey, string, PlanBundleInput, CompilePlanBundle) (PlanImportPreview, error)
-	ApplyRuntimePlanBundle(context.Context, ProjectKey, string, ApplyPlanBundleInput, CompilePlanBundle) (RuntimePlanPublication, error)
-	ListRuntimePlanImports(context.Context, ProjectKey, string, string) ([]PlanImportHistoryEntry, error)
+	RuntimePlanBundles
 	RuntimeDocuments
 	RuntimeMemories
 	RuntimeMemoryCatalog
 	RuntimeMemoryFiles
 	RuntimeMemoryFileRetention
 	RuntimeKnowledgeMaintenance
-	RecordRuntimePlanConflict(context.Context, ProjectKey, string, string, PlanImportConflict) error
-	ListRuntimePlanConflicts(context.Context, ProjectKey, string, string) ([]PlanImportConflict, error)
-	ReviewRuntimePlanConflict(context.Context, ProjectKey, string, ReviewPlanImportConflictInput) error
 }

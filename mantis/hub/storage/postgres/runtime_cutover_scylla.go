@@ -96,11 +96,15 @@ func (s *Schema) StageScyllaCutover(ctx context.Context, operation string, image
 		if err != nil {
 			return err
 		}
+		plansChanged, err := s.stageScyllaPlanData(ctx, tx, image, copied, augment)
+		if err != nil {
+			return err
+		}
 		if err := s.verifySealableCutoverContent(ctx, tx, status.Version, storage.CutoverStage{Tenant: source.Tenant, Copied: copied}); err != nil {
 			return err
 		}
 		if augment {
-			if !rowsChanged && !graphsChanged && !linksChanged && !documentsChanged && !memoryChanged && maps.Equal(prior.Deferred, deferred) {
+			if !rowsChanged && !graphsChanged && !linksChanged && !documentsChanged && !memoryChanged && !plansChanged && maps.Equal(prior.Deferred, deferred) {
 				out = prior
 				return nil
 			}
@@ -133,4 +137,24 @@ func (s *Schema) StageScyllaCutover(ctx context.Context, operation string, image
 		return empty, cutoverDatabaseError(keyedCommandError(operation, err))
 	}
 	return out, nil
+}
+
+func (s *Schema) stageScyllaPlanData(ctx context.Context, tx pgx.Tx, image storage.RuntimeArchive, copied map[string]int64, augment bool) (bool, error) {
+	drafts := image.PlanDrafts
+	if conflicts := image.PlanConflicts; conflicts.Rows != 0 {
+		if conflicts.Rows < 0 || conflicts.Table.Open == nil || conflicts.Table.Name != "plan_import_conflicts" {
+			return false, errors.New("invalid ScyllaDB OpenSpec import conflict projection")
+		}
+		drafts.Tables = append(append([]storage.CutoverTable{}, drafts.Tables...), conflicts.Table)
+		drafts.Counts = maps.Clone(drafts.Counts)
+		if drafts.Counts == nil {
+			drafts.Counts = make(map[string]int64)
+		}
+		drafts.Counts[conflicts.Table.Name] = conflicts.Rows
+	}
+	changed, err := s.stageCutoverPlans(ctx, tx, image.Tenant, drafts.Tables, copied, augment)
+	if err != nil {
+		return false, err
+	}
+	return changed, s.verifyRuntimePlanDrafts(ctx, tx, image.Tenant, drafts, make(map[string]int64), make(map[mongoContentKey]bool))
 }

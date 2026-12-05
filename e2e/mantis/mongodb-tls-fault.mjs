@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import {seedRunnerCutover, startRunnerCutoverPlatform, verifyRunnerCutover} from './mongo-runner-cutover.mjs'
 
 assert.equal(process.argv.length, 4, 'Usage: node e2e/mantis/mongodb-tls-fault.mjs <mongod> <mantis-hub>')
@@ -3192,6 +3193,120 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     console.log('MongoDB-derived PostgreSQL return source verified original Owner, drained writes, monotonic epochs, frozen native restore and safe abort')
   }
 
+  async function seedPostgresReturnCommands(postgres, owner, project, anchor) {
+    const worker = await api(postgres, '/agents', owner, {project, name: 'Native PostgreSQL worker', scope: 'write'})
+    const receipts = []
+    const record = async (route, token, input, changed) => {
+      const response = await api(postgres, route, token, input)
+      receipts.push({route, token, input, changed, response})
+      return response
+    }
+    const empty = {project, labels: ['no-replay-matches'], request_id: 'native-return-empty-queue'}
+    assert.equal(await record('/tasks/next', worker.token, empty, {labels: []}), null)
+    const drafts = [
+      {ref: 'first', title: 'Prepare commands on PostgreSQL'},
+      {ref: 'second', title: 'Continue after PostgreSQL handoff'},
+    ]
+    const batch = await record('/tasks/create-batch', owner, {project, tasks: drafts, request_id: 'native-return-create-batch'},
+      {tasks: [{...drafts[0], title: 'Changed native command'}, drafts[1]]})
+    const task = batch.tasks[0].task
+    const keyed = {project, task_id: task.id}
+    const edited = await record('/tasks/update', owner,
+      {...keyed, request_id: 'native-return-edit', expected_version: task.version, title: 'Revised on PostgreSQL'},
+      {title: 'Conflicting title'})
+    const linked = await record('/tasks/dependencies/add', owner,
+      {...keyed, request_id: 'native-return-add', expected_version: edited.version, prerequisite_id: anchor.id},
+      {prerequisite_id: batch.tasks[1].task.id})
+    const unlinked = await record('/tasks/dependencies/remove', owner,
+      {...keyed, request_id: 'native-return-remove', expected_version: linked.version, prerequisite_id: anchor.id},
+      {prerequisite_id: batch.tasks[1].task.id})
+    await record('/tasks/reorder', owner,
+      {...keyed, request_id: 'native-return-reorder', expected_version: unlinked.version, anchor_id: anchor.id,
+        expected_anchor_version: anchor.version, side: 'before'}, {side: 'after'})
+    const claim = {...keyed, request_id: 'native-return-claim'}
+    const held = await api(postgres, '/tasks/claim', worker.token, claim)
+    const lease = {...keyed, claim_token: held.claim_token, lease_generation: held.lease_generation}
+    await record('/tasks/notes', worker.token, {...lease, kind: 'progress', body: 'Native note', request_id: 'native-return-note'},
+      {body: 'Changed note'})
+    await record('/tasks/heartbeat', worker.token, {...lease, machine: 'return-fixture', request_id: 'native-return-heartbeat'},
+      {machine: 'changed-fixture'})
+    await record('/tasks/snapshot', worker.token,
+      {...lease, request_id: 'native-return-checkpoint', snapshot: {next_step: 'Read the original review'}},
+      {snapshot: {next_step: 'Changed checkpoint'}})
+    const handoff = {...lease, request_id: 'native-return-handoff', to_status: 'review', note: 'Ready for review', claim_next: true}
+    const submitted = await api(postgres, '/tasks/handoff', worker.token, handoff)
+    assert.ok(submitted.next?.claim_token)
+    await record('/tasks/release', worker.token,
+      {project, task_id: submitted.next.id, claim_token: submitted.next.claim_token, lease_generation: submitted.next.lease_generation,
+        reason: 'Drain the original follow-up lease', request_id: 'native-return-release'}, {reason: 'Changed release reason'})
+    await record('/tasks/review', owner,
+      {...keyed, expected_submission_revision: submitted.task.submission_revision, verdict: 'approve',
+        note: 'Reviewed before return', review_request_id: 'native-return-review'}, {note: 'Changed review'})
+    const replayedHandoff = await api(postgres, '/tasks/handoff', worker.token, handoff)
+    assert.equal(replayedHandoff.next_lease_lost, true)
+    assert.equal(replayedHandoff.next ?? null, null)
+    const taskReceiptCount = receipts.length
+    const document = {project, name: 'native-return-review-guide', media_type: 'text/plain',
+      content: Buffer.from('Protected reviewer checklist').toString('base64'), request_id: 'native-return-document'}
+    await record('/documents', worker.token, document, {content: Buffer.from('Changed document').toString('base64')})
+    const memory = {project, scope: 'project', key: 'native-return/review-guide', expected_version: 0, body: 'Original shared guidance'}
+    await record('/memory', worker.token, {...memory, request_id: 'native-return-memory'}, {body: 'Changed shared guidance'})
+    const retiredMemory = {...memory, key: 'native-return/retired-guide', request_id: 'native-return-retired-memory'}
+    await api(postgres, '/memory', worker.token, retiredMemory)
+    await record('/memory/delete', worker.token, {project, scope: retiredMemory.scope, key: retiredMemory.key, expected_version: 1,
+      request_id: 'native-return-memory-delete'}, {expected_version: 2})
+    const retiredMemoryReplay = await api(postgres, '/memory', worker.token, retiredMemory, 404)
+    assert.equal(retiredMemoryReplay.code, 'NOT_FOUND')
+    const credential = {project, channel: 'rest', lifetime_seconds: 3600, label: 'Original return credential', request_id: 'native-return-credential'}
+    const credentialPath = `/agents/${worker.agent_id}/credentials`
+    await record(credentialPath, owner, credential, {label: 'Changed credential'})
+    const change = 'native-return-checklist'
+    const digest = value => createHash('sha256').update(value).digest('hex')
+    const sourceRepo = await api(postgres, '/repositories', owner, {project, remote: 'https://fixture.invalid/mantis/replay.git'})
+    const [checklist] = await api(postgres, '/openspec/import', owner, {project, change, repository_id: sourceRepo.id,
+      source_sha256: digest(change), entries: [{key: '1.1', title: 'Verify writeback replay', fingerprint: digest('Verify writeback replay')}]})
+    const leased = await api(postgres, '/tasks/claim', worker.token, {project, task_id: checklist.id, request_id: 'native-return-checklist-claim'})
+    const checklistHandoff = await api(postgres, '/tasks/handoff', worker.token, {project, task_id: checklist.id, claim_token: leased.claim_token,
+      lease_generation: leased.lease_generation, note: 'Ready to write back', to_status: 'review', request_id: 'native-return-checklist-handoff'})
+    await api(postgres, '/tasks/review', owner, {project, task_id: checklist.id, verdict: 'approve',
+      expected_submission_revision: checklistHandoff.task.submission_revision, review_request_id: 'native-return-checklist-review'})
+    const pendingRoute = `/projects/${project}/changes/${change}/pending`
+    const pending = await api(postgres, pendingRoute, owner)
+    assert.equal(pending.length, 1)
+    const writeback = {project, change, repository_id: pending[0].source.repository_id, source_path: pending[0].source.path, tasks: pending}
+    await record('/openspec/conflict', owner, {...writeback, confirmation_id: 'native-return-writeback-conflict',
+      file_sha256: digest('Unmatched checklist'), mismatches: [{task_id: checklist.id, reason: 'missing'}]}, {file_sha256: digest('Changed conflict')})
+    await record('/openspec/ack', owner, {...writeback, confirmation_id: 'native-return-writeback-confirm',
+      file_sha256: digest('- [x] 1.1 Verify writeback replay\n')}, {file_sha256: digest('Changed writeback')})
+    assert.deepEqual(await api(postgres, pendingRoute, owner), [])
+    return {token: worker.token, receipts, claim, handoff, replayedHandoff, retiredMemory, retiredMemoryReplay, pendingRoute, taskReceiptCount}
+  }
+
+  async function verifyPostgresReturnCommands(hub, owner, project, seeded) {
+    const snapshotRoute = `/projects/${project}/snapshot`
+    const before = await api(hub, snapshotRoute, owner)
+    for (const {route, token, input, changed, response} of seeded.receipts) {
+      const replayed = await api(hub, route, token, input)
+      assert.ok(isDeepStrictEqual(replayed, response), `${route}: replay response differs from the original`)
+      assert.equal((await api(hub, route, token, {...input, ...changed}, 409)).code, 'CONFLICT', route)
+    }
+    assert.deepEqual(await api(hub, '/memory', seeded.token, seeded.retiredMemory, 404), seeded.retiredMemoryReplay)
+    const expired = await api(hub, '/tasks/claim', seeded.token, seeded.claim, 409)
+    assert.equal(expired.code, 'LEASE_LOST')
+    const handoff = await api(hub, '/tasks/handoff', seeded.token, seeded.handoff)
+    assert.deepEqual(handoff, seeded.replayedHandoff)
+    assert.equal(handoff.next_lease_lost, true)
+    assert.equal(handoff.next ?? null, null)
+    assert.equal((await api(hub, '/tasks/handoff', seeded.token, {...seeded.handoff, note: 'Changed handoff'}, 409)).code, 'CONFLICT')
+    const after = await api(hub, snapshotRoute, owner)
+    assert.equal(after.event_cursor, before.event_cursor)
+    assert.deepEqual(after.tasks, before.tasks)
+    assert.deepEqual(await api(hub, seeded.pendingRoute, owner), [])
+    console.log('MongoDB return native PostgreSQL commands replayed on the writable target',
+      JSON.stringify({exact_task_responses: seeded.taskReceiptCount, exact_responses: seeded.receipts.length, rejected_changed_requests: seeded.receipts.length + 1,
+        stale_claim_code: expired.code, stale_handoff_lease: true, event_cursor: after.event_cursor}))
+  }
+
   async function verifyPostgresReturnSeal() {
     const tenant = 'postgres-return-seal', project = 'return-seal-project', operation = 'freeze-for-postgres'
     const config = {...env, MANTIS_TENANT_ID: tenant, MANTIS_POSTGRES_DSN: process.env.MANTIS_MONGO_RETURN_SEAL_DSN}
@@ -3221,6 +3336,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const staged = run(['db-mongo-stage', ...forward], sourceConfig, previous)
     const sealForward = run(['db-mongo-seal', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     run(['db-mongo-activate', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
+    const postgres = await boot('audit', tenant, 'postgres', config, previous)
+    const seededCommands = await seedPostgresReturnCommands(postgres, owner, project, originalTask)
     const returnFlags = ['-id', 'seal-return-to-mongo', '-target-id', staged.target_id]
     const expected = epoch => [...returnFlags, '-expected-epoch', String(epoch)]
     const frozen = run(['db-cutover', 'freeze-return', '-return-driver', 'mongodb', ...expected(sealForward.sealed_epoch)], config, previous)
@@ -3337,6 +3454,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(active.write_epoch, version + 1)
     const hub = await boot('audit', tenant, 'mongodb', target)
     assert.deepEqual(await api(hub, '/tasks/create', owner, taskInput), originalTask)
+    await verifyPostgresReturnCommands(hub, owner, project, seededCommands)
     assert.equal((await api(hub, '/tasks/create', owner, {...taskInput, title: 'Conflicting replay'}, 409)).code, 'CONFLICT')
     const newTask = await api(hub, '/tasks/create', owner, {...taskInput, request_id: 'after-activation', title: 'Write after activation'})
     assert.notEqual(newTask.id, originalTask.id)
@@ -3358,7 +3476,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     call(['db-backup', '-driver', 'mongodb', '-out', nextBackup, '-backup-key-file', backupKey], target)
     const nextArchive = run(['db-mongo-inspect', '-tenant', tenant, '-backup', nextBackup, '-backup-key-file', backupKey, '-verify-live-source'], target)
     assert.equal(nextArchive.write_freeze.epoch, nextFreeze.epoch)
-    assert.equal(nextArchive.tasks, 2)
+    assert.equal(nextArchive.tasks, 5)
     assert.deepEqual(nextArchive.deferred ?? {}, {})
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'cancel', '-operation', 'next-mongo-transfer',
       '-epoch', String(nextFreeze.epoch)], target)

@@ -187,21 +187,21 @@ LOOP 执行租约由执行平台管理，任务租约由 Hub 管理。回写时�
 
 ### 以业务操作定义存储接口
 
-当前 Hub 使用 SQLite 实现。新增 PostgreSQL 时，按业务操作提取 TaskStore、IdentityReader、DocumentStore 和 EventStore 等边界。TaskStore 提供 ClaimNext、RenewLease、ReapExpired 和 Handoff 等操作，并定义事务范围、冲突和幂等语义。实现自行管理连接、SQL 或 BSON、迁移、索引和错误映射。BlobStore 和搜索可以分别适配文件系统、对象存储和检索后端。
+Hub 按任务命令、身份、文档和项目事件划分存储边界。任务存储定义领单、续租、回收和交接的事务范围、冲突和幂等语义。各适配器自行管理连接、查询、迁移、索引和错误映射。BlobStore 与搜索可分别选用文件系统、对象存储和检索后端。
 
 关键实体含项目、仓库、change、任务及依赖、Agent 与凭证、认领、快照、笔记、审核、文档版本、事件和运行关联。统一应用 ID 与 UTC 时间。将任务状态及证据保持在同一个可原子提交的后端。跨 Hub 和 LOOP 的交互走持久派发记录、重试和对账。
 
-| 后端 | 用途与实现方向 |
-|---|---|
-| SQLite | Hub 当前实现，桌面和单实例默认。通过约束和事务保障唯一领单。 |
-| PostgreSQL | Hub 团队多实例的下一候选。用行锁或条件写入处理认领，索引覆盖项目、就绪状态和租约查询。 |
-| MySQL | 保留上游既有生产能力。逐步封装仓储，建立与其他后端的行为对照。 |
-| MongoDB | 候选 Hub 后端。采用副本集和多文档事务，最后一批验证认领、跨任务依赖、失败重试和主节点切换。 |
-| ScyllaDB | 候选 Hub 后端。真实库已验证租户提交原子性、租约接力、节点回收及跨库切换。热点容量和 Hub 服务合同仍待验收。 |
-
 ### 支持范围与升级路径
 
-Hub 先完成 SQLite 与 PostgreSQL 的核心业务验收。MongoDB 和 ScyllaDB 可提前编写和评审代码，连库验证、故障演练、迁移往返和负载验收集中在最后一批。通过各自门禁后更新支持清单。MySQL 作为执行平台兼容路径。每个 Hub 后端维护独立迁移版本和索引定义，测试从空库和上一版本升级。 [数据库开发与验收排期](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/tasks.md#6-mongodb-适配器)
+| 后端 | 使用范围 | 真库证据与发布条件 |
+|---|---|---|
+| SQLite | Hub 桌面和单实例默认 | 已通过双机 Agent 接力、审核和回写，以及备份恢复。发布仍执行四库报告门禁。[双机与缩时验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#双机接力与租约计时) |
+| PostgreSQL | Hub 团队多实例候选 | TLS、独立数据库角色、备份恢复和 SQLite 迁移往返已实测。跨主机容量尚未通过。[跨主机容量](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-跨主机容量复验) |
+| MongoDB | Hub 副本集适配器，待团队拓扑验收 | 同机三成员通过合同与 PostgreSQL 双向迁移。已验证源库封存、目标独占接写及部分命令重放。还需扩展重放并验证跨主机拓扑与负载。[接写后重放](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-接写后命令重放) |
+| ScyllaDB | Hub 适配器，待团队拓扑验收 | 同机三成员通过七项 HTTP 合同。仍需完成全量业务验证，热点写入延迟需要达到目标。[热点与 quorum 复核](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单批量发布与-quorum-复核) |
+| MySQL | Mantis 执行平台标准数据库 | 沿用执行平台独立的部署和迁移流程。 |
+
+每个 Hub 后端维护独立迁移版本和索引定义，测试空库与上一版本升级。发布门禁校验同一提交和平台运行的四库报告，核对实际引擎、版本、拓扑及通过、失败和跳过数。[报告门禁](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#四库报告发布门禁)
 
 Mantis 执行平台的标准部署沿用上游 MySQL。去掉整个平台的 MySQL 要移植账号、项目、凭证、运行和观测等模块，同时替换安装脚本及专用 SQL。迁移通过停写或可核对的切换窗口做导出、导入与核验。回滚以切换前的快照和明确的数据回放范围为准。
 

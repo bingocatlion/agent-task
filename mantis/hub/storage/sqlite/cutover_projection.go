@@ -36,6 +36,7 @@ const cutoverProjectGrantReceiptKinds = "'" + storage.ProjectGrantKind + "'"
 const cutoverCredentialRotationKinds = "'" + storage.CredentialRotationKind + "'"
 const cutoverCredentialIssuanceKinds = "'" + storage.CredentialIssuanceKind + "'"
 const cutoverAgentCreationKinds = "'" + storage.AgentCreationKind + "'"
+const cutoverChecklistReceiptPredicate = "kind='" + storage.ChecklistImportKind + "' OR kind LIKE '" + storage.ChecklistImportPartPrefix + "%'"
 
 var cutoverProjections = []cutoverProjection{
 	{"projects", "id deps_unblock_on event_cursor rule_display_name rule_variables rule_variables_revision", `SELECT p.id,p.unblock_on,
@@ -182,7 +183,8 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 		cutoverCommandReceipts(db, tenant, "project_grant_receipts", cutoverProjectGrantReceiptKinds),
 		cutoverCommandReceipts(db, tenant, "credential_rotation_receipts", cutoverCredentialRotationKinds),
 		cutoverCommandReceipts(db, tenant, "credential_issuance_receipts", cutoverCredentialIssuanceKinds),
-		cutoverCommandReceipts(db, tenant, "agent_creation_receipts", cutoverAgentCreationKinds))
+		cutoverCommandReceipts(db, tenant, "agent_creation_receipts", cutoverAgentCreationKinds),
+		cutoverFilteredCommandReceipts(db, tenant, "checklist_import_receipts", cutoverChecklistReceiptPredicate))
 	var err error
 	image.Deferred, err = deferredCutoverTables(ctx, db)
 	if err != nil {
@@ -238,10 +240,14 @@ func preciseRunnerProjection(projection cutoverProjection) cutoverProjection {
 }
 
 func cutoverCommandReceipts(db *sql.DB, tenant, batch, kinds string) storage.CutoverTable {
+	return cutoverFilteredCommandReceipts(db, tenant, batch, "kind IN ("+kinds+")")
+}
+
+func cutoverFilteredCommandReceipts(db *sql.DB, tenant, batch, predicate string) storage.CutoverTable {
 	table := cutoverTables(db, tenant, []cutoverProjection{{batch,
 		"project_id principal_id kind request_id fingerprint credential_fingerprint body",
 		`SELECT project,principal,kind,request_id,fingerprint,credential_fingerprint,body FROM command_receipts
-		WHERE kind IN (` + kinds + `) ORDER BY project,principal,kind,request_id`}})[0]
+		WHERE ` + predicate + ` ORDER BY project,principal,kind,request_id`}})[0]
 	table.Relation = "command_receipts"
 	return table
 }
@@ -288,7 +294,8 @@ func deferredCutoverTables(ctx context.Context, db *sql.DB) (map[string]int64, e
 				cutoverMemoryReceiptKinds + `,` + cutoverDocumentReceiptKinds + `,` + cutoverRepositoryReceiptKinds + `,` + cutoverRepositoryLinkReceiptKinds + `,` +
 				cutoverRefPolicyReceiptKinds + `,` + cutoverGraphPublicationReceiptKinds + `,` + cutoverRuleReceiptKinds + `,` + cutoverRegistrationReceiptKinds + `,` +
 				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` +
-				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `)`
+				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `)` +
+				` AND NOT (` + cutoverChecklistReceiptPredicate + `)`
 		}
 		if object.name == "dispatches" {
 			query += " WHERE NOT (" + settledCutoverDispatch + ")"

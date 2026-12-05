@@ -96,6 +96,26 @@ test("sends a stable request ID when creating an Agent or Reviewer", async () =>
   ]);
 });
 
+test("preserves the checklist source, entry order and reconciliation key on import retries", async () => {
+  const payload = { project: "demo", change: "deploy", request_id: "original-checklist", repository_id: "repo-demo",
+    source_sha256: "a".repeat(64), entries: [
+      { key: "1.1", title: "Build", fingerprint: "b".repeat(64), done: true },
+      { key: "1.2", title: "Deploy", fingerprint: "c".repeat(64), done: false, depends_on: ["1.1"] },
+    ] };
+  const original = [{ id: "task-demo", spec_key: "1.1", status: "done" }];
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      assert.equal(url, "https://example.test/api/hub/v1/openspec/import");
+      assert.equal(options.method, "POST");
+      assert.deepEqual(JSON.parse(options.body), payload);
+      return Response.json(original);
+    },
+  });
+  assert.deepEqual(await hub.importChecklist(payload), original);
+  assert.deepEqual(await hub.importChecklist(payload), original);
+});
+
 test("uses isolated credentials and a resumable Hub event cursor", async () => {
   const requests = [];
   const fetch = async (url, options) => {

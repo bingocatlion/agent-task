@@ -873,6 +873,9 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const worker = await api(source, '/agents', owner, workerDraft)
     const reviewProject = 'migrated-review-scope'
     await api(source, '/projects', owner, {id: reviewProject})
+    const mongoChecklist = {project: reviewProject, change: 'source-checklist-receipt', request_id: 'mongo-checklist-original',
+      entries: [{key: '1.1', title: 'Keep completed source task', fingerprint: createHash('sha256').update('Keep completed source task').digest('hex'), done: true}]}
+    const mongoChecklistTasks = await api(source, '/openspec/import', owner, mongoChecklist)
     const runner = await seedRunnerCutover(api, source, owner, reviewProject, runnerPlatform)
     const grantPath = `/agents/${worker.agent_id}/project-grants/${reviewProject}`
     const credentialPath = `/agents/${worker.agent_id}/credentials`
@@ -1726,6 +1729,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.notEqual(newTask.id, task.id)
     assert.deepEqual(JSON.parse(execFileSync(binary, activate, winnerOptions)), activation)
     const freshHub = await boot('audit', readyTenant, 'postgres', winnerEnv)
+    assert.deepEqual(await api(freshHub, '/openspec/import', owner, mongoChecklist), mongoChecklistTasks)
+    assert.equal((await api(freshHub, '/openspec/import', owner, {...mongoChecklist, goal: 'Different plan'}, 409)).code, 'CONFLICT')
     assert.deepEqual(await api(freshHub, '/agents', owner, workerDraft), worker)
     assert.equal((await api(freshHub, '/agents', owner, {...workerDraft, name: 'Different Worker'}, 409)).code, 'CONFLICT')
     const migratedRunnerHistory = await verifyRunnerCutover(api, freshHub, owner, registration.claimed.agent, reviewProject, runnerPlatform, runner)
@@ -3289,8 +3294,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const digest = value => createHash('sha256').update(value).digest('hex')
     const sourceRepo = await record('/repositories', owner,
       {project, remote: 'https://fixture.invalid/mantis/replay.git', request_id: 'native-return-repository-link'}, {openspec_root: 'changed'})
-    const [checklist] = await api(postgres, '/openspec/import', owner, {project, change, repository_id: sourceRepo.id,
-      source_sha256: digest(change), entries: [{key: '1.1', title: 'Verify writeback replay', fingerprint: digest('Verify writeback replay')}]})
+    const [checklist] = await record('/openspec/import', owner, {project, change, repository_id: sourceRepo.id,
+      request_id: 'postgres-native-checklist', source_sha256: digest(change),
+      entries: [{key: '1.1', title: 'Verify writeback replay', fingerprint: digest('Verify writeback replay')}]},
+      {source_sha256: digest('different checklist source')})
     const leased = await api(postgres, '/tasks/claim', worker.token, {project, task_id: checklist.id, request_id: 'native-return-checklist-claim'})
     const checklistHandoff = await api(postgres, '/tasks/handoff', worker.token, {project, task_id: checklist.id, claim_token: leased.claim_token,
       lease_generation: leased.lease_generation, note: 'Ready to write back', to_status: 'review', request_id: 'native-return-checklist-handoff'})

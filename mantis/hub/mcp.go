@@ -168,6 +168,7 @@ func registerHubTools(s *Store) *mcpRegistry {
 		readResume: s.readMCPResumeContext, rulesResource: s.mcpRulesResource})
 	registerCollaborationTools(srv, s)
 	tool(srv, readerTool, "whoami", "Return the current Hub identity.", s.ReportIdentity)
+	tool(srv, ownerTool, "import_openspec_checklist", "Import one parsed tasks.md checklist. Reuse request_id after a lost response.", s.Import)
 	tool(srv, ownerTool, "preview_openspec", "Stage an OpenSpec bundle without publishing tasks.", s.PreviewPlanBundle)
 	tool(srv, ownerTool, "apply_openspec", "Publish an inspected OpenSpec bundle using its manifest fingerprint.", s.ApplyPlanBundle)
 	tool(srv, ownerTool, "list_openspec_imports", "Read recent OpenSpec import previews and publication receipts for an authorized change.", s.PlanImportHistory)

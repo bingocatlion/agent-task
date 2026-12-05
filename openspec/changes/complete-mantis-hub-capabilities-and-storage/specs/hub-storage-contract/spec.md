@@ -56,6 +56,14 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** changed command parameters, a different Owner credential, or a superseded, revoked or expired primary credential cannot disclose the saved bearer
 - **AND** a supported storage transfer preserves the receipt without restoring an old credential
 
+#### Scenario: Replay a single checklist import after task state advances
+
+- **WHEN** an Owner retries a published single-file OpenSpec checklist with its original request ID, source and ordered entries
+- **THEN** Hub returns the original task response while preserving the current plan revision, task state and project cursor
+- **AND** reuse with a changed source digest, goal, entry order or checkbox returns a conflict
+- **AND** the checklist, tasks, dependencies, project event and every response fragment are committed or rolled back together
+- **AND** a supported storage transfer preserves the original response for an authorized replay
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

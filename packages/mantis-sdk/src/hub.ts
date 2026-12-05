@@ -267,6 +267,25 @@ export interface HubTaskReorderInput extends HubTaskEditInput {
 export interface HubTaskDependencyInput extends HubTaskEditInput {
   prerequisite_id: string;
 }
+export interface HubChecklistEntry {
+  key: string;
+  title: string;
+  fingerprint: string;
+  done: boolean;
+  priority?: number;
+  depends_on?: string[];
+}
+
+export interface HubChecklistImport {
+  project: string;
+  change: string;
+  entries: HubChecklistEntry[];
+  goal?: string;
+  repository_id?: string;
+  source_sha256?: string;
+  request_id?: string;
+}
+
 export interface HubPlan {
   change: string;
   goal: string;
@@ -617,6 +636,8 @@ export function createHubApi(http: HttpClient) {
         { method: "DELETE", query: { request_id: requestId } }),
     revokeAgent: (id: string) =>
       http.json<Record<string, never>>(`${api}/agents/${encodePathSegment(id)}`, { method: "DELETE" }),
+    importChecklist: (input: HubChecklistImport, options?: CallOptions) =>
+      http.json<HubTask[]>(`${api}/openspec/import`, { ...options, method: "POST", json: input }),
     plans: (project: string, options?: CallOptions) =>
       http.json<HubPlan[]>(`${projectPath(project)}/plans`, options),
     events: (project: string, after: number, options?: CallOptions) =>

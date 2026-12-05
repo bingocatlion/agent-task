@@ -195,7 +195,7 @@ func (s *Store) ApplyPlanBundle(ctx context.Context, actor Actor, in ApplyPlanBu
 			}
 			docs = append(docs, doc)
 		}
-		report := PlanImportResult{ImportID: in.ImportID, PlanVersion: version + 1, Tasks: tasks, Documents: docs}
+		report := PlanImportResult{ImportID: in.ImportID, PlanVersion: version + 1, Tasks: runtimeTasks(tasks), Documents: docs}
 		encoded, err := json.Marshal(report)
 		if err != nil {
 			return PlanImportResult{}, err

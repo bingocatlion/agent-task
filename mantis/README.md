@@ -399,7 +399,7 @@ PostgreSQL 受管派单在 Hub 服务端配置 `MANTIS_LOOPFORGE_URL` 和 `MANTI
 
 批量建单可调用 `POST /api/hub/v1/tasks/create-batch` 或 MCP `create_tasks`。`depends_on_refs` 指向同一批的任务 `ref`，`depends_on` 指向同一项目的已有任务 ID。两种通道使用相同的 `request_id` 对账规则。运行 `bash e2e/mantis/postgres-schema.sh` 复验共用存储黑盒、会话中断和跨实例恢复。 [验收细节](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-批量建单与共用存储合同)
 
-Owner 可用 `mantis-hub link-repo` 获取仓库绑定 ID，再用 `mantis-hub import -project PROJECT -change CHANGE -file PATH -repository ID` 导入单个 `tasks.md`。可以加 `-sequential` 让同章节的条目依次依赖。绑定计划要求工作区匹配远端与相对路径。重导入保留既有任务状态与依赖。 [单文件导入验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-007-清单导入与回写)
+Owner 可用 `mantis-hub link-repo` 获取仓库绑定 ID，再用 `mantis-hub import -project PROJECT -change CHANGE -file PATH -repository ID -import-request-id FIRST_IMPORT` 导入单个 `tasks.md`。可以加 `-sequential` 让同章节的条目依次依赖。绑定计划要求工作区匹配远端与相对路径。中断后用相同文件、参数和请求 ID 重试可取得原任务结果。发布新的清单使用新请求 ID，既有任务状态与依赖继续保留。REST 和 MCP 使用 `request_id`。[单文件导入回执](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#单文件清单导入回执)
 
 多文件导入要求参与处理的 PostgreSQL Hub 实例通过 `MANTIS_CONTENT_KEY_FILE` 加载同一份内容密钥配置。Owner 可用 `mantis-hub import -project PROJECT -change CHANGE -file PATH -bundle -dry-run` 预览。大于 2 MiB 的变更包自动走清单登记、逐文件上传及预览。检查结果后，用 `apply-import` 提交预览 ID、摘要和预期计划版本。任务、文档及应用回执在同一事务发布。项目成员可通过 REST 或 MCP 读取已发布计划文档及指定版本。 [应用与回执验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-009-多文件发布)
 

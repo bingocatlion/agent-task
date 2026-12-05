@@ -136,6 +136,7 @@ func command(ctx context.Context, name string, args []string) error {
 	rulesFormat := flags.String("rules-format", "", "Rules query format: merged_markdown or files")
 	bundle := flags.Bool("bundle", false, "Import all supported files in the OpenSpec change directory")
 	importID := flags.String("import-id", "", "Inspected OpenSpec preview ID")
+	importRequest := flags.String("import-request-id", "", "Stable request ID for retrying a single tasks.md import")
 	manifestSHA := flags.String("manifest-sha256", "", "Inspected OpenSpec manifest SHA-256")
 	planVersion := flags.Int64("plan-version", -1, "Inspected OpenSpec plan version")
 	watch := flags.Duration("watch", 0, "Repeat synchronization at this interval")
@@ -332,7 +333,7 @@ func command(ctx context.Context, name string, args []string) error {
 		if parseErr != nil {
 			return parseErr
 		}
-		input := hub.ImportInput{Project: *project, Change: *change, Goal: *goal}
+		input := hub.ImportInput{Project: *project, Change: *change, Goal: *goal, RequestID: *importRequest}
 		for _, i := range items {
 			input.Entries = append(input.Entries, i.Entry)
 		}

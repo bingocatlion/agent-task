@@ -88,6 +88,7 @@ func (archive RuntimeArchive) CutoverProjection(observed time.Time, keys *storag
 			image.CredentialLifecycle = append(image.CredentialLifecycle, receipt)
 		}
 	}
+	image.ChecklistReceipts = archive.ChecklistReceipts
 	for _, project := range archive.Projects {
 		row := storage.RuntimeArchiveProject{Project: project.Project, Cursor: project.Cursor, LeaseClock: project.LeaseClock, DependencyVersion: project.DependencyVersion,
 			Repositories: project.Repositories, RepositoryRefs: project.RepositoryRefs, RuleVariables: project.RuleVariables, Events: project.Events,

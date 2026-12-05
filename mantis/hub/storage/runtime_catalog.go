@@ -86,6 +86,7 @@ type RuntimePlanImport struct {
 	Credential                         string `json:"-"`
 	Change, Goal, RepositoryID, Digest string
 	Entries                            []codec.Entry
+	RequestID                          string `json:"-"`
 }
 
 type RuntimeAgentDraft struct {

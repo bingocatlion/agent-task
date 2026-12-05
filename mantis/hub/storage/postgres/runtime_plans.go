@@ -97,9 +97,14 @@ func (s *Schema) ImportRuntimePlan(ctx context.Context, in storage.RuntimePlanIm
 		if err != nil {
 			return err
 		}
-		out, err = importRuntimePlanInTx(ctx, tx, in, actor.id, now)
+		out, err = in.RecordChecklistImport(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, func() ([]storage.RuntimeTask, error) {
+			return importRuntimePlanInTx(ctx, tx, in, actor.id, now)
+		})
 		return err
 	})
+	if err != nil {
+		return nil, keyedCommandError(in.RequestID, err)
+	}
 	return out, err
 }
 

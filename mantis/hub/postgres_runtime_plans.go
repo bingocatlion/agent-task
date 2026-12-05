@@ -3,7 +3,6 @@ package hub
 
 import (
 	"context"
-	"strings"
 
 	"mantis.local/mantis/hub/storage"
 )
@@ -66,16 +65,13 @@ func (s *PostgresRuntime) importPlan(ctx context.Context, actor Actor, in Import
 	if err := validateImport(in); err != nil {
 		return nil, err
 	}
-	rows, err := s.schema.ImportRuntimePlan(ctx, storage.RuntimePlanImport{ProjectKey: s.projectKey(in.Project), Credential: actor.runtimeCredential,
-		Change: in.Change, Goal: in.Goal, RepositoryID: in.RepositoryID, Digest: strings.ToLower(in.SourceSHA256), Entries: in.Entries})
+	cmd := runtimeChecklistImport(in)
+	cmd.Tenant, cmd.Credential = s.tenant, actor.runtimeCredential
+	rows, err := s.schema.ImportRuntimePlan(ctx, cmd)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Task, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, runtimeTask(row))
-	}
-	return out, nil
+	return runtimeTasks(rows), nil
 }
 
 func (s *PostgresRuntime) plans(ctx context.Context, actor Actor, project, change string) ([]Plan, error) {

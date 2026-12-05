@@ -1,5 +1,6 @@
 //! Typed REST clients for Mantis Hub and the execution platform.
 
+pub mod checklists;
 pub mod credentials;
 pub mod documents;
 pub mod leases;

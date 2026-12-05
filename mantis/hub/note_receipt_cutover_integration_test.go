@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +88,12 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	const secondaryProject = "permissions"
 	if _, err := live.CreateProject(ctx, owner, Project{ID: secondaryProject}); err != nil {
 		t.Fatal(err)
+	}
+	sourceChecklist := ImportInput{Project: secondaryProject, Change: "source-checklist", RequestID: "source-checklist-original",
+		Entries: []ImportEntry{{Key: "1.1", Title: "Source checklist", Fingerprint: hash("Source checklist")}}}
+	sourceChecklistTasks, err := live.Import(ctx, owner, sourceChecklist)
+	if err != nil || len(sourceChecklistTasks) != 1 {
+		t.Fatalf("SQLite checklist fixture failed: %v", err)
 	}
 	sourceCreation := ReviewerInput{Project: secondaryProject, Name: "Original SQLite reviewer", RequestID: "source-creation"}
 	sourceCreated, err := live.CreateReviewer(ctx, owner, sourceCreation)
@@ -171,6 +178,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["agent_creation_receipts"] != 1 {
 		t.Fatalf("missing imported Agent creation receipt: %v", stage.Copied["agent_creation_receipts"])
 	}
+	if stage.Copied["checklist_import_receipts"] != 2 {
+		t.Fatalf("missing imported checklist receipt header or fragment: %v", stage.Copied["checklist_import_receipts"])
+	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -196,6 +206,8 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	sourceAgentInput := AgentInput{Project: sourceCreation.Project, Name: sourceCreation.Name, RequestID: sourceCreation.RequestID}
 	replayedCreation, err := runtime.createReviewer(ctx, pgOwner, sourceAgentInput)
 	assertCreatedAgentReceipt(t, replayedCreation, sourceCreated, err)
+	checklistReplay, err := runtime.importPlan(ctx, pgOwner, sourceChecklist)
+	assertChecklistReceipt(t, checklistReplay, sourceChecklistTasks, err)
 	fromSQLite, err := runtime.addTaskNote(ctx, pgOwner, input)
 	if err != nil || len(fromSQLite.Notes) != 1 || fromSQLite.Notes[0] != first.Notes[0] {
 		t.Fatalf("SQLite receipt replay on PostgreSQL: %v, notes=%d", err, len(fromSQLite.Notes))
@@ -307,7 +319,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation'))`); err != nil {
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (
+		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation')
+		AND NOT (request_id='faulted-checklist-import' AND kind='checklist-import'))`); err != nil {
 		t.Fatal(err)
 	}
 	changed.RequestID = "faulted-note"
@@ -515,6 +529,22 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		tenant, nativeCreation.Name, secondaryProject).Scan(&partialAgents, &creationEvents); err != nil || partialAgents != 0 || creationEvents != 1 {
 		t.Fatalf("faulted creation published partial identity or audit: %d, %d (%v)", partialAgents, creationEvents, err)
 	}
+	nativeChecklist := ImportInput{Project: secondaryProject, Change: "native-checklist", RequestID: "faulted-checklist-import",
+		Entries: []ImportEntry{{Key: "1.1", Title: "Native checklist", Fingerprint: hash("Native checklist")},
+			{Key: "1.2", Title: "Dependent checklist task", Fingerprint: hash("Dependent checklist task"), Dependencies: []string{"1.1"}}}}
+	if got, err := runtime.importPlan(ctx, pgOwner, nativeChecklist); err == nil || got != nil {
+		t.Fatal("a rejected checklist receipt header committed a partial import")
+	}
+	var taskRows, planRows, receiptRows, checklistEvents int
+	if err := db.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM mantis.tasks WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3),
+		(SELECT count(*) FROM mantis.plans WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3),
+		(SELECT count(*) FROM mantis.command_receipts WHERE tenant_id=$1 AND project_id=$2 AND request_id=$4),
+		(SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$2 AND kind='plan_imported')`,
+		tenant, secondaryProject, nativeChecklist.Change, nativeChecklist.RequestID).
+		Scan(&taskRows, &planRows, &receiptRows, &checklistEvents); err != nil || taskRows != 0 || planRows != 0 || receiptRows != 0 || checklistEvents != 1 {
+		t.Fatalf("failed checklist publication left partial state: tasks=%d plans=%d receipt rows=%d events=%d (%v)", taskRows, planRows, receiptRows, checklistEvents, err)
+	}
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT test_fail_note_receipt`); err != nil {
 		t.Fatal(err)
 	}
@@ -532,6 +562,10 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	nativeCreated, err := runtime.createAgent(ctx, pgOwner, nativeCreation)
 	if err != nil || nativeCreated.Token == "" {
 		t.Fatalf("PostgreSQL native Agent creation failed: %v", err)
+	}
+	nativeChecklistTasks, err := runtime.importPlan(ctx, pgOwner, nativeChecklist)
+	if err != nil || len(nativeChecklistTasks) != 2 {
+		t.Fatalf("PostgreSQL native checklist import failed: %v", err)
 	}
 	nativeDecision := RegistrationDecision{Decision: "reject", RequestID: "target-registration"}
 	rejected, err := runtime.DecideRegistration(ctx, pgOwner, "demo", nativeRegistration.ID, nativeDecision)
@@ -581,6 +615,10 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	assertCreatedAgentReceipt(t, replayedCreation, sourceCreated, err)
 	replayedCreation, err = restored.CreateAgent(ctx, restoredOwner, nativeCreation)
 	assertCreatedAgentReceipt(t, replayedCreation, nativeCreated, err)
+	checklistReplay, err = restored.Import(ctx, restoredOwner, sourceChecklist)
+	assertChecklistReceipt(t, checklistReplay, sourceChecklistTasks, err)
+	checklistReplay, err = restored.Import(ctx, restoredOwner, nativeChecklist)
+	assertChecklistReceipt(t, checklistReplay, nativeChecklistTasks, err)
 	if err := restored.RevokeAgent(ctx, restoredOwner, nativeCreated.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -863,5 +901,12 @@ func assertCreatedAgentReceipt(t *testing.T, got, want IssuedAgent, err error) {
 	if err != nil || got.ID != want.ID || got.Token != want.Token || got.Scope != want.Scope ||
 		got.Reviewer != want.Reviewer || !got.Expires.Equal(want.Expires) {
 		t.Fatalf("cutover changed the original Agent creation response: %v", err)
+	}
+}
+
+func assertChecklistReceipt(t *testing.T, got, want []Task, err error) {
+	t.Helper()
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("cutover changed the original checklist import response: %+v (%v)", got, err)
 	}
 }

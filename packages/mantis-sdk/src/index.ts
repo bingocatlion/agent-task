@@ -107,6 +107,8 @@ export type {
   HubBatchReviewResult,
   HubRuleTarget,
   HubStatus,
+  HubChecklistEntry,
+  HubChecklistImport,
   HubTask,
   HubTaskCoordinates,
   HubTaskCreationScope,

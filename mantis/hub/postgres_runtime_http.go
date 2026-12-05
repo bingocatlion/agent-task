@@ -172,6 +172,7 @@ func (s *PostgresRuntime) registerKnowledgeOperations(rest *http.ServeMux, regis
 func (s *PostgresRuntime) registerTaskTools(registry *mcpRegistry) {
 	tool(registry, readerTool, "whoami", "Return the current Hub identity.", s.reportIdentity)
 	tool(registry, ownerTool, "create_project", "Create a Hub project with its prerequisite policy.", s.createProject)
+	tool(registry, ownerTool, "import_openspec_checklist", "Import one parsed tasks.md checklist. Reuse request_id after a lost response.", s.importPlan)
 	tool(registry, readerTool, "list_projects", "List projects visible to the current identity.", func(ctx context.Context, actor Actor, _ empty) ([]Project, error) {
 		return s.projects(ctx, actor)
 	})

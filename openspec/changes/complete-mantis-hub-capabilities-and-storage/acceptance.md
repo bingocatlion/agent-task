@@ -5451,3 +5451,16 @@ SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的共享合同均为 7 项通过、0
 | MUI 与客户端 | Chromium 在接入向导里中止已经成功提交的 Reviewer 响应。再次点击时发送原 ID，显示原 Token，真实列表只有一个 Reviewer。TypeScript 与 Rust 验证请求 ID 的 JSON 传输，Go CLI 支持 `-agent-request-id`。 |
 
 四库本地共享合同各 7 项通过，0 失败，0 跳过。
+
+## 单文件清单导入回执
+
+2026-12-05（北京时间）。Owner 可给单文件 `tasks.md` 导入提供 `request_id`。原响应随计划、任务、依赖与事件提交。同键更改源摘要、目标、条目顺序或完成状态会被拒绝。重试同一请求返回原任务列表，实时读取仍反映后续领单和审核。
+
+| 夹具 | 结果 |
+| --- | --- |
+| SQLite 3.51.2 | 真实提交后断连收到 `COMMIT_UNKNOWN`。另一 Store 连接取回原任务列表。领单后重放，计划版本为 1，原任务数为 2，导入事件只有一条。CLI 从实际 `tasks.md` 解析并用原请求 ID 取得原结果。 |
+| PostgreSQL 16.15 TLS | 拒绝回执头写入时，任务、依赖、计划、事件及先前写入的响应分片一起回滚。与 SQLite 双向迁移后保留两端原生回执。 |
+| MongoDB 8.0.32 三成员 TLS | 切主后执行 MongoDB 到 PostgreSQL 及回迁接写。两端原生清单回执可取回，变化的源摘要或目标描述返回冲突。 |
+| ScyllaDB 2025.1.17 | 两个真实 Hub 在 REST 提交后断开连接，经另一个 Hub 的 MCP 恢复 70 个任务和超过 256 KiB 的原响应。实时任务仍处于已领取状态，导入事件只有一条。来源归档经 PostgreSQL TLS 暂存后也可重放，当前任务状态保持。 |
+
+四库共享合同各通过 7 项。TypeScript 和 Rust SDK 测试核对原请求 ID、源摘要和有序条目。

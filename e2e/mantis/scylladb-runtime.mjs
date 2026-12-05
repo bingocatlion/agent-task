@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
@@ -191,6 +191,26 @@ async function verifyAgentCreation(writer, peer) {
   assert.deepEqual(await request(peer, '/reviewers', reviewerInput), reviewer);
   assert.equal((await request(writer, `/projects/${project}/agents`)).length, 2);
   console.log('Two ScyllaDB Hubs recovered original Agent and Reviewer credentials and refused a rotated primary during grace');
+}
+
+async function verifyChecklistImportReceipts(writer, peer) {
+  const project = 'checklist-receipts';
+  await request(writer, '/projects', {id: project});
+  const entries = Array.from({length: 70}, (_, index) => {
+    const title = `Checklist item ${index} ` + 'details '.repeat(470);
+    return {key: `1.${index + 1}`, title, fingerprint: createHash('sha256').update(title).digest('hex'), done: false};
+  });
+  const input = {project, change: 'large-checklist', request_id: 'large-original', entries};
+  const result = await loseOwnerResponse(writer, '/openspec/import', input, rows => rows.length === entries.length);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) > 256 * 1024);
+  const agent = await request(peer, '/agents', {project, name: 'Checklist agent', scope: 'write'});
+  const current = await request(peer, '/tasks/claim', {project, task_id: result[0].id, request_id: 'after-import'}, agent.token);
+  assert.equal(current.status, 'doing');
+  assert.deepEqual(await tool(peer, owner, 'import_openspec_checklist', input), result);
+  assert.equal((await request(writer, '/openspec/import', {...input, goal: 'Changed goal'}, owner, 409)).code, 'CONFLICT');
+  const events = await request(writer, `/projects/${project}/events?after=0`);
+  assert.equal(events.items.filter(event => event.kind === 'plan_imported').length, 1);
+  console.log('Two ScyllaDB Hubs replayed a multi-fragment checklist receipt without rewriting live task state');
 }
 
 async function verifyPrimaryCredentials(writer, peer) {
@@ -458,6 +478,7 @@ try {
   await verifyCredentialActivity(a.url, b.url);
   await verifyProjectGrants(a.url, b.url);
   await verifyAgentCreation(a.url, b.url);
+  await verifyChecklistImportReceipts(a.url, b.url);
   await verifyRulePublishing(a.url, b.url, workers[0].token, binding.id, task.id);
   const reviewer = await request(a.url, '/reviewers', { project, name: 'Verifier' });
   const noteBody = Buffer.from('Review the original lease generation').toString('base64');

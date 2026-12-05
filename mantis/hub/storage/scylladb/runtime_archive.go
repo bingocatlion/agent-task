@@ -95,6 +95,16 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 			return empty, err
 		}
 		family, coordinate, _ := strings.Cut(key, "/")
+		if storage.IsChecklistImportReceiptKind(family) {
+			project, request, _ := strings.Cut(coordinate, "/")
+			receipt, err := decodeArchiveValue[storage.Receipt](body)
+			if err != nil || projects[project] == nil {
+				return empty, ErrNodeIntegrity
+			}
+			out.ChecklistReceipts = append(out.ChecklistReceipts, storage.RuntimeArchiveReceipt{CommandKey: storage.CommandKey{
+				Project: project, Principal: "@owner", Kind: family, RequestID: request}, Receipt: receipt})
+			continue
+		}
 		switch family {
 		case "project":
 		case projectDirectoryKey:
@@ -216,6 +226,12 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 		return cmp.Compare(a.RequestID, b.RequestID)
 	})
 	slices.SortFunc(out.CredentialLifecycle, func(a, b storage.RuntimeArchiveReceipt) int {
+		return cmp.Or(cmp.Compare(a.Project, b.Project), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.RequestID, b.RequestID))
+	})
+	if err := storage.ValidateChecklistImportReceiptSet(out.ChecklistReceipts); err != nil {
+		return empty, err
+	}
+	slices.SortFunc(out.ChecklistReceipts, func(a, b storage.RuntimeArchiveReceipt) int {
 		return cmp.Or(cmp.Compare(a.Project, b.Project), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.RequestID, b.RequestID))
 	})
 	for _, id := range slices.Sorted(maps.Keys(projects)) {

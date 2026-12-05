@@ -169,6 +169,7 @@ type ImportInput struct {
 	Entries          []ImportEntry `json:"entries"`
 	RepositoryID     string        `json:"repository_id,omitempty"`
 	SourceSHA256     string        `json:"source_sha256,omitempty"`
+	RequestID        string        `json:"request_id,omitempty"`
 	allowCrossChange bool
 }
 type PendingTask = storage.PendingTask

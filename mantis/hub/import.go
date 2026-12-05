@@ -11,6 +11,9 @@ import (
 )
 
 func validateImport(in ImportInput) error {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return err
+	}
 	if err := storage.ValidateRuntimePlanImport(storage.RuntimePlanImport{Change: in.Change, Goal: in.Goal,
 		RepositoryID: in.RepositoryID, Digest: in.SourceSHA256, Entries: in.Entries}, in.allowCrossChange); err != nil {
 		return fault(err.Code, err.Message)
@@ -30,13 +33,25 @@ func (s *Store) Import(ctx context.Context, actor Actor, in ImportInput) ([]Task
 	if err := validateImport(in); err != nil {
 		return nil, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) ([]Task, error) {
-		return s.importInTx(ctx, tx, actor, in)
+	cmd := runtimeChecklistImport(in)
+	rows, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) ([]storage.RuntimeTask, error) {
+		return cmd.RecordChecklistImport(ctx, sqlite.Receipts(tx), func() ([]storage.RuntimeTask, error) {
+			return s.importInTx(ctx, tx, actor, in)
+		})
 	})
+	if err != nil {
+		return nil, err
+	}
+	return runtimeTasks(rows), nil
+}
+
+func runtimeChecklistImport(in ImportInput) storage.RuntimePlanImport {
+	return storage.RuntimePlanImport{ProjectKey: storage.ProjectKey{Project: in.Project}, RequestID: in.RequestID,
+		Change: in.Change, Goal: in.Goal, RepositoryID: in.RepositoryID, Digest: strings.ToLower(in.SourceSHA256), Entries: in.Entries}
 }
 
 // importInTx shares validation and publication between legacy and staged imports.
-func (s *Store) importInTx(ctx context.Context, tx *sql.Tx, actor Actor, in ImportInput) ([]Task, error) {
+func (s *Store) importInTx(ctx context.Context, tx *sql.Tx, actor Actor, in ImportInput) ([]storage.RuntimeTask, error) {
 	if err := requireProject(ctx, tx, in.Project); err != nil {
 		return nil, err
 	}
@@ -44,7 +59,7 @@ func (s *Store) importInTx(ctx context.Context, tx *sql.Tx, actor Actor, in Impo
 	if err := sqlite.AdvancePlan(ctx, tx, in.Project, in.Change, in.Goal, now); err != nil {
 		return nil, err
 	}
-	out := make([]Task, 0, len(in.Entries))
+	out := make([]storage.RuntimeTask, 0, len(in.Entries))
 	ids := map[string]string{}
 	fresh := map[string]bool{}
 	for i, e := range in.Entries {
@@ -58,7 +73,7 @@ func (s *Store) importInTx(ctx context.Context, tx *sql.Tx, actor Actor, in Impo
 		}
 		ids[e.Key] = row.ID
 		fresh[e.Key] = inserted
-		out = append(out, runtimeTask(row))
+		out = append(out, row)
 	}
 	if in.allowCrossChange {
 		if err := resolveCrossChangeDependencies(ctx, tx, in, ids); err != nil {

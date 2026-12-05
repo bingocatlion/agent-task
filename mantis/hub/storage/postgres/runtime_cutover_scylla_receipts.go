@@ -121,7 +121,25 @@ func scyllaStageReceipts(image storage.RuntimeArchive) ([]storage.CutoverTable, 
 		}
 		tables = append(tables, scyllaReceiptTable("credential_lifecycle_receipts", rows))
 	}
+	if len(image.ChecklistReceipts) != 0 {
+		table, err := checklistStageReceipts(image.Tenant, image.ChecklistReceipts)
+		if err != nil {
+			return nil, err
+		}
+		tables = append(tables, table)
+	}
 	return tables, nil
+}
+
+func checklistStageReceipts(tenant string, records []storage.RuntimeArchiveReceipt) (storage.CutoverTable, error) {
+	if err := storage.ValidateChecklistImportReceiptSet(records); err != nil {
+		return storage.CutoverTable{}, err
+	}
+	rows := make([][]any, 0, len(records))
+	for _, record := range records {
+		rows = append(rows, scyllaReceiptRow(tenant, record.CommandKey, record.Receipt))
+	}
+	return scyllaReceiptTable("checklist_import_receipts", rows), nil
 }
 
 // runtimeStageWritebackReceipts uses the native confirmation key and report encoding.

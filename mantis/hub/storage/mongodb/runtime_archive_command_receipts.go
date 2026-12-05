@@ -33,6 +33,9 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 	}
 
 	kind, _ := raw.Lookup("_id", "kind").StringValueOK()
+	if storage.IsChecklistImportReceiptKind(kind) {
+		return collectArchiveRow(raw, rows.checklistReceipts, func(row taskResultReceipt) receiptID { return row.ID })
+	}
 	switch kind {
 	case storage.DocumentWriteKind:
 		return collectArchiveRow(raw, rows.documentReceipts, func(row taskResultReceipt) receiptID { return row.ID })

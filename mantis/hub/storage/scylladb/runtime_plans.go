@@ -55,9 +55,14 @@ func (s *TenantStore) ImportRuntimePlan(ctx context.Context, in storage.RuntimeP
 		if err != nil {
 			return nil, err
 		}
-		return tx.importRuntimePlan(ctx, project, in)
+		return in.RecordChecklistImport(ctx, credentialReceipts{tx}, func() ([]storage.RuntimeTask, error) {
+			return tx.importRuntimePlan(ctx, project, in)
+		})
 	})
 	if errors.Is(err, ErrCommitUnknown) {
+		if in.RequestID != "" {
+			return nil, runtimeFault("COMMIT_UNKNOWN", "Replay the original checklist with the same request ID and parameters to reconcile the result.")
+		}
 		return nil, runtimeFault("COMMIT_UNKNOWN", "Read the change and retry the original checklist if necessary.")
 	}
 	return out, err

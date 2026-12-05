@@ -19,6 +19,7 @@ const returnProjectGrantReceiptPredicate = "kind='" + storage.ProjectGrantKind +
 const returnCredentialRotationReceiptPredicate = "kind='" + storage.CredentialRotationKind + "'"
 const returnCredentialIssuanceReceiptPredicate = "kind='" + storage.CredentialIssuanceKind + "'"
 const returnAgentCreationReceiptPredicate = "kind='" + storage.AgentCreationKind + "'"
+const returnChecklistImportReceiptPredicate = "(kind='" + storage.ChecklistImportKind + "' OR kind LIKE '" + storage.ChecklistImportPartPrefix + "%')"
 const returnDocumentReceiptPredicate = "kind='" + storage.DocumentWriteKind + "'"
 const returnRepositoryReceiptPredicate = "kind='" + storage.BranchInventoryKind + "'"
 const returnRepositoryLinkReceiptPredicate = "kind='" + storage.RepositoryLinkKind + "'"
@@ -156,7 +157,8 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 		returnRawCommandReceipts(tx, tenant, "project_grant_receipts", returnProjectGrantReceiptPredicate),
 		returnRawCommandReceipts(tx, tenant, "credential_rotation_receipts", returnCredentialRotationReceiptPredicate),
 		returnRawCommandReceipts(tx, tenant, "credential_issuance_receipts", returnCredentialIssuanceReceiptPredicate),
-		returnRawCommandReceipts(tx, tenant, "agent_creation_receipts", returnAgentCreationReceiptPredicate))
+		returnRawCommandReceipts(tx, tenant, "agent_creation_receipts", returnAgentCreationReceiptPredicate),
+		returnRawCommandReceipts(tx, tenant, "checklist_import_receipts", returnChecklistImportReceiptPredicate))
 	image.Tables = append(image.Tables, returnPostgresCommandReceipts(tx, tenant, "return_postgres_review_receipts", "review-task"),
 		returnPostgresCommandReceipts(tx, tenant, "return_postgres_creation_receipts", "create-task"))
 	image.Tables = append(image.Tables, returnClaimReceipts(tx, tenant)...)
@@ -271,6 +273,7 @@ func returnDeferred(ctx context.Context, tx pgx.Tx, tenant string) (map[string]i
 				returnTaskDetailPredicate + " OR " + returnRegistrationReceiptPredicate + " OR " + returnRegistrationClaimReceiptPredicate + " OR " +
 				returnCredentialRenewalReceiptPredicate + " OR " + returnCredentialRevocationReceiptPredicate + " OR " + returnProjectGrantReceiptPredicate + " OR " +
 				returnCredentialRotationReceiptPredicate + " OR " + returnCredentialIssuanceReceiptPredicate + " OR " + returnAgentCreationReceiptPredicate + " OR " +
+				returnChecklistImportReceiptPredicate + " OR " +
 				returnPostgresCommandPredicate + " OR " + returnPostgresClaimPredicate + " OR " + returnPostgresHandoffPredicate + ")"
 		}
 		if err := tx.QueryRow(ctx, query).Scan(&count); err != nil {

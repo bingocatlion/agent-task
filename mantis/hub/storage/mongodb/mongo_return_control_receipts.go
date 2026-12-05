@@ -72,9 +72,10 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 	filter := bson.D{{Key: "$or", Value: bson.A{
 		bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{
 			storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
-			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind,
+			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.ChecklistImportKind,
 		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
+		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^" + storage.ChecklistImportPartPrefix}}},
 	}}}
 	if err := s.checkMongoReturnRowCount(ctx, receiptCollection, filter, int64(len(source.Receipts))); err != nil {
 		return empty, err
@@ -97,6 +98,7 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 		plans:  make(map[planID]planDocument), tasks: make(map[taskID]taskDocument),
 		credentialReceipts: make(map[receiptID]taskResultReceipt), writebackReceipts: make(map[receiptID]taskResultReceipt)}
 	counts := make(map[string]int64)
+	var checklistReceipts []storage.RuntimeArchiveReceipt
 	for _, item := range receipts {
 		id := returnControlReceiptID(tenant, item.CommandKey)
 		record := taskResultReceipt{ID: id, Fingerprint: item.Receipt.Fingerprint, Count: 1,
@@ -106,6 +108,16 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 				return mongoReturnDataReceipt{}, err
 			}
 			counts[name]++
+		} else if storage.IsChecklistImportReceiptKind(id.Kind) {
+			if _, found := rows.projects[id.Scope]; !found {
+				var project archivedMongoProject
+				if err := s.findMongoReturnReceiptReference(ctx, projectCollection, id.Scope, &project); err != nil {
+					return mongoReturnDataReceipt{}, err
+				}
+				rows.projects[id.Scope] = project
+			}
+			checklistReceipts = append(checklistReceipts, item)
+			counts["checklist_import_receipts"]++
 		} else if strings.HasPrefix(id.Kind, "writeback:") {
 			if err := s.projectMongoReturnWritebackReceipt(ctx, &rows, record); err != nil {
 				return mongoReturnDataReceipt{}, err
@@ -114,6 +126,9 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 		} else {
 			return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "An unsupported command was included in the PostgreSQL return receipt group.")
 		}
+	}
+	if err := storage.ValidateChecklistImportReceiptSet(checklistReceipts); err != nil {
+		return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL checklist import receipts are inconsistent: "+err.Error())
 	}
 	if _, err := rows.projectCredentialReceipts(ctx); err != nil {
 		return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL credential receipts are inconsistent: "+err.Error())

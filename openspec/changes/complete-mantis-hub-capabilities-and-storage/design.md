@@ -836,6 +836,8 @@ CQL 003 为不可变节点添加写入代次。新行插入时分配独立代次
 
 原生单清单导入按项目、变更和清单键保存稳定任务 ID 与条目摘要。仓库绑定限定远端身份和 OpenSpec 根目录。重复导入保留当前任务状态与租约。依赖可在项目内显式引用其他变更的任务。导入把新增任务及其次序与 `plan_imported` 事件一起提交，队列和租约回收沿同一权威根读取。
 
+单文件导入的 `request_id` 按目标项目与 Owner 查重。摘要包含变更、目标描述、仓库绑定、源摘要和有序清单。首次发布把计划版本、任务、依赖、项目事件和原任务响应一起提交。响应按 128 KiB 分片，回执头保存任务数、字节数和完整 SHA-256。重放读取原响应，当前计划版本、任务状态和事件游标继续使用实时数据。跨库迁移保留整个回执，暂存阶段校验分片完整性及响应摘要。
+
 Owner 读取待回写时取得审批修订、条目摘要和绑定的清单来源。工作区文件写入前核对条目并保留清单格式。确认在当前租户根再次核对来源及获批修订。一次 CAS 同时提交回写状态、事件、待回写记录和按变更隔离的确认回执。发现文件冲突时保留待回写记录。CAS 响应丢失时串行回读原回执，再按同一确认 ID 核对报告摘要。分阶段计划发布和 Hub 服务入口另行接入。
 
 首个管理入口 `db-probe -driver scylladb` 使用 GoCQL 读取成员、机架、ScyllaDB 系统目录和 schema agreement。固定数据中心由配置提供。远端候选要求校验证书和服务名，并报告同一数据中心至少三个成员。已建 keyspace 必须使用该数据中心的 `NetworkTopologyStrategy` 和持久写入，RF 至少为 3 且不超过所报告成员数。环回开发模式显式开启，只允许一个节点和 RF 1。成员报告来自系统元数据，发布时另行验证 quorum 可用性和故障域。 [ScyllaDB 系统表](https://operator.docs.scylladb.com/v1.22/troubleshoot/collect-debugging-information/system-tables.html) · [GoCQL TLS](https://gocql-driver.docs.scylladb.com/stable/connecting/tls.html)

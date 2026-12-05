@@ -13,7 +13,7 @@ type credentialReceipts struct{ tx *runtimeMutation }
 func credentialReceiptKey(key storage.CommandKey) string {
 	prefix := key.Kind + "/" + key.Project + "/"
 	switch key.Kind {
-	case storage.RuleOverrideWriteKind, storage.DirectEnrollmentKind:
+	case storage.RuleOverrideWriteKind, storage.DirectEnrollmentKind, storage.RegistrationSubmissionKind, storage.RegistrationClaimKind:
 		prefix += key.Principal + "/"
 	}
 	return prefix + key.RequestID

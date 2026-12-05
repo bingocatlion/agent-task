@@ -45,7 +45,8 @@
   - Agent 注册审批已接入统一回执，验证提交后断连、异参冲突、状态和事件回滚及双向切换。见 [注册审批回执](acceptance.md#agent-注册审批回执)。
   - 注册申请提交已接入回执，验证原证明对账、错误证明拒绝、一次性消费、PostgreSQL 并发回滚和回执双向切换。见 [注册申请提交回执](acceptance.md#agent-注册申请提交回执)。
   - Agent 领证已接入加密回执。覆盖提交后断连、登记到期和轮换宽限拒绝、PostgreSQL 回滚、回执双向切换及撤销后拒绝。见 [Agent 注册领证回执](acceptance.md#agent-注册领证回执)。
-  - Agent 直接入驻通过一次性邀请码、独立客户端证明和稳定请求 ID 恢复首枚凭证。SQLite、PostgreSQL、MongoDB 和 ScyllaDB 均接通直接入驻回执。ScyllaDB 仍需接入申请、审批和领证流程。见 [直接入驻回执与跨库验收](acceptance.md#直接入驻回执与跨库验收) 和 [ScyllaDB 原生直接入驻](acceptance.md#scylladb-原生直接入驻)。
+  - Agent 直接入驻通过一次性邀请码、独立客户端证明和稳定请求 ID 恢复首枚凭证。SQLite、PostgreSQL、MongoDB 和 ScyllaDB 均接通直接入驻回执。见 [直接入驻回执与跨库验收](acceptance.md#直接入驻回执与跨库验收) 和 [ScyllaDB 原生直接入驻](acceptance.md#scylladb-原生直接入驻)。
+  - ScyllaDB 的注册申请、Owner 决策和领取凭证支持原请求重放。冻结迁移到 PostgreSQL 后可取回原结果并继续办理待审批申请。见 [ScyllaDB 原生注册审批](acceptance.md#scylladb-原生注册审批)。
   - Agent 凭证续期接入统一回执。验证断连重试、改参冲突、Owner 鉴权、回执写入失败回滚及双向切换。见 [Agent 凭证续期回执](acceptance.md#agent-凭证续期回执)。
   - Agent 主凭证轮换接入加密回执。验证断连恢复、参数冲突、Owner 凭证变更、已失效凭证拒绝取回、写入回滚及跨库重放。见 [Agent 凭证轮换回执](acceptance.md#agent-凭证轮换回执)。
   - 主凭证兼容轮换入口和显式入口复用同一加密回执。按原请求恢复仅产生一次换代。REST、MCP、CLI 和 TypeScript SDK 核对原凭证。见 [主凭证兼容轮换入口](acceptance.md#主凭证兼容轮换入口)。
@@ -85,6 +86,7 @@
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
   - 启用回执的直接入驻将邀请码消费、身份与首枚凭证、加密回执和入驻事件一起提交。见 [直接入驻回执与跨库验收](acceptance.md#直接入驻回执与跨库验收)。
   - ScyllaDB 直接入驻通过一次租户根条件提交同步发布邀请码消费、新身份与凭证、加密回执和审计事件。 [ScyllaDB 原生直接入驻](acceptance.md#scylladb-原生直接入驻)
+  - ScyllaDB 将申请状态、审批收件箱、适用凭证、原回执和项目审计一并发布。注入条件写入应答丢失后，另一 Hub 恢复原结果。见 [ScyllaDB 原生注册审批](acceptance.md#scylladb-原生注册审批)。
   - 文件清理将删除、适用项目事件及批次回执一并提交。SQLite 验证提交后断连，PostgreSQL 注入回执失败验证删除与事件回滚。见 [工作区文件备份与清理回执](acceptance.md#工作区文件备份与清理回执)。
   - 工作区文件固定状态、项目事件和回执同事务提交。SQLite 注入已提交后响应丢失。PostgreSQL 注入回执拒绝时原固定状态与事件保持对应。见 [工作区文件固定回执](acceptance.md#工作区文件固定回执)。
   - 恢复票据摘要、加密回执与项目事件同事务提交。SQLite 实测提交后结果丢失。PostgreSQL 实测回执写入失败后票据和事件均回滚。见 [恢复票据签发回执](acceptance.md#恢复票据签发回执)。
@@ -167,6 +169,7 @@
   - SQLite 的项目、看板、事件和执行查询在同一读取快照内使用当前凭证。双库验证在途 REST、MCP 与数据库提交栅栏，撤销关闭 SSE。真实 stdio 会话中的缓存发现与调用均失效。SQLite 的规则对象委托继续验证 REST 与 MCP 隔离。见 [跨通道授权验收](acceptance.md#hub-跨通道授权与在途撤销)。
 - [x] 3.6 实现一次性注册码、待批准与单次领取凭证。复用注册主体 ID，并审计拒绝、批准和过期。复验待批准事件到达已订阅的桌面项目。
   - SQLite SQL 37 通过跨 Hub 竞态、旧码兼容、到期审计和真实桌面项目的待批准通知。PostgreSQL SQL 016 通过真库双 Hub 并发兑换、审批和领证，验证授权、租户隔离、后台过期、REST/MCP 身份和 MUI、CLI。见 [SQLite 验收](acceptance.md#sqlite-sql-37-agent-注册审批)及 [PostgreSQL 验收](acceptance.md#postgresql-sql-016-agent-注册审批)。
+  - ScyllaDB CQL 4 接入相同的审批型注册流程。Owner 可审批或拒绝。后台回收过期申请。见 [ScyllaDB 原生注册审批](acceptance.md#scylladb-原生注册审批)。
 - [x] 3.7 实现宽限轮换、立即撤销、续期、禁用、限流、部署安全和日志脱敏。复验旧凭证和 in-flight 竞态。
   - PostgreSQL SQL 016 与 SQLite SQL 038 已验收立即及宽限轮换、续期、全量撤销、禁用、在途命令栅栏和项目审计。见 [SQLite 凭证验收](acceptance.md#sqlite-sql-038-agent-凭证轮换与续期) · [PostgreSQL 凭证验收](acceptance.md#postgresql-agent-凭证轮换与续期)。
   - 两库 Hub 进程均已验证 Token、连接 IP 和租户配额、REST/MCP 共享限流、独立 SSE 并发、来源校验、TLS、正文上限及日志脱敏。多副本部署的合计上限由统一入口或实例配额分摊控制。见 [入口安全验收](acceptance.md#hub-入口配额与部署安全)。

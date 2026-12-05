@@ -64,6 +64,39 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	if err != nil || originalEnrollment.Token == "" {
 		t.Fatalf("source enrollment failed: %v", err)
 	}
+	approvalInvite := unusedInvite
+	approvalInvite.Code, approvalInvite.RequestID, approvalInvite.Approval = "fixture-scylla-approval-enrollment-code", "move-approval-invitation", true
+	if _, err := source.CreateRuntimeEnrollmentWithReceipt(ctx, approvalInvite); err != nil {
+		t.Fatal(err)
+	}
+	application := storage.RuntimeRegistrationSubmission{RuntimeEnrollmentUse: storage.RuntimeEnrollmentUse{
+		Tenant: f.key.Tenant, Code: approvalInvite.Code, ID: "approved-enrollee", Name: "Approved enrollee", Proof: strings.Repeat("b2", 32),
+	}, RequestID: "move-registration-submission"}
+	originalApplication, err := peer.BeginRuntimeRegistration(ctx, application)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvalDecision := storage.RegistrationDecisionCommand{ID: originalApplication.ID, State: "approved", RequestID: "move-registration-decision"}
+	originalDecision, err := source.DecideRuntimeRegistration(ctx, provisioned, testOwnerBearer, approvalDecision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := storage.RuntimeRegistrationClaim{Tenant: f.key.Tenant, ID: originalApplication.ID, Proof: application.Proof,
+		Credential: "fixture-scylla-approved-enrollment-credential", RequestID: "move-registration-claim"}
+	originalClaim, err := peer.ClaimRuntimeRegistration(ctx, claim)
+	if err != nil || originalClaim.Token == "" {
+		t.Fatalf("source claim failed: %v", err)
+	}
+	pendingInvite := approvalInvite
+	pendingInvite.Code, pendingInvite.RequestID = "fixture-scylla-pending-registration-code", ""
+	if _, err := source.CreateRuntimeEnrollmentWithReceipt(ctx, pendingInvite); err != nil {
+		t.Fatal(err)
+	}
+	pending := application
+	pending.ID, pending.Code, pending.RequestID = "pending-enrollee", pendingInvite.Code, ""
+	if _, err := peer.BeginRuntimeRegistration(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
 	legacyWrite := storage.RuleInput{Slug: "transferred-literal-rule", Body: "Treat {{value}} literally.", RequestID: "move-literal-publish"}
 	originalLegacy, err := source.PublishRuntimeLegacyRule(ctx, f.key.Tenant, testOwnerBearer, legacyWrite)
 	if err != nil {
@@ -265,8 +298,8 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	}
 	for table, expected := range map[string]int64{
 		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
-		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 11, "agent_token_activity": 1, "provisioning_receipts": 3,
-		"agent_enrollments": 2, "scylla_registration_receipts": 1,
+		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 11, "agent_token_activity": 1, "provisioning_receipts": 4,
+		"agent_enrollments": 4, "agent_registrations": 2, "scylla_registration_receipts": 4,
 		"rule_project_edit_receipts": 5, "rule_catalog_receipts": 2, "legacy_rule_publish_receipts": 1,
 	} {
 		if got := stage.Copied[table]; got != expected {
@@ -314,6 +347,35 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	_, err = target.EnrollRuntimeAgentWithReceipt(ctx, direct)
 	assertRuntimeFault(t, err, "UNAUTHORIZED")
 	t.Log("ScyllaDB invitation and direct enrollment receipts survived frozen migration and activated PostgreSQL replay")
+	application.ID = "replacement-reservation"
+	gotApplication, err := target.BeginRuntimeRegistration(ctx, application)
+	assertSourceReplay(t, "approval submission", gotApplication, originalApplication, err)
+	gotDecision, err := target.DecideRuntimeRegistration(ctx, provisioned, testOwnerBearer, approvalDecision)
+	assertSourceReplay(t, "approval decision", gotDecision, originalDecision, err)
+	claim.Credential = "fixture-new-generated-credential-on-claim-retry"
+	gotClaim, err := target.ClaimRuntimeRegistration(ctx, claim)
+	assertSourceReplay(t, "approval claim", gotClaim, originalClaim, err)
+	claim.Proof = strings.Repeat("c3", 32)
+	_, err = target.ClaimRuntimeRegistration(ctx, claim)
+	assertRuntimeFault(t, err, "UNAUTHORIZED")
+	registered, err := target.ListRuntimeRegistrations(ctx, provisioned, testOwnerBearer)
+	if err != nil || len(registered) != 2 || registered[0].ID != pending.ID || registered[0].State != "pending" ||
+		registered[1].ID != originalApplication.ID || registered[1].State != "claimed" {
+		t.Fatalf("PostgreSQL did not preserve the pending and claimed applications: %v", err)
+	}
+	pendingClaim := storage.RuntimeRegistrationClaim{Tenant: f.key.Tenant, ID: pending.ID, Proof: pending.Proof,
+		Credential: "fixture-scylla-pending-enrollee-credential", RequestID: "claim-after-activation"}
+	_, err = target.ClaimRuntimeRegistration(ctx, pendingClaim)
+	assertRuntimeFault(t, err, "CONFLICT")
+	if _, err := target.DecideRuntimeRegistration(ctx, provisioned, testOwnerBearer,
+		storage.RegistrationDecisionCommand{ID: pending.ID, State: "approved", RequestID: "approve-after-activation"}); err != nil {
+		t.Fatal(err)
+	}
+	activated, err := target.ClaimRuntimeRegistration(ctx, pendingClaim)
+	if err != nil || activated.Actor.ID != pending.ID || activated.Token == "" {
+		t.Fatalf("PostgreSQL could not finish the pending source application: %v", err)
+	}
+	t.Log("ScyllaDB approval submission, decision and claim receipts survived PostgreSQL activation")
 	gotLegacy, err := target.PublishRuntimeLegacyRule(ctx, f.key.Tenant, testOwnerBearer, legacyWrite)
 	assertSourceReplay(t, "legacy publication", gotLegacy, originalLegacy, err)
 	gotPin, err := target.BindRuntimeLegacyRule(ctx, provisioned, testOwnerBearer, legacyPin)

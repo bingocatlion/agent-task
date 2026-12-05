@@ -49,6 +49,9 @@ func (s *PostgresRuntime) ManagedRunnerHandler(platform string, process RunnerDi
 		if s.enrollments() != nil {
 			registerDirectEnrollmentAdminTool(registry, s)
 		}
+		if s.registrations() != nil {
+			registerEnrollmentAdminTools(registry, s)
+		}
 		if s.independentCredentials() != nil {
 			registerIndependentCredentialTools(registry, s)
 		}
@@ -106,7 +109,7 @@ func (s *PostgresRuntime) ManagedRunnerHandler(platform string, process RunnerDi
 	if s.runnerExecutions() != nil {
 		s.registerRunnerRoutes(rest, platform, process, verify)
 	}
-	if s.features != nil {
+	if s.registrations() != nil {
 		registerEnrollmentRoutes(root, rest, s)
 	} else if s.enrollments() != nil {
 		registerDirectEnrollmentRoutes(root, rest, s)

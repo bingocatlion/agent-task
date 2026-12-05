@@ -12,6 +12,11 @@ func (s *PostgresRuntime) enrollments() storage.RuntimeEnrollments {
 	return backend
 }
 
+func (s *PostgresRuntime) registrations() storage.RuntimeRegistrations {
+	backend, _ := s.schema.(storage.RuntimeRegistrations)
+	return backend
+}
+
 // CreateEnrollment issues a direct invitation for an authorized team project.
 func (s *PostgresRuntime) CreateEnrollment(ctx context.Context, actor Actor, in AgentInput) (EnrollCode, error) {
 	return s.createEnrollment(ctx, actor, in, false)
@@ -70,7 +75,7 @@ func (s *PostgresRuntime) BeginRegistration(ctx context.Context, in BeginRegistr
 	if err := validateRegistrationInput(in); err != nil {
 		return RegistrationReference{}, err
 	}
-	return s.features.BeginRuntimeRegistration(ctx, storage.RuntimeRegistrationSubmission{
+	return s.registrations().BeginRuntimeRegistration(ctx, storage.RuntimeRegistrationSubmission{
 		RuntimeEnrollmentUse: storage.RuntimeEnrollmentUse{
 			Tenant: s.tenant, ID: randomID("a_"), Name: in.Name, Code: in.Code, Proof: in.Proof,
 		},
@@ -83,7 +88,7 @@ func (s *PostgresRuntime) ListRegistrations(ctx context.Context, actor Actor, pr
 	if err := registrationOwner(actor, project); err != nil {
 		return nil, err
 	}
-	records, err := s.features.ListRuntimeRegistrations(ctx, s.projectKey(project), actor.runtimeCredential)
+	records, err := s.registrations().ListRuntimeRegistrations(ctx, s.projectKey(project), actor.runtimeCredential)
 	out := make([]AgentRegistration, 0, len(records))
 	for _, record := range records {
 		out = append(out, runtimeRegistration(record))
@@ -100,18 +105,16 @@ func (s *PostgresRuntime) DecideRegistration(ctx context.Context, actor Actor, p
 	if err != nil {
 		return AgentRegistration{}, err
 	}
-	record, err := s.features.DecideRuntimeRegistration(ctx, s.projectKey(project), actor.runtimeCredential, command)
+	record, err := s.registrations().DecideRuntimeRegistration(ctx, s.projectKey(project), actor.runtimeCredential, command)
 	return runtimeRegistration(record), err
 }
-
-// runtimeRegistration converts database timestamps to the shared response format.
 
 // ClaimRegistration activates an approved identity using the original proof.
 func (s *PostgresRuntime) ClaimRegistration(ctx context.Context, in ClaimRegistrationInput) (IssuedAgent, error) {
 	if err := validateRegistrationClaim(in); err != nil {
 		return IssuedAgent{}, err
 	}
-	result, err := s.features.ClaimRuntimeRegistration(ctx, storage.RuntimeRegistrationClaim{
+	result, err := s.registrations().ClaimRuntimeRegistration(ctx, storage.RuntimeRegistrationClaim{
 		Tenant: s.tenant, ID: in.ID, Proof: in.Proof, Credential: randomID("mt_"), RequestID: in.RequestID,
 	})
 	if err != nil {
@@ -122,5 +125,9 @@ func (s *PostgresRuntime) ClaimRegistration(ctx context.Context, in ClaimRegistr
 
 // ExpireRegistrations runs one bounded expiry pass for this runtime's tenant.
 func (s *PostgresRuntime) ExpireRegistrations(ctx context.Context) (int64, error) {
-	return s.features.ExpireRuntimeRegistrations(ctx, s.tenant)
+	backend := s.registrations()
+	if backend == nil {
+		return 0, nil
+	}
+	return backend.ExpireRuntimeRegistrations(ctx, s.tenant)
 }

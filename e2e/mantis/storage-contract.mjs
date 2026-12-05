@@ -525,6 +525,43 @@ try {
     assert.ok(accepted.lease_generation > lease.lease_generation);
     const events = await at(1)(`/projects/${one.project}/events`);
     assert.equal(events.items.filter(event => event.kind === 'agent_enrolled' && event.actor === enrolled.agent_id).length, 1);
+
+    const approvalRoute = '/agents/enrollment/approval';
+    const apply = { ...signup, scope: 'read', request_id: 'shared-approval-invitation' };
+    const approvalInvite = await dropCommittedResponse(approvalRoute, owner, apply);
+    const approvalReplay = await at(1)(approvalRoute, apply);
+    assert.ok(approvalInvite.code === approvalReplay.code, 'Approval invitation changed after a lost response');
+    assert.equal((await at(1, '')('/agents/enroll', { code: approvalInvite.code, name: 'Bypass' }, 401)).code, 'UNAUTHORIZED');
+    const applications = '/agents/registrations';
+    const submit = { code: approvalInvite.code, proof: randomBytes(32).toString('hex'), name: 'Approved workstation',
+      request_id: 'shared-approval-submission' };
+    const applied = await dropCommittedResponse(applications, '', submit);
+    assert.deepEqual(await at(1, '')(applications, submit), applied);
+    assert.equal((await at(1, '')(applications, { ...submit, name: 'Different workstation' }, 409)).code, 'CONFLICT');
+    const getCredential = { ...applied, proof: submit.proof, request_id: 'shared-approval-claim' };
+    assert.equal((await at(1, '')(`${applications}/claim`, getCredential, 409)).code, 'CONFLICT');
+
+    const inbox = `/projects/${one.project}/registrations`;
+    const approveRoute = `${inbox}/${applied.registration_id}/decision`;
+    const approve = { decision: 'approve', request_id: 'shared-approval-decision' };
+    assert.equal((await at(1, primary.token)(approveRoute, approve, 403)).code, 'FORBIDDEN');
+    const decision = await dropCommittedResponse(approveRoute, owner, approve);
+    assert.equal(decision.state, 'approved');
+    assert.equal((await at(1, '')(`${applications}/claim`, { ...getCredential, proof: randomBytes(32).toString('hex') }, 401)).code, 'UNAUTHORIZED');
+    const activation = await dropCommittedResponse(`${applications}/claim`, '', getCredential);
+    const recovered = await at(1, '')(`${applications}/claim`, getCredential);
+    assert.ok(activation.token && activation.token === recovered.token, 'Approval claim changed after a lost response');
+    assert.equal(recovered.expires_at, activation.expires_at);
+    assert.equal(recovered.agent_id, applied.registration_id);
+    const identity = await at(0, recovered.token)('/whoami');
+    assert.equal(identity.agent_id, applied.registration_id);
+    assert.equal(identity.scope, 'read');
+    assert.deepEqual(await at(1)(approveRoute, approve), decision);
+    assert.equal((await at(1)(approveRoute, { ...approve, decision: 'reject' }, 409)).code, 'CONFLICT');
+    const approvalEvents = await at(1)(`/projects/${one.project}/events`);
+    for (const kind of ['registration_pending', 'registration_approved', 'registration_claimed']) {
+      assert.equal(approvalEvents.items.filter(event => event.kind === kind && event.actor === applied.registration_id).length, 1, kind);
+    }
   });
 
   await runCase('versioned document receipt survives peers and fences stale leases', async () => {

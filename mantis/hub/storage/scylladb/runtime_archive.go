@@ -199,7 +199,8 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 			unusedTaskHistory[key] = true
 		case "agent", "grant", "credential", "credential-generation":
 			authorityRecords[key] = body
-		case runtimeEnrollmentFamily, storage.DirectEnrollmentKind:
+		case runtimeEnrollmentFamily, registrationFamily, registrationIndexFamily, storage.DirectEnrollmentKind,
+			storage.RegistrationSubmissionKind, storage.RegistrationDecisionKind, storage.RegistrationClaimKind:
 			registrationRecords[key] = body
 		case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
 			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.AgentDeactivationKind:

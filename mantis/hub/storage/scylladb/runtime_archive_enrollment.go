@@ -3,6 +3,7 @@ package scylladb
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -12,12 +13,23 @@ import (
 
 func projectArchiveEnrollments(ctx context.Context, records, authority map[string][]byte, projects map[string]*archiveProject) (storage.RuntimeArchiveRegistrations, error) {
 	var out storage.RuntimeArchiveRegistrations
-	for _, key := range slices.Sorted(maps.Keys(records)) {
+	keys := slices.Sorted(maps.Keys(records))
+	applications, err := projectArchiveApplications(ctx, records, authority, projects, keys)
+	if err != nil {
+		return out, fmt.Errorf("project ScyllaDB registration applications: %w", err)
+	}
+	out.Applications = applications
+	for _, key := range keys {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
 		family, coordinate, _ := strings.Cut(key, "/")
-		if family == runtimeEnrollmentFamily {
+		var prior storage.RuntimeArchiveReceipt
+		var err error
+		switch family {
+		case registrationFamily, registrationIndexFamily:
+			continue
+		case runtimeEnrollmentFamily:
 			invite, err := decodeArchiveValue[runtimeEnrollment](records[key])
 			if err != nil || !validNodeRef(coordinate) || !invite.valid() || projects[invite.Project] == nil {
 				return out, ErrNodeIntegrity
@@ -25,13 +37,13 @@ func projectArchiveEnrollments(ctx context.Context, records, authority map[strin
 			out.Invitations = append(out.Invitations, storage.RuntimeArchiveEnrollment{Project: invite.Project, CodeDigest: coordinate,
 				Scope: invite.Scope, Approval: invite.Approval, Expires: invite.Expires, Used: invite.Used})
 			continue
+		case storage.DirectEnrollmentKind:
+			prior, err = archiveDirectEnrollment(coordinate, records[key], records, authority)
+		default:
+			prior, err = archiveRegistrationReceipt(family, coordinate, records[key], records, authority)
 		}
-		if family != storage.DirectEnrollmentKind {
-			return out, ErrNodeIntegrity
-		}
-		prior, err := archiveDirectEnrollment(coordinate, records[key], records, authority)
 		if err != nil {
-			return out, err
+			return out, fmt.Errorf("project ScyllaDB %s receipt: %w", family, err)
 		}
 		out.Receipts = append(out.Receipts, prior)
 	}

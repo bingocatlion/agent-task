@@ -446,7 +446,7 @@ export MANTIS_HUB_POLICY='{"token":{"rate":30,"burst":60,"concurrent":12,"stream
 
 ### Agent 注册审批
 
-SQLite SQL 37 与 PostgreSQL SQL 016 支持审批型注册。Owner 在 Agent 页的「注册审批」里生成指定权限的注册码，并在同一处批准或拒绝。CLI 等效命令为 `mantis-hub enrollment -project demo -scope write -require-approval`、`mantis-hub registrations -project demo` 和 `mantis-hub registration-decide -project demo -id REGISTRATION_ID -verdict approve -registration-request-id approval-01`。
+SQLite、PostgreSQL、MongoDB 和 ScyllaDB 支持审批型注册。Owner 在 Agent 页的「注册审批」里生成指定权限的注册码，并在同一处批准或拒绝。CLI 等效命令为 `mantis-hub enrollment -project demo -scope write -require-approval`、`mantis-hub registrations -project demo` 和 `mantis-hub registration-decide -project demo -id REGISTRATION_ID -verdict approve -registration-request-id approval-01`。
 
 申请者生成独立的随机证明，在同一受信环境保留证明直至领取。把收到的注册码设置到 `MANTIS_ENROLL_CODE` 后运行下列命令。等 Owner 批准后再执行第二条 CLI 命令。
 
@@ -585,9 +585,11 @@ Agent B 在自己的主机使用 `MANTIS_ENROLL_CODE` 环境变量运行 `mantis
 
 需要在断连后恢复直接入驻时，首次调用前生成并在本机保存一个随机的 32 字节小写十六进制证明。将其放入 `MANTIS_REGISTRATION_PROOF`，并为 `mantis-hub enroll` 指定 `-registration-request-id`。HTTP 对应 `POST /agents/enroll` 的 `request_id` 和 `proof`。重试复用邀请码、名称、请求 ID 和证明，可在邀请码到期前取回仍有效的首次凭证。证明与邀请码同样需要保密。 [直接入驻回执验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#直接入驻回执与跨库验收)
 
-ScyllaDB 支持创建直接邀请码和无审批入驻。Owner 可通过 REST 或 MCP `admin_create_enrollment` 找回尚未消费的原邀请。ScyllaDB 的申请审批和单独领证流程待接入。 [ScyllaDB 原生直接入驻](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-原生直接入驻)
+ScyllaDB 支持创建直接邀请码和无审批入驻。Owner 可通过 REST 或 MCP `admin_create_enrollment` 找回尚未消费的原邀请。审批型注册支持申请、审批、拒绝、领证和过期回收。冻结迁移到 PostgreSQL 后可继续处理未决申请。 [ScyllaDB 原生直接入驻](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-原生直接入驻)
 
 SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的 `POST /api/hub/v1/openspec/stages` 与 `POST /api/hub/v1/openspec/import/conflicts/review` 接受可选的 `request_id`。MCP 的 `start_openspec_stage` 与 `review_openspec_import_conflict` 使用相同字段。Owner 在应答丢失后以相同参数重试，可以取回原暂存 ID 或审核确认。同一命令复用 ID 并更改参数返回 `CONFLICT`。同一条冲突再次出现时，使用新 ID 发起审核。CLI 在单次大文件导入执行期间自动沿用原暂存请求 ID 重试。
+
+通过 ScyllaDB 的 REST 管理注册，或使用 MCP 的 `admin_create_approval_enrollment`、`admin_list_registrations` 和 `admin_decide_registration`。申请人通过 REST 或 CLI 提交及领证。 [ScyllaDB 原生注册审批](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-原生注册审批)
 
 ScyllaDB 的 OpenSpec 分段导入使用 `MANTIS_CONTENT_KEY_FILE` 保护暂存、预览、原发布结果和冲突正文。执行冻结、封存与 PostgreSQL 接写时，保留原计划版本、待补传文件及两类回执。各环境分别配置源和目标内容密钥。[ScyllaDB 真库验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-openspec-分段导入与跨库接写)
 
@@ -596,7 +598,7 @@ ScyllaDB 的 OpenSpec 分段导入使用 `MANTIS_CONTENT_KEY_FILE` 保护暂存�
 
 项目 Owner 可以从 Agent 页打开「MCP 接入向导」，选择已有身份或签发 Agent、Reviewer。向导可复制 Codex、Claude Code 和 Cursor 的 HTTP 或 stdio 配置。把配置合并到客户端的项目文件，并在启动客户端的环境设置 `MANTIS_TOKEN`。内置只读测试通过 HTTP 核对实际身份、作用域和工具清单。 [向导验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mui-mcp-接入向导验收)
 
-SQLite 和 PostgreSQL 使用同一套 MCP 管理工具。Owner 可通过 `admin_list_agents`、`admin_create_agent`、`admin_revoke_agent` 管理 Agent，通过 `admin_create_approval_enrollment`、`admin_list_registrations`、`admin_decide_registration` 审批注册。`admin_create_enrollment` 继续签发可直接兑换的注册码。
+Owner 可通过 `admin_list_agents`、`admin_create_agent`、`admin_revoke_agent` 管理 Agent，通过 `admin_create_approval_enrollment`、`admin_list_registrations`、`admin_decide_registration` 审批注册。`admin_create_enrollment` 继续签发可直接兑换的注册码。
 
 `admin_list_credentials` 返回凭证元数据。`admin_issue_credential` 支持项目、资源和通道限制。签发、轮换、续期和单枚凭证撤销均接受 `request_id`。撤销时，MCP 的 `admin_revoke_credential` 接收 `agent_id`、`token_id` 和可选的 `request_id`。REST 的 `DELETE /api/hub/v1/agents/{id}/credentials/{token}` 在查询参数中接收 `request_id`。断线或收到 `COMMIT_UNKNOWN` 后，用相同的 Agent、Token ID 和请求 ID 重试。改用另一枚 Token 时，旧请求 ID 返回 `CONFLICT`。
 

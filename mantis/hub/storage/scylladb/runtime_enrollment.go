@@ -36,7 +36,7 @@ func validEnrollmentCode(code string) bool {
 
 func enrollmentCommitError(request string, err error) error {
 	if request != "" && errors.Is(err, ErrCommitUnknown) {
-		return runtimeFault("COMMIT_UNKNOWN", "Replay the original enrollment request and proof to reconcile the result.")
+		return runtimeFault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
 	}
 	return err
 }
@@ -130,11 +130,19 @@ func (s *TenantStore) enrollRuntimeAgent(ctx context.Context, in storage.Runtime
 }
 
 func enrollmentForUse(ctx context.Context, view Snapshot, key string, approval bool) (runtimeEnrollment, error) {
+	invite, err := readRuntimeEnrollment(ctx, view, key, approval)
+	if err == nil && !invite.Expires.After(view.observedTime()) {
+		return invite, storage.DirectEnrollmentUnavailable()
+	}
+	return invite, err
+}
+
+func readRuntimeEnrollment(ctx context.Context, view Snapshot, key string, approval bool) (runtimeEnrollment, error) {
 	invite, found, err := record[runtimeEnrollment](ctx, view, key)
 	if err != nil {
 		return invite, err
 	}
-	if !found || invite.Approval != approval || !invite.Expires.After(view.observedTime()) {
+	if !found || invite.Approval != approval {
 		return invite, storage.DirectEnrollmentUnavailable()
 	}
 	if !invite.valid() {
@@ -146,10 +154,9 @@ func enrollmentForUse(ctx context.Context, view Snapshot, key string, approval b
 func (tx *runtimeMutation) redeemDirectEnrollment(ctx context.Context, key string, invite runtimeEnrollment,
 	in storage.RuntimeDirectEnrollment) (storage.RuntimeRegistrationCredential, error) {
 	var empty storage.RuntimeRegistrationCredential
-	if invite.Used != nil {
-		return empty, storage.DirectEnrollmentUnavailable()
+	if err := tx.consumeEnrollment(key, invite, tx.snapshot.observedTime()); err != nil {
+		return empty, err
 	}
-	tx.deadline = invite.Expires
 	project, err := projectRecord(ctx, tx.snapshot, invite.Project)
 	if err != nil {
 		return empty, err
@@ -160,14 +167,21 @@ func (tx *runtimeMutation) redeemDirectEnrollment(ctx context.Context, key strin
 	if in.RequestID != "" {
 		kind = "agent_enrolled"
 	}
-	expires, err := tx.createRuntimeAgent(ctx, project, draft, kind)
+	expires, err := tx.createRuntimeAgent(ctx, project, draft, kind, "active")
 	if err != nil {
 		return empty, err
 	}
-	now := tx.snapshot.observedTime()
-	invite.Used = &now
 	actor := storage.RuntimeActor{ID: in.ID, Name: in.Name, Project: invite.Project, Scope: invite.Scope}
-	return storage.RuntimeRegistrationCredential{Actor: actor, Token: in.Credential, Expires: expires}, tx.put(key, invite)
+	return storage.RuntimeRegistrationCredential{Actor: actor, Token: in.Credential, Expires: expires}, nil
+}
+
+func (tx *runtimeMutation) consumeEnrollment(key string, invite runtimeEnrollment, now time.Time) error {
+	if invite.Used != nil || !invite.Expires.After(now) {
+		return storage.DirectEnrollmentUnavailable()
+	}
+	tx.deadline = invite.Expires
+	invite.Used = &now
+	return tx.put(key, invite)
 }
 
 func registrationPrimaryActive(ctx context.Context, view Snapshot, actor storage.RuntimeActor, digest string) (bool, error) {

@@ -5476,7 +5476,7 @@ SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的共享合同均为 7 项通过、0
 | SQLite 3.51.2 | 真实提交后取消，第二个 Store 恢复原项目、原注册码及到期时间。等价默认参数可重放。依赖策略、范围、审批模式变化时拒绝重放，错误 Owner 凭证无法解封。复验已消费、已过期和无键重复创建。每个请求只留下一个业务记录、一个事件和一个回执。注册码在库中以摘要和加密回执保存。 |
 | PostgreSQL 16.15 TLS | 注入回执约束失败，确认项目、初始 Owner 授权、注册码摘要及对应事件回滚。SQLite 与 PostgreSQL 双向迁移保留两端各自的项目和注册码回执。 |
 | MongoDB 8.0.32 三成员 TLS | 切主后从 MongoDB 迁往 PostgreSQL，恢复 MongoDB 原生项目和注册码。PostgreSQL 回迁至重新接写的 MongoDB 后，恢复原项目及 PostgreSQL 新签发的注册码。切换审批模式被拒绝，项目游标保持原值。 |
-| ScyllaDB 2025.1.17 | 两个真库 Hub 在 REST 提交后断开响应，用另一个 Hub 的 MCP 恢复原项目。从真实 ScyllaDB 冻结、封存及切换到 PostgreSQL TLS 后继续恢复原项目。重放只保留一个创建事件，变更依赖策略返回冲突。ScyllaDB 当前提供项目创建，Agent 注册码签发仍由支持该能力的后端提供。 |
+| ScyllaDB 2025.1.17 | 两个真库 Hub 在 REST 提交后断开响应，用另一个 Hub 的 MCP 恢复原项目。从真实 ScyllaDB 冻结、封存及切换到 PostgreSQL TLS 后继续恢复原项目。重放只保留一个创建事件，变更依赖策略返回冲突。本节验证项目创建。Agent 邀请及审批另有专项记录。 |
 | MUI 与客户端 | SQLite 和 PostgreSQL 的 Chromium 测试丢弃已提交的注册码和项目创建响应。浏览器重发同一个请求 ID，CLI 取回同一结果。Go CLI 使用 `-project-request-id` 或 `-registration-request-id`。TypeScript 和 Rust SDK 核对请求 ID 和路由。 |
 
 ## Agent 停用回执
@@ -5686,13 +5686,13 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 - SQLite 与 PostgreSQL 通过两 Hub 并发请求和 CLI 重试，唯一入驻事件未包含凭证。
 - PostgreSQL 拒绝写入回执后，邀请码仍未消费，Agent 和事件均未新增。SQLite → PostgreSQL → SQLite 往返后，两端生成的加密回执都能恢复原凭证与期限。
 - 同机三成员 MongoDB TLS 副本集完成 MongoDB → PostgreSQL → MongoDB 返回激活。两个后端签发的回执均可重放。错误证明仍被拒绝，再次冻结导出的归档通过源库验证。
-- 四库原生回归合同各 7 通过、0 失败、0 跳过。直接入驻专项覆盖 SQLite、PostgreSQL 和 MongoDB。ScyllaDB 待接入原生注册接口及回执。
+- 四库原生回归合同各 7 通过、0 失败、0 跳过。直接入驻专项覆盖 SQLite、PostgreSQL 和 MongoDB。ScyllaDB 的直接入驻另有专项记录。
 
 复现入口为 `TestDirectEnrollmentRecoversOnlyTheOriginalActiveCredential`、`TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections`、`e2e/mantis/hub-independent-credentials.mjs` 和 `e2e/mantis/mongodb-tls-fault.mjs`。
 
 ## ScyllaDB 原生直接入驻
 
-2026-12-05（北京时间）。ScyllaDB CQL 4 支持 `POST /agents/enrollment`、`POST /agents/enroll` 和 Owner 的 MCP `admin_create_enrollment`。入驻沿用原请求 ID 与独立客户端证明。申请审批和单独领证仍待接入。
+2026-12-05（北京时间）。ScyllaDB CQL 4 支持 `POST /agents/enrollment`、`POST /agents/enroll` 和 Owner 的 MCP `admin_create_enrollment`。入驻沿用原请求 ID 与独立客户端证明。审批路径见 [ScyllaDB 原生注册审批](#scylladb-原生注册审批)。
 
 - 条件写入前，另一 Hub 看不到邀请码消费、Agent 凭证、事件或回执。注入已发布后条件写入应答丢失，返回 `COMMIT_UNKNOWN`。另一实例使用原请求取回首枚凭证，入驻事件只有一条。
 - REST 签发的未消费邀请由 MCP 取回原代码及期限。原邀请消费后无法再次从签发回执取回。错证明、邀请码已经消费的无键请求及已换代的首枚凭证均被拒绝。
@@ -5701,3 +5701,16 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 - 四库合同共 28 通过、0 失败、0 跳过。沿用 CQL 4 的租户根和内容树，无新增 CQL 迁移。团队跨主机和容量门禁仍待验收。
 
 复现入口为 `TestScyllaDirectEnrollmentRecoversTheOriginalActiveCredential`、`TestScyllaEnrollmentPublishesInvitationCredentialEventAndReceiptTogether`、`e2e/mantis/storage-contract.mjs` 和 `TestLiveScyllaPostgresTransfersProtectedKnowledge`。
+
+
+## ScyllaDB 原生注册审批
+
+2026-12-05（北京时间）。ScyllaDB CQL 4 启用审批型邀请、注册申请、Owner 收件箱、批准、拒绝、领取凭证及过期回收。申请、决定和领证分别接受稳定请求 ID。申请和领证要求使用同一个客户端证明。
+
+- 四库各用真实数据库和两个 Hub 进程。合同分别丢弃邀请、申请、批准和领证的响应。另一 Hub 重放后核对申请编号、历史审批、凭证和到期时间。每个状态只有一个项目事件。
+- 合同拒绝绕过审批、提前领证、成员审批、错误证明和同键异参。Agent 用原凭证验证身份及项目权限。ScyllaDB 定向 HTTP 与 MCP 测试复验拒绝、轮换后的旧凭证重放，以及经 MCP 取回原批准结果。
+- 注入 ScyllaDB 条件提交应答丢失。申请、决定和领证返回 `COMMIT_UNKNOWN`。领证发布前，读取端只能看到批准状态。重放保留三条原事件。定向竞态测试另验证待审批、已批准的过期回收，及重复回收没有副作用。
+- 真实 ScyllaDB 冻结并迁移到 PostgreSQL TLS。迁移保留已领取和待审批申请，以及申请、决定和领取回执。目标重放原凭证，拒绝错误证明。待审批申请在目标经过批准后才能领证。
+- 四库合同合计 28 通过、0 失败、0 跳过。SQLite 和 PostgreSQL 使用同机双 Hub。MongoDB 使用同机三成员 TLS 副本集，切主后运行。ScyllaDB 使用同机单节点。ScyllaDB 继续沿用 CQL 4，无新增数据库迁移版本。
+
+复现入口为 `e2e/mantis/storage-contract.mjs`、`TestScyllaApprovalRequiresOwnerAndOriginalProofAcrossHubHandlers`、`TestScyllaApprovalPublishesClaimAndRecoversUnknownCAS`、`TestScyllaRegistrationExpiryClosesOnlyUnclaimedApplications` 和 `TestLiveScyllaPostgresTransfersProtectedKnowledge`。2.2、2.3 的其他写命令和通知验收继续跟踪。

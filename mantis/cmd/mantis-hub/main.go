@@ -229,6 +229,7 @@ func serve(ctx context.Context, args []string) error {
 		process, verify, schedule := managedRunnerRuntime(backend, tenant, endpoint, min(*autoEvery, *lease/3))
 		dispatchScheduler = schedule
 		handler, reapLeases = runtime.ManagedRunnerHandler(endpoint.base, process, verify), runtime.Reap
+		expireRegistrations = runtime.ExpireRegistrations
 	default:
 		return fmt.Errorf("unknown database driver %q", *driver)
 	}
@@ -303,10 +304,8 @@ func serve(ctx context.Context, args []string) error {
 			} else if count > 0 {
 				slog.Info("released expired Hub leases", "count", count)
 			}
-			if expireRegistrations != nil {
-				if _, err := expireRegistrations(ctx); err != nil {
-					slog.Error("registration expiration failed", "error", err)
-				}
+			if _, err := expireRegistrations(ctx); err != nil {
+				slog.Error("registration expiration failed", "error", err)
 			}
 		}
 	}

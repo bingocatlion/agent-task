@@ -68,10 +68,19 @@ func (s *Schema) UpdateRuntimeTask(ctx context.Context, in storage.RuntimeTaskUp
 
 func requireRuntimeTaskReopen(ctx context.Context, tx pgx.Tx, in storage.TaskAccess) error {
 	var pending bool
+	// Each acquisition records task_claimed with the attempt increment. Only
+	// an Owner retry after the latest claim clears that attempt's guard.
 	err := tx.QueryRow(ctx, `SELECT NOT (`+noOccupation+`) OR EXISTS(
 		SELECT 1 FROM mantis.runner_dispatches d
 		WHERE d.tenant_id=t.tenant_id AND d.project_id=t.project_id AND d.task_id=t.id AND d.attempt=t.attempt
-			AND d.status IN ('failed','cancelled'))
+			AND d.status IN ('failed','cancelled') AND NOT EXISTS (
+				SELECT 1 FROM mantis.project_events retry
+				JOIN mantis.runtime_owners o ON o.tenant_id=retry.tenant_id AND o.agent_id=retry.actor
+				WHERE retry.tenant_id=t.tenant_id AND retry.project_id=t.project_id AND retry.task_id=t.id
+					AND retry.kind='dispatch_retry_enabled' AND retry.status='todo'
+					AND retry.cursor > (SELECT max(claim.cursor) FROM mantis.project_events claim
+						WHERE claim.tenant_id=t.tenant_id AND claim.project_id=t.project_id AND claim.task_id=t.id
+							AND claim.kind='task_claimed' AND claim.status='doing')))
 		FROM mantis.tasks t WHERE t.tenant_id=$1 AND t.project_id=$2 AND t.id=$3`, in.Tenant, in.Project, in.TaskID).Scan(&pending)
 	if err == nil && pending {
 		return claimFault("NOT_CLAIMABLE", "Use the verified Runner controls to reopen this task.")

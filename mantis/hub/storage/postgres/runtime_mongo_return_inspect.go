@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package postgres
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"mantis.local/mantis/hub/storage"
+)
+
+// InspectMongoReturnSource verifies and fingerprints the original frozen PostgreSQL writer.
+func (s *Schema) InspectMongoReturnSource(ctx context.Context, expected storage.CutoverReturn, owner, expectedDigest string) (storage.MongoReturnSource, error) {
+	var report storage.MongoReturnSource
+	err := s.WithVerifiedMongoReturnSource(ctx, expected, owner, expectedDigest, func(_ context.Context, verified storage.MongoReturnSource) error {
+		report = verified
+		return nil
+	})
+	if err != nil {
+		return storage.MongoReturnSource{}, err
+	}
+	return report, nil
+}
+
+type mongoReturnSnapshotKey struct{}
+
+type mongoReturnSnapshot struct {
+	schema   *Schema
+	tx       pgx.Tx
+	expected storage.CutoverReturn
+	owner    string
+	source   storage.MongoReturnSource
+}
+
+// WithVerifiedMongoReturnSource keeps the source frozen through a destination operation.
+// The callback receives only the verified report and can be retried by the caller.
+func (s *Schema) WithVerifiedMongoReturnSource(ctx context.Context, expected storage.CutoverReturn, owner, expectedDigest string,
+	consume func(context.Context, storage.MongoReturnSource) error) error {
+	return s.withMongoReturnSnapshot(ctx, expected, owner, expectedDigest, func(ctx context.Context, tx pgx.Tx, source storage.MongoReturnSource) error {
+		scope := mongoReturnSnapshot{schema: s, tx: tx, expected: expected, owner: owner, source: source}
+		return consume(context.WithValue(ctx, mongoReturnSnapshotKey{}, scope), source)
+	})
+}
+
+func (s *Schema) withMongoReturnSnapshot(ctx context.Context, expected storage.CutoverReturn, owner, expectedDigest string,
+	consume func(context.Context, pgx.Tx, storage.MongoReturnSource) error) error {
+	// Read stage projections from the same authenticated snapshot during a combined verification.
+	if scope, ok := ctx.Value(mongoReturnSnapshotKey{}).(mongoReturnSnapshot); ok {
+		if scope.schema != s || scope.expected != expected || scope.owner != owner || expectedDigest != scope.source.SourceSHA256 {
+			return claimFault("SOURCE_MISMATCH", "The MongoDB return stage does not match the verified PostgreSQL snapshot.")
+		}
+		return consume(ctx, scope.tx, scope.source)
+	}
+	if !identifier.MatchString(expected.Tenant) || !identifier.MatchString(expected.TargetID) ||
+		!identifier.MatchString(expected.CutoverID) || expected.Epoch < 3 ||
+		(expectedDigest != "" && (!storage.ValidSHA256(expectedDigest) || strings.ToLower(expectedDigest) != expectedDigest)) {
+		return claimFault("VALIDATION", "Supply the tenant, original PostgreSQL target ID, return ID, frozen epoch and a valid expected digest if used.")
+	}
+	if len(owner) < 16 {
+		return claimFault("FORBIDDEN", "The PostgreSQL tenant Owner is required to inspect the MongoDB return source.")
+	}
+	err := s.withGraphMaintenanceConnection(ctx, false, func(conn *pgx.Conn) error {
+		return pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			report, err := s.inspectMongoReturnSource(ctx, tx, expected, owner)
+			if err != nil {
+				return err
+			}
+			if expectedDigest != "" && report.SourceSHA256 != expectedDigest {
+				return claimFault("SOURCE_MISMATCH", "The PostgreSQL return source no longer matches the expected digest.")
+			}
+			return consume(ctx, tx, report)
+		})
+	})
+	return cutoverDatabaseError(err)
+}
+
+func (s *Schema) inspectMongoReturnSource(ctx context.Context, tx pgx.Tx, expected storage.CutoverReturn, owner string) (storage.MongoReturnSource, error) {
+	var report storage.MongoReturnSource
+	status, err := s.inspect(ctx, tx)
+	if err != nil {
+		return report, err
+	}
+	if status.Version != status.TargetVersion || status.Version < mongoReturnFreezeVersion {
+		return report, claimFault("SOURCE_MISMATCH", "Apply the current PostgreSQL migrations before inspecting a MongoDB return.")
+	}
+	stage, err := readCutoverTarget(ctx, tx, status.Version)
+	if err != nil {
+		return report, err
+	}
+	frozen := stage.PostgresReturn
+	if stage.Phase != "return-frozen" || stage.MongoSeal == nil || stage.Activation == nil || stage.TargetID != expected.TargetID ||
+		stage.Activation.TargetID != expected.TargetID || frozen == nil || frozen.TargetID != expected.TargetID ||
+		frozen.Tenant != expected.Tenant || frozen.CutoverID != expected.CutoverID || frozen.Epoch != expected.Epoch {
+		return report, claimFault("SOURCE_MISMATCH", "The PostgreSQL database does not match the original frozen MongoDB return source, operation and epoch.")
+	}
+	if err := authenticateFrozenRuntimeOwner(ctx, tx, expected.Tenant, owner); err != nil {
+		return report, err
+	}
+	if err := requireDrainedReturnCutover(ctx, tx); err != nil {
+		return report, err
+	}
+	keys, err := s.verifyCutoverContentKeys(ctx, tx, expected.Tenant)
+	if err != nil {
+		return report, err
+	}
+	graphs, err := graphSnapshotMembersWithProjects(ctx, tx, status.Version)
+	if err != nil {
+		return report, err
+	}
+	if err := s.verifyCutoverGraphMembers(ctx, graphs, keys); err != nil {
+		return report, fmt.Errorf("cannot verify PostgreSQL return graph objects: %w", err)
+	}
+	report = storage.MongoReturnSource{Format: storage.MongoReturnSourceFormat, SchemaVersion: status.Version,
+		PostgresReturn: *frozen, MongoSeal: *stage.MongoSeal, GraphObjects: len(graphs)}
+	return fingerprintMongoReturnRows(ctx, tx, report)
+}
+
+type mongoReturnRelationDigest struct {
+	Name   string `json:"name"`
+	Rows   int64  `json:"rows"`
+	SHA256 string `json:"sha256"`
+}
+
+func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.MongoReturnSource) (storage.MongoReturnSource, error) {
+	// Normalization is scoped to this read-only transaction. Byte order, rather
+	// than the source's collation or heap order, defines the row sequence.
+	if _, err := tx.Exec(ctx, `SELECT set_config('TimeZone','UTC',true), set_config('DateStyle','ISO, YMD',true),
+		set_config('IntervalStyle','iso_8601',true), set_config('bytea_output','hex',true), set_config('extra_float_digits','3',true)`); err != nil {
+		return report, err
+	}
+	names, err := cutoverRelationNames(ctx, tx)
+	if err != nil {
+		return report, err
+	}
+	whole := sha256.New()
+	encoder := json.NewEncoder(whole)
+	if err := encoder.Encode(report); err != nil {
+		return report, err
+	}
+	report.Rows = make(map[string]int64, len(names))
+	for _, name := range names {
+		relation, err := fingerprintMongoReturnRelation(ctx, tx, name)
+		if err != nil {
+			return report, err
+		}
+		if err := encoder.Encode(relation); err != nil {
+			return report, err
+		}
+		report.Rows[name] = relation.Rows
+	}
+	report.SourceSHA256 = hex.EncodeToString(whole.Sum(nil))
+	return report, nil
+}
+
+func fingerprintMongoReturnRelation(ctx context.Context, tx pgx.Tx, name string) (mongoReturnRelationDigest, error) {
+	summary := mongoReturnRelationDigest{Name: name}
+	relation := pgx.Identifier{"mantis", name}.Sanitize()
+	rows, err := tx.Query(ctx, `SELECT to_jsonb(source_row)::text COLLATE "C" FROM `+relation+` AS source_row ORDER BY 1`)
+	if err != nil {
+		return summary, err
+	}
+	defer rows.Close()
+	digest := sha256.New()
+	for rows.Next() {
+		// PostgreSQL's JSON text escapes embedded newlines, so each line
+		// contributes exactly one record to this relation's digest.
+		_, _ = digest.Write(rows.RawValues()[0])
+		_, _ = digest.Write([]byte("\n"))
+		summary.Rows++
+	}
+	summary.SHA256 = hex.EncodeToString(digest.Sum(nil))
+	return summary, rows.Err()
+}

@@ -16,7 +16,8 @@ func (s *Schema) PinRuntimeMemoryFile(ctx context.Context, key storage.ProjectKe
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	ref := file.Address()
 	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, _, err := lockRuntimeMemoryWrite(ctx, tx, key, token, ref); err != nil {
+		actor, now, err := lockRuntimeMemoryWrite(ctx, tx, key, token, ref)
+		if err != nil {
 			return err
 		}
 		if !pinned {
@@ -25,7 +26,7 @@ func (s *Schema) PinRuntimeMemoryFile(ctx context.Context, key storage.ProjectKe
 			return err
 		}
 		var visible bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.memory_entries m`+memoryTombstoneJoin+
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.memory_entries m`+memoryTombstoneJoin+
 			` WHERE `+memoryCoordinate+` AND m.version=$7 AND `+memoryVisible+`)`,
 			key.Tenant, key.Project, ref.Scope, ref.TaskID, ref.Owner, ref.Key, ref.Version).Scan(&visible)
 		if err != nil {
@@ -34,8 +35,12 @@ func (s *Schema) PinRuntimeMemoryFile(ctx context.Context, key storage.ProjectKe
 		if !visible {
 			return claimFault("NOT_FOUND", "Memory file version was not found.")
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO mantis.memory_file_pins(tenant_id,project_id,memory_key,version)
-			VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, key.Tenant, key.Project, ref.Key, ref.Version)
+		// Preserve the recorder on the MongoDB return path, which carries this provenance.
+		_, err = tx.Exec(ctx, `INSERT INTO mantis.memory_file_pins(tenant_id,project_id,memory_key,version,pinned_by,pinned_at)
+			SELECT $1,$2,$3,$4,CASE WHEN from_mongo THEN $5::text END,CASE WHEN from_mongo THEN $6::timestamptz END
+			FROM (SELECT EXISTS(SELECT 1 FROM mantis.cutover_target_stage WHERE tenant_id=$1
+				AND activated_at IS NOT NULL AND mongo_source_id IS NOT NULL) AS from_mongo) source
+			ON CONFLICT DO NOTHING`, key.Tenant, key.Project, ref.Key, ref.Version, actor.ID, now)
 		return err
 	})
 }

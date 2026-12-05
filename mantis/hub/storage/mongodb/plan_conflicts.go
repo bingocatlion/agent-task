@@ -20,12 +20,13 @@ const (
 )
 
 type planConflictDocument struct {
-	ID       planResourceID `bson:"_id"`
-	Phase    string         `bson:"phase"`
-	SourceID string         `bson:"source_id"`
-	Code     string         `bson:"code"`
-	Content  []byte         `bson:"content"`
-	LastSeen time.Time      `bson:"last_seen"`
+	ID                planResourceID `bson:"_id"`
+	Phase             string         `bson:"phase"`
+	SourceID          string         `bson:"source_id"`
+	Code              string         `bson:"code"`
+	Content           []byte         `bson:"content"`
+	LastSeen          time.Time      `bson:"last_seen"`
+	LastSeenSubmillis int            `bson:"last_seen_submillis,omitempty"`
 }
 
 // RecordRuntimePlanConflict saves protected conflict details and reopens a reviewed item on a new observation.
@@ -45,7 +46,8 @@ func (s *Store) RecordRuntimePlanConflict(ctx context.Context, key storage.Proje
 			{Key: "$setOnInsert", Value: bson.D{{Key: "phase", Value: in.Phase}, {Key: "source_id", Value: in.SourceID},
 				{Key: "code", Value: in.Code}, {Key: "content", Value: sealed}}},
 			{Key: "$set", Value: bson.D{{Key: "last_seen", Value: project.LeaseClock}}},
-			{Key: "$unset", Value: bson.D{{Key: "reviewed_at", Value: ""}, {Key: "reviewed_by", Value: ""}}},
+			{Key: "$unset", Value: bson.D{{Key: "reviewed_at", Value: ""}, {Key: "reviewed_by", Value: ""},
+				{Key: planLastSeenSubmillisField, Value: ""}, {Key: planReviewedSubmillisField, Value: ""}}},
 		}
 		_, err = s.db.Collection(planConflictCollection).UpdateByID(ctx, id, update, options.UpdateOne().SetUpsert(true))
 		return err == nil, err
@@ -66,7 +68,7 @@ func (s *Store) ListRuntimePlanConflicts(ctx context.Context, key storage.Projec
 		}
 		filter := append(projectTaskFilter(project.ID), bson.E{Key: "_id.change", Value: change}, bson.E{Key: "reviewed_at", Value: nil})
 		query := options.Find().SetLimit(maxPlanConflictRows).
-			SetSort(bson.D{{Key: "last_seen", Value: -1}, {Key: "_id.reference", Value: -1}})
+			SetSort(bson.D{{Key: "last_seen", Value: -1}, {Key: planLastSeenSubmillisField, Value: -1}, {Key: "_id.reference", Value: -1}})
 		rows, err := findRuntimeRows[planConflictDocument](ctx, s.db.Collection(planConflictCollection), filter, query)
 		if err != nil {
 			return nil, err
@@ -132,8 +134,12 @@ func (s *Store) openPlanConflicts(ctx context.Context, plan planID, rows []planC
 		if !validConflictMessage(message) {
 			return nil, errors.New("MongoDB OpenSpec conflict message is invalid")
 		}
+		lastSeen, err := restoreTimelineTime(row.LastSeen, row.LastSeenSubmillis)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, storage.PlanImportConflict{ID: row.ID.Reference, Phase: row.Phase, SourceID: row.SourceID,
-			Code: row.Code, Message: message, LastSeen: row.LastSeen.UTC()})
+			Code: row.Code, Message: message, LastSeen: lastSeen})
 	}
 	return out, nil
 }

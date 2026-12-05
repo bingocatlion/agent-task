@@ -72,7 +72,13 @@ func (s *Store) retireMemory(ctx context.Context, p projectState, actor storage.
 		}
 	}
 	tombstone := bson.D{{Key: "retired", Value: head.Version}, {Key: "deleted_at", Value: p.LeaseClock}, {Key: "deleted_by", Value: actor.ID}}
-	update := bson.D{{Key: "$set", Value: tombstone}, {Key: "$unset", Value: bson.D{{Key: "search", Value: ""}}}}
+	unset := bson.D{{Key: "search", Value: ""}}
+	if remainder := timelineRemainder(p.LeaseClock); remainder != 0 {
+		tombstone = append(tombstone, bson.E{Key: memoryDeletedSubmillisField, Value: remainder})
+	} else {
+		unset = append(unset, bson.E{Key: memoryDeletedSubmillisField, Value: ""})
+	}
+	update := bson.D{{Key: "$set", Value: tombstone}, {Key: "$unset", Value: unset}}
 	res, err := s.db.Collection(memoryHeadCollection).UpdateByID(ctx, head.ID, update)
 	if err != nil {
 		return out, err

@@ -84,6 +84,11 @@ func recordHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent
 	if err := completeHandoff(ctx, tx, in, agent, snapshot, authority.now, &result); err != nil {
 		return result, err
 	}
+	if in.ToStatus == "review" {
+		if err := saveMongoReturnSubmissionCredential(ctx, tx, in.TaskAccess, agent, credentialDigest(in.Credential), result.SubmissionRevision); err != nil {
+			return result, err
+		}
+	}
 	body, err := json.Marshal(result)
 	if err != nil {
 		return result, err
@@ -92,10 +97,29 @@ func recordHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent
 	return result, (commandReceipts{tx: tx, tenant: in.Tenant}).Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, Body: body})
 }
 
+// Only an activated MongoDB cutover can use this provenance on a return.
+func saveMongoReturnSubmissionCredential(ctx context.Context, tx pgx.Tx, in storage.TaskAccess, agent, digest string, revision int64) error {
+	var complete bool
+	err := tx.QueryRow(ctx, `WITH source AS (
+		SELECT tenant_id FROM mantis.cutover_target_stage
+		WHERE tenant_id=$1 AND activated_at IS NOT NULL AND mongo_source_id IS NOT NULL
+	), recorded AS (
+		INSERT INTO mantis.scylla_task_credential_provenance (tenant_id,project_id,task_id,submission_revision,kind,token_id)
+		SELECT t.tenant_id,$2,$3,$4,'submission',t.token_id FROM mantis.agent_tokens t
+		JOIN source s USING (tenant_id) WHERE t.agent_id=$5 AND t.token_hash=$6
+		RETURNING 1
+	) SELECT (EXISTS (SELECT 1 FROM source)) = (EXISTS (SELECT 1 FROM recorded))`,
+		in.Tenant, in.Project, in.TaskID, revision, agent, digest).Scan(&complete)
+	if err == nil && !complete {
+		return errors.New("review submission is missing its authenticated credential")
+	}
+	return err
+}
+
 // completeHandoff applies the state, optional checkpoint and event note in one batch.
 func completeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent string, snapshot []byte, now time.Time, result *storage.TaskHandoffResult) error {
 	var batch pgx.Batch
-	batch.Queue(`UPDATE mantis.tasks AS t SET status=$4,submitted_by=$5,holder_id=NULL,claim_digest=NULL,
+	batch.Queue(`UPDATE mantis.tasks AS t SET status=$4,submitted_by=CASE WHEN $4='review' THEN $5 ELSE submitted_by END,holder_id=NULL,claim_digest=NULL,
 		lease_until=NULL,version=version+1,submission_revision=submission_revision+CASE WHEN $4='review' THEN 1 ELSE 0 END
 		WHERE `+taskPointPredicate+` AND `+noOccupation+` RETURNING id,status,version,submission_revision`,
 		in.Tenant, in.Project, in.TaskID, in.ToStatus, agent).QueryRow(func(row pgx.Row) error {

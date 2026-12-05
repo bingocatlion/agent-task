@@ -47,15 +47,22 @@ func (s *Store) findTaskResultReceipt(ctx context.Context, key receiptID) (taskR
 	if err != nil {
 		return prior, false, err
 	}
+	if err := validateTaskResultReceipt(prior, key); err != nil {
+		return taskResultReceipt{}, false, err
+	}
+	return prior, true, nil
+}
+
+func validateTaskResultReceipt(prior taskResultReceipt, key receiptID) error {
 	validFingerprint := storage.ValidSHA256(prior.Fingerprint)
 	if key.Kind == storage.RegistrationClaimKind {
 		validFingerprint = prior.Fingerprint == storage.RegistrationClaimReceiptFingerprint && storage.ValidSHA256(prior.CredentialFingerprint)
 	}
 	if prior.ID != key || prior.Count != 1 || len(prior.Body) == 0 || !validFingerprint ||
 		(prior.CredentialFingerprint != "" && !storage.ValidSHA256(prior.CredentialFingerprint)) {
-		return taskResultReceipt{}, false, errors.New("MongoDB command receipt has invalid coordinates or body")
+		return errors.New("MongoDB command receipt has invalid coordinates or body")
 	}
-	return prior, true, nil
+	return nil
 }
 
 // saveTaskResultReceipt records the business view without the lease or Agent secret.

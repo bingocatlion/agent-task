@@ -829,7 +829,7 @@ try {
   assert.equal(staged.copied.rules, 3);
   assert.equal(staged.copied.rule_bindings, 4);
   assert.ok(!Object.hasOwn(deferred, 'rules') && !Object.hasOwn(deferred, 'rule_bindings'));
-  assert.equal(await sql(`SELECT max(version) FROM mantis.schema_migrations WHERE state='applied'`), '51');
+  assert.equal(await sql(`SELECT max(version) FROM mantis.schema_migrations WHERE state='applied'`), '52');
   assert.equal(staged.copied.writeback_receipts, 2);
   assert.ok(!Object.hasOwn(deferred, 'writeback_receipts'));
   assert.equal(await sql(`SELECT COUNT(*) FROM mantis.command_receipts WHERE kind LIKE 'writeback:%' AND principal_id='@project'

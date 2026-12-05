@@ -34,16 +34,19 @@ type managedGrant struct {
 }
 
 type credentialDocument struct {
-	ID          credentialID        `bson:"_id"`
-	Authority   credentialAuthority `bson:",inline"`
-	TokenID     string              `bson:"token_id,omitempty"`
-	Generation  int64               `bson:"generation,omitempty"`
-	Active      bool
-	Independent bool       `bson:"independent,omitempty"`
-	Label       string     `bson:"label,omitempty"`
-	Expires     time.Time  `bson:"expires_at"`
-	Revoked     *time.Time `bson:"revoked_at,omitempty"`
-	LastUsed    *time.Time `bson:"last_used_at,omitempty"`
+	ID                        credentialID        `bson:"_id"`
+	Authority                 credentialAuthority `bson:",inline"`
+	TokenID                   string              `bson:"token_id,omitempty"`
+	Generation                int64               `bson:"generation,omitempty"`
+	Active                    bool
+	Independent               bool       `bson:"independent,omitempty"`
+	Label                     string     `bson:"label,omitempty"`
+	Expires                   time.Time  `bson:"expires_at"`
+	Revoked                   *time.Time `bson:"revoked_at,omitempty"`
+	LastUsed                  *time.Time `bson:"last_used_at,omitempty"`
+	ExpiresBeforeMillisecond  int        `bson:"expires_before_millisecond,omitempty"`
+	RevokedBeforeMillisecond  int        `bson:"revoked_before_millisecond,omitempty"`
+	LastUsedBeforeMillisecond int        `bson:"last_used_before_millisecond,omitempty"`
 }
 
 func validCredentialTarget(in storage.RuntimeCredentialChange) bool {
@@ -122,7 +125,7 @@ func normalizeAgentCredential(agent agentID, token *credentialDocument) error {
 	if token.Generation < 1 || !identifier.MatchString(token.TokenID) {
 		return errors.New("MongoDB Agent credential has invalid generation or token ID")
 	}
-	return nil
+	return restoreCredentialTimes(token)
 }
 
 func validCredentialChannel(channel string) bool {

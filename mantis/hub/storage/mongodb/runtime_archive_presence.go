@@ -31,13 +31,17 @@ func (rows *mongoArchiveRows) projectPresence(ctx context.Context) ([]storage.Ru
 			return nil, err
 		}
 		agent := rows.agents[id]
-		if agent.Machine == nil && agent.Model == nil && agent.LastHeartbeat == nil {
+		heartbeat, err := optionalAuthorityTime(agent.LastHeartbeat, agent.HeartbeatBeforeMillisecond)
+		if err != nil {
+			return nil, err
+		}
+		if agent.Machine == nil && agent.Model == nil && heartbeat == nil {
 			continue
 		}
 		// PostgreSQL records Unix epoch when identity metadata predates the first heartbeat.
 		seen := time.Unix(0, 0).UTC()
-		if agent.LastHeartbeat != nil {
-			seen = agent.LastHeartbeat.UTC()
+		if heartbeat != nil {
+			seen = *heartbeat
 		}
 		machine, model := archivePresenceLabel(agent.Machine), archivePresenceLabel(agent.Model)
 		if seen.IsZero() || !validArchivePresenceLabel(machine) || !validArchivePresenceLabel(model) {

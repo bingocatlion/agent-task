@@ -74,6 +74,9 @@ func (s *Store) resolveMemoryFile(ctx context.Context, p *projectState, actor st
 	filter := bson.D{{Key: "_id", Value: row.ID}, {Key: "resolution", Value: ""}}
 	fields := bson.D{{Key: "resolution", Value: in.Resolution}, {Key: "resolved_version", Value: view.Version},
 		{Key: "resolved_at", Value: p.LeaseClock}, {Key: "resolved_by", Value: actor}}
+	if remainder := timelineRemainder(p.LeaseClock); remainder != 0 {
+		fields = append(fields, bson.E{Key: "resolved_submillis", Value: remainder})
+	}
 	updated, err := s.db.Collection(memoryFileConflictCollection).UpdateOne(ctx, filter, bson.D{{Key: "$set", Value: fields}})
 	if err != nil {
 		return zero, err

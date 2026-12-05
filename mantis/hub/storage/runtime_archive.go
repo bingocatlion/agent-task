@@ -18,6 +18,7 @@ type RuntimeArchive struct {
 	StorageEpoch        int64
 	Projects            []RuntimeArchiveProject
 	Authority           RuntimeArchiveAuthority
+	Registrations       RuntimeArchiveRegistrations `json:"-"`
 	CredentialIssuances []RuntimeArchiveEncryptedReceipt
 	CredentialLifecycle []RuntimeArchiveReceipt `json:",omitempty"`
 	RepositoryReceipts  []RuntimeArchiveReceipt `json:",omitempty"`
@@ -42,6 +43,24 @@ type RuntimeArchive struct {
 	PlanConflicts       RuntimeArchivePlanConflicts                     `json:"-"`
 	KnowledgeReceipts   []RuntimeArchiveEncryptedReceipt                `json:"-"`
 	Knowledge           RuntimeArchiveKnowledgeCounts
+}
+
+type RuntimeArchiveRegistrations struct {
+	Invitations  []RuntimeArchiveEnrollment
+	Applications []RuntimeArchiveRegistration
+	Receipts     []RuntimeArchiveReceipt
+}
+
+type RuntimeArchiveEnrollment struct {
+	Project, CodeDigest, Scope string
+	Approval                   bool
+	Expires                    time.Time
+	Used                       *time.Time
+}
+
+type RuntimeArchiveRegistration struct {
+	RuntimeRegistration
+	ProofDigest string
 }
 
 type RuntimeArchivePlanConflicts struct {
@@ -249,12 +268,15 @@ type RuntimeArchiveHistory struct {
 }
 
 type RuntimeArchiveRunner struct {
-	Bindings   []DispatchBinding
-	Policies   []RuntimeArchiveRunnerPolicy
-	Dispatches []RuntimeArchiveRunnerDispatch `json:"-"`
+	Bindings          []DispatchBinding
+	Policies          []RuntimeArchiveRunnerPolicy
+	Dispatches        []RuntimeArchiveRunnerDispatch `json:"-"`
+	RetryTasks        int                            `json:"-"`
+	RetryClearedTasks int                            `json:"-"`
 }
 
 const RuntimeArchiveUnsettledRunner = "runner-unsettled"
+const RuntimeArchiveUnverifiedRunnerRetry = "tasks.runner_retry_state"
 
 type RuntimeArchiveRunnerPolicy struct {
 	AutoDispatchPolicy

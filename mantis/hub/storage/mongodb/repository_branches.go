@@ -128,7 +128,8 @@ func (s *Store) PublishRuntimeBranchObservation(ctx context.Context, ref storage
 // writeRepositoryBranchInventory records the primary's time together with the complete inventory.
 func (s *Store) writeRepositoryBranchInventory(ctx context.Context, row repositoryBranchInventory) (storage.RuntimeBranchInventory, error) {
 	update := bson.D{{Key: "$set", Value: bson.D{{Key: "version", Value: row.Version}, {Key: "default_branch", Value: row.DefaultBranch},
-		{Key: "branches", Value: row.Branches}, {Key: "observed_at", Value: row.ObservedAt}}}}
+		{Key: "branches", Value: row.Branches}, {Key: "observed_at", Value: row.ObservedAt}}},
+		{Key: "$unset", Value: bson.D{{Key: branchObservedSubmillisField, Value: ""}}}}
 	_, err := s.db.Collection(repositoryBranchCollection).UpdateByID(ctx, row.ID, update, options.UpdateOne().SetUpsert(true))
 	if err != nil {
 		return storage.RuntimeBranchInventory{}, err

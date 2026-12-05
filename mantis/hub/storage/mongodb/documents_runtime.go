@@ -166,7 +166,7 @@ func (s *Store) listDocumentMetadata(ctx context.Context, p projectID, scope sto
 	pipeline := mongo.Pipeline{
 		{{Key: "$match", Value: documentScopeFilter(p, scope)}},
 		{{Key: "$sort", Value: bson.D{{Key: "_id.name", Value: -1}, {Key: "_id.version", Value: -1}}}},
-		{{Key: "$project", Value: bson.D{{Key: "meta", Value: 1}}}},
+		{{Key: "$project", Value: bson.D{{Key: "meta", Value: 1}, {Key: knowledgeCreatedSubmillisField, Value: 1}}}},
 		{{Key: "$group", Value: bson.D{{Key: "_id", Value: "$_id.name"},
 			{Key: "row", Value: bson.D{{Key: "$first", Value: "$$ROOT"}}}}}},
 		{{Key: "$replaceRoot", Value: bson.D{{Key: "newRoot", Value: "$row"}}}},

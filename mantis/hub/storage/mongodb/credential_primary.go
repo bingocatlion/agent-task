@@ -177,7 +177,8 @@ func (s *Store) RenewRuntimeAgent(ctx context.Context, in storage.RuntimeCredent
 }
 
 func (s *Store) setCredentialExpiry(ctx context.Context, id credentialID, expires time.Time) error {
-	result, err := s.db.Collection(credentialCollection).UpdateByID(ctx, id, bson.D{{Key: "$set", Value: bson.D{{Key: "expires_at", Value: expires}}}})
+	update := authorityTimeUpdate("expires_at", expiryBeforeMillisField, expires, nil)
+	result, err := s.db.Collection(credentialCollection).UpdateByID(ctx, id, update)
 	if err == nil && result.MatchedCount != 1 {
 		err = errors.New("MongoDB credential disappeared during the expiry update")
 	}

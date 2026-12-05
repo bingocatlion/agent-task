@@ -11,9 +11,10 @@ import (
 )
 
 type archivedPlanConflict struct {
-	Conflict   planConflictDocument `bson:",inline"`
-	ReviewedAt *time.Time           `bson:"reviewed_at,omitempty"`
-	ReviewedBy *string              `bson:"reviewed_by,omitempty"`
+	Conflict          planConflictDocument `bson:",inline"`
+	ReviewedAt        *time.Time           `bson:"reviewed_at,omitempty"`
+	ReviewedBy        *string              `bson:"reviewed_by,omitempty"`
+	ReviewedSubmillis int                  `bson:"reviewed_submillis,omitempty"`
 }
 
 func (archive RuntimeArchive) PlanConflictCount() int { return len(archive.planConflicts) }
@@ -32,11 +33,21 @@ func (rows *mongoArchiveRows) projectPlanConflicts(ctx context.Context, image *R
 			!rows.validArchivePlanCipher(id.Plan.Scope, conflict.Content, maxPlanConflictMessage) {
 			return errors.New("MongoDB archive OpenSpec conflict has invalid scope, metadata or key registration")
 		}
-		if (row.ReviewedAt == nil) != (row.ReviewedBy == nil) ||
-			row.ReviewedAt != nil && (row.ReviewedAt.Before(conflict.LastSeen) || *row.ReviewedBy != archiveOwner) {
+		seenAt, err := restoreTimelineTime(conflict.LastSeen, conflict.LastSeenSubmillis)
+		if err != nil {
+			return err
+		}
+		reviewedAt, err := restoreOptionalTimelineTime(row.ReviewedAt, row.ReviewedSubmillis)
+		if err != nil {
+			return err
+		}
+		if (reviewedAt == nil) != (row.ReviewedBy == nil) ||
+			reviewedAt != nil && (reviewedAt.Before(seenAt) || *row.ReviewedBy != archiveOwner) {
 			return errors.New("MongoDB archive OpenSpec conflict has invalid review provenance")
 		}
 		projects[id.Plan.Scope] = true
+		row.Conflict.LastSeen, row.Conflict.LastSeenSubmillis = seenAt, 0
+		row.ReviewedAt, row.ReviewedSubmillis = reviewedAt, 0
 		image.planConflicts = append(image.planConflicts, row)
 	}
 	image.planConflictKeys = make(map[contentKeyID]contentKeyDocument)

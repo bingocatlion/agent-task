@@ -29,12 +29,13 @@ type ruleReleaseID struct {
 }
 
 type ruleReleaseDocument struct {
-	ID          ruleReleaseID          `bson:"_id"`
-	Request     string                 `bson:"request"`
-	Fingerprint string                 `bson:"fingerprint"`
-	Defaults    string                 `bson:"defaults"`
-	FileCount   int                    `bson:"file_count"`
-	Value       storage.RuleSetRelease `bson:"value"`
+	ID               ruleReleaseID          `bson:"_id"`
+	Request          string                 `bson:"request"`
+	Fingerprint      string                 `bson:"fingerprint"`
+	Defaults         string                 `bson:"defaults"`
+	FileCount        int                    `bson:"file_count"`
+	Value            storage.RuleSetRelease `bson:"value"`
+	CreatedSubmillis int                    `bson:"created_submillis,omitempty"`
 }
 
 type ruleReleaseFileID struct {
@@ -159,7 +160,7 @@ func (s *Store) readFrozenRuleFiles(ctx context.Context, release ruleReleaseDocu
 		if row.ID != wanted || !row.validPayload() {
 			return nil, errors.New("MongoDB rule release points to an invalid file revision")
 		}
-		files = append(files, row.Value)
+		files = append(files, row.fileVersion())
 	}
 	return files, nil
 }
@@ -221,12 +222,12 @@ func (s *Store) findRuleRelease(ctx context.Context, id ruleSetID, field string,
 	}
 	if row.ID.Set != id || row.ID.Release < 1 || row.ID.Release > latest || row.ID.Release != row.Value.Release ||
 		row.Value.RuleSet != id.Slug || !identifier.MatchString(row.Request) || !canonicalRuleDigest(row.Fingerprint) ||
-		row.FileCount < 1 || row.Value.Author == "" || row.Value.CreatedAt.IsZero() ||
+		row.FileCount < 1 || row.Value.Author == "" || row.Value.CreatedAt.IsZero() || !validRuleSubmillis(row.CreatedSubmillis) ||
 		(field == "request" && row.Request != expected) || (field == "_id.release" && row.ID.Release != expected) {
 		return row, errors.New("MongoDB returned an invalid rule release")
 	}
 	_, err := decodeRuleSetDefaults(row.Defaults)
-	row.Value.CreatedAt = row.Value.CreatedAt.UTC()
+	row.Value.CreatedAt = ruleTime(row.Value.CreatedAt, row.CreatedSubmillis)
 	return row, err
 }
 

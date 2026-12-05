@@ -21,6 +21,19 @@ func returnIsFrozen(err error) bool {
 
 // ChangeReturnCutover changes the write authority of the original activated database.
 func (s *Schema) ChangeReturnCutover(ctx context.Context, tenant, targetID, id string, epoch int64, freeze bool) (storage.CutoverStage, error) {
+	return s.changeReturnCutover(ctx, tenant, targetID, id, epoch, freeze, false, "")
+}
+
+// ChangeMongoReturnCutover freezes or resumes the original MongoDB-derived
+// PostgreSQL writer. It does not grant a MongoDB destination write authority.
+func (s *Schema) ChangeMongoReturnCutover(ctx context.Context, tenant, targetID, id string, epoch int64, freeze bool, owner string) (storage.CutoverStage, error) {
+	if len(owner) < 16 {
+		return storage.CutoverStage{}, claimFault("FORBIDDEN", "The PostgreSQL tenant Owner is required to change the MongoDB return source.")
+	}
+	return s.changeReturnCutover(ctx, tenant, targetID, id, epoch, freeze, true, owner)
+}
+
+func (s *Schema) changeReturnCutover(ctx context.Context, tenant, targetID, id string, epoch int64, freeze, mongoReturn bool, owner string) (storage.CutoverStage, error) {
 	if !identifier.MatchString(tenant) || !identifier.MatchString(id) || targetID == "" || epoch < 2 || epoch == math.MaxInt64 ||
 		(freeze && epoch == math.MaxInt64-1) {
 		return storage.CutoverStage{}, errors.New("supply the PostgreSQL tenant, target ID, return cutover ID and current epoch")
@@ -44,13 +57,21 @@ func (s *Schema) ChangeReturnCutover(ctx context.Context, tenant, targetID, id s
 		if stage.Activation == nil || stage.Tenant != tenant || stage.TargetID != targetID || stage.Activation.TargetID != targetID {
 			return errors.New("return cutover requires the original activated PostgreSQL target")
 		}
-		if stage.Source == nil {
-			return errors.New("the SQLite return protocol requires a target staged from SQLite")
-		}
 		if stage.ReturnSeal != nil {
 			return errors.New("the PostgreSQL return source epoch is sealed and cannot change write authority")
 		}
-		currentEpoch := stage.Source.Epoch
+		var currentEpoch int64
+		if mongoReturn {
+			if status.Version < mongoReturnFreezeVersion || stage.MongoSeal == nil {
+				return errors.New("the MongoDB return protocol requires an activated MongoDB source seal and the current schema")
+			}
+			currentEpoch = stage.MongoSeal.SealedEpoch
+		} else {
+			if stage.Source == nil {
+				return errors.New("the SQLite return protocol requires a target staged from SQLite")
+			}
+			currentEpoch = stage.Source.Epoch
+		}
 		phase := "frozen"
 		if !freeze {
 			phase = "aborted"
@@ -58,6 +79,11 @@ func (s *Schema) ChangeReturnCutover(ctx context.Context, tenant, targetID, id s
 		if last := stage.PostgresReturn; last != nil {
 			currentEpoch = last.Epoch
 			if last.Phase == phase && last.CutoverID == id && currentEpoch-1 == epoch {
+				if mongoReturn {
+					if err := authenticateFrozenRuntimeOwner(ctx, tx, tenant, owner); err != nil {
+						return err
+					}
+				}
 				out = stage
 				return nil
 			}
@@ -71,6 +97,11 @@ func (s *Schema) ChangeReturnCutover(ctx context.Context, tenant, targetID, id s
 		}
 		if err := lockReturnBusinessWrites(ctx, tx, freeze); err != nil {
 			return err
+		}
+		if mongoReturn {
+			if err := authenticateFrozenRuntimeOwner(ctx, tx, tenant, owner); err != nil {
+				return err
+			}
 		}
 		if freeze {
 			if err := requireDrainedReturnCutover(ctx, tx); err != nil {

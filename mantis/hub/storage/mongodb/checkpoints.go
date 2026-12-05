@@ -4,11 +4,13 @@ package mongodb
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"math"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"mantis.local/mantis/hub/storage"
 )
@@ -68,7 +70,7 @@ func (s *Store) saveCheckpoint(ctx context.Context, in storage.RuntimeTaskCheckp
 		}
 		key := receiptID{Scope: project.ID, Principal: actor.ID, Kind: storage.TaskCheckpointCommand, Request: in.RequestID}
 		if in.RequestID != "" {
-			if prior, found, err := readTaskResultReceipt[storage.RuntimeTask](ctx, s, key, fingerprint); err != nil || found {
+			if prior, found, err := s.readCheckpointReceipt(ctx, key, fingerprint, in.InputSHA256); err != nil || found {
 				if err == nil && (prior.ID != in.TaskID || prior.Project != in.Project || prior.Checkpoint == nil) {
 					err = errors.New("MongoDB checkpoint receipt does not match its task")
 				}
@@ -90,6 +92,34 @@ func (s *Store) saveCheckpoint(ctx context.Context, in storage.RuntimeTaskCheckp
 		}
 		return task.Value, nil
 	})
+}
+
+func (s *Store) readCheckpointReceipt(ctx context.Context, key receiptID, leaseFingerprint, inputFingerprint string) (storage.RuntimeTask, bool, error) {
+	postgresKey := key
+	postgresKey.Kind = storage.PostgresCheckpointReceiptKind
+	var prior taskResultReceipt
+	var result storage.RuntimeTask
+	filter := bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: bson.A{key, postgresKey}}}}}
+	query := options.FindOne().SetSort(bson.D{{Key: "_id.kind", Value: -1}})
+	err := s.db.Collection(receiptCollection).FindOne(ctx, filter, query).Decode(&prior)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return result, false, nil
+	}
+	if err != nil {
+		return result, false, err
+	}
+	expected := leaseFingerprint
+	if prior.ID == postgresKey {
+		key, expected = postgresKey, inputFingerprint
+	}
+	if err := validateTaskResultReceipt(prior, key); err != nil {
+		return result, true, err
+	}
+	if prior.Fingerprint != expected {
+		return result, true, fault("CONFLICT", "Request ID was already used with different command parameters.")
+	}
+	err = json.Unmarshal(prior.Body, &result)
+	return result, true, err
 }
 
 // appendCheckpoint allocates the next history version under the project transaction fence.
@@ -186,7 +216,7 @@ func (s *Store) readCheckpointPage(ctx context.Context, id taskID, last int64, l
 	count := min(int64(limit), last)
 	opts := options.Find().SetSort(bson.D{{Key: "_id.version", Value: -1}}).SetLimit(count).
 		SetProjection(bson.D{{Key: "_id", Value: 1}, {Key: "author", Value: 1}, {Key: "saved_at", Value: 1},
-			{Key: "snapshot.branch", Value: 1}, {Key: "snapshot.commit", Value: 1}})
+			{Key: checkpointRemainderField, Value: 1}, {Key: "snapshot.branch", Value: 1}, {Key: "snapshot.commit", Value: 1}})
 	cursor, err := s.db.Collection(checkpointCollection).Find(ctx, filter, opts)
 	if err != nil {
 		return nil, err

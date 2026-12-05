@@ -87,6 +87,13 @@ func (s *Store) BootstrapRuntimeOwner(ctx context.Context, tenant, credential st
 	const owner = "owner"
 	_, err := runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (bool, error) {
 		if s.writeAdmission {
+			gate, err := s.readMongoReturnGate(ctx)
+			if err != nil {
+				return false, err
+			}
+			if gate.Reservation != nil {
+				return false, mongoReturnReserved()
+			}
 			_, exists, err := s.readTenantWriteLane(ctx, mongoWriteLaneID{Tenant: tenant})
 			if err != nil {
 				return false, err
@@ -97,6 +104,13 @@ func (s *Store) BootstrapRuntimeOwner(ctx context.Context, tenant, credential st
 				}
 				_, err := s.tenantWriteState(ctx, tenant)
 				return err == nil, err
+			}
+			gate, err = s.lockMongoReturnGate(ctx)
+			if err != nil {
+				return false, err
+			}
+			if gate.Reservation != nil {
+				return false, mongoReturnReserved()
 			}
 		}
 		id := agentID{Tenant: tenant, Actor: owner}

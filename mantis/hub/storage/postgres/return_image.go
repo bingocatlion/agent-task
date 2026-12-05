@@ -122,6 +122,9 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 	if err != nil {
 		return err
 	}
+	if stage.MongoSource != nil {
+		return errors.New("the SQLite return image requires a source staged from SQLite")
+	}
 	frozen := stage.PostgresReturn
 	if frozen == nil || frozen.Phase != "frozen" || frozen.Tenant != tenant || frozen.TargetID != sourceID || frozen.CutoverID != id || frozen.Epoch != epoch {
 		return errors.New("the PostgreSQL database does not match the frozen return source, tenant and epoch")

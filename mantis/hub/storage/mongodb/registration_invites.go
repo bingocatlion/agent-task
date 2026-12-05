@@ -138,7 +138,7 @@ func (s *Store) registrationInvitation(ctx context.Context, in storage.RuntimeEn
 		return invite, projectState{}, err
 	}
 	if invite.ID != id || invite.Approval != approval || !identifier.MatchString(invite.Project) ||
-		!validAgentScope(invite.Scope) || invite.Expires.IsZero() {
+		!validAgentScope(invite.Scope) || !invite.validTiming() {
 		return invite, projectState{}, errors.New("MongoDB registration invitation metadata has invalid coordinates")
 	}
 	project, err := s.fenceLeaseProject(ctx, storage.ProjectKey{Tenant: in.Tenant, Project: invite.Project})

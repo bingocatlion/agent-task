@@ -72,8 +72,9 @@ func validMemoryFileConflictID(id string) bool {
 
 // memoryFileCandidateBinding authenticates a candidate's workspace coordinate and version proof.
 func memoryFileCandidateBinding(id string, candidate memoryFileCandidate) ([]byte, error) {
-	return json.Marshal([]any{"memory-file-candidate/v1", id, candidate.Machine, candidate.Path,
-		candidate.Base, candidate.Observed, candidate.Digest})
+	fields := []any{"memory-file-candidate/v1", id, candidate.Machine, candidate.Path,
+		candidate.Base, candidate.Observed, candidate.Digest}
+	return json.Marshal(withKnowledgeCreationTime(fields, candidate.CreatedAt))
 }
 
 // recordMemoryFileCandidate keeps one encrypted candidate per file, conflict versions and digest.

@@ -22,6 +22,8 @@ type RuntimeArchive struct {
 	Seal                *storage.MongoCutoverSeal
 	Projects            []RuntimeArchiveProject
 	Authority           storage.RuntimeArchiveAuthority
+	Registrations       storage.RuntimeArchiveRegistrations `json:"-"`
+	Runner              storage.RuntimeArchiveRunner        `json:"-"`
 	Leases              []storage.RuntimeArchiveLease
 	Submissions         []storage.RuntimeArchiveSubmission
 	Preferences         []storage.RuntimeArchivePreference      `json:"-"`
@@ -140,6 +142,12 @@ type mongoArchiveRows struct {
 	legacyRuleBindings  map[legacyRuleBindingID]legacyRuleBinding
 	unmapped            map[string]int
 	graphs              []storage.SnapshotFile
+
+	enrollments          map[enrollmentID]enrollmentDocument
+	registrations        map[registrationID]registrationDocument
+	registrationReceipts map[receiptID]taskResultReceipt
+	runnerBindings       map[runnerBindingID]runnerBinding
+	runnerDispatches     map[runnerDispatchID]runnerDispatch
 }
 
 // ProjectCatalogRuntime verifies and projects a tenant using local archive bytes.
@@ -175,7 +183,10 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 		legacyRuleBindings: make(map[legacyRuleBindingID]legacyRuleBinding),
 		receiptItems:       make(map[receiptID][]receiptItem),
 		writeLanes:         make(map[mongoWriteLaneID]mongoWriteLane), cutoverSeals: make(map[mongoFreezeOriginID]mongoCutoverSealDocument),
-		unmapped: make(map[string]int)}
+		unmapped:    make(map[string]int),
+		enrollments: make(map[enrollmentID]enrollmentDocument), registrations: make(map[registrationID]registrationDocument),
+		registrationReceipts: make(map[receiptID]taskResultReceipt),
+		runnerBindings:       make(map[runnerBindingID]runnerBinding), runnerDispatches: make(map[runnerDispatchID]runnerDispatch)}
 	status, err := inspectCatalogSnapshot(ctx, src, size, rows.visit)
 	if err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
@@ -184,7 +195,15 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 	if err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
 	}
+	registrations, err := rows.projectRegistrations(ctx)
+	if err != nil {
+		return empty, storage.MigrationStatus{}, nil, err
+	}
 	projects, leases, err := rows.projectRuntime(ctx)
+	if err != nil {
+		return empty, storage.MigrationStatus{}, nil, err
+	}
+	runner, err := rows.projectRunner(ctx)
 	if err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
 	}
@@ -233,7 +252,7 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 		return empty, storage.MigrationStatus{}, nil, errors.New("MongoDB archive seal is missing sealed write admission lanes")
 	}
 	image := RuntimeArchive{Tenant: tenant, CatalogVersion: status.Version, TenantSHA256: rows.digest.finish(status.Version), WriteFreeze: freeze, Seal: seal, Projects: projects,
-		Authority: authority, Leases: leases, Submissions: submissions, Preferences: preferences, PendingWritebacks: pendingWritebacks,
+		Authority: authority, Registrations: registrations, Runner: runner, Leases: leases, Submissions: submissions, Preferences: preferences, PendingWritebacks: pendingWritebacks,
 		CheckpointHistory: checkpoints, CommandReceipts: commandReceipts, ClaimReceipts: claimReceipts,
 		CredentialReceipts: credentialReceipts, WritebackReceipts: writebackReceipts, Unmapped: maps.Clone(rows.unmapped)}
 	if err := rows.projectDocuments(ctx, &image); err != nil {
@@ -318,6 +337,19 @@ func uniqueArchiveFields(raw bson.Raw) error {
 }
 
 func (rows *mongoArchiveRows) visit(collection string, raw bson.Raw) error {
+	if collection == mongoReturnGateCollection {
+		var gate mongoReturnGate
+		if err := uniqueArchiveFields(raw); err != nil {
+			return err
+		}
+		if err := bson.Unmarshal(raw, &gate); err != nil || !gate.valid() {
+			return errors.New("MongoDB archive contains an invalid return gate")
+		}
+		if gate.Reservation != nil {
+			return errors.New("MongoDB archive is reserved for a PostgreSQL return")
+		}
+		return nil
+	}
 	tenant, err := archiveRowTenant(collection, raw)
 	if err != nil {
 		return err
@@ -420,6 +452,14 @@ func (rows *mongoArchiveRows) visit(collection string, raw bson.Raw) error {
 		return collectArchiveRow(raw, rows.events, func(row eventDocument) eventID { return row.ID })
 	case receiptCollection, receiptItemCollection:
 		return rows.visitCommandReceipt(collection, raw)
+	case enrollmentCollection:
+		return collectArchiveRow(raw, rows.enrollments, func(row enrollmentDocument) enrollmentID { return row.ID })
+	case registrationCollection:
+		return collectArchiveRow(raw, rows.registrations, func(row registrationDocument) registrationID { return row.ID })
+	case runnerBindingCollection:
+		return collectArchiveRow(raw, rows.runnerBindings, func(row runnerBinding) runnerBindingID { return row.ID })
+	case runnerDispatchCollection:
+		return collectArchiveRow(raw, rows.runnerDispatches, func(row runnerDispatch) runnerDispatchID { return row.ID })
 	case agentCollection:
 		if _, valid := raw.Lookup("active").BooleanOK(); !valid {
 			return errors.New("MongoDB archive Agent has no active state")

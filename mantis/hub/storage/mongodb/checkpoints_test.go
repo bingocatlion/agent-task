@@ -3,6 +3,7 @@ package mongodb
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,33 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"mantis.local/mantis/hub/storage"
 )
+
+func TestMongoCheckpointReplaysReturnedPostgresReceipt(t *testing.T) {
+	lease, task := leaseFixture()
+	snapshot := storage.TaskSnapshot{NextStep: "Resume the old work after return"}
+	task.Value.Checkpoint = &storage.TaskCheckpoint{Version: 3, Author: "agent", Snapshot: snapshot, SavedAt: claimTime}
+	input := storage.RuntimeTaskCheckpoint{ActiveTaskLease: lease, Snapshot: snapshot,
+		RequestID: "postgres-checkpoint", InputSHA256: strings.Repeat("a", 64)}
+	body, err := json.Marshal(task.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := receiptID{Scope: task.ID.Scope, Principal: "agent", Kind: "postgres-save-checkpoint", Request: input.RequestID}
+	prior := taskResultReceipt{ID: key, Fingerprint: input.InputSHA256, Count: 1, Body: body}
+	replies := append(claimFenceReplies(), findTasksReply(receiptCollection, prior), mongoWriteAccepted())
+	store, commands := mockTaskStore(t, replies...)
+	got, err := store.SaveRuntimeTaskCheckpoint(t.Context(), input)
+	if err != nil || got.Checkpoint == nil || got.Checkpoint.Version != 3 || got.Checkpoint.Snapshot.NextStep != snapshot.NextStep {
+		t.Fatalf("expected the original PostgreSQL checkpoint response: %v", err)
+	}
+	if len(*commands) != 7 || (*commands)[6].CommandName != "commitTransaction" {
+		t.Fatal("replay must not publish another checkpoint")
+	}
+	input.InputSHA256 = strings.Repeat("b", 64)
+	peer, _ := mockTaskStore(t, replies...)
+	_, err = peer.SaveRuntimeTaskCheckpoint(t.Context(), input)
+	assertClaimFault(t, err, "CONFLICT")
+}
 
 // TestMongoCheckpointCommitsImmutableVersionAndReplays checks save, readback, retry and rollback.
 func TestMongoCheckpointCommitsImmutableVersionAndReplays(t *testing.T) {

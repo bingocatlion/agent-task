@@ -99,11 +99,17 @@ func hasRecentProgress(row storage.RuntimeTask, agent string, project projectSta
 
 // updateWorkerPresence updates the fenced identity without dropping an omitted machine or model.
 func (s *Store) updateWorkerPresence(ctx context.Context, project projectState, agent, machine, model string) error {
-	maximum := bson.D{{Key: "last_heartbeat_at", Value: project.LeaseClock}}
-	update := bson.D{{Key: "$max", Value: maximum}}
-	if set := workerPresenceFields(machine, model); len(set) > 0 {
-		update = append(update, bson.E{Key: "$set", Value: set})
+	now := project.LeaseClock
+	previous := bson.D{{Key: "$ifNull", Value: bson.A{"$last_heartbeat_at", now}}}
+	caughtUp := bson.D{{Key: "$gte", Value: bson.A{now, previous}}}
+	fields := bson.D{
+		{Key: "last_heartbeat_at", Value: bson.D{{Key: "$max", Value: bson.A{"$last_heartbeat_at", now}}}},
+		{Key: heartbeatBeforeMillisField, Value: bson.D{{Key: "$cond", Value: bson.A{caughtUp, "$$REMOVE", "$" + heartbeatBeforeMillisField}}}},
 	}
+	for _, field := range workerPresenceFields(machine, model) {
+		fields = append(fields, bson.E{Key: field.Key, Value: bson.D{{Key: "$literal", Value: field.Value}}})
+	}
+	update := []bson.D{{{Key: "$set", Value: fields}}}
 	result, err := s.db.Collection(agentCollection).UpdateByID(ctx, agentID{Tenant: project.ID.Tenant, Actor: agent}, update)
 	if err == nil && result.MatchedCount != 1 {
 		return errors.New("MongoDB fenced Agent is missing")

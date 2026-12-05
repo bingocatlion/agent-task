@@ -33,9 +33,11 @@ func (rows *mongoArchiveRows) projectMemoryFiles(ctx context.Context, image *Run
 		if _, found := rows.memoryRevisions[id]; !found || id.Memory.Scope != "file" {
 			return errors.New("MongoDB archive file pin has no retained revision")
 		}
-		actor, found := rows.agents[agentID{Tenant: rows.tenant, Actor: pin.PinnedBy}]
-		if !found || !actor.Owner || pin.PinnedAt.IsZero() {
-			return errors.New("MongoDB archive file pin has invalid provenance")
+		if pin.PinnedBy != "" || !pin.PinnedAt.IsZero() {
+			actor, found := rows.agents[agentID{Tenant: rows.tenant, Actor: pin.PinnedBy}]
+			if !found || !actor.Owner || pin.PinnedAt.IsZero() {
+				return errors.New("MongoDB archive file pin has invalid provenance")
+			}
 		}
 		image.memoryFilePins = append(image.memoryFilePins, pin)
 	}
@@ -64,7 +66,7 @@ func (rows *mongoArchiveRows) projectMemoryFiles(ctx context.Context, image *Run
 		prior := rows.memoryFileReceipts[id]
 		_, project := rows.projects[id.Scope]
 		if !project || id.Principal != archiveOwner || !identifier.MatchString(id.Request) ||
-			!archiveDigest(prior.Fingerprint) || prior.Count != 1 || prior.CredentialFingerprint != "" || !rows.validFileReceipt(id, prior.Body) {
+			!archiveDigest(prior.Fingerprint) || prior.Count != 1 || prior.CredentialFingerprint != "" || !validFileReceipt(id, prior.Body, rows.memoryFileConflicts) {
 			return errors.New("MongoDB archive file sync receipt has invalid coordinates or result")
 		}
 		image.memoryFileReceipts = append(image.memoryFileReceipts, storage.RuntimeArchiveReceipt{
@@ -97,7 +99,7 @@ func (rows *mongoArchiveRows) validArchiveFileConflict(row memoryFileConflict) b
 	return resolved && known && resolver.Owner
 }
 
-func (rows *mongoArchiveRows) validFileReceipt(id receiptID, body []byte) bool {
+func validFileReceipt(id receiptID, body []byte, conflicts map[memoryFileConflictID]memoryFileConflict) bool {
 	var result storage.MemoryFileSyncResult
 	if json.Unmarshal(body, &result) != nil || !validMemoryFileResult(id.Kind, result) {
 		return false
@@ -106,7 +108,7 @@ func (rows *mongoArchiveRows) validFileReceipt(id receiptID, body []byte) bool {
 		// Applied and unchanged receipts record a digest without a file address.
 		return true
 	}
-	conflict, known := rows.memoryFileConflicts[memoryFileConflictID{Project: id.Scope, Reference: result.ConflictID}]
+	conflict, known := conflicts[memoryFileConflictID{Project: id.Scope, Reference: result.ConflictID}]
 	if result.State == "conflict" {
 		return known && conflict.Candidate.Observed == result.Head.Version
 	}
@@ -137,6 +139,9 @@ func (archive RuntimeArchive) memoryFileTables(keys *storage.ContentKeyring) []s
 		for _, pin := range archive.memoryFilePins {
 			rows = append(rows, func() ([]any, error) {
 				id := pin.ID.Memory
+				if pin.PinnedBy == "" && pin.PinnedAt.IsZero() {
+					return []any{id.Project.Tenant, id.Project.Project, id.Key, pin.ID.Version, nil, nil}, nil
+				}
 				return []any{id.Project.Tenant, id.Project.Project, id.Key, pin.ID.Version, pin.PinnedBy, pin.PinnedAt.UTC()}, nil
 			})
 		}

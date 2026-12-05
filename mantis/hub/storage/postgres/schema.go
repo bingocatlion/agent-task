@@ -76,7 +76,8 @@ const (
 	mongoGrantEpochVersion            = 49
 	mongoFilePinProvenanceVersion     = 50
 	planConflictProtectionVersion     = 51
-	latestSchemaVersion               = planConflictProtectionVersion
+	mongoReturnFreezeVersion          = 52
+	latestSchemaVersion               = mongoReturnFreezeVersion
 )
 
 type Options struct {
@@ -387,6 +388,8 @@ func (s *Schema) applyTransactionalMigration(ctx context.Context, conn *pgx.Conn
 			check = checkMongoFilePinProvenanceCatalog
 		case planConflictProtectionVersion:
 			check = checkPlanConflictProtection
+		case mongoReturnFreezeVersion:
+			check = checkMongoReturnFreezeCatalog
 		case cutoverNoteReceiptsVersion, cutoverCheckpointReceiptsVersion, cutoverHeartbeatReceiptsVersion:
 			check = func(ctx context.Context, db catalog) error { return checkCutoverTaskReceiptKinds(ctx, db, version) }
 		}

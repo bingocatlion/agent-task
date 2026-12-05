@@ -18,9 +18,10 @@ import (
 )
 
 type archivedMemoryHead struct {
-	Head      memoryHead `bson:",inline"`
-	DeletedAt time.Time  `bson:"deleted_at,omitempty"`
-	DeletedBy string     `bson:"deleted_by,omitempty"`
+	Head             memoryHead `bson:",inline"`
+	DeletedAt        time.Time  `bson:"deleted_at,omitempty"`
+	DeletedBy        string     `bson:"deleted_by,omitempty"`
+	DeletedSubmillis int        `bson:"deleted_submillis,omitempty"`
 }
 
 func (archive RuntimeArchive) MemoryVersionCount() int { return len(archive.memoryRevisions) }
@@ -33,11 +34,11 @@ func (rows *mongoArchiveRows) projectMemories(ctx context.Context, image *Runtim
 		head := archived.Head
 		id := head.ID
 		last, found := rows.memoryRevisions[memoryRevisionID{Memory: id, Version: head.Version}]
-		if !rows.validArchiveMemory(id) || !head.valid() || !found || head.Author != last.Author || !head.Updated.Equal(last.Created) {
+		if !rows.validArchiveMemory(id) || !head.valid() || !found || head.Author != last.Author || !head.Updated.Equal(last.Created.Truncate(time.Millisecond)) {
 			return errors.New("MongoDB archive memory head has invalid coordinates or revision")
 		}
 		if head.Retired == 0 {
-			if archived.DeletedBy != "" || !archived.DeletedAt.IsZero() {
+			if archived.DeletedBy != "" || !archived.DeletedAt.IsZero() || archived.DeletedSubmillis != 0 {
 				return errors.New("MongoDB archive memory has deletion metadata without a tombstone")
 			}
 			continue
@@ -47,6 +48,11 @@ func (rows *mongoArchiveRows) projectMemories(ctx context.Context, image *Runtim
 			archived.DeletedAt.IsZero() {
 			return errors.New("MongoDB archive memory tombstone has invalid provenance")
 		}
+		deletedAt, err := restoreTimelineTime(archived.DeletedAt, archived.DeletedSubmillis)
+		if err != nil {
+			return err
+		}
+		archived.DeletedAt, archived.DeletedSubmillis = deletedAt, 0
 		image.memoryTombstones = append(image.memoryTombstones, archived)
 	}
 	for id, row := range rows.memoryRevisions {
@@ -111,15 +117,9 @@ func compareArchiveMemory(a, b memoryID) int {
 }
 
 func (rows *mongoArchiveRows) projectMemoryReceipts(ctx context.Context, image *RuntimeArchive) error {
-	type versionStamp struct {
-		Project projectID
-		Version int
-		Author  string
-		Created int64
-	}
-	versions := make(map[versionStamp]bool, len(rows.memoryRevisions))
+	versions := make(map[mongoReturnMemoryStamp]bool, len(rows.memoryRevisions))
 	for id, row := range rows.memoryRevisions {
-		versions[versionStamp{id.Memory.Project, id.Version, row.Author, row.Created.UnixMilli()}] = true
+		versions[mongoReturnMemoryStamp{id.Memory.Project, id.Version, row.Author, row.Created.UTC()}] = true
 	}
 	for _, id := range slices.SortedFunc(maps.Keys(rows.memoryReceipts), compareArchiveReceiptIDs) {
 		if err := ctx.Err(); err != nil {
@@ -143,7 +143,7 @@ func (rows *mongoArchiveRows) projectMemoryReceipts(ctx context.Context, image *
 				Created time.Time `json:"created_at"`
 			}
 			if err := json.Unmarshal(prior.Body, &meta); err != nil || meta.Created.IsZero() ||
-				!versions[versionStamp{id.Scope, meta.Version, meta.Author, meta.Created.UnixMilli()}] {
+				!hasMemoryReceiptTime(versions, mongoReturnMemoryStamp{id.Scope, meta.Version, meta.Author, meta.Created.UTC()}) {
 				return errors.New("MongoDB archive memory write receipt has invalid revision metadata")
 			}
 		}
@@ -163,8 +163,10 @@ func (rows *mongoArchiveRows) validMemoryDeleteReceipt(id receiptID, body []byte
 	}
 	key := memoryKey(id.Scope, deletion.MemoryRef)
 	head, found := rows.memoryHeads[key]
-	return found && deletion.ThroughVersion <= head.Head.Retired &&
-		(deletion.ThroughVersion < head.Head.Retired || id.Principal == head.DeletedBy && deletion.DeletedAt.Equal(head.DeletedAt))
+	deletedAt, err := restoreTimelineTime(head.DeletedAt, head.DeletedSubmillis)
+	return err == nil && found && deletion.ThroughVersion <= head.Head.Retired &&
+		(deletion.ThroughVersion < head.Head.Retired ||
+			id.Principal == head.DeletedBy && knowledgeReceiptTimeMatches(deletedAt, deletion.DeletedAt))
 }
 
 func (archive RuntimeArchive) memoryTables(keys *storage.ContentKeyring) []storage.CutoverTable {

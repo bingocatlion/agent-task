@@ -73,6 +73,9 @@ func (rows *mongoArchiveRows) projectRefPolicy(row repositoryRefPolicy) (storage
 	for _, grant := range row.Grants {
 		id := grantID{Tenant: rows.tenant, Project: row.ID.Scope.Project, Actor: grant.Agent}
 		_, member := rows.grants[id]
+		if grant.Agent == archiveOwner {
+			member = rows.agents[agentID{Tenant: rows.tenant, Actor: grant.Agent}].Owner
+		}
 		_, duplicate := policy.Grants[grant.Agent]
 		if !member || duplicate || !slices.IsSorted(grant.Branches) {
 			return policy, errors.New("MongoDB archive repository ref grant has invalid project membership or order")
@@ -118,9 +121,13 @@ func archivedInventoryFingerprint(id receiptID, body []byte, refs map[repository
 	}
 	current := refs[repositoryID{Scope: id.Scope, Repo: receipt.Repository}].Inventory
 	result := receipt.Inventory
-	if current == nil || result.Version > current.Version || result.ObservedAt.After(*current.ObservedAt) ||
+	if current == nil {
+		return "", errors.New("MongoDB archive branch inventory receipt has no stored observation")
+	}
+	observed := receiptTimeAtStoredPrecision(*current.ObservedAt, *result.ObservedAt)
+	if result.Version > current.Version || observed.After(*current.ObservedAt) ||
 		(result.Version == current.Version && (result.DefaultBranch != current.DefaultBranch ||
-			!slices.Equal(result.Branches, current.Branches) || !result.ObservedAt.Equal(*current.ObservedAt))) {
+			!slices.Equal(result.Branches, current.Branches) || !observed.Equal(*current.ObservedAt))) {
 		return "", errors.New("MongoDB archive branch inventory receipt disagrees with the stored observation")
 	}
 	cmd, err := (storage.BranchInventoryCommand{ExpectedVersion: result.Version - 1, DefaultBranch: result.DefaultBranch,

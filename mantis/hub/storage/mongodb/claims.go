@@ -279,6 +279,11 @@ func (s *Store) issueLease(ctx context.Context, project *projectState, task task
 func (s *Store) writeLeaseTask(ctx context.Context, task taskDocument) error {
 	set := bson.D{{Key: "value", Value: task.Value}}
 	unset := bson.D{}
+	if history := taskHistoryRemainders(task.Value); history != nil {
+		set = append(set, bson.E{Key: taskHistoryTimeField, Value: history})
+	} else {
+		unset = append(unset, bson.E{Key: taskHistoryTimeField, Value: ""})
+	}
 	if task.ClaimDigest == "" {
 		unset = append(unset, bson.E{Key: "claim_digest", Value: ""})
 	} else {

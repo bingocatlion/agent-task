@@ -39,7 +39,7 @@ func (rows *mongoArchiveRows) projectRulePolicies(ctx context.Context, image *Ru
 			return errors.New("MongoDB archive rule override has an invalid scope, author or payload")
 		}
 		project.RuleOverrides = append(project.RuleOverrides, storage.RuntimeArchiveRuleOverride{
-			Override: row.Value, Author: row.Author, ModifiedAt: row.ModifiedAt.UTC(),
+			Override: row.Value, Author: row.Author, ModifiedAt: ruleTime(row.ModifiedAt, row.ModifiedSubmillis),
 		})
 	}
 	return rows.projectRuleGrants(ctx, image)

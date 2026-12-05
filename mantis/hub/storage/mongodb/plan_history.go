@@ -26,7 +26,7 @@ func (s *Store) ListRuntimePlanImports(ctx context.Context, key storage.ProjectK
 		}
 		id := planID{Scope: project.ID, Change: change}
 		filter := append(projectTaskFilter(project.ID), bson.E{Key: "_id.change", Value: change})
-		query := options.Find().SetLimit(100).SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id.reference", Value: -1}}).
+		query := options.Find().SetLimit(100).SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: knowledgeCreatedSubmillisField, Value: -1}, {Key: "_id.reference", Value: -1}}).
 			SetProjection(bson.D{{Key: "manifest", Value: 0}})
 		rows, err := findRuntimeRows[planPreviewDocument](ctx, s.db.Collection(planPreviewCollection), filter, query)
 		if err != nil {

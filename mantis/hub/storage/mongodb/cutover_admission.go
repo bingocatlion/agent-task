@@ -44,9 +44,13 @@ func tenantWriteLane(scope projectID) mongoWriteLaneID {
 func tenantWriteScope(tenant string) projectID { return projectID{Tenant: tenant} }
 
 func (s *Store) initializeTenantWriteLanes(ctx context.Context, tenant string) error {
+	return s.insertTenantWriteLanes(ctx, TenantWriteFreeze{Tenant: tenant, Phase: tenantWriteOpen, Epoch: 1})
+}
+
+func (s *Store) insertTenantWriteLanes(ctx context.Context, state TenantWriteFreeze) error {
 	lanes := make([]mongoWriteLane, tenantWriteLanes)
 	for i := range lanes {
-		lanes[i] = mongoWriteLane{ID: mongoWriteLaneID{Tenant: tenant, Lane: i}, Phase: tenantWriteOpen, Epoch: 1}
+		lanes[i] = mongoWriteLane{ID: mongoWriteLaneID{Tenant: state.Tenant, Lane: i}, Phase: state.Phase, Epoch: state.Epoch, Operation: state.Operation}
 	}
 	_, err := s.db.Collection(tenantWriteCollection).InsertMany(ctx, lanes)
 	return err

@@ -29,14 +29,15 @@ type ruleSetID struct {
 }
 
 type ruleSetDocument struct {
-	ID            ruleSetID `bson:"_id"`
-	Name          string    `bson:"name"`
-	Global        bool      `bson:"global"`
-	Author        string    `bson:"author"`
-	CreatedAt     time.Time `bson:"created_at"`
-	DraftClock    time.Time `bson:"draft_clock,omitempty"`
-	Defaults      string    `bson:"defaults"`
-	LatestRelease int       `bson:"latest_release"`
+	ID               ruleSetID `bson:"_id"`
+	Name             string    `bson:"name"`
+	Global           bool      `bson:"global"`
+	Author           string    `bson:"author"`
+	CreatedAt        time.Time `bson:"created_at"`
+	CreatedSubmillis int       `bson:"created_submillis,omitempty"`
+	DraftClock       time.Time `bson:"draft_clock,omitempty"`
+	Defaults         string    `bson:"defaults"`
+	LatestRelease    int       `bson:"latest_release"`
 }
 
 type ruleFileID struct {
@@ -52,14 +53,21 @@ type ruleFileVersionID struct {
 }
 
 type ruleFileDocument struct {
-	ID    ruleFileVersionID       `bson:"_id"`
-	Value storage.RuleFileVersion `bson:"value"`
+	ID               ruleFileVersionID       `bson:"_id"`
+	Value            storage.RuleFileVersion `bson:"value"`
+	CreatedSubmillis int                     `bson:"created_submillis,omitempty"`
 }
 
 func (row ruleFileDocument) validPayload() bool {
 	file, value := row.ID.File, row.Value
 	return value.RuleSet == file.Set.Slug && value.LogicalPath == file.Path && value.Target == file.Target &&
-		row.ID.Version == value.Version && value.Version > 0 && file.valid(value.AppliesToLabels)
+		row.ID.Version == value.Version && value.Version > 0 && validRuleSubmillis(row.CreatedSubmillis) && file.valid(value.AppliesToLabels)
+}
+
+func (row ruleFileDocument) fileVersion() storage.RuleFileVersion {
+	value := row.Value
+	value.CreatedAt = ruleTime(value.CreatedAt, row.CreatedSubmillis)
+	return value
 }
 
 // CreateRuntimeRuleSet reserves the catalog key without mutating an existing set.
@@ -199,7 +207,7 @@ func (id ruleSetID) valid() bool {
 }
 
 func (set ruleSetDocument) valid(id ruleSetID) bool {
-	return set.ID == id && set.Name != "" && set.Author != "" && !set.CreatedAt.IsZero() && set.LatestRelease >= 0
+	return set.ID == id && set.Name != "" && set.Author != "" && !set.CreatedAt.IsZero() && validRuleSubmillis(set.CreatedSubmillis) && set.LatestRelease >= 0
 }
 
 func decodeRuleSetDefaults(raw string) (map[string]any, error) {
@@ -300,7 +308,7 @@ func (s *Store) readRuleDraftFiles(ctx context.Context, id ruleSetID) ([]storage
 			(len(files) != 0 && compareDraftRules(previous, file) >= 0) {
 			return nil, errors.New("MongoDB draft contains an invalid or unordered revision")
 		}
-		files = append(files, row.Value)
+		files = append(files, row.fileVersion())
 		previous = file
 	}
 	return files, cursor.Err()

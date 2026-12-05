@@ -49,6 +49,12 @@ type mongoArchiveInspection struct {
 	TaskReceipts               int                        `json:"task_receipts"`
 	ClaimReceipts              int                        `json:"claim_receipts"`
 	CredentialReceipts         int                        `json:"credential_receipts"`
+	Enrollments                int                        `json:"agent_enrollments"`
+	Registrations              int                        `json:"agent_registrations"`
+	RegistrationReceipts       int                        `json:"registration_receipts"`
+	RunnerBindings             int                        `json:"runner_bindings"`
+	RunnerPolicies             int                        `json:"runner_auto_policies"`
+	RunnerDispatches           int                        `json:"runner_dispatches"`
 	DocumentVersions           int                        `json:"document_versions"`
 	MemoryVersions             int                        `json:"memory_versions"`
 	KnowledgeRetentionReceipts int                        `json:"knowledge_retention_receipts"`
@@ -111,6 +117,9 @@ func inspectMongoArchive(ctx context.Context, args []string, output io.Writer) e
 		CheckpointVersions: len(image.CheckpointHistory),
 		TaskReceipts:       len(image.CommandReceipts), ClaimReceipts: len(image.ClaimReceipts),
 		CredentialReceipts: len(image.CredentialReceipts), DocumentVersions: image.DocumentVersionCount(),
+		Enrollments: len(image.Registrations.Invitations), Registrations: len(image.Registrations.Applications),
+		RegistrationReceipts: len(image.Registrations.Receipts),
+		RunnerBindings:       len(image.Runner.Bindings), RunnerPolicies: len(image.Runner.Policies), RunnerDispatches: len(image.Runner.Dispatches),
 		MemoryVersions: image.MemoryVersionCount(), KnowledgeRetentionReceipts: image.KnowledgeRetentionReceiptCount(),
 		LegacyRuleVersions: len(image.LegacyRules), RuleSets: len(image.RuleSets), RuleGrants: len(image.RuleGrants),
 		RuleSyncStates: len(image.RuleSyncStates), RuleSyncReceipts: len(image.RuleSyncReceipts),

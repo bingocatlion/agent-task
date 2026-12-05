@@ -38,7 +38,7 @@ func (s *Store) readRegistrationInbox(ctx context.Context, project projectID) ([
 			break
 		}
 		filter := append(registrationProjectFilter(project), bson.E{Key: "needs_review", Value: pending})
-		query := options.Find().SetSort(bson.D{{Key: "value.created", Value: -1}, {Key: "_id.registration", Value: 1}}).
+		query := options.Find().SetSort(bson.D{{Key: "value.created", Value: -1}, {Key: "created_submillis", Value: -1}, {Key: "_id.registration", Value: 1}}).
 			SetLimit(int64(remaining))
 		rows, err := findRuntimeRows[registrationDocument](ctx, collection, filter, query)
 		if err != nil {
@@ -48,7 +48,7 @@ func (s *Store) readRegistrationInbox(ctx context.Context, project projectID) ([
 			if row.ID.Tenant != project.Tenant || row.Value.Project != project.Project || row.NeedsReview != pending || !row.valid(row.ID) {
 				return nil, errors.New("MongoDB registration inbox has an invalid row")
 			}
-			out = append(out, row.Value)
+			out = append(out, row.public())
 		}
 	}
 	return out, nil
@@ -115,7 +115,7 @@ func (s *Store) decideRegistration(ctx context.Context, project *projectState, i
 	if err := s.transitionRegistration(ctx, project, &row, state); err != nil {
 		return empty, err
 	}
-	return row.Value, nil
+	return row.public(), nil
 }
 
 func registrationProjectFilter(project projectID) bson.D {

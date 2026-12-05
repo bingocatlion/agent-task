@@ -25,10 +25,14 @@ func (rows *mongoArchiveRows) projectCollaboration(ctx context.Context) ([]stora
 			(task.Value.Status != "todo" && task.Value.Status != "blocked") {
 			return nil, nil, errors.New("MongoDB archive rework preference does not match its rejected submission")
 		}
+		until, err := exactAuthorityTime(preference.Until, preference.UntilBeforeMillisecond)
+		if err != nil {
+			return nil, nil, err
+		}
 		// The original token is historical evidence. The target checks live grants
 		// and claim permission across the worker's currently eligible tokens.
 		preferences = append(preferences, storage.RuntimeArchivePreference{Project: id.Scope.Project, TaskID: id.Task,
-			AgentID: preference.Agent, CredentialDigest: prior.CredentialDigest, Until: preference.Until.UTC()})
+			AgentID: preference.Agent, CredentialDigest: prior.CredentialDigest, Until: until})
 	}
 	var pending []storage.RuntimeArchiveWritebackIntent
 	for id, intent := range rows.writebacks {

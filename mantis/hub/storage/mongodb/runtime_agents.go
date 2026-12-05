@@ -21,19 +21,21 @@ type presenceGrant struct {
 }
 
 type presenceIdentity struct {
-	ID              agentID    `bson:"_id"`
-	Name            string     `bson:"name"`
-	Active          bool       `bson:"active"`
-	Machine         string     `bson:"machine"`
-	Model           string     `bson:"model"`
-	LastHeartbeat   *time.Time `bson:"last_heartbeat_at"`
-	RecentHeartbeat bool       `bson:"recent_heartbeat"`
+	ID                         agentID    `bson:"_id"`
+	Name                       string     `bson:"name"`
+	Active                     bool       `bson:"active"`
+	Machine                    string     `bson:"machine"`
+	Model                      string     `bson:"model"`
+	LastHeartbeat              *time.Time `bson:"last_heartbeat_at"`
+	RecentHeartbeat            bool       `bson:"recent_heartbeat"`
+	HeartbeatBeforeMillisecond int        `bson:"heartbeat_before_millisecond"`
 }
 
 type presenceCredential struct {
-	Actor   string    `bson:"_id"`
-	Expires time.Time `bson:"expires_at"`
-	Active  bool      `bson:"active_now"`
+	Actor                    string    `bson:"_id"`
+	Expires                  time.Time `bson:"expires_at"`
+	Active                   bool      `bson:"active_now"`
+	ExpiresBeforeMillisecond int       `bson:"expires_before_millisecond"`
 }
 
 type presenceTask struct {
@@ -106,8 +108,12 @@ func (s *Store) readRuntimeAgentPresence(ctx context.Context, project projectID)
 		case agent.RecentHeartbeat:
 			state = "online"
 		}
+		heartbeat, err := optionalAuthorityTime(agent.LastHeartbeat, agent.HeartbeatBeforeMillisecond)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, storage.RuntimeProjectAgent{ID: agent.ID.Actor, Name: agent.Name, Reviewer: grant.Reviewer, Scope: grant.Scope,
-			Machine: agent.Machine, Model: agent.Model, TaskID: task, LastHeartbeat: agent.LastHeartbeat, Expires: token.Expires, State: state})
+			Machine: agent.Machine, Model: agent.Model, TaskID: task, LastHeartbeat: heartbeat, Expires: token.Expires, State: state})
 	}
 	slices.SortFunc(out, func(a, b storage.RuntimeProjectAgent) int {
 		if byName := cmp.Compare(a.Name, b.Name); byName != 0 {
@@ -124,7 +130,8 @@ func (s *Store) readPresenceIdentities(ctx context.Context, ids []agentID) ([]pr
 	recent := bson.D{{Key: "$gt", Value: bson.A{"$last_heartbeat_at", cutoff}}}
 	filter := bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: ids}}}}
 	query := options.Find().SetProjection(bson.D{{Key: "name", Value: 1}, {Key: "active", Value: 1}, {Key: "machine", Value: 1},
-		{Key: "model", Value: 1}, {Key: "last_heartbeat_at", Value: 1}, {Key: "recent_heartbeat", Value: recent}})
+		{Key: "model", Value: 1}, {Key: "last_heartbeat_at", Value: 1}, {Key: heartbeatBeforeMillisField, Value: 1},
+		{Key: "recent_heartbeat", Value: recent}})
 	return findRuntimeRows[presenceIdentity](ctx, s.db.Collection(agentCollection), filter, query)
 }
 
@@ -134,11 +141,13 @@ func (s *Store) readPresenceCredentials(ctx context.Context, project projectID, 
 	active := bson.D{{Key: "$and", Value: bson.A{"$active", bson.D{{Key: "$gt", Value: bson.A{"$expires_at", "$$NOW"}}}}}}
 	pipeline := mongo.Pipeline{
 		bson.D{{Key: "$match", Value: match}},
-		bson.D{{Key: "$project", Value: bson.D{{Key: "actor", Value: 1}, {Key: "expires_at", Value: 1}, {Key: "active_now", Value: active},
+		bson.D{{Key: "$project", Value: bson.D{{Key: "actor", Value: 1}, {Key: "expires_at", Value: 1},
+			{Key: expiryBeforeMillisField, Value: 1}, {Key: "active_now", Value: active},
 			{Key: "generation", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$generation", 1}}}}}}},
 		bson.D{{Key: "$sort", Value: bson.D{{Key: "actor", Value: 1}, {Key: "active_now", Value: -1}, {Key: "generation", Value: -1}}}},
 		bson.D{{Key: "$group", Value: bson.D{{Key: "_id", Value: "$actor"},
 			{Key: "expires_at", Value: bson.D{{Key: "$first", Value: "$expires_at"}}},
+			{Key: expiryBeforeMillisField, Value: bson.D{{Key: "$first", Value: "$" + expiryBeforeMillisField}}},
 			{Key: "active_now", Value: bson.D{{Key: "$first", Value: "$active_now"}}}}}},
 	}
 	rows, err := aggregateRuntimeRows[presenceCredential](ctx, s.db.Collection(credentialCollection), pipeline)
@@ -147,6 +156,11 @@ func (s *Store) readPresenceCredentials(ctx context.Context, project projectID, 
 	}
 	out := make(map[string]presenceCredential, len(rows))
 	for _, row := range rows {
+		expires, err := exactAuthorityTime(row.Expires, row.ExpiresBeforeMillisecond)
+		if err != nil {
+			return nil, err
+		}
+		row.Expires = expires
 		out[row.Actor] = row
 	}
 	return out, nil

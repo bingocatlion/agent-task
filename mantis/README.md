@@ -152,6 +152,179 @@ mantis-hub db-cutover status -db ./mantis-return-sqlite/mantis.db
 
 本机凭证默认存入服务账户的系统配置目录下 `mantis/return-witnesses`。可通过 `MANTIS_RETURN_WITNESS_DIR` 指定目标数据库目录之外的私有绝对路径。激活与服务启动使用同一目录。备份文件与本机凭证分开保管。同机恢复时先停止写入并核对当前权威库，再恢复到原数据库路径。若数据库已再次移交写入权，按当前权威库的恢复流程执行。
 
+### 核验 MongoDB 回迁的 PostgreSQL 源库
+
+将 `MANTIS_POSTGRES_DSN` 指向从 MongoDB 切入后取得写入权的原 PostgreSQL 库。设置 `MANTIS_TENANT_ID`、`MANTIS_OWNER_TOKEN` 和源 PostgreSQL 的内容密钥、图谱目录。首次冻结的期望代次取 `target-status` 中的 `mongo_seal.sealed_epoch`。冻结后的核验使用新 `postgres_return.epoch`。
+
+```sh
+mantis-hub db-cutover freeze-return -return-driver mongodb -id team-return \
+  -expected-epoch "$current_epoch" -target-id "$target_id"
+mantis-hub db-mongo-return-inspect -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch"
+```
+
+核验结果仅包含冻结回执、原 MongoDB 封存回执、各表行数、已验证的图谱对象数和 `source_sha256`。再次运行时附带 `-expected-sha256 "$source_sha256"` 可核对源库是否仍与前次匹配。遇到旧代次、恢复副本、取消后的原库或数据不匹配时，命令以错误退出。目标封存与接写仍待交付。
+
+选定专用空库后，将 `MANTIS_MONGODB_URI` 和 `MANTIS_MONGODB_DATABASE` 指向 MongoDB 目标。PostgreSQL DSN、Owner 凭证、源内容密钥和源图谱目录继续用于来源核验。
+
+```sh
+mantis-hub init -driver mongodb
+mantis-hub db-mongo-return-reserve -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256"
+```
+
+预约回执的 `target_id` 是 MongoDB 目标集合 UUID，`postgres_target_id` 是正向切换时的 PostgreSQL 原目标 ID。相同参数可复查预约。处于 `reserved` 的目标库会拒绝普通 Hub 启动，恢复副本保持停写。
+
+```sh
+mantis-hub db-mongo-return-stage -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id"
+```
+
+暂存导入项目、仓库绑定、计划、任务、依赖和项目事件，并保留计划更新时间。使用相同参数重试会逐条核对目标记录。回执通过 `copied` 和 `deferred` 记录已导入范围和待处理数据。目标保持停写，封存和接写待后续步骤。
+
+项目暂存完成后，使用同一来源摘要和目标 UUID 暂存原 Owner、Agent、凭证及项目授权。
+
+```sh
+mantis-hub db-mongo-return-authority -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id"
+```
+
+回执记录三类目标集合的计数及回迁待办。原凭证继续遵守撤销状态、项目范围、通道和资源权限。过期、撤销、最近使用与心跳时间可按原精度读取。MongoDB 用向上取整的 BSON 日期判断毫秒级期限，按存储的余数还原原时间。目标仍处于停写阶段。
+
+```sh
+mantis-hub db-mongo-return-reviews -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id"
+```
+
+审核暂存使用已登记的原凭证来源恢复当前提交、打回优先和待写回的清单条目。逐条核对项目、任务、提交代次、检查项和指纹。没有凭证行的旧 Runner 提交须核对完整领单与提交事件、实际成功结果和原派发凭证。打回期限沿用原时间，毫秒级查询按向上取整的 BSON 日期执行。无法证明的提交和历史代次列入 `deferred`。原 PostgreSQL 与预约目标继续停写。
+
+```sh
+mantis-hub db-mongo-return-history -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id"
+```
+
+任务历史暂存保留原笔记编号、作者、记录顺序和完整的检查点版本。最新快照须与历史中的最新版本一致。项目事件、任务笔记和两类检查点保留原时间精度。MongoDB 用 BSON 日期执行查询，并存储毫秒以下的余数供读取和校验。相同请求逐条核对正文和时间。原 PostgreSQL 与预约目标继续停写。
+
+```sh
+mantis-hub db-mongo-return-documents -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id" -mongo-content-key-file "$mongo_target_key_file"
+```
+
+保留 `MANTIS_CONTENT_KEY_FILE` 指向 PostgreSQL 源密钥文件。用 `-mongo-content-key-file` 指定 MongoDB 目标密钥文件。文档暂存保留项目、变更、任务作用域和完整版本，并复制原文档写入回执。回执和文档版本保留原时间值。文档的毫秒以下时间随正文一起校验。备份或核对目标 MongoDB 时，使用目标密钥文件。
+
+```sh
+mantis-hub db-mongo-return-memory -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id" -mongo-content-key-file "$mongo_target_key_file"
+```
+
+记忆暂存保留原作用域、版本、删除边界及原创建和删除时间。目标重新加密正文，并用自己的密钥为当前可见的项目和任务记忆生成搜索索引。原普通写入与删除回执保留。文件冲突、固定版本、同步与保留策略回执继续由后续步骤处理。两端仍处于停写阶段。
+
+```sh
+mantis-hub db-mongo-return-files -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id" -mongo-content-key-file "$mongo_target_key_file"
+```
+
+文件暂存保留冲突候选、审核结果、固定版本及原文件同步、审核和知识保留回执。候选使用目标密钥重新加密。冲突创建和审核时间及固定时间保留原精度。缺少记录人和时间的旧固定项仍保护原版本，来源记为未知。两端保持停写。
+
+```sh
+mantis-hub db-mongo-return-refs -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id"
+```
+
+仓库分支暂存保留最新分支清单、原观察时间、提交号、默认分支和当前访问策略。原请求回执也随之暂存，历史策略只用于核对原响应。目标继续按当前项目和分支授权读取。
+
+```sh
+mantis-hub db-mongo-return-graphs -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id" -mongo-content-key-file "$mongo_target_key_file" \
+  -mongo-graph-blob-dir "$mongo_target_graph_dir"
+```
+
+先完成分支暂存。保留 `MANTIS_GRAPH_BLOB_DIR` 指向 PostgreSQL 的源图谱目录，并为预约 MongoDB 目标指定独立图谱目录。命令用目标密钥重新加密图谱，保留原构建、快照、分支指针及发布回执。构建和快照保留原创建时间。重复执行会验证目标对象及元数据，目标继续停写。
+
+```sh
+mantis-hub db-mongo-return-plans -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id" -mongo-content-key-file "$mongo_target_key_file"
+```
+
+图谱暂存后，使用同一目标内容密钥文件暂存 OpenSpec。预览、已发布结果、上传清单与已上传分段保留原 ID 和版本。冲突正文重新加密，保留待审状态、审核者、最近观察及审核时间。预览保留原创建时间。目标保持停写，未上传的分段仍按原清单等待补传。
+
+```sh
+mantis-hub db-mongo-return-legacy-rules -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id"
+```
+
+OpenSpec 暂存后，迁回旧版规则。命令保留每个规则的原正文、版本和创建时间，重建当前版本记录，并保留每个项目的固定版本或跟随策略及优先级。目标继续停写。
+
+```sh
+mantis-hub db-mongo-return-rules -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id"
+```
+
+旧版规则暂存后，迁回新版规则集、发布快照、项目与仓库绑定、覆盖、委托权限和工作区同步回执。原草稿摘要和确认时间保留，目标保持停写。
+
+```sh
+mantis-hub db-mongo-return-registrations -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id"
+```
+
+新版规则暂存后，迁回 Agent 邀请、申请、审批和领取回执。申请保留原状态、项目权限与时间精度。领取回执保留密文和原凭证摘要，凭证继续遵守已迁移的有效期和撤销状态。目标保持停写。
+
+```sh
+mantis-hub db-mongo-return-runner -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id"
+```
+
+Agent 注册暂存后，迁回 Runner 绑定、自动派发策略和已结束的执行。保留原请求及运行 ID、尝试次数、绑定版本、执行输入和结果证据。通过任务事件恢复失败重试状态。源库在冻结前须结清占位和出站队列。暂存和重放均保持停写。
+
+```sh
+mantis-hub db-mongo-return-control-receipts -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id"
+```
+
+Runner 历史暂存后，迁回凭证签发、轮换、续期和检查清单回写回执。凭证密文按原字节保存，登录仍使用当前凭证状态。回写确认和冲突保留各自的原请求、文件摘要和时间。重复执行核对目标回执，目标继续停写。
+
+```sh
+mantis-hub db-mongo-return-task-receipts -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id"
+```
+
+凭证和回写回执暂存后，迁回任务命令回执。建单批次保留原响应顺序。检查点按原来源核对请求摘要。已结束和空队列的领单结果保留原密文。源库继续停写，目标仍等待正式接写。
+
+```sh
+mantis-hub db-mongo-return-catalog -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id" -mongo-content-key-file "$mongo_content_keys"
+```
+
+任务回执暂存后，核对 PostgreSQL 的内容密钥账本和 MongoDB 的目标密钥登记。MongoDB 分别验证文档与图谱密钥。命令保留原租户授权版本作为切换审计，并核对当前共享记忆版本和目标搜索索引。已索引和待索引的源记录都按目标密钥核对。重复执行会验证目标正文、版本和搜索词项。源库和目标继续停写。
+
+全部阶段暂存后，使用相同的源 PostgreSQL 配置、目标 MongoDB 配置、两端密钥及图谱目录核验回迁。
+
+```sh
+mantis-hub db-mongo-return-ready -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id" -mongo-content-key-file "$mongo_content_keys" \
+  -mongo-graph-blob-dir "$mongo_target_graph_dir"
+```
+
+命令重新读取冻结的 PostgreSQL 数据和 MongoDB 原预约目标。任一暂存阶段缺失、仍有待转换数据、内容漂移或出现额外回执都阻止核验。成功报告包含目标摘要和各集合条数。读取报告期间及之后，两端继续停写。
+
 ### PostgreSQL 备份和恢复
 
 使用与数据库兼容的 `pg_dump`、`pg_restore` 和 `psql`。备份覆盖源数据库的整个 `mantis` schema 及其加密图谱。源 Hub 有图谱时，从同一共享目录提供 `MANTIS_GRAPH_BLOB_DIR`。恢复时选择独立且没有 `mantis` schema 的目标数据库，并提供匹配的 `MANTIS_CONTENT_KEY_FILE`。密钥配置独立保存。备份包记录密钥校验标签。

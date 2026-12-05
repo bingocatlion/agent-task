@@ -30,9 +30,6 @@ func (rows *mongoArchiveRows) projectRuntime(ctx context.Context) ([]RuntimeArch
 			rules := row.RuleVars
 			project.RuleVariables = &storage.RuntimeArchiveRuleVariables{Name: rules.Name, Raw: rules.Raw, Revision: rules.Revision}
 		}
-		if row.RunnerPolicy != nil {
-			rows.unmapped["projects.runner_policy"]++
-		}
 		projects[id] = project
 	}
 	if err := rows.projectRepositoriesAndPlans(ctx, projects); err != nil {
@@ -251,9 +248,6 @@ func (rows *mongoArchiveRows) projectSubmissions(ctx context.Context) ([]storage
 func (rows *mongoArchiveRows) countUnmappedTaskState(task taskDocument) {
 	if task.Recovery != nil {
 		rows.unmapped["tasks.recovery"]++
-	}
-	if task.Runner != nil || task.RunnerRetry {
-		rows.unmapped["tasks.runner"]++
 	}
 }
 

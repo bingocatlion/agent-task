@@ -63,12 +63,11 @@ func (rows *mongoArchiveRows) projectDocuments(ctx context.Context, archive *Run
 			return errors.New("MongoDB archive document receipt has invalid coordinates or metadata")
 		}
 		document, found := rows.documents[documentKey(key.Scope, meta.DocumentRef)]
-		meta.Created = meta.Created.UTC()
 		principal := meta.Author
 		if principal == archiveOwner {
 			principal = "@owner"
 		}
-		if !found || meta != document.Meta || key.Principal != principal {
+		if !found || !sameDocumentReceiptMetadata(meta, document.Meta) || key.Principal != principal {
 			return errors.New("MongoDB archive document receipt does not match its original revision")
 		}
 		archive.documentReceipts = append(archive.documentReceipts, storage.RuntimeArchiveReceipt{

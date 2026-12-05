@@ -60,7 +60,7 @@ func scyllaRuntimeStageImage(image storage.RuntimeArchive) ([]storage.CutoverTab
 	if err != nil {
 		return nil, err
 	}
-	runner, err := scyllaStageRunner(image)
+	runner, err := runtimeStageRunner(image)
 	if err != nil {
 		return nil, err
 	}

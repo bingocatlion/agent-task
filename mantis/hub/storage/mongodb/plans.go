@@ -111,8 +111,9 @@ func (s *Store) publishChecklist(ctx context.Context, project *projectState, aut
 	fields := bson.D{{Key: "goal", Value: plan.Goal}, {Key: "updated_at", Value: plan.Updated},
 		{Key: "repository_id", Value: plan.Binding.RepositoryID}, {Key: "source_sha256", Value: plan.Binding.SourceSHA256},
 		{Key: "import_version", Value: plan.ImportVersion + 1}}
-	if _, err := s.db.Collection(planCollection).UpdateByID(ctx, plan.ID, bson.D{{Key: "$set", Value: fields}},
-		options.UpdateOne().SetUpsert(true)); err != nil {
+	update := bson.D{{Key: "$set", Value: fields},
+		{Key: "$unset", Value: bson.D{{Key: planUpdatedSubmillisField, Value: ""}}}}
+	if _, err := s.db.Collection(planCollection).UpdateByID(ctx, plan.ID, update, options.UpdateOne().SetUpsert(true)); err != nil {
 		return nil, err
 	}
 	return changes.tasks, s.appendLeaseEvent(ctx, project, "", author, "plan_imported", "")
@@ -318,7 +319,7 @@ func (s *Store) ListRuntimePlans(ctx context.Context, key storage.ProjectKey, cr
 		if change != "" {
 			filter = append(filter, bson.E{Key: "_id.change", Value: change})
 		}
-		query := options.Find().SetSort(bson.D{{Key: "updated_at", Value: -1}, {Key: "_id.change", Value: 1}})
+		query := options.Find().SetSort(bson.D{{Key: "updated_at", Value: -1}, {Key: planUpdatedSubmillisField, Value: -1}, {Key: "_id.change", Value: 1}})
 		cursor, err := s.db.Collection(planCollection).Find(ctx, filter, query)
 		if err != nil {
 			return nil, err

@@ -202,10 +202,19 @@ func finishRunnerObservation(ctx context.Context, tx pgx.Tx, ref storage.RunnerD
 		if d.Status == "succeeded" {
 			status = "review"
 		}
-		if _, err := tx.Exec(ctx, `UPDATE mantis.tasks SET status=$4,submitted_by=$5,holder_id=NULL,claim_digest=NULL,
+		var revision int64
+		if err := tx.QueryRow(ctx, `UPDATE mantis.tasks SET status=$4,
+			submitted_by=CASE WHEN $4='review' THEN $5 ELSE submitted_by END,holder_id=NULL,claim_digest=NULL,
 			lease_until=NULL,version=version+1,submission_revision=submission_revision+CASE WHEN $4='review' THEN 1 ELSE 0 END
-			WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, ref.Tenant, ref.Project, d.TaskID, status, d.agent); err != nil {
+			WHERE tenant_id=$1 AND project_id=$2 AND id=$3 RETURNING submission_revision`,
+			ref.Tenant, ref.Project, d.TaskID, status, d.agent).Scan(&revision); err != nil {
 			return err
+		}
+		if status == "review" {
+			access := storage.TaskAccess{ProjectKey: ref.ProjectKey, TaskID: d.TaskID}
+			if err := saveMongoReturnSubmissionCredential(ctx, tx, access, d.agent, d.credential, revision); err != nil {
+				return err
+			}
 		}
 	}
 	cursor, err := appendTaskEvent(ctx, tx, ref.ProjectKey, d.TaskID, d.agent, kind, status, now)

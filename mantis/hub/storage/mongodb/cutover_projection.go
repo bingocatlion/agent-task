@@ -31,7 +31,8 @@ func (archive RuntimeArchive) VerifyCutoverContentKeys(ctx context.Context, keys
 // Storage-specific state remains explicit until it can be imported losslessly.
 func (archive RuntimeArchive) CutoverProjection(observed time.Time, keys *storage.ContentKeyring) storage.RuntimeArchive {
 	image := storage.RuntimeArchive{Tenant: archive.Tenant, CatalogVersion: archive.CatalogVersion,
-		Authority: archive.Authority, CommittedAt: observed, Unmapped: make(map[string]int, len(archive.Unmapped)),
+		Authority: archive.Authority, Registrations: archive.Registrations, Runner: archive.Runner,
+		CommittedAt: observed, Unmapped: make(map[string]int, len(archive.Unmapped)),
 		Execution: storage.RuntimeArchiveExecution{Leases: archive.Leases, ClaimReceipts: archive.ClaimReceipts,
 			PendingWritebacks: archive.PendingWritebacks, Writebacks: archive.WritebackReceipts},
 		Preferences: archive.Preferences, LegacyRules: archive.LegacyRules,

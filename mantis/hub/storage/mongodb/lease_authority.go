@@ -36,13 +36,15 @@ func (s *Store) workerCredentialDeadline(ctx context.Context, project projectSta
 
 func (s *Store) workerCredentialDeadlineDigest(ctx context.Context, project projectState, digest string) (time.Time, error) {
 	token := credentialID{Tenant: project.ID.Tenant, Digest: digest}
-	var record struct {
-		Expires time.Time `bson:"expires_at"`
-	}
+	var record credentialDocument
+	query := options.FindOne().SetProjection(bson.D{{Key: "expires_at", Value: 1}, {Key: expiryBeforeMillisField, Value: 1}})
 	err := s.db.Collection(credentialCollection).FindOne(ctx, bson.D{
 		{Key: "_id", Value: token}, {Key: "expires_at", Value: bson.D{{Key: "$gt", Value: project.LeaseClock}}},
-	}, options.FindOne().SetProjection(bson.D{{Key: "expires_at", Value: 1}})).Decode(&record)
-	return record.Expires, missingAuthority(err)
+	}, query).Decode(&record)
+	if err != nil {
+		return time.Time{}, missingAuthority(err)
+	}
+	return exactAuthorityTime(record.Expires, record.ExpiresBeforeMillisecond)
 }
 
 // validateTaskAccess checks the address and presence of an Agent credential before a transaction.

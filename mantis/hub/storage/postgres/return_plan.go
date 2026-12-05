@@ -24,19 +24,15 @@ var protectedReturnProjections = []protectedReturnProjection{
 		`SELECT project_id,change_key,task_id,name,version,media_type,author,created_at,content_size,content_domain,content
 		FROM mantis.plan_documents WHERE tenant_id=$1 ORDER BY project_id,change_key,task_id,name,version`}, returnDocument},
 	{"plan_previews", returnProjection{"bundle_imports", "project change_key id expected_version fingerprint payload preview created repository_id source_commit published_version result payload_protected",
-		`SELECT project_id,change_key,id,expected_version,fingerprint,payload,view,created_at,
-		COALESCE(repository_id,''),COALESCE(source_commit,''),published_version,result
-		FROM mantis.plan_previews WHERE tenant_id=$1 ORDER BY project_id,change_key,id`}, returnPreview},
+		returnPlanPreviewQuery}, returnPreview},
 	{"plan_stages", returnProjection{"bundle_stages", "project change_key id expected_version manifest preview_id",
-		`SELECT project_id,change_key,id,expected_version,manifest,preview_id
-		FROM mantis.plan_stages WHERE tenant_id=$1 ORDER BY project_id,change_key,id`}, returnPlanStage},
+		returnPlanStageQuery}, returnPlanStage},
 	{"plan_stage_files", returnProjection{"bundle_stage_files", "stage_id path content content_protected",
 		`SELECT f.project_id,f.change_key,f.stage_id,f.path,f.content,s.manifest FROM mantis.plan_stage_files f
 		JOIN mantis.plan_stages s ON (s.tenant_id,s.project_id,s.change_key,s.id)=(f.tenant_id,f.project_id,f.change_key,f.stage_id)
 		WHERE f.tenant_id=$1 ORDER BY f.project_id,f.change_key,f.stage_id,f.path`}, returnStageFile},
 	{"plan_import_conflicts", returnProjection{"bundle_import_conflicts", "project change_key id phase source_id code message message_ciphertext last_seen reviewed_at reviewed_by",
-		`SELECT project_id,change_key,id,phase,source_id,code,message,message_ciphertext,last_seen,reviewed_at,reviewed_by
-		FROM mantis.plan_import_conflicts WHERE tenant_id=$1 ORDER BY project_id,change_key,id`}, returnPlanConflict},
+		returnPlanConflictQuery}, returnPlanConflict},
 }
 
 func returnPlanConflict(keys returnContentKeys, row pgx.Rows) ([]any, error) {

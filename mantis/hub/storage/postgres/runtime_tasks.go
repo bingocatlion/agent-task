@@ -16,12 +16,16 @@ priority,attempt,version,lease_generation,submission_revision,human_only,lease_u
 
 func scanRuntimeTask(row pgx.Row) (storage.RuntimeTask, error) {
 	var out storage.RuntimeTask
-	err := row.Scan(&out.ID, &out.Project, &out.Change, &out.Key, &out.Title, &out.Status, &out.Source, &out.Description,
-		&out.Holder, &out.SyncStatus, &out.Priority, &out.Attempt, &out.Version, &out.Generation, &out.Revision, &out.HumanOnly, &out.LeaseUntil, &out.Labels)
+	err := row.Scan(runtimeTaskScanTargets(&out)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, claimFault("NOT_FOUND", "Task not found.")
 	}
 	return out, err
+}
+
+func runtimeTaskScanTargets(out *storage.RuntimeTask) []any {
+	return []any{&out.ID, &out.Project, &out.Change, &out.Key, &out.Title, &out.Status, &out.Source, &out.Description,
+		&out.Holder, &out.SyncStatus, &out.Priority, &out.Attempt, &out.Version, &out.Generation, &out.Revision, &out.HumanOnly, &out.LeaseUntil, &out.Labels}
 }
 
 func runtimeReadAccess(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) (int64, error) {

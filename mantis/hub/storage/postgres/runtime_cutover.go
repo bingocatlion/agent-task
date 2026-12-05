@@ -72,7 +72,7 @@ func readCutoverTarget(ctx context.Context, q catalog, version int) (storage.Cut
 	out.Phase = "staged"
 	if mongoID != nil || mongoDigest != nil || mongoVersion != nil {
 		if mongoID == nil || mongoDigest == nil || mongoVersion == nil || scyllaRoot != nil || scyllaRevision != nil || scyllaVersion != nil ||
-			len(scyllaSeal) != 0 || returnEpoch != nil || !identifier.MatchString(out.TargetID) {
+			len(scyllaSeal) != 0 || (returnEpoch != nil && version < mongoReturnFreezeVersion) || !identifier.MatchString(out.TargetID) {
 			return out, errors.New("PostgreSQL target has incomplete or conflicting MongoDB source coordinates")
 		}
 		origin := storage.MongoCutoverSource{SourceID: *mongoID, TenantSHA256: *mongoDigest, CatalogVersion: *mongoVersion, Epoch: source.Epoch}
@@ -114,6 +114,9 @@ func readCutoverTarget(ctx context.Context, q catalog, version int) (storage.Cut
 			return out, err
 		}
 		out.MongoSeal = &seal
+		if returnEpoch != nil && (*returnEpoch <= seal.SealedEpoch || len(returnSeal) != 0) {
+			return out, errors.New("PostgreSQL MongoDB return has a stale epoch or conflicting target seal")
+		}
 		if out.TargetID != out.Activation.TargetID {
 			out.Phase = "copy-frozen"
 		}
@@ -124,7 +127,7 @@ func readCutoverTarget(ctx context.Context, q catalog, version int) (storage.Cut
 		}
 		out.PostgresReturn = &storage.CutoverReturn{TargetID: *returnedID, Tenant: out.Tenant, CutoverID: *returnID,
 			Epoch: *returnEpoch, Phase: *returnPhase, ChangedAt: returnChangedAt.UTC(), Actor: *returnActor}
-		if *returnPhase == "frozen" {
+		if *returnPhase == "frozen" && out.Phase != "copy-frozen" {
 			out.Phase = "return-frozen"
 		}
 	}

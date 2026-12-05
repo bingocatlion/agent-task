@@ -19,12 +19,12 @@ type archiveMongoRuleSyncEvent struct {
 }
 
 // projectRuleSync binds current workspace state to its complete original confirmation history.
-func (rows *mongoArchiveRows) projectRuleSync(ctx context.Context, image *RuntimeArchive) error {
+func (rows *mongoArchiveRows) projectRuleSync(ctx context.Context, image *RuntimeArchive, eventPrecision time.Duration) error {
 	events := make(map[archiveMongoRuleSyncEvent]int)
 	for _, project := range image.Projects {
 		for _, event := range project.Events {
 			if event.Kind == "rule.synced" {
-				events[archiveMongoRuleSyncEvent{project.Project.ID, event.Actor, event.Status, event.At.UTC()}]++
+				events[archiveMongoRuleSyncEvent{project.Project.ID, event.Actor, event.Status, event.At.UTC().Truncate(eventPrecision)}]++
 			}
 		}
 	}
@@ -39,7 +39,7 @@ func (rows *mongoArchiveRows) projectRuleSync(ctx context.Context, image *Runtim
 			return err
 		}
 		id := makeRuleSyncID(key.Scope, key.Principal, row.RuleSyncScope)
-		event := archiveMongoRuleSyncEvent{row.Project, row.Principal, row.Target, row.SyncedAt}
+		event := archiveMongoRuleSyncEvent{row.Project, row.Principal, row.Target, row.SyncedAt.Truncate(eventPrecision)}
 		if events[event] < 1 {
 			return errors.New("MongoDB archive workspace confirmation has no original event")
 		}
@@ -62,7 +62,7 @@ func (rows *mongoArchiveRows) projectRuleSync(ctx context.Context, image *Runtim
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		state.Value.SyncedAt = state.Value.SyncedAt.UTC()
+		state.Value.SyncedAt = ruleTime(state.Value.SyncedAt, state.SyncedSubmillis)
 		series := history[id]
 		if !state.valid() || len(series) == 0 || int64(len(series)) != state.Value.Revision {
 			return errors.New("MongoDB archive workspace state has incomplete confirmation history")

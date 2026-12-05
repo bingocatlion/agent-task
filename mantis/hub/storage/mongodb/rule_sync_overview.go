@@ -33,7 +33,7 @@ func (s *Store) listRuleSyncReceipts(ctx context.Context, p projectID, actor sto
 	if !actor.Owner {
 		filter = append(filter, bson.E{Key: "_id.principal", Value: actor.ID})
 	}
-	sort := bson.D{{Key: "value.syncedat", Value: -1}, {Key: "_id.repository", Value: 1}, {Key: "_id.principal", Value: 1},
+	sort := bson.D{{Key: "value.syncedat", Value: -1}, {Key: "synced_submillis", Value: -1}, {Key: "_id.repository", Value: 1}, {Key: "_id.principal", Value: 1},
 		{Key: "_id.machine", Value: 1}, {Key: "_id.workspace", Value: 1}, {Key: "_id.target", Value: 1}}
 	query := options.Find().SetSort(sort).SetLimit(ruleSyncOverviewLimit)
 	rows, err := findRuntimeRows[ruleSyncDocument](ctx, s.db.Collection(ruleSyncCollection), filter, query)
@@ -48,7 +48,7 @@ func (s *Store) listRuleSyncReceipts(ctx context.Context, p projectID, actor sto
 		if row.ID.Scope != p || !row.valid() || (!actor.Owner && row.ID.Principal != actor.ID) {
 			return nil, errors.New("MongoDB returned an invalid or foreign workspace receipt")
 		}
-		row.Value.SyncedAt = row.Value.SyncedAt.UTC()
+		row.Value.SyncedAt = ruleTime(row.Value.SyncedAt, row.SyncedSubmillis)
 		out = append(out, row.Value)
 	}
 	return out, nil

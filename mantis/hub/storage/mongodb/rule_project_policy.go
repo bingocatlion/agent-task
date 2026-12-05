@@ -31,11 +31,12 @@ type ruleOverrideID struct {
 }
 
 type ruleOverrideDocument struct {
-	ID         ruleOverrideID       `bson:"_id"`
-	Version    int                  `bson:"version"`
-	Author     string               `bson:"author"`
-	ModifiedAt time.Time            `bson:"modified_at"`
-	Value      storage.RuleOverride `bson:"value"`
+	ID                ruleOverrideID       `bson:"_id"`
+	Version           int                  `bson:"version"`
+	Author            string               `bson:"author"`
+	ModifiedAt        time.Time            `bson:"modified_at"`
+	Value             storage.RuleOverride `bson:"value"`
+	ModifiedSubmillis int                  `bson:"modified_submillis,omitempty"`
 }
 
 // ReadRuntimeRuleVariables returns the Owner's current project variable revision.
@@ -216,7 +217,7 @@ func (row ruleOverrideDocument) valid() bool {
 	in := row.Value
 	return row.Version >= 1 && row.Version == in.Version && in.Project == row.ID.Scope.Project && in.RepositoryID == row.ID.Repository &&
 		in.LogicalPath == row.ID.Path && in.Target == row.ID.Target && in.ExpectedVersion == nil && in.Template != nil &&
-		row.Author != "" && !row.ModifiedAt.IsZero() && validRuleOverrideBody(in.MergeMode, in.Body)
+		row.Author != "" && !row.ModifiedAt.IsZero() && validRuleSubmillis(row.ModifiedSubmillis) && validRuleOverrideBody(in.MergeMode, in.Body)
 }
 
 func (s *Store) saveRuleOverride(ctx context.Context, row ruleOverrideDocument, prior int) error {

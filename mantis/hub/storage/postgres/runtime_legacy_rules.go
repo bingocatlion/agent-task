@@ -64,14 +64,16 @@ func readRuntimeLegacyRules(ctx context.Context, tx pgx.Tx, key storage.ProjectK
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storage.Rule, error) {
-		var rule storage.Rule
-		var body []byte
-		err := row.Scan(&rule.Slug, &rule.Version, &body, &rule.Author, &rule.Created)
-		rule.Body = string(body)
-		rule.Created = rule.Created.UTC()
-		return rule, err
-	})
+	return pgx.CollectRows(rows, readRuntimeLegacyRuleRow)
+}
+
+func readRuntimeLegacyRuleRow(row pgx.CollectableRow) (storage.Rule, error) {
+	var rule storage.Rule
+	var body []byte
+	err := row.Scan(&rule.Slug, &rule.Version, &body, &rule.Author, &rule.Created)
+	rule.Body = string(body)
+	rule.Created = rule.Created.UTC()
+	return rule, err
 }
 
 func readRuntimeLegacyRuleReferences(ctx context.Context, tx pgx.Tx, key storage.ProjectKey) ([]storage.RuleVersionReference, error) {

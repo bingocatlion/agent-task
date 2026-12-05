@@ -52,6 +52,10 @@ func run(ctx context.Context, args []string) error {
 		return databaseMongoFreeze(ctx, args[1:], os.Stdout)
 	case "db-mongo-inspect":
 		return inspectMongoArchive(ctx, args[1:], os.Stdout)
+	case "db-mongo-return-inspect", "db-mongo-return-reserve", "db-mongo-return-stage", "db-mongo-return-authority", "db-mongo-return-reviews", "db-mongo-return-history",
+		"db-mongo-return-documents", "db-mongo-return-memory", "db-mongo-return-files", "db-mongo-return-refs", "db-mongo-return-graphs", "db-mongo-return-plans", "db-mongo-return-legacy-rules", "db-mongo-return-rules", "db-mongo-return-registrations",
+		"db-mongo-return-runner", "db-mongo-return-control-receipts", "db-mongo-return-task-receipts", "db-mongo-return-catalog", "db-mongo-return-ready":
+		return databaseMongoReturn(ctx, args[0], args[1:], os.Stdout)
 	case "db-mongo-stage":
 		return databaseMongoStage(ctx, args[1:], os.Stdout)
 	case "db-mongo-ready", "db-mongo-seal", "db-mongo-activate":

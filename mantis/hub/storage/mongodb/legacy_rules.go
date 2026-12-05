@@ -89,6 +89,7 @@ func (s *Store) advanceLegacyRule(ctx context.Context, id legacyRuleID) (legacyR
 			bson.D{{Key: "$ifNull", Value: bson.A{"$version", int64(0)}}}, int64(1),
 		}}}},
 		{Key: "created_at", Value: "$$NOW"},
+		{Key: knowledgeCreatedSubmillisField, Value: "$$REMOVE"},
 	}}}}
 	query := options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After)
 	err := s.db.Collection(legacyRuleHeadCollection).FindOneAndUpdate(ctx, bson.D{{Key: "_id", Value: id}}, update, query).Decode(&head)

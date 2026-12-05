@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import {seedRunnerCutover, startRunnerCutoverPlatform, verifyRunnerCutover} from './mongo-runner-cutover.mjs'
 
 assert.equal(process.argv.length, 4, 'Usage: node e2e/mantis/mongodb-tls-fault.mjs <mongod> <mantis-hub>')
 const [embedded, binary] = process.argv.slice(2).map(path => resolve(path))
@@ -16,6 +17,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 const childProcesses = []
 const work = mkdtempSync(join(tmpdir(), 'mantis-mongodb-tls-'))
 let passed = false
+let runnerPlatform
 
 async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAdmin) {
   const tenant = env.MANTIS_TENANT_ID
@@ -104,7 +106,9 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       expected_version: 0, default_branch: 'main', branches: [{name: 'main', commit: head}]})
     await api(first, '/graphs/builds', owner, {project, repository_id: repo.id, branch: 'main',
       expected_commit: head, indexer_version: 'cutover-fixture', index_config_sha256: digest('graph fixture configuration')})
-    await api(first, '/agents/enrollment', owner, {project, name: 'Deferred enrollment fixture', scope: 'read'})
+    await api(first, '/dispatches/bindings', owner, {project, base_url: 'https://fixture.invalid', platform_project: 'isolated',
+      workflow_id: 'fixture-workflow', runner_id: 'fixture-runner', enabled: false})
+    fixtureAdmin('insert-fixture-unmapped-receipt')
     const missingUpload = {project, change: 'pending-import-conflict'}
     const {stage_id} = await api(first, '/openspec/stages', owner, {bundle: {...missingUpload, files: {}},
       file_proofs: {'tasks.md': {sha256: digest('Pending checklist'), size: 17}}})
@@ -367,7 +371,9 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(stage.copied.repository_graph_builds, 1)
     assert.equal(stage.copied.plan_import_conflicts, 1)
     assert.equal(stage.deferred?.plan_import_conflicts, undefined)
-    assert.equal(stage.deferred?.agent_enrollments, 1)
+    assert.equal(stage.copied.runner_bindings, 1)
+    assert.equal(stage.deferred?.runner_bindings, undefined)
+    assert.equal(stage.deferred?.command_receipts, 1)
     assert.equal(sql(`SELECT string_agg(version::text || ':' || (payload->>'next_step'), ',' ORDER BY version)
       FROM mantis.task_checkpoint_versions`), '1:Resume after the checkpoint,2:Review the persisted evidence')
     assert.ok(stage.copied.projects >= 2 && stage.copied.tasks >= 1 && stage.copied.agent_tokens >= 2)
@@ -706,7 +712,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     return {following, status}
   }
 
-  async function seedPlanCutover(source, owner, project) {
+  async function seedPlanCutover(source, owner, project, prefix = '') {
     const applyInput = (change, preview) => ({project, change, import_id: preview.import_id,
       manifest_sha256: preview.manifest_sha256, expected_plan_version: preview.expected_plan_version})
     const proof = content => ({size: Buffer.byteLength(content), sha256: createHash('sha256').update(content).digest('hex')})
@@ -719,16 +725,16 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       for (const path of uploaded) await api(source, '/openspec/stages/files', owner, file(path))
       return {ref, input, file}
     }
-    const publishedChange = 'published-cutover-plan'
+    const publishedChange = prefix + 'published-cutover-plan'
     const completed = await stage(publishedChange, {'tasks.md': '# Plan\n- [ ] 1.1 Preserve the original publication\n'}, ['tasks.md'])
     const completedView = await api(source, '/openspec/stages/preview', owner, completed.ref)
     const originalApply = applyInput(publishedChange, completedView)
     const publication = await api(source, '/openspec/import/apply', owner, originalApply)
-    const partial = await stage('staged-cutover-plan', {
+    const partial = await stage(prefix + 'staged-cutover-plan', {
       'tasks.md': '# Plan\n- [ ] 1.1 Resume the original upload\n',
       'design.md': '# Retain the manifest and completed parts\n',
     }, ['tasks.md'])
-    const draft = {project, change: 'preview-cutover-plan',
+    const draft = {project, change: prefix + 'preview-cutover-plan',
       files: {'tasks.md': '# Plan\n- [ ] 1.1 Apply the frozen preview\n'}}
     const draftView = await api(source, '/openspec/import/preview', owner, draft)
     return {completed, completedView, originalApply, publication, partial, draft, draftView, applyInput}
@@ -754,6 +760,66 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     return {pendingPath, reviewedPath, apply, review, badApply, reviewInput, pending, reviewed, audit}
   }
 
+  async function seedRegistrationCutover(source, owner, project, prefix = '') {
+    const route = '/agents/registrations', inbox = `/projects/${project}/registrations`
+    const invite = approval => api(source, '/agents/enrollment' + (approval ? '/approval' : ''), owner, {project, scope: 'read'})
+    const unused = await invite(false), consumed = await invite(false)
+    await api(source, '/agents/enroll', '', {code: consumed.code, name: 'Already enrolled'})
+    const submit = async (key, name, decision) => {
+      const {code} = await invite(true)
+      const input = {code, name, proof: randomBytes(32).toString('hex'), request_id: `${prefix}register-${key}`}
+      const result = await api(source, route, '', input)
+      const decisionPath = `${inbox}/${result.registration_id}/decision`
+      const decisionInput = {decision, request_id: `${prefix}decide-${key}`}
+      const decisionResult = decision ? await api(source, decisionPath, owner, decisionInput) : null
+      const claim = {...result, proof: input.proof, request_id: `${prefix}claim-${key}`}
+      const agent = decision === 'approve' ? await api(source, `${route}/claim`, '', claim) : null
+      return {input, result, claim, agent, decisionPath, decisionInput, decisionResult}
+    }
+    const pending = await submit('pending', 'Pending handoff registration')
+    const claimed = await submit('claimed', 'Claimed registration', 'approve')
+    const rotated = await submit('rotated', 'Registration with a superseded token', 'approve')
+    const active = await api(source, `/agents/${rotated.agent.agent_id}/credentials/rotate`, owner,
+      {request_id: `${prefix}rotate-migrating-enrollment`, lifetime_seconds: 3600})
+    const rejected = await submit('rejected', 'Rejected registration', 'reject')
+    await api(source, `${route}/claim`, '', rotated.claim, 409)
+    const history = await api(source, inbox, owner)
+    return {route, inbox, unused, consumed, pending, claimed, rotated, rejected, active, history}
+  }
+
+  async function verifyRegistrationCutover(target, owner, worker, project, registration) {
+    const {route, inbox, unused, consumed, pending, claimed, rotated, rejected, active, history} = registration
+    assert.deepEqual(await api(target, inbox, owner), history)
+    await api(target, inbox, worker.token, undefined, 403)
+    await api(target, pending.decisionPath, worker.token, {decision: 'approve'}, 403)
+    const snapshot = `/projects/${project}/snapshot`
+    const cursor = (await api(target, snapshot, owner)).event_cursor
+    for (const {input, result} of [pending, claimed, rotated, rejected]) {
+      assert.deepEqual(await api(target, route, '', input), result)
+    }
+    for (const {decisionPath, decisionInput, decisionResult} of [claimed, rotated, rejected]) {
+      assert.deepEqual(await api(target, decisionPath, owner, decisionInput), decisionResult)
+    }
+    assert.deepEqual(await api(target, `${route}/claim`, '', claimed.claim), claimed.agent)
+    await api(target, route, '', {...pending.input, name: 'Changed registration'}, 409)
+    await api(target, claimed.decisionPath, owner, {...claimed.decisionInput, decision: 'reject'}, 409)
+    await api(target, `${route}/claim`, '', {...claimed.claim, proof: randomBytes(32).toString('hex')}, 401)
+    await api(target, `${route}/claim`, '', rotated.claim, 409)
+    await api(target, `${route}/claim`, '', rejected.claim, 409)
+    await api(target, '/whoami', rotated.agent.token, undefined, 401)
+    assert.equal((await api(target, '/whoami', active.token)).agent_id, rotated.agent.agent_id)
+    assert.equal((await api(target, snapshot, owner)).event_cursor, cursor)
+    await api(target, '/agents/enroll', '', {code: consumed.code, name: 'Try consumed invitation'}, 401)
+    const direct = await api(target, '/agents/enroll', '', {code: unused.code, name: 'Activate migrated invitation'})
+    assert.equal((await api(target, '/whoami', direct.token)).scope, 'read')
+    await api(target, '/agents/enroll', '', {code: unused.code, name: 'Retry direct invitation'}, 401)
+    await api(target, pending.decisionPath, owner, {decision: 'approve', request_id: 'approve-migrated-pending'})
+    const approved = await api(target, `${route}/claim`, '', pending.claim)
+    assert.equal(approved.agent_id, pending.result.registration_id)
+    assert.deepEqual(await api(target, `${route}/claim`, '', pending.claim), approved)
+    return await api(target, inbox, owner)
+  }
+
   async function verifyReadyTarget() {
     const readyTenant = 'ready-check-team', readyProject = 'ready-project', readyOperation = 'ready-operation'
     const owner = randomBytes(24).toString('hex')
@@ -764,7 +830,9 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       mkdirSync(directory, {mode: 0o700})
       return directory
     }
-    const sourceEnv = {...env, MANTIS_TENANT_ID: readyTenant, MANTIS_OWNER_TOKEN: owner}
+    runnerPlatform = await startRunnerCutoverPlatform()
+    const sourceEnv = {...env, MANTIS_TENANT_ID: readyTenant, MANTIS_OWNER_TOKEN: owner,
+      MANTIS_LOOPFORGE_URL: runnerPlatform.url, MANTIS_LOOPFORGE_TOKEN: randomBytes(32).toString('hex')}
     const readyEnv = {...sourceEnv, MANTIS_CONTENT_KEY_FILE: targetKey, MANTIS_POSTGRES_DSN: process.env.MANTIS_MONGO_READY_POSTGRES_DSN,
       MANTIS_GRAPH_BLOB_DIR: graphStore('ready-postgres-graphs')}
     const source = await boot('audit', readyTenant, 'mongodb', sourceEnv)
@@ -772,6 +840,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const worker = await api(source, '/agents', owner, {project: readyProject, name: 'Existing migration worker', scope: 'write'})
     const reviewProject = 'migrated-review-scope'
     await api(source, '/projects', owner, {id: reviewProject})
+    const runner = await seedRunnerCutover(api, source, owner, reviewProject, runnerPlatform)
     const grantPath = `/agents/${worker.agent_id}/project-grants/${reviewProject}`
     const credentialPath = `/agents/${worker.agent_id}/credentials`
     const grant = await api(source, grantPath, owner, {scope: 'read', expected_version: 0}, 200, 'PUT')
@@ -806,6 +875,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual([firstDoc.version, latestDoc.version, taskDoc.version], [1, 2, 1])
     const openSpec = await seedPlanCutover(source, owner, readyProject)
     const planConflicts = await seedPlanConflictCutover(source, owner, readyProject, openSpec)
+    const registration = await seedRegistrationCutover(source, owner, readyProject)
     const memoryRef = {project: readyProject, scope: 'project', key: 'cutover/repair-guide'}
     const firstMemory = {...memoryRef, body: 'Retired original guidance', request_id: 'memory-before-first', expected_version: 0}
     await api(source, '/memory', worker.token, firstMemory)
@@ -882,6 +952,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(inspected.plan_stages, 2)
     assert.equal(inspected.plan_bundle_parts, 6)
     assert.equal(inspected.plan_import_conflicts, 2)
+    assert.equal(inspected.agent_enrollments, 6)
+    assert.equal(inspected.agent_registrations, 4)
+    assert.equal(inspected.registration_receipts, 9)
+    assert.equal(inspected.runner_bindings, 2)
+    assert.equal(inspected.runner_auto_policies, 1)
+    assert.equal(inspected.runner_dispatches, 5)
+    assert.equal(inspected.unmapped?.['tasks.runner_retry_state'], undefined)
     assert.equal(inspected.memory_versions, 12)
     assert.equal(inspected.legacy_rule_versions, 3)
     assert.equal(inspected.legacy_rule_bindings, 3)
@@ -903,7 +980,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(inspected.graph_content_keys, 1)
     assert.equal(inspected.graph_publication_receipts, 3)
     assert.equal(inspected.agent_presence, 1)
-    const previousConflictHub = process.env.MANTIS_MONGO_CONFLICTS_PREVIOUS_HUB
+    const previousRunnerRetryHub = process.env.MANTIS_MONGO_RUNNER_RETRY_PREVIOUS_HUB
+    const previousRunnerHub = previousRunnerRetryHub ?? process.env.MANTIS_MONGO_RUNNER_PREVIOUS_HUB
+    const previousRegistrationHub = previousRunnerHub ?? process.env.MANTIS_MONGO_REGISTRATIONS_PREVIOUS_HUB
+    const previousConflictHub = previousRegistrationHub ?? process.env.MANTIS_MONGO_CONFLICTS_PREVIOUS_HUB
     const previousGraphHub = previousConflictHub ?? process.env.MANTIS_MONGO_GRAPHS_PREVIOUS_HUB
     const previousPlanHub = previousGraphHub ?? process.env.MANTIS_MONGO_PLANS_PREVIOUS_HUB
     const previousModernHub = previousPlanHub ?? process.env.MANTIS_MONGO_RULES_PREVIOUS_HUB
@@ -918,7 +998,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       execFileSync(previousActivationHub, ['init', '-driver', 'postgres'], options)
       priorStage = JSON.parse(execFileSync(previousActivationHub, ['db-mongo-stage', ...(previousDocumentHub ? base : originalFlags)], options))
       priorVersion = JSON.parse(execFileSync(previousActivationHub, ['db-status', '-driver', 'postgres'], options))
-      assert.ok([47, 48, 49, 50].includes(priorVersion.version))
+      assert.ok([47, 48, 49, 50, 51].includes(priorVersion.version))
       assert.equal(priorStage.deferred?.['projects.lease_clock'], priorVersion.version === 47 ? 2 : undefined)
       assert.equal(priorStage.deferred['project_grants.credential_epoch'], priorVersion.version < 49 ? 1 : undefined)
       assert.equal(priorStage.deferred['credentials.grant_epoch'], priorVersion.version < 49 ? 1 : undefined)
@@ -926,7 +1006,14 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal(priorStage.deferred.plan_content_keys, previousMemoryHub ? undefined : previousDocumentHub ? 1 : 2)
       const priorReceipts = previousPlanHub ? 0 : previousModernHub ? 4 : previousRetentionHub ? 6 :
         previousFilesHub ? 7 : previousMemoryHub ? 12 : previousDocumentHub ? 19 : 22
-      assert.equal(priorStage.deferred.command_receipts, previousConflictHub ? undefined : priorReceipts + 3)
+      assert.equal(priorStage.deferred.command_receipts, previousRunnerHub ? undefined : 9 + (previousConflictHub ? 0 : priorReceipts + 3))
+      assert.equal(priorStage.deferred.agent_enrollments, previousRunnerHub ? undefined : 6)
+      assert.equal(priorStage.deferred.agent_registrations, previousRunnerHub ? undefined : 4)
+      assert.equal(priorStage.deferred.runner_bindings, previousRunnerRetryHub ? undefined : 2)
+      assert.equal(priorStage.deferred.runner_dispatches, previousRunnerRetryHub ? undefined : 5)
+      assert.equal(priorStage.deferred['projects.runner_policy'], previousRunnerRetryHub ? undefined : 1)
+      assert.equal(priorStage.deferred['tasks.runner'], previousRunnerRetryHub ? undefined : 1)
+      assert.equal(priorStage.deferred['tasks.runner_retry_state'], previousRunnerRetryHub ? 1 : undefined)
       assert.equal(priorStage.deferred.memory_revisions, previousMemoryHub ? undefined : 12)
       assert.equal(priorStage.deferred.memory_heads, previousMemoryHub ? undefined : 7)
       assert.equal(priorStage.deferred.memory_file_conflicts, previousFilesHub ? undefined : 2)
@@ -952,7 +1039,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal(priorStage.deferred.repository_graph_targets, previousConflictHub ? undefined : 3)
       assert.equal(priorStage.deferred.repository_graph_snapshots, previousConflictHub ? undefined : 3)
       assert.equal(priorStage.deferred.repository_graph_content_keys, previousConflictHub ? undefined : 1)
-      assert.equal(priorStage.deferred.plan_import_conflicts, 2)
+      assert.equal(priorStage.deferred.plan_import_conflicts, previousRegistrationHub ? undefined : 2)
     }
     execFileSync(binary, ['init', '-driver', 'postgres'], options)
     if (priorVersion?.version === 47) {
@@ -1166,12 +1253,45 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       FOR EACH ROW EXECUTE FUNCTION mantis.fixture_fail_conflict_stage()`)
     denied(['db-mongo-stage', ...base], /SQLSTATE P0601/)
     assert.deepEqual(run(['db-cutover', 'target-status']), beforeDocuments)
-    assert.equal(sql('SELECT count(*) FROM mantis.plan_import_conflicts'), '0')
+    assert.equal(sql('SELECT count(*) FROM mantis.plan_import_conflicts'), previousRegistrationHub ? '2' : '0')
     sql('DROP TRIGGER fixture_fail_conflict_stage ON mantis.cutover_target_stage; DROP FUNCTION mantis.fixture_fail_conflict_stage()')
+    sql(`CREATE FUNCTION mantis.fixture_fail_registration_stage() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF (SELECT count(*) FROM mantis.agent_enrollments) <> 6
+          OR (SELECT count(*) FROM mantis.agent_registrations) <> 4
+          OR (SELECT count(*) FROM mantis.command_receipts WHERE kind IN ('registration-submit','registration-decision','registration-claim')) <> 9 THEN
+          RAISE EXCEPTION USING ERRCODE='P0612', MESSAGE='fixture did not reach the entire registration projection';
+        END IF;
+        RAISE EXCEPTION USING ERRCODE='P0611', MESSAGE='fixture failed the registration stage';
+      END $$;
+      CREATE TRIGGER fixture_fail_registration_stage BEFORE INSERT OR UPDATE ON mantis.cutover_target_stage
+      FOR EACH ROW EXECUTE FUNCTION mantis.fixture_fail_registration_stage()`)
+    denied(['db-mongo-stage', ...base], /SQLSTATE P0611/)
+    assert.deepEqual(run(['db-cutover', 'target-status']), beforeDocuments)
+    assert.equal(sql(`SELECT concat_ws(',',(SELECT count(*) FROM mantis.agent_enrollments),
+      (SELECT count(*) FROM mantis.agent_registrations),
+      (SELECT count(*) FROM mantis.command_receipts WHERE kind IN ('registration-submit','registration-decision','registration-claim')))`),
+    previousRunnerHub ? '6,4,9' : '0,0,0')
+    sql('DROP TRIGGER fixture_fail_registration_stage ON mantis.cutover_target_stage; DROP FUNCTION mantis.fixture_fail_registration_stage()')
+    sql(`CREATE FUNCTION mantis.fixture_fail_runner_stage() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF (SELECT count(*) FROM mantis.runner_bindings) <> 2 OR (SELECT count(*) FROM mantis.runner_auto_policies) <> 1
+          OR (SELECT count(*) FROM mantis.runner_dispatches) <> 5 THEN
+          RAISE EXCEPTION USING ERRCODE='P0622', MESSAGE='fixture did not reach all Runner projections';
+        END IF;
+        RAISE EXCEPTION USING ERRCODE='P0621', MESSAGE='fixture failed the Runner stage';
+      END $$;
+      CREATE TRIGGER fixture_fail_runner_stage BEFORE INSERT OR UPDATE ON mantis.cutover_target_stage
+      FOR EACH ROW EXECUTE FUNCTION mantis.fixture_fail_runner_stage()`)
+    denied(['db-mongo-stage', ...base], /SQLSTATE P0621/)
+    assert.deepEqual(run(['db-cutover', 'target-status']), beforeDocuments)
+    assert.equal(sql(`SELECT concat_ws(',',(SELECT count(*) FROM mantis.runner_bindings),
+      (SELECT count(*) FROM mantis.runner_auto_policies),(SELECT count(*) FROM mantis.runner_dispatches))`), previousRunnerRetryHub ? '2,1,5' : '0,0,0')
+    sql('DROP TRIGGER fixture_fail_runner_stage ON mantis.cutover_target_stage; DROP FUNCTION mantis.fixture_fail_runner_stage()')
     const stage = run(['db-mongo-stage', ...base])
     if (priorVersion) {
       const upgraded = run(['db-status', '-driver', 'postgres'])
-      assert.equal(upgraded.version, 51)
+      assert.equal(upgraded.version, 52)
       assert.deepEqual(upgraded.history.slice(0, priorVersion.version), priorVersion.history)
       assert.equal(stage.target_id, priorStage.target_id)
       assert.equal(stage.source_sha256, priorStage.source_sha256)
@@ -1185,6 +1305,15 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(stage.copied.plan_stages, 2)
     assert.equal(stage.copied.plan_stage_files, 1)
     assert.equal(stage.copied.plan_import_conflicts, 2)
+    assert.equal(stage.copied.agent_enrollments, 6)
+    assert.equal(stage.copied.agent_registrations, 4)
+    assert.equal(stage.copied.mongo_registration_receipts, 9)
+    assert.equal(stage.copied.runner_bindings, 2)
+    assert.equal(stage.copied.runner_auto_policies, 1)
+    assert.equal(stage.copied.runner_dispatches, 5)
+    if (previousRunnerRetryHub) assert.deepEqual(stage.copied, priorStage.copied)
+    assert.equal(sql('SELECT count(*) FROM mantis.runner_dispatch_outbox'), '0')
+    assert.equal(sql('SELECT count(*) FROM mantis.agent_enrollments WHERE used_at IS NOT NULL'), '5')
     assert.equal(sql(`SELECT (extract(epoch FROM reviewed_at)*1000)::bigint || ',' || reviewed_by
       FROM mantis.plan_import_conflicts WHERE ${reviewedFilter}`),
     `${Date.parse(planConflicts.audit.reviewed_at)},${planConflicts.audit.reviewed_by}`)
@@ -1235,6 +1364,30 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const ready = run(check)
     assert.equal(ready.phase, 'ready')
     assert.deepEqual(ready.stage, stage)
+    sql(`ALTER TABLE mantis.runner_dispatches DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.runner_dispatches SET run_id='wrong-run' WHERE request_id='${runner.succeeded.input.request_id}';
+      ALTER TABLE mantis.runner_dispatches ENABLE TRIGGER mantis_staged_write_fence`)
+    denied(check, /TARGET_MISMATCH.*runner_dispatches/)
+    sql(`ALTER TABLE mantis.runner_dispatches DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.runner_dispatches SET run_id='${runner.succeeded.result.run_id}' WHERE request_id='${runner.succeeded.input.request_id}';
+      ALTER TABLE mantis.runner_dispatches ENABLE TRIGGER mantis_staged_write_fence`)
+    sql(`ALTER TABLE mantis.project_events DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.project_events SET kind='task_updated' WHERE task_id='${runner.reblocked.task.id}' AND kind='dispatch_retry_enabled';
+      ALTER TABLE mantis.project_events ENABLE TRIGGER mantis_staged_write_fence`)
+    denied(check, /TARGET_MISMATCH.*project_events/)
+    sql(`ALTER TABLE mantis.project_events DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.project_events SET kind='dispatch_retry_enabled'
+      WHERE task_id='${runner.reblocked.task.id}' AND kind='task_updated' AND status='todo';
+      ALTER TABLE mantis.project_events ENABLE TRIGGER mantis_staged_write_fence`)
+    assert.deepEqual(run(check), ready)
+    const unusedDigest = createHash('sha256').update(registration.unused.code).digest('hex')
+    sql(`ALTER TABLE mantis.agent_enrollments DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.agent_enrollments SET approval_required=true WHERE code_hash='${unusedDigest}';
+      ALTER TABLE mantis.agent_enrollments ENABLE TRIGGER mantis_staged_write_fence`)
+    denied(check, /TARGET_MISMATCH.*agent_enrollments/)
+    sql(`ALTER TABLE mantis.agent_enrollments DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.agent_enrollments SET approval_required=false WHERE code_hash='${unusedDigest}';
+      ALTER TABLE mantis.agent_enrollments ENABLE TRIGGER mantis_staged_write_fence`)
     assert.deepEqual(run(check), ready)
     const originalConflictCiphertext = sql(`SELECT encode(message_ciphertext,'hex')
       FROM mantis.plan_import_conflicts WHERE ${reviewedFilter}`)
@@ -1546,6 +1699,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.notEqual(newTask.id, task.id)
     assert.deepEqual(JSON.parse(execFileSync(binary, activate, winnerOptions)), activation)
     const freshHub = await boot('audit', readyTenant, 'postgres', winnerEnv)
+    const migratedRunnerHistory = await verifyRunnerCutover(api, freshHub, owner, registration.claimed.agent, reviewProject, runnerPlatform, runner)
+    const migratedRegistrationHistory = await verifyRegistrationCutover(freshHub, owner, worker, readyProject, registration)
     await verifyGraphCutover(freshHub, owner, worker, refs)
     const refTarget = await verifyRepositoryRefCutover(freshHub, owner, worker, retired.token, refs)
     const reviewGraph = await api(freshHub, refs.pendingGraph.path, owner, refs.pendingGraph.input)
@@ -1688,6 +1843,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual(restoredActivation.activation, activation.activation)
     denied(activate, /TARGET_MISMATCH/, duplicateEnv)
     const duplicateHub = await boot('audit', readyTenant, 'postgres', duplicateEnv)
+    assert.deepEqual(await api(duplicateHub, runner.historyPath, owner), migratedRunnerHistory)
+    console.log('MongoDB Runner transfer verified original settled runs, atomic augmentation, immutable replay, authorized retry by attempt, manual reopening, new automatic work and native restore')
+    assert.deepEqual(await api(duplicateHub, registration.inbox, owner), migratedRegistrationHistory)
+    console.log('MongoDB Agent registrations verified atomic augmentation, original claims, superseded tokens, invitation scope, pending approval and native restore')
     assert.deepEqual(await api(duplicateHub, planConflicts.pendingPath, owner), [planConflicts.pending])
     assert.deepEqual(await api(duplicateHub, planConflicts.reviewedPath, owner), [])
     console.log('MongoDB OpenSpec conflicts verified independent encryption, atomic augmentation, review provenance, Owner scope, reopening, and native restore')
@@ -1717,6 +1876,1307 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     console.log('MongoDB modern rules verified complete publication history, scoped rules, delegation, workspace replay and native restore')
     console.log('MongoDB repository refs verified historical observations and authorization receipts, branch revocation, Agent presence and native restore')
     console.log('MongoDB activation verified exact live seal, drift and transaction rollback, one writable target and native restore identity')
+
+    const returnRefObserver = await api(freshHub, '/agents', owner, {project: reviewProject, name: 'Return branch scope observer', scope: 'read'})
+    const returnRefGrantPath = `/agents/${returnRefObserver.agent_id}/project-grants/${readyProject}`
+    const initialReturnGrant = await api(freshHub, returnRefGrantPath, owner, {scope: 'read', expected_version: 0}, 200, 'PUT')
+    const returnRefTokenPath = `/agents/${returnRefObserver.agent_id}/credentials`
+    const initialReturnRef = await api(freshHub, returnRefTokenPath, owner,
+      {...issue, project: readyProject, request_id: 'postgres-return-refs-original'})
+    const earlierReturnPolicy = {...refs.secondPolicy, expected_version: refTarget.latestPolicy.version,
+      grants: {[worker.agent_id]: ['review'], [returnRefObserver.agent_id]: ['main']}, request_id: 'postgres-native-return-ref-policy'}
+    const earlierRefReceipt = await api(freshHub, refs.policyRoute, owner, earlierReturnPolicy)
+    assert.equal(earlierRefReceipt.version, 4)
+    assert.equal((await api(freshHub, refs.branchesPath, initialReturnRef.token)).default_branch, 'main')
+    const removedReturnGrant = await api(freshHub, returnRefGrantPath, owner, {expected_version: initialReturnGrant.version}, 200, 'DELETE')
+    await api(freshHub, returnRefGrantPath, owner, {scope: 'read', expected_version: removedReturnGrant.version}, 200, 'PUT')
+    const reissuedReturnRef = await api(freshHub, returnRefTokenPath, owner,
+      {...issue, project: readyProject, request_id: 'postgres-return-refs-reissued'})
+    const nativeBranch = {name: 'new-return-branch', commit: '9'.repeat(40)}
+    const pendingReturnBranch = {name: 'pending-return-branch', commit: '8'.repeat(40)}
+    const returnRefInput = {...refs.secondInventory, expected_version: 3, branches: [...refs.secondInventory.branches, nativeBranch, pendingReturnBranch],
+      request_id: 'postgres-native-return-observation'}
+    const sourceReturnInventory = await api(freshHub, refs.branchRoute, owner, returnRefInput)
+    assert.equal(sourceReturnInventory.version, 4)
+    const sourceReturnPolicy = await api(freshHub, refs.policyPath, owner)
+    assert.deepEqual(sourceReturnPolicy.grants, {[worker.agent_id]: ['review']})
+    assert.equal(sourceReturnPolicy.version, 5)
+    assert.deepEqual((await api(freshHub, refs.branchesPath, reissuedReturnRef.token)).branches, [])
+    const {indexer_version, index_config_sha256} = refs.pendingGraph.input.artifact
+    const prepareReturnGraph = branch => api(freshHub, '/graphs/builds', owner, {...refs.repository,
+      branch: branch.name, expected_commit: branch.commit, indexer_version, index_config_sha256})
+    const returnGraphBuild = await prepareReturnGraph(nativeBranch)
+    const pendingReturnGraph = await prepareReturnGraph(pendingReturnBranch)
+    assert.equal(pendingReturnGraph.state, 'building')
+    const nativeGraphArtifact = {...refs.pendingGraph.input.artifact, commit: nativeBranch.commit,
+      nodes: refs.pendingGraph.input.artifact.nodes.map(node => node.id === 'callee' ? {...node, name: 'PostgreSQLNative'} : node)}
+    const nativeGraphInput = {artifact: nativeGraphArtifact, content_sha256: createHash('sha256').update(JSON.stringify(nativeGraphArtifact)).digest('hex'),
+      request_id: 'postgres-native-return-graph'}
+    const nativeGraph = await api(freshHub, refs.pendingGraph.path.replace(/\/[^/]+\/publish$/, `/${returnGraphBuild.id}/publish`), owner, nativeGraphInput)
+    assert.equal(nativeGraph.current_for_branch, true)
+    const graphOnlyProject = 'return-graph-only'
+    await api(freshHub, '/projects', owner, {id: graphOnlyProject})
+    const graphOnlyRepo = await api(freshHub, '/repositories', owner,
+      {project: graphOnlyProject, remote: 'https://fixture.invalid/example/graph-only.git'})
+    const graphOnlyRef = {project: graphOnlyProject, repository_id: graphOnlyRepo.id}
+    await api(freshHub, refs.branchRoute, owner, {...graphOnlyRef, expected_version: 0, default_branch: 'main',
+      branches: [{name: 'main', commit: nativeBranch.commit}], request_id: 'return-graph-only-inventory'})
+    const graphOnlyBuild = await api(freshHub, '/graphs/builds', owner, {...graphOnlyRef, branch: 'main',
+      expected_commit: nativeBranch.commit, indexer_version, index_config_sha256})
+    const graphOnlyPublished = await api(freshHub, `/projects/${graphOnlyProject}/repositories/${graphOnlyRepo.id}/graphs/builds/${graphOnlyBuild.id}/publish`,
+      owner, {...nativeGraphInput, request_id: 'return-graph-only-publish'})
+    assert.equal(graphOnlyPublished.current_for_branch, true)
+    const nativePlan = await seedPlanCutover(freshHub, owner, readyProject, 'return-')
+    const nativePendingConflictPath = `/projects/${readyProject}/changes/${nativePlan.partial.ref.change}/import-conflicts`
+    const nativeReviewedConflictPath = `/projects/${readyProject}/changes/${nativePlan.originalApply.change}/import-conflicts`
+    await api(freshHub, '/openspec/stages/preview', owner, nativePlan.partial.ref, 409)
+    const [nativePendingConflict] = await api(freshHub, nativePendingConflictPath, owner)
+    await api(freshHub, '/openspec/import/apply', owner, {...nativePlan.originalApply, manifest_sha256: '0'.repeat(64)}, 409)
+    const [nativeReviewedConflict] = await api(freshHub, nativeReviewedConflictPath, owner)
+    await api(freshHub, '/openspec/import/conflicts/review', owner,
+      {project: readyProject, change: nativePlan.originalApply.change, id: nativeReviewedConflict.id})
+    assert.deepEqual(await api(freshHub, nativeReviewedConflictPath, owner), [])
+    const returnRuleDraft = await api(freshHub, modern.draftRoute, owner)
+    const returnRuleRelease = await api(freshHub, `/rule-sets/${modern.ruleSet}?release=3`, owner)
+    const returnWorkspace = await api(freshHub, '/rules/workspaces/status', worker.token, modern.workspace)
+    const nativeRuleSync = await api(freshHub, '/rules/workspaces/sync', worker.token, {...modern.workspace,
+      expected_revision: 2, manifest_digest: returnWorkspace.current_digest, request_id: 'postgres-native-return-rule-sync'})
+    assert.equal(nativeRuleSync.revision, 3)
+    const nativeRegistration = await seedRegistrationCutover(freshHub, owner, readyProject, 'return-')
+    const nativeRunnerProject = 'postgres-native-runner'
+    await api(freshHub, '/projects', owner, {id: nativeRunnerProject})
+    const nativeRunner = await seedRunnerCutover(api, freshHub, owner, nativeRunnerProject, runnerPlatform)
+    assert.equal(Number(winnerSQL(`
+      SELECT count(*) FROM mantis.scylla_task_credential_provenance p
+      JOIN mantis.agent_tokens a USING (tenant_id,token_id)
+      JOIN mantis.runner_dispatches d ON (d.tenant_id,d.project_id,d.task_id,d.agent_id,d.credential_digest)=
+        (p.tenant_id,p.project_id,p.task_id,a.agent_id,a.token_hash)
+      WHERE p.project_id='${nativeRunnerProject}' AND p.kind='submission' AND d.status='succeeded'`)), 2)
+    // Reproduce a pre-upgrade Runner result without removing the original dispatch or audit events.
+    winnerSQL(`DELETE FROM mantis.scylla_task_credential_provenance
+      WHERE project_id='${nativeRunnerProject}' AND task_id='${nativeRunner.automatic.id}' AND kind='submission'`)
+    const legacyRunnerRework = await api(freshHub, '/tasks/review', owner,
+      {project: nativeRunnerProject, task_id: nativeRunner.automatic.id, verdict: 'reject', note: 'Verify the original Runner rework assignment',
+        expected_submission_revision: 1, review_request_id: 'return-historical-runner-review'})
+    assert.equal(legacyRunnerRework.status, 'todo')
+    const emptyReturnRepo = await api(freshHub, '/repositories', owner, {project: readyProject, remote: 'https://fixture.invalid/example/empty.git'})
+    await api(freshHub, refs.branchRoute, owner, {project: readyProject, repository_id: emptyReturnRepo.id, expected_version: 0,
+      default_branch: '', branches: [], request_id: 'postgres-native-empty-inventory'})
+    await api(freshHub, refs.policyRoute, owner, {project: readyProject, repository_id: emptyReturnRepo.id, expected_version: 0,
+      mode: 'project', grants: {}, request_id: 'postgres-native-empty-ref-policy'})
+    const nativeDocumentInput = {...draft, request_id: 'postgres-native-return-document',
+      content: Buffer.from('PostgreSQL authored a third protected revision').toString('base64')}
+    const nativeReturnDocument = await api(freshHub, '/documents', worker.token, nativeDocumentInput)
+    assert.equal(nativeReturnDocument.version, 3)
+    const nativeMemoryInput = {...memoryRef, body: 'Native return guidance from PostgreSQL', expected_version: 3, request_id: 'postgres-native-return-memory'}
+    const nativeReturnMemory = await api(freshHub, '/memory', worker.token, nativeMemoryInput)
+    assert.equal(nativeReturnMemory.version, 4)
+    const fullyRetiredMemory = {...memoryRef, key: 'cutover/fully-retired'}
+    await api(freshHub, '/memory', worker.token, {...fullyRetiredMemory, body: 'Search cannot resurrect this retired guidance',
+      expected_version: 0, request_id: 'postgres-native-retired-memory'})
+    await api(freshHub, '/memory/delete', worker.token, {...fullyRetiredMemory, expected_version: 1, request_id: 'postgres-native-retire-memory'})
+    const nativeFileEdit = {...syncedFile, content: 'Offline candidate first recorded by PostgreSQL',
+      expected_version: 3, request_id: 'postgres-native-return-file'}
+    const nativeFileConflict = await api(freshHub, '/memory/files/sync', owner, nativeFileEdit)
+    assert.equal(nativeFileConflict.state, 'conflict')
+    assert.equal(nativeFileConflict.head.version, 4)
+    await api(freshHub, '/memory/files', owner, {...pinnedFile, content: 'New native file head', expected_version: 2})
+    const nativePin = {...pinnedFile, version: 2}
+    await api(freshHub, '/memory/files/pin', owner, {...nativePin, pinned: true})
+    const legacyPin = {project: readyProject, machine: 'transfer', logical_path: 'memory/legacy-pin.md', version: 1}
+    const legacyFile = {project: readyProject, machine: legacyPin.machine, logical_path: legacyPin.logical_path}
+    await api(freshHub, '/memory/files', owner, {...legacyFile, content: 'Legacy pinned version', expected_version: 0})
+    await api(freshHub, '/memory/files', owner, {...legacyFile, content: 'Legacy file head', expected_version: 1})
+    winnerSQL(`INSERT INTO mantis.memory_file_pins(tenant_id,project_id,memory_key,version)
+      VALUES('ready-check-team','ready-project','transfer/memory/legacy-pin.md',1)`)
+    await api(freshHub, '/memory/files', owner, {...reapedFile, content: 'Return retention control head', expected_version: 3})
+    const prunedBaseConflict = await api(freshHub, '/memory/files/sync', owner, {...reapedFile, expected_version: 1,
+      content: 'Candidate with a pruned source baseline', request_id: 'postgres-native-return-file-pruned-base'})
+    assert.equal(prunedBaseConflict.state, 'conflict')
+    winnerSQL(`UPDATE mantis.memory_entries SET created_at=statement_timestamp()-interval '2 hours'
+      WHERE project_id='ready-project' AND scope='file' AND (memory_key,version) IN
+      (('transfer/CLAUDE.md',2),('transfer/memory/legacy-pin.md',1),('transfer/memory/retention-fixture.md',3))`)
+    const sourceReturnRetention = await api(freshHub, '/memory/files/retention', owner,
+      {project: readyProject, file_keep_versions: 1, file_max_age_hours: 1, limit: 20, apply: false})
+    assert.equal(sourceReturnRetention.file_versions, 1)
+    const reviewReturnChange = 'return-reviewed-checklist'
+    const reviewReturnDigest = title => createHash('sha256').update(title).digest('hex')
+    const reviewReturnTasks = await api(freshHub, '/openspec/import', owner, {project: readyProject, change: reviewReturnChange,
+      repository_id: refs.repository.repository_id, source_sha256: reviewReturnDigest(reviewReturnChange), entries: [
+        {key: '1.1', title: 'Return approved checklist item', fingerprint: reviewReturnDigest('Return approved checklist item')},
+        {key: '1.2', title: 'Return rejected checklist item', fingerprint: reviewReturnDigest('Return rejected checklist item')},
+        {key: '1.3', title: 'Return completed checklist item', fingerprint: reviewReturnDigest('Return completed checklist item')},
+      ]})
+    let originalReturnHeld
+    async function reviewReturnedTask(task, verdict, request = 'return-checklist-' + verdict) {
+      const project = readyProject, task_id = task.id
+      const held = await api(freshHub, '/tasks/claim', worker.token, {project, task_id, request_id: request + '-claim'})
+      if (request === 'return-checklist-approve') {
+        originalReturnHeld = held
+        const lease = {project, task_id, claim_token: held.claim_token, lease_generation: held.lease_generation}
+        await api(freshHub, '/tasks/snapshot', worker.token, {...lease, request_id: request + '-first-checkpoint',
+          snapshot: {next_step: 'Retain the first handoff checkpoint', branch: 'first-fixture-branch'}})
+        await api(freshHub, '/tasks/snapshot', worker.token, {...lease, request_id: request + '-latest-checkpoint',
+          snapshot: {next_step: 'Read the review notes before changing the checklist', branch: 'return-fixture-branch',
+            artifacts: ['return-fixture-report.txt']}})
+      }
+      const handoff = await api(freshHub, '/tasks/handoff', worker.token, {project, task_id, request_id: request + '-handoff',
+        claim_token: held.claim_token, lease_generation: held.lease_generation, to_status: 'review', note: 'Original review submission'})
+      return api(freshHub, '/tasks/review', owner, {project, task_id, verdict, note: 'Return checklist review',
+        expected_submission_revision: handoff.task.submission_revision, review_request_id: request + '-review'})
+    }
+    const returnApproved = await reviewReturnedTask(reviewReturnTasks[0], 'approve')
+    const returnRejected = await reviewReturnedTask(reviewReturnTasks[1], 'reject')
+    const returnHistoryKey = {project: readyProject, task_id: reviewReturnTasks[0].id}
+    const originalReturnLatest = await mcpTool(freshHub, worker.token, 'get_latest_snapshot', returnHistoryKey)
+    const originalReturnHistory = await mcpTool(freshHub, worker.token, 'list_snapshots', {...returnHistoryKey, before_version: 2, limit: 1})
+    assert.equal(originalReturnLatest.version, 2)
+    assert.equal(returnApproved.notes.length, 2)
+    const returnPendingPath = `/projects/${readyProject}/changes/${reviewReturnChange}/pending`
+    const originalReturnPending = await api(freshHub, returnPendingPath, owner)
+    assert.equal(originalReturnPending.length, 1)
+    await reviewReturnedTask(reviewReturnTasks[2], 'approve', 'return-checklist-complete')
+    const completedReturnTask = (await api(freshHub, returnPendingPath, owner)).find(row => row.task_id === reviewReturnTasks[2].id)
+    assert.ok(completedReturnTask)
+    const nativeWritebackRoute = returnPendingPath.replace('/pending', '/writeback-receipts')
+    const nativeWritebackInput = {project: readyProject, change: reviewReturnChange, repository_id: completedReturnTask.source.repository_id,
+      source_path: completedReturnTask.source.path, tasks: [completedReturnTask]}
+    const nativeWritebackConflict = {...nativeWritebackInput, confirmation_id: 'return-postgres-conflict',
+      file_sha256: reviewReturnDigest('Editor changed the checklist'), mismatches: [{task_id: completedReturnTask.task_id, reason: 'missing'}]}
+    const nativeWritebackConfirm = {...nativeWritebackInput, confirmation_id: 'return-postgres-confirm',
+      file_sha256: reviewReturnDigest('- [x] 1.3 Return completed checklist item\n')}
+    await api(freshHub, '/openspec/conflict', owner, nativeWritebackConflict)
+    await api(freshHub, '/openspec/ack', owner, nativeWritebackConfirm)
+    const [nativeWritebackConflictRecord, nativeWritebackConfirmRecord] = await Promise.all(
+      [nativeWritebackConflict, nativeWritebackConfirm].map(item => api(freshHub, `${nativeWritebackRoute}/${item.confirmation_id}`, owner)))
+    assert.deepEqual(await api(freshHub, returnPendingPath, owner), originalReturnPending)
+    const nativeReturnCredential = await api(freshHub, credentialPath, owner, {...issue, request_id: 'postgres-native-return-credential'})
+    const nativeReturnScoped = await api(freshHub, credentialPath, owner, {...issue, project: readyProject,
+      request_id: 'postgres-native-return-scoped', permissions: [{resource: 'task', resource_id: newTask.id, action: 'read', channel: 'rest'}]})
+    const authorityTimeProbe = await api(freshHub, credentialPath, owner, {...issue, request_id: 'postgres-return-authority-time-probe'})
+    await api(freshHub, '/whoami', authorityTimeProbe.token)
+    await api(freshHub, `${credentialPath}/${authorityTimeProbe.token_id}`, owner, undefined, 200, 'DELETE')
+    const nativeRenewalRequest = 'postgres-native-return-renew'
+    const nativeRenewal = await api(freshHub, `/agents/${nativeRegistration.rotated.agent.agent_id}/credentials/renew`, owner,
+      {request_id: nativeRenewalRequest, lifetime_seconds: 7200})
+    assert.equal(nativeRenewal.token_id, nativeRegistration.active.token_id)
+    assert.ok(Date.parse(nativeRenewal.expires_at) > Date.parse(nativeRegistration.active.expires_at))
+    const returnReceiptBatchInput = {project: readyProject, request_id: 'return-pg-creation-batch', tasks: [
+      {ref: 'first', title: 'Preserve the first batch response'},
+      {ref: 'second', title: 'Preserve the second batch response', depends_on_refs: ['first']},
+    ]}
+    const nativeReturnBatch = await api(freshHub, '/tasks/create-batch', owner, returnReceiptBatchInput)
+    const emptyReceiptProject = 'empty-return-receipts'
+    await api(freshHub, '/projects', owner, {id: emptyReceiptProject})
+    const emptyReceiptAgent = await api(freshHub, '/agents', owner, {project: emptyReceiptProject, name: 'Empty receipt Agent', scope: 'write'})
+    const emptyClaimInput = {project: emptyReceiptProject, request_id: 'return-pg-empty-queue'}
+    assert.equal(await api(freshHub, '/tasks/next', emptyReceiptAgent.token, emptyClaimInput), null)
+    await api(freshHub, '/tasks/create', owner, {project: emptyReceiptProject, request_id: 'return-pg-later-queue-item', title: 'Queued after the original empty claim'})
+    assert.equal(await api(freshHub, '/tasks/next', emptyReceiptAgent.token, emptyClaimInput), null)
+    const activeReturnDependent = await api(freshHub, '/tasks/create', owner, {project: readyProject,
+      request_id: 'core-return-active-dependency', title: 'Keep this prerequisite active', depends_on: [newTask.id]})
+    const disabledReturnDependent = await api(freshHub, '/tasks/create', owner, {project: readyProject,
+      request_id: 'core-return-disabled-dependency', title: 'Keep this prerequisite disabled', depends_on: [newTask.id]})
+    await api(freshHub, '/tasks/dependencies/remove', owner, {project: readyProject, task_id: disabledReturnDependent.id,
+      prerequisite_id: newTask.id, expected_version: disabledReturnDependent.version, request_id: 'disable-core-return-edge'})
+
+    const returnFlags = ['-return-driver', 'mongodb', '-id', 'prepare-mongo-return', '-target-id', winner.target_id]
+    const returnArgs = (action, epoch) => ['db-cutover', action, ...returnFlags, '-expected-epoch', String(epoch)]
+    const changeReturn = async (action, epoch) => {
+      const attempts = 10
+      for (let attempt = 1; attempt <= attempts; attempt++) {
+        const result = spawnSync(binary, returnArgs(action, epoch), winnerOptions)
+        if (result.status === 0) return JSON.parse(result.stdout)
+        const inFlight = result.status === 1 && result.stdout === '' && /CONFLICT: PostgreSQL business tables are busy/.test(result.stderr)
+        if (!inFlight || attempt === attempts) throw new Error(`${action} failed: ${result.error?.message ?? result.stderr}`)
+        await delay(200)
+      }
+    }
+    const freezeReturn = returnArgs('freeze-return', seal.sealed_epoch)
+    denied(freezeReturn.slice(0, 2).concat(freezeReturn.slice(4)), /SQLite return protocol/, winnerEnv)
+    denied(freezeReturn, /FORBIDDEN/, {...winnerEnv, MANTIS_OWNER_TOKEN: worker.token})
+    denied(freezeReturn.map(value => value === winner.target_id ? restoredActivation.target_id : value), /original activated PostgreSQL target/, duplicateEnv)
+    denied(returnArgs('freeze-return', seal.source.epoch), /epoch does not match/, winnerEnv)
+    const heldReturn = await api(freshHub, '/tasks/claim', worker.token,
+      {project: readyProject, task_id: newTask.id, request_id: 'hold-before-mongo-return'})
+    denied(freezeReturn, /drain live task leases/, winnerEnv)
+    assert.deepEqual(winnerStatus(), activation)
+    await api(freshHub, '/tasks/release', worker.token, {project: readyProject, task_id: newTask.id,
+      claim_token: heldReturn.claim_token, lease_generation: heldReturn.lease_generation,
+      request_id: 'drain-before-mongo-return', reason: 'Drain the task lease before freezing the return source'})
+    await api(freshHub, '/memory/search/rebuild', owner, {project: readyProject})
+    const catalogSearchRef = {project: readyProject, scope: 'project', key: 'return/catalog-pending'}
+    const catalogSearchText = 'Pending projection before return freeze'
+    await api(freshHub, '/memory', worker.token, {...catalogSearchRef, body: catalogSearchText,
+      expected_version: 0, request_id: 'return-catalog-pending-search'})
+    const sourceAuthorizationVersion = 7
+    winnerSQL(`UPDATE mantis.tenants SET authorization_version=${sourceAuthorizationVersion} WHERE id='${readyTenant}'`)
+    const graphBeforeReturn = await queryCutoverGraph(freshHub, owner, refs, 'default')
+    const returnFrozen = await changeReturn('freeze-return', seal.sealed_epoch)
+    assert.equal(returnFrozen.phase, 'return-frozen')
+    assert.equal(returnFrozen.postgres_return.epoch, seal.sealed_epoch + 1)
+    assert.deepEqual(await changeReturn('freeze-return', seal.sealed_epoch), returnFrozen)
+    assert.deepEqual(returnFrozen.mongo_seal, seal)
+    assert.deepEqual(returnFrozen.activation, activation.activation)
+    assert.deepEqual(await queryCutoverGraph(freshHub, owner, refs, 'default'), graphBeforeReturn)
+    const inspectReturn = ['db-mongo-return-inspect', '-id', 'prepare-mongo-return', '-target-id', winner.target_id,
+      '-expected-epoch', String(returnFrozen.postgres_return.epoch)]
+    const inspect = (flags = inspectReturn, options = winnerOptions) => JSON.parse(execFileSync(binary, flags, options))
+    const returnSource = inspect()
+    assert.equal(returnSource.format, 'mantis-mongo-return-source/v1')
+    assert.equal(returnSource.schema_version, 52)
+    assert.deepEqual(returnSource.postgres_return, returnFrozen.postgres_return)
+    assert.deepEqual(returnSource.mongo_seal, seal)
+    assert.ok(returnSource.rows.tasks > 0)
+    assert.equal(returnSource.rows.schema_migrations, undefined)
+    assert.ok(returnSource.graph_objects > 0)
+    assert.match(returnSource.source_sha256, /^[a-f0-9]{64}$/)
+    assert.ok(!JSON.stringify(returnSource).includes(afterSeal.title))
+    assert.ok(!JSON.stringify(returnSource).includes(owner))
+    assert.deepEqual(inspect([...inspectReturn, '-expected-sha256', returnSource.source_sha256]), returnSource)
+    const outputSettings = new URL(winnerEnv.MANTIS_POSTGRES_DSN)
+    outputSettings.searchParams.set('timezone', 'Asia/Shanghai')
+    outputSettings.searchParams.set('bytea_output', 'escape')
+    assert.deepEqual(inspect(inspectReturn, {...winnerOptions, env: {...winnerEnv, MANTIS_POSTGRES_DSN: outputSettings.href}}), returnSource)
+    denied(inspectReturn, /FORBIDDEN/, {...winnerEnv, MANTIS_OWNER_TOKEN: worker.token})
+    denied(inspectReturn.map(value => value === winner.target_id ? restoredActivation.target_id : value), /SOURCE_MISMATCH/, duplicateEnv)
+    denied(inspectReturn.map(value => value === String(returnFrozen.postgres_return.epoch) ? String(seal.sealed_epoch) : value),
+      /SOURCE_MISMATCH/, winnerEnv)
+    denied(inspectReturn, /graph object/, {...winnerEnv, MANTIS_GRAPH_BLOB_DIR: graphStore('mongo-return-missing-graphs')})
+    const rewriteTitle = title => winnerSQL(`ALTER TABLE mantis.tasks DISABLE TRIGGER mantis_staged_write_fence;
+      UPDATE mantis.tasks SET title='${title}' WHERE id='${newTask.id}';
+      ALTER TABLE mantis.tasks ENABLE TRIGGER mantis_staged_write_fence`)
+    rewriteTitle('Changed PostgreSQL source row with the same count')
+    try {
+      const drifted = inspect()
+      assert.deepEqual(drifted.rows, returnSource.rows)
+      assert.notEqual(drifted.source_sha256, returnSource.source_sha256)
+      denied([...inspectReturn, '-expected-sha256', returnSource.source_sha256], /SOURCE_MISMATCH/, winnerEnv)
+    } finally {
+      rewriteTitle(afterSeal.title)
+    }
+    assert.deepEqual(inspect(), returnSource)
+    const returnTarget = {...winnerEnv, MANTIS_MONGODB_DATABASE: env.MANTIS_MONGODB_DATABASE + '_return_target'}
+    const returnTargetOptions = {...winnerOptions, env: returnTarget}
+    execFileSync(binary, ['init', '-driver', 'mongodb'], returnTargetOptions)
+    const reserveReturn = ['db-mongo-return-reserve', ...inspectReturn.slice(1), '-expected-sha256', returnSource.source_sha256]
+    const reserve = (flags = reserveReturn, options = returnTargetOptions) => JSON.parse(execFileSync(binary, flags, options))
+    const reservations = await Promise.all([runTransfer(reserveReturn, returnTarget), runTransfer(reserveReturn, returnTarget)])
+    const claimed = reservations.find(result => result.status === 0)
+    assert.ok(claimed, reservations.map(result => result.stderr).join('\n'))
+    const reservation = JSON.parse(claimed.stdout)
+    for (const result of reservations) {
+      if (result.status === 0) assert.deepEqual(JSON.parse(result.stdout), reservation)
+      else assert.match(result.stderr, /CONFLICT/)
+    }
+    assert.equal(reservation.phase, 'reserved')
+    assert.equal(reservation.tenant, readyTenant)
+    assert.equal(reservation.postgres_target_id, winner.target_id)
+    assert.equal(reservation.return_id, returnFrozen.postgres_return.cutover_id)
+    assert.equal(reservation.return_epoch, returnFrozen.postgres_return.epoch)
+    assert.equal(reservation.source_sha256, returnSource.source_sha256)
+    assert.match(reservation.target_id, /^[a-f0-9]{32}$/)
+    assert.notEqual(reservation.target_id, seal.source.source_id)
+    assert.deepEqual(reserve(), reservation)
+    denied(reserveReturn, /TARGET_MISMATCH/, {...winnerEnv, MANTIS_MONGODB_DATABASE: sourceEnv.MANTIS_MONGODB_DATABASE})
+    denied(reserveReturn, /FORBIDDEN/, {...returnTarget, MANTIS_OWNER_TOKEN: worker.token})
+    const occupiedReturnTarget = {...winnerEnv, MANTIS_MONGODB_DATABASE: returnTarget.MANTIS_MONGODB_DATABASE + '_occupied'}
+    const occupiedOptions = {...returnTargetOptions, env: occupiedReturnTarget}
+    const previousReturnHub = process.env.MANTIS_MONGO_RETURN_PROOF_PREVIOUS_HUB
+    let previousCatalog
+    if (previousReturnHub) {
+      execFileSync(previousReturnHub, ['init', '-driver', 'mongodb'], occupiedOptions)
+      previousCatalog = JSON.parse(execFileSync(previousReturnHub, ['db-status', '-driver', 'mongodb'], occupiedOptions))
+      assert.equal(previousCatalog.version, 28)
+    }
+    execFileSync(binary, ['init', '-driver', 'mongodb'], occupiedOptions)
+    if (previousCatalog) {
+      const upgraded = JSON.parse(execFileSync(binary, ['db-status', '-driver', 'mongodb'], occupiedOptions))
+      assert.equal(upgraded.version, 29)
+      assert.deepEqual(upgraded.history.slice(0, previousCatalog.version), previousCatalog.history)
+      assert.equal(upgraded.history.at(-1).filename, '029_mongo_return_reservation.json')
+    }
+    const occupiedHub = await boot('audit', readyTenant, 'mongodb', occupiedReturnTarget)
+    await api(occupiedHub, '/projects', owner, {id: 'existing-mongo-tenant-project', deps_unblock_on: 'done'})
+    denied(reserveReturn, /TARGET_MISMATCH/, occupiedReturnTarget)
+    await api(occupiedHub, '/tasks/create', owner, {project: 'existing-mongo-tenant-project', title: 'Existing target stays writable',
+      request_id: 'occupied-return-target-preserves-writes'})
+    const tryServeReturnTarget = (settings, tenant) => spawnSync(binary, ['serve', '-driver', 'mongodb', '-listen', '127.0.0.1:0'],
+      {...returnTargetOptions, env: {...settings, MANTIS_TENANT_ID: tenant}, timeout: 10_000})
+    for (const tenant of [readyTenant, 'another-return-tenant']) {
+      const blocked = tryServeReturnTarget(returnTarget, tenant)
+      assert.equal(blocked.status, 1)
+      assert.match(blocked.stderr, /STORAGE_FROZEN.*return/i)
+    }
+    rewriteTitle('Changed source with an already reserved destination')
+    try {
+      const changed = inspect()
+      denied([...reserveReturn.slice(0, -1), changed.source_sha256], /TARGET_MISMATCH/, returnTarget)
+    } finally {
+      rewriteTitle(afterSeal.title)
+    }
+    assert.deepEqual(reserve(), reservation)
+    const stageReturnCore = ['db-mongo-return-stage', ...reserveReturn.slice(1), '-mongo-target-id', reservation.target_id]
+    const inspectReturnCore = (action, database = returnTarget.MANTIS_MONGODB_DATABASE) => JSON.parse(fixtureAdmin(action, {
+      MANTIS_FIXTURE_RETURN_DB: database, MANTIS_FIXTURE_RETURN_TASK: newTask.id,
+    }))
+    inspectReturnCore('insert-fixture-mongo-return-event')
+    try {
+      denied(stageReturnCore, /TARGET_MISMATCH.*project_events/, returnTarget)
+      const rolledBack = inspectReturnCore('read-fixture-mongo-return-core')
+      assert.equal(rolledBack.counts.projects, 0)
+      assert.equal(rolledBack.counts.tasks, 0)
+      assert.equal(rolledBack.counts.project_events, 1)
+    } finally {
+      inspectReturnCore('remove-fixture-mongo-return-event')
+    }
+    const returnCore = JSON.parse(execFileSync(binary, stageReturnCore, returnTargetOptions))
+    assert.deepEqual(returnCore.reservation, reservation)
+    const coreCollections = ['projects', 'repository_bindings', 'plans', 'tasks', 'task_dependencies', 'project_events']
+    for (const name of coreCollections) assert.equal(returnCore.copied[name], returnSource.rows[name], name)
+    assert.ok(returnCore.copied.task_dependencies > 0)
+    assert.ok(returnCore.deferred.plan_documents > 0)
+    const stagedCore = inspectReturnCore('read-fixture-mongo-return-core')
+    assert.deepEqual(stagedCore.counts, returnCore.copied)
+    assert.equal(stagedCore.task.id, newTask.id)
+    assert.equal(stagedCore.task.title, afterSeal.title)
+    assert.equal(stagedCore.task.status, 'todo')
+    assert.deepEqual(Object.fromEntries(stagedCore.dependencies.map(edge => [edge.id.task, [edge.source, edge.disabled]])), {
+      [activeReturnDependent.id]: ['manual', false], [disabledReturnDependent.id]: ['manual', true],
+    })
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnCore, returnTargetOptions)), returnCore)
+    inspectReturnCore('change-fixture-mongo-return-task')
+    try {
+      denied(stageReturnCore, /TARGET_MISMATCH.*tasks/, returnTarget)
+    } finally {
+      fixtureAdmin('reset-fixture-mongo-return-task', {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE,
+        MANTIS_FIXTURE_RETURN_TASK: newTask.id, MANTIS_FIXTURE_RETURN_TITLE: afterSeal.title})
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnCore, returnTargetOptions)), returnCore)
+    const stageReturnAuthority = ['db-mongo-return-authority', ...stageReturnCore.slice(1)]
+    const returnAuthority = JSON.parse(execFileSync(binary, stageReturnAuthority, returnTargetOptions))
+    assert.deepEqual(returnAuthority.reservation, reservation)
+    assert.equal(returnAuthority.copied.agents, returnSource.rows.agents)
+    assert.equal(returnAuthority.copied.credentials, returnSource.rows.agent_tokens)
+    assert.ok(returnAuthority.copied.project_grants > 0)
+    assert.equal(returnAuthority.deferred.agent_tokens, undefined)
+    const probeReturnAuthority = (credential, channel = 'rest', project = '', db = returnTarget.MANTIS_MONGODB_DATABASE, task = '') =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-authority', {MANTIS_FIXTURE_RETURN_DB: db,
+        MANTIS_FIXTURE_RETURN_CREDENTIAL: credential, MANTIS_FIXTURE_RETURN_CHANNEL: channel, MANTIS_FIXTURE_RETURN_PROJECT: project,
+        MANTIS_FIXTURE_RETURN_SCOPE_TASK: task}))
+    assert.deepEqual(probeReturnAuthority(owner), {id: 'owner', owner: true, project: '', scope: 'admin'})
+    const expectedReader = {id: worker.agent_id, owner: false, project: reviewProject, scope: 'read'}
+    assert.deepEqual(probeReturnAuthority(current.token, 'rest', reviewProject), expectedReader)
+    assert.deepEqual(probeReturnAuthority(nativeReturnCredential.token, 'rest', reviewProject), expectedReader)
+    assert.equal(probeReturnAuthority(nativeReturnCredential.token, 'mcp').code, 'FORBIDDEN')
+    assert.equal(probeReturnAuthority(current.token, 'rest', readyProject).code, 'FORBIDDEN')
+    assert.equal(probeReturnAuthority(retired.token).code, 'UNAUTHORIZED')
+    const authorityTimes = (database = returnTarget.MANTIS_MONGODB_DATABASE) => JSON.parse(fixtureAdmin('read-fixture-mongo-return-authority-times', {
+      MANTIS_FIXTURE_RETURN_DB: database, MANTIS_FIXTURE_RETURN_AGENT: worker.agent_id, MANTIS_OWNER_TOKEN: owner,
+    }))
+    const utcExact = value => {
+      if (value == null) return value
+      const fraction = (value.match(/\.(\d+)/)?.[1] ?? '').replace(/0+$/, '')
+      return new Date(value).toISOString().slice(0, 19) + (fraction ? `.${fraction}` : '') + 'Z'
+    }
+    const selectTokenTimes = row => ({
+      expires_at: utcExact(row.expires_at), revoked_at: utcExact(row.revoked_at), last_used_at: utcExact(row.last_used_at),
+    })
+    const credentialTimes = tokens => Object.fromEntries(tokens.map(row => [row.token_id, selectTokenTimes(row)]))
+    const expectedAuthorityTimes = {
+      tokens: credentialTimes((await api(freshHub, credentialPath, owner)).items),
+      heartbeat: utcExact((await api(freshHub, `/projects/${readyProject}/agents`, owner))
+        .find(agent => agent.agent_id === worker.agent_id).last_heartbeat_at),
+    }
+    assert.match(expectedAuthorityTimes.tokens[nativeReturnCredential.token_id].expires_at, /\.\d{4,6}Z$/)
+    for (const field of ['revoked_at', 'last_used_at']) {
+      assert.match(expectedAuthorityTimes.tokens[authorityTimeProbe.token_id][field], /\.\d{4,6}Z$/)
+    }
+    assert.match(expectedAuthorityTimes.heartbeat, /\.\d{4,6}Z$/)
+    const restoredAuthorityTimes = authorityTimes()
+    assert.deepEqual(credentialTimes(restoredAuthorityTimes.tokens), expectedAuthorityTimes.tokens)
+    assert.equal(restoredAuthorityTimes.heartbeat, expectedAuthorityTimes.heartbeat)
+    assert.equal(returnAuthority.deferred['agent_tokens.timestamp_precision'], undefined)
+    assert.equal(returnAuthority.deferred['agent_presence.timestamp_precision'], undefined)
+    const scopedRead = task => probeReturnAuthority(nativeReturnScoped.token, 'rest', readyProject, returnTarget.MANTIS_MONGODB_DATABASE, task)
+    assert.deepEqual(scopedRead(newTask.id), {id: worker.agent_id, owner: false, project: readyProject, scope: 'write'})
+    assert.equal(scopedRead(activeReturnDependent.id).code, 'FORBIDDEN')
+    const authorityDriftArgs = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE, MANTIS_FIXTURE_RETURN_AGENT: worker.agent_id}
+    fixtureAdmin('change-fixture-mongo-return-grant', authorityDriftArgs)
+    try {
+      denied(stageReturnAuthority, /TARGET_MISMATCH.*project_grants/, returnTarget)
+    } finally {
+      fixtureAdmin('reset-fixture-mongo-return-grant', authorityDriftArgs)
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnAuthority, returnTargetOptions)), returnAuthority)
+    const stageReturnReviews = ['db-mongo-return-reviews', ...stageReturnCore.slice(1)]
+    const returnReviews = JSON.parse(execFileSync(binary, stageReturnReviews, returnTargetOptions))
+    assert.deepEqual(returnReviews.reservation, reservation)
+    assert.equal(returnReviews.copied.task_writebacks, returnSource.rows.writeback_outbox)
+    assert.ok(returnReviews.copied.task_submissions >= 2)
+    assert.ok(returnReviews.copied.task_rework_preferences >= 1)
+    const probeReturnReview = (task, database = returnTarget.MANTIS_MONGODB_DATABASE, project = readyProject, credential = worker.token) =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-review', {
+        MANTIS_FIXTURE_RETURN_DB: database, MANTIS_FIXTURE_RETURN_REVIEW_TASK: task.id, MANTIS_FIXTURE_RETURN_REVIEW_CHANGE: reviewReturnChange,
+        MANTIS_FIXTURE_RETURN_PROJECT: project, MANTIS_FIXTURE_RETURN_CREDENTIAL: credential, MANTIS_OWNER_TOKEN: owner,
+      }))
+    const reviewedTask = probeReturnReview(reviewReturnTasks[0])
+    const rejectedTask = probeReturnReview(reviewReturnTasks[1])
+    assert.deepEqual(reviewedTask.submission, {agent: worker.agent_id, revision: returnApproved.submission_revision, original_credential: true})
+    assert.deepEqual(rejectedTask.submission, {agent: worker.agent_id, revision: returnRejected.submission_revision, original_credential: true})
+    assert.equal(rejectedTask.preferred_agent, worker.agent_id)
+    const sourceReviewDeadline = (project, task) => utcExact(winnerSQL(`
+      SELECT to_char(preferred_until AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+        FROM mantis.tasks WHERE project_id='${project}' AND id='${task}'`))
+    assert.equal(rejectedTask.preferred_until, sourceReviewDeadline(readyProject, reviewReturnTasks[1].id))
+    assert.equal(returnReviews.deferred['tasks.rework_timestamp_precision'], undefined)
+    assert.deepEqual(reviewedTask.pending, originalReturnPending)
+    const probeRunnerSubmission = (task, database = returnTarget.MANTIS_MONGODB_DATABASE) =>
+      probeReturnReview(task, database, nativeRunnerProject, nativeRunner.worker.token).submission
+    const expectedRunnerSubmission = {agent: nativeRunner.worker.agent_id, revision: 1, original_credential: true}
+    assert.deepEqual(probeRunnerSubmission(nativeRunner.succeeded.task), expectedRunnerSubmission)
+    const recoveredRunnerReview = probeReturnReview(nativeRunner.automatic, returnTarget.MANTIS_MONGODB_DATABASE, nativeRunnerProject, nativeRunner.worker.token)
+    assert.deepEqual(recoveredRunnerReview.submission, expectedRunnerSubmission)
+    assert.equal(recoveredRunnerReview.preferred_agent, nativeRunner.worker.agent_id)
+    assert.equal(recoveredRunnerReview.preferred_until, sourceReviewDeadline(nativeRunnerProject, nativeRunner.automatic.id))
+    assert.deepEqual(probeRunnerSubmission(nativeRunner.failed.task), {agent: '', revision: 0, original_credential: false})
+    assert.deepEqual(probeRunnerSubmission(nativeRunner.reblocked.task), {agent: '', revision: 0, original_credential: false})
+    assert.equal(returnReviews.copied.runner_submissions_recovered_from_history, 1)
+    assert.equal(returnReviews.deferred['tasks.submission_provenance'], undefined)
+    assert.equal(returnReviews.deferred['scylla_task_credential_provenance'], undefined)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnReviews, returnTargetOptions)), returnReviews)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnCore, returnTargetOptions)), returnCore)
+    const stageReturnHistory = ['db-mongo-return-history', ...stageReturnCore.slice(1)]
+    const returnHistory = JSON.parse(execFileSync(binary, stageReturnHistory, returnTargetOptions))
+    assert.deepEqual(returnHistory.reservation, reservation)
+    assert.equal(returnHistory.copied.task_checkpoint_versions, returnSource.rows.task_checkpoint_versions)
+    assert.equal(returnHistory.copied.task_checkpoints, returnSource.rows.task_checkpoints)
+    assert.equal(returnHistory.copied.task_notes, (returnSource.rows.task_notes ?? 0) + (returnSource.rows.imported_task_notes ?? 0))
+    const probeReturnHistory = (database = returnTarget.MANTIS_MONGODB_DATABASE) => JSON.parse(fixtureAdmin('verify-fixture-mongo-return-history', {
+      MANTIS_FIXTURE_RETURN_DB: database, MANTIS_FIXTURE_RETURN_HISTORY_TASK: returnHistoryKey.task_id,
+      MANTIS_FIXTURE_RETURN_CREDENTIAL: worker.token,
+    }))
+    const migratedHistory = probeReturnHistory()
+    assert.match(originalReturnLatest.saved_at, /\.\d{4,6}Z$/)
+    assert.deepEqual({task_id: migratedHistory.task_id, ...migratedHistory.latest}, originalReturnLatest)
+    assert.deepEqual(migratedHistory.prior_versions.map(({Version, Author, SavedAt, Branch, Commit}) => ({
+      task_id: migratedHistory.task_id, version: Version, author: Author, saved_at: SavedAt,
+      ...(Branch && {branch: Branch}), ...(Commit && {commit: Commit}),
+    })), originalReturnHistory.items)
+    assert.deepEqual(migratedHistory.notes.map(({ID, Author, Kind, Body, Created}) => ({
+      id: ID, author: Author, kind: Kind, body: Body, created_at: Created,
+    })), returnApproved.notes)
+    for (const note of returnApproved.notes) assert.equal(migratedHistory.events[note.id], note.created_at)
+    for (const field of ['project_events', 'task_notes', 'task_checkpoints', 'task_checkpoint_versions']) {
+      assert.equal(returnHistory.deferred[field + '.timestamp_precision'], undefined, field)
+    }
+    const checkpointDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE,
+      MANTIS_FIXTURE_RETURN_HISTORY_TASK: returnHistoryKey.task_id}
+    fixtureAdmin('change-fixture-mongo-return-checkpoint', checkpointDrift)
+    try {
+      denied(stageReturnHistory, /TARGET_MISMATCH.*task_checkpoints/, returnTarget)
+    } finally {
+      fixtureAdmin('reset-fixture-mongo-return-checkpoint', checkpointDrift)
+    }
+    fixtureAdmin('shift-fixture-mongo-return-checkpoint-time', checkpointDrift)
+    try {
+      denied(stageReturnHistory, /TARGET_MISMATCH.*task_checkpoints/, returnTarget)
+    } finally {
+      fixtureAdmin('reset-fixture-mongo-return-checkpoint-time', checkpointDrift)
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnHistory, returnTargetOptions)), returnHistory)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnCore, returnTargetOptions)), returnCore)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnReviews, returnTargetOptions)), returnReviews)
+    const returnDocumentKey = join(work, 'return-mongo-content-keys.json')
+    const wrongReturnDocumentKey = join(work, 'wrong-return-mongo-content-keys.json')
+    for (const file of [returnDocumentKey, wrongReturnDocumentKey]) {
+      writeFileSync(file, JSON.stringify({active: 'returned-docs', keys: {'returned-docs': randomBytes(32).toString('base64')}}), {mode: 0o600})
+    }
+    const stageReturnDocuments = ['db-mongo-return-documents', ...stageReturnCore.slice(1), '-mongo-content-key-file', returnDocumentKey]
+    const returnDocuments = JSON.parse(execFileSync(binary, stageReturnDocuments, returnTargetOptions))
+    denied(stageReturnDocuments, /content key/i, {...returnTarget, MANTIS_CONTENT_KEY_FILE: returnDocumentKey})
+    assert.deepEqual(returnDocuments.reservation, reservation)
+    assert.equal(returnDocuments.copied.plan_documents, returnSource.rows.plan_documents)
+    assert.ok(returnDocuments.copied.document_write_receipts >= 4)
+    const probeReturnDocument = (document, credential = worker.token, request = '', database = returnTarget.MANTIS_MONGODB_DATABASE) =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-document', {MANTIS_FIXTURE_RETURN_DB: database,
+        MANTIS_FIXTURE_RETURN_CREDENTIAL: credential, MANTIS_FIXTURE_RETURN_DOCUMENT: document.name,
+        MANTIS_FIXTURE_RETURN_DOCUMENT_VERSION: String(document.version ?? 0),
+        MANTIS_FIXTURE_RETURN_DOCUMENT_TASK: document.task_id ?? '', MANTIS_FIXTURE_RETURN_DOCUMENT_CHANGE: document.change ?? '',
+        MANTIS_FIXTURE_RETURN_CONTENT_KEY_FILE: returnDocumentKey, MANTIS_FIXTURE_RETURN_DOCUMENT_REQUEST: request}))
+    const migratedDocument = probeReturnDocument(ref, worker.token, nativeDocumentInput.request_id)
+    const exactDocumentDate = ({created_at, ...rest}) => ({created_at: utcExact(created_at), ...rest})
+    assert.match(utcExact(nativeReturnDocument.created_at), /\.\d{4,6}Z$/)
+    assert.deepEqual(exactDocumentDate(migratedDocument.document), exactDocumentDate({...nativeReturnDocument, content: nativeDocumentInput.content}))
+    assert.equal(returnDocuments.deferred['plan_documents.timestamp_precision'], undefined)
+    assert.deepEqual(migratedDocument.receipt, nativeReturnDocument)
+    assert.deepEqual(probeReturnDocument({...ref, version: 1}), {document: {...firstDoc, content: draft.content}, key_id: 'returned-docs', encrypted: true})
+    assert.deepEqual(probeReturnDocument({...ref, task_id: task.id}), {document: {...taskDoc, content: draft.content}, key_id: 'returned-docs', encrypted: true})
+    assert.deepEqual(probeReturnDocument(ref, current.token), {code: 'FORBIDDEN'})
+    assert.equal(migratedDocument.key_id, 'returned-docs')
+    assert.equal(migratedDocument.encrypted, true)
+    denied(stageReturnDocuments.map(arg => arg === returnDocumentKey ? wrongReturnDocumentKey : arg), /TARGET_MISMATCH.*plan_content_keys/, returnTarget)
+    const documentDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE, MANTIS_FIXTURE_RETURN_DOCUMENT: draft.name}
+    fixtureAdmin('flip-fixture-mongo-return-document', documentDrift)
+    try {
+      denied(stageReturnDocuments, /TARGET_MISMATCH.*plan_documents/, returnTarget)
+    } finally {
+      fixtureAdmin('flip-fixture-mongo-return-document', documentDrift)
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnDocuments, returnTargetOptions)), returnDocuments)
+    const stageReturnMemory = ['db-mongo-return-memory', ...stageReturnDocuments.slice(1)]
+    const returnedMemory = JSON.parse(execFileSync(binary, stageReturnMemory, returnTargetOptions))
+    assert.deepEqual(returnedMemory.reservation, reservation)
+    assert.equal(returnedMemory.copied.memory_revisions, returnSource.rows.memory_entries)
+    assert.equal(returnedMemory.copied.memory_tombstones, returnSource.rows.memory_tombstones)
+    assert.ok(returnedMemory.copied.memory_command_receipts >= 10)
+    const probeReturnMemory = (memory, credential = worker.token, search = '', request = '', database = returnTarget.MANTIS_MONGODB_DATABASE) =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-memory', {MANTIS_FIXTURE_RETURN_DB: database,
+        MANTIS_FIXTURE_RETURN_CREDENTIAL: credential, MANTIS_FIXTURE_RETURN_MEMORY: JSON.stringify(memory),
+        MANTIS_FIXTURE_RETURN_CONTENT_KEY_FILE: returnDocumentKey, MANTIS_FIXTURE_RETURN_MEMORY_SEARCH: search, MANTIS_FIXTURE_RETURN_MEMORY_REQUEST: request}))
+    const migratedMemory = probeReturnMemory(memoryRef, worker.token, '', nativeMemoryInput.request_id)
+    assert.deepEqual(migratedMemory.history, [4, 3])
+    assert.equal(migratedMemory.record.Body, nativeReturnMemory.body)
+    assert.equal(migratedMemory.record.Author, nativeReturnMemory.author)
+    assert.equal(utcExact(migratedMemory.record.Created), utcExact(nativeReturnMemory.created_at))
+    assert.equal(returnedMemory.deferred['memory_entries.timestamp_precision'], undefined)
+    assert.equal(returnedMemory.deferred['memory_tombstones.timestamp_precision'], undefined)
+    assert.deepEqual(migratedMemory.receipt, {version: 4, author: nativeReturnMemory.author, created_at: nativeReturnMemory.created_at})
+    assert.equal(migratedMemory.retired, 2)
+    assert.equal(migratedMemory.key_id, 'returned-docs')
+    assert.equal(migratedMemory.encrypted, true)
+    assert.deepEqual(migratedMemory.search, {key_id: 'returned-docs', version: 4})
+    assert.deepEqual(probeReturnMemory({...memoryRef, version: 2}), {code: 'NOT_FOUND'})
+    assert.deepEqual(probeReturnMemory(fullyRetiredMemory), {code: 'NOT_FOUND'})
+    const sourceKnowledgeTime = (field, table, filter) => utcExact(winnerSQL(
+      `SELECT to_char(${field} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') FROM mantis.${table}
+        WHERE tenant_id='${readyTenant}' AND project_id='${readyProject}' AND ${filter}`))
+    const probeRetirementTime = config => JSON.parse(fixtureAdmin('read-fixture-mongo-return-memory-tombstone', {
+      MANTIS_FIXTURE_RETURN_DB: config.MANTIS_MONGODB_DATABASE, MANTIS_FIXTURE_RETURN_MEMORY_KEY: fullyRetiredMemory.key,
+    }))
+    const retirementTime = probeRetirementTime(returnTarget)
+    assert.deepEqual(retirementTime, {through: 1,
+      deleted_at: sourceKnowledgeTime('deleted_at', 'memory_tombstones', `scope='project' AND memory_key='${fullyRetiredMemory.key}'`)
+    })
+    assert.deepEqual(probeReturnMemory(memoryRef, worker.token, 'Native return guidance'), [memoryRef.key])
+    assert.deepEqual(probeReturnMemory(memoryRef, worker.token, 'cannot resurrect'), [])
+    const privateRef = {project: readyProject, scope: 'agent', owner: worker.agent_id, key: privateMemory.key}
+    const migratedPrivate = probeReturnMemory(privateRef)
+    assert.equal(migratedPrivate.record.Body, originalPrivate.body)
+    assert.equal(migratedPrivate.search, null)
+    assert.deepEqual(probeReturnMemory(privateRef, observer.token), {code: 'FORBIDDEN'})
+    assert.deepEqual(probeReturnMemory(memoryRef, current.token), {code: 'FORBIDDEN'})
+    assert.equal(probeReturnMemory({project: readyProject, scope: 'task', key: taskMemory.key, task_id: task.id}).record.Body, originalTaskMemory.body)
+    const memoryDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE}
+    fixtureAdmin('change-fixture-mongo-return-memory-search', memoryDrift)
+    try {
+      denied(stageReturnMemory, /TARGET_MISMATCH.*memory_heads/, returnTarget)
+    } finally {
+      fixtureAdmin('reset-fixture-mongo-return-memory-search', memoryDrift)
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnMemory, returnTargetOptions)), returnedMemory)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnDocuments, returnTargetOptions)), returnDocuments)
+    const stageReturnFiles = ['db-mongo-return-files', ...stageReturnDocuments.slice(1)]
+    const returnedFiles = JSON.parse(execFileSync(binary, stageReturnFiles, returnTargetOptions))
+    assert.deepEqual(returnedFiles.reservation, reservation)
+    assert.equal(returnedFiles.copied.memory_file_conflicts, returnSource.rows.memory_file_conflicts)
+    assert.equal(returnedFiles.copied.memory_file_pins, returnSource.rows.memory_file_pins)
+    assert.ok(returnedFiles.copied.memory_file_receipts >= 7)
+    assert.ok(returnedFiles.copied.knowledge_retention_receipts >= 2)
+    const probeReturnFile = (file, conflict = nativeFileConflict.conflict_id, token = owner, database = returnTarget.MANTIS_MONGODB_DATABASE) =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-file', {MANTIS_FIXTURE_RETURN_DB: database,
+        MANTIS_FIXTURE_RETURN_CREDENTIAL: token, MANTIS_FIXTURE_RETURN_FILE: JSON.stringify(file),
+        MANTIS_FIXTURE_RETURN_FILE_CONFLICT: conflict, MANTIS_FIXTURE_RETURN_CONTENT_KEY_FILE: returnDocumentKey,
+        MANTIS_FIXTURE_RETURN_FILE_REQUEST: nativeFileEdit.request_id, MANTIS_FIXTURE_RETURN_RETENTION_REQUEST: firstRetention.request_id}))
+    const migratedFile = probeReturnFile(nativePin)
+    assert.equal(migratedFile.conflict.ID, nativeFileConflict.conflict_id)
+    assert.equal(migratedFile.conflict.Incoming, nativeFileEdit.content)
+    assert.equal(migratedFile.conflict.Base.version, 3)
+    assert.equal(migratedFile.conflict.Observed.version, 4)
+    assert.equal(migratedFile.conflict.Resolution, '')
+    assert.equal(migratedFile.pin.actor, 'owner')
+    assert.notEqual(migratedFile.pin.at, '0001-01-01T00:00:00Z')
+    assert.equal(migratedFile.pin.at, sourceKnowledgeTime('pinned_at', 'memory_file_pins',
+      `memory_key='${nativePin.machine}/${nativePin.logical_path}' AND version=${nativePin.version}`))
+    assert.equal(migratedFile.conflict.CreatedAt, sourceKnowledgeTime('created_at', 'memory_file_conflicts', `id='${nativeFileConflict.conflict_id}'`))
+    assert.deepEqual(probeReturnFile(legacyPin).pin, {actor: '', at: '0001-01-01T00:00:00Z'})
+    assert.equal(migratedFile.key_id, 'returned-docs')
+    assert.equal(migratedFile.encrypted, true)
+    assert.equal(migratedFile.candidates, 1)
+    assert.deepEqual(migratedFile.sync_receipt, nativeFileConflict)
+    assert.deepEqual(migratedFile.retention_receipt, {FileVersions: originalRetention.file_versions, GraphObjects: originalRetention.graph_objects})
+    const migratedDecision = probeReturnFile(nativePin, pendingConflict.conflict_id).conflict
+    assert.equal(migratedDecision.Resolution, 'incoming')
+    assert.equal(migratedDecision.ResolvedVersion, resolvedAfterCutover.head.version)
+    assert.equal(migratedDecision.ResolvedBy, 'owner')
+    assert.equal(migratedDecision.ResolvedAt, sourceKnowledgeTime('resolved_at', 'memory_file_conflicts', `id='${pendingConflict.conflict_id}'`))
+    for (const name of ['memory_file_conflicts.created_at_precision', 'memory_file_conflicts.resolved_at_precision', 'memory_file_pins.timestamp_precision']) {
+      assert.equal(returnedFiles.deferred[name], undefined, name)
+    }
+    const migratedPrunedBase = probeReturnFile(nativePin, prunedBaseConflict.conflict_id).conflict
+    assert.equal(migratedPrunedBase.BaseVersion, 1)
+    assert.equal(migratedPrunedBase.Base, null)
+    assert.equal(migratedPrunedBase.Observed.version, 4)
+    assert.deepEqual(probeReturnFile(nativePin, nativeFileConflict.conflict_id, worker.token), {code: 'FORBIDDEN'})
+    const conflictDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE,
+      MANTIS_FIXTURE_RETURN_FILE_CONFLICT: nativeFileConflict.conflict_id}
+    fixtureAdmin('flip-fixture-mongo-return-file-candidate', conflictDrift)
+    try {
+      denied(stageReturnFiles, /TARGET_MISMATCH.*memory_file_conflicts/, returnTarget)
+    } finally {
+      fixtureAdmin('flip-fixture-mongo-return-file-candidate', conflictDrift)
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnFiles, returnTargetOptions)), returnedFiles)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnMemory, returnTargetOptions)), returnedMemory)
+    const stageReturnRefs = ['db-mongo-return-refs', ...stageReturnCore.slice(1)]
+    const returnedRefs = JSON.parse(execFileSync(binary, stageReturnRefs, returnTargetOptions))
+    assert.deepEqual(returnedRefs.reservation, reservation)
+    for (const relation of ['repository_branch_inventories', 'repository_ref_policies', 'repository_ref_grants']) {
+      assert.equal(returnedRefs.copied[relation], returnSource.rows[relation])
+    }
+    assert.ok(returnedRefs.copied.repository_ref_receipts >= 10)
+    const probeReturnRefs = (token, repository = refs.repository.repository_id, database = returnTarget.MANTIS_MONGODB_DATABASE) =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-refs', {MANTIS_FIXTURE_RETURN_DB: database,
+        MANTIS_FIXTURE_RETURN_CREDENTIAL: token, MANTIS_FIXTURE_RETURN_REPOSITORY: repository,
+        MANTIS_FIXTURE_RETURN_REPOSITORY_OBSERVATION: repository === refs.repository.repository_id ? returnRefInput.request_id : '',
+        MANTIS_FIXTURE_RETURN_REPOSITORY_POLICY: repository === refs.repository.repository_id ? earlierReturnPolicy.request_id : ''}))
+    const migratedRefs = probeReturnRefs(owner)
+    assert.equal(migratedRefs.inventory.Version, sourceReturnInventory.version)
+    assert.equal(migratedRefs.inventory.DefaultBranch, sourceReturnInventory.default_branch)
+    assert.deepEqual(migratedRefs.inventory.Branches, sourceReturnInventory.branches)
+    assert.equal(utcExact(migratedRefs.inventory.ObservedAt), utcExact(sourceReturnInventory.observed_at))
+    assert.equal(migratedRefs.policy.Version, sourceReturnPolicy.version)
+    assert.deepEqual(migratedRefs.policy.Grants, sourceReturnPolicy.grants)
+    assert.deepEqual(migratedRefs.earlier_policy.Policy.Grants[returnRefObserver.agent_id], ['main'])
+    assert.deepEqual(migratedRefs.observation.Inventory, migratedRefs.inventory)
+    const restrictedRefs = probeReturnRefs(worker.token)
+    assert.equal(restrictedRefs.inventory.DefaultBranch, '')
+    assert.deepEqual(restrictedRefs.inventory.Branches, [refs.review])
+    assert.equal(restrictedRefs.policy_code, 'FORBIDDEN')
+    assert.deepEqual(probeReturnRefs(reissuedReturnRef.token).inventory.Branches, [])
+    assert.deepEqual(probeReturnRefs(initialReturnRef.token), {code: 'UNAUTHORIZED'})
+    const emptyRefs = probeReturnRefs(owner, emptyReturnRepo.id)
+    assert.deepEqual(emptyRefs.inventory.Branches, [])
+    assert.deepEqual(emptyRefs.policy.Grants, {})
+    assert.equal(emptyRefs.policy.Mode, 'project')
+    const refDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE,
+      MANTIS_FIXTURE_RETURN_REPOSITORY: refs.repository.repository_id}
+    fixtureAdmin('change-fixture-mongo-return-ref-policy', refDrift)
+    try {
+      denied(stageReturnRefs, /TARGET_MISMATCH.*repository_ref_policies/, returnTarget)
+    } finally {
+      fixtureAdmin('reset-fixture-mongo-return-ref-policy', refDrift)
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnRefs, returnTargetOptions)), returnedRefs)
+    assert.deepEqual(probeReturnRefs(reissuedReturnRef.token).inventory.Branches, [])
+    const returnGraphDir = graphStore('mongo-return-target-graphs')
+    const stageReturnGraphs = ['db-mongo-return-graphs', ...stageReturnCore.slice(1), '-mongo-content-key-file', returnDocumentKey,
+      '-mongo-graph-blob-dir', returnGraphDir]
+    const readyReturn = ['db-mongo-return-ready', ...stageReturnGraphs.slice(1)]
+    denied(readyReturn, /CUTOVER_INCOMPLETE/, returnTarget)
+    const returnedGraphs = JSON.parse(execFileSync(binary, stageReturnGraphs, returnTargetOptions))
+    assert.deepEqual(returnedGraphs.reservation, reservation)
+    for (const relation of ['repository_graph_builds', 'repository_graph_targets', 'repository_graph_snapshots']) {
+      assert.equal(returnedGraphs.copied[relation], returnSource.rows[relation])
+    }
+    assert.ok(returnedGraphs.copied.graph_publication_receipts >= 5)
+    const probeReturnGraph = (token, branch = '', commit = '', request = '', config = {...returnTarget, MANTIS_GRAPH_BLOB_DIR: returnGraphDir}, build = '') =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-graph', {MANTIS_FIXTURE_RETURN_DB: config.MANTIS_MONGODB_DATABASE,
+        MANTIS_FIXTURE_RETURN_GRAPH_DIR: config.MANTIS_GRAPH_BLOB_DIR, MANTIS_FIXTURE_RETURN_CONTENT_KEY_FILE: returnDocumentKey,
+        MANTIS_FIXTURE_RETURN_CREDENTIAL: token, MANTIS_FIXTURE_RETURN_REPOSITORY: refs.repository.repository_id,
+        MANTIS_FIXTURE_RETURN_GRAPH_BRANCH: branch, MANTIS_FIXTURE_RETURN_GRAPH_COMMIT: commit,
+        MANTIS_FIXTURE_RETURN_GRAPH_REQUEST: request, MANTIS_FIXTURE_RETURN_GRAPH_BUILD: build}))
+    const migratedDefaultGraph = probeReturnGraph(owner)
+    assert.equal(migratedDefaultGraph.status.snapshot.id, graphBeforeReturn.status.snapshot.id)
+    assert.equal(migratedDefaultGraph.status.branch, 'main')
+    const historicalCommit = refs.historicalGraph.result.snapshot.commit
+    const migratedHistoricalGraph = probeReturnGraph(owner, '', historicalCommit, refs.historicalGraph.input.request_id)
+    assert.equal(migratedHistoricalGraph.status.snapshot.id, refs.historicalGraph.result.snapshot.id)
+    assert.deepEqual(migratedHistoricalGraph.artifact, refs.historicalGraph.input.artifact)
+    assert.deepEqual(migratedHistoricalGraph.receipt.Result, refs.historicalGraph.result)
+    const migratedNativeGraph = probeReturnGraph(owner, nativeBranch.name, '', nativeGraphInput.request_id)
+    assert.equal(migratedNativeGraph.status.snapshot.id, nativeGraph.snapshot.id)
+    assert.match(utcExact(nativeGraph.snapshot.created_at), /\.\d{4,6}Z$/)
+    assert.equal(utcExact(migratedNativeGraph.status.snapshot.created_at), utcExact(nativeGraph.snapshot.created_at))
+    assert.deepEqual(migratedNativeGraph.artifact, nativeGraphArtifact)
+    assert.deepEqual(migratedNativeGraph.receipt.Result, nativeGraph)
+    const stagedPendingGraph = probeReturnGraph(owner, pendingReturnBranch.name, '', '', undefined, pendingReturnGraph.id)
+    assert.equal(stagedPendingGraph.status.state, 'building')
+    assert.equal(stagedPendingGraph.build.id, pendingReturnGraph.id)
+    assert.equal(stagedPendingGraph.build.commit, pendingReturnBranch.commit)
+    assert.equal(stagedPendingGraph.build_created_at, sourceKnowledgeTime('created_at', 'repository_graph_builds',
+      `repository_id='${refs.repository.repository_id}' AND id='${pendingReturnGraph.id}'`))
+    assert.equal(probeReturnGraph(worker.token, refs.review.name).status.branch, refs.review.name)
+    assert.deepEqual(probeReturnGraph(reissuedReturnRef.token, 'main'), {code: 'FORBIDDEN'})
+    const [returnGraphFile] = graphObjectFiles(returnGraphDir).map(name => join(returnGraphDir, name))
+    const originalReturnEnvelope = readFileSync(returnGraphFile)
+    const alteredEnvelope = Buffer.from(originalReturnEnvelope)
+    alteredEnvelope[alteredEnvelope.length - 1] ^= 1
+    writeFileSync(returnGraphFile, alteredEnvelope)
+    try {
+      denied(stageReturnGraphs, /TARGET_MISMATCH.*repository_graph_snapshots/, returnTarget)
+    } finally {
+      writeFileSync(returnGraphFile, originalReturnEnvelope)
+    }
+    const graphTargetDrift = {...refDrift, MANTIS_FIXTURE_RETURN_GRAPH_BUILD: migratedHistoricalGraph.receipt.Build}
+    fixtureAdmin('change-fixture-mongo-return-graph-target', graphTargetDrift)
+    try {
+      denied(stageReturnGraphs, /TARGET_MISMATCH.*repository_graph_targets/, returnTarget)
+    } finally {
+      const mainBuild = refs.currentGraph.path.split('/').at(-2)
+      fixtureAdmin('change-fixture-mongo-return-graph-target', {...graphTargetDrift, MANTIS_FIXTURE_RETURN_GRAPH_BUILD: mainBuild})
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnGraphs, returnTargetOptions)), returnedGraphs)
+    const stageReturnPlans = ['db-mongo-return-plans', ...stageReturnCore.slice(1), '-mongo-content-key-file', returnDocumentKey]
+    const planFixtureTarget = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE}
+    fixtureAdmin('insert-fixture-mongo-return-plan-sentinel', planFixtureTarget)
+    try {
+      denied(stageReturnPlans, /TARGET_MISMATCH.*plan_stages/, returnTarget)
+      assert.deepEqual(JSON.parse(fixtureAdmin('count-fixture-mongo-return-plan-rows', planFixtureTarget)),
+        {plan_previews: 0, plan_stages: 1, plan_bundle_parts: 0, plan_import_conflicts: 0})
+    } finally {
+      fixtureAdmin('remove-fixture-mongo-return-plan-sentinel', planFixtureTarget)
+    }
+    const returnedPlans = JSON.parse(execFileSync(binary, stageReturnPlans, returnTargetOptions))
+    assert.deepEqual(returnedPlans.reservation, reservation)
+    for (const relation of ['plan_previews', 'plan_stages', 'plan_stage_files', 'plan_import_conflicts']) {
+      assert.ok(returnSource.rows[relation] > 0, relation)
+      assert.equal(returnedPlans.copied[relation], returnSource.rows[relation])
+    }
+    assert.ok(returnedPlans.copied.plan_bundle_parts > returnedPlans.copied.plan_stage_files)
+    const probeReturnPlan = ({change, stage = '', preview = '', review = '', token = owner}, config = returnTarget) =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-plan', {MANTIS_FIXTURE_RETURN_DB: config.MANTIS_MONGODB_DATABASE,
+        MANTIS_FIXTURE_RETURN_CONTENT_KEY_FILE: returnDocumentKey, MANTIS_FIXTURE_RETURN_CREDENTIAL: token,
+        MANTIS_FIXTURE_RETURN_PLAN_CHANGE: change, MANTIS_FIXTURE_RETURN_PLAN_STAGE: stage,
+        MANTIS_FIXTURE_RETURN_PLAN_PREVIEW: preview, MANTIS_FIXTURE_RETURN_PLAN_REVIEW: review}))
+    const planPartialSample = {change: nativePlan.partial.ref.change, stage: nativePlan.partial.ref.stage_id}
+    const migratedPartialPlan = probeReturnPlan(planPartialSample)
+    assert.equal(migratedPartialPlan.completed_preview, '')
+    assert.deepEqual(migratedPartialPlan.manifest.file_proofs, nativePlan.partial.input.file_proofs)
+    assert.deepEqual(migratedPartialPlan.uploaded, {'tasks.md': Buffer.from(nativePlan.partial.file('tasks.md').content_base64, 'base64').toString()})
+    assert.equal(migratedPartialPlan.conflicts[0].id, nativePendingConflict.id)
+    assert.equal(migratedPartialPlan.conflicts[0].message, nativePendingConflict.message)
+    assert.equal(utcExact(migratedPartialPlan.conflicts[0].last_seen), utcExact(nativePendingConflict.last_seen))
+    assert.deepEqual(probeReturnPlan({...planPartialSample, token: worker.token}), {code: 'FORBIDDEN'})
+    const planPublishedSample = {change: nativePlan.originalApply.change, stage: nativePlan.completed.ref.stage_id,
+      preview: nativePlan.completedView.import_id, review: nativeReviewedConflict.id}
+    const migratedPublishedPlan = probeReturnPlan(planPublishedSample)
+    assert.equal(migratedPublishedPlan.completed_preview, nativePlan.completedView.import_id)
+    assert.deepEqual(migratedPublishedPlan.uploaded, {})
+    assert.deepEqual(migratedPublishedPlan.view, nativePlan.completedView)
+    assert.equal(migratedPublishedPlan.publication.ImportID, nativePlan.publication.import_id)
+    assert.equal(migratedPublishedPlan.publication.PlanVersion, nativePlan.publication.plan_version)
+    assert.deepEqual(migratedPublishedPlan.conflicts, [])
+    assert.equal(migratedPublishedPlan.review.reviewed_by, 'owner')
+    assert.equal(migratedPublishedPlan.review.last_seen, utcExact(nativeReviewedConflict.last_seen))
+    assert.equal(migratedPublishedPlan.review.reviewed_at, sourceKnowledgeTime('reviewed_at', 'plan_import_conflicts',
+      `change_key='${planPublishedSample.change}' AND id='${nativeReviewedConflict.id}'`))
+    assert.equal(migratedPublishedPlan.updated_at, sourceKnowledgeTime('updated_at', 'plans', `change_key='${planPublishedSample.change}'`))
+    const exactPreview = migratedPublishedPlan.history.find(row => row.import_id === planPublishedSample.preview)
+    assert.equal(utcExact(exactPreview.created_at), sourceKnowledgeTime('created_at', 'plan_previews',
+      `change_key='${planPublishedSample.change}' AND id='${planPublishedSample.preview}'`))
+    const migratedDirectPreview = probeReturnPlan({change: nativePlan.draft.change, preview: nativePlan.draftView.import_id})
+    assert.deepEqual(migratedDirectPreview.view, nativePlan.draftView)
+    assert.equal(migratedDirectPreview.publication, undefined)
+    const planFileDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE,
+      MANTIS_FIXTURE_RETURN_PLAN_CHANGE: planPartialSample.change, MANTIS_FIXTURE_RETURN_PLAN_STAGE: planPartialSample.stage}
+    fixtureAdmin('flip-fixture-mongo-return-plan-file', planFileDrift)
+    try {
+      denied(stageReturnPlans, /TARGET_MISMATCH.*plan_bundle_parts/, returnTarget)
+    } finally {
+      fixtureAdmin('flip-fixture-mongo-return-plan-file', planFileDrift)
+    }
+    denied(stageReturnPlans.map(arg => arg === returnDocumentKey ? wrongReturnDocumentKey : arg), /TARGET_MISMATCH.*plan_content_keys/, returnTarget)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnPlans, returnTargetOptions)), returnedPlans)
+    const stageReturnLegacy = ['db-mongo-return-legacy-rules', ...stageReturnCore.slice(1)]
+    const returnedLegacyRules = JSON.parse(execFileSync(binary, stageReturnLegacy, returnTargetOptions))
+    assert.deepEqual(returnedLegacyRules.reservation, reservation)
+    assert.equal(returnedLegacyRules.copied.rules, returnSource.rows.rules)
+    assert.equal(returnedLegacyRules.copied.rule_bindings, returnSource.rows.rule_bindings)
+    assert.ok(returnedLegacyRules.copied.legacy_rule_heads >= 2)
+    assert.equal(returnedLegacyRules.deferred.rules, undefined)
+    assert.equal(returnedLegacyRules.deferred.rule_bindings, undefined)
+    const probeReturnLegacy = (project, token, config = returnTarget) => JSON.parse(fixtureAdmin('verify-fixture-mongo-return-legacy-rules', {
+      MANTIS_FIXTURE_RETURN_DB: config.MANTIS_MONGODB_DATABASE, MANTIS_FIXTURE_RETURN_LEGACY_PROJECT: project,
+      MANTIS_FIXTURE_RETURN_CREDENTIAL: token}))
+    const migratedPinnedLegacy = probeReturnLegacy(readyProject, worker.token)
+    const migratedFollowingLegacy = probeReturnLegacy(reviewProject, current.token)
+    const ruleDates = rules => rules.map(rule => ({...rule, created_at: utcExact(rule.created_at)}))
+    assert.deepEqual(ruleDates(migratedPinnedLegacy.rules), ruleDates(originalPinnedRules.rules))
+    assert.deepEqual(ruleDates(migratedFollowingLegacy.rules), ruleDates(newFollowingRules.rules))
+    assert.deepEqual(migratedPinnedLegacy.bindings, [
+      {project: readyProject, slug: ruleSlug, version: fixedRule.version, priority: -20},
+      {project: readyProject, slug: appendixSlug, priority: 2 ** 35},
+    ])
+    assert.deepEqual(migratedFollowingLegacy.bindings, [{project: reviewProject, slug: ruleSlug}])
+    assert.deepEqual(migratedFollowingLegacy.references, [{slug: ruleSlug, version: newRule.version}])
+    assert.deepEqual(probeReturnLegacy(readyProject, current.token), {code: 'FORBIDDEN'})
+    assert.deepEqual(probeReturnLegacy(reviewProject, retired.token), {code: 'UNAUTHORIZED'})
+    const legacyRuleDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE,
+      MANTIS_FIXTURE_RETURN_LEGACY_VERSION: String(latestRule.version), MANTIS_FIXTURE_RETURN_LEGACY_BODY: 'Changed historical rule text'}
+    fixtureAdmin('replace-fixture-mongo-return-legacy-rule', legacyRuleDrift)
+    try {
+      denied(stageReturnLegacy, /TARGET_MISMATCH.*legacy_rule_versions/, returnTarget)
+    } finally {
+      fixtureAdmin('replace-fixture-mongo-return-legacy-rule', {...legacyRuleDrift, MANTIS_FIXTURE_RETURN_LEGACY_BODY: latestRule.body})
+    }
+    fixtureAdmin('replace-fixture-mongo-return-legacy-head', {...legacyRuleDrift, MANTIS_FIXTURE_RETURN_LEGACY_VERSION: String(fixedRule.version)})
+    try {
+      denied(stageReturnLegacy, /TARGET_MISMATCH.*legacy_rule_heads/, returnTarget)
+    } finally {
+      fixtureAdmin('replace-fixture-mongo-return-legacy-head', {...legacyRuleDrift, MANTIS_FIXTURE_RETURN_LEGACY_VERSION: String(newRule.version)})
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnLegacy, returnTargetOptions)), returnedLegacyRules)
+    const stageReturnModernRules = ['db-mongo-return-rules', ...stageReturnCore.slice(1)]
+    const returnedModernRules = JSON.parse(execFileSync(binary, stageReturnModernRules, returnTargetOptions))
+    assert.deepEqual(returnedModernRules.reservation, reservation)
+    for (const relation of ['rule_sets', 'rule_file_versions', 'rule_set_releases', 'rule_set_release_files', 'project_rule_sets',
+      'project_rule_overrides', 'rule_grants', 'rule_sync_states']) {
+      assert.ok(returnSource.rows[relation] > 0, relation)
+      assert.equal(returnedModernRules.copied[relation], returnSource.rows[relation])
+      assert.equal(returnedModernRules.deferred[relation], undefined)
+    }
+    assert.equal(returnedModernRules.copied.rule_sync_receipts, 3)
+    const probeReturnRules = ({project, token, repository = '', channel = 'rest', set = '', request = ''}, config = returnTarget) =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-rules', {MANTIS_FIXTURE_RETURN_DB: config.MANTIS_MONGODB_DATABASE,
+        MANTIS_FIXTURE_RETURN_RULE_PROJECT: project, MANTIS_FIXTURE_RETURN_CREDENTIAL: token, MANTIS_FIXTURE_RETURN_REPOSITORY: repository,
+        MANTIS_FIXTURE_RETURN_RULE_CHANNEL: channel, MANTIS_FIXTURE_RETURN_RULE_SET: set, MANTIS_FIXTURE_RETURN_RULE_REQUEST: request,
+        MANTIS_FIXTURE_RETURN_RULE_AGENT: worker.agent_id}))
+    const returnCatalogSample = {project: readyProject, token: owner, set: modern.ruleSet}
+    const migratedModernCatalog = probeReturnRules(returnCatalogSample)
+    assert.equal(migratedModernCatalog.draft.draft_digest, returnRuleDraft.draft_digest)
+    assert.deepEqual(migratedModernCatalog.draft.files, returnRuleDraft.files)
+    assert.deepEqual(migratedModernCatalog.release.files, returnRuleRelease.files)
+    assert.deepEqual(migratedModernCatalog.release.default_vars, returnRuleRelease.default_vars)
+    assert.equal(migratedModernCatalog.unpublished.release ?? 0, 0)
+    const byGrantKey = values => values.toSorted((a, b) => `${a.resource}/${a.channel}`.localeCompare(`${b.resource}/${b.channel}`))
+    assert.deepEqual(byGrantKey(migratedModernCatalog.grants), byGrantKey(modern.grants))
+    const returnPinnedSample = {project: readyProject, token: worker.token, repository: modern.pinned.repository_id, request: nativeRuleSync.request_id}
+    const migratedModernPinned = probeReturnRules(returnPinnedSample)
+    assert.ok(migratedModernPinned.blocks.some(block => block.File.body.includes('First release uses')))
+    assert.ok(migratedModernPinned.blocks.some(block => block.File.body === 'Apply the repository override.'))
+    assert.equal(migratedModernPinned.edit_draft, true)
+    assert.equal(migratedModernPinned.edit_override, true)
+    assert.deepEqual(migratedModernPinned.workspace_states, [nativeRuleSync])
+    assert.deepEqual(migratedModernPinned.workspace_receipt, nativeRuleSync)
+    const earlierWorkspace = probeReturnRules({...returnPinnedSample, request: modern.reports[0].request_id})
+    assert.deepEqual(earlierWorkspace.workspace_receipt, modern.receipts[0])
+    const mcpDelegation = probeReturnRules({...returnPinnedSample, channel: 'mcp', request: ''})
+    assert.equal(mcpDelegation.edit_draft, false)
+    assert.equal(mcpDelegation.edit_override, false)
+    assert.deepEqual(probeReturnRules({...returnPinnedSample, token: current.token, request: ''}), {code: 'FORBIDDEN'})
+    const migratedModernFollowing = probeReturnRules({project: reviewProject, token: current.token, repository: modern.following.repository_id})
+    assert.ok(migratedModernFollowing.blocks.some(block => block.File.body.includes('Third release uses')))
+    const modernDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE, MANTIS_FIXTURE_RETURN_RULE_VERSION: '2'}
+    fixtureAdmin('replace-fixture-mongo-return-frozen-rule', modernDrift)
+    try {
+      denied(stageReturnModernRules, /TARGET_MISMATCH.*rule_set_release_files/, returnTarget)
+    } finally {
+      fixtureAdmin('replace-fixture-mongo-return-frozen-rule', {...modernDrift, MANTIS_FIXTURE_RETURN_RULE_VERSION: '1'})
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnModernRules, returnTargetOptions)), returnedModernRules)
+    const stageReturnRegistrations = ['db-mongo-return-registrations', ...stageReturnCore.slice(1)]
+    const returnedRegistrations = JSON.parse(execFileSync(binary, stageReturnRegistrations, returnTargetOptions))
+    assert.deepEqual(returnedRegistrations.reservation, reservation)
+    for (const relation of ['agent_enrollments', 'agent_registrations']) {
+      assert.ok(returnSource.rows[relation] > 0, relation)
+      assert.equal(returnedRegistrations.copied[relation], returnSource.rows[relation])
+      assert.equal(returnedRegistrations.deferred[relation], undefined)
+    }
+    assert.ok(returnedRegistrations.copied.registration_receipts >= 9)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnRegistrations, returnTargetOptions)), returnedRegistrations)
+    const probeReturnRegistration = (sample, token, replacement, config = returnTarget) =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-registrations', {
+        MANTIS_FIXTURE_RETURN_DB: config.MANTIS_MONGODB_DATABASE, MANTIS_FIXTURE_RETURN_CREDENTIAL: token,
+        MANTIS_FIXTURE_RETURN_REGISTRATION_SAMPLE: JSON.stringify({
+          input: sample.input, id: sample.result.registration_id, decision: sample.decisionInput,
+          claim_request: sample.claim.request_id, original_credential: sample.agent.token, original_expires: sample.agent.expires_at,
+          current_credential: replacement,
+          unused_code: nativeRegistration.unused.code, consumed_code: nativeRegistration.consumed.code,
+        }),
+      }))
+    const nativeRegistrationClaim = probeReturnRegistration(nativeRegistration.claimed, owner, nativeRegistration.claimed.agent.token)
+    const sourceRegistrationHashes = sample => JSON.parse(winnerSQL(`
+      SELECT json_object_agg(kind,encode(sha256(body),'hex')) FROM mantis.command_receipts
+      WHERE tenant_id='ready-check-team' AND project_id='ready-project'
+        AND request_id IN ('${sample.input.request_id}','${sample.decisionInput.request_id}','${sample.claim.request_id}')`))
+    assert.deepEqual(nativeRegistrationClaim, {
+      inbox: nativeRegistration.history, submission: nativeRegistration.claimed.result,
+      decision: nativeRegistration.claimed.decisionResult, receipt_hashes: sourceRegistrationHashes(nativeRegistration.claimed),
+      sealed_claim_exact: true, wrong_proof_denied: true,
+      original_auth: 'accepted', current_auth: 'accepted', scopes: ['read', 'read'],
+      unused_expires: nativeRegistration.unused.expires_at, consumed_expires: nativeRegistration.consumed.expires_at,
+      unused_consumed: false, direct_consumed: true,
+    })
+    const nativeRegistrationRotation = probeReturnRegistration(nativeRegistration.rotated, owner, nativeRegistration.active.token)
+    assert.deepEqual(nativeRegistrationRotation.receipt_hashes, sourceRegistrationHashes(nativeRegistration.rotated))
+    assert.equal(nativeRegistrationRotation.sealed_claim_exact, true)
+    assert.equal(nativeRegistrationRotation.original_auth, 'UNAUTHORIZED')
+    assert.equal(nativeRegistrationRotation.current_auth, 'accepted')
+    assert.deepEqual(probeReturnRegistration(nativeRegistration.claimed, worker.token, nativeRegistration.claimed.agent.token), {code: 'FORBIDDEN'})
+    const registrationDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE,
+      MANTIS_FIXTURE_RETURN_REGISTRATION_ID: nativeRegistration.rejected.result.registration_id}
+    fixtureAdmin('flip-fixture-mongo-return-registration', registrationDrift)
+    try {
+      denied(stageReturnRegistrations, /TARGET_MISMATCH.*agent_registrations/, returnTarget)
+    } finally {
+      fixtureAdmin('flip-fixture-mongo-return-registration', registrationDrift)
+    }
+    const stageReturnRunner = ['db-mongo-return-runner', ...stageReturnCore.slice(1)]
+    const previousRunnerStarts = runnerPlatform.starts()
+    const returnedRunner = JSON.parse(execFileSync(binary, stageReturnRunner, returnTargetOptions))
+    assert.deepEqual(returnedRunner.reservation, reservation)
+    for (const relation of ['runner_bindings', 'runner_auto_policies', 'runner_dispatches']) {
+      assert.ok(returnSource.rows[relation] > 0, relation)
+      assert.equal(returnedRunner.copied[relation], returnSource.rows[relation], relation)
+      assert.equal(returnedRunner.deferred[relation], undefined)
+    }
+    assert.equal(returnedRunner.copied['tasks.runner_retry_required'], 1)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnRunner, returnTargetOptions)), returnedRunner)
+    const probeReturnRunner = (token, ownerCredential, config = returnTarget) =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-runner', {
+        MANTIS_FIXTURE_RETURN_DB: config.MANTIS_MONGODB_DATABASE,
+        MANTIS_FIXTURE_RETURN_CREDENTIAL: token, MANTIS_FIXTURE_RETURN_RUNNER_OWNER: ownerCredential,
+        MANTIS_FIXTURE_RETURN_RUNNER_TASK: nativeRunner.succeeded.task.id,
+        MANTIS_FIXTURE_RETURN_RUNNER_FAILED: nativeRunner.failed.task.id,
+        MANTIS_FIXTURE_RETURN_RUNNER_REBLOCKED: nativeRunner.reblocked.task.id,
+        MANTIS_FIXTURE_RETURN_RUNNER_FIRST_ATTEMPT: nativeRunner.firstFailure.input.request_id,
+      }))
+    const nativeReturnedRunner = probeReturnRunner(nativeRunner.worker.token, owner)
+    assert.deepEqual(nativeReturnedRunner, {
+      dispatch: nativeRunner.succeeded.result, targets: nativeRunner.succeededView.targets,
+      request_id: nativeRunner.succeeded.input.request_id, evidence: nativeRunner.succeededView.dispatch.evidence,
+      can_resume: false, policy: nativeRunner.policy, earlier_attempt: nativeRunner.firstFailure.result,
+      failed_requires_retry: true, reblocked_requires_retry: false, pending: 0,
+    })
+    assert.deepEqual(probeReturnRunner(worker.token, owner), {code: 'FORBIDDEN'})
+    assert.deepEqual(probeReturnRunner(nativeRunner.worker.token, nativeRunner.worker.token), {code: 'FORBIDDEN'})
+    const runnerDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE,
+      MANTIS_FIXTURE_RETURN_RUNNER_FIRST_ATTEMPT: nativeRunner.firstFailure.input.request_id}
+    fixtureAdmin('flip-fixture-mongo-return-runner', runnerDrift)
+    try {
+      denied(stageReturnRunner, /TARGET_MISMATCH.*runner_dispatches/, returnTarget)
+    } finally {
+      fixtureAdmin('flip-fixture-mongo-return-runner', runnerDrift)
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnRunner, returnTargetOptions)), returnedRunner)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnHistory, returnTargetOptions)), returnHistory)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnCore, returnTargetOptions)), returnCore)
+    assert.equal(runnerPlatform.starts(), previousRunnerStarts)
+    const stageReturnControlReceipts = ['db-mongo-return-control-receipts', ...stageReturnCore.slice(1)]
+    const returnedControlReceipts = JSON.parse(execFileSync(binary, stageReturnControlReceipts, returnTargetOptions))
+    assert.deepEqual(returnedControlReceipts.reservation, reservation)
+    assert.ok(returnedControlReceipts.copied.credential_issuance_receipts > 0)
+    assert.ok(returnedControlReceipts.copied.credential_rotation_receipts > 0)
+    assert.equal(returnedControlReceipts.copied.credential_renewal_receipts, 1)
+    assert.equal(returnedControlReceipts.copied.writeback_receipts, 2)
+    const newReceiptCount = Object.values(returnedControlReceipts.copied).reduce((sum, count) => sum + count, 0)
+    assert.equal((returnedControlReceipts.deferred.command_receipts ?? 0) + newReceiptCount, returnedRunner.deferred.command_receipts)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnControlReceipts, returnTargetOptions)), returnedControlReceipts)
+    const probeReturnControl = (kind, request, options = {}, database = returnTarget.MANTIS_MONGODB_DATABASE) =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-control-receipt', {
+        MANTIS_FIXTURE_RETURN_DB: database, MANTIS_FIXTURE_RETURN_CREDENTIAL: options.owner ?? owner,
+        MANTIS_FIXTURE_RETURN_CONTROL_SAMPLE: JSON.stringify({kind, request, ...options, owner: undefined}),
+      }))
+    const sourceControlHash = (kind, request) => winnerSQL(`
+      SELECT encode(sha256(body),'hex') FROM mantis.command_receipts
+      WHERE tenant_id='ready-check-team' AND project_id='ready-project' AND kind='${kind}' AND request_id='${request}'`)
+    const controlCredentialSamples = [
+      {kind: 'credential-issuance', request: 'postgres-native-return-credential', token: nativeReturnCredential.token,
+        expected: nativeReturnCredential, authorized: true},
+      {kind: 'credential-issuance', request: 'review-old-token', token: retired.token, expected: retired, authorized: false},
+      {kind: 'credential-rotation', request: 'return-rotate-migrating-enrollment', token: nativeRegistration.active.token,
+        expected: nativeRegistration.active, authorized: true},
+      {kind: 'credential-renewal', request: nativeRenewalRequest, expected: nativeRenewal},
+    ]
+    const controlOptions = sample => ({token: sample.token, token_id: sample.expected.token_id, agent_id: sample.expected.agent_id,
+      expires_at: sample.expected.expires_at, generation: sample.expected.generation})
+    for (const sample of controlCredentialSamples) {
+      const actual = probeReturnControl(sample.kind, sample.request, controlOptions(sample))
+      const expected = {body_sha256: sourceControlHash(sample.kind, sample.request), original_matches: true}
+      if (sample.token) {
+        expected.wrong_owner_denied = true
+        expected.original_active = sample.authorized
+      }
+      assert.deepEqual(actual, expected)
+    }
+    const writebackKind = `writeback:${reviewReturnChange}`
+    const stagedControlWritebacks = [nativeWritebackConflictRecord, nativeWritebackConfirmRecord].map(
+      (record, index) => {
+        const request = [nativeWritebackConflict, nativeWritebackConfirm][index].confirmation_id
+        const staged = probeReturnControl(writebackKind, request)
+        assert.deepEqual(staged, {body_sha256: sourceControlHash(writebackKind, request), outcome: record.outcome,
+          recorded_at: record.recorded_at, file_sha256: record.file_sha256, confirmation_id: request})
+        return staged
+      })
+    assert.deepEqual(probeReturnControl(writebackKind, nativeWritebackConfirm.confirmation_id, {owner: worker.token}), {code: 'FORBIDDEN'})
+    const controlDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE,
+      MANTIS_FIXTURE_RETURN_CONTROL_REQUEST: nativeWritebackConfirm.confirmation_id}
+    fixtureAdmin('flip-fixture-mongo-return-control-receipt', controlDrift)
+    try {
+      denied(stageReturnControlReceipts, /TARGET_MISMATCH.*command_receipts/, returnTarget)
+    } finally {
+      fixtureAdmin('flip-fixture-mongo-return-control-receipt', controlDrift)
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnControlReceipts, returnTargetOptions)), returnedControlReceipts)
+    const stageReturnTaskReceipts = ['db-mongo-return-task-receipts', ...stageReturnCore.slice(1)]
+    const returnedTaskReceipts = JSON.parse(execFileSync(binary, stageReturnTaskReceipts, returnTargetOptions))
+    assert.deepEqual(returnedTaskReceipts.reservation, reservation)
+    assert.equal(returnedTaskReceipts.copied.task_command_receipts + returnedTaskReceipts.copied.sealed_claim_receipts,
+      returnedControlReceipts.deferred.command_receipts)
+    assert.equal(returnedTaskReceipts.deferred.command_receipts, undefined)
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnTaskReceipts, returnTargetOptions)), returnedTaskReceipts)
+    const probeReturnTaskReceipt = (sample, config = returnTarget) =>
+      JSON.parse(fixtureAdmin('verify-fixture-mongo-return-task-receipt', {MANTIS_FIXTURE_RETURN_DB: config.MANTIS_MONGODB_DATABASE,
+        MANTIS_FIXTURE_RETURN_TASK_RECEIPT_SAMPLE: JSON.stringify(sample)}))
+    const writeTaskShape = row => ({id: row.id, title: row.title, status: row.status, version: row.version})
+    const pgCreationBatchSample = {kind: 'create-task', project: readyProject, principal: 'owner', request: returnReceiptBatchInput.request_id}
+    const pgCreationBatch = probeReturnTaskReceipt(pgCreationBatchSample)
+    assert.deepEqual(pgCreationBatch.tasks, nativeReturnBatch.tasks.map(item => writeTaskShape(item.task)))
+    assert.deepEqual(probeReturnTaskReceipt({...pgCreationBatchSample, request: afterSeal.request_id}).tasks, [writeTaskShape(newTask)])
+    assert.deepEqual(probeReturnTaskReceipt({...pgCreationBatchSample, request: args.request_id}).tasks, [writeTaskShape(task)])
+    const nativeCheckpointSample = {kind: 'postgres-save-checkpoint', project: readyProject, principal: worker.agent_id,
+      request: 'return-checklist-approve-latest-checkpoint'}
+    const nativeCheckpointReceipt = probeReturnTaskReceipt(nativeCheckpointSample)
+    assert.deepEqual(nativeCheckpointReceipt, {body_sha256: sourceControlHash('save-checkpoint', nativeCheckpointSample.request)})
+    const drainClaimSample = {kind: 'claim-task', project: readyProject, principal: worker.agent_id, request: 'return-checklist-approve-claim',
+      credential: worker.token, expected_lease: originalReturnHeld.claim_token}
+    const drainedReceipt = probeReturnTaskReceipt(drainClaimSample)
+    assert.deepEqual(drainedReceipt, {body_sha256: sourceControlHash('claim-task', drainClaimSample.request),
+      original_lease_matches: true, lease_active: false, empty: false})
+    const emptyClaimSample = {kind: 'claim-next', project: emptyReceiptProject, principal: emptyReceiptAgent.agent_id,
+      request: emptyClaimInput.request_id, credential: emptyReceiptAgent.token}
+    const emptyReceipt = probeReturnTaskReceipt(emptyClaimSample)
+    assert.equal(emptyReceipt.empty, true)
+    const taskReceiptDrift = {MANTIS_FIXTURE_RETURN_DB: returnTarget.MANTIS_MONGODB_DATABASE,
+      MANTIS_FIXTURE_RETURN_TASK_RECEIPT_AGENT: worker.agent_id}
+    fixtureAdmin('flip-fixture-mongo-return-task-receipt', taskReceiptDrift)
+    try {
+      denied(stageReturnTaskReceipts, /TARGET_MISMATCH.*command_receipts/, returnTarget)
+    } finally {
+      fixtureAdmin('flip-fixture-mongo-return-task-receipt', taskReceiptDrift)
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnTaskReceipts, returnTargetOptions)), returnedTaskReceipts)
+    const stageReturnCatalog = ['db-mongo-return-catalog', ...stageReturnDocuments.slice(1)]
+    const returnedCatalog = JSON.parse(execFileSync(binary, stageReturnCatalog, returnTargetOptions))
+    assert.deepEqual(returnedCatalog.reservation, reservation)
+    assert.equal(returnedCatalog.copied.tenants, 1)
+    assert.equal(returnedCatalog.copied.plan_content_keys, returnSource.rows.plan_content_keys)
+    assert.ok(returnSource.rows.memory_search_outbox > 0)
+    assert.ok(returnSource.rows.memory_search_projection > 0)
+    assert.equal(returnedCatalog.copied.memory_search_outbox, returnSource.rows.memory_search_outbox)
+    assert.equal(returnedCatalog.copied.memory_search_projection, returnSource.rows.memory_search_projection)
+    for (const relation of ['tenants', 'plan_content_keys', 'memory_search_outbox', 'memory_search_projection']) {
+      assert.equal(returnedCatalog.deferred[relation], undefined, relation)
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnCatalog, returnTargetOptions)), returnedCatalog)
+    assert.deepEqual(probeReturnMemory(catalogSearchRef, worker.token, catalogSearchText), [catalogSearchRef.key])
+    denied(stageReturnCatalog.map(arg => arg === returnDocumentKey ? wrongReturnDocumentKey : arg),
+      /TARGET_MISMATCH.*plan_content_keys/, returnTarget)
+    fixtureAdmin('change-fixture-mongo-return-memory-search', memoryDrift)
+    try {
+      denied(stageReturnCatalog, /TARGET_MISMATCH.*memory_heads/, returnTarget)
+    } finally {
+      fixtureAdmin('reset-fixture-mongo-return-memory-search', memoryDrift)
+    }
+    assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnCatalog, returnTargetOptions)), returnedCatalog)
+    const probeReturnCatalog = config => JSON.parse(fixtureAdmin('read-fixture-mongo-return-catalog',
+      {MANTIS_FIXTURE_RETURN_DB: config.MANTIS_MONGODB_DATABASE}))
+    const expectedCatalog = {source_authorization_version: sourceAuthorizationVersion, graph_only_plan_keys: 0, graph_only_graph_keys: 1}
+    assert.deepEqual(probeReturnCatalog(returnTarget), expectedCatalog)
+    const verifyReadyReturn = () => JSON.parse(execFileSync(binary, readyReturn, returnTargetOptions))
+    const returnReady = verifyReadyReturn()
+    assert.equal(returnReady.format, 'mantis-mongo-return-ready/v1')
+    assert.deepEqual(returnReady.reservation, reservation)
+    assert.equal(returnReady.schema_version, 29)
+    assert.match(returnReady.target_sha256, /^[a-f0-9]{64}$/)
+    assert.equal(returnReady.rows.mongo_return_gate, 1)
+    assert.equal(returnReady.rows.tenant_write_lanes, 9)
+    assert.equal(returnReady.rows.tenant_freeze_origins, 0)
+    assert.equal(returnReady.rows.command_receipts, returnSource.rows.command_receipts)
+    assert.equal(returnReady.rows.tasks, returnSource.rows.tasks)
+    denied(readyReturn, /FORBIDDEN/, {...returnTarget, MANTIS_OWNER_TOKEN: worker.token})
+    denied(readyReturn.map(arg => arg === returnSource.source_sha256 ? '0'.repeat(64) : arg), /SOURCE_MISMATCH/, returnTarget)
+    denied(readyReturn.map(arg => arg === returnDocumentKey ? wrongReturnDocumentKey : arg),
+      /TARGET_MISMATCH.*plan_content_keys/, returnTarget)
+    fixtureAdmin('flip-fixture-mongo-return-control-receipt', controlDrift)
+    try {
+      denied(readyReturn, /TARGET_MISMATCH.*command_receipts/, returnTarget)
+    } finally {
+      fixtureAdmin('flip-fixture-mongo-return-control-receipt', controlDrift)
+    }
+    fixtureAdmin('insert-fixture-mongo-return-unknown-receipt', controlDrift)
+    try {
+      denied(readyReturn, /TARGET_MISMATCH.*command_receipts/, returnTarget)
+    } finally {
+      fixtureAdmin('remove-fixture-mongo-return-unknown-receipt', controlDrift)
+    }
+    assert.deepEqual(verifyReadyReturn(), returnReady)
+    const returnTargetBackup = join(work, 'reserved-mongo-return-backup')
+    execFileSync(binary, ['db-backup', '-driver', 'mongodb', '-out', returnTargetBackup, '-backup-key-file', key],
+      {...returnTargetOptions, env: {...returnTarget, MANTIS_CONTENT_KEY_FILE: returnDocumentKey, MANTIS_GRAPH_BLOB_DIR: returnGraphDir}})
+    const copiedReturnTarget = {...returnTarget, MANTIS_MONGODB_DATABASE: returnTarget.MANTIS_MONGODB_DATABASE + '_copy',
+      MANTIS_GRAPH_BLOB_DIR: graphStore('mongo-return-target-copy-graphs')}
+    execFileSync(binary, ['db-restore', '-driver', 'mongodb', '-backup', returnTargetBackup, '-backup-key-file', key],
+      {...returnTargetOptions, env: {...copiedReturnTarget, MANTIS_CONTENT_KEY_FILE: returnDocumentKey}})
+    denied(reserveReturn, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    denied(readyReturn, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    console.log('MongoDB return readiness verified complete stage replay, source and target identity, drift rejection and preserved fences',
+      JSON.stringify({schema: returnReady.schema_version, collections: Object.keys(returnReady.rows).length,
+        receipts: returnReady.rows.command_receipts, write_lanes: returnReady.rows.tenant_write_lanes,
+        target_sha256: returnReady.target_sha256}))
+    const blockedCopy = tryServeReturnTarget(copiedReturnTarget, readyTenant)
+    assert.equal(blockedCopy.status, 1)
+    assert.match(blockedCopy.stderr, /STORAGE_FROZEN.*return/i)
+    denied(stageReturnCore, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(inspectReturnCore('read-fixture-mongo-return-core', copiedReturnTarget.MANTIS_MONGODB_DATABASE), stagedCore)
+    denied(stageReturnAuthority, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnAuthority(nativeReturnCredential.token, 'rest', reviewProject, copiedReturnTarget.MANTIS_MONGODB_DATABASE), expectedReader)
+    assert.equal(probeReturnAuthority(retired.token, 'rest', '', copiedReturnTarget.MANTIS_MONGODB_DATABASE).code, 'UNAUTHORIZED')
+    assert.deepEqual(authorityTimes(copiedReturnTarget.MANTIS_MONGODB_DATABASE), restoredAuthorityTimes)
+    denied(stageReturnReviews, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnReview(reviewReturnTasks[1], copiedReturnTarget.MANTIS_MONGODB_DATABASE), rejectedTask)
+    assert.deepEqual(probeRunnerSubmission(nativeRunner.succeeded.task, copiedReturnTarget.MANTIS_MONGODB_DATABASE), expectedRunnerSubmission)
+    assert.deepEqual(probeReturnReview(nativeRunner.automatic, copiedReturnTarget.MANTIS_MONGODB_DATABASE, nativeRunnerProject, nativeRunner.worker.token),
+      recoveredRunnerReview)
+    console.log('MongoDB return authority timestamps verified exact expiry, revocation, activity, heartbeat and rework after backup restore',
+      JSON.stringify({credentials: restoredAuthorityTimes.tokens.length, heartbeat_samples: 1, rework_deadlines: 2}))
+    console.log('MongoDB return Runner submission provenance verified atomic current credential, historical automatic rework, failed-run exclusion, and backup copy',
+      JSON.stringify(returnReviews.copied))
+    denied(stageReturnHistory, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnHistory(copiedReturnTarget.MANTIS_MONGODB_DATABASE), migratedHistory)
+    console.log('MongoDB return timeline verified exact event, note and checkpoint timestamps, precision-only drift rejection and native restore',
+      JSON.stringify(returnHistory.copied))
+    denied(stageReturnDocuments, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnDocument(ref, worker.token, nativeDocumentInput.request_id, copiedReturnTarget.MANTIS_MONGODB_DATABASE), migratedDocument)
+    denied(stageReturnMemory, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnMemory(memoryRef, worker.token, '', nativeMemoryInput.request_id, copiedReturnTarget.MANTIS_MONGODB_DATABASE), migratedMemory)
+    denied(stageReturnFiles, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnFile(nativePin, nativeFileConflict.conflict_id, owner, copiedReturnTarget.MANTIS_MONGODB_DATABASE), migratedFile)
+    assert.deepEqual(probeRetirementTime(copiedReturnTarget), retirementTime)
+    assert.deepEqual(probeReturnFile(nativePin, pendingConflict.conflict_id, owner, copiedReturnTarget.MANTIS_MONGODB_DATABASE).conflict, migratedDecision)
+    console.log('MongoDB return knowledge timestamps verified documents, memories, tombstones, conflicts and pins after native restore',
+      JSON.stringify({documents: returnDocuments.copied.plan_documents, memories: returnedMemory.copied.memory_revisions,
+        tombstones: returnedMemory.copied.memory_tombstones, conflicts: returnedFiles.copied.memory_file_conflicts,
+        pins: returnedFiles.copied.memory_file_pins}))
+    denied(stageReturnRefs, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnRefs(owner, refs.repository.repository_id, copiedReturnTarget.MANTIS_MONGODB_DATABASE), migratedRefs)
+    denied(stageReturnGraphs, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnGraph(owner, nativeBranch.name, '', nativeGraphInput.request_id, copiedReturnTarget), migratedNativeGraph)
+    console.log('MongoDB return graph verified native artifacts, default and historical graphs, pending builds, original receipts, ciphertext and pointer drift, and backup copy')
+    denied(stageReturnPlans, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnPlan(planPartialSample, copiedReturnTarget), migratedPartialPlan)
+    assert.deepEqual(probeReturnPlan(planPublishedSample, copiedReturnTarget), migratedPublishedPlan)
+    console.log('MongoDB return OpenSpec verified pending upload, exact preview and publication, scoped conflicts, metadata, encrypted file drift, and backup copy')
+    denied(stageReturnLegacy, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnLegacy(readyProject, worker.token, copiedReturnTarget), migratedPinnedLegacy)
+    assert.deepEqual(probeReturnLegacy(reviewProject, current.token, copiedReturnTarget), migratedFollowingLegacy)
+    console.log('MongoDB return legacy rules verified literal revisions, pinned and following bindings, priority, authorization, drift, and backup copy')
+    denied(stageReturnModernRules, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnRules(returnCatalogSample, copiedReturnTarget), migratedModernCatalog)
+    assert.deepEqual(probeReturnRules(returnPinnedSample, copiedReturnTarget), migratedModernPinned)
+    console.log('MongoDB return modern rules verified draft fingerprint, release snapshots, scoped bindings, overrides, delegation, exact workspace receipts, drift and backup copy')
+    denied(stageReturnRegistrations, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    denied(stageReturnRunner, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    denied(stageReturnControlReceipts, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    denied(stageReturnTaskReceipts, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    denied(stageReturnCatalog, /TARGET_MISMATCH/, {...copiedReturnTarget, MANTIS_GRAPH_BLOB_DIR: winnerEnv.MANTIS_GRAPH_BLOB_DIR})
+    assert.deepEqual(probeReturnTaskReceipt(pgCreationBatchSample, copiedReturnTarget), pgCreationBatch)
+    assert.deepEqual(probeReturnTaskReceipt(nativeCheckpointSample, copiedReturnTarget), nativeCheckpointReceipt)
+    assert.deepEqual(probeReturnTaskReceipt(drainClaimSample, copiedReturnTarget), drainedReceipt)
+    assert.deepEqual(probeReturnTaskReceipt(emptyClaimSample, copiedReturnTarget), emptyReceipt)
+    console.log('MongoDB return task receipts verified ordered creation, raw checkpoint, drained and empty sealed claims, drift and backup copy',
+      JSON.stringify(returnedTaskReceipts.copied))
+    assert.deepEqual(probeReturnControl(writebackKind, nativeWritebackConfirm.confirmation_id, {}, copiedReturnTarget.MANTIS_MONGODB_DATABASE),
+      stagedControlWritebacks[1])
+    const restoredControlIssuance = controlCredentialSamples[0]
+    assert.deepEqual(probeReturnControl(restoredControlIssuance.kind, restoredControlIssuance.request,
+      controlOptions(restoredControlIssuance), copiedReturnTarget.MANTIS_MONGODB_DATABASE),
+    probeReturnControl(restoredControlIssuance.kind, restoredControlIssuance.request, controlOptions(restoredControlIssuance)))
+    console.log('MongoDB return credential and writeback receipts verified byte-exact history, ciphertext binding, retired credential, target drift and backup copy',
+      JSON.stringify(returnedControlReceipts.copied))
+    assert.deepEqual(probeReturnMemory(catalogSearchRef, worker.token, catalogSearchText, '', copiedReturnTarget.MANTIS_MONGODB_DATABASE), [catalogSearchRef.key])
+    assert.deepEqual(probeReturnCatalog(copiedReturnTarget), expectedCatalog)
+    console.log('MongoDB return catalog verified source key ledger, tenant metadata, current and pending search, target drift and backup copy',
+      JSON.stringify(returnedCatalog.copied))
+    assert.deepEqual(returnedCatalog.deferred, {})
+    console.log('MongoDB return plan, graph and rule timestamps verified through native restore',
+      JSON.stringify({plans: returnCore.copied.plans, previews: returnedPlans.copied.plan_previews,
+        conflicts: returnedPlans.copied.plan_import_conflicts, builds: returnedGraphs.copied.repository_graph_builds,
+        snapshots: returnedGraphs.copied.repository_graph_snapshots, rules: returnedLegacyRules.copied.rules}))
+    console.log('MongoDB return remaining relations and fields', JSON.stringify(returnedCatalog.deferred))
+    assert.deepEqual(probeReturnRunner(nativeRunner.worker.token, owner, copiedReturnTarget), nativeReturnedRunner)
+    console.log('MongoDB return Runner verified original execution, immutable attempts, policy, retry guard, target drift and native restore',
+      JSON.stringify(returnedRunner.copied))
+    assert.deepEqual(probeReturnRegistration(nativeRegistration.claimed, owner, nativeRegistration.claimed.agent.token, copiedReturnTarget), nativeRegistrationClaim)
+    assert.deepEqual(probeReturnRegistration(nativeRegistration.rotated, owner, nativeRegistration.active.token, copiedReturnTarget), nativeRegistrationRotation)
+    console.log('MongoDB return registrations verified native invitations and inbox, byte-exact receipts, revoked credential, drift and backup copy',
+      JSON.stringify(returnedRegistrations.copied))
+    const writeDuringReturn = {...afterSeal, request_id: 'write-after-mongo-return', title: 'Write only after aborting return'}
+    assert.equal((await api(freshHub, '/tasks/create', owner, writeDuringReturn, 409)).code, 'STORAGE_FROZEN')
+    assert.throws(() => winnerSQL('UPDATE mantis.projects SET event_cursor=event_cursor+1'), /PostgreSQL source is frozen for return cutover/)
+    denied(activate, /TARGET_MISMATCH/, winnerEnv)
+    denied(['db-cutover', 'stage-return', '-id', 'prepare-mongo-return', '-target-id', winner.target_id,
+      '-expected-epoch', String(returnFrozen.postgres_return.epoch), '-out', join(work, 'wrong-sqlite-return')], /SQLite return image requires a source staged from SQLite/, winnerEnv)
+    if (process.env.MANTIS_MONGO_RETURN_COPY_DSN) {
+      const frozenBackup = join(work, 'frozen-mongo-derived-postgres')
+      const frozenCopy = join(work, 'isolated-mongo-return-copy')
+      execFileSync(binary, ['db-backup', '-driver', 'postgres', '-out', frozenBackup], winnerOptions)
+      const frozenEnv = {...winnerEnv, MANTIS_POSTGRES_DSN: process.env.MANTIS_MONGO_RETURN_COPY_DSN, MANTIS_GRAPH_BLOB_DIR: join(frozenCopy, 'graphs')}
+      const frozenOptions = {...winnerOptions, env: frozenEnv}
+      execFileSync(binary, ['db-restore', '-driver', 'postgres', '-backup', frozenBackup, '-out', frozenCopy], frozenOptions)
+      const frozenStatus = JSON.parse(execFileSync(binary, ['db-cutover', 'target-status'], frozenOptions))
+      assert.equal(frozenStatus.phase, 'copy-frozen')
+      assert.notEqual(frozenStatus.target_id, winner.target_id)
+      assert.deepEqual(frozenStatus.postgres_return, returnFrozen.postgres_return)
+      denied(returnArgs('abort-return', returnFrozen.postgres_return.epoch).map(value => value === winner.target_id ? frozenStatus.target_id : value),
+        /original activated PostgreSQL target/, frozenEnv)
+      denied(inspectReturn, /SOURCE_MISMATCH/, frozenEnv)
+      const frozenHub = await boot('audit', readyTenant, 'postgres', frozenEnv)
+      assert.equal((await api(frozenHub, '/tasks/create', owner, writeDuringReturn, 409)).code, 'STORAGE_FROZEN')
+    }
+    denied(returnArgs('abort-return', seal.sealed_epoch), /epoch does not match/, winnerEnv)
+    const returned = await changeReturn('abort-return', returnFrozen.postgres_return.epoch)
+    assert.equal(returned.phase, 'active')
+    assert.equal(returned.postgres_return.epoch, seal.sealed_epoch + 2)
+    assert.equal(returned.postgres_return.phase, 'aborted')
+    assert.deepEqual(await changeReturn('abort-return', returnFrozen.postgres_return.epoch), returned)
+    assert.deepEqual(returned.mongo_seal, seal)
+    assert.ok((await api(freshHub, '/tasks/create', owner, writeDuringReturn)).id)
+    assert.equal((await api(restartedSource, '/tasks/create', owner, writeDuringReturn, 409)).code, 'STORAGE_FROZEN')
+    denied(inspectReturn, /SOURCE_MISMATCH/, winnerEnv)
+    denied(reserveReturn, /SOURCE_MISMATCH/, returnTarget)
+    const blockedAfterAbort = tryServeReturnTarget(returnTarget, readyTenant)
+    assert.equal(blockedAfterAbort.status, 1)
+    assert.match(blockedAfterAbort.stderr, /STORAGE_FROZEN.*return/i)
+    denied(stageReturnCore, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnAuthority, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnReviews, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnHistory, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnDocuments, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnMemory, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnFiles, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnRefs, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnGraphs, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnPlans, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnLegacy, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnModernRules, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnRegistrations, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnRunner, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnControlReceipts, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnTaskReceipts, /SOURCE_MISMATCH/, returnTarget)
+    denied(stageReturnCatalog, /SOURCE_MISMATCH/, returnTarget)
+    console.log('MongoDB return repository refs verified native heads, default branch, reissued Agent restrictions, earlier receipts, exact replay and backup copy')
+    console.log('MongoDB return memory files verified encrypted candidates, review provenance, native and legacy pins, retention and sync receipts, exact replay and backup copy')
+    console.log('MongoDB return memory verified sealed revisions, retirement boundaries, scoped reads, target search projections, exact receipts and backup copy')
+    console.log('MongoDB return documents verified original content and receipts, independent keys, project access, exact replay and backup copy')
+    console.log('MongoDB return history verified checkpoint versions, restorable context, chronological notes, exact replay and backup copy')
+    console.log('MongoDB return review staging verified native credential provenance, rework preference, pending checklist writeback, prior core replay and backup copy')
+    console.log('MongoDB return authority staging verified Owner identity, imported and native credentials, revocation, project and resource scope, channel isolation, grant drift, exact replay and backup copy')
+    console.log('MongoDB return core staging verified original data, repeatable projection, populated target drift and fenced native restoration')
+    console.log('MongoDB return target reservation verified compatible catalog, exact replay, original source and target identity, durable startup fence and isolated backup copy')
+    console.log('MongoDB return inspection verified original PostgreSQL identity, Owner, stable whole-source digest, row drift, graph objects and aborted epoch rejection')
+    console.log('MongoDB-derived PostgreSQL return source verified original Owner, drained writes, monotonic epochs, frozen native restore and safe abort')
   }
 
   async function verifyClockSkew() {
@@ -1909,8 +3369,8 @@ try {
   for (const endpoint of [first, second]) {
     assert.ok((await read(endpoint, '/projects')).some(project => project.id === 'before-primary-change'))
   }
-  await verifyMongoWriteFreeze(first, second, boot, env, owner, action =>
-    execFileSync(mongoInit, [action, ...addresses], {env, encoding: 'utf8', timeout: 15_000}))
+  await verifyMongoWriteFreeze(first, second, boot, env, owner, (action, overrides = {}) =>
+    execFileSync(mongoInit, [action, ...addresses], {env: {...env, ...overrides}, encoding: 'utf8', timeout: 15_000}))
   execFileSync(process.execPath, ['e2e/mantis/storage-contract.mjs', '--endpoints', first, second], {
     env: {
       ...env,
@@ -1958,5 +3418,6 @@ try {
       await exit
     }
   }
+  runnerPlatform?.close()
   if (passed) rmSync(work, { recursive: true, force: true })
 }

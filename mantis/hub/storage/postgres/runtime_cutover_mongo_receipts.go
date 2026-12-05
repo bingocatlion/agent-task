@@ -28,6 +28,8 @@ func mongoStageTaskReceipts(tenant string, records []storage.RuntimeArchiveComma
 			key.Kind = mongoCreateCommand
 		case storage.TaskCheckpointCommand:
 			key.Kind = mongoCheckpointCommand
+		case storage.PostgresCheckpointReceiptKind:
+			key.Kind = storage.TaskCheckpointCommand
 		case "edit-task", "reorder-task", "dependency_added", "dependency_removed", "release-task", "review-task", "task-handoff",
 			storage.TaskNoteCommand, storage.TaskHeartbeatCommand:
 		default:

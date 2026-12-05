@@ -105,12 +105,17 @@ func postgresCutover(ctx context.Context, action string, args []string) error {
 	id := flags.String("id", "", "Stable return cutover operation identifier")
 	epoch := flags.Int64("expected-epoch", 0, "Expected current PostgreSQL authority epoch")
 	targetID := flags.String("target-id", "", "Original activated PostgreSQL target identity")
+	returnDriver := flags.String("return-driver", "", "Return destination engine for freeze or abort (sqlite or mongodb)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	stageReturn := action == "stage-return"
 	bindReturn := action == "seal-return" || action == "activate-return"
-	returnCutover := action == "freeze-return" || action == "abort-return" || stageReturn || bindReturn
+	changeReturn := action == "freeze-return" || action == "abort-return"
+	returnCutover := changeReturn || stageReturn || bindReturn
+	if *returnDriver != "" && (!changeReturn || (*returnDriver != "sqlite" && *returnDriver != "mongodb")) {
+		return errors.New("-return-driver accepts sqlite or mongodb for freeze-return and abort-return")
+	}
 	if flags.NArg() != 0 || (action == "stage") != (*bundle != "") || stageReturn != (*out != "") ||
 		bindReturn != (*destination != "") || (returnCutover && (*id == "" || *epoch < 2 || *targetID == "")) ||
 		(!returnCutover && (*id != "" || *epoch != 0 || *targetID != "")) {
@@ -153,7 +158,12 @@ func postgresCutover(ctx context.Context, action string, args []string) error {
 		}
 		result, err = hub.StageSQLiteCutover(ctx, schema, os.Getenv("MANTIS_TENANT_ID"), *bundle, sourceKeyFile)
 	} else if returnCutover {
-		result, err = schema.ChangeReturnCutover(ctx, os.Getenv("MANTIS_TENANT_ID"), *targetID, *id, *epoch, action == "freeze-return")
+		if *returnDriver == "mongodb" {
+			result, err = schema.ChangeMongoReturnCutover(ctx, os.Getenv("MANTIS_TENANT_ID"), *targetID, *id, *epoch,
+				action == "freeze-return", os.Getenv("MANTIS_OWNER_TOKEN"))
+		} else {
+			result, err = schema.ChangeReturnCutover(ctx, os.Getenv("MANTIS_TENANT_ID"), *targetID, *id, *epoch, action == "freeze-return")
+		}
 	} else {
 		result, err = schema.CutoverTarget(ctx)
 	}

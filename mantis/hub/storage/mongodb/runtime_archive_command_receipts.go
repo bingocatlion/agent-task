@@ -50,8 +50,10 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 		return collectArchiveRow(raw, rows.graphArchive.receipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind:
 		return collectArchiveRow(raw, rows.credentialReceipts, func(row taskResultReceipt) receiptID { return row.ID })
+	case storage.RegistrationSubmissionKind, storage.RegistrationDecisionKind, storage.RegistrationClaimKind:
+		return collectArchiveRow(raw, rows.registrationReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case "create-task", "edit-task", "reorder-task", "dependency_added", "dependency_removed", releaseTaskCommand,
-		storage.TaskNoteCommand, storage.TaskCheckpointCommand, storage.TaskHeartbeatCommand, reviewKind, handoffKind,
+		storage.TaskNoteCommand, storage.TaskCheckpointCommand, storage.PostgresCheckpointReceiptKind, storage.TaskHeartbeatCommand, reviewKind, handoffKind,
 		"claim-next", "claim-task", handoffNextKind:
 		return collectArchiveRow(raw, rows.commandReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	default:
@@ -163,7 +165,7 @@ func archiveTaskResultReceipt(prior taskResultReceipt) ([]byte, error) {
 	}
 	var result storage.RuntimeTask
 	if err := json.Unmarshal(prior.Body, &result); err != nil || !archiveReceiptTask(prior.ID, result) ||
-		(prior.ID.Kind == storage.TaskCheckpointCommand && result.Checkpoint == nil) {
+		((prior.ID.Kind == storage.TaskCheckpointCommand || prior.ID.Kind == storage.PostgresCheckpointReceiptKind) && result.Checkpoint == nil) {
 		return nil, errors.New("MongoDB archive task receipt has an invalid original response")
 	}
 	return prior.Body, nil

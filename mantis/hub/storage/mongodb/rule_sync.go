@@ -28,8 +28,9 @@ type ruleSyncID struct {
 }
 
 type ruleSyncDocument struct {
-	ID    ruleSyncID              `bson:"_id"`
-	Value storage.RuleSyncReceipt `bson:"value"`
+	ID              ruleSyncID              `bson:"_id"`
+	Value           storage.RuleSyncReceipt `bson:"value"`
+	SyncedSubmillis int                     `bson:"synced_submillis,omitempty"`
 }
 
 const ruleSyncCommand = "report_rule_sync"
@@ -200,7 +201,7 @@ func (row ruleSyncDocument) valid() bool {
 	r := row.Value
 	return row.ID == makeRuleSyncID(row.ID.Scope, r.Principal, r.RuleSyncScope) && validRuleSyncScope(row.ID.Scope, r.RuleSyncScope) &&
 		identifier.MatchString(r.Principal) && identifier.MatchString(r.RequestID) && canonicalRuleDigest(r.ManifestDigest) &&
-		r.Revision > 0 && !r.SyncedAt.IsZero()
+		r.Revision > 0 && !r.SyncedAt.IsZero() && validRuleSubmillis(row.SyncedSubmillis)
 }
 
 func (s *Store) readRuleSyncReceipt(ctx context.Context, id ruleSyncID) (*storage.RuleSyncReceipt, error) {
@@ -215,6 +216,6 @@ func (s *Store) readRuleSyncReceipt(ctx context.Context, id ruleSyncID) (*storag
 	if row.ID != id || !row.valid() {
 		return nil, errors.New("MongoDB returned invalid workspace receipt coordinates")
 	}
-	row.Value.SyncedAt = row.Value.SyncedAt.UTC()
+	row.Value.SyncedAt = ruleTime(row.Value.SyncedAt, row.SyncedSubmillis)
 	return &row.Value, nil
 }

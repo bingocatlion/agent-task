@@ -124,6 +124,10 @@ func (s *Schema) verifyCutoverGraphObjects(ctx context.Context, tx pgx.Tx, schem
 	if len(files) == 0 {
 		return errors.New("the staged graph snapshot references are missing")
 	}
+	return s.verifyCutoverGraphMembers(ctx, files, keys)
+}
+
+func (s *Schema) verifyCutoverGraphMembers(ctx context.Context, files []graphSnapshotMember, keys cutoverTargetKeys) error {
 	for _, file := range files {
 		object, err := s.OpenSnapshotGraph(ctx, file.SnapshotFile)
 		if err != nil {

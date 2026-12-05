@@ -64,7 +64,8 @@ func (s *Store) expireProjectRegistrations(ctx context.Context, project projectS
 	count := int64(len(ids))
 	filter = append(filter, bson.E{Key: "_id", Value: bson.D{{Key: "$in", Value: ids}}})
 	update := bson.D{{Key: "$set", Value: bson.D{{Key: "value.state", Value: registrationExpired},
-		{Key: "value.updated", Value: project.LeaseClock.UTC()}, {Key: "needs_review", Value: false}}}}
+		{Key: "value.updated", Value: project.LeaseClock.UTC()}, {Key: "needs_review", Value: false}}},
+		{Key: "$unset", Value: bson.D{{Key: "updated_submillis", Value: ""}}}}
 	result, err := collection.UpdateMany(ctx, filter, update)
 	if err != nil {
 		return 0, err
@@ -104,5 +105,5 @@ func expirableRegistrationState() bson.E {
 }
 
 func registrationExpiryOrder() bson.D {
-	return bson.D{{Key: "value.expires", Value: 1}, {Key: "_id.registration", Value: 1}}
+	return bson.D{{Key: "value.expires", Value: 1}, {Key: "expires_before_millisecond", Value: -1}, {Key: "_id.registration", Value: 1}}
 }

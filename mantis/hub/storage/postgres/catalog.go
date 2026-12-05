@@ -198,7 +198,11 @@ func (s *Schema) inspect(ctx context.Context, db catalog) (storage.MigrationStat
 			return status, err
 		}
 	}
-	if status.Version >= mongoCutoverActivationVersion {
+	if status.Version >= mongoReturnFreezeVersion {
+		if err := checkMongoReturnFreezeCatalog(ctx, db); err != nil {
+			return status, err
+		}
+	} else if status.Version >= mongoCutoverActivationVersion {
 		if err := checkMongoCutoverActivation(ctx, db); err != nil {
 			return status, err
 		}

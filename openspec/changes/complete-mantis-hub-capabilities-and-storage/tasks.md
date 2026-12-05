@@ -13,7 +13,7 @@
 - [ ] 1.5 定义真库环境、版本和证据格式。CI 标记引擎、拓扑、完成数、失败数与跳过数。发布门禁拒绝缺库和全跳过。
   - SQLite、PostgreSQL TLS、MongoDB 8.0.32 三成员 TLS 和 ScyllaDB 2025.1.17 单节点已接入 `platform-required`。门禁要求同一运行的四份报告，校验逐库引擎、拓扑、版本和七项用例。本机四库各 7 通过、0 失败、0 跳过，缺库及异常报告被拒。GitHub 托管运行仍待验收。见 [四库真库合同](acceptance.md#四库真库合同与-scylladb-知识版本)。
   - 本地修复 PostgreSQL 缺迁移时的启动审计用例，以两库同构建重新通过报告门禁。见 [入口与合同复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
-  - 2026-12-04 复核 `man/main`，最近一次托管 `platform` 运行仍为同一记录。GitHub Actions 在运行步骤之前因账号付款或用量上限阻止任务启动。当前证据仍来自本地真库。见 [GitHub Actions 运行记录](https://github.com/bingocatlion/agent-task/actions/runs/46587736938)。
+  - 2026-12-04 复核 `man/main` 的 `c8f9899a`，最新托管 `platform` 运行的四库任务均没有执行步骤，整次运行有 0 个产物。GitHub 注释显示付款或用量上限阻止任务启动。当前证据来自本地真库。见 [GitHub Actions 运行记录](https://github.com/bingocatlion/agent-task/actions/runs/47302430053)。
   - 扩展共享合同的权限用例以检查独立凭证。四库本机报告各为 7 通过、0 失败、0 跳过，报告引擎、拓扑、版本和构建摘要均已核对。三成员 ScyllaDB 另有一份通过报告。托管运行仍待验收。见 [ScyllaDB 独立凭证](acceptance.md#scylladb-独立凭证)。
   - 发布作业按标签提交定位 `main` 的最新 push 平台运行，并复核该运行的四份报告。逐库、汇总和发布使用同一判据。复验提交匹配、缺库、全跳过和证据格式。见 [四库报告发布门禁](acceptance.md#四库报告发布门禁)。
 
@@ -338,6 +338,34 @@
   - BSON 024 增加精确授权坐标、版本和当前凭证索引。模拟从 023 已确认、024 已准备状态续跑，保留原校验和及重复只读审计。见 [MongoDB Planner 规则委托](acceptance.md#mongodb-planner-规则委托)。
   - BSON 025 增加工作区规则回执及项目与主体目录索引，从 024 已确认、025 已准备状态模拟续跑。见 [MongoDB 工作区规则回执](acceptance.md#mongodb-工作区规则回执)。
 - [ ] 6.5 跑真库合同与迁移往返。通过单独标记的多成员拓扑和负载后再声明支持。
+  - `db-mongo-return-ready` 已在双库夹具通过综合核验。比较 17 个暂存阶段、48 个受管理集合与 111 条原命令回执。缺少阶段、同数漂移、额外回执、错误密钥和恢复副本均被拒绝。两端仍停写。封存和接写继续由本项跟踪。见 [MongoDB 回迁目标综合核验](acceptance.md#mongodb-回迁目标综合核验)。
+  - PostgreSQL 回迁 MongoDB 的计划、图谱和旧版规则保留原时间精度。真库夹具的最后 7 类待迁移字段已清空。综合核验、封存、接写和接写后重放仍待完成。见 [MongoDB 回迁计划图谱与规则时间](acceptance.md#mongodb-回迁计划图谱与规则时间)。
+  - 文档与记忆版本、删除记录、文件冲突及固定版本的时间已真库核对。覆盖 9 份文档修订、19 条记忆修订、2 条删除记录、4 项文件冲突和 2 个固定版本。恢复副本读回原时间并停写。见 [MongoDB 回迁知识时间](acceptance.md#mongodb-回迁知识时间)。
+  - 凭证、心跳和打回期限已真库核对原时间以及 BSON 毫秒级边界。复验 6 枚凭证、1 条心跳和 2 条打回期限，原生恢复副本保持原时间与停写状态。见 [MongoDB 回迁权限时间](acceptance.md#mongodb-回迁权限时间)。
+  - PostgreSQL 项目事件、任务笔记、当前检查点和历史检查点均已用真库复验原时间精度。核对 21 条笔记、1 份当前检查点、2 份历史版本及关联事件。只修改毫秒以下余数会拒绝重放。恢复副本读出原时间并继续停写。见 [MongoDB 回迁时间线精度](acceptance.md#mongodb-回迁时间线精度)。
+  - Runner 提交来源已真库复验。PostgreSQL 成功派发同事务记录原凭证，历史自动派发通过原事件与派发记录恢复凭证和打回优先。目标共核对 9 条提交和 2 条优先记录。失败任务保留状态，本夹具提交来源待迁移项归零。见 [MongoDB 回迁 Runner 提交来源](acceptance.md#mongodb-回迁-runner-提交来源)。
+  - `db-mongo-return-catalog` 已真库核对 3 条源内容密钥登记和租户原授权版本。目标各保留 2 条计划及图谱密钥登记，核对 3 条已投影和 1 条待处理记录的检索结果。错误密钥、索引漂移及恢复副本接管均被拒绝。见 [MongoDB 回迁目录与记忆搜索](acceptance.md#mongodb-回迁目录与记忆搜索)。
+  - `db-mongo-return-task-receipts` 已真库暂存 27 条任务命令回执、6 条密封领单回执和 16 个有序建单分项。本夹具待迁移命令回执归零。已结束租约的状态、空队列结果、原检查点响应、漂移拒绝以及恢复副本停写均已复验。见 [MongoDB 回迁任务命令回执](acceptance.md#mongodb-回迁任务命令回执)。
+  - `db-mongo-return-control-receipts` 已真库核对 6 条凭证签发、2 条轮换、1 条续期及 2 条回写回执。原字节一致，历史密文保留原 Owner 密钥约束，已撤销凭证依旧失效。冲突和确认可分别回读，目标漂移阻止重放。另有 30 条任务命令回执待迁移。见 [MongoDB 回迁凭证与回写回执](acceptance.md#mongodb-回迁凭证与回写回执)。
+  - `db-mongo-return-runner` 已真库核对 4 条绑定、2 条自动派发策略、11 条派发和 1 条必须核验的失败重试。历史尝试、原输入与执行结果可从恢复副本回读，漂移拒绝重放。暂存、重放与恢复保持停写，不创建新 Runner 执行。见 [MongoDB 回迁 Runner](acceptance.md#mongodb-回迁-runner)。
+  - `db-mongo-return-registrations` 已真库核对 12 份邀请、8 条申请、20 条原回执。PostgreSQL 原生申请保留精确时间，提交、审批和领取回执的原字节一致。旧凭证继续失效，恢复副本保留数据并停写。同数行漂移拒绝重放。见 [MongoDB 回迁 Agent 注册](acceptance.md#mongodb-回迁-agent-注册)。
+  - `db-mongo-return-rules` 已真库核对新版规则草稿摘要、冻结发布、仓库绑定、覆盖、原凭证授权和工作区确认。PostgreSQL 新写入的第三次确认保持原时间和原回执。发布引用同数漂移阻止重放，原生恢复副本可读且停写。见 [MongoDB 回迁新版规则](acceptance.md#mongodb-回迁新版规则)。
+  - `db-mongo-return-legacy-rules` 已真库核对旧版规则正文、连续版本和项目绑定。固定项目保留第一版，跟随项目读回 PostgreSQL 新发布的第三版，保留原优先级。历史正文和规则头同数漂移会阻止重放。恢复副本可回读且停写。见 [MongoDB 回迁旧版规则](acceptance.md#mongodb-回迁旧版规则)。
+  - `db-mongo-return-plans` 已真库核对原预览和发布结果、部分上传清单和内容、已完成预览引用、冲突审核来源、Owner 读取、缺口回滚和恢复副本。改变分段密文或使用错误目标密钥会阻止重放。见 [MongoDB 回迁 OpenSpec 草稿与冲突](acceptance.md#mongodb-回迁-openspec-草稿与冲突)。
+  - `db-mongo-return-graphs` 已真库核对默认分支总图、历史提交、PostgreSQL 新图谱、待构建 ID、授权、原发布回执及恢复副本。密文与同数指针漂移均阻止重放。图谱暂存通过，目标综合核验、封存和接写继续跟踪。见 [MongoDB 回迁仓库图谱](acceptance.md#mongodb-回迁仓库图谱)。
+  - `db-mongo-return-refs` 已真库核对完整分支和提交号、默认分支、空清单、最新授权与原回执。跨项目撤权后原凭证失效，重签凭证仍看不到旧授权的分支。保持行数的授权漂移阻止重放，恢复副本可读且停写。见 [MongoDB 回迁仓库分支](acceptance.md#mongodb-回迁仓库分支)。
+  - `db-mongo-return-files` 已真库复验加密候选、缺失基线、已审核冲突、固定版本、原文件操作及保留回执。历史固定项继续受保护，来源未知状态在再导出时保留。候选漂移拒绝重放，恢复副本可读且停写。见 [MongoDB 回迁文件记忆](acceptance.md#mongodb-回迁文件记忆)。
+  - `db-mongo-return-memory` 已真库复验重新加密、原版本与删除边界、任务和 Agent 私有权限、原普通回执及目标搜索索引。同数索引漂移阻止重放，原生恢复副本可读且停写。文件冲突、固定版本与文件操作回执仍待完成。见 [MongoDB 回迁记忆](acceptance.md#mongodb-回迁记忆)。
+  - `db-mongo-return-documents` 已真库复验文档完整版本、原正文与写入回执、项目及任务权限、独立目标密钥和原生恢复副本。密钥不匹配与行数不变的密文改动会阻止重放。见 [MongoDB 回迁文档](acceptance.md#mongodb-回迁文档)。
+  - `db-mongo-return-history` 已真库核对原任务笔记时间线、最新检查点和连续历史版本。改写旧版正文会阻止重放，恢复原值后所有已验收阶段仍可复查。原生恢复副本保留任务上下文与停写状态。见 [MongoDB 回迁任务历史](acceptance.md#mongodb-回迁任务历史)。
+  - `db-mongo-return-reviews` 已验收 PostgreSQL 新人工提交的原凭证和代次、打回优先 Agent、绑定原仓库和检查项的待回写。核心回执可重放，目标恢复副本保留数据和停写。缺少凭证来源的历史提交、额外代次及亚毫秒精度继续跟踪。见 [MongoDB 回迁审核与回写](acceptance.md#mongodb-回迁审核与回写)。
+  - `db-mongo-return-authority` 已暂存原 Owner、Agent、项目授权和凭证。真库验证原凭证及 PostgreSQL 新签发凭证、撤销状态、项目与单任务范围、通道隔离、目标授权漂移、精确重放和恢复副本停写。见 [MongoDB 回迁身份与凭证](acceptance.md#mongodb-回迁身份与凭证)。
+  - `db-mongo-return-stage` 从同一冻结快照暂存项目、仓库绑定、计划、任务、依赖及事件。真库验证目标事务回滚、启用和禁用依赖、原任务 ID 与状态、逐条重放和同数漂移、原生恢复及继续停写。其余关系和字段仍由暂存回执列出。见 [MongoDB 回迁核心数据暂存](acceptance.md#mongodb-回迁核心数据暂存)。
+  - BSON 029 接通 `db-mongo-return-reserve`。在来源核验窗口内绑定 PostgreSQL 原库与 MongoDB 目标 UUID，事务提交预约回执和停写栅栏。真库验证 028 升级、并发预约、拒绝已占用库、启动停写、恢复副本隔离与源库取消后的目标状态。见 [MongoDB 回迁目标预约](acceptance.md#mongodb-回迁目标预约)。
+  - `db-mongo-return-inspect` 核验冻结的 PostgreSQL 原库，生成含前向封存、冻结回执及全部受栅栏业务表的版本化摘要。真库验证同一来源精确复查、行数相同的数据漂移、输出设置差异、缺失图谱、非 Owner、恢复副本及过期代次拒绝。见 [MongoDB 回迁来源核验](acceptance.md#mongodb-回迁来源核验)。
+  - PostgreSQL SQL 052 接通 MongoDB 回迁的源库冻结与取消。真库验证原 Owner、活跃租约阻断、单调代次、业务表栅栏、只读恢复副本及旧 MongoDB 源库持续封存。继续实现目标数据暂存、封存与接写。见 [MongoDB 回迁的 PostgreSQL 源库冻结](acceptance.md#mongodb-回迁的-postgresql-源库冻结)。
+  - MongoDB Runner 绑定、自动派发策略和已结算执行可补导至 PostgreSQL。真库验证旧目标补导回滚、已结算请求重放、失败后受权重试、接写后的新自动派发及原生恢复。同一次尝试已通过验证重试后，手工阻塞仍可普通解锁。旧重试事件对新尝试无效。见 [MongoDB Runner 重试与手工阻塞迁移](acceptance.md#mongodb-runner-重试与手工阻塞迁移)。
+  - MongoDB 邀请码、注册申请及提交、审批、领证回执可迁移至 PostgreSQL。真库验证旧目标补导回滚、原回执重放、未用码兑换、待审批续办、已换代凭证拒绝和原生恢复副本读取。见 [MongoDB Agent 注册迁移](acceptance.md#mongodb-agent-注册迁移)。
   - MongoDB OpenSpec 导入冲突可通过同一备份补导至 PostgreSQL，保留待审和已审核记录及审核来源。真库验证独立密钥、补导回滚、内容与审核来源漂移拦截、Owner 审核与重新入队。PostgreSQL 和 SQLite 往返保留诊断加密及审核状态。见 [MongoDB OpenSpec 导入冲突迁移](acceptance.md#mongodb-openspec-导入冲突迁移)。
   - MongoDB 提交级图谱、分支指针、构建和发布回执可迁移至 PostgreSQL。真库通过补导与对象回滚、封存和接写时拦截图谱漂移、原回执重放、按分支权限读取、待构建分支续发及恢复副本回读。见 [MongoDB 代码图谱迁移](acceptance.md#mongodb-代码图谱迁移)。
   - MongoDB OpenSpec 预览、分段暂存、已上传文件及原发布回执可迁移至 PostgreSQL。真库验证同备份补导回滚、封存与接写前拒绝内容漂移、原 ID 续传、原发布重放和原生恢复后查看发布历史。见 [MongoDB OpenSpec 预览与暂存迁移](acceptance.md#mongodb-openspec-预览与暂存迁移)。

@@ -119,7 +119,7 @@ func (s *Store) commitGraphStatus(ctx context.Context, repo repositoryID, access
 		return out, nil
 	}
 	filter := append(graphRepositoryFilter(repo), bson.E{Key: "value.commit", Value: commit})
-	query := options.Find().SetSort(bson.D{{Key: "value.createdat", Value: -1}, {Key: "_id.snapshot", Value: -1}}).SetBatchSize(32)
+	query := options.Find().SetSort(bson.D{{Key: "value.createdat", Value: -1}, {Key: knowledgeCreatedSubmillisField, Value: -1}, {Key: "_id.snapshot", Value: -1}}).SetBatchSize(32)
 	cursor, err := s.db.Collection(graphSnapshotCollection).Find(ctx, filter, query)
 	if err != nil {
 		return storage.GraphStatus{}, err

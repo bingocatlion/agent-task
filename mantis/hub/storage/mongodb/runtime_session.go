@@ -82,7 +82,8 @@ func (s *Store) observeIdentityCredential(ctx context.Context, tenant, credentia
 	filter := bson.D{{Key: "_id", Value: credentialID{Tenant: tenant, Digest: digestCredential(credential)}},
 		{Key: "$or", Value: bson.A{bson.D{{Key: "last_used_at", Value: bson.D{{Key: "$exists", Value: false}}}},
 			bson.D{{Key: "$expr", Value: bson.D{{Key: "$lte", Value: bson.A{"$last_used_at", cutoff}}}}}}}}
-	update := bson.D{{Key: "$currentDate", Value: bson.D{{Key: "last_used_at", Value: true}}}}
+	update := bson.D{{Key: "$currentDate", Value: bson.D{{Key: "last_used_at", Value: true}}},
+		{Key: "$unset", Value: bson.D{{Key: lastUseBeforeMillisField, Value: ""}}}}
 	_, err := s.db.Collection(credentialCollection).UpdateOne(ctx, filter, update)
 	return err
 }

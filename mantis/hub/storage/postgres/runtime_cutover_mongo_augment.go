@@ -131,10 +131,15 @@ func (s *Schema) augmentMongoStage(ctx context.Context, tx pgx.Tx, version int, 
 		}
 		missing = append(missing, pending...)
 	}
+	retryState := storage.RuntimeArchiveUnverifiedRunnerRetry
+	refreshRunnerRetries := plan.runnerRetryCleared > 0 && prior.Deferred[retryState] > plan.deferred[retryState]
+	if refreshRunnerRetries {
+		previousCoverage[retryState] += plan.runnerRetryCleared
+	}
 	if !maps.Equal(prior.Deferred, previousCoverage) {
 		return storage.CutoverStage{}, coverageError
 	}
-	if len(missing) == 0 && !addDocuments && !addMemory && !addFiles && !addDrafts && !addConflicts && !addGraphs {
+	if len(missing) == 0 && !addDocuments && !addMemory && !addFiles && !addDrafts && !addConflicts && !addGraphs && !refreshRunnerRetries {
 		return prior, nil
 	}
 	copied := maps.Clone(prior.Copied)

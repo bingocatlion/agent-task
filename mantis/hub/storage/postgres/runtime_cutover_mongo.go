@@ -111,14 +111,15 @@ func validMongoStageImage(image storage.RuntimeArchive, operation, manifest stri
 }
 
 type mongoStagePlan struct {
-	tables    []storage.CutoverTable
-	upgrades  []mongoStageProjection
-	deferred  map[string]int64
-	documents mongoDocuments
-	memory    mongoMemory
-	drafts    storage.RuntimeArchivePlanDrafts
-	conflicts storage.RuntimeArchivePlanDrafts
-	graphs    mongoGraphs
+	tables             []storage.CutoverTable
+	upgrades           []mongoStageProjection
+	deferred           map[string]int64
+	documents          mongoDocuments
+	memory             mongoMemory
+	drafts             storage.RuntimeArchivePlanDrafts
+	conflicts          storage.RuntimeArchivePlanDrafts
+	graphs             mongoGraphs
+	runnerRetryCleared int64
 }
 
 func prepareMongoStage(image storage.RuntimeArchive) (mongoStagePlan, error) {
@@ -132,6 +133,7 @@ func prepareMongoStage(image storage.RuntimeArchive) (mongoStagePlan, error) {
 		return plan, err
 	}
 	plan.tables = tables
+	plan.runnerRetryCleared = int64(image.Runner.RetryClearedTasks)
 	plan.graphs, err = prepareMongoGraphs(image)
 	if err != nil {
 		return mongoStagePlan{}, err
@@ -167,11 +169,11 @@ func prepareMongoStage(image storage.RuntimeArchive) (mongoStagePlan, error) {
 		(plan.memory.versions > 0 && plan.memory.tables[0].Name != "memory_entries") {
 		return mongoStagePlan{}, errors.New("invalid MongoDB memory coverage in the staging projection")
 	}
-	plan.upgrades = append(plan.upgrades, taskReceipts, mongoStageLegacyRules(image))
+	plan.upgrades = append(plan.upgrades, taskReceipts, mongoStageLegacyRules(image), mongoStageRegistrations(image))
 	for _, project := range []func(storage.RuntimeArchive) (mongoStageProjection, error){
 		mongoStageCredentialReceipts, mongoStageCheckpoints, mongoStageProvenance, mongoStageWritebackReceipts, mongoStageProjectClocks,
 		mongoStageGrantEpochs, mongoStageDocumentReceipts, mongoStageMemoryReceipts, mongoStageMemoryFileReceipts,
-		mongoStageKnowledgeRetentionReceipts, mongoStageModernRules, mongoStageRepositoryRefs,
+		mongoStageKnowledgeRetentionReceipts, mongoStageModernRules, mongoStageRepositoryRefs, mongoStageRunner,
 	} {
 		part, err := project(image)
 		if err != nil {

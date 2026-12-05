@@ -43,6 +43,9 @@ type TaskSnapshot struct {
 // TaskCheckpointCommand identifies a durable receipt for saving a checkpoint.
 const TaskCheckpointCommand = "save-checkpoint"
 
+// PostgresCheckpointReceiptKind preserves the source request digest across a storage return.
+const PostgresCheckpointReceiptKind = "postgres-save-checkpoint"
+
 type RuntimeTaskCheckpoint struct {
 	ActiveTaskLease
 	Snapshot               TaskSnapshot

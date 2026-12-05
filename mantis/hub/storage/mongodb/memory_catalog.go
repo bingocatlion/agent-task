@@ -217,7 +217,8 @@ func (s *Store) readCatalogMemory(ctx context.Context, head memoryHead, keys map
 	if err != nil {
 		return storage.RuntimeMemoryRecord{}, err
 	}
-	if !head.Updated.Equal(row.Created) {
+	// The shared catalog cursor orders results at millisecond granularity.
+	if !head.Updated.Equal(row.Created.Truncate(time.Millisecond)) {
 		return storage.RuntimeMemoryRecord{}, errors.New("MongoDB memory catalog time differs from its revision")
 	}
 	return s.openMemoryVersion(ctx, row, keys)

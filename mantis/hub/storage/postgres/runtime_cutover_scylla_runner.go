@@ -8,7 +8,7 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
-func scyllaStageRunner(image storage.RuntimeArchive) ([]storage.CutoverTable, error) {
+func runtimeStageRunner(image storage.RuntimeArchive) ([]storage.CutoverTable, error) {
 	if len(image.Runner.Bindings)+len(image.Runner.Policies)+len(image.Runner.Dispatches) == 0 {
 		return nil, nil
 	}
@@ -23,7 +23,7 @@ func scyllaStageRunner(image storage.RuntimeArchive) ([]storage.CutoverTable, er
 	}
 	for _, row := range image.Runner.Dispatches {
 		if row.Tenant != image.Tenant || row.Target == nil || !row.Terminal() || row.ReleasePending || row.LeaseGeneration < 1 {
-			return nil, errors.New("ScyllaDB Runner transfer requires a verified settled dispatch")
+			return nil, errors.New("Runner transfer requires a verified settled dispatch")
 		}
 		target, err := json.Marshal(row.Target)
 		if err != nil {

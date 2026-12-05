@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "version": 29,
+  "collections": [
+    {
+      "name": "mongo_return_gate",
+      "id_type": "string",
+      "required": {"revision": "integer"}
+    }
+  ]
+}

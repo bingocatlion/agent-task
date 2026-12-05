@@ -97,7 +97,7 @@ func (s *Store) RevokeRuntimeCredential(ctx context.Context, in storage.RuntimeC
 }
 
 func credentialRevocation(project projectState) bson.D {
-	return bson.D{{Key: "$set", Value: bson.D{{Key: "active", Value: false}, {Key: "revoked_at", Value: project.LeaseClock.UTC()}}}}
+	return authorityTimeUpdate("revoked_at", revocationBeforeMillisField, project.LeaseClock, bson.D{{Key: "active", Value: false}})
 }
 
 // RevokeRuntimeAgent disables the identity and fences all of its current credentials and recovery tickets.

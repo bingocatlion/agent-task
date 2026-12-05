@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"mantis.local/mantis/hub/storage"
@@ -37,6 +38,10 @@ func newMongoRuleArchiveRows() mongoRuleArchiveRows {
 
 // projectModernRules materializes the catalog before resolving project and credential references.
 func (rows *mongoArchiveRows) projectModernRules(ctx context.Context, image *RuntimeArchive) error {
+	return rows.projectModernRulesAtPrecision(ctx, image, time.Millisecond)
+}
+
+func (rows *mongoArchiveRows) projectModernRulesAtPrecision(ctx context.Context, image *RuntimeArchive, eventPrecision time.Duration) error {
 	sets := make(map[ruleSetID]int, len(rows.ruleSets))
 	ids := slices.SortedFunc(maps.Keys(rows.ruleSets), func(a, b ruleSetID) int { return cmp.Compare(a.Slug, b.Slug) })
 	for _, id := range ids {
@@ -53,7 +58,7 @@ func (rows *mongoArchiveRows) projectModernRules(ctx context.Context, image *Run
 		sets[id] = len(image.RuleSets)
 		image.RuleSets = append(image.RuleSets, storage.RuntimeArchiveRuleSet{
 			Set: storage.RuleSet{RuleSetInput: storage.RuleSetInput{Slug: id.Slug, Name: row.Name, Global: row.Global},
-				LatestRelease: row.LatestRelease, Author: row.Author, CreatedAt: row.CreatedAt.UTC()}, Defaults: row.Defaults,
+				LatestRelease: row.LatestRelease, Author: row.Author, CreatedAt: ruleTime(row.CreatedAt, row.CreatedSubmillis)}, Defaults: row.Defaults,
 		})
 	}
 	if err := rows.projectRuleFileHistory(ctx, image.RuleSets, sets); err != nil {
@@ -65,7 +70,7 @@ func (rows *mongoArchiveRows) projectModernRules(ctx context.Context, image *Run
 	if err := rows.projectRulePolicies(ctx, image); err != nil {
 		return err
 	}
-	return rows.projectRuleSync(ctx, image)
+	return rows.projectRuleSync(ctx, image, eventPrecision)
 }
 
 // projectRuleFileHistory preserves every draft revision, including files never published.
@@ -90,8 +95,7 @@ func (rows *mongoArchiveRows) projectRuleFileHistory(ctx context.Context, sets [
 			return errors.New("MongoDB archive rule file has invalid coordinates, payload or revision history")
 		}
 		previous = id
-		row.Value.CreatedAt = row.Value.CreatedAt.UTC()
-		sets[index].Files = append(sets[index].Files, storage.RuntimeArchiveRuleFile{File: row.Value, Selector: id.File.Selector})
+		sets[index].Files = append(sets[index].Files, storage.RuntimeArchiveRuleFile{File: row.fileVersion(), Selector: id.File.Selector})
 	}
 	return nil
 }
@@ -120,7 +124,7 @@ func (rows *mongoArchiveRows) projectRuleReleases(ctx context.Context, sets []st
 		_, duplicate := requests[key]
 		if !found || duplicate || len(sets[index].Releases)+1 != id.Release || id.Release > sets[index].Set.LatestRelease ||
 			row.Value.RuleSet != id.Set.Slug || row.Value.Release != id.Release || row.Value.Author != archiveOwner ||
-			row.Value.CreatedAt.IsZero() || !identifier.MatchString(row.Request) || !canonicalRuleDigest(row.Fingerprint) ||
+			row.Value.CreatedAt.IsZero() || !validRuleSubmillis(row.CreatedSubmillis) || !identifier.MatchString(row.Request) || !canonicalRuleDigest(row.Fingerprint) ||
 			len(row.Value.Notes) > 4096 || !utf8.ValidString(row.Value.Notes) {
 			return errors.New("MongoDB archive rule release has invalid coordinates, history or receipt")
 		}
@@ -132,7 +136,7 @@ func (rows *mongoArchiveRows) projectRuleReleases(ctx context.Context, sets []st
 			return err
 		}
 		requests[key] = struct{}{}
-		row.Value.CreatedAt = row.Value.CreatedAt.UTC()
+		row.Value.CreatedAt = ruleTime(row.Value.CreatedAt, row.CreatedSubmillis)
 		sets[index].Releases = append(sets[index].Releases, storage.RuntimeArchiveRuleRelease{Release: row.Value,
 			RequestID: row.Request, Fingerprint: row.Fingerprint, Defaults: row.Defaults, Files: files})
 	}

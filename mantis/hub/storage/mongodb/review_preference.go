@@ -13,19 +13,24 @@ import (
 )
 
 type taskPreference struct {
-	Agent string    `bson:"agent"`
-	Until time.Time `bson:"until"`
+	Agent                  string    `bson:"agent"`
+	Until                  time.Time `bson:"until"`
+	UntilBeforeMillisecond int       `bson:"until_before_millisecond,omitempty"`
 }
 
 // reservedForAnotherWorker checks whether the review preference still has an eligible holder.
 func (s *Store) reservedForAnotherWorker(ctx context.Context, project projectState, task taskDocument, claimant string) (bool, error) {
 	pref := task.Preference
-	if pref == nil || pref.Agent == claimant || !pref.Until.After(project.LeaseClock) {
+	if pref == nil || pref.Agent == claimant {
 		return false, nil
+	}
+	until, err := exactAuthorityTime(pref.Until, pref.UntilBeforeMillisecond)
+	if err != nil || !until.After(project.LeaseClock) {
+		return false, err
 	}
 	key := project.ID
 	agent := agentID{Tenant: key.Tenant, Actor: pref.Agent}
-	err := s.db.Collection(agentCollection).FindOne(ctx, bson.D{{Key: "_id", Value: agent}, {Key: "active", Value: true}},
+	err = s.db.Collection(agentCollection).FindOne(ctx, bson.D{{Key: "_id", Value: agent}, {Key: "active", Value: true}},
 		options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Err()
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return false, nil

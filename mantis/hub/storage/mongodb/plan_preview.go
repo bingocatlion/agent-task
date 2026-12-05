@@ -219,7 +219,7 @@ func (s *Store) findPlanPreview(ctx context.Context, plan planID, digest string,
 	var row planPreviewDocument
 	filter := append(projectTaskFilter(plan.Scope), bson.E{Key: "_id.change", Value: plan.Change}, bson.E{Key: "digest", Value: digest},
 		bson.E{Key: "$or", Value: bson.A{bson.D{{Key: "expected_version", Value: version}}, bson.D{{Key: "published_version", Value: version}}}})
-	query := options.FindOne().SetSort(bson.D{{Key: "published_version", Value: -1}, {Key: "created_at", Value: -1}, {Key: "_id.reference", Value: 1}})
+	query := options.FindOne().SetSort(bson.D{{Key: "published_version", Value: -1}, {Key: "created_at", Value: -1}, {Key: knowledgeCreatedSubmillisField, Value: -1}, {Key: "_id.reference", Value: 1}})
 	err := s.db.Collection(planPreviewCollection).FindOne(ctx, filter, query).Decode(&row)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return row, false, nil

@@ -59,15 +59,16 @@ func (s *Store) loadPlanDocument(ctx context.Context, p projectID, ref storage.D
 	return row, err
 }
 
-func documentContentBinding(ref storage.DocumentRef) ([]byte, error) {
-	return json.Marshal([]any{"document-body/v1", ref.Change, ref.TaskID, ref.Name, ref.Version})
+func documentContentBinding(meta storage.DocumentMeta) ([]byte, error) {
+	fields := []any{"document-body/v1", meta.Change, meta.TaskID, meta.Name, meta.Version}
+	return json.Marshal(withKnowledgeCreationTime(fields, meta.Created))
 }
 
 func (s *Store) openPlanDocument(row documentRevision) ([]byte, error) {
 	if s.contentKeys == nil || len(row.Content) > row.Meta.Size+128 {
 		return nil, errors.New("MongoDB document content envelope cannot be read")
 	}
-	binding, err := documentContentBinding(row.Meta.DocumentRef)
+	binding, err := documentContentBinding(row.Meta)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +116,7 @@ func (s *Store) appendDocumentRevision(ctx context.Context, p projectState, auth
 	}
 	ref.Version = prior.Meta.Version + 1
 	meta := storage.DocumentMeta{DocumentRef: ref, MediaType: media, Author: author, Created: p.LeaseClock.UTC(), Size: len(body)}
-	binding, err := documentContentBinding(ref)
+	binding, err := documentContentBinding(meta)
 	if err != nil {
 		return empty, err
 	}

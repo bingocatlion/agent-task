@@ -108,7 +108,8 @@ func (s *Store) loadMemoryRevision(ctx context.Context, head memoryHead, version
 // memoryContentBinding authenticates the scope and exact revision together with the author and time.
 func memoryContentBinding(id memoryRevisionID, author string, created time.Time) ([]byte, error) {
 	key := id.Memory
-	return json.Marshal([]any{memoryContentDomain, key.Scope, key.Task, key.Owner, key.Key, id.Version, author, created.UnixMilli()})
+	fields := []any{memoryContentDomain, key.Scope, key.Task, key.Owner, key.Key, id.Version, author, created.UnixMilli()}
+	return json.Marshal(withKnowledgeCreationTime(fields, created))
 }
 
 // openMemoryVersion checks one registered key once per read, then authenticates and decodes the row.

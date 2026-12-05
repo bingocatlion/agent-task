@@ -166,18 +166,26 @@ func checkCutoverIdentity(ctx context.Context, db catalog) error {
 }
 
 func checkMongoCutoverSource(ctx context.Context, db catalog) error {
-	return checkMongoCutoverCoordinates(ctx, db, false)
+	return checkMongoCutoverCoordinates(ctx, db, false, false)
 }
 
 func checkMongoCutoverActivation(ctx context.Context, db catalog) error {
-	if err := checkMongoCutoverCoordinates(ctx, db, true); err != nil {
+	if err := checkMongoCutoverCoordinates(ctx, db, true, false); err != nil {
 		return err
 	}
 	_, err := readCutoverTarget(ctx, db, mongoCutoverActivationVersion)
 	return err
 }
 
-func checkMongoCutoverCoordinates(ctx context.Context, db catalog, activation bool) error {
+func checkMongoReturnFreezeCatalog(ctx context.Context, db catalog) error {
+	if err := checkMongoCutoverCoordinates(ctx, db, true, true); err != nil {
+		return err
+	}
+	_, err := readCutoverTarget(ctx, db, mongoReturnFreezeVersion)
+	return err
+}
+
+func checkMongoCutoverCoordinates(ctx context.Context, db catalog, activation, mongoReturn bool) error {
 	var columns, constraint bool
 	err := db.QueryRow(ctx, `SELECT
 		(SELECT count(*)=3 FROM pg_attribute WHERE attrelid='mantis.cutover_target_stage'::regclass AND NOT attisdropped AND (
@@ -191,7 +199,8 @@ func checkMongoCutoverCoordinates(ctx context.Context, db catalog, activation bo
 			AND pg_get_constraintdef(oid) LIKE '%mongo_tenant_sha256 ~ ''^[0-9a-f]{64}$''%'
 			AND pg_get_constraintdef(oid) LIKE '%mongo_catalog_version >= 27%source_epoch > 1%scylla_root IS NULL%scylla_revision IS NULL%scylla_catalog_version IS NULL%activated_at IS NULL%'
 			AND (NOT $1 OR (pg_get_constraintdef(oid) LIKE '%mongo_seal IS NULL%scylla_seal IS NULL%return_epoch IS NULL%activated_at IS NULL%mongo_seal IS NULL%activated_at IS NOT NULL%mongo_seal IS NOT NULL%jsonb_typeof(mongo_seal)%'
-				AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=conrelid AND attname='mongo_seal' AND atttypid='jsonb'::regtype AND NOT attisdropped))))`, activation).Scan(&columns, &constraint)
+				AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=conrelid AND attname='mongo_seal' AND atttypid='jsonb'::regtype AND NOT attisdropped)))
+			AND (NOT $2 OR pg_get_constraintdef(oid) LIKE '%scylla_seal IS NULL%return_seal IS NULL%return_epoch IS NULL%return_epoch > %mongo_seal ->> ''sealed_epoch''::text%bigint%false%'))`, activation, mongoReturn).Scan(&columns, &constraint)
 	if err != nil {
 		return err
 	}

@@ -15,12 +15,13 @@ import (
 const archiveOwner = "owner"
 
 type archivedMongoAgent struct {
-	Identity        managedAgent `bson:",inline"`
-	Owner           bool
-	BootstrapDigest string     `bson:"bootstrap_digest,omitempty"`
-	Machine         *string    `bson:"machine,omitempty"`
-	Model           *string    `bson:"model,omitempty"`
-	LastHeartbeat   *time.Time `bson:"last_heartbeat_at,omitempty"`
+	Identity                   managedAgent `bson:",inline"`
+	Owner                      bool
+	BootstrapDigest            string     `bson:"bootstrap_digest,omitempty"`
+	Machine                    *string    `bson:"machine,omitempty"`
+	Model                      *string    `bson:"model,omitempty"`
+	LastHeartbeat              *time.Time `bson:"last_heartbeat_at,omitempty"`
+	HeartbeatBeforeMillisecond int        `bson:"heartbeat_before_millisecond,omitempty"`
 }
 
 type archivedMongoCredential struct {
@@ -162,7 +163,8 @@ func (rows *mongoArchiveRows) projectCredentials(ctx context.Context, owner arch
 func validArchivedMongoOwnerKey(token credentialDocument) bool {
 	authority := token.Authority
 	return token.Active && !token.Independent && token.TokenID == "" && token.Generation == 0 && token.Label == "" &&
-		token.Expires.IsZero() && token.Revoked == nil && token.LastUsed == nil && authority.Project == "" &&
+		token.Expires.IsZero() && token.Revoked == nil && token.LastUsed == nil && token.ExpiresBeforeMillisecond == 0 &&
+		token.RevokedBeforeMillisecond == 0 && token.LastUsedBeforeMillisecond == 0 && authority.Project == "" &&
 		authority.Channel == storage.CredentialChannelBoth && authority.Policy == "" && authority.GrantEpoch == 0
 }
 

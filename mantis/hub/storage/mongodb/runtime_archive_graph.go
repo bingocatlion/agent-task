@@ -143,7 +143,7 @@ func (graphs mongoArchiveGraphs) publicationReceipt(id receiptID) (storage.Runti
 	result, err := request.Result(saved)
 	known, exists := graphs.snapshots[graphSnapshotID{Repository: repo, Snapshot: result.Snapshot.ID}]
 	known.Value.CreatedAt = known.Value.CreatedAt.UTC()
-	result.Snapshot.CreatedAt = result.Snapshot.CreatedAt.UTC()
+	result.Snapshot.CreatedAt = receiptTimeAtStoredPrecision(known.Value.CreatedAt, result.Snapshot.CreatedAt)
 	if err != nil || build.State != "ready" || build.SnapshotID != result.Snapshot.ID || !exists ||
 		!reflect.DeepEqual(known.Value, result.Snapshot) {
 		return empty, errors.New("MongoDB archive graph publication receipt does not match its original build and snapshot")

@@ -196,7 +196,7 @@ func (s *Store) listRuntimeTaskSummaries(ctx context.Context, project projectID,
 	query := options.Find().SetSort(bson.D{{Key: "value.change", Value: 1}, {Key: "position", Value: 1},
 		{Key: "ordinal", Value: 1}, {Key: "_id.task", Value: 1}}).
 		SetProjection(bson.D{{Key: "value.notes", Value: 0}, {Key: "value.checkpoint", Value: 0}, {Key: "value.dependencies", Value: 0},
-			{Key: "claim_digest", Value: 0}, {Key: "recovery", Value: 0}, {Key: "submission", Value: 0}})
+			{Key: taskHistoryTimeField, Value: 0}, {Key: "claim_digest", Value: 0}, {Key: "recovery", Value: 0}, {Key: "submission", Value: 0}})
 	docs, err := findRuntimeRows[taskDocument](ctx, s.db.Collection(taskCollection), filter, query)
 	if err != nil {
 		return nil, err

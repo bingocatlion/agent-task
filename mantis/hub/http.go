@@ -387,7 +387,7 @@ func writeFault(w http.ResponseWriter, err error) {
 		status = http.StatusUnsupportedMediaType
 	case "RATE_LIMITED":
 		status = http.StatusTooManyRequests
-	case "COMMIT_UNKNOWN":
+	case "COMMIT_UNKNOWN", "STORAGE_UNAVAILABLE":
 		status = http.StatusServiceUnavailable
 	case "CONFLICT", "LEASE_LOST", "DEPS_UNMET", "NOT_CLAIMABLE", "VERSION_CONFLICT", "DEPENDENCY_CYCLE", "CURSOR_RESET", "STORAGE_FROZEN":
 		status = http.StatusConflict

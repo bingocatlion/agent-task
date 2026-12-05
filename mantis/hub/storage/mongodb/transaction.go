@@ -14,16 +14,31 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
-const taskTransactionTimeout = 10 * time.Second
+const (
+	taskTransactionTimeout   = 10 * time.Second
+	transactionAbortTimeout  = time.Second
+	transientTransaction     = "TransientTransactionError"
+	unknownTransactionCommit = "UnknownTransactionCommitResult"
+)
 
 func snapshotTransaction() *options.TransactionOptionsBuilder {
 	return options.Transaction().SetReadConcern(readconcern.Snapshot()).
 		SetWriteConcern(writeconcern.Majority()).SetReadPreference(readpref.Primary())
 }
 
-// runTransaction lets the driver retry transient transactions and ambiguous commits.
-// The callback performs only database operations so it can be retried safely.
+// runTransaction can repeat the callback, which must perform only transactional database operations.
 func runTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, apply func(context.Context) (T, error)) (T, error) {
+	return executeTransaction(ctx, client, requestID, true, apply)
+}
+
+// runSingleTransaction never replays callbacks that have external side effects.
+func runSingleTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, apply func(context.Context) (T, error)) (T, error) {
+	return executeTransaction(ctx, client, requestID, false, apply)
+}
+
+// executeTransaction uses one deadline for database commands and commit retries.
+// An uncommitted transaction gets a short, independent cleanup window.
+func executeTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, retry bool, apply func(context.Context) (T, error)) (T, error) {
 	var zero T
 	ctx, cancel := context.WithTimeout(ctx, taskTransactionTimeout)
 	defer cancel()
@@ -31,54 +46,78 @@ func runTransaction[T any](ctx context.Context, client *mongo.Client, requestID 
 	if err != nil {
 		return zero, errors.New("could not start the MongoDB transaction session")
 	}
-	defer session.EndSession(ctx)
-	ready := false
-	out, err := session.WithTransaction(ctx, func(ctx context.Context) (any, error) {
-		value, err := apply(ctx)
-		ready = err == nil
-		return value, err
-	}, snapshotTransaction())
-	if err == nil {
-		return out.(T), nil
-	}
-	return zero, resolveTransactionError(ctx, requestID, ready, err)
-}
-
-// runSingleTransaction never replays callbacks that have external side effects.
-func runSingleTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, apply func(context.Context) (T, error)) (T, error) {
-	var zero, result T
-	ctx, cancel := context.WithTimeout(ctx, taskTransactionTimeout)
-	defer cancel()
-	session, err := client.StartSession()
-	if err != nil {
-		return zero, probeError(ctx, "Could not start the MongoDB transaction session")
-	}
-	defer session.EndSession(ctx)
-	ready := false
-	err = mongo.WithSession(ctx, session, func(ctx context.Context) error {
+	defer func() {
+		// A timed-out commit can leave an active transaction in the driver.
+		// EndSession can clean it up without changing the reported uncertainty.
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), transactionAbortTimeout)
+		defer stop()
+		session.EndSession(cleanup)
+	}()
+	tx := mongo.NewSessionContext(ctx, session)
+	for ctx.Err() == nil {
 		if err := session.StartTransaction(snapshotTransaction()); err != nil {
-			return err
+			return zero, publicTransactionError(ctx, err)
 		}
-		next, err := apply(ctx)
+		result, err := apply(tx)
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
-			return err
+			abort, done := context.WithTimeout(context.WithoutCancel(tx), transactionAbortTimeout)
+			_ = session.AbortTransaction(abort)
+			done()
+			if retry && ctx.Err() == nil && !mongo.IsTimeout(err) && hasMongoLabel(err, transientTransaction) {
+				continue
+			}
+			return zero, publicTransactionError(ctx, err)
 		}
-		result = next
-		ready = true
-		return session.CommitTransaction(ctx)
-	})
-	if err != nil {
-		return zero, resolveTransactionError(ctx, requestID, ready, err)
+		if err = commitTransaction(tx, session, retry); err == nil {
+			return result, nil
+		}
+		if retry && ctx.Err() == nil && !ambiguousMongoCommit(err) && hasMongoLabel(err, transientTransaction) {
+			continue
+		}
+		return zero, commitTransactionError(ctx, requestID, err)
 	}
-	return result, nil
+	return zero, publicTransactionError(ctx, ctx.Err())
 }
 
-// resolveTransactionError distinguishes a rejected callback from an ambiguous keyed commit.
-func resolveTransactionError(ctx context.Context, requestID string, ready bool, err error) error {
-	var server mongo.ServerError
-	if requestID != "" && ready && (mongo.IsNetworkError(err) || mongo.IsTimeout(err) || ctx.Err() != nil ||
-		(errors.As(err, &server) && server.HasErrorLabel("UnknownTransactionCommitResult"))) {
-		return fault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
+// commitTransaction retries only the commit after an uncertain reply.
+func commitTransaction(ctx context.Context, session *mongo.Session, retry bool) error {
+	var earlier error
+	for {
+		err := session.CommitTransaction(ctx)
+		if err == nil {
+			return nil
+		}
+		if !retry || ctx.Err() != nil || mongo.IsTimeout(err) || !hasMongoLabel(err, unknownTransactionCommit) {
+			if earlier != nil {
+				return errors.Join(earlier, err)
+			}
+			return err
+		}
+		earlier = err
+	}
+}
+
+// ambiguousMongoCommit recognizes transport failures and unknown commit replies.
+func ambiguousMongoCommit(err error) bool {
+	return mongo.IsNetworkError(err) || mongo.IsTimeout(err) || hasMongoLabel(err, unknownTransactionCommit)
+}
+
+// hasMongoLabel inspects driver errors without exposing their raw diagnostics.
+func hasMongoLabel(err error, label string) bool {
+	var marked mongo.LabeledError
+	return errors.As(err, &marked) && marked.HasErrorLabel(label)
+}
+
+// commitTransactionError preserves the original request key when a commit could have succeeded.
+func commitTransactionError(ctx context.Context, requestID string, err error) error {
+	if ctx.Err() != nil || ambiguousMongoCommit(err) {
+		if requestID != "" {
+			return fault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
+		}
+		return probeError(ctx, "MongoDB could not confirm the transaction")
 	}
 	return publicTransactionError(ctx, err)
 }
@@ -88,6 +127,12 @@ func publicTransactionError(ctx context.Context, err error) error {
 	var domain *storage.TaskClaimError
 	if errors.As(err, &domain) {
 		return domain
+	}
+	if ctx.Err() == context.Canceled || errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if ctx.Err() == context.DeadlineExceeded || mongo.IsTimeout(err) || mongo.IsNetworkError(err) {
+		return fault("STORAGE_UNAVAILABLE", "MongoDB could not complete the request within the storage budget.")
 	}
 	return probeError(ctx, "MongoDB could not complete the transaction")
 }

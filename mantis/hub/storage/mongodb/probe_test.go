@@ -105,6 +105,26 @@ func TestPlaintextDiscoveryCannotDialAnotherHost(t *testing.T) {
 	}
 }
 
+func TestMongoSelectionTimeoutHonorsShorterConfiguredBudget(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  time.Duration
+	}{
+		{"?serverSelectionTimeoutMS=3000", 3 * time.Second},
+		{"", probeTimeout},
+		{"?serverSelectionTimeoutMS=0", probeTimeout},
+		{"?serverSelectionTimeoutMS=60000", probeTimeout},
+	} {
+		config, err := mongoClientOptions("mongodb://localhost/" + tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if config.ServerSelectionTimeout == nil || *config.ServerSelectionTimeout != tc.want {
+			t.Errorf("%q: selection budget = %v, want %v", tc.query, config.ServerSelectionTimeout, tc.want)
+		}
+	}
+}
+
 func TestProbeRespectsCancellationAndRejectsSystemDatabases(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

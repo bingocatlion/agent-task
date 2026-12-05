@@ -4208,29 +4208,26 @@ try {
     assert.ok((await read(endpoint, '/projects')).some(project => project.id === 'before-primary-change'))
   }
   if (onlyAuthQuorum) {
-    const write = (endpoint, id, deadline = 10_000) => fetch(endpoint + '/api/hub/v1/projects', {
+    const write = (endpoint, id, deadline = 10_000, requestId) => fetch(endpoint + '/api/hub/v1/projects', {
       method: 'POST', headers: {Authorization: 'Bearer ' + owner, 'Content-Type': 'application/json'},
-      body: JSON.stringify({id}), signal: AbortSignal.timeout(deadline),
+      body: JSON.stringify({id, request_id: requestId}), signal: AbortSignal.timeout(deadline),
     })
     assert.equal((await write(second, 'after-primary-change')).status, 200)
     assert.ok((await read(first, '/projects')).some(project => project.id === 'after-primary-change'))
     const held = members[addresses.findIndex(address => address !== oldPrimary && address !== newPrimary)]
+    const rejectedProject = 'rejected-without-majority'
+    const requestId = 'create-during-quorum-loss'
     assert.ok(held.child.kill('SIGSTOP'))
     try {
       execFileSync(mongoInit, ['minority', ...addresses], {
         env: {...env, MANTIS_FIXTURE_SURVIVING_MEMBER: newPrimary}, encoding: 'utf8', timeout: 50_000,
       })
       assert.equal(execProbe(env.MANTIS_MONGODB_URI).status, 1, 'the read-only primary probe must fail without a majority')
-      const denied = await write(first, 'rejected-without-majority', 8_000).catch(error => {
-        if (error.name !== 'TimeoutError') throw error
-        return null
-      })
-      if (denied) {
-        assert.ok(denied.status >= 500 && denied.status < 600)
-        assert.equal(typeof (await denied.json()).code, 'string')
-      }
-      console.log('MongoDB without a majority rejected the probe and did not acknowledge the Hub write',
-        denied ? 'HTTP ' + denied.status : 'client deadline')
+      const disputedAt = performance.now()
+      const denied = await write(first, rejectedProject, 8_000, requestId)
+      assert.equal(denied.status, 503, 'the Hub must report database unavailability before the client deadline')
+      assert.equal((await denied.json()).code, 'STORAGE_UNAVAILABLE')
+      console.log('MongoDB without a majority returned HTTP 503 STORAGE_UNAVAILABLE in', Math.round(performance.now() - disputedAt), 'ms')
     } finally {
       held.child.kill('SIGCONT')
     }
@@ -4240,8 +4237,15 @@ try {
     for (const endpoint of [first, second]) {
       const ids = (await read(endpoint, '/projects')).map(project => project.id)
       assert.ok(ids.includes('before-primary-change') && ids.includes('after-primary-change'))
-      assert.ok(!ids.includes('rejected-without-majority'))
+      assert.ok(!ids.includes(rejectedProject))
     }
+    const applied = await write(second, rejectedProject, 8_000, requestId)
+    assert.equal(applied.status, 200)
+    const replay = await write(first, rejectedProject, 8_000, requestId)
+    assert.equal(replay.status, 200)
+    assert.deepEqual(await replay.json(), await applied.json())
+    assert.equal((await read(first, '/projects')).filter(project => project.id === rejectedProject).length, 1)
+    console.log('The original keyed project write succeeded exactly once after quorum recovery')
     console.log('MongoDB restored three authenticated members and both original Hub processes recovered without a partial minority write')
   }
   const fixtureAdmin = (action, overrides = {}) =>

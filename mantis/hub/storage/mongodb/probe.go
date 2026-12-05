@@ -137,20 +137,15 @@ func disconnectMongo(ctx context.Context, client *mongo.Client) {
 
 // probeSnapshot uses the planned migration namespace without changing its contents.
 func probeSnapshot(ctx context.Context, client *mongo.Client, database string) error {
-	session, err := client.StartSession()
-	if err != nil {
-		return err
-	}
-	defer session.EndSession(ctx)
 	collection := client.Database(database).Collection(ledgerCollection)
-	_, err = session.WithTransaction(ctx, func(ctx context.Context) (any, error) {
+	_, err := runTransaction(ctx, client, "", func(ctx context.Context) (struct{}, error) {
 		err := collection.FindOne(ctx, bson.D{{Key: "_id", Value: "__mantis_probe__"}},
 			options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Err()
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			err = nil
 		}
-		return nil, err
-	}, snapshotTransaction())
+		return struct{}{}, err
+	})
 	return err
 }
 
@@ -177,7 +172,10 @@ func mongoClientOptions(uri string) (*options.ClientOptions, error) {
 		}
 		config.SetDialer(&loopbackMongoDialer{})
 	}
-	return config.SetAppName("mantis-hub").SetReadPreference(readpref.Primary()).SetServerSelectionTimeout(probeTimeout), nil
+	if budget := config.ServerSelectionTimeout; budget == nil || *budget <= 0 || *budget > probeTimeout {
+		config.SetServerSelectionTimeout(probeTimeout)
+	}
+	return config.SetAppName("mantis-hub").SetReadPreference(readpref.Primary()), nil
 }
 
 // validDatabaseName checks the explicit application database used by transactions.

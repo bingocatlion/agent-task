@@ -5765,3 +5765,16 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 | 恢复后回归 | 认证夹具和原先的环回 TLS 夹具均为 7 项通过、0 项失败、0 项跳过。 |
 
 `MANTIS_MONGO_AUTH_QUORUM=1` 启用夹具，GitHub MongoDB 存储作业生成独立的认证报告。认证报告使用 `mongodb-three-member-loopback-x509-scram-after-quorum-recovery` 标记。实际跨主机网络及故障域仍由 6.1 跟踪，容量及发布支持范围由 6.5 跟踪。 [复验说明](../../../mantis/deploy/mongodb/README.md#x509scram-和多数派故障夹具)
+
+## MongoDB 不可用响应与原请求对账
+
+2026-12-05（北京时间）。同机 MongoDB 8.0.32、BSON 030，三个 X.509 成员及两个使用 SCRAM 的 Hub。夹具在无多数派时，在 8 秒客户端截止前必须收到 HTTP 503 `STORAGE_UNAVAILABLE`。配置的 `serverSelectionTimeoutMS=3000` 现由 Hub 保留。恢复三成员后，两个原 Hub 均确认少数派写请求没有留下项目。再用原请求 ID 写入，只创建一个项目，另一 Hub 返回同一回执。
+
+| 验收 | 结果 |
+| --- | --- |
+| 故障定位 | 旧构建耗尽客户端时限。单元测试复现 3 秒选主配置被覆盖，以及提交前取消被判为 `COMMIT_UNKNOWN`。 |
+| 有界响应与清理 | 共享事务把请求时限传给数据操作及提交，回滚和会话清理最多等待 1 秒。出现错误时区分提交前不可用与带键提交结果不明。 |
+| 提交结果对账 | 真实故障注入分别覆盖服务端已提交但丢失确认、服务端未提交、并发撤权及事务回滚。原请求在另一连接可取回回执或执行一次。 |
+| 回归 | 认证副本集执行 7 项共享合同。SQLite、PostgreSQL、MongoDB 及 ScyllaDB 的常规合同共 28 项通过、0 项失败、0 项跳过。真实 Runner 和 MongoDB 与 PostgreSQL 的往返迁移均通过。 |
+
+跨主机故障域、团队负载和托管发布门禁继续按原 OpenSpec 条目跟踪。 [接口行为](../../../mantis/deploy/mongodb/README.md#x509scram-和多数派故障夹具)

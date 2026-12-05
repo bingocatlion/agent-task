@@ -9,6 +9,13 @@ Hub SHALL support SQLite, PostgreSQL, MongoDB and ScyllaDB through one authority
 - **WHEN** a team enables the verified PostgreSQL or MongoDB adapter with a supported topology
 - **THEN** migration status is checked and multiple Hub processes satisfy the same command and access invariants
 
+#### Scenario: Report MongoDB unavailability and reconcile an interrupted write
+
+- **WHEN** the MongoDB primary cannot be reached within the configured server selection budget before starting a mutation
+- **THEN** Hub returns HTTP 503 with `STORAGE_UNAVAILABLE` and conveys no successful result
+- **AND** a write retried after quorum returns with the original request ID can commit once and replay across Hub instances
+- **AND** when the backend has attempted a keyed commit whose result is unknown, Hub returns `COMMIT_UNKNOWN` for reconciliation with the original ID
+
 #### Scenario: Interrupt a Scylla staging operation
 
 - **WHEN** Scylla staged objects are written but the authoritative LWT head does not advance

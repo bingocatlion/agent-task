@@ -15,6 +15,61 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
+type lostAdmissionReplyBackend struct {
+	*cqlCatalog
+	interrupted      bool
+	dropConfirmation bool
+}
+
+func (db *lostAdmissionReplyBackend) compareProtection(ctx context.Context, tenant string, before int64, after tenantProtectionState) (bool, error) {
+	applied, err := db.cqlCatalog.compareProtection(ctx, tenant, before, after)
+	if applied && err == nil && !db.interrupted {
+		db.interrupted, db.dropConfirmation = true, true
+		return false, context.DeadlineExceeded
+	}
+	return applied, err
+}
+
+func (db *lostAdmissionReplyBackend) readProtection(ctx context.Context, tenant string) (tenantProtectionState, error) {
+	if db.dropConfirmation {
+		db.dropConfirmation = false
+		return tenantProtectionState{}, context.DeadlineExceeded
+	}
+	return db.cqlCatalog.readProtection(ctx, tenant)
+}
+
+func TestLiveScyllaTenantReusesAdmissionAfterLostCQLReplyAndConfirmation(t *testing.T) {
+	// given
+	catalog, writer, peer := liveRuntimeRaceStores(t)
+	project, _ := setupRuntimeFixture(t, writer)
+	ctx := t.Context()
+	prior, err := peer.tenantProtection(ctx, project.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	faults := &lostAdmissionReplyBackend{cqlCatalog: catalog.cqlCatalog}
+	writer.db = faults
+	input := taskBatch(project, testAgentBearer, "lost-admission-reply")
+
+	// when
+	rows, err := writer.CreateRuntimeTasks(ctx, input)
+
+	// then
+	if err != nil || !faults.interrupted || faults.dropConfirmation || len(rows) != 1 {
+		t.Fatalf("the native write did not recover protection admission: %v", err)
+	}
+	state, err := peer.tenantProtection(ctx, project.Tenant)
+	if err != nil || state.Revision != prior.Revision+3 || len(state.Pins) != 0 || len(state.Publications) != 0 {
+		t.Fatalf("expected a single native admission, witness and release: %+v, %v", state, err)
+	}
+	if replayed, err := peer.CreateRuntimeTasks(ctx, input); err != nil || !reflect.DeepEqual(replayed, rows) {
+		t.Fatalf("the other session did not recover the original task: %v", err)
+	}
+	if cursor := liveProjectCursor(t, peer, project); cursor != 1 {
+		t.Fatalf("expected exactly one event after replay, got cursor %d", cursor)
+	}
+}
+
 func TestLiveScyllaTenantReconcilesAutomaticRunnerReservationAfterLostCQLReply(t *testing.T) {
 	faults, writer, peer := liveRuntimeRaceStores(t)
 	project, _ := setupRuntimeFixture(t, writer)

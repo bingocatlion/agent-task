@@ -95,6 +95,35 @@ func TestScyllaRuntimeMutationReleasesPinsAfterCanceledAdmission(t *testing.T) {
 	}
 }
 
+func TestScyllaRuntimeMutationRetriesUnconfirmedAdmissionBeforeExecutingCommand(t *testing.T) {
+	// given
+	s, db, key := runtimeMutationScopeFixture(t)
+	ctx := t.Context()
+	input := taskBatch(key, testAgentBearer, "retry-admission")
+	db.failCAS = true
+
+	// when
+	rows, err := s.CreateRuntimeTasks(ctx, input)
+
+	// then
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("task creation failed after an admission that never published: %v", err)
+	}
+	peer := &TenantStore{db: s.db}
+	replayed, err := peer.CreateRuntimeTasks(ctx, input)
+	if err != nil || len(replayed) != 1 || replayed[0].ID != rows[0].ID {
+		t.Fatalf("original receipt was not replayed: %+v, %v", replayed, err)
+	}
+	page, err := peer.ReadRuntimeProjectEvents(ctx, key, testOwnerBearer, 0, true)
+	if err != nil || len(page.Items) != 1 || page.Items[0].TaskID != rows[0].ID {
+		t.Fatalf("admission retry did not publish exactly one event: %+v, %v", page, err)
+	}
+	state, err := peer.tenantProtection(ctx, key.Tenant)
+	if err != nil || len(state.Pins) != 0 || len(state.Publications) != 0 {
+		t.Fatalf("admission retry kept abandoned protection: %+v, %v", state, err)
+	}
+}
+
 func TestScyllaRuntimeMutationLeavesCollectionAvailableDuringReadOnlyPolling(t *testing.T) {
 	s, _, key := runtimeMutationScopeFixture(t)
 	ctx := t.Context()

@@ -45,7 +45,7 @@ func (s *TenantStore) openRuntimeMutationSnapshot(ctx context.Context, tenant st
 func (s *TenantStore) acquireRuntimeMutationPins(ctx context.Context, view Snapshot) (runtimeMutationPins, error) {
 	nonce := rand.Text()
 	readID, stageID := "read_"+nonce, "stage_"+nonce
-	pins, err := changeTenantProtection(ctx, s, view.tenant, func(state *tenantProtectionState) (runtimeMutationPins, bool, error) {
+	register := func(state *tenantProtectionState) (runtimeMutationPins, bool, error) {
 		out, err := existingRuntimeMutationPins(*state, view, readID, stageID)
 		if err != nil || out.read.ID != "" || out.stage.ID != "" {
 			return out, false, err
@@ -67,9 +67,19 @@ func (s *TenantStore) acquireRuntimeMutationPins(ctx context.Context, view Snaps
 			state.Pins[out.stage.ID] = out.stage
 		}
 		return out, out.read.ID != "" || out.stage.ID != "", nil
-	})
+	}
+	pins, err := changeTenantProtection(ctx, s, view.tenant, register)
 	if !errors.Is(err, ErrCommitUnknown) {
 		return pins, err
+	}
+	if ctx.Err() == nil {
+		// Reuse the same IDs so a late registration can only supply this pair.
+		// No command has read the root or prepared a publication yet.
+		retried, retryErr := changeTenantProtection(ctx, s, view.tenant, register)
+		if retryErr == nil {
+			return retried, nil
+		}
+		err = errors.Join(err, retryErr)
 	}
 	// Registration can time out after both pins are created. No command used
 	// the root yet, so a serial observation can safely retire this admission.

@@ -186,14 +186,15 @@ func (s *TenantStore) CreateRuntimeProjectWithReceipt(ctx context.Context, key s
 	if !validProject(key) || cmd.Project.ID != key.Project || (cmd.Project.UnblockOn != "done" && cmd.Project.UnblockOn != "review") {
 		return storage.RuntimeProject{}, runtimeFault("VALIDATION", "Supply a valid project and dependency policy.")
 	}
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.RuntimeProject, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuntimeProject, error) {
 		if err := requireRuntimeOwner(ctx, tx.snapshot, bearer); err != nil {
 			return storage.RuntimeProject{}, err
 		}
-		return cmd.Record(ctx, credentialReceipts{tx}, func() (storage.RuntimeProject, error) {
+		return cmd.Record(ctx, receipts, func() (storage.RuntimeProject, error) {
 			return cmd.Project, tx.insertRuntimeProject(ctx, cmd)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, key.Tenant, cmd.RequestID, credentialReceiptKey, plan)
 	if cmd.RequestID != "" && errors.Is(err, ErrCommitUnknown) {
 		return storage.RuntimeProject{}, runtimeFault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
 	}
@@ -248,12 +249,12 @@ func (s *TenantStore) CreateRuntimeAgentWithReceipt(ctx context.Context, in stor
 		strings.TrimSpace(in.Name) == "" || len(in.Name) > 256 || !validScope(in.Scope) {
 		return empty, runtimeFault("VALIDATION", "Supply a valid Agent, scope and credential.")
 	}
-	out, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.RuntimeIssuedCredential, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuntimeIssuedCredential, error) {
 		project, err := ownerProject(ctx, tx.snapshot, in.ProjectKey, in.OwnerCredential)
 		if err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, credentialReceipts{tx}, storage.CredentialRotationKey(in.OwnerCredential),
+		return in.Record(ctx, receipts, storage.CredentialRotationKey(in.OwnerCredential),
 			func(prior storage.RuntimeIssuedCredential) (bool, error) {
 				return createdPrimaryCredentialActive(ctx, tx.snapshot, in, prior)
 			}, func() (storage.RuntimeIssuedCredential, error) {
@@ -265,7 +266,8 @@ func (s *TenantStore) CreateRuntimeAgentWithReceipt(ctx context.Context, in stor
 				actor := storage.RuntimeActor{ID: in.ID, Project: in.Project, Name: in.Name, Scope: in.Scope, Reviewer: in.Reviewer}
 				return storage.InitialAgentCredential(actor, in.Credential, expires), err
 			})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, in.Tenant, in.RequestID, credentialReceiptKey, plan)
 	if in.RequestID != "" && errors.Is(err, ErrCommitUnknown) {
 		return empty, runtimeFault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
 	}
@@ -420,15 +422,16 @@ func (s *TenantStore) PutRuntimeProjectGrant(ctx context.Context, in storage.Run
 	}
 	input.Project = in.Project
 	cmd := storage.ProjectGrantCommand{AgentID: in.AgentID, Grant: input, ExpectedVersion: expected, RequestID: in.RequestID}
-	out, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.AgentProjectGrant, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.AgentProjectGrant, error) {
 		agent, project, err := grantTarget(ctx, tx.snapshot, in)
 		if err != nil {
 			return storage.AgentProjectGrant{}, err
 		}
-		return cmd.Record(ctx, credentialReceipts{tx}, func() (storage.AgentProjectGrant, error) {
+		return cmd.Record(ctx, receipts, func() (storage.AgentProjectGrant, error) {
 			return tx.changeProjectGrant(ctx, in, agent, project, cmd)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, in.Tenant, in.RequestID, credentialReceiptKey, plan)
 	if in.RequestID != "" && errors.Is(err, ErrCommitUnknown) {
 		return storage.AgentProjectGrant{}, runtimeFault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
 	}
@@ -504,7 +507,7 @@ func (s *TenantStore) DeactivateRuntimeAgent(ctx context.Context, cmd storage.Ru
 	if !storage.ValidRuntimeIdentifier(cmd.Tenant) || !storage.ValidRuntimeIdentifier(cmd.AgentID) || cmd.AgentID == runtimeOwner {
 		return runtimeFault("VALIDATION", "Supply a valid non-Owner Agent.")
 	}
-	_, err := runRuntimeMutation(ctx, s, cmd.Tenant, func(tx *runtimeMutation) (struct{}, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (struct{}, error) {
 		if err := requireRuntimeOwner(ctx, tx.snapshot, cmd.OwnerCredential); err != nil {
 			return struct{}{}, err
 		}
@@ -515,10 +518,11 @@ func (s *TenantStore) DeactivateRuntimeAgent(ctx context.Context, cmd storage.Ru
 		if !exists {
 			return struct{}{}, runtimeFault("NOT_FOUND", "Agent not found.")
 		}
-		return struct{}{}, cmd.Record(ctx, agent.Home, credentialReceipts{tx}, func() error {
+		return struct{}{}, cmd.Record(ctx, agent.Home, receipts, func() error {
 			return tx.deactivateRuntimeAgent(ctx, cmd, agent)
 		})
-	})
+	}
+	_, err := runRuntimeKeyedCommand(ctx, s, cmd.Tenant, cmd.RequestID, credentialReceiptKey, plan)
 	if cmd.RequestID != "" && errors.Is(err, ErrCommitUnknown) {
 		return runtimeFault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
 	}

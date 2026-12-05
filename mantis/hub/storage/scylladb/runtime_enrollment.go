@@ -51,19 +51,20 @@ func (s *TenantStore) CreateRuntimeEnrollmentWithReceipt(ctx context.Context, in
 	if !validProject(in.ProjectKey) || !validScope(in.Scope) || !validEnrollmentCode(in.Code) {
 		return empty, runtimeFault("VALIDATION", "Supply a valid project, invitation code and Agent scope.")
 	}
-	out, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.RuntimeIssuedEnrollment, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuntimeIssuedEnrollment, error) {
 		project, err := ownerProject(ctx, tx.snapshot, in.ProjectKey, in.OwnerCredential)
 		if err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, credentialReceipts{tx}, storage.CredentialRotationKey(in.OwnerCredential), func(prior storage.RuntimeIssuedEnrollment) (bool, error) {
+		return in.Record(ctx, receipts, storage.CredentialRotationKey(in.OwnerCredential), func(prior storage.RuntimeIssuedEnrollment) (bool, error) {
 			invite, found, err := record[runtimeEnrollment](ctx, tx.snapshot, enrollmentKey(prior.Code))
 			return found && invite.valid() && invite.Project == in.Project && invite.Scope == in.Scope && invite.Approval == in.Approval &&
 				invite.Used == nil && invite.Expires.After(tx.snapshot.observedTime()), err
 		}, func() (storage.RuntimeIssuedEnrollment, error) {
 			return tx.issueEnrollment(ctx, project, in)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, in.Tenant, in.RequestID, credentialReceiptKey, plan)
 	return out, enrollmentCommitError(in.RequestID, err)
 }
 

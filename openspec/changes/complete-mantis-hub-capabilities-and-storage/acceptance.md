@@ -6094,3 +6094,18 @@ DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c1
 | 冲突审核与事件 | 审核断连后按原请求跨会话重放，后来再次出现的冲突仍待审核。项目仅产生六条预期事件。 |
 
 复验入口为 `TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances`，使用测试编译器解析两个示例文件。实际提交、密文读写及两次发布均在真库完成。暂存创建与 Runner 对账同轮复验通过。三成员 TLS、RF3 的双 Hub HTTP 存储合同 7 通过、0 失败、0 跳过。`e2e/mantis/scylladb-runtime.sh` 在单节点真库通过双 Hub REST 和 MCP 的分段导入、并发发布、原冲突审核及多段清单重放。Go 全量测试、构建、vet、存储竞态和带集成标签的变更 lint 通过。
+
+## ScyllaDB 项目与 Agent 授权断连验收
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17，CQL 004，同机三成员 TLS、RF3，两个独立 CQL 会话。修复前，项目已经提交，第二会话推进租户根后，丢失应答的原调用返回 `COMMIT_UNKNOWN`。修复后，五类授权命令从当前根只读找回原回执，继续使用原回执键与加密格式，复核当前授权和敏感字段有效性。
+
+| 验收场景 | 实测结果 |
+| --- | --- |
+| 创建项目 | 提交前断连返回 `COMMIT_UNKNOWN`，项目不可见。提交后恢复原依赖策略。同 ID 改策略返回 `CONFLICT`，无 Owner 权限返回 `FORBIDDEN`。 |
+| 创建 Agent | 恢复原 Agent 和主凭证。重试生成了新 ID 和凭证时仍恢复初始结果。首次凭证换代后，原创建请求返回 `CONFLICT` 且不返回旧凭证。 |
+| 项目授权 | 取回原授权版本及只读范围。另一会话完成撤销后，项目凭证仍无法认证，原主项目凭证在单项目撤销后仍有效。 |
+| Agent 停用 | 恢复原停用确认，保留另一会话签发的替换主凭证。第一枚凭证继续被拒。 |
+| 邀请签发 | 取回尚未消费的原邀请码和到期时间。提交后、应答恢复前已被消费的另一枚邀请码返回 `CONFLICT`，原调用与再次重放均不返回该码。 |
+| 项目事件 | 两个项目共十条预期事件，原回执重放未追加事件。 |
+
+复验入口为 `TestLiveScyllaTenantReconcilesAuthorityCommandsAfterHeadAdvances`。同轮另有传输鉴权、知识权限与计划导入三个原生回归通过。三成员 TLS、RF3 的双 Hub HTTP 合同 7 通过、0 失败、0 跳过。`e2e/mantis/scylladb-runtime.sh` 在单节点真库通过双 Hub 的项目创建、Agent 凭证、项目授权和停用 REST 与 MCP 回执复验。Go 全量测试、构建、vet、存储竞态及带集成标签的变更 lint 通过。

@@ -46,6 +46,7 @@
   - 四库已有已结算知识清理回执遇到图谱维护故障的复验。SQLite 维护锁库不可用、PostgreSQL 图谱咨询锁被占用、MongoDB 与 ScyllaDB 图谱目录离线时，Owner 可按原参数读取原结果。见 [跨后端维护故障与知识清理回执](acceptance.md#跨后端维护故障与知识清理回执)。
   - ScyllaDB 的 Runner 终态回传在提交前断连时返回 `COMMIT_UNKNOWN`。提交后断连且租户根已推进时，按派发键、运行 ID、终态和证据确认原结果。同键改变证据返回冲突。见 [Runner 终态回传对账](acceptance.md#scylladb-runner-终态回传断连对账)。
   - ScyllaDB Runner 出站认领和释放在提交应答丢失后只读确认原租约。取消、到期和被接手的场景验证旧认领无法启动执行或提交结果。见 [Runner 出站租约断连复验](acceptance.md#scylladb-runner-出站租约断连复验)。
+  - ScyllaDB Runner 的待确认和运行中状态按本次轮询标记对账。已提交时从当前根确认同一运行。另一轮结果覆盖原标记时保留 `COMMIT_UNKNOWN`。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - OpenSpec 分段上传与预览在 SQLite 提交断连时返回 `COMMIT_UNKNOWN`。真实 CLI 以相同参数跨 Hub 重试暂存创建、单文件上传、预览和发布，恢复一个计划版本。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。
   - ScyllaDB 通过上传内容、原暂存预览指针和清单请求回执，在 CQL 提交应答丢失后恢复原响应。查不到已发布记录时不重发写入。见 [ScyllaDB 分段导入与回执恢复验收](acceptance.md#scylladb-分段导入与回执恢复验收)。
   - ScyllaDB 的 OpenSpec 冲突出现记录也支持提交后只读对账。使用本次写入的加密信封区分前次或后来同内容的记录。见 [冲突记录断连复验](acceptance.md#scylladb-冲突记录断连复验)。
@@ -122,6 +123,7 @@
   - Hub 的通知认领、到期接手和发送意图统一核对数据库时钟。发送前只有当前有效租约可以写入意图并为渠道调用预留窗口。钉钉和企业微信旧工作进程在租约到期后均被拒绝，接手方继续处理原投递 ID。见 [通知发送租约复验](acceptance.md#hub-通知发送租约复验)。
   - Hub 渠道成功应答后的数据库写入和未知提交可按原发送意图对账。短暂故障只重试平台回执。已进入待核对的原代次可补记确凿回执，迟到回执拒绝覆盖人工重发的新代次。见 [通知成功回执恢复](acceptance.md#hub-通知成功回执恢复)。
   - ScyllaDB 真库核对 Runner 终态、原任务待审、同一份结果证据、项目交接事件和 outbox 移除在同一次发布中生效。丢失提交应答时另一 CQL 会话可验证原结果，且只有一条交接事件。见 [Runner 终态回传对账](acceptance.md#scylladb-runner-终态回传断连对账)。
+  - Runner 的非终态进度与适用的原任务续租使用同一 ScyllaDB 租户根发布。进度对账只读取原状态标记。终态结算继续原任务送审并产生一条交接事件。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - CLI 断链复验核对预览建立与暂存文件清理同事务。正式发布包含任务、文档、项目事件和原发布结果，断连重放只保留一个计划版本和一条发布事件。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。
   - ScyllaDB 双会话复验暂存、上传、预览、两版发布和冲突审核。重放保留任务身份、文档历史和再次出现的冲突，项目只产生六条预期事件。见 [ScyllaDB 分段导入与回执恢复验收](acceptance.md#scylladb-分段导入与回执恢复验收)。
   - 启用回执的直接入驻将邀请码消费、身份与首枚凭证、加密回执和入驻事件一起提交。见 [直接入驻回执与跨库验收](acceptance.md#直接入驻回执与跨库验收)。

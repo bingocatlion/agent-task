@@ -6446,3 +6446,17 @@ MySQL 8.4.13 真库验证接收方切换后，同一代次可补记旧接收方�
 | 再次运行注册过期 | 新调用返回 0。两项目的已过期申请均保留在历史中。 |
 
 `TestLiveScyllaTenantReconcilesReapBatchAfterTakeover`、`TestLiveScyllaTenantReconcilesRegistrationExpiryAfterAnotherSweep` 及 Agent 身份断连回归通过。双 Hub HTTP 合同 7 通过、0 失败、0 跳过。单节点 CQL 004 的双 Hub 运行时通过 REST、MCP 和 stdio，以及后台回收后接力、审核和 `tasks.md` 回写。四项定向用例各完成三轮竞态检测。Go 测试、构建、vet、变更 lint 和 OpenSpec 严格校验通过。
+
+## ScyllaDB Runner 进度断连复验
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17 同机三成员、三机架、TLS、RF3。使用两个独立 CQL 会话推进租户根，验证 Runner 轮询应答丢失后的只读对账。状态与适用的任务续租同根发布。
+
+| 场景 | 结果 |
+| --- | --- |
+| 待确认状态已提交，应答丢失 | 对账返回 `unresolved` 和原派发键。 |
+| 运行中状态与续租已提交，应答丢失 | 对账返回同一运行 ID，任务延长原代次租约。另一会话的后续发布仍有效。 |
+| 相同状态的下一轮轮询提交前断连 | 返回 `COMMIT_UNKNOWN`，沿用已确认轮询的租约。 |
+| 另一会话先发布同一运行的更新轮询 | 原调用返回 `COMMIT_UNKNOWN`，保留对端进度。 |
+| 当前运行成功结算 | 原派发进入终态，任务只新增一条送审事件。 |
+
+`TestLiveScyllaTenantReconcilesRunnerProgressAfterHeadAdvances` 通过。终态回传、出站认领和释放的两项原生真库回归通过。双 Hub HTTP 合同 7 通过、0 失败、0 跳过。单节点 CQL 004 双 Hub 的真实 Runner 固定脚本验收 7 项通过，覆盖成功、回执丢失、失败、取消、执行身份撤销、启动前封存及自动跨 worker 接手。首次运行因共享 Go 编译缓存读取中断退出。改用该夹具独立缓存复跑通过。三项定向用例各通过三轮竞态检测。Go 测试、构建、vet、变更 lint 和 OpenSpec 严格校验通过。

@@ -218,6 +218,10 @@ func (s *TenantStore) ObserveRunnerDispatch(ctx context.Context, ref storage.Run
 	default:
 		return empty, runtimeFault("VALIDATION", "Unrecognized Runner status.")
 	}
+	marker := ""
+	if !(storage.Dispatch{Status: in.Status}).Terminal() {
+		marker = rand.Text()
+	}
 	out, err := runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.Dispatch, error) {
 		row, err := requireRunnerDispatch(ctx, tx.snapshot, ref)
 		if err != nil {
@@ -246,12 +250,13 @@ func (s *TenantStore) ObserveRunnerDispatch(ctx context.Context, ref storage.Run
 		}
 		tx.fenceLeaseTime(at, row.WorkUntil)
 		tx.deadline = row.WorkUntil.Add(-leaseClockMargin)
+		row.ProgressObservation = marker
 		return tx.applyRunnerObservation(ctx, ref, row, in, at)
 	})
 	if !errors.Is(err, ErrCommitUnknown) {
 		return out, err
 	}
-	return s.reconcileRunnerObservation(ctx, ref, in)
+	return s.reconcileRunnerObservation(ctx, ref, in, marker)
 }
 
 func matchesRunnerObservation(row runtimeRunnerDispatch, in storage.RunnerObservation) bool {
@@ -259,13 +264,11 @@ func matchesRunnerObservation(row runtimeRunnerDispatch, in storage.RunnerObserv
 }
 
 func (s *TenantStore) reconcileRunnerObservation(ctx context.Context, ref storage.RunnerDispatchRef,
-	in storage.RunnerObservation,
+	in storage.RunnerObservation, marker string,
 ) (result storage.Dispatch, resultErr error) {
 	var empty storage.Dispatch
 	unknown := runtimeFault("COMMIT_UNKNOWN", "Replay the original Runner result to reconcile its publication.")
-	// A prior heartbeat can leave the same running state. Only a terminal
-	// result and its stored evidence identify a completed publication.
-	if ctx.Err() != nil || !(storage.Dispatch{Status: in.Status}).Terminal() {
+	if ctx.Err() != nil {
 		return empty, unknown
 	}
 	view, err := s.OpenSnapshot(ctx, ref.Tenant)
@@ -274,12 +277,22 @@ func (s *TenantStore) reconcileRunnerObservation(ctx context.Context, ref storag
 	}
 	defer func() {
 		view.finishSnapshotRead(ctx, &resultErr)
-		if resultErr != nil && result.Terminal() {
+		if resultErr != nil && result.TaskID != "" {
 			result, resultErr = empty, errors.Join(unknown, resultErr)
 		}
 	}()
 	row, err := requireRunnerDispatch(ctx, view, ref)
-	if err != nil || !row.Value.Terminal() {
+	if err != nil {
+		return empty, unknown
+	}
+	if marker != "" {
+		// Repeated polls can leave the same status and run ID. Match this publication.
+		if row.ProgressObservation != marker || row.Value.Status != in.Status || row.Value.RunID != in.RunID {
+			return empty, unknown
+		}
+		return row.Value, nil
+	}
+	if !row.Value.Terminal() {
 		return empty, unknown
 	}
 	if !matchesRunnerObservation(row, in) {

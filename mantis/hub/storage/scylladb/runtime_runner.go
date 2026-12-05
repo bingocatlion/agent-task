@@ -15,15 +15,16 @@ import (
 )
 
 type runtimeRunnerDispatch struct {
-	Value         storage.Dispatch
-	Agent         string
-	CredentialKey string
-	Fingerprint   string
-	Generation    int64
-	PolicyVersion int64 `json:",omitempty"`
-	WorkUntil     time.Time
-	WorkClaim     string
-	Evidence      string
+	Value               storage.Dispatch
+	Agent               string
+	CredentialKey       string
+	Fingerprint         string
+	Generation          int64
+	PolicyVersion       int64 `json:",omitempty"`
+	WorkUntil           time.Time
+	WorkClaim           string
+	Evidence            string
+	ProgressObservation string `json:",omitempty"`
 }
 
 func runnerBindingDirectory(project string) string { return "runner-bindings/" + project }
@@ -88,7 +89,8 @@ func validStoredRunnerDispatch(row runtimeRunnerDispatch, ref storage.RunnerDisp
 		validNodeRef(strings.TrimPrefix(row.CredentialKey, "credential/")) && d.Target != nil && d.Target.Project == ref.Project &&
 		d.KeyedCreation() && d.Attempt > 0 && row.Generation > 0 && storage.ValidRuntimeIdentifier(d.TaskID) &&
 		d.InputDigest == contentRef([]byte(d.Input)) && row.PolicyVersion >= 0 && d.Automatic == (row.PolicyVersion > 0) &&
-		row.WorkUntil.IsZero() == d.Terminal() && (row.WorkClaim == "" || validNodeRef(row.WorkClaim))
+		row.WorkUntil.IsZero() == d.Terminal() && (row.WorkClaim == "" || validNodeRef(row.WorkClaim)) &&
+		(row.ProgressObservation == "" || (!d.Terminal() && storage.ValidRuntimeIdentifier(row.ProgressObservation)))
 }
 
 func requireRunnerDispatch(ctx context.Context, view Snapshot, ref storage.RunnerDispatchRef) (runtimeRunnerDispatch, error) {

@@ -73,6 +73,7 @@ type RuleSetBinding struct {
 	PinnedRelease *int                       `json:"pinned_release,omitempty"`
 	Priority      int                        `json:"priority,omitempty"`
 	Expected      *RuleSetBindingExpectation `json:"expected_binding,omitempty"`
+	RequestID     string                     `json:"request_id,omitempty"`
 }
 
 type RuleSetBindingExpectation struct {
@@ -222,6 +223,7 @@ type ProjectRuleVariablesInput struct {
 	Name             string         `json:"name,omitempty"`
 	Variables        map[string]any `json:"variables"`
 	ExpectedRevision *int           `json:"expected_revision"`
+	RequestID        string         `json:"request_id,omitempty"`
 }
 
 type ProjectRuleVariables struct {

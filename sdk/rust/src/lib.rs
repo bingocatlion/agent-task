@@ -6,6 +6,7 @@ pub mod documents;
 pub mod leases;
 pub mod memory;
 pub mod platform;
+pub mod project_rules;
 pub mod repositories;
 pub mod task_commands;
 

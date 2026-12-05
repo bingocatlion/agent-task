@@ -104,6 +104,9 @@ func (s *PostgresRuntime) changeRuleBinding(ctx context.Context, actor Actor, in
 	if !validID(in.RuleSet) || (in.PinnedRelease != nil && *in.PinnedRelease < 1) {
 		return RuleSetBinding{}, fault("VALIDATION", "Supply a rule set and optionally a positive pinned release.")
 	}
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return RuleSetBinding{}, err
+	}
 	return s.ruleBindings().SetRuntimeRuleBinding(ctx, s.tenant, actor.runtimeCredential, in, remove)
 }
 
@@ -218,8 +221,8 @@ func (s *PostgresRuntime) registerLegacyRuleRoutes(rest *http.ServeMux) {
 }
 
 func (s *PostgresRuntime) registerRuleBindingTools(registry *mcpRegistry) {
-	tool(registry, ownerTool, "bind_rule_set", "Bind a project or repository to a release or track the latest release.", s.bindRuleSet)
-	tool(registry, ownerTool, "unbind_rule_set", "Remove an inspected rule binding.", s.unbindRuleSet)
+	tool(registry, ownerTool, "bind_rule_set", "Bind a project or repository to a rule set. Reuse request_id to recover the original binding.", s.bindRuleSet)
+	tool(registry, ownerTool, "unbind_rule_set", "Remove an inspected rule binding. Reuse request_id to recover the removal confirmation.", s.unbindRuleSet)
 }
 
 func (s *PostgresRuntime) registerRuleBindingRoutes(rest *http.ServeMux) {

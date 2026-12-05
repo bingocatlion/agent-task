@@ -92,7 +92,7 @@ func (s *PostgresRuntime) registerProjectRuleEditTools(registry *mcpRegistry) {
 	tool(registry, overrideAccess, "put_project_rule_override", "Append, replace, or remove a rule by its expected override version.", s.putProjectRuleOverride)
 	tool(registry, overrideAccess, "get_project_rule_override", "Read an authorized project rule override.", s.getProjectRuleOverride)
 	tool(registry, ownerTool, "get_project_rule_variables", "Read the project rule template variables and revision.", s.getProjectRuleVariables)
-	tool(registry, ownerTool, "set_project_rule_variables", "Replace the project rule template variables using the expected revision.", s.setProjectRuleVariables)
+	tool(registry, ownerTool, "set_project_rule_variables", "Replace the project template variables using the expected revision. Reuse request_id after a lost response.", s.setProjectRuleVariables)
 }
 
 func (s *PostgresRuntime) registerProjectRuleEditRoutes(rest *http.ServeMux) {

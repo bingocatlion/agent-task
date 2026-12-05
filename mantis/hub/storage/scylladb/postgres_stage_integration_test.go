@@ -208,7 +208,9 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	binding := storage.RuleSetBinding{Project: key.Project, RuleSet: ruleSlug, PinnedRelease: &one, Priority: 5}
-	if _, err := source.SetRuntimeRuleBinding(ctx, key.Tenant, testOwnerBearer, binding, false); err != nil {
+	recordedBinding := binding
+	recordedBinding.RequestID = "archived-rule-binding-edit"
+	if _, err := source.SetRuntimeRuleBinding(ctx, key.Tenant, testOwnerBearer, recordedBinding, false); err != nil {
 		t.Fatal(err)
 	}
 	follow := storage.RuleSetBinding{Project: key.Project, RuleSet: ruleSlug, RepositoryID: repo.RepositoryID, Priority: 8}
@@ -217,7 +219,9 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 	}
 
 	varInput := storage.ProjectRuleVariablesInput{Project: key.Project, Name: "Archive project", ExpectedRevision: &zero}
-	sourceVars, err := source.WriteRuntimeRuleVariables(ctx, key, testOwnerBearer, varInput, `{"suite":"ship"}`)
+	recordedVars := varInput
+	recordedVars.RequestID = "archived-rule-variables-edit"
+	sourceVars, err := source.WriteRuntimeRuleVariables(ctx, key, testOwnerBearer, recordedVars, `{"suite":"ship"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,6 +313,7 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 		stage.Copied["scylla_writeback_receipts"] != 1 || stage.Copied["repository_ref_policy_receipts"] != 1 || stage.Deferred["claim-receipts"] != 0 ||
 		stage.Copied["repository_link_receipts"] != 1 ||
 		stage.Copied["checklist_import_receipts"] != 2 || stage.Copied["provisioning_receipts"] != 1 ||
+		stage.Copied["rule_project_edit_receipts"] != 2 ||
 		stage.Copied["rule_sets"] != 1 || stage.Copied["rule_file_versions"] != 2 || stage.Copied["rule_set_releases"] != 1 ||
 		stage.Copied["rule_set_release_files"] != 1 || stage.Copied["project_rule_sets"] != 2 ||
 		stage.Copied["project_rule_overrides"] != 2 || stage.Copied["rule_grants"] != 2 ||
@@ -319,6 +324,12 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 		t.Fatalf("native source stage missed a business record or its deferred protocol: %+v %v", stage, err)
 	}
 	verifyReceiptStageUpgrade(t, ctx, query, target, projection, freeze.ID, stage)
+	if got, err := target.SetRuntimeRuleBinding(ctx, key.Tenant, testOwnerBearer, recordedBinding, false); err != nil || !reflect.DeepEqual(got, binding) {
+		t.Fatalf("PostgreSQL changed the ScyllaDB binding receipt: %+v (%v)", got, err)
+	}
+	if got, err := target.WriteRuntimeRuleVariables(ctx, key, testOwnerBearer, recordedVars, `{"suite":"ship"}`); err != nil || !reflect.DeepEqual(got, sourceVars) {
+		t.Fatalf("PostgreSQL changed the ScyllaDB variables receipt: %+v (%v)", got, err)
+	}
 	if original, err := target.CreateRuntimeProjectWithReceipt(ctx, newProject, testOwnerBearer, projectCommand); err != nil || original != projectOriginal {
 		t.Fatalf("PostgreSQL did not recover the original ScyllaDB project: %+v (%v)", original, err)
 	}
@@ -553,7 +564,7 @@ func verifyReceiptStageUpgrade(t *testing.T, ctx context.Context, query *pgx.Con
 	_, err := query.Exec(ctx, `ALTER TABLE mantis.command_receipts DISABLE TRIGGER mantis_staged_write_fence;
 		TRUNCATE mantis.command_receipts;
 		ALTER TABLE mantis.command_receipts ENABLE TRIGGER mantis_staged_write_fence;
-		UPDATE mantis.cutover_target_stage SET copied=copied - ARRAY['scylla_claim_receipts','scylla_task_receipts','scylla_writeback_receipts','repository_ref_policy_receipts','repository_link_receipts','rule_sync_command_receipts','credential_lifecycle_receipts','checklist_import_receipts','provisioning_receipts'],
+		UPDATE mantis.cutover_target_stage SET copied=copied - ARRAY['scylla_claim_receipts','scylla_task_receipts','scylla_writeback_receipts','repository_ref_policy_receipts','repository_link_receipts','rule_sync_command_receipts','credential_lifecycle_receipts','checklist_import_receipts','provisioning_receipts','rule_project_edit_receipts'],
 			deferred=deferred || '{"claim-receipts":3,"command-receipts":7,"writeback-receipts":1}'::jsonb WHERE id=1`)
 	if err != nil {
 		t.Fatal(err)

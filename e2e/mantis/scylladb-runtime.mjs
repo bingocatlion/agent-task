@@ -627,7 +627,9 @@ async function verifyRulePublishing(first, second, agent, repositoryID, taskID) 
   const pin = { project, rule_set: slug, pinned_release: 1, priority: 7, expected_binding: { exists: false } };
   const follow = { project, repository_id: repositoryID, rule_set: slug, priority: 9 };
   await request(first, '/rule-sets/bindings', pin, agent, 403, 'PUT');
-  await tool(first, owner, 'bind_rule_set', pin);
+  const keyedPin = {...pin, request_id: 'original-workflow-pin'};
+  const originalPin = await loseOwnerResponse(first, '/rule-sets/bindings', keyedPin, result => result.pinned_release === 1, 'PUT');
+  assert.deepEqual(await tool(second, owner, 'bind_rule_set', keyedPin), originalPin);
   assert.equal((await request(second, '/rule-sets/bindings', pin, owner, 409, 'PUT')).code, 'VERSION_CONFLICT');
   await request(second, '/rule-sets/bindings', follow, owner, 200, 'PUT');
   await tool(second, owner, 'release_rule_set', { rule_set: slug, expected_release: 1, request_id: 'release-workflow-policy-v2' });
@@ -644,13 +646,22 @@ async function verifyRulePublishing(first, second, agent, repositoryID, taskID) 
   assert.equal((await request(second, '/rules/resolve', ruleQuery, agent)).rules_digest, rendering.rules_digest);
   await request(second, '/rules/resolve', { ...ruleQuery, repository_id: 'wrong-repo' }, agent, 400);
   await request(second, '/rules/resolve', { ...ruleQuery, project: 'other' }, agent, 403);
-  await tool(second, owner, 'unbind_rule_set', follow);
+  const removeFollow = {...follow, request_id: 'original-workflow-unbind'};
+  const removed = await loseOwnerResponse(second, '/rule-sets/bindings', removeFollow, result => Object.keys(result).length === 0, 'DELETE');
+  assert.deepEqual(await tool(first, owner, 'unbind_rule_set', removeFollow), removed);
   const restored = await tool(first, agent, 'get_rule_set', { project, repository_id: repositoryID, rule_set: slug });
   assert.equal(restored.release, 1);
+  await request(second, '/rule-sets/bindings', {...follow, priority: 13}, owner, 200, 'PUT');
+  assert.deepEqual(await tool(first, owner, 'unbind_rule_set', removeFollow), removed);
+  const afterReplay = await request(first, `/projects/${project}/rule-management?repository_id=${repositoryID}`);
+  assert.equal(afterReplay.bindings.find(item => item.rule_set === slug)?.priority, 13);
+  await tool(second, owner, 'unbind_rule_set', {...follow, priority: 13});
 
   const variables = { project, name: 'Workflow Desk', variables: { suite: 'contract' }, expected_revision: 0 };
   await request(first, '/rule-variables', variables, agent, 403, 'PUT');
-  assert.equal((await tool(first, owner, 'set_project_rule_variables', variables)).revision, 1);
+  const keyedVars = {...variables, request_id: 'original-workflow-variables'};
+  const originalVars = await loseOwnerResponse(first, '/rule-variables', keyedVars, result => result.revision === 1, 'PUT');
+  assert.deepEqual(await tool(second, owner, 'set_project_rule_variables', keyedVars), originalVars);
   assert.equal((await request(second, '/rule-variables', variables, owner, 409, 'PUT')).code, 'VERSION_CONFLICT');
   const override = { project, logical_path: 'checklist.md', target: 'all', merge_mode: 'replace',
     body: 'Run the {{ suite }} suite in {{ project.name }}.', expected_version: 0 };
@@ -662,6 +673,7 @@ async function verifyRulePublishing(first, second, agent, repositoryID, taskID) 
     { ...override, repository_id: repositoryID, merge_mode: 'remove', body: '' });
   const repoRules = await request(first, '/rules/resolve', { project, repository_id: repositoryID, target: 'codex' }, agent);
   assert.doesNotMatch(repoRules.content, /Run the contract suite/);
+  console.log('Two ScyllaDB Hubs recovered project rule variables, binding and removal via MCP after REST response loss');
 
   const identity = await tool(first, agent, 'whoami', {});
   const grant = { project, agent_id: identity.agent_id, resource: 'rule_set', resource_id: slug,

@@ -133,7 +133,14 @@ func scyllaStageReceipts(image storage.RuntimeArchive) ([]storage.CutoverTable, 
 		tables = append(tables, table)
 	}
 	if len(image.ProvisionReceipts) != 0 {
-		table, err := provisioningStageReceipts(image.Tenant, image.ProvisionReceipts)
+		table, err := ownerStageReceipts(image.Tenant, "provisioning_receipts", image.ProvisionReceipts, storage.ValidateProvisioningReceipt)
+		if err != nil {
+			return nil, err
+		}
+		tables = append(tables, table)
+	}
+	if len(image.RuleEditReceipts) != 0 {
+		table, err := ownerStageReceipts(image.Tenant, "rule_project_edit_receipts", image.RuleEditReceipts, storage.ValidateRuleProjectEditReceipt)
 		if err != nil {
 			return nil, err
 		}
@@ -153,15 +160,15 @@ func checklistStageReceipts(tenant string, records []storage.RuntimeArchiveRecei
 	return scyllaReceiptTable("checklist_import_receipts", rows), nil
 }
 
-func provisioningStageReceipts(tenant string, records []storage.RuntimeArchiveReceipt) (storage.CutoverTable, error) {
+func ownerStageReceipts(tenant, batch string, records []storage.RuntimeArchiveReceipt, validate func(storage.CommandKey, storage.Receipt) error) (storage.CutoverTable, error) {
 	rows := make([][]any, 0, len(records))
 	for _, record := range records {
-		if err := storage.ValidateProvisioningReceipt(record.CommandKey, record.Receipt); err != nil {
+		if err := validate(record.CommandKey, record.Receipt); err != nil {
 			return storage.CutoverTable{}, err
 		}
 		rows = append(rows, scyllaReceiptRow(tenant, record.CommandKey, record.Receipt))
 	}
-	return scyllaReceiptTable("provisioning_receipts", rows), nil
+	return scyllaReceiptTable(batch, rows), nil
 }
 
 // runtimeStageWritebackReceipts uses the native confirmation key and report encoding.

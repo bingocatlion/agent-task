@@ -63,9 +63,9 @@ func (s *TenantStore) ReadRuntimeRuleVariables(ctx context.Context, key storage.
 func (s *TenantStore) WriteRuntimeRuleVariables(ctx context.Context, key storage.ProjectKey, credential string,
 	in storage.ProjectRuleVariablesInput, raw string) (storage.ProjectRuleVariables, error) {
 	var empty storage.ProjectRuleVariables
-	name := strings.TrimSpace(in.Name)
+	in.Name = strings.TrimSpace(in.Name)
 	if !validProject(key) || in.Project != key.Project || in.ExpectedRevision == nil || *in.ExpectedRevision < 0 ||
-		*in.ExpectedRevision >= math.MaxInt32 || !validRuntimeRuleVariablesName(name) {
+		*in.ExpectedRevision >= math.MaxInt32 || !validRuntimeRuleVariablesName(in.Name) {
 		return empty, runtimeFault("VALIDATION", "Supply the project, expected revision and optional display name.")
 	}
 	values, err := decodeRuntimeRuleDefaults(raw)
@@ -77,20 +77,25 @@ func (s *TenantStore) WriteRuntimeRuleVariables(ctx context.Context, key storage
 		if err != nil {
 			return empty, err
 		}
-		prior, err := projectRuleVariables(project)
-		if err != nil {
-			return empty, err
-		}
-		if prior.Revision != *in.ExpectedRevision {
-			return empty, runtimeFault("VERSION_CONFLICT", "Project rule variables changed. Read their current revision.")
-		}
-		project.RuleVariables = &runtimeRuleVariables{Name: name, Raw: raw, Revision: prior.Revision + 1}
-		out := storage.ProjectRuleVariables{Project: key.Project, Name: name, Variables: values, Revision: prior.Revision + 1}
-		if out.Name == "" {
-			out.Name = key.Project
-		}
-		return out, tx.recordProjectRulesChanged(&project, runtimeOwner, "variables")
+		return in.Record(ctx, credentialReceipts{tx}, raw, func() (storage.ProjectRuleVariables, error) {
+			prior, err := projectRuleVariables(project)
+			if err != nil {
+				return empty, err
+			}
+			if prior.Revision != *in.ExpectedRevision {
+				return empty, runtimeFault("VERSION_CONFLICT", "Project rule variables changed. Read their current revision.")
+			}
+			project.RuleVariables = &runtimeRuleVariables{Name: in.Name, Raw: raw, Revision: prior.Revision + 1}
+			out := storage.ProjectRuleVariables{Project: key.Project, Name: in.Name, Variables: values, Revision: prior.Revision + 1}
+			if out.Name == "" {
+				out.Name = key.Project
+			}
+			return out, tx.recordProjectRulesChanged(&project, runtimeOwner, "variables")
+		})
 	})
+	if in.RequestID != "" {
+		return out, reconcileRuleMutation(err, "Replay the original variables request with the same identifier and parameters to reconcile the result.")
+	}
 	return out, reconcileRuleMutation(err, "Read the current project variables before retrying this edit.")
 }
 

@@ -28,6 +28,36 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const editRuleSet = "project-edit-rules"
+	if _, err := source.CreateRuntimeRuleSet(ctx, f.key.Tenant, testOwnerBearer,
+		storage.RuleSetInput{Slug: editRuleSet, Name: "Project edit rules"}, "{}"); err != nil {
+		t.Fatal(err)
+	}
+	zero := 0
+	if _, err := source.WriteRuntimeRuleFile(ctx, f.key.Tenant, testOwnerBearer, storage.RuleFileInput{
+		RuleSet: editRuleSet, LogicalPath: "AGENTS.md", Target: "all", MergeMode: "replace",
+		Body: "Verify rules after transfer.", ExpectedVersion: &zero,
+	}, "[]", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.ReleaseRuntimeRuleSet(ctx, f.key.Tenant, testOwnerBearer, storage.RuleSetReleaseInput{
+		RuleSet: editRuleSet, RequestID: "project-edit-release", ExpectedRelease: &zero,
+	}, "{}", strings.Repeat("e", 64)); err != nil {
+		t.Fatal(err)
+	}
+	editBinding := storage.RuleSetBinding{Project: provisioned.Project, RuleSet: editRuleSet, Priority: 3, RequestID: "project-edit-bind",
+		Expected: &storage.RuleSetBindingExpectation{}}
+	originalBinding, err := source.SetRuntimeRuleBinding(ctx, f.key.Tenant, testOwnerBearer, editBinding, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editVars := storage.ProjectRuleVariablesInput{Project: provisioned.Project, Name: "Original project variables",
+		ExpectedRevision: &zero, RequestID: "project-edit-variables"}
+	const rawVars = `{"suite":"scylla"}`
+	originalVars, err := source.WriteRuntimeRuleVariables(ctx, provisioned, testOwnerBearer, editVars, rawVars)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const disabledAgent = "revoked-before-cutover"
 	const retiredBearer = "fixture-bearer-revoked-before-cutover"
 	if _, _, err := source.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{ProjectKey: provisioned, ID: disabledAgent,
@@ -141,6 +171,7 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	for table, expected := range map[string]int64{
 		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
 		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 9, "agent_token_activity": 1, "provisioning_receipts": 1,
+		"rule_project_edit_receipts": 2,
 	} {
 		if got := stage.Copied[table]; got != expected {
 			t.Fatalf("staged %s = %d, want %d", table, got, expected)
@@ -175,6 +206,10 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	}
 	gotProject, err := target.CreateRuntimeProjectWithReceipt(ctx, provisioned, testOwnerBearer, provision)
 	assertSourceReplay(t, "project creation", gotProject, originalProject, err)
+	gotBinding, err := target.SetRuntimeRuleBinding(ctx, f.key.Tenant, testOwnerBearer, editBinding, false)
+	assertSourceReplay(t, "project rule binding", gotBinding, originalBinding, err)
+	gotVars, err := target.WriteRuntimeRuleVariables(ctx, provisioned, testOwnerBearer, editVars, rawVars)
+	assertSourceReplay(t, "project rule variables", gotVars, originalVars, err)
 	changed := provision
 	changed.Project.UnblockOn = "done"
 	_, err = target.CreateRuntimeProjectWithReceipt(ctx, provisioned, testOwnerBearer, changed)

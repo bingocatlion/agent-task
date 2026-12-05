@@ -202,8 +202,8 @@ func recordRuntimeRuleRelease(ctx context.Context, tx pgx.Tx, tenant string, rel
 
 func (s *Schema) SetRuntimeRuleBinding(ctx context.Context, tenant, token string, in storage.RuleSetBinding, remove bool) (storage.RuleSetBinding, error) {
 	key := storage.ProjectKey{Tenant: tenant, Project: in.Project}
-	expected := in.Expected
-	in.Expected = nil
+	binding := in.BindingValue()
+	var out storage.RuleSetBinding
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, err := requireRuntimeOwner(ctx, tx, tenant, token)
 		if err != nil {
@@ -219,14 +219,20 @@ func (s *Schema) SetRuntimeRuleBinding(ctx context.Context, tenant, token string
 		if err := requireRuntimeRuleRepository(ctx, tx, key, in.RepositoryID); err != nil {
 			return err
 		}
-		if expected != nil {
-			if err := checkRuntimeRuleBinding(ctx, tx, key, in, *expected); err != nil {
-				return err
+		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: tenant}, remove, func() (storage.RuleSetBinding, error) {
+			if in.Expected != nil {
+				if err := checkRuntimeRuleBinding(ctx, tx, key, binding, *in.Expected); err != nil {
+					return storage.RuleSetBinding{}, err
+				}
 			}
-		}
-		return saveRuntimeRuleBinding(ctx, tx, key, actor.ID, now, in, remove)
+			return binding, saveRuntimeRuleBinding(ctx, tx, key, actor.ID, now, binding, remove)
+		})
+		return err
 	})
-	return in, err
+	if err != nil {
+		return storage.RuleSetBinding{}, keyedCommandError(in.RequestID, err)
+	}
+	return out, nil
 }
 
 func checkRuntimeRuleBinding(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, in storage.RuleSetBinding, expected storage.RuleSetBindingExpectation) error {

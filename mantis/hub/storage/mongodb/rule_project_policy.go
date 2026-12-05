@@ -91,7 +91,7 @@ func (s *Store) WriteRuntimeRuleVariables(ctx context.Context, key storage.Proje
 		return empty, fault("VALIDATION", "Supply project variables as a JSON object up to 32 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(key), "", func(ctx context.Context) (storage.ProjectRuleVariables, error) {
+	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.ProjectRuleVariables, error) {
 		actor, p, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
 			return empty, err
@@ -99,27 +99,29 @@ func (s *Store) WriteRuntimeRuleVariables(ctx context.Context, key storage.Proje
 		if p.ID != keyForProject(key) {
 			return empty, errors.New("MongoDB returned an invalid fenced rule project")
 		}
-		state, err := projectRuleVariables(p)
-		if err != nil {
-			return empty, err
-		}
-		if state.Revision != *in.ExpectedRevision {
-			return empty, fault("VERSION_CONFLICT", "Project rule variables changed. Read their current revision.")
-		}
-		p.RuleVars = &ruleVariableState{Name: in.Name, Raw: raw, Revision: state.Revision + 1}
-		set := bson.D{{Key: "$set", Value: bson.D{{Key: "rule_variables", Value: p.RuleVars}}}}
-		result, err := s.db.Collection(projectCollection).UpdateByID(ctx, p.ID, set)
-		if err != nil {
-			return empty, err
-		}
-		if result.MatchedCount != 1 {
-			return empty, errors.New("MongoDB fenced rule project disappeared")
-		}
-		out, err := projectRuleVariables(p)
-		if err != nil {
-			return empty, err
-		}
-		return out, s.appendLeaseEvent(ctx, &p, "", actor.ID, "project.rules_changed", "variables")
+		return in.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, raw, func() (storage.ProjectRuleVariables, error) {
+			state, err := projectRuleVariables(p)
+			if err != nil {
+				return empty, err
+			}
+			if state.Revision != *in.ExpectedRevision {
+				return empty, fault("VERSION_CONFLICT", "Project rule variables changed. Read their current revision.")
+			}
+			p.RuleVars = &ruleVariableState{Name: in.Name, Raw: raw, Revision: state.Revision + 1}
+			set := bson.D{{Key: "$set", Value: bson.D{{Key: "rule_variables", Value: p.RuleVars}}}}
+			result, err := s.db.Collection(projectCollection).UpdateByID(ctx, p.ID, set)
+			if err != nil {
+				return empty, err
+			}
+			if result.MatchedCount != 1 {
+				return empty, errors.New("MongoDB fenced rule project disappeared")
+			}
+			out, err := projectRuleVariables(p)
+			if err != nil {
+				return empty, err
+			}
+			return out, s.appendLeaseEvent(ctx, &p, "", actor.ID, "project.rules_changed", "variables")
+		})
 	})
 }
 

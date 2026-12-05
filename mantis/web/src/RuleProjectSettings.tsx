@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, Divider, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import type { HubApi, HubRuleBinding, HubRuleBlockKey, HubRuleFile, HubRuleManagement, HubRuleSetSelection, HubRuleVariables } from "@mantis/sdk";
 import { errorMessage, parseRuleRelease, RuleBlockForm, ruleVariableObject } from "./RuleBlockForm";
+
+function useRuleEditRequestIDs() {
+  const pending = useRef(new Map<string, string>());
+  return (operation: string, input: object) => {
+    const key = JSON.stringify([operation, input]);
+    const id = pending.current.get(key) ?? crypto.randomUUID();
+    pending.current.set(key, id);
+    return id;
+  };
+}
 
 export function RuleProjectSettings({ api, project, repository, management, owner, reload }: {
   api: HubApi; project: string; repository: string; management: HubRuleManagement; owner: boolean; reload(): void;
@@ -88,6 +98,7 @@ function RuleBindingForm({ api, coords, source, choices, reload, close }: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [remove, setRemove] = useState(false);
+  const requestID = useRuleEditRequestIDs();
   const latest = choices.find((item) => item.rule_set === set)?.release ?? 0;
   const submit = async () => {
     const release = parseRuleRelease(pinned, latest);
@@ -98,8 +109,9 @@ function RuleBindingForm({ api, coords, source, choices, reload, close }: {
     }
     setBusy(true); setError("");
     try {
-      await api.bindRuleSet({ ...coords, rule_set: set, pinned_release: release, priority: rank,
-        expected_binding: source ? { exists: true, priority: source.priority, pinned_release: source.pinned_release } : { exists: false } });
+      const input = { ...coords, rule_set: set, pinned_release: release, priority: rank,
+        expected_binding: source ? { exists: true, priority: source.priority, pinned_release: source.pinned_release } : { exists: false } };
+      await api.bindRuleSet({ ...input, request_id: requestID("bind", input) });
       reload(); close();
     } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
   };
@@ -127,7 +139,7 @@ function RuleBindingForm({ api, coords, source, choices, reload, close }: {
       <DialogContent><Stack spacing={1}>{error && <Alert severity="error">{error}</Alert>}<Typography>移除此范围的显式引用后，继承的规则集仍会生效。</Typography></Stack></DialogContent>
       <DialogActions><Button disabled={busy} onClick={() => setRemove(false)}>取消</Button><Button color="error" disabled={busy} onClick={async () => {
         setBusy(true); setError("");
-        try { await api.unbindRuleSet(source); reload(); close(); }
+        try { await api.unbindRuleSet({ ...source, request_id: requestID("unbind", source) }); reload(); close(); }
         catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
       }}>确认移除</Button></DialogActions>
     </Dialog>}
@@ -139,12 +151,14 @@ function RuleVariablesForm({ api, project, source, close, reload }: { api: HubAp
   const [body, setBody] = useState(JSON.stringify(source.variables, null, 2));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const requestID = useRuleEditRequestIDs();
   return <Dialog open fullWidth maxWidth="sm" onClose={busy ? undefined : close} aria-labelledby="rule-variable-form-title">
     <DialogTitle id="rule-variable-form-title">编辑项目模板变量</DialogTitle>
     <DialogContent dividers><Stack component="form" id="rule-variable-form" spacing={2} onSubmit={async (event) => {
       event.preventDefault(); setBusy(true); setError("");
       try {
-        await api.updateRuleVariables({ project, name: name.trim(), variables: ruleVariableObject(body), expected_revision: source.revision });
+        const input = { project, name: name.trim(), variables: ruleVariableObject(body), expected_revision: source.revision };
+        await api.updateRuleVariables({ ...input, request_id: requestID("variables", input) });
         reload(); close();
       } catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
     }}>

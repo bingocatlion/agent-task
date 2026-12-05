@@ -130,6 +130,32 @@ async function verifyRuleManagement(browser, readerPage, read, write) {
     await page.getByRole("combobox", { name: field, exact: true }).click();
     await page.getByRole("option", { name: option, exact: true }).click();
   }
+  async function retrySetting(page, route, method, dialogName, label) {
+    const requests = [];
+    const pattern = "**/api/hub/v1" + route;
+    await page.route(pattern, async request => {
+      if (request.request().method() !== method) return request.continue();
+      requests.push(request.request().postDataJSON().request_id);
+      if (requests.length === 1) {
+        assert.equal((await request.fetch()).status(), 200);
+        await request.abort("failed");
+      } else {
+        await request.continue();
+      }
+    });
+    try {
+      const dialog = page.getByRole("dialog", {name: dialogName, exact: true});
+      const submit = dialog.getByRole("button", {name: label, exact: true});
+      await submit.click();
+      await dialog.getByRole("alert").waitFor();
+      await submit.click();
+      await dialog.waitFor({state: "hidden"});
+      assert.match(requests[0], /^[a-f0-9-]{36}$/);
+      assert.deepEqual(requests, [requests[0], requests[0]]);
+    } finally {
+      await page.unroute(pattern);
+    }
+  }
   try {
     const repository = await api(write, "/repositories", "POST", { project: "demo", remote: "https://git.example.com/team/browser-rules.git" });
     const page = await connectRules(admin, token);
@@ -149,12 +175,12 @@ async function verifyRuleManagement(browser, readerPage, read, write) {
     await choose(page, "引用规则集", "Browser rules");
     await page.getByLabel("固定发布版本").fill("1");
     await page.getByLabel("规则优先级").fill("12");
-    await page.getByRole("button", { name: "保存引用", exact: true }).click();
+    await retrySetting(page, "/rule-sets/bindings", "PUT", "引用规则集", "保存引用");
     await page.getByText("固定 v1 · 优先级 12", { exact: true }).waitFor();
 
     await page.getByRole("button", { name: "编辑变量", exact: true }).click();
     await page.getByLabel("项目变量 JSON").fill('{"owner_team":"Release Engineering"}');
-    await page.getByRole("button", { name: "保存变量", exact: true }).click();
+    await retrySetting(page, "/rule-variables", "PUT", "编辑项目模板变量", "保存变量");
     await page.getByRole("button", { name: "新建规则覆盖", exact: true }).click();
     await page.getByLabel("规则路径").fill("quality/checklist.md");
     await page.getByLabel("启用模板变量").check();
@@ -208,7 +234,7 @@ async function verifyRuleManagement(browser, readerPage, read, write) {
     await page.getByText("跟随最新 · 优先级 12", { exact: true }).waitFor();
     await page.getByRole("button", { name: "编辑引用 Browser rules", exact: true }).click();
     await editBinding.getByRole("button", { name: "移除引用", exact: true }).click();
-    await page.getByRole("button", { name: "确认移除", exact: true }).click();
+    await retrySetting(page, "/rule-sets/bindings", "DELETE", "移除规则集引用", "确认移除");
     await page.getByRole("button", { name: "编辑引用 Browser rules", exact: true }).waitFor({ state: "hidden" });
     assert.ok(!(await api(write, "/projects/demo/rule-management", "GET")).bindings.some((item) => item.rule_set === "browser-rules"));
 
@@ -223,6 +249,7 @@ async function verifyRuleManagement(browser, readerPage, read, write) {
     assert.match(scoped.content, /Repository-specific rule\./u);
     assert.doesNotMatch(global.content, /Repository-specific rule\./u);
     console.log("MUI rule management verified draft editing, publication, project pinning and following, repository overrides, version comparison, Reader access and live Planner revocation.");
+    console.log("MUI recovered project rule variable, binding and removal requests with their original request IDs.");
   } finally {
     await plannerBrowser.close();
     await admin.close();

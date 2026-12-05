@@ -5490,3 +5490,15 @@ SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的共享合同均为 7 项通过、0
 | MongoDB 8.0.32 三成员 TLS | 真实 MongoDB 迁入 PostgreSQL 后恢复源停用确认。回迁到重新接写的 MongoDB 后，复验两端原生停用回执、原凭证失效和替换凭证有效。重放保持项目事件游标。 |
 | ScyllaDB 2025.1.17 | 两个 Hub 分别从 REST 和 MCP 恢复一次停用。真实 ScyllaDB 冻结、封存并切换到 PostgreSQL TLS 后，回执、旧凭证失效与替换凭证保持不变。 |
 | MUI 与客户端 | SQLite 和 PostgreSQL 的 Chromium 在停用提交后中止响应，按原 ID 重试。CLI 用 `-agent-request-id` 在后续轮换后恢复原停用确认。Rust SDK 核对 DELETE 路径、查询参数和重放请求。 |
+
+## 项目规则配置回执
+
+2026-12-05（北京时间）。Owner 给保存项目模板变量、绑定及移除规则集引用传入 `request_id`。重放返回原修订、绑定或移除确认，后续配置和项目事件游标保持原值。使用同键改变变量、优先级或操作类型返回冲突。
+
+| 夹具 | 结果 |
+| --- | --- |
+| SQLite 3.51.2 | 在真实提交后丢弃数据库响应。另一个 Hub 恢复变量和规则集引用。JSON 字段顺序变化可重放。历史移除与历史绑定均保留后来重新建立的引用。 |
+| PostgreSQL 16.15 TLS | 注入回执约束失败，模板变量版本、项目规则绑定和事件一起回滚。SQLite 与 PostgreSQL 双向迁移保留两端原生变量与绑定回执，以及最新配置。 |
+| MongoDB 8.0.32 三成员 TLS | MongoDB 迁入 PostgreSQL 后恢复变量、绑定和移除回执。回迁接写后，两端原始响应可重放，项目规则配置和事件游标保持原值。 |
+| ScyllaDB 2025.1.17 | 两个 Hub 在 REST 提交后中止响应，经 MCP 恢复三类请求。重放旧移除保留后来重新建立的仓库级引用。真实 ScyllaDB 切换到 PostgreSQL 后，模板变量和绑定继续按原请求重放。 |
+| MUI 与 SDK | Chromium 在 SQLite 和 PostgreSQL 上复验保存变量、保存引用和移除引用的原 ID 重试。TypeScript 构建通过。Rust SDK 复验三种请求的路由和 ID，WASM 目标编译通过。 |

@@ -32,10 +32,9 @@ func (s *Store) SetRuntimeRuleBinding(ctx context.Context, tenant, token string,
 		(in.PinnedRelease != nil && *in.PinnedRelease < 1) {
 		return empty, fault("VALIDATION", "Supply a rule set and valid project, repository and optional pinned release.")
 	}
-	expected := in.Expected
-	in.Expected = nil
+	binding := in.BindingValue()
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, tenantWriteScope(tenant), "", func(ctx context.Context) (storage.RuleSetBinding, error) {
+	return runTenantMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.RuleSetBinding, error) {
 		actor, err := s.fenceRuleOwner(ctx, tenant, token)
 		if err != nil {
 			return empty, err
@@ -60,13 +59,15 @@ func (s *Store) SetRuntimeRuleBinding(ctx context.Context, tenant, token string,
 				return empty, err
 			}
 		}
-		row := ruleSetBindingDocument{ID: ruleSetBindingID{Scope: p.ID, Repository: in.RepositoryID, Slug: in.RuleSet},
-			PinnedRelease: in.PinnedRelease, Priority: in.Priority}
-		changed, err := s.saveRuleSetBinding(ctx, set, row, expected, remove)
-		if err != nil || !changed {
-			return in, err
-		}
-		return in, s.appendLeaseEvent(ctx, &p, "", actor.ID, "project.rules_changed", in.RuleSet)
+		return in.Record(ctx, credentialReceipts{store: s, tenant: tenant}, remove, func() (storage.RuleSetBinding, error) {
+			row := ruleSetBindingDocument{ID: ruleSetBindingID{Scope: p.ID, Repository: in.RepositoryID, Slug: in.RuleSet},
+				PinnedRelease: in.PinnedRelease, Priority: in.Priority}
+			changed, err := s.saveRuleSetBinding(ctx, set, row, in.Expected, remove)
+			if err != nil || !changed {
+				return binding, err
+			}
+			return binding, s.appendLeaseEvent(ctx, &p, "", actor.ID, "project.rules_changed", in.RuleSet)
+		})
 	})
 }
 

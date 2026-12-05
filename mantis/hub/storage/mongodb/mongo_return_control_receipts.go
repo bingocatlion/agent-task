@@ -76,6 +76,7 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.ChecklistImportKind,
 			storage.ProjectCreationKind, storage.EnrollmentIssuanceKind,
 			storage.AgentDeactivationKind,
+			storage.RuleBindingWriteKind, storage.RuleVariablesWriteKind,
 		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^" + storage.ChecklistImportPartPrefix}}},
@@ -111,7 +112,7 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 				return mongoReturnDataReceipt{}, err
 			}
 			counts[name]++
-		} else if storage.IsChecklistImportReceiptKind(id.Kind) || storage.IsProvisioningReceiptKind(id.Kind) {
+		} else if storage.IsChecklistImportReceiptKind(id.Kind) || storage.IsProvisioningReceiptKind(id.Kind) || storage.IsRuleProjectEditReceipt(id.Kind) {
 			if _, found := rows.projects[id.Scope]; !found {
 				var project archivedMongoProject
 				if err := s.findMongoReturnReceiptReference(ctx, projectCollection, id.Scope, &project); err != nil {
@@ -119,12 +120,18 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 				}
 				rows.projects[id.Scope] = project
 			}
-			if storage.IsProvisioningReceiptKind(id.Kind) {
+			switch {
+			case storage.IsProvisioningReceiptKind(id.Kind):
 				if err := storage.ValidateProvisioningReceipt(item.CommandKey, item.Receipt); err != nil {
 					return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL provisioning receipt is inconsistent: "+err.Error())
 				}
 				counts["provisioning_receipts"]++
-			} else {
+			case storage.IsRuleProjectEditReceipt(id.Kind):
+				if err := storage.ValidateRuleProjectEditReceipt(item.CommandKey, item.Receipt); err != nil {
+					return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL rule edit receipt is inconsistent: "+err.Error())
+				}
+				counts["rule_project_edit_receipts"]++
+			default:
 				checklistReceipts = append(checklistReceipts, item)
 				counts["checklist_import_receipts"]++
 			}

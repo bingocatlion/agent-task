@@ -44,8 +44,8 @@ func (s *Schema) ReadRuntimeRuleVariables(ctx context.Context, key storage.Proje
 
 func (s *Schema) WriteRuntimeRuleVariables(ctx context.Context, key storage.ProjectKey, token string, in storage.ProjectRuleVariablesInput, raw string) (storage.ProjectRuleVariables, error) {
 	var out storage.ProjectRuleVariables
-	if in.ExpectedRevision == nil {
-		return out, claimFault("VALIDATION", "Supply an expected revision for the project variables.")
+	if in.ExpectedRevision == nil || in.Project != key.Project {
+		return out, claimFault("VALIDATION", "Supply the project and an expected revision for its rule variables.")
 	}
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, err := requireRuntimeOwner(ctx, tx, key.Tenant, token)
@@ -56,22 +56,29 @@ func (s *Schema) WriteRuntimeRuleVariables(ctx context.Context, key storage.Proj
 		if err != nil {
 			return err
 		}
-		updated, err := tx.Exec(ctx, `UPDATE mantis.projects SET rule_display_name=$3,rule_variables=$4,rule_variables_revision=rule_variables_revision+1
-			WHERE tenant_id=$1 AND id=$2 AND rule_variables_revision=$5`, key.Tenant, key.Project, []byte(in.Name), raw, *in.ExpectedRevision)
-		if err != nil {
-			return err
-		}
-		if updated.RowsAffected() != 1 {
-			return claimFault("VERSION_CONFLICT", "Project rule variables changed. Read their current revision.")
-		}
-		out, err = readRuntimeRuleVariables(ctx, tx, key)
-		if err != nil {
-			return err
-		}
-		_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "project.rules_changed", "variables", now)
+		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, raw, func() (storage.ProjectRuleVariables, error) {
+			var empty storage.ProjectRuleVariables
+			updated, err := tx.Exec(ctx, `UPDATE mantis.projects SET rule_display_name=$3,rule_variables=$4,rule_variables_revision=rule_variables_revision+1
+				WHERE tenant_id=$1 AND id=$2 AND rule_variables_revision=$5`, key.Tenant, key.Project, []byte(in.Name), raw, *in.ExpectedRevision)
+			if err != nil {
+				return empty, err
+			}
+			if updated.RowsAffected() != 1 {
+				return empty, claimFault("VERSION_CONFLICT", "Project rule variables changed. Read their current revision.")
+			}
+			result, err := readRuntimeRuleVariables(ctx, tx, key)
+			if err != nil {
+				return empty, err
+			}
+			_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "project.rules_changed", "variables", now)
+			return result, err
+		})
 		return err
 	})
-	return out, err
+	if err != nil {
+		return storage.ProjectRuleVariables{}, keyedCommandError(in.RequestID, err)
+	}
+	return out, nil
 }
 
 func (s *Schema) ReadRuntimeRuleOverride(ctx context.Context, key storage.ProjectKey, token string, in storage.RuleOverrideQuery) (storage.RuleOverride, error) {

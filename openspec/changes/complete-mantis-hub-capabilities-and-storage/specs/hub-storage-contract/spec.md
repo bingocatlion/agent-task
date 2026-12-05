@@ -88,6 +88,14 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** deactivation, applicable credential or dispatch fencing, audit and receipt commit together
 - **AND** supported transfers preserve the receipt without reapplying the old deactivation
 
+#### Scenario: Recover project rule settings after a later edit
+
+- **WHEN** an Owner retries saving project template variables, binding a published rule set, or removing an inspected binding with the original input and request ID
+- **THEN** Hub returns the original revision, binding or removal acknowledgment and preserves the current settings and project event cursor
+- **AND** changing the input or switching between binding and removal under the same key returns a conflict
+- **AND** the settings, applicable project event and receipt belong to one commit
+- **AND** supported transfers preserve the original response and the newer settings
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

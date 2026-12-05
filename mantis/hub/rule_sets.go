@@ -241,32 +241,36 @@ func (s *Store) BindRuleSet(ctx context.Context, actor Actor, in RuleSetBinding)
 	if !validID(in.RuleSet) || (in.PinnedRelease != nil && *in.PinnedRelease < 1) {
 		return RuleSetBinding{}, fault("VALIDATION", "Supply a rule set and optionally a positive pinned release.")
 	}
-	expected := in.Expected
-	in.Expected = nil
-	return inTx(ctx, s.db, func(tx *sql.Tx) (RuleSetBinding, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return RuleSetBinding{}, err
+	}
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleSetBinding, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return RuleSetBinding{}, err
 		}
 		if err := requireRuleRepository(ctx, tx, in.Project, in.RepositoryID); err != nil {
 			return RuleSetBinding{}, err
 		}
-		latest, err := latestRuleSetRelease(ctx, tx, in.RuleSet)
-		if err != nil {
-			return RuleSetBinding{}, err
-		}
-		if latest == 0 || (in.PinnedRelease != nil && *in.PinnedRelease > latest) {
-			return RuleSetBinding{}, fault("NOT_FOUND", "Requested rule set release not found.")
-		}
-		if expected != nil {
-			if err := checkRuleBinding(ctx, tx, in, *expected); err != nil {
+		return in.Record(ctx, sqlite.Receipts(tx), false, func() (RuleSetBinding, error) {
+			latest, err := latestRuleSetRelease(ctx, tx, in.RuleSet)
+			if err != nil {
 				return RuleSetBinding{}, err
 			}
-		}
-		changed, err := sqlite.PutRuleSetBinding(ctx, tx, in)
-		if err != nil || !changed {
-			return in, err
-		}
-		return in, event(ctx, tx, in.Project, "", actor.ID, "project.rules_changed", in.RuleSet, s.now().UnixMilli())
+			if latest == 0 || (in.PinnedRelease != nil && *in.PinnedRelease > latest) {
+				return RuleSetBinding{}, fault("NOT_FOUND", "Requested rule set release not found.")
+			}
+			if in.Expected != nil {
+				if err := checkRuleBinding(ctx, tx, in, *in.Expected); err != nil {
+					return RuleSetBinding{}, err
+				}
+			}
+			out := in.BindingValue()
+			changed, err := sqlite.PutRuleSetBinding(ctx, tx, out)
+			if err != nil || !changed {
+				return out, err
+			}
+			return out, event(ctx, tx, in.Project, "", actor.ID, "project.rules_changed", in.RuleSet, s.now().UnixMilli())
+		})
 	})
 }
 
@@ -292,19 +296,26 @@ func (s *Store) UnbindRuleSet(ctx context.Context, actor Actor, in RuleSetBindin
 	if !validID(in.RuleSet) {
 		return empty{}, fault("VALIDATION", "A valid rule set slug is required.")
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (empty, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return empty{}, err
+	}
+	in.Expected = &RuleSetBindingExpectation{Exists: true, PinnedRelease: in.PinnedRelease, Priority: in.Priority}
+	_, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleSetBinding, error) {
 		if err := requireRuleRepository(ctx, tx, in.Project, in.RepositoryID); err != nil {
-			return empty{}, err
+			return RuleSetBinding{}, err
 		}
-		if err := checkRuleBinding(ctx, tx, in, RuleSetBindingExpectation{Exists: true,
-			PinnedRelease: in.PinnedRelease, Priority: in.Priority}); err != nil {
-			return empty{}, err
-		}
-		if err := sqlite.DeleteRuleSetBinding(ctx, tx, in); err != nil {
-			return empty{}, err
-		}
-		return empty{}, event(ctx, tx, in.Project, "", actor.ID, "project.rules_changed", in.RuleSet, s.now().UnixMilli())
+		return in.Record(ctx, sqlite.Receipts(tx), true, func() (RuleSetBinding, error) {
+			if err := checkRuleBinding(ctx, tx, in, *in.Expected); err != nil {
+				return RuleSetBinding{}, err
+			}
+			out := in.BindingValue()
+			if err := sqlite.DeleteRuleSetBinding(ctx, tx, out); err != nil {
+				return RuleSetBinding{}, err
+			}
+			return out, event(ctx, tx, in.Project, "", actor.ID, "project.rules_changed", in.RuleSet, s.now().UnixMilli())
+		})
 	})
+	return empty{}, err
 }
 
 func requireRuleRepository(ctx context.Context, tx *sql.Tx, project, repo string) error {

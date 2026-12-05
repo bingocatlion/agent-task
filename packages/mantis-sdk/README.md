@@ -10,6 +10,8 @@
 
 `hub.revokeAgent(agentId, requestId)` 可恢复指定 Agent 的停用确认。同一主项目中的请求 ID 只对应一次操作。Agent 后续轮换凭证时，重放旧请求会保留替换凭证。
 
+使用 `hub.bindRuleSet`、`hub.unbindRuleSet` 或 `hub.updateRuleVariables` 时，可在输入中提供 `request_id`。响应中断后用原参数重试。重放返回原确认，并保留后来保存的配置。
+
 ## 接入浏览器
 
 ```ts

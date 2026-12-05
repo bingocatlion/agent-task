@@ -710,15 +710,15 @@ export function createHubApi(http: HttpClient) {
       http.json<HubRuleFile>(`${api}/rule-sets/files`, { method: "PUT", json: input }),
     publishRuleSet: (input: { rule_set: string; expected_release: number; expected_draft_digest: string; request_id: string; notes: string; default_vars?: Record<string, unknown> }) =>
       http.json<{ release: number }>(`${api}/rule-sets/releases`, { method: "POST", json: input }),
-    bindRuleSet: (input: HubRuleBinding & { expected_binding?: { exists: boolean; priority?: number; pinned_release?: number } }) =>
+    bindRuleSet: (input: HubRuleBinding & { request_id?: string; expected_binding?: { exists: boolean; priority?: number; pinned_release?: number } }) =>
       http.json<HubRuleBinding>(`${api}/rule-sets/bindings`, { method: "PUT", json: input }),
-    unbindRuleSet: (input: HubRuleBinding) =>
+    unbindRuleSet: (input: HubRuleBinding & { request_id?: string }) =>
       http.json<Record<string, never>>(`${api}/rule-sets/bindings`, { method: "DELETE", json: input }),
     projectRuleOverride: (input: HubRuleBlockKey & { project: string; repository_id?: string }, options?: CallOptions) =>
       http.json<HubRuleBlock & { version: number }>(`${api}/rule-overrides/get`, { ...options, method: "POST", json: input }),
     saveRuleOverride: (input: HubRuleBlock & { project: string; repository_id?: string; expected_version: number }) =>
       http.json<HubRuleBlock & { version: number }>(`${api}/rule-overrides`, { method: "PUT", json: input }),
-    updateRuleVariables: (input: Omit<HubRuleVariables, "revision"> & { project: string; expected_revision: number }) =>
+    updateRuleVariables: (input: Omit<HubRuleVariables, "revision"> & { project: string; expected_revision: number; request_id?: string }) =>
       http.json<HubRuleVariables>(`${api}/rule-variables`, { method: "PUT", json: input }),
     documents: (scope: HubDocumentScope, options?: CallOptions) =>
       http.json<HubDocument[]>(`${api}/documents/list`, { ...options, method: "POST", json: scope }),

@@ -108,6 +108,31 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	const ruleSlug = "transferred-project-rules"
+	if _, err := live.CreateRuleSet(ctx, owner, RuleSetInput{Slug: ruleSlug, Name: "Transferred project rules"}); err != nil {
+		t.Fatal(err)
+	}
+	initialRevision := 0
+	if _, err := live.PutRuleFile(ctx, owner, RuleFileInput{RuleSet: ruleSlug, LogicalPath: "AGENTS.md",
+		Body: "Validate migrated rules.", ExpectedVersion: &initialRevision}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := live.ReleaseRuleSet(ctx, owner, RuleSetReleaseInput{RuleSet: ruleSlug, ExpectedRelease: &initialRevision,
+		RequestID: "release-transferred-project-rules"}); err != nil {
+		t.Fatal(err)
+	}
+	sourceVars := ProjectRuleVariablesInput{Project: secondaryProject, Name: "SQLite variables", Variables: map[string]any{"suite": "sqlite"},
+		ExpectedRevision: &initialRevision, RequestID: "source-rule-variables"}
+	sourceVarsResult, err := live.SetProjectRuleVariables(ctx, owner, sourceVars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceBindingEdit := RuleSetBinding{Project: secondaryProject, RuleSet: ruleSlug, Priority: 3,
+		Expected: &RuleSetBindingExpectation{}, RequestID: "source-rule-binding"}
+	sourceBindingResult, err := live.BindRuleSet(ctx, owner, sourceBindingEdit)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sourceChecklist := ImportInput{Project: secondaryProject, Change: "source-checklist", RequestID: "source-checklist-original",
 		Entries: []ImportEntry{{Key: "1.1", Title: "Source checklist", Fingerprint: hash("Source checklist")}}}
 	sourceChecklistTasks, err := live.Import(ctx, owner, sourceChecklist)
@@ -206,6 +231,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["agent_deactivation_receipts"] != 1 {
 		t.Fatalf("expected the SQLite Agent deactivation receipt, got %d", stage.Copied["agent_deactivation_receipts"])
 	}
+	if stage.Copied["rule_project_edit_receipts"] != 2 {
+		t.Fatalf("expected two SQLite project rule edit receipts, got %d", stage.Copied["rule_project_edit_receipts"])
+	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -238,6 +266,12 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	if _, err := runtime.authenticate(ctx, disabledSource.Token); PublicFault(err).Code != "UNAUTHORIZED" {
 		t.Fatalf("source credential became active after migration: %v", err)
+	}
+	if replay, err := runtime.setProjectRuleVariables(ctx, pgOwner, sourceVars); err != nil || !reflect.DeepEqual(replay, sourceVarsResult) {
+		t.Fatalf("PostgreSQL changed the SQLite variables receipt: %+v (%v)", replay, err)
+	}
+	if replay, err := runtime.bindRuleSet(ctx, pgOwner, sourceBindingEdit); err != nil || !reflect.DeepEqual(replay, sourceBindingResult) {
+		t.Fatalf("PostgreSQL changed the SQLite binding receipt: %+v (%v)", replay, err)
 	}
 	if replayed, err := runtime.putProjectGrant(ctx, pgOwner, sourceGrant); err != nil || replayed != granted {
 		t.Fatalf("PostgreSQL did not recover the SQLite grant: %+v (%v)", replayed, err)
@@ -359,7 +393,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	t.Cleanup(db.Close)
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (
-		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation','faulted-project-creation','faulted-enrollment-issuance','faulted-agent-deactivation')
+		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation','faulted-project-creation','faulted-enrollment-issuance','faulted-agent-deactivation','faulted-rule-variables','faulted-rule-binding')
 		AND NOT (request_id='faulted-checklist-import' AND kind='checklist-import'))`); err != nil {
 		t.Fatal(err)
 	}
@@ -619,6 +653,25 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		tenant, disabledNative.ID).Scan(&failedDeactivationEvents); err != nil || failedDeactivationEvents != 0 {
 		t.Fatalf("faulted deactivation left an audit event: %d (%v)", failedDeactivationEvents, err)
 	}
+	nativeVars := ProjectRuleVariablesInput{Project: secondaryProject, Name: "PostgreSQL variables",
+		Variables: map[string]any{"suite": "postgres"}, ExpectedRevision: &sourceVarsResult.Revision, RequestID: "faulted-rule-variables"}
+	nativeBindingEdit := RuleSetBinding{Project: secondaryProject, RuleSet: ruleSlug, Priority: 7,
+		Expected: &RuleSetBindingExpectation{Exists: true, Priority: sourceBindingResult.Priority}, RequestID: "faulted-rule-binding"}
+	if _, err := runtime.setProjectRuleVariables(ctx, pgOwner, nativeVars); err == nil {
+		t.Fatal("a failed receipt committed project variables")
+	}
+	if _, err := runtime.bindRuleSet(ctx, pgOwner, nativeBindingEdit); err == nil {
+		t.Fatal("a failed receipt committed the changed project binding")
+	}
+	var revision, priority, ruleEvents int
+	if err := db.QueryRow(ctx, `SELECT
+		(SELECT rule_variables_revision FROM mantis.projects WHERE tenant_id=$1 AND id=$2),
+		(SELECT priority FROM mantis.project_rule_sets WHERE tenant_id=$1 AND project_id=$2 AND slug=$3),
+		(SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$2 AND kind='project.rules_changed')`,
+		tenant, secondaryProject, ruleSlug).Scan(&revision, &priority, &ruleEvents); err != nil ||
+		revision != sourceVarsResult.Revision || priority != sourceBindingResult.Priority || ruleEvents != 2 {
+		t.Fatalf("failed rule writes changed configuration or audit: revision=%d priority=%d events=%d (%v)", revision, priority, ruleEvents, err)
+	}
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT test_fail_note_receipt`); err != nil {
 		t.Fatal(err)
 	}
@@ -626,6 +679,14 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	nativeReplacement, err := runtime.rotateRuntimeCredential(ctx, pgOwner, disabledNative.ID, RotateCredentialInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeVarsResult, err := runtime.setProjectRuleVariables(ctx, pgOwner, nativeVars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeBindingResult, err := runtime.bindRuleSet(ctx, pgOwner, nativeBindingEdit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -706,6 +767,26 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	assertEnrollmentReceipt(t, recoveredEnrollment, sourceEnrollmentResult, err)
 	recoveredEnrollment, err = restored.CreateEnrollment(ctx, restoredOwner, nativeEnrollment)
 	assertEnrollmentReceipt(t, recoveredEnrollment, nativeEnrollmentResult, err)
+	for _, pair := range []struct {
+		input ProjectRuleVariablesInput
+		want  ProjectRuleVariables
+	}{{sourceVars, sourceVarsResult}, {nativeVars, nativeVarsResult}} {
+		got, err := restored.SetProjectRuleVariables(ctx, restoredOwner, pair.input)
+		if err != nil || !reflect.DeepEqual(got, pair.want) {
+			t.Fatalf("returned SQLite changed a variables receipt: %+v, %v", got, err)
+		}
+	}
+	for _, pair := range []struct{ input, want RuleSetBinding }{{sourceBindingEdit, sourceBindingResult}, {nativeBindingEdit, nativeBindingResult}} {
+		got, err := restored.BindRuleSet(ctx, restoredOwner, pair.input)
+		if err != nil || !reflect.DeepEqual(got, pair.want) {
+			t.Fatalf("returned SQLite changed a binding receipt: %+v, %v", got, err)
+		}
+	}
+	settings, err := restored.ReadRuleManagement(ctx, restoredOwner, RuleSetScope{Project: secondaryProject})
+	if err != nil || len(settings.Bindings) != 1 || settings.Bindings[0].Priority != nativeBindingResult.Priority ||
+		settings.Variables == nil || !reflect.DeepEqual(*settings.Variables, nativeVarsResult) {
+		t.Fatalf("historical receipts overwrote current rule settings: %+v (%v)", settings, err)
+	}
 	for _, historical := range []struct{ id, request, original, replacement string }{
 		{disabledSource.ID, sourceDeactivation, disabledSource.Token, sourceReplacement.Token},
 		{disabledNative.ID, nativeDeactivation, disabledNative.Token, nativeReplacement.Token},

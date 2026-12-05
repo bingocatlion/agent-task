@@ -3412,6 +3412,35 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal((await api(root, '/whoami', agent.token, undefined, 401)).code, 'UNAUTHORIZED')
       assert.deepEqual(await api(root, `/projects/${project}/snapshot`, owner), before)
     }
+    const seedRuleEdits = async (root, label) => {
+      const rule_set = `${label}-rule-set`
+      await api(root, '/rule-sets', owner, {slug: rule_set, name: rule_set})
+      await api(root, '/rule-sets/files', owner, {rule_set, logical_path: 'AGENTS.md',
+        body: 'Verify project settings after migration.', expected_version: 0}, 200, 'PUT')
+      await api(root, '/rule-sets/releases', owner, {rule_set, expected_release: 0, request_id: `${label}-rule-release`})
+      const binding = {project, rule_set, priority: 3, expected_binding: {exists: false}, request_id: `${label}-rule-binding`}
+      const originalBinding = await api(root, '/rule-sets/bindings', owner, binding, 200, 'PUT')
+      const removal = {project, rule_set, priority: 3, request_id: `${label}-rule-unbind`}
+      const originalRemoval = await api(root, '/rule-sets/bindings', owner, removal, 200, 'DELETE')
+      await api(root, '/rule-sets/bindings', owner, {project, rule_set, priority: 8}, 200, 'PUT')
+      const current = await api(root, `/projects/${project}/rule-variables`, owner)
+      const vars = {project, variables: {suite: label}, expected_revision: current.revision, request_id: `${label}-rule-variables`}
+      const originalVars = await api(root, '/rule-variables', owner, vars, 200, 'PUT')
+      await api(root, '/rule-variables', owner, {project, variables: {suite: label + '-current'},
+        expected_revision: originalVars.revision}, 200, 'PUT')
+      return {binding, originalBinding, removal, originalRemoval, vars, originalVars}
+    }
+    const verifyRuleEdits = async (root, saved) => {
+      const path = `/projects/${project}/rule-management`
+      const snapshot = `/projects/${project}/snapshot`
+      const before = await api(root, path, owner)
+      const cursor = (await api(root, snapshot, owner)).event_cursor
+      assert.deepEqual(await api(root, '/rule-sets/bindings', owner, saved.binding, 200, 'PUT'), saved.originalBinding)
+      assert.deepEqual(await api(root, '/rule-sets/bindings', owner, saved.removal, 200, 'DELETE'), saved.originalRemoval)
+      assert.deepEqual(await api(root, '/rule-variables', owner, saved.vars, 200, 'PUT'), saved.originalVars)
+      assert.deepEqual(await api(root, path, owner), before)
+      assert.equal((await api(root, snapshot, owner)).event_cursor, cursor)
+    }
     const backupKey = join(work, 'return-seal-backup-key.json')
     writeFileSync(backupKey, JSON.stringify({active: 'archive', keys: {archive: randomBytes(32).toString('base64')}}), {mode: 0o600})
     const sourceConfig = previous ? {...config, MANTIS_MONGODB_DATABASE: 'mantis_return_source_bson_029',
@@ -3420,6 +3449,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const projectInput = {id: project, deps_unblock_on: 'done', request_id: previous ? undefined : 'return-seal-project-original'}
     const originalProject = await api(source, '/projects', owner, projectInput)
     const mongoDeactivation = previous ? null : await seedDeactivation(source, 'mongo-source')
+    const mongoRuleEdits = previous ? null : await seedRuleEdits(source, 'mongo-source')
     const taskInput = {project, title: 'Preserve one task across both transfers', request_id: 'return-seal-task'}
     const originalTask = await api(source, '/tasks/create', owner, taskInput)
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'begin', '-operation', operation, '-epoch', '1'], sourceConfig, previous)
@@ -3435,6 +3465,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const nativeInvite = previous ? null : await api(postgres, '/agents/enrollment', owner, nativeInviteInput)
     if (mongoDeactivation) await verifyDeactivation(postgres, mongoDeactivation)
     const pgDeactivation = previous ? null : await seedDeactivation(postgres, 'postgres-native')
+    if (mongoRuleEdits) await verifyRuleEdits(postgres, mongoRuleEdits)
+    const pgRuleEdits = previous ? null : await seedRuleEdits(postgres, 'postgres-native')
     const seededCommands = await seedPostgresReturnCommands(postgres, owner, project, originalTask)
     const returnFlags = ['-id', 'seal-return-to-mongo', '-target-id', staged.target_id]
     const expected = epoch => [...returnFlags, '-expected-epoch', String(epoch)]
@@ -3557,6 +3589,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       await verifyDeactivation(hub, mongoDeactivation)
       await verifyDeactivation(hub, pgDeactivation)
       console.log('MongoDB and PostgreSQL preserved both Agent deactivation receipts and replacement credentials after cutover and return')
+    }
+    if (pgRuleEdits) {
+      await verifyRuleEdits(hub, mongoRuleEdits)
+      await verifyRuleEdits(hub, pgRuleEdits)
+      console.log('MongoDB and PostgreSQL preserved project rule variable, binding and removal receipts across cutover and return')
     }
     if (nativeInvite) {
       const before = await api(hub, `/projects/${project}/snapshot`, owner)

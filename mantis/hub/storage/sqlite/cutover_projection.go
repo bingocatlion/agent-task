@@ -39,6 +39,7 @@ const cutoverAgentCreationKinds = "'" + storage.AgentCreationKind + "'"
 const cutoverAgentDeactivationKinds = "'" + storage.AgentDeactivationKind + "'"
 const cutoverChecklistReceiptPredicate = "kind='" + storage.ChecklistImportKind + "' OR kind LIKE '" + storage.ChecklistImportPartPrefix + "%'"
 const cutoverProvisioningReceiptKinds = "'" + storage.ProjectCreationKind + "','" + storage.EnrollmentIssuanceKind + "'"
+const cutoverRuleProjectEditKinds = "'" + storage.RuleBindingWriteKind + "','" + storage.RuleVariablesWriteKind + "'"
 
 var cutoverProjections = []cutoverProjection{
 	{"projects", "id deps_unblock_on event_cursor rule_display_name rule_variables rule_variables_revision", `SELECT p.id,p.unblock_on,
@@ -188,7 +189,8 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 		cutoverCommandReceipts(db, tenant, "agent_creation_receipts", cutoverAgentCreationKinds),
 		cutoverCommandReceipts(db, tenant, "agent_deactivation_receipts", cutoverAgentDeactivationKinds),
 		cutoverFilteredCommandReceipts(db, tenant, "checklist_import_receipts", cutoverChecklistReceiptPredicate),
-		cutoverCommandReceipts(db, tenant, "provisioning_receipts", cutoverProvisioningReceiptKinds))
+		cutoverCommandReceipts(db, tenant, "provisioning_receipts", cutoverProvisioningReceiptKinds),
+		cutoverCommandReceipts(db, tenant, "rule_project_edit_receipts", cutoverRuleProjectEditKinds))
 	var err error
 	image.Deferred, err = deferredCutoverTables(ctx, db)
 	if err != nil {
@@ -299,7 +301,7 @@ func deferredCutoverTables(ctx context.Context, db *sql.DB) (map[string]int64, e
 				cutoverRefPolicyReceiptKinds + `,` + cutoverGraphPublicationReceiptKinds + `,` + cutoverRuleReceiptKinds + `,` + cutoverRegistrationReceiptKinds + `,` +
 				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` +
 				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `,` +
-				cutoverAgentDeactivationKinds + `,` + cutoverProvisioningReceiptKinds + `)` +
+				cutoverAgentDeactivationKinds + `,` + cutoverProvisioningReceiptKinds + `,` + cutoverRuleProjectEditKinds + `)` +
 				` AND NOT (` + cutoverChecklistReceiptPredicate + `)`
 		}
 		if object.name == "dispatches" {

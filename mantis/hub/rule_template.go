@@ -73,25 +73,30 @@ func (s *Store) SetProjectRuleVariables(ctx context.Context, actor Actor, in Pro
 	if err != nil {
 		return ProjectRuleVariables{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (ProjectRuleVariables, error) {
-		current, err := readProjectRuleVariables(ctx, tx, in.Project)
-		if err != nil {
-			return ProjectRuleVariables{}, err
-		}
-		if current.Revision != *in.ExpectedRevision {
-			return ProjectRuleVariables{}, fault("VERSION_CONFLICT", "Project rule variables changed. Read their current revision.")
-		}
-		if err := sqlite.UpdateProjectRuleVariables(ctx, tx, in.Project, in.Name, raw); err != nil {
-			return ProjectRuleVariables{}, err
-		}
-		if err := event(ctx, tx, in.Project, "", actor.ID, "project.rules_changed", "variables", s.now().UnixMilli()); err != nil {
-			return ProjectRuleVariables{}, err
-		}
-		return readProjectRuleVariables(ctx, tx, in.Project)
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (ProjectRuleVariables, error) {
+		return in.Record(ctx, sqlite.Receipts(tx), raw, func() (ProjectRuleVariables, error) {
+			current, err := readProjectRuleVariables(ctx, tx, in.Project)
+			if err != nil {
+				return ProjectRuleVariables{}, err
+			}
+			if current.Revision != *in.ExpectedRevision {
+				return ProjectRuleVariables{}, fault("VERSION_CONFLICT", "Project rule variables changed. Read their current revision.")
+			}
+			if err := sqlite.UpdateProjectRuleVariables(ctx, tx, in.Project, in.Name, raw); err != nil {
+				return ProjectRuleVariables{}, err
+			}
+			if err := event(ctx, tx, in.Project, "", actor.ID, "project.rules_changed", "variables", s.now().UnixMilli()); err != nil {
+				return ProjectRuleVariables{}, err
+			}
+			return readProjectRuleVariables(ctx, tx, in.Project)
+		})
 	})
 }
 
 func prepareProjectRuleVariables(in *ProjectRuleVariablesInput) (string, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return "", err
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.ExpectedRevision == nil || *in.ExpectedRevision < 0 || len(in.Name) > 256 || !utf8.ValidString(in.Name) {
 		return "", fault("VALIDATION", "Supply the expected rule variable revision and an optional project name.")

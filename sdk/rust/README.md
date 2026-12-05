@@ -8,6 +8,8 @@ For independent credential issuance, keep one request ID per intended token. Reu
 
 `revoke_agent` accepts an optional request ID. Reuse the original ID and Agent to recover the acknowledgment after a lost response. The replay preserves credentials issued after the original deactivation.
 
+Use `bind_rule_set`, `unbind_rule_set` and `set_project_rule_variables` for Owner edits to project rule settings. Reuse the request ID and original input after a lost response to recover the original result while preserving later edits.
+
 ```toml
 [dependencies]
 mantis-sdk = { path = "path/to/LoopForge/sdk/rust" }

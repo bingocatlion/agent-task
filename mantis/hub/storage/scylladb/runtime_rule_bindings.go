@@ -27,7 +27,7 @@ func validRuntimeRuleBindings(project string, rows []storage.RuleSetBinding) boo
 		return false
 	}
 	for i, row := range rows {
-		if row.Project != project || !storage.ValidRuntimeIdentifier(row.RuleSet) || row.Expected != nil ||
+		if row.Project != project || !storage.ValidRuntimeIdentifier(row.RuleSet) || row.Expected != nil || row.RequestID != "" ||
 			!validRuntimeRuleScope(storage.RuleSetScope{Project: row.Project, RepositoryID: row.RepositoryID}) ||
 			(row.PinnedRelease != nil && *row.PinnedRelease < 1) ||
 			(i > 0 && compareRuntimeRuleBindings(rows[i-1], row) >= 0) {
@@ -60,8 +60,6 @@ func (s *TenantStore) SetRuntimeRuleBinding(ctx context.Context, tenant, credent
 		(in.PinnedRelease != nil && *in.PinnedRelease < 1) {
 		return empty, runtimeFault("VALIDATION", "Supply a rule set, project, optional repository and positive pinned release.")
 	}
-	expected := in.Expected
-	in.Expected = nil
 	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (storage.RuleSetBinding, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, credential)
 		if err != nil {
@@ -76,45 +74,54 @@ func (s *TenantStore) SetRuntimeRuleBinding(ctx context.Context, tenant, credent
 				return empty, err
 			}
 		}
-		bindings, err := readRuntimeRuleBindings(ctx, tx.snapshot, in.Project)
-		if err != nil {
-			return empty, err
-		}
-		index, exists := slices.BinarySearchFunc(bindings, in, compareRuntimeRuleBindings)
-		if expected != nil && (expected.Exists != exists || (exists &&
-			(bindings[index].Priority != expected.Priority || !equalRulePins(bindings[index].PinnedRelease, expected.PinnedRelease)))) {
-			return empty, runtimeFault("VERSION_CONFLICT", "The rule set binding changed. Read it before editing.")
-		}
-		switch {
-		case remove && !exists:
-			return in, nil
-		case remove:
-			bindings = slices.Delete(bindings, index, index+1)
-		default:
-			version := set.LatestRelease
-			if in.PinnedRelease != nil {
-				version = *in.PinnedRelease
-			}
-			if _, err := loadRuntimeRuleRelease(ctx, tx.snapshot, set, version); err != nil {
-				return empty, err
-			}
-			if exists {
-				if bindings[index].Priority == in.Priority && equalRulePins(bindings[index].PinnedRelease, in.PinnedRelease) {
-					return in, nil
-				}
-				bindings[index] = in
-			} else {
-				bindings = slices.Insert(bindings, index, in)
-			}
-		}
-		if len(bindings) == 0 {
-			tx.changes = append(tx.changes, Mutation{Key: runtimeRuleBindingsKey(in.Project), Delete: true})
-		} else if err := tx.put(runtimeRuleBindingsKey(in.Project), bindings); err != nil {
-			return empty, err
-		}
-		return in, tx.recordProjectRulesChanged(&project, runtimeOwner, in.RuleSet)
+		return in.Record(ctx, credentialReceipts{tx}, remove, func() (storage.RuleSetBinding, error) {
+			return in.BindingValue(), tx.changeRuntimeRuleBinding(ctx, project, set, in, remove)
+		})
 	})
+	if in.RequestID != "" {
+		return out, reconcileRuleMutation(err, "Replay the original binding request with the same identifier and parameters to reconcile the result.")
+	}
 	return out, reconcileRuleMutation(err, "Read the current binding before retrying this edit.")
+}
+
+func (tx *runtimeMutation) changeRuntimeRuleBinding(ctx context.Context, project runtimeProject, set runtimeRuleSet, in storage.RuleSetBinding, remove bool) error {
+	bindings, err := readRuntimeRuleBindings(ctx, tx.snapshot, in.Project)
+	if err != nil {
+		return err
+	}
+	index, exists := slices.BinarySearchFunc(bindings, in, compareRuntimeRuleBindings)
+	if expected := in.Expected; expected != nil && (expected.Exists != exists || (exists &&
+		(bindings[index].Priority != expected.Priority || !equalRulePins(bindings[index].PinnedRelease, expected.PinnedRelease)))) {
+		return runtimeFault("VERSION_CONFLICT", "The rule set binding changed. Read it before editing.")
+	}
+	switch {
+	case remove && !exists:
+		return nil
+	case remove:
+		bindings = slices.Delete(bindings, index, index+1)
+	default:
+		version := set.LatestRelease
+		if in.PinnedRelease != nil {
+			version = *in.PinnedRelease
+		}
+		if _, err := loadRuntimeRuleRelease(ctx, tx.snapshot, set, version); err != nil {
+			return err
+		}
+		if exists {
+			if bindings[index].Priority == in.Priority && equalRulePins(bindings[index].PinnedRelease, in.PinnedRelease) {
+				return nil
+			}
+			bindings[index] = in.BindingValue()
+		} else {
+			bindings = slices.Insert(bindings, index, in.BindingValue())
+		}
+	}
+	if len(bindings) == 0 {
+		tx.changes = append(tx.changes, Mutation{Key: runtimeRuleBindingsKey(in.Project), Delete: true})
+	} else if err := tx.put(runtimeRuleBindingsKey(in.Project), bindings); err != nil {
+		return err
+	}
+	return tx.recordProjectRulesChanged(&project, runtimeOwner, in.RuleSet)
 }
 
 func followsRuntimeRuleRelease(bindings []storage.RuleSetBinding, set runtimeRuleSet) bool {

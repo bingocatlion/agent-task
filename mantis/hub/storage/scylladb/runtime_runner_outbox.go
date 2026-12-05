@@ -202,13 +202,13 @@ func (s *TenantStore) ObserveRunnerDispatch(ctx context.Context, ref storage.Run
 	default:
 		return empty, runtimeFault("VALIDATION", "Unrecognized Runner status.")
 	}
-	return runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.Dispatch, error) {
+	out, err := runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.Dispatch, error) {
 		row, err := requireRunnerDispatch(ctx, tx.snapshot, ref)
 		if err != nil {
 			return empty, err
 		}
 		if row.Value.Terminal() {
-			if row.Value.Status == in.Status && row.Value.RunID == in.RunID && row.Evidence == in.Evidence {
+			if matchesRunnerObservation(row, in) {
 				return row.Value, nil
 			}
 			return empty, runtimeFault("CONFLICT", "This Runner dispatch is already closed.")
@@ -232,6 +232,44 @@ func (s *TenantStore) ObserveRunnerDispatch(ctx context.Context, ref storage.Run
 		tx.deadline = row.WorkUntil.Add(-leaseClockMargin)
 		return tx.applyRunnerObservation(ctx, ref, row, in, at)
 	})
+	if !errors.Is(err, ErrCommitUnknown) {
+		return out, err
+	}
+	return s.reconcileRunnerObservation(ctx, ref, in)
+}
+
+func matchesRunnerObservation(row runtimeRunnerDispatch, in storage.RunnerObservation) bool {
+	return row.Value.Status == in.Status && row.Value.RunID == in.RunID && row.Evidence == in.Evidence
+}
+
+func (s *TenantStore) reconcileRunnerObservation(ctx context.Context, ref storage.RunnerDispatchRef,
+	in storage.RunnerObservation,
+) (result storage.Dispatch, resultErr error) {
+	var empty storage.Dispatch
+	unknown := runtimeFault("COMMIT_UNKNOWN", "Replay the original Runner result to reconcile its publication.")
+	// A prior heartbeat can leave the same running state. Only a terminal
+	// result and its stored evidence identify a completed publication.
+	if ctx.Err() != nil || !(storage.Dispatch{Status: in.Status}).Terminal() {
+		return empty, unknown
+	}
+	view, err := s.OpenSnapshot(ctx, ref.Tenant)
+	if err != nil {
+		return empty, unknown
+	}
+	defer func() {
+		view.finishSnapshotRead(ctx, &resultErr)
+		if resultErr != nil && result.Terminal() {
+			result, resultErr = empty, errors.Join(unknown, resultErr)
+		}
+	}()
+	row, err := requireRunnerDispatch(ctx, view, ref)
+	if err != nil || !row.Value.Terminal() {
+		return empty, unknown
+	}
+	if !matchesRunnerObservation(row, in) {
+		return empty, runtimeFault("CONFLICT", "This Runner dispatch is already closed.")
+	}
+	return row.Value, nil
 }
 
 func (tx *runtimeMutation) applyRunnerObservation(ctx context.Context, ref storage.RunnerDispatchRef, row runtimeRunnerDispatch,

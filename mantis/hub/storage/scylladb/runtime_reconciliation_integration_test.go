@@ -5,6 +5,7 @@ package scylladb
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -116,6 +117,72 @@ func TestLiveScyllaTenantReconcilesAutomaticRunnerReservationAfterLostCQLReply(t
 	}
 	if allowed, err := peer.MayStartRunnerDispatch(ctx, binding.BaseURL, ref, work.ClaimID); err != nil || allowed {
 		t.Fatalf("recovery bypassed the disabled policy: allowed=%v, error=%v", allowed, err)
+	}
+}
+
+func TestLiveScyllaTenantReconcilesTerminalRunnerResultAfterLostCQLReply(t *testing.T) {
+	// given
+	faults, writer, peer := liveRuntimeRaceStores(t)
+	project, other := setupRuntimeFixture(t, writer)
+	binding, _ := createScyllaRunnerPolicyFixture(t, writer, project)
+	task := createLeaseTask(t, writer, project)
+	ctx := t.Context()
+	jobs, err := writer.AutomaticRunnerWork(ctx, project.Tenant, binding.BaseURL, "")
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("discover automatic Runner work: %+v, %v", jobs, err)
+	}
+	ref, err := writer.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := writer.ClaimRunnerDispatch(ctx, binding.BaseURL, ref)
+	if err != nil || work.ClaimID == "" || !work.CanAdvance {
+		t.Fatalf("claim the original Runner work: %v", err)
+	}
+	observation := storage.RunnerObservation{RunID: "verified-run", Status: "succeeded", Evidence: "Runner produced the requested artifact"}
+	cursor := liveProjectCursor(t, peer, project)
+
+	// when
+	faults.failBefore = context.DeadlineExceeded
+	uncertain, err := writer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observation)
+	var fault *storage.TaskClaimError
+	if !errors.As(err, &fault) || fault.Code != "COMMIT_UNKNOWN" || uncertain.Terminal() {
+		t.Errorf("expected COMMIT_UNKNOWN before the original result was published, got %v", err)
+	}
+	if liveProjectCursor(t, peer, project) != cursor {
+		t.Fatal("the unpublished result advanced the project cursor")
+	}
+	interrupted := false
+	faults.interruptResult = func() error {
+		interrupted = true
+		if _, err := peer.CreateRuntimeTasks(ctx, taskBatch(other, testOwnerBearer, "after-runner-result")); err != nil {
+			t.Fatal(err)
+		}
+		return context.DeadlineExceeded
+	}
+	result, err := writer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observation)
+
+	// then
+	if err != nil || !interrupted || result.TaskID != task.ID || result.RunID != observation.RunID || result.Status != "succeeded" {
+		t.Fatalf("could not reconcile the terminal Runner result in the newer root: %v", err)
+	}
+	if replayed, err := peer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observation); err != nil || !reflect.DeepEqual(replayed, result) {
+		t.Fatalf("peer did not recover the same result: %v", err)
+	}
+	changed := observation
+	changed.Evidence = "different artifact"
+	_, err = peer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, changed)
+	assertRuntimeFault(t, err, "CONFLICT")
+	current, err := peer.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: project, TaskID: task.ID, Credential: testOwnerBearer})
+	if err != nil || current.Status != "review" || current.Revision != 1 || len(current.Notes) != 1 || current.Notes[0].Body != observation.Evidence {
+		t.Fatalf("the original task did not receive one review submission and its evidence: %+v, %v", current, err)
+	}
+	page, err := peer.ReadRuntimeProjectEvents(ctx, project, testOwnerBearer, cursor, true)
+	if err != nil || len(page.Items) != 1 || page.Items[0].TaskID != task.ID || page.Items[0].Kind != "task_handoff" {
+		t.Fatalf("the terminal result did not publish exactly one task event: %+v, %v", page, err)
+	}
+	if pending, err := peer.PendingRunnerDispatches(ctx, project.Tenant, binding.BaseURL); err != nil || len(pending) != 0 {
+		t.Fatalf("terminal publication left its outbox entry pending: %+v, %v", pending, err)
 	}
 }
 

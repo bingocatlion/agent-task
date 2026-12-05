@@ -24,11 +24,9 @@ type mongoRetentionStart struct {
 }
 
 // applyRuntimeKnowledgeRetention keeps the project graph lock through the two transactions.
-func (s *Store) applyRuntimeKnowledgeRetention(ctx context.Context, key storage.ProjectKey, token string, in storage.RuntimeKnowledgeRetention) (storage.RuntimeKnowledgeRetentionResult, error) {
-	fingerprint, err := in.Fingerprint()
-	if err != nil {
-		return storage.RuntimeKnowledgeRetentionResult{}, err
-	}
+func (s *Store) applyRuntimeKnowledgeRetention(ctx context.Context, key storage.ProjectKey, token string,
+	in storage.RuntimeKnowledgeRetention, fingerprint string,
+) (storage.RuntimeKnowledgeRetentionResult, error) {
 	start, err := runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (mongoRetentionStart, error) {
 		return s.prepareRuntimeRetention(ctx, key, token, in, fingerprint)
 	})

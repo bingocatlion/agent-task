@@ -21,6 +21,11 @@ type graphRetentionCandidate struct {
 	object     graphblob.Candidate
 }
 
+type authorizedGraphRetention struct {
+	project projectID
+	receipt *storage.RuntimeKnowledgeRetentionResult
+}
+
 // RetainRuntimeKnowledge plans or removes old file revisions and unreferenced graph objects.
 func (s *Store) RetainRuntimeKnowledge(ctx context.Context, key storage.ProjectKey, token string, in storage.RuntimeKnowledgeRetention) (storage.RuntimeKnowledgeRetentionResult, error) {
 	var zero storage.RuntimeKnowledgeRetentionResult
@@ -29,21 +34,30 @@ func (s *Store) RetainRuntimeKnowledge(ctx context.Context, key storage.ProjectK
 		return zero, fault("VALIDATION", "Supply valid file retention and a positive graph object age.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	if s.graphBlobs != nil {
-		p, err := runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (projectState, error) {
-			return s.readMemoryFileProject(ctx, key, token)
-		})
+	var fingerprint string
+	if in.Apply {
+		var err error
+		fingerprint, err = in.Fingerprint()
 		if err != nil {
 			return zero, err
 		}
-		guard, err := s.lockGraphProject(ctx, p.ID, in.Apply)
+	}
+	if s.graphBlobs != nil {
+		scope, err := s.authorizeGraphRetention(ctx, key, token, in, fingerprint)
+		if err != nil {
+			return zero, err
+		}
+		if scope.receipt != nil {
+			return *scope.receipt, nil
+		}
+		guard, err := s.lockGraphProject(ctx, scope.project, in.Apply)
 		if err != nil {
 			return zero, err
 		}
 		defer func() { _ = guard.Close() }()
 	}
 	if in.Apply {
-		return s.applyRuntimeKnowledgeRetention(ctx, key, token, in)
+		return s.applyRuntimeKnowledgeRetention(ctx, key, token, in, fingerprint)
 	}
 	return runSingleTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (storage.RuntimeKnowledgeRetentionResult, error) {
 		_, p, err := s.fenceOwnerProject(ctx, key, token)
@@ -59,6 +73,26 @@ func (s *Store) RetainRuntimeKnowledge(ctx context.Context, key storage.ProjectK
 			return zero, err
 		}
 		return storage.RuntimeKnowledgeRetentionResult{FileVersions: count, GraphObjects: len(candidates)}, nil
+	})
+}
+
+// authorizeGraphRetention reads completed results before accessing the graph volume.
+// An uncompleted request still rechecks its receipt under the maintenance lock.
+func (s *Store) authorizeGraphRetention(ctx context.Context, key storage.ProjectKey, token string,
+	in storage.RuntimeKnowledgeRetention, fingerprint string,
+) (authorizedGraphRetention, error) {
+	return runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (authorizedGraphRetention, error) {
+		p, err := s.readMemoryFileProject(ctx, key, token)
+		scope := authorizedGraphRetention{project: p.ID}
+		if err != nil || !in.Apply || in.RequestID == "" {
+			return scope, err
+		}
+		receiptKey := projectCommandReceiptID(p.ID, storage.KnowledgeRetentionReceiptKey(p.ID.Project, in.RequestID))
+		result, found, err := readTaskResultReceipt[storage.RuntimeKnowledgeRetentionResult](ctx, s, receiptKey, fingerprint)
+		if found && err == nil {
+			scope.receipt = &result
+		}
+		return scope, err
 	})
 }
 

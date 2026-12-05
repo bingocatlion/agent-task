@@ -66,7 +66,7 @@ func TestMongoKnowledgeRetentionReconcilesInterruptedBatch(t *testing.T) {
 		},
 	}
 	ok := mongoWriteAccepted()
-	permit := append(ownerReviewFence()[:2:2], findTasksReply(projectCollection, projectState{ID: p}), ok)
+	permit := append(ownerReviewFence()[:2:2], findTasksReply(projectCollection, projectState{ID: p}), findTasksReply(receiptCollection), ok)
 	readFinal := append(slices.Clone(permit), ownerReviewFence()...)
 	readFinal = append(readFinal, findTasksReply(receiptCollection))
 	prepareRead := append(slices.Clone(readFinal), findTasksReply(receiptCollection),

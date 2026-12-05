@@ -63,6 +63,10 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("settled knowledge retention replays with graph storage offline", func(t *testing.T) {
+		verifyLiveKnowledgeRetentionReplay(t, writer, reader)
+	})
+
 	t.Run("snapshot stays fixed while another client commits", func(t *testing.T) {
 		ctx := t.Context()
 		key := reconciliationProject(t, writer, "snapshot")

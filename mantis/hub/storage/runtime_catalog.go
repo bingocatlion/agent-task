@@ -201,6 +201,7 @@ type RuntimeQueryStore interface {
 // RuntimeRepositoryCatalog defines repository bindings, observations and ref authorization.
 type RuntimeRepositoryCatalog interface {
 	LinkRuntimeRepository(ctx context.Context, key ProjectKey, credential string, binding RuntimeRepository) (RuntimeRepository, error)
+	ApplyRuntimeRepositoryLink(ctx context.Context, key ProjectKey, credential string, cmd RepositoryLinkCommand) (RuntimeRepository, error)
 	ListRuntimeRepositories(ctx context.Context, key ProjectKey, credential, id string) ([]RuntimeRepository, error)
 	ReadRuntimeBranchInventory(ctx context.Context, ref RuntimeRepositoryRef, credential string) (RuntimeBranchInventory, error)
 	PublishRuntimeBranchObservation(ctx context.Context, ref RuntimeRepositoryRef, credential string, in BranchInventoryCommand) (RuntimeBranchInventory, error)

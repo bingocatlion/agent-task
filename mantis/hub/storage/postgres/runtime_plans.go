@@ -14,19 +14,44 @@ import (
 )
 
 func (s *Schema) LinkRuntimeRepository(ctx context.Context, key storage.ProjectKey, credential string, binding storage.RuntimeRepository) (storage.RuntimeRepository, error) {
+	return s.ApplyRuntimeRepositoryLink(ctx, key, credential, storage.RepositoryLinkCommand{Binding: binding})
+}
+
+func (s *Schema) ApplyRuntimeRepositoryLink(ctx context.Context, key storage.ProjectKey, credential string, cmd storage.RepositoryLinkCommand) (storage.RuntimeRepository, error) {
+	if cmd.Binding.Project != key.Project {
+		return storage.RuntimeRepository{}, claimFault("VALIDATION", "The repository binding must use the requested project.")
+	}
+	var out storage.RuntimeRepository
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, _, err := lockReviewActor(ctx, tx, key, credential, true); err != nil {
+		actor, at, err := lockReviewActor(ctx, tx, key, credential, true)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO mantis.repository_bindings(tenant_id,project_id,id,remote,openspec_root)
-			VALUES($1,$2,$3,$4,$5) ON CONFLICT(tenant_id,project_id,remote,openspec_root) DO NOTHING`,
-			key.Tenant, key.Project, binding.ID, binding.Remote, binding.OpenSpecRoot); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT id FROM mantis.repository_bindings WHERE tenant_id=$1 AND project_id=$2 AND remote=$3 AND openspec_root=$4`,
-			key.Tenant, key.Project, binding.Remote, binding.OpenSpecRoot).Scan(&binding.ID)
+		out, err = cmd.Record(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, func() (storage.RuntimeRepository, error) {
+			binding, created, err := linkRuntimeRepository(ctx, tx, key, cmd.Binding)
+			if err == nil && created && cmd.RequestID != "" {
+				_, err = appendTaskEvent(ctx, tx, key, "", actor.id, "repository_linked", "", at)
+			}
+			return binding, err
+		})
+		return err
 	})
-	return binding, err
+	if err != nil {
+		return storage.RuntimeRepository{}, keyedCommandError(cmd.RequestID, err)
+	}
+	return out, nil
+}
+
+func linkRuntimeRepository(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, binding storage.RuntimeRepository) (storage.RuntimeRepository, bool, error) {
+	result, err := tx.Exec(ctx, `INSERT INTO mantis.repository_bindings(tenant_id,project_id,id,remote,openspec_root)
+		VALUES($1,$2,$3,$4,$5) ON CONFLICT(tenant_id,project_id,remote,openspec_root) DO NOTHING`,
+		key.Tenant, key.Project, binding.ID, binding.Remote, binding.OpenSpecRoot)
+	if err != nil || result.RowsAffected() == 1 {
+		return binding, err == nil, err
+	}
+	err = tx.QueryRow(ctx, `SELECT id FROM mantis.repository_bindings WHERE tenant_id=$1 AND project_id=$2 AND remote=$3 AND openspec_root=$4`,
+		key.Tenant, key.Project, binding.Remote, binding.OpenSpecRoot).Scan(&binding.ID)
+	return binding, false, err
 }
 
 func (s *Schema) ListRuntimeRepositories(ctx context.Context, key storage.ProjectKey, credential, id string) ([]storage.RuntimeRepository, error) {

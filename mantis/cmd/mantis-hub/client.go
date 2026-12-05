@@ -145,6 +145,7 @@ func command(ctx context.Context, name string, args []string) error {
 	verdict := flags.String("verdict", "approve", "Approve or reject")
 	reviewRevision := flags.Int("expected-submission-revision", 0, "Review the inspected submission revision")
 	reviewRequest := flags.String("review-request-id", "", "Stable request ID for retrying a review")
+	linkRequest := flags.String("repository-request-id", "", "Stable request ID for retrying a repository link")
 	registrationRequest := flags.String("registration-request-id", "", "Stable request ID for retrying a registration submission, decision or claim")
 	credentialRequest := flags.String("credential-request-id", "", "Stable request ID for retrying credential issuance, rotation, renewal or revocation")
 	if err := flags.Parse(args); err != nil {
@@ -301,7 +302,7 @@ func command(ctx context.Context, name string, args []string) error {
 		result, err = reviewTask(ctx, c, input)
 	case "link-repo":
 		err = c.call(ctx, http.MethodPost, "/repositories", hub.RepositoryInput{
-			Project: *project, Remote: *remote, OpenSpecRoot: *openspecRoot,
+			Project: *project, Remote: *remote, OpenSpecRoot: *openspecRoot, RequestID: *linkRequest,
 		}, &result)
 	case "sync-branches":
 		ref := hub.RepositoryRef{Project: *project, RepositoryID: *repository}

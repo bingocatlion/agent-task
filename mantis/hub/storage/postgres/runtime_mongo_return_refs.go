@@ -17,7 +17,7 @@ func (s *Schema) WithVerifiedMongoReturnRefs(ctx context.Context, expected stora
 		if err != nil {
 			return err
 		}
-		receipts, err := readMongoReturnReceipts(ctx, tx, tenant, `(`+returnRepositoryReceiptPredicate+` OR `+returnRefPolicyReceiptPredicate+`)`)
+		receipts, err := readMongoReturnReceipts(ctx, tx, tenant, `(`+returnRepositoryReceiptPredicate+` OR `+returnRefPolicyReceiptPredicate+` OR `+returnRepositoryLinkReceiptPredicate+`)`)
 		if err != nil {
 			return err
 		}

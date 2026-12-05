@@ -5,6 +5,7 @@ pub mod documents;
 pub mod leases;
 pub mod memory;
 pub mod platform;
+pub mod repositories;
 pub mod task_commands;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

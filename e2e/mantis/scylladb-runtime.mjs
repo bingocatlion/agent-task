@@ -421,7 +421,11 @@ try {
   }
   await request(a.url, '/projects', { id: project });
   await request(a.url, '/projects', { id: 'other' });
-  const binding = cli('link-repo', a.url, '-remote', 'https://fixture.invalid/mantis/workspace.git');
+  const linkRequest = { project, remote: 'https://fixture.invalid/mantis/workspace.git', request_id: 'initial-repository-link' };
+  const binding = await loseOwnerResponse(a.url, '/repositories', linkRequest, result => result?.id);
+  assert.deepEqual(await tool(b.url, owner, 'link_repo', { ...linkRequest, remote: 'git@fixture.invalid:mantis/workspace.git' }), binding);
+  assert.deepEqual(cli('link-repo', b.url, '-remote', linkRequest.remote, '-repository-request-id', linkRequest.request_id), binding);
+  assert.equal((await request(b.url, '/repositories', { ...linkRequest, openspec_root: 'alt' }, owner, 409)).code, 'CONFLICT');
   const task = cli('import', a.url, '-change', change, '-file', manuscript, '-repository', binding.id, '-sequential')[0];
   const workers = await Promise.all(['Alpha', 'Beta'].map(name => request(a.url, '/agents', { project, name, scope: 'write' })));
   await verifyIndependentCredentials(a.url, b.url, workers[0]);

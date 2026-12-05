@@ -15,11 +15,15 @@ func (s *PostgresRuntime) linkRepository(ctx context.Context, actor Actor, in Re
 	if err := projectAccess(actor, in.Project); err != nil {
 		return RepositoryBinding{}, err
 	}
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return RepositoryBinding{}, err
+	}
 	binding, err := canonicalRepositoryBinding(in)
 	if err != nil {
 		return RepositoryBinding{}, err
 	}
-	result, err := s.schema.LinkRuntimeRepository(ctx, s.projectKey(in.Project), actor.runtimeCredential, storage.RuntimeRepository(binding))
+	result, err := s.schema.ApplyRuntimeRepositoryLink(ctx, s.projectKey(in.Project), actor.runtimeCredential,
+		storage.RepositoryLinkCommand{Binding: storage.RuntimeRepository(binding), RequestID: in.RequestID})
 	return RepositoryBinding(result), err
 }
 

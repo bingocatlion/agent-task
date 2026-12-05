@@ -42,6 +42,22 @@ test("retries credential revocation with the original query request ID", async (
   assert.deepEqual(requests, [route, route]);
 });
 
+test("passes the original repository link ID and decodes the binding", async () => {
+  const input = { project: "demo", remote: "git@fixture.invalid:team/project.git", request_id: "link-demo" };
+  const binding = { id: "repo-fixture", project: "demo", remote: "fixture.invalid/team/project", openspec_root: "openspec" };
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    credentials: { mode: "bearer", getToken: () => "fixture-owner" },
+    fetch: async (url, options) => {
+      assert.equal(url, "https://example.test/api/hub/v1/repositories");
+      assert.equal(options.method, "POST");
+      assert.deepEqual(JSON.parse(options.body), input);
+      return Response.json(binding);
+    },
+  });
+  assert.deepEqual(await hub.linkRepository(input), binding);
+});
+
 test("uses isolated credentials and a resumable Hub event cursor", async () => {
   const requests = [];
   const fetch = async (url, options) => {

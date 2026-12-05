@@ -163,7 +163,11 @@ func (s *Store) stageMongoReturnRefReceipts(ctx context.Context, tenant string, 
 		key := projectCommandReceiptID(p, receipt.CommandKey)
 		row := taskResultReceipt{ID: key, Fingerprint: receipt.Receipt.Fingerprint,
 			CredentialFingerprint: receipt.Receipt.CredentialFingerprint, Count: 1, Body: receipt.Receipt.Body}
-		if _, err := decodeArchiveRepositoryReceipt(key, row, refs); err != nil || seen[key] {
+		_, err := decodeArchiveRepositoryReceipt(key, row, refs, func(binding storage.RuntimeRepository) (storage.RuntimeRepository, error) {
+			repo, err := s.readRepositoryBinding(ctx, repositoryID{Scope: p, Repo: binding.ID})
+			return repo.runtimeRepository(), err
+		})
+		if err != nil || seen[key] {
 			return fault("SOURCE_MISMATCH", "The PostgreSQL return branch receipt does not match the verified observation or policy.")
 		}
 		seen[key] = true
@@ -171,7 +175,7 @@ func (s *Store) stageMongoReturnRefReceipts(ctx context.Context, tenant string, 
 			return err
 		}
 	}
-	filter := bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{storage.BranchInventoryKind, storage.RefPolicyKind}}}}}
+	filter := bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{storage.BranchInventoryKind, storage.RefPolicyKind, storage.RepositoryLinkKind}}}}}
 	return s.checkMongoReturnRowCount(ctx, receiptCollection, filter, int64(len(receipts)))
 }
 

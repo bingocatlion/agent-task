@@ -10,11 +10,14 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
-type archiveRefVersions struct{ Inventory, Policy int64 }
+type archiveRefVersions struct {
+	Binding           storage.RuntimeRepository
+	Inventory, Policy int64
+}
 
 func archiveRepositoryReceipt(coordinate string) bool {
 	kind, _, _ := strings.Cut(coordinate, "/")
-	return kind == storage.BranchInventoryKind || kind == storage.RefPolicyKind
+	return kind == storage.BranchInventoryKind || kind == storage.RefPolicyKind || kind == storage.RepositoryLinkKind
 }
 
 func projectArchiveRepositoryRefs(ctx context.Context, image *storage.RuntimeArchive, records map[string][]byte) error {
@@ -40,7 +43,7 @@ func projectArchiveRepositoryRefs(ctx context.Context, image *storage.RuntimeArc
 			if state.Inventory != nil || state.Policy != nil {
 				project.RepositoryRefs = append(project.RepositoryRefs, state)
 			}
-			var published archiveRefVersions
+			published := archiveRefVersions{Binding: repo}
 			if state.Inventory != nil {
 				published.Inventory = state.Inventory.Version
 			}
@@ -71,6 +74,14 @@ func decodeArchiveRepositoryReceipt(key string, body []byte, versions map[[2]str
 	saved, err := decodeArchiveValue[storage.Receipt](body)
 	if err != nil || !storage.ValidSHA256(saved.Fingerprint) || saved.CredentialFingerprint != "" {
 		return out, ErrNodeIntegrity
+	}
+	if parts[1] == storage.RepositoryLinkKind {
+		command := storage.CommandKey{Project: parts[2], Principal: parts[3], Kind: parts[1], RequestID: parts[4]}
+		binding, err := storage.DecodeRepositoryLinkReceipt(command, saved)
+		if err != nil || versions[[2]string{command.Project, binding.ID}].Binding != binding {
+			return out, ErrNodeIntegrity
+		}
+		return storage.RuntimeArchiveReceipt{CommandKey: command, Receipt: saved}, nil
 	}
 	if parts[1] == storage.RefPolicyKind {
 		result, err := decodeArchiveValue[storage.RefPolicyReceipt](saved.Body)

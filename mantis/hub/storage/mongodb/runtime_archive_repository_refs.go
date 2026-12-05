@@ -49,7 +49,9 @@ func (rows *mongoArchiveRows) projectRepositoryRefs(ctx context.Context, image *
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		entry, err := decodeArchiveRepositoryReceipt(key, rows.repositoryReceipts[key], refs)
+		entry, err := decodeArchiveRepositoryReceipt(key, rows.repositoryReceipts[key], refs, func(binding storage.RuntimeRepository) (storage.RuntimeRepository, error) {
+			return rows.repositories[repositoryID{Scope: key.Scope, Repo: binding.ID}].runtimeRepository(), nil
+		})
 		if err != nil {
 			return err
 		}
@@ -89,13 +91,15 @@ func (rows *mongoArchiveRows) projectRefPolicy(row repositoryRefPolicy) (storage
 }
 
 // decodeArchiveRepositoryReceipt checks original request coordinates and preserves the exact response.
-func decodeArchiveRepositoryReceipt(id receiptID, row taskResultReceipt, refs map[repositoryID]storage.RuntimeArchiveRepositoryRefs) (storage.RuntimeArchiveReceipt, error) {
+func decodeArchiveRepositoryReceipt(id receiptID, row taskResultReceipt, refs map[repositoryID]storage.RuntimeArchiveRepositoryRefs,
+	lookup func(storage.RuntimeRepository) (storage.RuntimeRepository, error)) (storage.RuntimeArchiveReceipt, error) {
 	var out storage.RuntimeArchiveReceipt
 	key := storage.CommandKey{Project: id.Scope.Project, Principal: "@owner", Kind: id.Kind, RequestID: id.Request}
 	if id != projectCommandReceiptID(id.Scope, key) || !identifier.MatchString(id.Request) ||
 		!archiveDigest(row.Fingerprint) || row.Count != 1 || row.CredentialFingerprint != "" {
 		return out, errors.New("MongoDB archive repository receipt has invalid request coordinates")
 	}
+	out = storage.RuntimeArchiveReceipt{CommandKey: key, Receipt: storage.Receipt{Fingerprint: row.Fingerprint, Body: row.Body}}
 	var fingerprint string
 	var err error
 	switch id.Kind {
@@ -103,6 +107,16 @@ func decodeArchiveRepositoryReceipt(id receiptID, row taskResultReceipt, refs ma
 		fingerprint, err = archivedInventoryFingerprint(id, row.Body, refs)
 	case storage.RefPolicyKind:
 		fingerprint, err = archivedRefPolicyFingerprint(id, row.Body, refs)
+	case storage.RepositoryLinkKind:
+		binding, err := storage.DecodeRepositoryLinkReceipt(key, out.Receipt)
+		if err != nil {
+			return storage.RuntimeArchiveReceipt{}, err
+		}
+		stored, err := lookup(binding)
+		if err != nil || stored != binding {
+			return storage.RuntimeArchiveReceipt{}, errors.New("MongoDB archive repository receipt disagrees with the stored binding")
+		}
+		return out, nil
 	}
 	if err != nil {
 		return out, err
@@ -110,7 +124,7 @@ func decodeArchiveRepositoryReceipt(id receiptID, row taskResultReceipt, refs ma
 	if fingerprint != row.Fingerprint {
 		return out, errors.New("MongoDB archive repository receipt does not match the original request")
 	}
-	return storage.RuntimeArchiveReceipt{CommandKey: key, Receipt: storage.Receipt{Fingerprint: row.Fingerprint, Body: row.Body}}, nil
+	return out, nil
 }
 
 // archivedInventoryFingerprint relates a historical observation to the repository's current version.

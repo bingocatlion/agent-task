@@ -5411,3 +5411,16 @@ Go 全量测试、vet、两项能力测试的竞态检测和 OpenSpec 严格校�
 | ScyllaDB 撤销与迁移 | 两个真 Hub 经 MCP 提交并经 REST 复核原回执，另一枚 Token 不受影响。根发布应答丢失的定向测试使用可控 CAS 故障。归档到真实 PostgreSQL 的测试复核回执、撤销状态与改参冲突，用内存根后端生成归档。 |
 
 Go 全量普通测试、全量竞态检测、`integration`、build、vet 与 golangci-lint 通过。`errcheck` 的全量结果与上一提交相同。两份真实数据库共享合同各 7 通过、0 失败、0 跳过，PostgreSQL SHA-256 `cb635d0b845c975e8d6b3724fd4f2e7daf76b58130da23f02c908600c343ac43`，MongoDB SHA-256 `90caf5edba9e16168ec3101092744d1cd297f0e072ac369125249aee06b73544`。其他写命令的幂等性及外部通知仍由 2.2 和 2.3 跟踪。
+
+## 仓库绑定回执
+
+2026-12-05（北京时间）。OpenSpec 2.2 与 2.3 复验同一项目的仓库绑定。命令通过 REST、MCP `link_repo`、CLI `-repository-request-id` 及 TypeScript 和 Rust SDK 接收 `request_id`。
+
+| 路径 | 验收结果 |
+| --- | --- |
+| SQLite SQL 054 | 使用真实数据库注入提交后确认丢失。旧实现返回普通 EOF，修复后返回 `COMMIT_UNKNOWN`。另一连接用等价 SSH 地址和默认 OpenSpec 根恢复原 ID。改参及非 Owner 重放被拒。只有一条事件和一条回执。直接导入旧 ID 的夹具保留原绑定。 |
+| PostgreSQL 16.15 TLS、SQL 053 | 绑定、事件和回执同一事务。拒写回执时绑定和事件均回滚。SQLite 原绑定迁至 PostgreSQL 后可重放。PostgreSQL 原生绑定回迁后，SQLite 返回原 ID 并拒绝不同地址。 |
+| ScyllaDB 2025.1.17、CQL 004 | 真实双 Hub 在 REST 提交后丢失响应，另一实例的 MCP 和 CLI 返回原绑定。定向 CAS 故障测试追加一条事件。内存根夹具生成归档后，真实 PostgreSQL 暂存并重放，拒绝改动 OpenSpec 根。 |
+| MongoDB 8.0.32、BSON 030 | 三成员 TLS 真库切主后完成 PostgreSQL 双向迁移。MongoDB 原生仓库绑定回执在停写的 PostgreSQL 目标可查。PostgreSQL 原生绑定接写到 MongoDB 后返回原 ID。整体复验 19 份原响应及 20 个改参拒绝，重放后项目游标保持 28。 |
+
+SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的共享合同均为 7 项通过、0 项失败、0 项跳过。四份报告一起通过当前本地发布门禁。托管 CI、跨主机拓扑与其余写入命令单独跟踪。

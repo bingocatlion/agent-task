@@ -41,6 +41,11 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if _, err := live.CreateProject(ctx, owner, Project{ID: "demo"}); err != nil {
 		t.Fatal(err)
 	}
+	sourceLink := RepositoryInput{Project: "demo", Remote: "https://fixture.invalid/team/source.git", RequestID: "source-repository-link"}
+	sourceBinding, err := live.LinkRepository(ctx, owner, sourceLink)
+	if err != nil {
+		t.Fatal(err)
+	}
 	created, err := live.CreateTasks(ctx, owner, CreateTasksInput{Project: "demo", RequestID: "setup",
 		Tasks: []BatchTaskDraft{{Ref: "item", TaskDraft: TaskDraft{Title: "Task with a durable note"}}}})
 	if err != nil {
@@ -141,6 +146,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["credential_revocation_receipts"] != 1 {
 		t.Fatalf("missing imported credential revocation receipt: %v", stage.Copied["credential_revocation_receipts"])
 	}
+	if stage.Copied["repository_link_receipts"] != 1 {
+		t.Fatalf("missing imported repository link receipt: %v", stage.Copied["repository_link_receipts"])
+	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -175,6 +183,15 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	assertCutoverRotation(t, replayedRotation, sourceRotated, err)
 	replayedIssue, err := runtime.IssueCredential(ctx, pgOwner, sourceRotationAgent.ID, sourceIssue)
 	assertCutoverIssuance(t, replayedIssue, sourceIssued, err)
+	sourceLink.Remote = "git@fixture.invalid:team/source.git"
+	if got, err := runtime.linkRepository(ctx, pgOwner, sourceLink); err != nil || got != sourceBinding {
+		t.Fatalf("PostgreSQL did not recover the SQLite binding: %v", err)
+	}
+	changedLink := sourceLink
+	changedLink.OpenSpecRoot = "changed"
+	if _, err := runtime.linkRepository(ctx, pgOwner, changedLink); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("PostgreSQL reused the SQLite request for a different checkout: %v", err)
+	}
 	if err := runtime.revokeCredential(ctx, pgOwner, sourceRotationAgent.ID, sourceRevoked.TokenID, sourceRevoke); err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +279,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation'))`); err != nil {
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link'))`); err != nil {
 		t.Fatal(err)
 	}
 	changed.RequestID = "faulted-note"
@@ -436,10 +453,24 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		tenant, nativeRotationAgent.ID).Scan(&revokedEvents); err != nil || revokedEvents != 0 {
 		t.Fatalf("faulted PostgreSQL revocation published %d events: %v", revokedEvents, err)
 	}
+	nativeLink := RepositoryInput{Project: "demo", Remote: "https://fixture.invalid/team/target.git", RequestID: "faulted-repository-link"}
+	if _, err := runtime.linkRepository(ctx, pgOwner, nativeLink); err == nil {
+		t.Fatal("a rejected receipt committed the repository link")
+	}
+	var bindingCount, linkEvents int
+	if err := db.QueryRow(ctx, `SELECT (SELECT count(*) FROM mantis.repository_bindings WHERE tenant_id=$1 AND project_id='demo'),
+		(SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND kind='repository_linked')`, tenant).Scan(&bindingCount, &linkEvents); err != nil ||
+		bindingCount != 1 || linkEvents != 1 {
+		t.Fatalf("faulted repository link left a binding or event: bindings=%d events=%d (%v)", bindingCount, linkEvents, err)
+	}
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT test_fail_note_receipt`); err != nil {
 		t.Fatal(err)
 	}
 	if err := runtime.revokeCredential(ctx, pgOwner, nativeRotationAgent.ID, nativeRevoked.TokenID, nativeRevoke); err != nil {
+		t.Fatal(err)
+	}
+	nativeBinding, err := runtime.linkRepository(ctx, pgOwner, nativeLink)
+	if err != nil {
 		t.Fatal(err)
 	}
 	nativeDecision := RegistrationDecision{Decision: "reject", RequestID: "target-registration"}
@@ -482,6 +513,13 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	restoredOwner, err := restored.Authenticate(ctx, ownerToken, ownerToken)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got, err := restored.LinkRepository(ctx, restoredOwner, nativeLink); err != nil || got != nativeBinding {
+		t.Fatalf("restored SQLite did not recover the native PostgreSQL binding: %v", err)
+	}
+	nativeLink.Remote = "https://fixture.invalid/team/another.git"
+	if _, err := restored.LinkRepository(ctx, restoredOwner, nativeLink); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("restored request accepted a different Git repository: %v", err)
 	}
 	restoredSubmission, err := restored.BeginRegistration(ctx, sourceSubmission)
 	if err != nil || restoredSubmission != sourceRegistration {

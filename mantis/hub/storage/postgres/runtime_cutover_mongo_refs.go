@@ -12,7 +12,7 @@ func mongoStageRepositoryRefs(image storage.RuntimeArchive) (mongoStageProjectio
 	out := mongoStageProjection{oldDeferred: map[string]int64{
 		"repository_branch_inventories": counts["repository_branch_inventories"],
 		"repository_ref_policies":       counts["repository_ref_policies"],
-		"command_receipts":              counts["repository_command_receipts"] + counts["repository_ref_policy_receipts"],
+		"command_receipts":              counts["repository_command_receipts"] + counts["repository_ref_policy_receipts"] + counts["repository_link_receipts"],
 	}}
 	for _, table := range tables {
 		if table.Name == "graph_publication_receipts" {

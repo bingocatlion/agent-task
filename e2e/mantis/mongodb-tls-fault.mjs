@@ -85,7 +85,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
   const batch = {project, request_id: 'freeze-batch', tasks: [{ref: 'first', title: 'First batch task'},
     {ref: 'second', title: 'Second batch task', depends_on_refs: ['first']}]}
   let batchResult, otherAgent
-  let credentialFixture
+  let credentialFixture, repositoryLink, originalBinding
   let receiptPlanInput, receiptTask
   let planDocumentInput, planDocument
   let planTasks = []
@@ -113,7 +113,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(renewed.token, undefined)
     credentialFixture = {credentials, sibling, issue, issued, revoke, revoked, revokeRequest, rotate, rotated, renew, renewed, superseded, previousPrimary}
     batchResult = await api(first, '/tasks/create-batch', agent.token, batch)
-    const repo = await api(first, '/repositories', owner, {project, remote: 'https://fixture.invalid/example/mongo-cutover.git'})
+    repositoryLink = {project, remote: 'https://fixture.invalid/example/mongo-cutover.git', request_id: 'link-before-freeze'}
+    const repo = originalBinding = await api(first, '/repositories', owner, repositoryLink)
     const digest = value => createHash('sha256').update(value).digest('hex')
     const head = 'e'.repeat(40)
     await api(first, '/repositories/branches/sync', owner, {project, repository_id: repo.id,
@@ -500,6 +501,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual(await api(target, credentials, owner, issue), issued)
     assert.deepEqual(await api(target, `${credentials}/rotate`, owner, rotate), rotated)
     assert.deepEqual(await api(target, `${credentials}/renew`, owner, renew), renewed)
+    assert.deepEqual(await api(target, '/repositories', owner, repositoryLink), originalBinding)
+    assert.equal((await api(target, '/repositories', owner, {...repositoryLink, openspec_root: 'changed'}, 409)).code, 'CONFLICT')
     assert.equal((await api(target, credentials, owner, {...issue, label: 'Different issuance'}, 409)).code, 'CONFLICT')
     assert.equal((await api(target, `${credentials}/rotate`, owner, {...rotate, lifetime_seconds: 4500}, 409)).code, 'CONFLICT')
     assert.equal((await api(target, `${credentials}/renew`, owner, {...renew, lifetime_seconds: 8000}, 409)).code, 'CONFLICT')
@@ -3276,7 +3279,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const revoked = await api(postgres, revokeRoute, owner, undefined, 200, 'DELETE')
     const change = 'native-return-checklist'
     const digest = value => createHash('sha256').update(value).digest('hex')
-    const sourceRepo = await api(postgres, '/repositories', owner, {project, remote: 'https://fixture.invalid/mantis/replay.git'})
+    const sourceRepo = await record('/repositories', owner,
+      {project, remote: 'https://fixture.invalid/mantis/replay.git', request_id: 'native-return-repository-link'}, {openspec_root: 'changed'})
     const [checklist] = await api(postgres, '/openspec/import', owner, {project, change, repository_id: sourceRepo.id,
       source_sha256: digest(change), entries: [{key: '1.1', title: 'Verify writeback replay', fingerprint: digest('Verify writeback replay')}]})
     const leased = await api(postgres, '/tasks/claim', worker.token, {project, task_id: checklist.id, request_id: 'native-return-checklist-claim'})

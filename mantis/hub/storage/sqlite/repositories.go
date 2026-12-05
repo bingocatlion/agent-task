@@ -11,10 +11,18 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
-func InsertRepository(ctx context.Context, tx *sql.Tx, binding storage.RuntimeRepository) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO repository_bindings(id,project,remote,openspec_root)
-		VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING`, binding.ID, binding.Project, binding.Remote, binding.OpenSpecRoot)
-	return err
+func LinkRepository(ctx context.Context, tx *sql.Tx, binding storage.RuntimeRepository) (storage.RuntimeRepository, bool, error) {
+	result, err := tx.ExecContext(ctx, `INSERT INTO repository_bindings(id,project,remote,openspec_root)
+		VALUES(?,?,?,?) ON CONFLICT(project,remote,openspec_root) DO NOTHING`, binding.ID, binding.Project, binding.Remote, binding.OpenSpecRoot)
+	if err != nil {
+		return storage.RuntimeRepository{}, false, err
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 0 {
+		return binding, count == 1, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT id FROM repository_bindings WHERE project=? AND remote=? AND openspec_root=?`,
+		binding.Project, binding.Remote, binding.OpenSpecRoot).Scan(&binding.ID)
+	return binding, false, err
 }
 
 func ReadRepository(ctx context.Context, tx *sql.Tx, project, id string) (storage.RuntimeRepository, error) {

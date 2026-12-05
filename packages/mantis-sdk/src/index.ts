@@ -88,6 +88,7 @@ export type {
   HubQueueInput,
   HubReleaseTaskInput,
   HubResumeCredential,
+  HubRepositoryBinding,
   HubRuleSyncOverview,
   HubRuleBinding,
   HubRuleBlock,

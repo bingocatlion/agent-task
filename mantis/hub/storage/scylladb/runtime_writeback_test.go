@@ -14,6 +14,27 @@ import (
 	"mantis.local/mantis/openspecfile/codec"
 )
 
+func TestScyllaRepositoryLinkRecoversAfterLostPublicationReply(t *testing.T) {
+	db, writer, key, _ := runtimeFixture(t)
+	peer := &TenantStore{db: db}
+	ctx := t.Context()
+	cmd := storage.RepositoryLinkCommand{Binding: storage.RuntimeRepository{ID: "repo", Project: key.Project,
+		Remote: "example.test/team/service", OpenSpecRoot: "spec"}, RequestID: "link-original"}
+	db.loseCASReply = true
+	_, err := writer.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, cmd)
+	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+	if linked, err := peer.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, cmd); err != nil || linked != cmd.Binding {
+		t.Fatalf("lookup did not recover the committed repository: %v", err)
+	}
+	cmd.Binding.OpenSpecRoot = "elsewhere"
+	_, err = peer.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, cmd)
+	assertRuntimeFault(t, err, "CONFLICT")
+	board, err := peer.ReadRuntimeProjectEvents(ctx, key, testOwnerBearer, 0, true)
+	if err != nil || len(board.Items) != 1 || board.Items[0].Kind != "repository_linked" {
+		t.Fatalf("repository replay changed project events: %+v (%v)", board.Items, err)
+	}
+}
+
 func TestScyllaApprovedChecklistWritesBackAndReconcilesLostConfirmation(t *testing.T) {
 	// given
 	db, store, project, other := runtimeFixture(t)

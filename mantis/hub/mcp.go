@@ -176,7 +176,7 @@ func registerHubTools(s *Store) *mcpRegistry {
 	tool(srv, ownerTool, "start_openspec_stage", "Register a file manifest for a segmented OpenSpec import.", s.StartPlanStage)
 	tool(srv, ownerTool, "put_openspec_stage_file", "Upload one immutable OpenSpec file from a registered manifest.", s.PutPlanStageFile)
 	tool(srv, ownerTool, "preview_openspec_stage", "Build an immutable preview from a complete staged OpenSpec manifest.", s.PreviewPlanStage)
-	tool(srv, ownerTool, "link_repo", "Register a project-scoped Git repository and OpenSpec root.", s.LinkRepository)
+	tool(srv, ownerTool, "link_repo", "Register a project-scoped Git repository and OpenSpec root. Reuse request_id after a lost response.", s.LinkRepository)
 	tool(srv, readerTool, "list_repositories", "List repository bindings in an authorized project for branch and code graph queries.", func(ctx context.Context, a Actor, in projectRef) ([]RepositoryBinding, error) {
 		return s.ListRepositories(ctx, a, in.Project)
 	})

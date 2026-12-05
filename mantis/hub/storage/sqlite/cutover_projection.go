@@ -23,6 +23,7 @@ const cutoverClaimReceiptKinds = `'claim-task','claim-next','handoff-next'`
 const cutoverMemoryReceiptKinds = `'memory-delete','memory-file-sync','memory-file-resolve','` + storage.KnowledgeRetentionKind + `','` + storage.MemoryWriteKind + `'`
 const cutoverDocumentReceiptKinds = "'" + storage.DocumentWriteKind + "'"
 const cutoverRepositoryReceiptKinds = "'" + storage.BranchInventoryKind + "'"
+const cutoverRepositoryLinkReceiptKinds = "'" + storage.RepositoryLinkKind + "'"
 const cutoverRefPolicyReceiptKinds = "'" + storage.RefPolicyKind + "'"
 const cutoverGraphPublicationReceiptKinds = "'" + storage.GraphPublicationKind + "'"
 const cutoverRuleReceiptKinds = `'report_rule_sync'`
@@ -169,6 +170,7 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 		cutoverCommandReceipts(db, tenant, "memory_command_receipts", cutoverMemoryReceiptKinds),
 		cutoverCommandReceipts(db, tenant, "document_command_receipts", cutoverDocumentReceiptKinds),
 		cutoverCommandReceipts(db, tenant, "repository_command_receipts", cutoverRepositoryReceiptKinds),
+		cutoverCommandReceipts(db, tenant, "repository_link_receipts", cutoverRepositoryLinkReceiptKinds),
 		cutoverCommandReceipts(db, tenant, "repository_ref_policy_receipts", cutoverRefPolicyReceiptKinds),
 		cutoverCommandReceipts(db, tenant, "graph_publication_receipts", cutoverGraphPublicationReceiptKinds),
 		cutoverCommandReceipts(db, tenant, "registration_command_receipts", cutoverRegistrationReceiptKinds),
@@ -279,7 +281,7 @@ func deferredCutoverTables(ctx context.Context, db *sql.DB) (map[string]int64, e
 		query := `SELECT count(*) FROM ` + quoteCutoverName(object.name)
 		if object.name == "command_receipts" {
 			query += ` WHERE kind NOT IN ('review-task',` + cutoverTaskReceiptKinds + `,` + cutoverClaimReceiptKinds + `,` +
-				cutoverMemoryReceiptKinds + `,` + cutoverDocumentReceiptKinds + `,` + cutoverRepositoryReceiptKinds + `,` +
+				cutoverMemoryReceiptKinds + `,` + cutoverDocumentReceiptKinds + `,` + cutoverRepositoryReceiptKinds + `,` + cutoverRepositoryLinkReceiptKinds + `,` +
 				cutoverRefPolicyReceiptKinds + `,` + cutoverGraphPublicationReceiptKinds + `,` + cutoverRuleReceiptKinds + `,` + cutoverRegistrationReceiptKinds + `,` +
 				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `)`
 		}

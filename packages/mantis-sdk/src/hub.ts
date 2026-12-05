@@ -339,6 +339,10 @@ export interface HubRuleRepository {
   id: string;
   remote: string;
 }
+export interface HubRepositoryBinding extends HubRuleRepository {
+  project: string;
+  openspec_root: string;
+}
 export interface HubRuleSetSelection {
   rule_set: string;
   name: string;
@@ -671,6 +675,8 @@ export function createHubApi(http: HttpClient) {
       http.json<HubRuleSyncOverview[]>(`${projectPath(project)}/rule-sync-statuses`, options),
     ruleRepositories: (project: string, options?: CallOptions) =>
       http.json<HubRuleRepository[]>(`${projectPath(project)}/repositories`, options),
+    linkRepository: (input: { project: string; remote: string; openspec_root?: string; request_id?: string }, options?: CallOptions) =>
+      http.json<HubRepositoryBinding>(`${api}/repositories`, { ...options, method: "POST", json: input }),
     ruleManagement: (project: string, repositoryId: string, options?: CallOptions) =>
       http.json<HubRuleManagement>(`${projectPath(project)}/rule-management`, { ...options, query: { repository_id: repositoryId || undefined } }),
     ruleSetDetails: (slug: string, query: { project?: string; repository_id?: string; release?: number; draft?: boolean }, options?: CallOptions) =>

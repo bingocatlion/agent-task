@@ -15,6 +15,7 @@ type RepositoryInput struct {
 	Project      string `json:"project"`
 	Remote       string `json:"remote"`
 	OpenSpecRoot string `json:"openspec_root,omitempty"`
+	RequestID    string `json:"request_id,omitempty"`
 }
 
 // RepositoryBinding is an immutable project-scoped source identity.
@@ -36,17 +37,27 @@ func (s *Store) LinkRepository(ctx context.Context, actor Actor, in RepositoryIn
 	if err := projectAccess(actor, in.Project); err != nil {
 		return RepositoryBinding{}, err
 	}
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return RepositoryBinding{}, err
+	}
 	result, err := canonicalRepositoryBinding(in)
 	if err != nil {
 		return RepositoryBinding{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (RepositoryBinding, error) {
+	cmd := storage.RepositoryLinkCommand{Binding: storage.RuntimeRepository(result), RequestID: in.RequestID}
+	linked, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (storage.RuntimeRepository, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
-			return RepositoryBinding{}, err
+			return storage.RuntimeRepository{}, err
 		}
-		err := sqlite.InsertRepository(ctx, tx, storage.RuntimeRepository(result))
-		return result, err
+		return cmd.Record(ctx, sqlite.Receipts(tx), func() (storage.RuntimeRepository, error) {
+			binding, created, err := sqlite.LinkRepository(ctx, tx, cmd.Binding)
+			if err == nil && created && in.RequestID != "" {
+				err = event(ctx, tx, in.Project, "", actor.ID, "repository_linked", "", s.now().UnixMilli())
+			}
+			return binding, err
+		})
 	})
+	return RepositoryBinding(linked), err
 }
 
 func canonicalRepositoryBinding(in RepositoryInput) (RepositoryBinding, error) {

@@ -201,7 +201,7 @@ func (s *PostgresRuntime) registerTaskTools(registry *mcpRegistry) {
 	tool(registry, reviewerTool, "review_task", "Review an inspected task submission.", s.review)
 	tool(registry, reviewerTool, "review_tasks", "Review inspected submissions and return independent item results.", s.reviewBatch)
 	tool(registry, ownerTool, "create_reviewer", "Issue a project-bound Reviewer credential.", s.createReviewer)
-	tool(registry, ownerTool, "link_repo", "Register a project-scoped Git repository and OpenSpec root.", s.linkRepository)
+	tool(registry, ownerTool, "link_repo", "Register a project-scoped Git repository and OpenSpec root. Reuse request_id after a lost response.", s.linkRepository)
 	tool(registry, readerTool, "list_repositories", "List repository bindings in an authorized project.", func(ctx context.Context, actor Actor, in projectRef) ([]RepositoryBinding, error) {
 		return s.repositories(ctx, actor, in.Project, "")
 	})

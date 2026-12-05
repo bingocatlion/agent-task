@@ -28,6 +28,12 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **WHEN** an Agent replays a receipt key after its original lease has expired, been released, or been replaced
 - **THEN** Hub returns the identifiable lease failure without claiming more work or returning an obsolete lease credential
 
+#### Scenario: Replay a repository binding by canonical coordinates
+
+- **WHEN** an Owner retries a committed repository link with the original request ID and equivalent Git remote and OpenSpec root
+- **THEN** Hub returns the original binding ID, including an existing ID preserved by a storage transfer, and does not append a second event
+- **AND** reusing the same request ID in the same project with a different remote or OpenSpec root returns a conflict
+
 #### Scenario: Replay a selective credential revocation
 
 - **WHEN** the Owner retries a committed revocation using the same Agent, token ID and request ID

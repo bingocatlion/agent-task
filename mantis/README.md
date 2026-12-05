@@ -707,9 +707,11 @@ mantis-hub sync -project demo -change add-search -file openspec/changes/add-sear
 Owner 先绑定项目仓库，再从包含相同远端的 Git 工作区同步分支。第二条命令中的绑定 ID 取自第一条命令输出的 `id`。
 
 ```sh
-mantis-hub link-repo -project demo -remote git@github.com:org/repository.git
+mantis-hub link-repo -project demo -remote git@github.com:org/repository.git -repository-request-id link-workspace
 mantis-hub sync-branches -project demo -repository "$REPOSITORY_ID" -git-remote origin -dir /path/to/repository
 ```
+
+绑定仓库时，REST `POST /api/hub/v1/repositories` 和 MCP `link_repo` 均接受可选的 `request_id`。提交后断线时，沿用原项目、仓库、OpenSpec 根和请求 ID 取回原绑定。同一项目内复用请求 ID 并更改仓库或 OpenSpec 根会返回 `CONFLICT`。
 
 CLI 读取授权 Git 连接可见的全部远端分支和默认分支。项目成员可先通过 MCP `list_repositories` 提交项目 ID，获取仓库绑定 ID。再调用 `list_repo_branches`，或用 REST `GET /api/hub/v1/projects/{project}/repositories/{id}/branches` 查看受权分支、head、观察时间和版本。同步需要 Owner 凭证，读取失败和版本冲突均保留现有清单。单次完整清单上限为三 MiB。仅存在于某台工作机的未推送分支属于本地工作区。
 

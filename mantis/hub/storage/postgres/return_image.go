@@ -19,6 +19,7 @@ const returnCredentialRotationReceiptPredicate = "kind='" + storage.CredentialRo
 const returnCredentialIssuanceReceiptPredicate = "kind='" + storage.CredentialIssuanceKind + "'"
 const returnDocumentReceiptPredicate = "kind='" + storage.DocumentWriteKind + "'"
 const returnRepositoryReceiptPredicate = "kind='" + storage.BranchInventoryKind + "'"
+const returnRepositoryLinkReceiptPredicate = "kind='" + storage.RepositoryLinkKind + "'"
 const returnRefPolicyReceiptPredicate = "kind='" + storage.RefPolicyKind + "'"
 const returnGraphPublicationReceiptPredicate = "kind='" + storage.GraphPublicationKind + "'"
 
@@ -144,6 +145,7 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 	image.Tables = append(image.Tables, returnJSONReceipts(tx, tenant, "registration_command_receipts", returnRegistrationReceiptPredicate),
 		returnJSONReceipts(tx, tenant, "document_command_receipts", returnDocumentReceiptPredicate),
 		returnJSONReceipts(tx, tenant, "repository_command_receipts", returnRepositoryReceiptPredicate),
+		returnJSONReceipts(tx, tenant, "repository_link_receipts", returnRepositoryLinkReceiptPredicate),
 		returnJSONReceipts(tx, tenant, "repository_ref_policy_receipts", returnRefPolicyReceiptPredicate),
 		returnJSONReceipts(tx, tenant, "graph_publication_receipts", returnGraphPublicationReceiptPredicate),
 		returnRawCommandReceipts(tx, tenant, "registration_claim_receipts", returnRegistrationClaimReceiptPredicate),
@@ -261,7 +263,7 @@ func returnDeferred(ctx context.Context, tx pgx.Tx, tenant string) (map[string]i
 		query := "SELECT count(*) FROM " + pgx.Identifier{"mantis", name}.Sanitize()
 		if name == "command_receipts" {
 			query += " WHERE NOT (" + returnWritebackPredicate + " OR " + returnMemoryReceiptPredicate + " OR " + returnDocumentReceiptPredicate + " OR " + returnRepositoryReceiptPredicate + " OR " +
-				returnRefPolicyReceiptPredicate + " OR " + returnGraphPublicationReceiptPredicate + " OR " + returnRuleReceiptPredicate + " OR " +
+				returnRepositoryLinkReceiptPredicate + " OR " + returnRefPolicyReceiptPredicate + " OR " + returnGraphPublicationReceiptPredicate + " OR " + returnRuleReceiptPredicate + " OR " +
 				returnTaskDetailPredicate + " OR " + returnRegistrationReceiptPredicate + " OR " + returnRegistrationClaimReceiptPredicate + " OR " +
 				returnCredentialRenewalReceiptPredicate + " OR " + returnCredentialRevocationReceiptPredicate + " OR " +
 				returnCredentialRotationReceiptPredicate + " OR " + returnCredentialIssuanceReceiptPredicate + " OR " +

@@ -101,6 +101,14 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := linkTestRepository(t, source, key)
+	bindings, err := source.ListRuntimeRepositories(ctx, key, testOwnerBearer, repo.RepositoryID)
+	if err != nil || len(bindings) != 1 {
+		t.Fatalf("repository lookup failed: %v", err)
+	}
+	link := storage.RepositoryLinkCommand{Binding: bindings[0], RequestID: "archive-repository-link"}
+	if linked, err := source.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, link); err != nil || linked != link.Binding {
+		t.Fatalf("repository binding fixture failed: %v", err)
+	}
 	refPolicy := storage.RefPolicyCommand{RequestID: "archived-ref-policy",
 		Policy: storage.RuntimeRefPolicy{Mode: "restricted", Grants: map[string][]string{"agent": {"dev", "main"}}}}
 	originalPolicy, err := source.ApplyRuntimeRefPolicy(ctx, repo, testOwnerBearer, refPolicy)
@@ -270,6 +278,7 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 		stage.Copied["tasks"] != 3 || stage.Copied["task_checkpoint_versions"] < 1 || stage.Copied["writeback_outbox"] != 1 ||
 		stage.Copied["scylla_claim_receipts"] != 3 || stage.Copied["scylla_task_receipts"] != 7 ||
 		stage.Copied["scylla_writeback_receipts"] != 1 || stage.Copied["repository_ref_policy_receipts"] != 1 || stage.Deferred["claim-receipts"] != 0 ||
+		stage.Copied["repository_link_receipts"] != 1 ||
 		stage.Copied["rule_sets"] != 1 || stage.Copied["rule_file_versions"] != 2 || stage.Copied["rule_set_releases"] != 1 ||
 		stage.Copied["rule_set_release_files"] != 1 || stage.Copied["project_rule_sets"] != 2 ||
 		stage.Copied["project_rule_overrides"] != 2 || stage.Copied["rule_grants"] != 2 ||
@@ -280,6 +289,12 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 		t.Fatalf("native source stage missed a business record or its deferred protocol: %+v %v", stage, err)
 	}
 	verifyReceiptStageUpgrade(t, ctx, query, target, projection, freeze.ID, stage)
+	if linked, err := target.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, link); err != nil || linked != link.Binding {
+		t.Fatalf("repository link did not replay in the PostgreSQL staging target: %v", err)
+	}
+	link.Binding.OpenSpecRoot = "alternate"
+	_, err = target.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, link)
+	assertRuntimeFault(t, err, "CONFLICT")
 	if err := target.RevokeRuntimeCredential(ctx, revocation); err != nil {
 		t.Fatalf("PostgreSQL did not reconcile the ScyllaDB revocation: %v", err)
 	}
@@ -484,7 +499,7 @@ func verifyReceiptStageUpgrade(t *testing.T, ctx context.Context, query *pgx.Con
 	_, err := query.Exec(ctx, `ALTER TABLE mantis.command_receipts DISABLE TRIGGER mantis_staged_write_fence;
 		TRUNCATE mantis.command_receipts;
 		ALTER TABLE mantis.command_receipts ENABLE TRIGGER mantis_staged_write_fence;
-		UPDATE mantis.cutover_target_stage SET copied=copied - ARRAY['scylla_claim_receipts','scylla_task_receipts','scylla_writeback_receipts','repository_ref_policy_receipts','rule_sync_command_receipts','credential_lifecycle_receipts'],
+		UPDATE mantis.cutover_target_stage SET copied=copied - ARRAY['scylla_claim_receipts','scylla_task_receipts','scylla_writeback_receipts','repository_ref_policy_receipts','repository_link_receipts','rule_sync_command_receipts','credential_lifecycle_receipts'],
 			deferred=deferred || '{"claim-receipts":3,"command-receipts":7,"writeback-receipts":1}'::jsonb WHERE id=1`)
 	if err != nil {
 		t.Fatal(err)

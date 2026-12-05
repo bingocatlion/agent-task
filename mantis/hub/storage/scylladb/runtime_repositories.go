@@ -31,7 +31,12 @@ func readRuntimeRepository(ctx context.Context, snap Snapshot, project, id strin
 }
 
 func (s *TenantStore) LinkRuntimeRepository(ctx context.Context, key storage.ProjectKey, credential string, binding storage.RuntimeRepository) (storage.RuntimeRepository, error) {
+	return s.ApplyRuntimeRepositoryLink(ctx, key, credential, storage.RepositoryLinkCommand{Binding: binding})
+}
+
+func (s *TenantStore) ApplyRuntimeRepositoryLink(ctx context.Context, key storage.ProjectKey, credential string, cmd storage.RepositoryLinkCommand) (storage.RuntimeRepository, error) {
 	var empty storage.RuntimeRepository
+	binding := cmd.Binding
 	if !validProject(key) || binding.Project != key.Project || !storage.ValidRuntimeIdentifier(binding.ID) || !repoidentity.OpenSpecRoot(binding.OpenSpecRoot) {
 		return empty, runtimeFault("VALIDATION", "Supply valid repository binding coordinates.")
 	}
@@ -41,41 +46,57 @@ func (s *TenantStore) LinkRuntimeRepository(ctx context.Context, key storage.Pro
 	if binding.Remote == "" || (https != binding.Remote && ssh != binding.Remote) {
 		return empty, runtimeFault("VALIDATION", "Supply a canonical repository remote.")
 	}
-	coordinate := repositoryCoordinateKey(binding)
 	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.RuntimeRepository, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, credential)
 		if err != nil {
 			return empty, err
 		}
-		id, indexed, err := record[string](ctx, tx.snapshot, coordinate)
-		if err != nil {
-			return empty, err
-		}
-		if indexed {
-			prior, found, err := readRuntimeRepository(ctx, tx.snapshot, key.Project, id)
-			if err == nil && (!found || prior.Remote != binding.Remote || prior.OpenSpecRoot != binding.OpenSpecRoot) {
-				err = ErrNodeIntegrity
-			}
-			return prior, err
-		}
-		if _, found, err := readRuntimeRepository(ctx, tx.snapshot, key.Project, binding.ID); err != nil {
-			return empty, err
-		} else if found {
-			return empty, runtimeFault("CONFLICT", "Repository binding ID is already in use.")
-		}
-		project.Repositories = append(project.Repositories, binding.ID)
-		if err := tx.put(repositoryKey(key.Project, binding.ID), binding); err != nil {
-			return empty, err
-		}
-		if err := tx.put(coordinate, binding.ID); err != nil {
-			return empty, err
-		}
-		return binding, tx.put("project/"+key.Project, project)
+		return cmd.Record(ctx, knowledgeReceipts{tx}, func() (storage.RuntimeRepository, error) {
+			return tx.linkRuntimeRepository(ctx, project, cmd)
+		})
 	})
 	if errors.Is(err, ErrCommitUnknown) {
+		if cmd.RequestID != "" {
+			return empty, runtimeFault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
+		}
 		return empty, runtimeFault("COMMIT_UNKNOWN", "Retry the same repository coordinates to recover the binding.")
 	}
 	return out, err
+}
+
+func (tx *runtimeMutation) linkRuntimeRepository(ctx context.Context, project runtimeProject, cmd storage.RepositoryLinkCommand) (storage.RuntimeRepository, error) {
+	var empty storage.RuntimeRepository
+	binding := cmd.Binding
+	coordinate := repositoryCoordinateKey(binding)
+	id, indexed, err := record[string](ctx, tx.snapshot, coordinate)
+	if err != nil {
+		return empty, err
+	}
+	if indexed {
+		prior, found, err := readRuntimeRepository(ctx, tx.snapshot, project.ID, id)
+		if err == nil && (!found || prior.Remote != binding.Remote || prior.OpenSpecRoot != binding.OpenSpecRoot) {
+			err = ErrNodeIntegrity
+		}
+		return prior, err
+	}
+	if _, found, err := readRuntimeRepository(ctx, tx.snapshot, project.ID, binding.ID); err != nil {
+		return empty, err
+	} else if found {
+		return empty, runtimeFault("CONFLICT", "Repository binding ID is already in use.")
+	}
+	project.Repositories = append(project.Repositories, binding.ID)
+	if err := tx.put(repositoryKey(project.ID, binding.ID), binding); err != nil {
+		return empty, err
+	}
+	if err := tx.put(coordinate, binding.ID); err != nil {
+		return empty, err
+	}
+	if cmd.RequestID != "" {
+		if err := tx.event(&project, storage.RuntimeProjectEvent{Actor: runtimeOwner, Kind: "repository_linked", At: tx.snapshot.observedTime()}); err != nil {
+			return empty, err
+		}
+	}
+	return binding, tx.put("project/"+project.ID, project)
 }
 
 func (s *TenantStore) ListRuntimeRepositories(ctx context.Context, key storage.ProjectKey, credential, id string) (_ []storage.RuntimeRepository, resultErr error) {

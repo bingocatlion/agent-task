@@ -21,7 +21,8 @@
 
 ## 2 存储解耦与 SQLite 兼容
 
-- [ ] 2.1 定义类型化 CommandStore、业务查询、StorageOps、BlobStore、SearchIndex 和 Runner 边界。现有域服务列出每个命令的原子提交集合。 SQLite 和 PostgreSQL 已复用非驱动的 `SchemaOps`。
+- [x] 2.1 定义类型化 CommandStore、业务查询、StorageOps、BlobStore、SearchIndex 和 Runner 边界。现有域服务列出每个命令的原子提交集合。
+  - 团队运行时接入 `RuntimeCommandStore` 和 `RuntimeQueryStore`，按接口独立发布记忆读取和索引重建。四库备份经 `SnapshotExporter` 返回 `SnapshotManifest`，审计使用 `SchemaOps`。已验证 REST 和 MCP 的可选能力与权限，以及四库的实际备份和恢复。见 [类型化存储边界与备份出口](acceptance.md#类型化存储边界与备份出口)。
   - 已拆出 `RuntimeIndependentCredentials` 与 `RuntimePrimaryCredentials`。ScyllaDB 复用与 PostgreSQL、MongoDB 一致的 REST 和 MCP 处理逻辑，凭证能力按适配器实现分别发布。
   - 已提取看板与事件读取接口 `RuntimeProjectViews`。ScyllaDB 与现有团队后端共用合同，原生适配器实现凭证发现、项目列表、摘要、快照及事件授权。见 [ScyllaDB 项目看板与读取授权](acceptance.md#scylladb-项目看板与读取授权)。
   - 已提取 `RuntimeTaskCommands`。ScyllaDB 原生适配器通过建单、编辑、依赖、排序、释放、备注、检查点和心跳的编译期合同检查。
@@ -36,7 +37,7 @@
   - 已提取 `RuntimeDocuments` 和 `RuntimeMemories`。ScyllaDB 接入加密文档与记忆版本、回执和任务租约校验，共用 REST 与 MCP 处理逻辑。
   - 已提取 `RuntimeMemoryCatalog`。ScyllaDB 接通授权分页、检索、导出和 Owner 重建入口，共用跨引擎的游标及导出合同。
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
-  - 两库运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。通用查询及投影合同继续推进。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
+  - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
   - 显式任务笔记已接入统一回执。SQLite 完成提交后取消注入，PostgreSQL SQL 039 完成回执写入失败回滚、跨库往返及原请求重放。见 [任务笔记回执验收](acceptance.md#显式任务笔记回执)。
   - 检查点保存已接入统一回执。SQLite 完成取消后的恢复，PostgreSQL SQL 040 验证失败回滚、旧租约拒绝新写入和跨库往返。见 [检查点回执验收](acceptance.md#任务检查点回执)。

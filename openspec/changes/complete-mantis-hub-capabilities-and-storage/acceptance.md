@@ -5366,3 +5366,18 @@ ScyllaDB 完整服务复跑在进入 Runner 用例前有一笔请求超时。另
 完整双库故障与迁移夹具退出码为 0，MongoDB 合同为 7 项通过、0 项失败、0 项跳过。合同 SHA-256 为 `c6cea7d4be91ff6a4ba4c2e6408b024e5e4c10d50dcf52b547e8444f5901f9a6`，夹具日志为 `f671cc8d33d9370651b4181e91db952b95238bd05c0cc75bafbbcc23476ac0a5`。跨主机拓扑与生产容量继续由 6.1 和 6.5 跟踪。
 
 以 Go 竞态检测重跑定向真库夹具，8 项均通过。切主后的双 Hub 合同仍为 7 项通过、0 项失败、0 项跳过。合同 SHA-256 为 `2df2f204aafcd6bb6aab547fb85ce70bfad34b6d65e1a3e522c362f547aee4d0`，同次日志为 `21aba6f5d027e4065e8a8f26f3b18b04fbf8e2e8c9b6be8d076cad35076c304a`。Mantis Go 全量测试、报告门禁脚本测试和 OpenSpec 严格校验通过。
+
+## 类型化存储边界与备份出口
+
+2026-12-05（北京时间）。核心写入和业务读取由 `RuntimeCommandStore` 与 `RuntimeQueryStore` 提供。审计使用 `SchemaOps`，四个备份入口返回同一种 `SnapshotManifest`。图谱对象及 Runner 保留专用合同。每类命令的提交和外部对账范围见[公共对象与提交单元](design.md#52-公共对象与提交单元)。
+
+| 场景 | 验收结果 |
+| --- | --- |
+| 仅提供记忆读取的后端 | 失败对照中，REST 搜索返回 404。拆开可选能力后，REST 和 MCP 均读到授权记录，MCP 发现搜索、列表和导出。索引重建能力未发布。 |
+| 仅提供索引重建的后端 | Owner 在 REST 和 MCP 得到同一份重建报告。读权限 Agent 的 REST 请求被拒，MCP 工具列表也不包含重建。搜索路由未注册。 |
+| SQLite 文件备份与恢复 | CLI 使用真 SQLite 恢复原项目和业务记录，拒绝受损归档。 |
+| PostgreSQL 原生备份与恢复 | PostgreSQL 16.15、SQL 053、TLS 真库通过 Go 与 CLI 回归。备份恢复保留受保护内容、工作区文件冲突、版本固定和隔离角色。 |
+| MongoDB 原生备份与恢复 | MongoDB 8.0.32、BSON 030 三成员 TLS 完成故障切换、原生加密快照导出、离线鉴别及隔离恢复。恢复副本保留回执和写入栅栏。 |
+| ScyllaDB 原生备份与恢复 | 隔离 CQL 004 实例中写入一条任务。CLI 输出等于落盘清单，归档分项通过摘要检查。恢复到独立 keyspace 后，任务快照和事件游标 1 一致。 |
+
+Go 全量测试、vet、两项能力测试的竞态检测和 OpenSpec 严格校验通过。PostgreSQL 与 MongoDB 两份共享合同各为 7 项通过、0 项失败、0 项跳过，SHA-256 分别为 `e218519911a7f501c5bc228bd931494c9c5d22ab16303566804c041e3814d5c6` 与 `ba8baaa5fb54c844d1876f317045d8b1dcc6cf397792d21d68a283816ef7470c`。ScyllaDB 备份证据为 `d387bee3a622e0a3a8eeda48b61bd5bebbb8439042bbc8d728e593a9adc1e820`。逐命令的幂等对账和外部副作用仍由 2.2 与 2.3 跟踪。

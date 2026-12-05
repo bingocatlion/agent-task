@@ -178,6 +178,26 @@ type RuntimeTaskCommands interface {
 	HeartbeatRuntimeTask(context.Context, RuntimeTaskHeartbeat) (RuntimeTask, error)
 }
 
+// RuntimeCommandStore owns the core Hub mutations under the adapter's commit boundary.
+type RuntimeCommandStore interface {
+	RuntimeTaskCommands
+	BootstrapRuntimeOwner(context.Context, string, string) error
+	ReportRuntimeIdentity(context.Context, string, string, RuntimePresence) (RuntimeIdentityReport, error)
+	CreateRuntimeProject(context.Context, ProjectKey, string, string) (RuntimeProject, error)
+	CreateRuntimeAgent(context.Context, RuntimeAgentDraft) (RuntimeActor, time.Time, error)
+	RevokeRuntimeAgent(context.Context, string, string, string) error
+	ImportRuntimePlan(context.Context, RuntimePlanImport) ([]RuntimeTask, error)
+}
+
+// RuntimeQueryStore reads authorized project, task, and plan state.
+type RuntimeQueryStore interface {
+	RuntimeProjectViews
+	ReadRuntimeTaskResume(context.Context, TaskAccess) (RuntimeTask, bool, error)
+	ReadRuntimeLatestCheckpoint(context.Context, TaskAccess) (TaskCheckpoint, error)
+	ListRuntimeCheckpointHistory(context.Context, TaskAccess, int64, int) ([]TaskCheckpointSummary, error)
+	ListRuntimePlans(context.Context, ProjectKey, string, string) ([]RuntimePlan, error)
+}
+
 // RuntimeRepositoryCatalog defines repository bindings, observations and ref authorization.
 type RuntimeRepositoryCatalog interface {
 	LinkRuntimeRepository(ctx context.Context, key ProjectKey, credential string, binding RuntimeRepository) (RuntimeRepository, error)
@@ -210,24 +230,14 @@ type RuntimeKnowledgeMaintenance interface {
 
 // RuntimeCatalog defines the records and authority checks shared by task transports.
 type RuntimeCatalog interface {
-	RuntimeProjectViews
-	RuntimeTaskCommands
+	RuntimeCommandStore
+	RuntimeQueryStore
 	RuntimeRepositoryCatalog
-	BootstrapRuntimeOwner(context.Context, string, string) error
-	ReportRuntimeIdentity(ctx context.Context, tenant, credential string, presence RuntimePresence) (RuntimeIdentityReport, error)
-	CreateRuntimeProject(context.Context, ProjectKey, string, string) (RuntimeProject, error)
-	CreateRuntimeAgent(context.Context, RuntimeAgentDraft) (RuntimeActor, time.Time, error)
 	RuntimePrimaryCredentials
 	RuntimeIndependentCredentials
 	RuntimeProjectGrantManagement
 	RuntimeAgentPresence
-	RevokeRuntimeAgent(context.Context, string, string, string) error
 	ListRuntimeDispatches(ctx context.Context, key ProjectKey, credential string) ([]RuntimeProjectDispatch, error)
-	ReadRuntimeTaskResume(context.Context, TaskAccess) (RuntimeTask, bool, error)
-	ReadRuntimeLatestCheckpoint(context.Context, TaskAccess) (TaskCheckpoint, error)
-	ListRuntimeCheckpointHistory(ctx context.Context, in TaskAccess, beforeVersion int64, limit int) ([]TaskCheckpointSummary, error)
-	ImportRuntimePlan(context.Context, RuntimePlanImport) ([]RuntimeTask, error)
-	ListRuntimePlans(ctx context.Context, key ProjectKey, credential, change string) ([]RuntimePlan, error)
 	StartRuntimePlanStage(context.Context, ProjectKey, string, PlanStageInput) (PlanStage, error)
 	PutRuntimePlanStageFile(ctx context.Context, key ProjectKey, credential string, ref PlanStageRef, path string, body []byte, proof PlanStageFileProof) error
 	PreviewRuntimePlanStage(context.Context, ProjectKey, string, PlanStageRef, CompilePlanBundle) (PlanImportPreview, error)

@@ -85,7 +85,7 @@ func (s *PostgresRuntime) searchMemory(ctx context.Context, actor Actor, in Memo
 		filter.Limit = maxResults
 	}
 	out := []Memory{}
-	err := s.memoryCatalog().WalkRuntimeMemoryCatalog(ctx, s.projectKey(in.Project), actor.runtimeCredential, filter, func(row storage.RuntimeMemoryRecord) (bool, error) {
+	err := s.memoryReader().WalkRuntimeMemoryCatalog(ctx, s.projectKey(in.Project), actor.runtimeCredential, filter, func(row storage.RuntimeMemoryRecord) (bool, error) {
 		if strings.Contains(strings.ToLower(row.Body), term) {
 			out = append(out, runtimeMemory(row))
 		}
@@ -110,7 +110,7 @@ func (s *PostgresRuntime) walkMemoryCatalog(ctx context.Context, actor Actor, c 
 	if c.hasStart {
 		filter.After = &c.start
 	}
-	return s.memoryCatalog().WalkRuntimeMemoryCatalog(ctx, s.projectKey(c.Project), actor.runtimeCredential, filter, func(row storage.RuntimeMemoryRecord) (bool, error) {
+	return s.memoryReader().WalkRuntimeMemoryCatalog(ctx, s.projectKey(c.Project), actor.runtimeCredential, filter, func(row storage.RuntimeMemoryRecord) (bool, error) {
 		return visit(memoryListItem(row, c.fullBody))
 	})
 }
@@ -122,5 +122,5 @@ func (s *PostgresRuntime) rebuildMemorySearch(ctx context.Context, actor Actor, 
 	if err := projectAccess(actor, in.Project); err != nil {
 		return MemorySearchIndexReport{}, err
 	}
-	return s.memoryCatalog().RebuildRuntimeMemorySearch(ctx, s.projectKey(in.Project), actor.runtimeCredential)
+	return s.memorySearchIndex().RebuildRuntimeMemorySearch(ctx, s.projectKey(in.Project), actor.runtimeCredential)
 }

@@ -69,9 +69,20 @@ type RuntimeMemories interface {
 	DeleteRuntimeMemory(context.Context, ProjectKey, string, RuntimeMemoryDelete) (MemoryDeletion, error)
 }
 
-type RuntimeMemoryCatalog interface {
+// RuntimeMemoryReader reads visible authoritative revisions, with optional indexed candidates.
+type RuntimeMemoryReader interface {
 	WalkRuntimeMemoryCatalog(context.Context, ProjectKey, string, MemoryCatalogFilter, func(RuntimeMemoryRecord) (bool, error)) error
+}
+
+// RuntimeMemorySearchIndex owns maintenance of a rebuildable search projection.
+type RuntimeMemorySearchIndex interface {
 	RebuildRuntimeMemorySearch(context.Context, ProjectKey, string) (MemorySearchIndexReport, error)
+}
+
+// RuntimeMemoryCatalog provides both authorized memory queries and index maintenance.
+type RuntimeMemoryCatalog interface {
+	RuntimeMemoryReader
+	RuntimeMemorySearchIndex
 }
 
 // ValidMemoryKey accepts normalized relative keys, including nested key paths.

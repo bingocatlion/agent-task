@@ -61,24 +61,20 @@ func scyllaBackupKeys(path string) (*storage.ContentKeyring, error) {
 	return storage.LoadContentKeys(path)
 }
 
-func backupScyllaDatabase(ctx context.Context, tenant, operation, keyFile, directory string) error {
+func backupScyllaDatabase(ctx context.Context, tenant, operation, keyFile, directory string) (storage.SnapshotManifest, error) {
 	if !storage.ValidRuntimeIdentifier(tenant) || !storage.ValidRuntimeIdentifier(operation) {
-		return errors.New("ScyllaDB db-backup requires valid -tenant and -operation")
+		return storage.SnapshotManifest{}, errors.New("ScyllaDB db-backup requires valid -tenant and -operation")
 	}
 	keys, err := scyllaBackupKeys(keyFile)
 	if err != nil {
-		return err
+		return storage.SnapshotManifest{}, err
 	}
 	store, err := openScyllaSnapshotStore(ctx)
 	if err != nil {
-		return err
+		return storage.SnapshotManifest{}, err
 	}
 	defer store.Close()
-	manifest, err := hub.BackupScyllaBundle(ctx, store, keys, tenant, operation, directory)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(manifest)
+	return hub.BackupScyllaBundle(ctx, store, keys, tenant, operation, directory)
 }
 
 func restoreScyllaDatabase(ctx context.Context, tenant, keyFile, directory string) error {

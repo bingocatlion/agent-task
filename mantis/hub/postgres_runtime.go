@@ -5,28 +5,17 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
 
 // TeamTaskRuntimeBackend provides the task transport, repository and writeback operations.
 type TeamTaskRuntimeBackend interface {
-	storage.RuntimeProjectViews
-	storage.RuntimeTaskCommands
+	storage.RuntimeCommandStore
+	storage.RuntimeQueryStore
 	storage.RuntimeRepositoryCatalog
 	storage.RuntimeGraphCatalog
 	Identity(context.Context) (storage.Identity, error)
-	BootstrapRuntimeOwner(context.Context, string, string) error
-	ReportRuntimeIdentity(context.Context, string, string, storage.RuntimePresence) (storage.RuntimeIdentityReport, error)
-	CreateRuntimeProject(context.Context, storage.ProjectKey, string, string) (storage.RuntimeProject, error)
-	CreateRuntimeAgent(context.Context, storage.RuntimeAgentDraft) (storage.RuntimeActor, time.Time, error)
-	RevokeRuntimeAgent(context.Context, string, string, string) error
-	ReadRuntimeTaskResume(context.Context, storage.TaskAccess) (storage.RuntimeTask, bool, error)
-	ReadRuntimeLatestCheckpoint(context.Context, storage.TaskAccess) (storage.TaskCheckpoint, error)
-	ListRuntimeCheckpointHistory(context.Context, storage.TaskAccess, int64, int) ([]storage.TaskCheckpointSummary, error)
-	ImportRuntimePlan(context.Context, storage.RuntimePlanImport) ([]storage.RuntimeTask, error)
-	ListRuntimePlans(context.Context, storage.ProjectKey, string, string) ([]storage.RuntimePlan, error)
 	TaskClaims() storage.TaskClaims
 	TaskLeases() storage.TaskLeases
 	TaskReviews() storage.TaskReviews
@@ -59,8 +48,13 @@ func (s *PostgresRuntime) memories() storage.RuntimeMemories {
 	return backend
 }
 
-func (s *PostgresRuntime) memoryCatalog() storage.RuntimeMemoryCatalog {
-	backend, _ := s.schema.(storage.RuntimeMemoryCatalog)
+func (s *PostgresRuntime) memoryReader() storage.RuntimeMemoryReader {
+	backend, _ := s.schema.(storage.RuntimeMemoryReader)
+	return backend
+}
+
+func (s *PostgresRuntime) memorySearchIndex() storage.RuntimeMemorySearchIndex {
+	backend, _ := s.schema.(storage.RuntimeMemorySearchIndex)
 	return backend
 }
 

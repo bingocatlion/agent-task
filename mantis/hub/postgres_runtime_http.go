@@ -155,15 +155,17 @@ func (s *PostgresRuntime) registerKnowledgeOperations(rest *http.ServeMux, regis
 		rest.HandleFunc("POST "+APIPrefix+"/knowledge/retention", action(s.retainKnowledge))
 		tool(registry, ownerTool, "prune_project_knowledge", "Preview retention cleanup or explicitly apply it to an authorized project.", s.retainKnowledge)
 	}
-	if s.memoryCatalog() != nil {
+	if s.memoryReader() != nil {
 		rest.HandleFunc("POST "+APIPrefix+"/memory/list", action(s.listMemory))
 		rest.HandleFunc("POST "+APIPrefix+"/memory/search", action(s.searchMemory))
-		rest.HandleFunc("POST "+APIPrefix+"/memory/search/rebuild", action(s.rebuildMemorySearch))
 		rest.HandleFunc("POST "+APIPrefix+"/memory/export", action(s.exportMemory))
 		tool(registry, readerTool, "memory_list", "List authorized memory summaries with a continuation cursor.", s.listMemory)
 		tool(registry, readerTool, "memory_search", "Search the latest visible memory entries.", s.searchMemory)
-		tool(registry, ownerTool, "rebuild_memory_search", "Rebuild the persistent memory search projection from authorized project revisions.", s.rebuildMemorySearch)
 		tool(registry, readerTool, "memory_export", "Export an authorized page of latest memory as JSONL or Markdown.", s.exportMemory)
+	}
+	if s.memorySearchIndex() != nil {
+		rest.HandleFunc("POST "+APIPrefix+"/memory/search/rebuild", action(s.rebuildMemorySearch))
+		tool(registry, ownerTool, "rebuild_memory_search", "Rebuild the persistent memory search projection from authorized project revisions.", s.rebuildMemorySearch)
 	}
 }
 

@@ -141,6 +141,12 @@ func logMigrationAudit(status storage.MigrationStatus) {
 	slog.Info("Hub database migration audit passed", "schema_version", status.Version, "sql_versions", len(status.History))
 }
 
+type snapshotExportFunc func(context.Context, string) (storage.SnapshotManifest, error)
+
+func (f snapshotExportFunc) Backup(ctx context.Context, destination string) (storage.SnapshotManifest, error) {
+	return f(ctx, destination)
+}
+
 func databaseBackup(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("db-backup", flag.ContinueOnError)
 	driver := driverFlag(flags)
@@ -155,45 +161,51 @@ func databaseBackup(ctx context.Context, args []string) error {
 	if *out == "" || flags.NArg() != 0 {
 		return errors.New("db-backup requires -out with a new directory")
 	}
-	if *driver == "scylladb" {
+	if *driver != "scylladb" && *driver != "mongodb" && (*tenant != "" || *operation != "" || *keyFile != "") {
+		return errors.New("tenant backup parameters require -driver scylladb")
+	}
+	var exporter storage.SnapshotExporter
+	switch *driver {
+	case "scylladb":
 		if flagGiven(flags, "db") {
 			return errors.New("-db selects a SQLite file")
 		}
-		return backupScyllaDatabase(ctx, *tenant, *operation, *keyFile, *out)
-	}
-	if *driver == "mongodb" {
+		exporter = snapshotExportFunc(func(ctx context.Context, destination string) (storage.SnapshotManifest, error) {
+			return backupScyllaDatabase(ctx, *tenant, *operation, *keyFile, destination)
+		})
+	case "mongodb":
 		if *tenant != "" || *operation != "" {
 			return errors.New("MongoDB backups cover the configured database. Use -tenant and -operation for ScyllaDB backups")
 		}
-		return backupMongoDatabase(ctx, flags, *keyFile, *out)
-	}
-	if *tenant != "" || *operation != "" || *keyFile != "" {
-		return errors.New("tenant backup parameters require -driver scylladb")
-	}
-	if *driver == "postgres" {
-		schema, err := openPostgresSchema(ctx, flags)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = schema.Close() }()
-		manifest, err := hub.BackupPostgres(ctx, schema, os.Getenv("MANTIS_POSTGRES_DSN"), *out)
-		if err != nil {
-			return err
-		}
-		return json.NewEncoder(os.Stdout).Encode(manifest)
-	}
-	if *driver != "sqlite" {
+		exporter = snapshotExportFunc(func(ctx context.Context, destination string) (storage.SnapshotManifest, error) {
+			return backupMongoDatabase(ctx, flags, *keyFile, destination)
+		})
+	case "postgres":
+		exporter = snapshotExportFunc(func(ctx context.Context, destination string) (storage.SnapshotManifest, error) {
+			schema, err := openPostgresSchema(ctx, flags)
+			if err != nil {
+				return storage.SnapshotManifest{}, err
+			}
+			defer func() { _ = schema.Close() }()
+			return hub.BackupPostgres(ctx, schema, os.Getenv("MANTIS_POSTGRES_DSN"), destination)
+		})
+	case "sqlite":
+		exporter = snapshotExportFunc(func(ctx context.Context, destination string) (storage.SnapshotManifest, error) {
+			if _, err := os.Lstat(*db); err != nil {
+				return storage.SnapshotManifest{}, err
+			}
+			store, err := hub.Open(*db, hub.Options{})
+			if err != nil {
+				return storage.SnapshotManifest{}, err
+			}
+			manifest, backupErr := store.Backup(ctx, destination)
+			return manifest, errors.Join(backupErr, store.Close())
+		})
+	default:
 		return fmt.Errorf("unknown database driver %q", *driver)
 	}
-	if _, err := os.Lstat(*db); err != nil {
-		return err
-	}
-	store, err := hub.Open(*db, hub.Options{})
+	manifest, err := exporter.Backup(ctx, *out)
 	if err != nil {
-		return err
-	}
-	manifest, backupErr := store.Backup(ctx, *out)
-	if err := errors.Join(backupErr, store.Close()); err != nil {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(manifest)

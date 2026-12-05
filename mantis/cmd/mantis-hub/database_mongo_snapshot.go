@@ -13,21 +13,18 @@ import (
 	"mantis.local/mantis/hub/storage/mongodb"
 )
 
-func backupMongoDatabase(ctx context.Context, flags *flag.FlagSet, keyFile, output string) error {
+func backupMongoDatabase(ctx context.Context, flags *flag.FlagSet, keyFile, output string) (storage.SnapshotManifest, error) {
 	keys, err := mongoBackupKeys(keyFile)
 	if err != nil {
-		return err
+		return storage.SnapshotManifest{}, err
 	}
 	store, err := openMongoSchema(ctx, flags, mongodb.Options{ContentKeyFile: os.Getenv("MANTIS_CONTENT_KEY_FILE"),
 		GraphBlobDir: os.Getenv("MANTIS_GRAPH_BLOB_DIR")})
 	if err != nil {
-		return err
+		return storage.SnapshotManifest{}, err
 	}
 	manifest, backupErr := hub.BackupMongoBundle(ctx, store, keys, output)
-	if err := errors.Join(backupErr, (mongoDatabaseCloser{store}).Close()); err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(manifest)
+	return manifest, errors.Join(backupErr, (mongoDatabaseCloser{store}).Close())
 }
 
 func mongoBackupKeys(keyFile string) (*storage.ContentKeyring, error) {

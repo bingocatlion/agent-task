@@ -4,8 +4,10 @@ package scylladb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type quorumBatchFixture struct {
@@ -13,6 +15,85 @@ type quorumBatchFixture struct {
 	loseInsert atomic.Bool
 	badRead    bool
 	reads      int
+}
+
+// bucketObservationFixture pauses the first CAS so the test can observe which
+// independent partitions receive a write while it is in flight.
+type bucketObservationFixture struct {
+	*quorumBatchFixture
+	firstRef string
+	started  chan string
+	resume   chan struct{}
+}
+
+func (db *bucketObservationFixture) insertNode(ctx context.Context, tenant, ref string, body []byte) error {
+	db.started <- ref
+	if ref == db.firstRef {
+		select {
+		case <-db.resume:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return db.quorumBatchFixture.insertNode(ctx, tenant, ref, body)
+}
+
+func TestScyllaQuorumBatchSerializesConditionalWritesWithinBucket(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	first := []byte("first immutable object")
+	firstRef := contentRef(first)
+	firstBucket, err := bucketFor(firstRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var same, other []byte
+	for n := 0; same == nil || other == nil; n++ {
+		body := fmt.Appendf(nil, "staged object %d", n)
+		bucket, err := bucketFor(contentRef(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bucket == firstBucket {
+			same = body
+		} else if other == nil {
+			other = body
+		}
+	}
+	sameRef, otherRef := contentRef(same), contentRef(other)
+	db := &bucketObservationFixture{
+		quorumBatchFixture: &quorumBatchFixture{nativeMutationProtectionFixture: nativeMutationProtectionFixture{
+			protectionTestBackend: newProtectionTestBackend(), group: t.Name(),
+		}},
+		firstRef: firstRef, started: make(chan string, 3), resume: make(chan struct{}),
+	}
+	tree := nodeTree{
+		snapshot: Snapshot{store: &TenantStore{db: db}, tenant: "tenant"},
+		staged:   map[string][]byte{firstRef: first, sameRef: same, otherRef: other},
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- tree.persistQuorumBatch(ctx, []string{firstRef, sameRef, otherRef}, db)
+	}()
+	for range 2 {
+		select {
+		case ref := <-db.started:
+			if ref == sameRef {
+				t.Fatal("a second conditional write started in the occupied bucket")
+			}
+		case <-ctx.Done():
+			t.Fatal("independent buckets did not stage concurrently")
+		}
+	}
+	select {
+	case <-db.started:
+		t.Fatal("a second conditional write started in the occupied bucket")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(db.resume)
+	if err := <-done; err != nil || db.reads != 1 {
+		t.Fatalf("expected a full quorum readback after all staged writes: reads=%d error=%v", db.reads, err)
+	}
 }
 
 func (db *quorumBatchFixture) insertNode(ctx context.Context, tenant, ref string, body []byte) error {
@@ -36,6 +117,30 @@ func (db *quorumBatchFixture) readNodes(ctx context.Context, tenant string, refs
 		rows[refs[0]] = []byte("different immutable object contents")
 	}
 	return rows, nil
+}
+
+func TestScyllaQuorumStagingVerifiesMediumTreeInOneWindow(t *testing.T) {
+	db := &quorumBatchFixture{nativeMutationProtectionFixture: nativeMutationProtectionFixture{
+		protectionTestBackend: newProtectionTestBackend(), group: t.Name(),
+	}}
+	tree := nodeTree{
+		snapshot: Snapshot{store: &TenantStore{db: db}, tenant: "tenant"},
+		staged:   make(map[string][]byte),
+	}
+	var root string
+	for i := range 24 {
+		var err error
+		root, err = tree.change(t.Context(), root, Mutation{Key: fmt.Sprintf("node-%d", i), Value: []byte("value")})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tree.persist(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	if db.reads != 1 {
+		t.Fatalf("expected the medium tree to complete one quorum verification window, got %d", db.reads)
+	}
 }
 
 func TestScyllaQuorumBatchVerifiesRecoveredObjectsBeforePublishing(t *testing.T) {

@@ -37,6 +37,10 @@ type nodeTree struct {
 	staged   map[string][]byte
 }
 
+// Limit concurrent immutable writes to one window per publication. Within a
+// window each partition has at most one in-flight conditional write.
+const quorumNodeWriteWindow = 64
+
 func keyDigest(key string) [sha256.Size]byte { return sha256.Sum256([]byte(key)) }
 
 func contentRef(body []byte) string {
@@ -220,7 +224,7 @@ func (t nodeTree) persist(ctx context.Context, ref string) error {
 	_, native := db.(nativeTenantProtection)
 	switch {
 	case native && batchReads:
-		for batch := range slices.Chunk(refs, 16) {
+		for batch := range slices.Chunk(refs, quorumNodeWriteWindow) {
 			if err := t.persistQuorumBatch(ctx, batch, reader); err != nil {
 				return err
 			}
@@ -291,10 +295,25 @@ func (t nodeTree) persistBatch(ctx context.Context, refs []string) error {
 // their exact bytes at quorum before the tenant root can be published.
 func (t nodeTree) persistQuorumBatch(ctx context.Context, refs []string, reader batchNodeReader) error {
 	db, tenant := t.snapshot.store.db, t.snapshot.tenant
+	partitions := make(map[int][]int, len(refs))
+	for i, ref := range refs {
+		bucket, err := bucketFor(ref)
+		if err != nil {
+			return err
+		}
+		partitions[bucket] = append(partitions[bucket], i)
+	}
 	failures := make([]error, len(refs))
 	var writes sync.WaitGroup
-	for i, ref := range refs {
-		writes.Go(func() { failures[i] = db.insertNode(ctx, tenant, ref, t.staged[ref]) })
+	// Conditional writes for one CQL partition contend on the same Paxos
+	// state even when their clustering keys differ.
+	for _, indices := range partitions {
+		writes.Go(func() {
+			for _, i := range indices {
+				ref := refs[i]
+				failures[i] = db.insertNode(ctx, tenant, ref, t.staged[ref])
+			}
+		})
 	}
 	writes.Wait()
 	rows, err := reader.readNodes(ctx, tenant, refs)

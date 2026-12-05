@@ -208,6 +208,7 @@ func TestLiveScyllaHotTenantWriteSample(t *testing.T) {
 		agents, agents*writes, len(successful), committed, reconciled, p95, counters.heads.Load(), counters.conflicts.Load(),
 		counters.nodes.Load(), plan.Reachable, len(plan.Candidates), cutoff.Format(time.RFC3339Nano))
 	t.Logf("protection_cas=%d protection_conflicts=%d native_node_reads=%d batched_node_rounds=%d batched_nodes=%d", counters.protection.Load(), counters.protectionConflicts.Load(), counters.nodeReads.Load(), counters.nodeBatches.Load(), counters.batchedNodes.Load())
+	t.Logf("same_bucket_insert_overlaps=%d", counters.bucketOverlaps.Load())
 	if len(failed) > 0 {
 		t.Logf("storage errors by category: %v", failed)
 	}
@@ -217,6 +218,9 @@ type hotTenantCounters struct {
 	heads, conflicts, nodes                    atomic.Int64
 	protection, protectionConflicts, nodeReads atomic.Int64
 	nodeBatches, batchedNodes                  atomic.Int64
+	// The load fixture instruments creation in a single tenant.
+	bucketInFlight [256]atomic.Int64
+	bucketOverlaps atomic.Int64
 }
 
 type observedLoadCatalog struct {
@@ -234,6 +238,15 @@ func (db *observedLoadCatalog) compareHead(ctx context.Context, tenant string, p
 }
 
 func (db *observedLoadCatalog) insertNode(ctx context.Context, tenant, ref string, body []byte) error {
+	bucket, err := bucketFor(ref)
+	if err != nil {
+		return err
+	}
+	inFlight := &db.counters.bucketInFlight[bucket]
+	if inFlight.Add(1) > 1 {
+		db.counters.bucketOverlaps.Add(1)
+	}
+	defer inFlight.Add(-1)
 	db.counters.nodes.Add(1)
 	return db.cqlCatalog.insertNode(ctx, tenant, ref, body)
 }

@@ -42,9 +42,18 @@ func (s *PostgresRuntime) Enroll(ctx context.Context, in EnrollInput) (IssuedAge
 		return IssuedAgent{}, fault("VALIDATION", "An Agent name is required.")
 	}
 	token := randomID("mt_")
-	actor, expires, err := s.features.EnrollRuntimeAgent(ctx, storage.RuntimeEnrollmentUse{
-		Tenant: s.tenant, ID: randomID("a_"), Name: in.Name, Code: in.Code, Credential: token,
-	})
+	use := storage.RuntimeEnrollmentUse{Tenant: s.tenant, ID: randomID("a_"), Name: in.Name, Code: in.Code, Proof: in.Proof, Credential: token}
+	if in.RequestID != "" || in.Proof != "" {
+		if err := validateDirectEnrollmentRecovery(in); err != nil {
+			return IssuedAgent{}, err
+		}
+		out, err := s.features.EnrollRuntimeAgentWithReceipt(ctx, storage.RuntimeDirectEnrollment{RuntimeEnrollmentUse: use, RequestID: in.RequestID})
+		if err != nil {
+			return IssuedAgent{}, err
+		}
+		return IssuedAgent{Actor: runtimeActor(out.Actor, ""), Token: out.Token, Expires: out.Expires}, nil
+	}
+	actor, expires, err := s.features.EnrollRuntimeAgent(ctx, use)
 	if err != nil {
 		return IssuedAgent{}, err
 	}

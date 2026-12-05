@@ -28,7 +28,7 @@ const cutoverRefPolicyReceiptKinds = "'" + storage.RefPolicyKind + "'"
 const cutoverGraphPublicationReceiptKinds = "'" + storage.GraphPublicationKind + "'"
 const cutoverRuleReceiptKinds = `'report_rule_sync'`
 const cutoverRegistrationReceiptKinds = "'" + storage.RegistrationDecisionKind + "','" + storage.RegistrationSubmissionKind + "'"
-const cutoverRegistrationClaimKinds = "'" + storage.RegistrationClaimKind + "'"
+const cutoverRegistrationClaimKinds = "'" + storage.RegistrationClaimKind + "','" + storage.DirectEnrollmentKind + "'"
 
 const cutoverCredentialRenewalKinds = "'" + storage.CredentialRenewalKind + "'"
 const cutoverCredentialRevocationKinds = "'" + storage.CredentialRevocationKind + "'"

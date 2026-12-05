@@ -15,7 +15,8 @@ import (
 
 var mongoReturnRegistrationCollections = []string{enrollmentCollection, registrationCollection}
 
-var mongoReturnRegistrationReceiptKinds = bson.A{storage.RegistrationSubmissionKind, storage.RegistrationDecisionKind, storage.RegistrationClaimKind}
+var mongoReturnRegistrationReceiptKinds = bson.A{storage.RegistrationSubmissionKind, storage.RegistrationDecisionKind,
+	storage.RegistrationClaimKind, storage.DirectEnrollmentKind}
 
 // StagePostgresReturnRegistrations restores invitation and registration history behind the target write fence.
 func (s *Store) StagePostgresReturnRegistrations(ctx context.Context, targetID string, source storage.MongoReturnRegistrations) (storage.MongoReturnDataStage, error) {
@@ -73,7 +74,7 @@ func (s *Store) stageMongoReturnRegistrations(ctx context.Context, wanted storag
 
 func (s *Store) projectMongoReturnRegistrations(ctx context.Context, tenant string, source storage.RuntimeArchiveRegistrations) (map[string][]any, map[receiptID]taskResultReceipt, error) {
 	archive := mongoArchiveRows{tenant: tenant, projects: make(map[projectID]archivedMongoProject), enrollments: make(map[enrollmentID]enrollmentDocument),
-		registrations: make(map[registrationID]registrationDocument), credentials: make(map[credentialID]archivedMongoCredential),
+		registrations: make(map[registrationID]registrationDocument), credentials: make(map[credentialID]archivedMongoCredential), agents: make(map[agentID]archivedMongoAgent),
 		registrationReceipts: make(map[receiptID]taskResultReceipt)}
 	filter := bson.D{{Key: "_id.tenant", Value: tenant}}
 	projects, err := findRuntimeRows[archivedMongoProject](ctx, s.db.Collection(projectCollection), filter, options.Find().SetProjection(bson.D{{Key: "_id", Value: 1}}))
@@ -142,7 +143,7 @@ func (s *Store) addMongoReturnRegistrationReceipt(ctx context.Context, archive *
 	if _, duplicate := archive.registrationReceipts[id]; duplicate || id.Request == "" {
 		return fault("SOURCE_MISMATCH", "A PostgreSQL return registration receipt has invalid or duplicate coordinates.")
 	}
-	if id.Kind == storage.RegistrationClaimKind {
+	if id.Kind == storage.RegistrationClaimKind || id.Kind == storage.DirectEnrollmentKind {
 		credential := credentialID{Tenant: archive.tenant, Digest: item.Receipt.CredentialFingerprint}
 		if _, known := archive.credentials[credential]; !known {
 			var row archivedMongoCredential
@@ -154,6 +155,20 @@ func (s *Store) addMongoReturnRegistrationReceipt(ctx context.Context, archive *
 				return err
 			}
 			archive.credentials[credential] = row
+		}
+		if id.Kind == storage.DirectEnrollmentKind {
+			agent := agentID{Tenant: archive.tenant, Actor: archive.credentials[credential].Token.Authority.Actor}
+			if _, known := archive.agents[agent]; !known {
+				var row archivedMongoAgent
+				err := s.db.Collection(agentCollection).FindOne(ctx, bson.D{{Key: "_id", Value: agent}}).Decode(&row)
+				if errors.Is(err, mongo.ErrNoDocuments) {
+					return mongoReturnCoreMismatch(agentCollection)
+				}
+				if err != nil {
+					return err
+				}
+				archive.agents[agent] = row
+			}
 		}
 	}
 	archive.registrationReceipts[id] = taskResultReceipt{ID: id, Fingerprint: item.Receipt.Fingerprint,

@@ -120,6 +120,15 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** the invitation digest, issuance event and encrypted receipt are committed together
 - **AND** supported transfers preserve the receipt and the invitation's current eligibility
 
+#### Scenario: Recover a direct enrollment after its invitation was consumed
+
+- **WHEN** the enrollment client retries with the original direct invitation, Agent name, request ID and independent client proof before the invitation expires
+- **THEN** Hub returns the original identity and credential while that credential remains the active primary for the invitation's project and scope
+- **AND** invitation consumption, initial Agent authority, credential, audit event and encrypted receipt commit together
+- **AND** possession of the invitation alone or a different request ID or proof cannot recover the original credential
+- **AND** approval invitations and expired, revoked or replaced credentials cannot be recovered through this flow
+- **AND** a supported storage transfer preserves the enrollment receipt and the current credential fence
+
 #### Scenario: Recover an Agent deactivation after a replacement credential was issued
 
 - **WHEN** an Owner replays an Agent deactivation using the same Agent and request ID in its primary project

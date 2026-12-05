@@ -78,6 +78,54 @@ func (s *Schema) EnrollRuntimeAgent(ctx context.Context, in storage.RuntimeEnrol
 	return actor, expires, err
 }
 
+func (s *Schema) EnrollRuntimeAgentWithReceipt(ctx context.Context, in storage.RuntimeDirectEnrollment) (storage.RuntimeRegistrationCredential, error) {
+	var zero, result storage.RuntimeRegistrationCredential
+	if !identifier.MatchString(in.RequestID) || !storage.ValidSHA256(in.Proof) {
+		return zero, claimFault("VALIDATION", "Supply a valid enrollment request ID and proof.")
+	}
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		digest := credentialDigest(in.Code)
+		draft, now, err := lockRuntimeEnrollment(ctx, tx, in.RuntimeEnrollmentUse, digest, false, true)
+		if err != nil {
+			return err
+		}
+		var used bool
+		err = tx.QueryRow(ctx, `SELECT scope,used_at IS NOT NULL FROM mantis.agent_enrollments
+			WHERE tenant_id=$1 AND code_hash=$2 AND project_id=$3 AND NOT approval_required AND expires_at>$4`,
+			draft.Tenant, digest, draft.Project, now).Scan(&draft.Scope, &used)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return storage.DirectEnrollmentUnavailable()
+		}
+		if err != nil {
+			return err
+		}
+		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
+		result, err = in.Record(ctx, draft.Project, draft.Scope, receipts, func(issued storage.RuntimeRegistrationCredential, tokenDigest string) (bool, error) {
+			if !used {
+				return false, nil
+			}
+			return runtimeRegistrationPrimaryActive(ctx, tx, draft.ProjectKey, issued.Actor.ID, draft.Scope, tokenDigest, now)
+		}, func() (storage.RuntimeRegistrationCredential, error) {
+			if err := useRuntimeEnrollment(ctx, tx, &draft, digest, false, now); err != nil {
+				return zero, err
+			}
+			actor, expiry, err := insertRuntimeAgent(ctx, tx, draft)
+			if err != nil {
+				return zero, err
+			}
+			if _, err := appendTaskEvent(ctx, tx, draft.ProjectKey, "", actor.ID, "agent_enrolled", "active", now); err != nil {
+				return zero, err
+			}
+			return storage.RuntimeRegistrationCredential{Actor: actor, Token: in.Credential, Expires: expiry}, nil
+		})
+		return err
+	})
+	if err != nil {
+		return zero, keyedCommandError(in.RequestID, err)
+	}
+	return result, nil
+}
+
 // BeginRuntimeRegistration consumes an approval invitation and reserves an Agent ID.
 func (s *Schema) BeginRuntimeRegistration(ctx context.Context, in storage.RuntimeRegistrationSubmission) (storage.RegistrationReference, error) {
 	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
@@ -335,9 +383,20 @@ func replayRuntimeRegistrationClaim(ctx context.Context, tx pgx.Tx, key storage.
 	if !found {
 		return zero, registrationNotAvailable()
 	}
+	active, err := runtimeRegistrationPrimaryActive(ctx, tx, key, item.ID, item.Scope, receipt.CredentialFingerprint, now)
+	if err != nil {
+		return zero, err
+	}
+	if !active {
+		return zero, registrationNotAvailable()
+	}
+	return storage.OpenRegistrationClaim(in.Proof, receiptKey, receipt)
+}
+
+func runtimeRegistrationPrimaryActive(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, agent, scope, digest string, now time.Time) (bool, error) {
 	// Read the newest primary even if a predecessor can still authenticate during grace.
 	var active bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(
+	err := tx.QueryRow(ctx, `SELECT EXISTS(
 		SELECT 1 FROM mantis.agents a
 		JOIN mantis.project_grants g ON (g.tenant_id,g.agent_id)=(a.tenant_id,a.id)
 		CROSS JOIN LATERAL (
@@ -349,14 +408,8 @@ func replayRuntimeRegistrationClaim(ctx context.Context, tx pgx.Tx, key storage.
 			AND g.project_id=$3 AND g.scope=$4 AND g.enabled AND NOT g.reviewer AND NOT g.is_owner
 			AND COALESCE(latest.project_id,a.home_project)=$3 AND latest.token_hash=$5
 			AND latest.revoked_at IS NULL AND latest.expires_at>$6 AND latest.channel='both'
-	)`, key.Tenant, item.ID, key.Project, item.Scope, receipt.CredentialFingerprint, now).Scan(&active)
-	if err != nil {
-		return zero, err
-	}
-	if !active {
-		return zero, registrationNotAvailable()
-	}
-	return storage.OpenRegistrationClaim(in.Proof, receiptKey, receipt)
+	)`, key.Tenant, agent, key.Project, scope, digest, now).Scan(&active)
+	return active, err
 }
 
 // readRuntimeRegistration is called after locking the project that owns the record.

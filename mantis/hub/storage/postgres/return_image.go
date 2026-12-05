@@ -12,7 +12,7 @@ import (
 )
 
 const returnRegistrationReceiptPredicate = "kind IN ('" + storage.RegistrationDecisionKind + "','" + storage.RegistrationSubmissionKind + "')"
-const returnRegistrationClaimReceiptPredicate = "kind='" + storage.RegistrationClaimKind + "'"
+const returnRegistrationClaimReceiptPredicate = "kind IN ('" + storage.RegistrationClaimKind + "','" + storage.DirectEnrollmentKind + "')"
 const returnCredentialRenewalReceiptPredicate = "kind='" + storage.CredentialRenewalKind + "'"
 const returnCredentialRevocationReceiptPredicate = "kind='" + storage.CredentialRevocationKind + "'"
 const returnProjectGrantReceiptPredicate = "kind='" + storage.ProjectGrantKind + "'"

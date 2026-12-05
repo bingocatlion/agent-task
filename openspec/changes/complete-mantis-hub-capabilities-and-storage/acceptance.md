@@ -5677,3 +5677,15 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 - 继续沿用主凭证回执的存储和加密格式。PostgreSQL 完整验收覆盖现有主凭证回执的写入失败回滚，以及 SQLite 与 PostgreSQL 的迁移往返。
 
 复现入口为 `TestLegacyRotationRecoversCommittedCredentialWithoutAnotherRotation`、`e2e/mantis/storage-contract.mjs` 的跨项目授权合同、`e2e/mantis/hub-independent-credentials.mjs` 和 TypeScript SDK 的立即轮换测试。其余写命令与企业通知由 2.2 和 2.3 跟踪。
+
+## 直接入驻回执与跨库验收
+
+2026-12-05（北京时间）。直接入驻允许 `request_id` 与独立 `proof`。备份和回迁保留原回执密文。邀请码消费、Agent 与首枚凭证、回执和 `agent_enrolled` 项目事件一同提交。
+
+- SQLite 在提交后断连，返回 `COMMIT_UNKNOWN`。使用原证明和请求 ID 经另一 Hub 取回同一身份、凭证及期限。无证明、换证明、换请求 ID、过了邀请码有效期及凭证被替换的请求均遭拒绝。同证明改名返回 `CONFLICT`。
+- SQLite 与 PostgreSQL 通过两 Hub 并发请求和 CLI 重试，唯一入驻事件未包含凭证。
+- PostgreSQL 拒绝写入回执后，邀请码仍未消费，Agent 和事件均未新增。SQLite → PostgreSQL → SQLite 往返后，两端生成的加密回执都能恢复原凭证与期限。
+- 同机三成员 MongoDB TLS 副本集完成 MongoDB → PostgreSQL → MongoDB 返回激活。两个后端签发的回执均可重放。错误证明仍被拒绝，再次冻结导出的归档通过源库验证。
+- 四库原生回归合同各 7 通过、0 失败、0 跳过。直接入驻专项覆盖 SQLite、PostgreSQL 和 MongoDB。ScyllaDB 待接入原生注册接口及回执。
+
+复现入口为 `TestDirectEnrollmentRecoversOnlyTheOriginalActiveCredential`、`TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections`、`e2e/mantis/hub-independent-credentials.mjs` 和 `e2e/mantis/mongodb-tls-fault.mjs`。

@@ -12,8 +12,10 @@ import (
 )
 
 type EnrollInput struct {
-	Code string `json:"code"`
-	Name string `json:"name"`
+	Code      string `json:"code"`
+	Name      string `json:"name"`
+	RequestID string `json:"request_id,omitempty"`
+	Proof     string `json:"proof,omitempty"`
 }
 type EnrollCode = storage.RuntimeIssuedEnrollment
 type PresenceInput struct {
@@ -178,6 +180,9 @@ func (s *Store) createEnrollment(ctx context.Context, actor Actor, in AgentInput
 func (s *Store) Enroll(ctx context.Context, in EnrollInput) (IssuedAgent, error) {
 	if !validOwnerKey(in.Code) {
 		return IssuedAgent{}, fault("UNAUTHORIZED", "Enrollment code is invalid or already used.")
+	}
+	if in.RequestID != "" || in.Proof != "" {
+		return s.enrollWithReceipt(ctx, in)
 	}
 	return inTx(ctx, s.db, func(tx *sql.Tx) (IssuedAgent, error) {
 		agent, err := consumeEnrollment(ctx, tx, in, false, s.now().UnixMilli())

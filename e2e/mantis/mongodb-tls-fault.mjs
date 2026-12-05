@@ -3424,6 +3424,21 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal(result.stdout, '')
     }
     const previous = process.env.MANTIS_MONGO_RETURN_SEAL_PREVIOUS_HUB
+    const seedDirectEnrollment = async (root, label) => {
+      const invite = await api(root, '/agents/enrollment', owner, {project, scope: 'read'})
+      const input = {code: invite.code, name: `${label} workstation`, request_id: `${label}-direct-enrollment`,
+        proof: randomBytes(32).toString('hex')}
+      const issued = await api(root, '/agents/enroll', '', input)
+      assert.ok(issued.agent_id && issued.token)
+      return {input, issued}
+    }
+    const verifyDirectEnrollment = async (root, {input, issued}) => {
+      const reply = await api(root, '/agents/enroll', '', input)
+      assert.equal(reply.agent_id, issued.agent_id)
+      assert.ok(reply.token === issued.token, 'Replayed enrollment returned a different credential')
+      assert.equal(reply.expires_at, issued.expires_at)
+      assert.equal((await api(root, '/agents/enroll', '', {...input, proof: randomBytes(32).toString('hex')}, 401)).code, 'UNAUTHORIZED')
+    }
     const filePinPath = '/memory/files/pin'
     const seedFilePin = async (root, machine) => {
       const file = {project, machine, logical_path: 'AGENTS.md'}
@@ -3654,6 +3669,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const source = await boot(previous ? 'auto' : 'audit', tenant, 'mongodb', sourceConfig, previous)
     const projectInput = {id: project, deps_unblock_on: 'done', request_id: previous ? undefined : 'return-seal-project-original'}
     const originalProject = await api(source, '/projects', owner, projectInput)
+    const mongoDirect = previous ? null : await seedDirectEnrollment(source, 'mongo-source')
     const mongoDeactivation = previous ? null : await seedDeactivation(source, 'mongo-source')
     const mongoRuleEdits = previous ? null : await seedRuleEdits(source, 'mongo-source')
     const mongoRunnerSettings = previous ? null : await seedRunnerSettings(source, 'mongo-source')
@@ -3691,6 +3707,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (mongoPlanControls) await verifyPlanControlReceipts(postgres, mongoPlanControls)
     const pgPlanControls = previous ? null : await seedPlanControlReceipts(postgres, 'postgres-native')
     const pgFilePin = previous ? null : await seedFilePin(postgres, 'postgres-native')
+    const pgDirect = previous ? null : await seedDirectEnrollment(postgres, 'postgres-native')
+    if (mongoDirect) await verifyDirectEnrollment(postgres, mongoDirect)
     const retiredBackup = previous ? null : {project, machine: 'postgres-native', logical_path: 'memory/retired.md',
       expected_version: 0, content: 'An older revision eligible for retention.', request_id: 'postgres-retired-file-backup'}
     if (pgFilePin) {
@@ -3825,6 +3843,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (priorCatalog) assert.deepEqual(await api(hub, '/rule-sets', owner, priorCatalogInput), priorCatalog)
     if (priorLiteral) assert.deepEqual(await api(hub, '/rules', owner, priorLiteralInput), priorLiteral)
     await verifyPostgresReturnCommands(hub, owner, project, seededCommands)
+    if (pgDirect) {
+      await verifyDirectEnrollment(hub, mongoDirect)
+      await verifyDirectEnrollment(hub, pgDirect)
+      console.log('MongoDB and PostgreSQL recovered both original direct enrollment credentials after activated return')
+    }
     if (pgFilePin) {
       await verifyFilePins(hub, [mongoFilePin, pgFilePin])
       await verifyPrunedBackup(hub, retiredBackup)

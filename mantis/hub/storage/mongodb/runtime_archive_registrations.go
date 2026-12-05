@@ -62,6 +62,9 @@ func (rows *mongoArchiveRows) validRegistrationReceipt(id receiptID, receipt sto
 	if !storage.ValidSHA256(receipt.CredentialFingerprint) {
 		return false
 	}
+	if id.Kind == storage.DirectEnrollmentKind {
+		return rows.validDirectEnrollmentReceipt(id, receipt)
+	}
 	if id.Kind == storage.RegistrationSubmissionKind {
 		digest, ok := strings.CutPrefix(id.Principal, "@invitation:")
 		invite, found := rows.enrollments[enrollmentID{Tenant: rows.tenant, Digest: digest}]
@@ -80,6 +83,20 @@ func (rows *mongoArchiveRows) validRegistrationReceipt(id receiptID, receipt sto
 	return id.Kind == storage.RegistrationClaimKind && found && record.Value.State == registrationClaimed && record.Value.Project == id.Scope.Project &&
 		receipt.Fingerprint == storage.RegistrationClaimReceiptFingerprint && known && !credential.OwnerKey && !token.Independent &&
 		token.Authority.Actor == id.Principal && token.Authority.Project == id.Scope.Project
+}
+
+func (rows *mongoArchiveRows) validDirectEnrollmentReceipt(id receiptID, receipt storage.Receipt) bool {
+	digest, ok := strings.CutPrefix(id.Principal, "@invitation:")
+	invite, found := rows.enrollments[enrollmentID{Tenant: rows.tenant, Digest: digest}]
+	if !ok || !found || invite.Approval || invite.Used == nil || invite.Project != id.Scope.Project {
+		return false
+	}
+	credential, known := rows.credentials[credentialID{Tenant: rows.tenant, Digest: receipt.CredentialFingerprint}]
+	token := credential.Token
+	agent, hasAgent := rows.agents[agentID{Tenant: rows.tenant, Actor: token.Authority.Actor}]
+	return known && !credential.OwnerKey && !token.Independent && token.Generation == 1 &&
+		token.Authority.Project == invite.Project && hasAgent && !agent.Owner && agent.Identity.Home == invite.Project &&
+		digestCredential(agent.Identity.Name) == receipt.Fingerprint
 }
 
 func (rows *mongoArchiveRows) validRegistrationDecisionReceipt(id receiptID, receipt storage.Receipt) bool {

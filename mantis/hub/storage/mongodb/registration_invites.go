@@ -79,6 +79,44 @@ func (s *Store) EnrollRuntimeAgent(ctx context.Context, in storage.RuntimeEnroll
 	return result.Actor, result.Expires, err
 }
 
+func (s *Store) EnrollRuntimeAgentWithReceipt(ctx context.Context, in storage.RuntimeDirectEnrollment) (storage.RuntimeRegistrationCredential, error) {
+	var zero storage.RuntimeRegistrationCredential
+	if !validEnrollmentCode(in.Code) {
+		return zero, invalidEnrollment()
+	}
+	if !validRegistrationSubject(in.Tenant, in.ID, in.Name) || !validEnrollmentCredential(in.Credential) ||
+		!identifier.MatchString(in.RequestID) || !storage.ValidSHA256(in.Proof) {
+		return zero, fault("VALIDATION", "Supply a valid Agent name, request ID and enrollment proof.")
+	}
+	return runTenantMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, func(ctx context.Context) (storage.RuntimeRegistrationCredential, error) {
+		invite, err := s.readRegistrationInvitation(ctx, in.RuntimeEnrollmentUse, false, true)
+		if err != nil {
+			return zero, err
+		}
+		key := storage.ProjectKey{Tenant: in.Tenant, Project: invite.Project}
+		return in.Record(ctx, invite.Project, invite.Scope, credentialReceipts{store: s, tenant: in.Tenant},
+			func(issued storage.RuntimeRegistrationCredential, digest string) (bool, error) {
+				if invite.Used == nil {
+					return false, nil
+				}
+				return s.registrationCredentialStillActive(ctx, key, issued.Actor.ID, invite.Scope, digest, invite.originalExpiry())
+			}, func() (storage.RuntimeRegistrationCredential, error) {
+				project, err := s.fenceLeaseProject(ctx, key)
+				if err != nil {
+					return zero, err
+				}
+				if err := s.consumeRegistrationInvitation(ctx, invite, project.LeaseClock); err != nil {
+					return zero, err
+				}
+				out, err := s.activateEnrolledAgent(ctx, project, in.ID, in.Name, invite.Scope, in.Credential)
+				if err != nil {
+					return zero, err
+				}
+				return out, s.appendLeaseEvent(ctx, &project, "", in.ID, "agent_enrolled", "active")
+			})
+	})
+}
+
 func (s *Store) activateEnrolledAgent(ctx context.Context, project projectState, id, name, scope, credential string) (storage.RuntimeRegistrationCredential, error) {
 	key := storage.ProjectKey{Tenant: project.ID.Tenant, Project: project.ID.Project}
 	draft := storage.RuntimeAgentDraft{ProjectKey: key, ID: id, Name: name, Scope: scope, Credential: credential}
@@ -148,6 +186,15 @@ func (s *Store) BeginRuntimeRegistration(ctx context.Context, in storage.Runtime
 
 // registrationInvitation resolves the project and obtains its primary-clock write fence.
 func (s *Store) registrationInvitation(ctx context.Context, in storage.RuntimeEnrollmentUse, approval, replay bool) (enrollmentDocument, projectState, error) {
+	invite, err := s.readRegistrationInvitation(ctx, in, approval, replay)
+	if err != nil {
+		return invite, projectState{}, err
+	}
+	project, err := s.fenceLeaseProject(ctx, storage.ProjectKey{Tenant: in.Tenant, Project: invite.Project})
+	return invite, project, err
+}
+
+func (s *Store) readRegistrationInvitation(ctx context.Context, in storage.RuntimeEnrollmentUse, approval, replay bool) (enrollmentDocument, error) {
 	var invite enrollmentDocument
 	id := enrollmentID{Tenant: in.Tenant, Digest: digestCredential(in.Code)}
 	filter := bson.D{{Key: "_id", Value: id}, {Key: "approval_required", Value: approval}}
@@ -156,17 +203,16 @@ func (s *Store) registrationInvitation(ctx context.Context, in storage.RuntimeEn
 	}
 	err := s.db.Collection(enrollmentCollection).FindOne(ctx, filter).Decode(&invite)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		return invite, projectState{}, invalidEnrollment()
+		return invite, invalidEnrollment()
 	}
 	if err != nil {
-		return invite, projectState{}, err
+		return invite, err
 	}
 	if invite.ID != id || invite.Approval != approval || !identifier.MatchString(invite.Project) ||
 		!validAgentScope(invite.Scope) || !invite.validTiming() {
-		return invite, projectState{}, errors.New("MongoDB registration invitation metadata has invalid coordinates")
+		return invite, errors.New("MongoDB registration invitation metadata has invalid coordinates")
 	}
-	project, err := s.fenceLeaseProject(ctx, storage.ProjectKey{Tenant: in.Tenant, Project: invite.Project})
-	return invite, project, err
+	return invite, nil
 }
 
 func (s *Store) consumeRegistrationInvitation(ctx context.Context, invite enrollmentDocument, now time.Time) error {

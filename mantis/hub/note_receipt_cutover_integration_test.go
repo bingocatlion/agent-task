@@ -99,6 +99,20 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil || sourceCredential.Token == "" {
 		t.Fatal(err)
 	}
+	const directProject = "cutover-direct-enrollment"
+	if _, err := live.CreateProject(ctx, owner, Project{ID: directProject}); err != nil {
+		t.Fatal(err)
+	}
+	directDraft := AgentInput{Project: directProject, Scope: "read"}
+	directInvite, err := live.CreateEnrollment(ctx, owner, directDraft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceDirect := EnrollInput{Code: directInvite.Code, Name: "SQLite workstation", Proof: strings.Repeat("a1", 32), RequestID: "source-direct-enrollment"}
+	sourceEnrolled, err := live.Enroll(ctx, sourceDirect)
+	if err != nil || sourceEnrolled.Token == "" {
+		t.Fatalf("SQLite direct enrollment failed: %v", err)
+	}
 	const renewalSeconds = 45 * 24 * 60 * 60
 	sourceRenew := RenewCredentialInput{LifetimeSeconds: renewalSeconds, RequestID: "source-credential-renewal"}
 	sourceRenewed, err := live.RenewCredentials(ctx, owner, sourceRegistration.ID, sourceRenew)
@@ -274,7 +288,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["registration_command_receipts"] != 2 {
 		t.Fatalf("missing imported registration receipt: %v", stage.Copied["registration_command_receipts"])
 	}
-	if stage.Copied["registration_claim_receipts"] != 1 {
+	if stage.Copied["registration_claim_receipts"] != 2 {
 		t.Fatalf("missing imported registration claim receipt: %v", stage.Copied["registration_claim_receipts"])
 	}
 	if stage.Copied["credential_renewal_receipts"] != 1 {
@@ -415,6 +429,8 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	assertRegistrationReceipt(t, replayedDecision, approved, err)
 	replayedClaim, err := runtime.ClaimRegistration(ctx, sourceClaim)
 	assertCutoverClaim(t, replayedClaim, sourceCredential, err)
+	replayedDirect, err := runtime.Enroll(ctx, sourceDirect)
+	assertCutoverClaim(t, replayedDirect, sourceEnrolled, err)
 	replayedRenewal, err := runtime.renewRuntimeCredential(ctx, pgOwner, sourceRegistration.ID, sourceRenew)
 	assertCutoverRenewal(t, replayedRenewal, sourceRenewed, err)
 	replayedRotation, err := runtime.rotateRuntimeCredential(ctx, pgOwner, sourceRotationAgent.ID, sourceRotation)
@@ -603,7 +619,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (
-		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation','faulted-project-creation','faulted-enrollment-issuance','faulted-agent-deactivation','faulted-rule-variables','faulted-rule-binding')
+		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-direct-enrollment','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation','faulted-project-creation','faulted-enrollment-issuance','faulted-agent-deactivation','faulted-rule-variables','faulted-rule-binding')
 		AND request_id NOT IN ('faulted-rule-override','faulted-rule-grant','faulted-legacy-binding')
 		AND NOT (request_id='faulted-checklist-import' AND kind='checklist-import'))`); err != nil {
 		t.Fatal(err)
@@ -762,6 +778,26 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	replayedClaim, err = runtime.ClaimRegistration(ctx, nativeClaim)
 	assertCutoverClaim(t, replayedClaim, nativeCredential, err)
+	nativeInvite, err := runtime.CreateEnrollment(ctx, pgOwner, directDraft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeDirect := EnrollInput{Code: nativeInvite.Code, Name: "PostgreSQL workstation", Proof: strings.Repeat("b2", 32), RequestID: "faulted-direct-enrollment"}
+	if got, err := runtime.Enroll(ctx, nativeDirect); err == nil || got.Token != "" {
+		t.Fatal("direct enrollment exposed a credential after its receipt was rejected")
+	}
+	var inviteRolledBack bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.agent_enrollments WHERE tenant_id=$1 AND code_hash=$2 AND used_at IS NULL)
+		AND NOT EXISTS(SELECT 1 FROM mantis.agents WHERE tenant_id=$1 AND name=$3)
+		AND (SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$4 AND kind='agent_enrolled')=1`,
+		tenant, hash(nativeInvite.Code), nativeDirect.Name, directProject).Scan(&inviteRolledBack); err != nil || !inviteRolledBack {
+		t.Fatalf("failed direct enrollment consumed the invitation or wrote an Agent or event: %v", err)
+	}
+	nativeDirect.RequestID = "native-direct-enrollment"
+	nativeEnrolled, err := runtime.Enroll(ctx, nativeDirect)
+	if err != nil || nativeEnrolled.Token == "" {
+		t.Fatalf("PostgreSQL direct enrollment failed: %v", err)
+	}
 	nativeRenew := RenewCredentialInput{LifetimeSeconds: renewalSeconds, RequestID: "faulted-renewal"}
 	if _, err := runtime.renewRuntimeCredential(ctx, pgOwner, nativeClaim.ID, nativeRenew); err == nil {
 		t.Fatal("injected renewal receipt failure unexpectedly succeeded")
@@ -1273,6 +1309,11 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	assertCutoverClaim(t, replayedClaim, sourceCredential, err)
 	replayedClaim, err = restored.ClaimRegistration(ctx, nativeClaim)
 	assertCutoverClaim(t, replayedClaim, nativeCredential, err)
+	replayedDirect, err = restored.Enroll(ctx, sourceDirect)
+	assertCutoverClaim(t, replayedDirect, sourceEnrolled, err)
+	replayedDirect, err = restored.Enroll(ctx, nativeDirect)
+	assertCutoverClaim(t, replayedDirect, nativeEnrolled, err)
+	t.Log("Direct enrollment receipts survived both directions; PostgreSQL receipt rejection rolled back the invitation, Agent and event")
 	replayedRenewal, err = restored.RenewCredentials(ctx, restoredOwner, sourceRegistration.ID, sourceRenew)
 	assertCutoverRenewal(t, replayedRenewal, sourceRenewed, err)
 	replayedRenewal, err = restored.RenewCredentials(ctx, restoredOwner, nativeClaim.ID, nativeRenew)

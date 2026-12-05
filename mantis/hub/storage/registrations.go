@@ -75,6 +75,7 @@ type RuntimeRegistrations interface {
 	CreateRuntimeEnrollment(context.Context, RuntimeEnrollmentDraft) (time.Time, error)
 	CreateRuntimeEnrollmentWithReceipt(context.Context, RuntimeEnrollmentIssuance) (RuntimeIssuedEnrollment, error)
 	EnrollRuntimeAgent(context.Context, RuntimeEnrollmentUse) (RuntimeActor, time.Time, error)
+	EnrollRuntimeAgentWithReceipt(context.Context, RuntimeDirectEnrollment) (RuntimeRegistrationCredential, error)
 	BeginRuntimeRegistration(context.Context, RuntimeRegistrationSubmission) (RegistrationReference, error)
 	ListRuntimeRegistrations(context.Context, ProjectKey, string) ([]RuntimeRegistration, error)
 	DecideRuntimeRegistration(context.Context, ProjectKey, string, RegistrationDecisionCommand) (RuntimeRegistration, error)

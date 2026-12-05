@@ -583,6 +583,8 @@ hub="$PWD/bin/mantis/mantis-hub"
 
 Agent B 在自己的主机使用 `MANTIS_ENROLL_CODE` 环境变量运行 `mantis-hub enroll -url https://hub.example -name 'Agent B'`。Agent Token 项目隔离，默认 30 天有效。通过 `rotate -id <agent_id>` 更换 Token，通过 `revoke -id <agent_id>` 撤销。签发结果中的 Token 只交给对应 Agent。
 
+需要在断连后恢复直接入驻时，首次调用前生成并在本机保存一个随机的 32 字节小写十六进制证明。将其放入 `MANTIS_REGISTRATION_PROOF`，并为 `mantis-hub enroll` 指定 `-registration-request-id`。HTTP 对应 `POST /agents/enroll` 的 `request_id` 和 `proof`。重试复用邀请码、名称、请求 ID 和证明，可在邀请码到期前取回仍有效的首次凭证。证明与邀请码同样需要保密。 [直接入驻回执验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#直接入驻回执与跨库验收)
+
 SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的 `POST /api/hub/v1/openspec/stages` 与 `POST /api/hub/v1/openspec/import/conflicts/review` 接受可选的 `request_id`。MCP 的 `start_openspec_stage` 与 `review_openspec_import_conflict` 使用相同字段。Owner 在应答丢失后以相同参数重试，可以取回原暂存 ID 或审核确认。同一命令复用 ID 并更改参数返回 `CONFLICT`。同一条冲突再次出现时，使用新 ID 发起审核。CLI 在单次大文件导入执行期间自动沿用原暂存请求 ID 重试。
 
 ScyllaDB 的 OpenSpec 分段导入使用 `MANTIS_CONTENT_KEY_FILE` 保护暂存、预览、原发布结果和冲突正文。执行冻结、封存与 PostgreSQL 接写时，保留原计划版本、待补传文件及两类回执。各环境分别配置源和目标内容密钥。[ScyllaDB 真库验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-openspec-分段导入与跨库接写)

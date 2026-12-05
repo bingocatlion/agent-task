@@ -64,6 +64,33 @@ async function cli(base, args) {
   return JSON.parse(stdout);
 }
 
+async function verifyRecoverableDirectEnrollment(first, second) {
+  const project = 'direct-enrollment-contract';
+  await call(first, '/projects', 'POST', { id: project, deps_unblock_on: 'done' });
+  const invitation = await call(first, '/agents/enrollment', 'POST', { project, scope: 'read' });
+  const proof = randomBytes(32).toString('hex');
+  const requestID = 'direct-enrollment-peer';
+  const input = { code: invitation.code, name: 'Fixture workstation', proof, request_id: requestID };
+  const [httpResult, peer] = await Promise.all([
+    call(first, '/agents/enroll', 'POST', input, ''),
+    call(second, '/agents/enroll', 'POST', input, ''),
+  ]);
+  assert.equal(peer.agent_id, httpResult.agent_id);
+  assert.ok(httpResult.token && peer.token === httpResult.token, 'Concurrent enrollment did not recover the original credential');
+  const { stdout } = await execute(binary, ['enroll', '-name', input.name, '-registration-request-id', requestID, '-url', second], {
+    env: { ...env, MANTIS_ENROLL_CODE: invitation.code, MANTIS_REGISTRATION_PROOF: proof }, timeout: 5000,
+  });
+  const command = JSON.parse(stdout);
+  assert.ok(command.token === httpResult.token, 'CLI did not recover the original credential');
+  assert.equal(command.expires_at, httpResult.expires_at);
+  const invalid = await call(second, '/agents/enroll', 'POST', { ...input, proof: randomBytes(32).toString('hex') }, '', 401);
+  assert.equal(invalid.code, 'UNAUTHORIZED');
+  const events = await call(second, `/projects/${project}/events`);
+  assert.equal(events.items.filter(event => event.kind === 'agent_enrolled').length, 1);
+  assert.ok(!JSON.stringify(events).includes(httpResult.token), 'Audit exposed the issued credential');
+  console.log('Direct enrollment recovered one original credential across concurrent Hub requests and the CLI.');
+}
+
 async function stream(base, token, cursor, project = 'demo') {
   const response = await fetch(base + '/api/hub/v1/projects/' + encodeURIComponent(project) + '/events/stream?after=' + cursor, {
     headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(5000),
@@ -1264,6 +1291,7 @@ try {
   const primary = await call(first, '/agents', 'POST', { project: 'demo', name: 'Working Agent', scope: 'write' });
   const other = await call(first, '/agents', 'POST', { project: 'demo', name: 'Other Agent', scope: 'read' });
   await verifyAdminTools(first, second, primary.token, other.token);
+  await verifyRecoverableDirectEnrollment(first, second);
   const root = '/agents/' + primary.agent_id;
   const path = root + '/credentials';
   const [one, two] = await Promise.all([

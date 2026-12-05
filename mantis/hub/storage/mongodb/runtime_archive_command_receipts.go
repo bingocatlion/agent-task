@@ -70,7 +70,7 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 	case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
 		storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.AgentDeactivationKind:
 		return collectArchiveRow(raw, rows.credentialReceipts, func(row taskResultReceipt) receiptID { return row.ID })
-	case storage.RegistrationSubmissionKind, storage.RegistrationDecisionKind, storage.RegistrationClaimKind:
+	case storage.RegistrationSubmissionKind, storage.RegistrationDecisionKind, storage.RegistrationClaimKind, storage.DirectEnrollmentKind:
 		return collectArchiveRow(raw, rows.registrationReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case "create-task", "edit-task", "reorder-task", "dependency_added", "dependency_removed", releaseTaskCommand,
 		storage.TaskNoteCommand, storage.TaskCheckpointCommand, storage.PostgresCheckpointReceiptKind, storage.TaskHeartbeatCommand, reviewKind, handoffKind,

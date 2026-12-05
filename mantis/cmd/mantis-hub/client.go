@@ -149,7 +149,7 @@ func command(ctx context.Context, name string, args []string) error {
 	reviewRequest := flags.String("review-request-id", "", "Stable request ID for retrying a review")
 	linkRequest := flags.String("repository-request-id", "", "Stable request ID for retrying a repository link")
 	projectRequest := flags.String("project-request-id", "", "Stable request ID for retrying project creation")
-	registrationRequest := flags.String("registration-request-id", "", "Stable request ID for retrying enrollment issuance or a registration submission, decision or claim")
+	registrationRequest := flags.String("registration-request-id", "", "Stable request ID for retrying enrollment issuance, redemption or registration")
 	credentialRequest := flags.String("credential-request-id", "", "Stable request ID for retrying credential issuance, rotation, renewal or revocation")
 	agentRequest := flags.String("agent-request-id", "", "Stable request ID for retrying Agent creation or deactivation")
 	if err := flags.Parse(args); err != nil {
@@ -180,7 +180,12 @@ func command(ctx context.Context, name string, args []string) error {
 		if *code == "" {
 			*code = os.Getenv("MANTIS_ENROLL_CODE")
 		}
-		err = c.call(ctx, http.MethodPost, "/agents/enroll", hub.EnrollInput{Code: *code, Name: *agentName}, &result)
+		input := hub.EnrollInput{Code: *code, Name: *agentName, RequestID: *registrationRequest}
+		if input.RequestID != "" {
+			input.Proof = os.Getenv("MANTIS_REGISTRATION_PROOF")
+		}
+		c.token = ""
+		err = c.call(ctx, http.MethodPost, "/agents/enroll", input, &result)
 	case "register":
 		if *code == "" {
 			*code = os.Getenv("MANTIS_ENROLL_CODE")

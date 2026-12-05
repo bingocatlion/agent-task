@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -87,31 +88,42 @@ func (s *Store) replayRegistrationClaim(ctx context.Context, projectKey storage.
 	if !found {
 		return empty, registrationUnavailable()
 	}
-	// Order the credential, Agent and grant fences before the project, as in credential rotation.
-	token := credentialID{Tenant: projectKey.Tenant, Digest: receipt.CredentialFingerprint}
-	authority := storage.WithCredentialRequestChannel(storage.WithCredentialOperation(ctx, storage.CredentialOperation{}), storage.CredentialChannelREST)
-	actor, err := lookupRuntimeActorByDigest(authority, token, projectKey.Project, s.fence, false)
-	if lostAuthority(err) || (err == nil && (actor.Owner || actor.Reviewer || actor.ID != item.ID.Registration || actor.Scope != item.Value.Scope)) {
-		return empty, registrationUnavailable()
-	}
+	active, err := s.registrationCredentialStillActive(ctx, projectKey, item.ID.Registration, item.Value.Scope, receipt.CredentialFingerprint, item.Value.Expires)
 	if err != nil {
 		return empty, err
+	}
+	if !active {
+		return empty, registrationUnavailable()
+	}
+	return storage.OpenRegistrationClaim(in.Proof, key, receipt)
+}
+
+func (s *Store) registrationCredentialStillActive(ctx context.Context, projectKey storage.ProjectKey, agent, scope, digest string, until time.Time) (bool, error) {
+	// Order the credential, Agent and grant fences before the project, as in credential rotation.
+	token := credentialID{Tenant: projectKey.Tenant, Digest: digest}
+	authority := storage.WithCredentialRequestChannel(storage.WithCredentialOperation(ctx, storage.CredentialOperation{}), storage.CredentialChannelREST)
+	actor, err := lookupRuntimeActorByDigest(authority, token, projectKey.Project, s.fence, false)
+	if lostAuthority(err) || (err == nil && (actor.Owner || actor.Reviewer || actor.ID != agent || actor.Scope != scope)) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	project, err := s.fenceLeaseProject(ctx, projectKey)
 	if err != nil {
-		return empty, err
+		return false, err
 	}
-	if !item.Value.Expires.After(project.LeaseClock) {
-		return empty, registrationUnavailable()
+	if !until.After(project.LeaseClock) {
+		return false, nil
 	}
 	latest, err := s.latestPrimaryCredential(ctx, agentID{Tenant: token.Tenant, Actor: actor.ID}, projectKey.Project)
-	if errors.Is(err, mongo.ErrNoDocuments) || (err == nil && !currentRegistrationCredential(latest, token, project)) {
-		return empty, registrationUnavailable()
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return false, nil
 	}
 	if err != nil {
-		return empty, err
+		return false, err
 	}
-	return storage.OpenRegistrationClaim(in.Proof, key, receipt)
+	return currentRegistrationCredential(latest, token, project), nil
 }
 
 func currentRegistrationCredential(latest credentialDocument, original credentialID, project projectState) bool {

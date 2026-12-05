@@ -1163,6 +1163,10 @@ PostgreSQL 16.15 通过 TLS 1.3 连接。向回执写入注入故障后，仍只
 
 [OpenSpec 注册申请验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#agent-注册申请提交回执)
 
+## Agent 直接入驻回执
+
+客户端首次提交前保存请求 ID 和随机证明。提交后响应丢失时，原请求可以恢复仍有效的首枚凭证。 [直接入驻回执验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#直接入驻回执与跨库验收)
+
 ## Agent 注册领证回执
 
 2026-12-02（北京时间）。`TestClaimRegistration_ReconcilesLostReplyAndRejectsRetiredCredentials` 首次运行时在真实 SQLite 事务提交后只收到 `unexpected EOF`。修正后返回 `COMMIT_UNKNOWN`，响应无凭证。拿原证明与请求 ID 重试得到原凭证和原到期时间，只有一条领取事件。错误证明、改变请求 ID 和登记到期都被拒绝。轮换宽限内，旧凭证仍可认证，旧领证请求返回冲突。回执正文中的凭证受 AES-GCM 保护。

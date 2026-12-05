@@ -39,6 +39,12 @@ func RegistrationInvitationProject(ctx context.Context, tx *sql.Tx, digest strin
 	return project, err
 }
 
+func ReadDirectEnrollment(ctx context.Context, tx *sql.Tx, digest string, at int64) (project, scope string, used bool, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT project,scope,used IS NOT NULL FROM enrollments
+		WHERE code_hash=? AND approval_required=0 AND expires>?`, digest, at).Scan(&project, &scope, &used)
+	return
+}
+
 // InsertPendingRegistration records a reference and proof digest in the submission transaction.
 func InsertPendingRegistration(ctx context.Context, tx *sql.Tx, id, project, name, scope, proofDigest string, now, expires int64) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO agent_registrations(id,project,name,scope,proof_hash,state,created,expires,updated)

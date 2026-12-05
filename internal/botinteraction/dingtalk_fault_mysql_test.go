@@ -95,10 +95,17 @@ func newDTGateway(t *testing.T) *dtGateway {
 		if err != nil {
 			return
 		}
+		respond := c.PingHandler()
+		c.SetPingHandler(func(data string) error {
+			g.mu.Lock()
+			silent := g.silent
+			g.mu.Unlock()
+			if silent {
+				return nil
+			}
+			return respond(data)
+		})
 		g.mu.Lock()
-		if g.silent {
-			c.SetPingHandler(func(string) error { return nil })
-		}
 		g.conn = c
 		g.conns++
 		g.mu.Unlock()
@@ -153,7 +160,8 @@ func newDTGateway(t *testing.T) *dtGateway {
 		}
 		fmt.Fprint(w, "答复："+text)
 	})
-	g.srv = httptest.NewServer(mux)
+	g.srv = httptest.NewUnstartedServer(mux)
+	g.srv.Start()
 	return g
 }
 
@@ -340,7 +348,6 @@ func TestDingTalkFaultMySQL(t *testing.T) {
 	g.silent = true
 	old := g.conn
 	g.mu.Unlock()
-	old.SetPingHandler(func(string) error { return nil })
 	time.Sleep(3 * time.Second)
 	g.writeMu.Lock()
 	_ = old.WriteMessage(websocket.TextMessage, []byte(`{"type":"SYSTEM","headers":{"topic":"ping","messageId":"late"}}`))

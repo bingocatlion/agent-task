@@ -1861,6 +1861,8 @@ python3 e2e/mantis/desktop-monitor.py mantis/web/src-tauri/target/debug/bundle/m
 
 受控渠道验收保留协议与数据库证据。真实企业接收人的新通知送达仍由 2.3 跟踪。
 
+MySQL 8.4.13 真库复验通过。固定 ARM64 镜像摘要并核对配置及各层 SHA-256。`TestMySQLStageGPushAndDrafts` 在 Go 竞态检测下验证目标切换、待发队列和旧发送凭证。`TestDingTalkFaultMySQL` 首轮发现测试网关启动与心跳处理器切换时的两处竞态。修正夹具后，重复投递、数据库阻塞、静默连接和迟到帧、发送中止后的人工补发、会话链接过期五个场景均通过竞态检测。钉钉使用受控测试网关，真实企业接收人的送达回执仍待复验。
+
 通知、存储和渠道包测试，以及相关 HTTP 竞态测试通过。平台 build、vet、变更范围 lint 和 OpenSpec 严格校验通过。全仓测试另有浏览器、部署和运行环境失败。部署的四个失败已在变更前的提交复现，定向通知验收使用临时实例独立通过。
 
 ## 显式任务笔记回执

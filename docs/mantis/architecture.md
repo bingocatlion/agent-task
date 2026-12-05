@@ -195,13 +195,13 @@ Hub 按任务命令、身份、文档和项目事件划分存储边界。任务�
 
 | 后端 | 使用范围 | 真库证据与发布条件 |
 |---|---|---|
-| SQLite | Hub 桌面和单实例默认 | 已通过双机 Agent 接力、审核和回写，以及备份恢复。发布仍执行四库报告门禁。[双机与缩时验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#双机接力与租约计时) |
+| SQLite | Hub 桌面和单实例默认 | 已通过双机 Agent 接力、审核和回写，以及备份恢复。macOS arm64 Release 安装包已验收空库安装、SQL 009 到 056 自动升级和重启审计。[桌面安装与迁移](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#macos-release-安装包与启动迁移) |
 | PostgreSQL | Hub 团队多实例候选 | TLS、独立数据库角色、备份恢复和 SQLite 迁移往返已实测。跨主机容量尚未通过。[跨主机容量](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-跨主机容量复验) |
 | MongoDB | Hub 副本集适配器，待团队拓扑验收 | 同机三成员通过合同与 PostgreSQL 双向迁移。已验证源库封存、目标独占接写及部分命令重放。还需扩展重放并验证跨主机拓扑与负载。[接写后重放](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-接写后命令重放) |
 | ScyllaDB | Hub 适配器，待团队拓扑验收 | 同机三成员通过七项 HTTP 合同。仍需完成全量业务验证，热点写入延迟需要达到目标。[热点与 quorum 复核](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单批量发布与-quorum-复核) |
 | MySQL | Mantis 执行平台标准数据库 | 沿用执行平台独立的部署和迁移流程。 |
 
-每个 Hub 后端维护独立迁移版本和索引定义，测试空库与上一版本升级。发布门禁校验同一提交和平台运行的四库报告，核对实际引擎、版本、拓扑及通过、失败和跳过数。[报告门禁](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#四库报告发布门禁)
+每个 Hub 后端维护独立迁移版本和索引定义，测试空库与上一版本升级。发布门禁校验同一提交和平台运行的四库基础报告及 MongoDB 认证和多数派恢复报告，核对实际引擎、版本、拓扑及通过、失败和跳过数。[报告门禁](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-认证与多数派恢复发布门禁)
 
 Mantis 执行平台的标准部署沿用上游 MySQL。去掉整个平台的 MySQL 要移植账号、项目、凭证、运行和观测等模块，同时替换安装脚本及专用 SQL。迁移通过停写或可核对的切换窗口做导出、导入与核验。回滚以切换前的快照和明确的数据回放范围为准。
 

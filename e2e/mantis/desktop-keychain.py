@@ -25,21 +25,23 @@ def stop(process):
             process.wait(timeout=4)
 
 
-def launch(binary, data, log):
+def launch(binary, data, log, *, wait_for_webview=True, fixture_env=None):
     with log.open("w") as stream:
         process = subprocess.Popen(
             [binary], stdout=stream, stderr=stream, start_new_session=True,
-            env={**os.environ, "MANTIS_DESKTOP_DATA_DIR": str(data)},
+            env={**(os.environ if fixture_env is None else fixture_env), "MANTIS_DESKTOP_DATA_DIR": str(data)},
         )
     try:
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline and process.poll() is None:
             content = log.read_text(errors="replace")
             addresses = re.findall(r"Hub listening address=(127\.0\.0\.1:\d+)", content)
-            if addresses and "Mantis desktop connected to the local Hub" in content:
+            if addresses and (not wait_for_webview or "Mantis desktop connected to the local Hub" in content):
                 return process, "http://" + addresses[-1]
             time.sleep(0.2)
-        raise RuntimeError("The debug bundle did not connect its WebView to the Hub")
+        if wait_for_webview:
+            raise RuntimeError("The debug bundle did not connect its WebView to the Hub")
+        raise RuntimeError("The application bundle did not start its packaged Hub")
     except BaseException:
         stop(process)
         raise

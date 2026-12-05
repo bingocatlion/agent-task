@@ -6023,3 +6023,19 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 对照记录的 CAS 汇总覆盖三个协调器的采样窗口。完整对照的配对 p95 下降约 14–21%。候选 A 的 CAS 写比基线 A 多 493 次，首组未完成的对照也有尾延迟波动。采用通过真库授权、维护栅栏及回执验证的稳定头鉴权路径。50 ms 写入门槛与生产跨主机拓扑继续验收。
 
 复现入口为 `TestLiveScyllaTenantTransportAuthenticationValidatesFreshAuthority` 及 `e2e/mantis/scylladb-team-atomicity.sh --compare-hotspot <基线二进制> <报告目录>`。Mantis Go 全量测试、构建、vet、存储竞态与带集成标签的变更 lint 通过。
+
+## macOS Release 安装包与启动迁移
+
+2026-12-06（北京时间）。从本地源码 `3e5c782f7b278ad50013f8e0820fca933bd0493b` 构建 Mantis 0.1.0 的 arm64 Release 应用。该源码对应已交付的 `man/main` 提交 `79e2ec0e26ec2685a6e61ccb7296414818640c58`。使用 ad hoc 签名，在 macOS 27.2.1 挂载只读 DMG，复制应用到隔离安装位置并退出镜像，核对整个应用签名后启动。子进程 PATH 限为 `/usr/bin:/bin`。
+
+| 安装包验收 | 实测结果 |
+| --- | --- |
+| 空库首次启动 | 包内 Hub 自动启动。SQLite 版本和目标均为 SQL 056，56 条记录的文件名、SHA-256 与迁移目录一致。新建独立 Keychain 凭证。健康检查及包内管理界面返回成功，无凭证 API 被拒。 |
+| SQL 009 升级 | 在原捕获样本上启动应用，自动升级至 SQL 056。保留原 9 条账本、原任务状态和新建数据。原访问令牌从隔离文件迁入 Keychain，原令牌仍能访问。 |
+| 重启及校验值异常 | 重启保持 56 条账本的版本、摘要和记录时间，旧项目和新增项目可读。篡改隔离库的第 1 条摘要后，包内 `db-status` 与桌面启动使用的 `init` 均拒绝，其他账本记录保持。 |
+| 管理界面 | 用 Release 包内 Hub 与静态资源运行 Chromium，验证 MUI 看板、审核、规则、权限撤销与离线恢复。同源 Debug 应用原生 WebView 完成 Hub 连接和 Keychain 迁移。 |
+| 独立 Hub 安装包 | `make mantis-package` 输出 macOS arm64 压缩包。解包核对 Web、数据库运维手册、PostgreSQL 分权脚本和许可。包内命令初始化 SQLite 并审计 SQL 056，无待执行迁移。 |
+
+DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c10`。独立 Hub 压缩包 SHA-256 为 `92a95fef6135c24ac31a20ec223d66b53551b23c0d0f2f8d0c9959481bbe7263`。本地签名未经过 Apple 公证。跨平台安装及托管发布条件继续由 8.6 跟踪。
+
+复验入口为 `make mantis-package-desktop`、`python3 e2e/mantis/desktop-package.py <已安装的 Mantis.app>` 和 `e2e/mantis/hub-realtime-ui.mjs`。

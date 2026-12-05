@@ -129,6 +129,16 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 			out.RuleEditReceipts = append(out.RuleEditReceipts, storage.RuntimeArchiveReceipt{CommandKey: key, Receipt: receipt})
 			continue
 		}
+		if storage.IsRunnerSettingsReceipt(family) {
+			project, request, _ := strings.Cut(coordinate, "/")
+			key := storage.CommandKey{Project: project, Principal: "@owner", Kind: family, RequestID: request}
+			receipt, err := decodeArchiveValue[storage.Receipt](body)
+			if err != nil || projects[project] == nil || storage.ValidateRunnerSettingsReceipt(key, receipt) != nil {
+				return empty, ErrNodeIntegrity
+			}
+			out.RunnerReceipts = append(out.RunnerReceipts, storage.RuntimeArchiveReceipt{CommandKey: key, Receipt: receipt})
+			continue
+		}
 		if storage.IsRuleCatalogReceipt(family) {
 			ruleRecords[key] = body
 			continue
@@ -273,6 +283,9 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 	slices.SortFunc(out.RuleEditReceipts, func(a, b storage.RuntimeArchiveReceipt) int {
 		return cmp.Or(cmp.Compare(a.Project, b.Project), cmp.Compare(a.Principal, b.Principal),
 			cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.RequestID, b.RequestID))
+	})
+	slices.SortFunc(out.RunnerReceipts, func(a, b storage.RuntimeArchiveReceipt) int {
+		return cmp.Or(cmp.Compare(a.Project, b.Project), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.RequestID, b.RequestID))
 	})
 	for _, prior := range out.RuleEditReceipts {
 		if prior.Principal != "@owner" && authorityRecords["agent/"+prior.Principal] == nil {

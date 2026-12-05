@@ -77,6 +77,7 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 			storage.ProjectCreationKind, storage.EnrollmentIssuanceKind,
 			storage.AgentDeactivationKind,
 			storage.RuleBindingWriteKind, storage.RuleVariablesWriteKind, storage.RuleGrantWriteKind, storage.RuleOverrideWriteKind, storage.LegacyRuleBindingKind,
+			storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind,
 		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^" + storage.ChecklistImportPartPrefix}}},
@@ -112,7 +113,7 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 				return mongoReturnDataReceipt{}, err
 			}
 			counts[name]++
-		} else if storage.IsChecklistImportReceiptKind(id.Kind) || storage.IsProvisioningReceiptKind(id.Kind) || storage.IsRuleProjectEditReceipt(id.Kind) {
+		} else if storage.IsChecklistImportReceiptKind(id.Kind) || storage.IsProvisioningReceiptKind(id.Kind) || storage.IsRuleProjectEditReceipt(id.Kind) || storage.IsRunnerSettingsReceipt(id.Kind) {
 			if _, found := rows.projects[id.Scope]; !found {
 				var project archivedMongoProject
 				if err := s.findMongoReturnReceiptReference(ctx, projectCollection, id.Scope, &project); err != nil {
@@ -126,6 +127,11 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 					return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL provisioning receipt is inconsistent: "+err.Error())
 				}
 				counts["provisioning_receipts"]++
+			case storage.IsRunnerSettingsReceipt(id.Kind):
+				if err := storage.ValidateRunnerSettingsReceipt(item.CommandKey, item.Receipt); err != nil {
+					return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL Runner settings receipt is inconsistent: "+err.Error())
+				}
+				counts["runner_settings_receipts"]++
 			case storage.IsRuleProjectEditReceipt(id.Kind):
 				if err := storage.ValidateRuleProjectEditReceipt(item.CommandKey, item.Receipt); err != nil {
 					return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL rule edit receipt is inconsistent: "+err.Error())

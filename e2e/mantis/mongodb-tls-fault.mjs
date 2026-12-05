@@ -3479,6 +3479,32 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.deepEqual(await api(root, path, owner), before)
       assert.equal((await api(root, snapshot, owner)).event_cursor, cursor)
     }
+    const seedRunnerSettings = async (root, label) => {
+      const worker = await api(root, '/agents', owner, {project, name: label + ' Runner settings worker', scope: 'write'})
+      const input = {project, base_url: 'https://runner.example', platform_project: 'testing', workflow_id: label + '-workflow',
+        runner_id: label + '-initial', enabled: true, request_id: label + '-runner-binding'}
+      const binding = await api(root, '/dispatches/bindings', owner, input)
+      const policy = {project, binding_id: binding.id, agent_id: worker.agent_id, enabled: true, request_id: label + '-runner-policy'}
+      const originalPolicy = await api(root, '/dispatches/auto-policy', owner, policy)
+      await api(root, '/dispatches/auto-policy', owner, {project, enabled: false})
+      const current = await api(root, '/dispatches/bindings', owner, {...input, runner_id: label + '-later', request_id: undefined})
+      return {worker, input, binding, policy, originalPolicy, current}
+    }
+    const verifyRunnerSettings = async (root, task, saved) => {
+      const snapshot = `/projects/${project}/snapshot`
+      const policy = `/projects/${project}/dispatch-auto`
+      const dispatch = `/projects/${project}/tasks/${task.id}/dispatch`
+      const cursor = (await api(root, snapshot, owner)).event_cursor
+      const current = await api(root, policy, owner)
+      assert.equal(current.enabled, false)
+      assert.deepEqual(await api(root, '/dispatches/bindings', owner, saved.input), saved.binding)
+      assert.deepEqual(await api(root, '/dispatches/auto-policy', owner, saved.policy), saved.originalPolicy)
+      assert.equal((await api(root, '/dispatches/bindings', owner, {...saved.input, runner_id: 'wrong-runner'}, 409)).code, 'CONFLICT')
+      assert.equal((await api(root, '/dispatches/auto-policy', owner, {...saved.policy, enabled: false}, 409)).code, 'CONFLICT')
+      assert.deepEqual(await api(root, policy, owner), current)
+      assert.deepEqual((await api(root, dispatch, saved.worker.token)).targets.find(item => item.id === saved.current.id), saved.current)
+      assert.equal((await api(root, snapshot, owner)).event_cursor, cursor)
+    }
     const backupKey = join(work, 'return-seal-backup-key.json')
     writeFileSync(backupKey, JSON.stringify({active: 'archive', keys: {archive: randomBytes(32).toString('base64')}}), {mode: 0o600})
     const sourceConfig = previous ? {...config, MANTIS_MONGODB_DATABASE: 'mantis_return_source_bson_029',
@@ -3488,6 +3514,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const originalProject = await api(source, '/projects', owner, projectInput)
     const mongoDeactivation = previous ? null : await seedDeactivation(source, 'mongo-source')
     const mongoRuleEdits = previous ? null : await seedRuleEdits(source, 'mongo-source')
+    const mongoRunnerSettings = previous ? null : await seedRunnerSettings(source, 'mongo-source')
     const taskInput = {project, title: 'Preserve one task across both transfers', request_id: 'return-seal-task'}
     const originalTask = await api(source, '/tasks/create', owner, taskInput)
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'begin', '-operation', operation, '-epoch', '1'], sourceConfig, previous)
@@ -3500,15 +3527,20 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     run(['db-mongo-activate', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     const postgres = await boot('audit', tenant, 'postgres', config, previous)
     const previousPostgresVersion = previous ? run(['db-status', '-driver', 'postgres'], config, previous).version : null
-    const priorCatalogInput = previousPostgresVersion === 54 ?
+    const priorCatalogInput = previousPostgresVersion >= 54 ?
       {slug: 'catalog-with-frozen-receipt', name: 'Catalog with frozen receipt', request_id: 'catalog-before-legacy-upgrade'} : null
     const priorCatalog = priorCatalogInput ? await api(postgres, '/rule-sets', owner, priorCatalogInput) : null
+    const priorLiteralInput = previousPostgresVersion === 55 ?
+      {slug: 'legacy-with-frozen-receipt', body: 'Keep an existing literal receipt.', request_id: 'legacy-before-runner-receipts'} : null
+    const priorLiteral = priorLiteralInput ? await api(postgres, '/rules', owner, priorLiteralInput) : null
     const nativeInviteInput = {project, scope: 'read', request_id: 'return-seal-native-enrollment'}
     const nativeInvite = previous ? null : await api(postgres, '/agents/enrollment', owner, nativeInviteInput)
     if (mongoDeactivation) await verifyDeactivation(postgres, mongoDeactivation)
     const pgDeactivation = previous ? null : await seedDeactivation(postgres, 'postgres-native')
     if (mongoRuleEdits) await verifyRuleEdits(postgres, mongoRuleEdits)
     const pgRuleEdits = previous ? null : await seedRuleEdits(postgres, 'postgres-native')
+    if (mongoRunnerSettings) await verifyRunnerSettings(postgres, originalTask, mongoRunnerSettings)
+    const pgRunnerSettings = previous ? null : await seedRunnerSettings(postgres, 'postgres-native')
     const seededCommands = await seedPostgresReturnCommands(postgres, owner, project, originalTask)
     const returnFlags = ['-id', 'seal-return-to-mongo', '-target-id', staged.target_id]
     const expected = epoch => [...returnFlags, '-expected-epoch', String(epoch)]
@@ -3517,6 +3549,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const inspect = ['db-mongo-return-inspect', ...expected(version)]
     const original = run(inspect, config, previous)
     if (priorCatalog) assert.equal(original.rows.rule_catalog_receipts, 1)
+    if (priorLiteral) assert.equal(original.rows.legacy_rule_publish_receipts, 1)
     const reserve = ['db-mongo-return-reserve', ...expected(version), '-expected-sha256', original.source_sha256]
     const targets = ['a', 'b'].map(suffix => ({...config, MANTIS_MONGODB_DATABASE: 'mantis_return_seal_' + suffix,
       MANTIS_GRAPH_BLOB_DIR: graphStore('return-seal-mongo-graphs-' + suffix)}))
@@ -3534,7 +3567,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     })
     if (previous) {
       const oldStatus = run(['db-status', '-driver', 'postgres'], config, previous)
-      assert.ok([52, 53, 54].includes(oldStatus.version))
+      assert.ok([52, 53, 54, 55].includes(oldStatus.version))
       assert.equal(oldStatus.version, original.schema_version)
       call(['init', '-driver', 'postgres'])
       const upgraded = run(['db-status', '-driver', 'postgres'])
@@ -3629,6 +3662,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const hub = await boot('audit', tenant, 'mongodb', target)
     assert.deepEqual(await api(hub, '/tasks/create', owner, taskInput), originalTask)
     if (priorCatalog) assert.deepEqual(await api(hub, '/rule-sets', owner, priorCatalogInput), priorCatalog)
+    if (priorLiteral) assert.deepEqual(await api(hub, '/rules', owner, priorLiteralInput), priorLiteral)
     await verifyPostgresReturnCommands(hub, owner, project, seededCommands)
     if (pgDeactivation) {
       await verifyDeactivation(hub, mongoDeactivation)
@@ -3639,6 +3673,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       await verifyRuleEdits(hub, mongoRuleEdits)
       await verifyRuleEdits(hub, pgRuleEdits)
       console.log('MongoDB and PostgreSQL preserved legacy publication and pin receipts alongside rule catalog and project rule receipts')
+    }
+    if (pgRunnerSettings) {
+      await verifyRunnerSettings(hub, originalTask, mongoRunnerSettings)
+      await verifyRunnerSettings(hub, originalTask, pgRunnerSettings)
+      console.log('MongoDB and PostgreSQL preserved historical Runner settings receipts without re-enabling the current disabled policy')
     }
     if (nativeInvite) {
       const before = await api(hub, `/projects/${project}/snapshot`, owner)

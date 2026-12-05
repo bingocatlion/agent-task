@@ -87,6 +87,7 @@ func automaticDispatchCommand(ctx context.Context, args []string) error {
 	binding := flags.String("binding", "", "Exact enabled binding ID")
 	agent := flags.String("agent", "", "Active project Agent ID")
 	action := flags.String("action", "status", "Read status, enable, or disable automatic dispatch")
+	request := flags.String("request-id", "", "Stable request ID for this configuration change")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -103,7 +104,7 @@ func automaticDispatchCommand(ctx context.Context, args []string) error {
 	case "status":
 		err = client.call(ctx, "GET", "/projects/"+url.PathEscape(*project)+"/dispatch-auto", nil, &result)
 	case "enable", "disable":
-		in := hub.AutoDispatchPolicy{Project: *project, BindingID: *binding, AgentID: *agent, Enabled: *action == "enable"}
+		in := hub.AutoDispatchPolicy{Project: *project, BindingID: *binding, AgentID: *agent, Enabled: *action == "enable", RequestID: *request}
 		err = client.call(ctx, "POST", "/dispatches/auto-policy", in, &result)
 	default:
 		return errors.New("use -action status, enable, or disable")

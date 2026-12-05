@@ -143,37 +143,39 @@ func (s *TenantStore) PutRunnerBinding(ctx context.Context, key storage.ProjectK
 		!storage.ValidRuntimeIdentifier(input.PlatformProject) || !storage.ValidRuntimeIdentifier(input.WorkflowID) || !storage.ValidRuntimeIdentifier(input.RunnerID) {
 		return empty, runtimeFault("VALIDATION", "Supply a project, platform URL, workflow and Runner.")
 	}
-	return runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.DispatchBinding, error) {
+	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.DispatchBinding, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, credential)
 		if err != nil {
 			return empty, err
 		}
-		in := input
-		in.ID = runnerBindingID(in.BaseURL, in.PlatformProject, in.WorkflowID)
-		prior, found, err := readRunnerBinding(ctx, tx.snapshot, key.Project, in.ID)
-		if err != nil {
-			return empty, err
-		}
-		if found && prior.RunnerID == in.RunnerID && prior.Enabled == in.Enabled {
-			return prior, nil
-		}
-		if prior.Version == math.MaxInt {
-			return empty, ErrNodeIntegrity
-		}
-		in.Version = prior.Version + 1
-		if !found {
-			if err := tx.updateRunnerDirectory(ctx, runnerBindingDirectory(key.Project), in.ID, false); err != nil {
+		return input.Record(ctx, credentialReceipts{tx}, func(in storage.DispatchBinding) (storage.DispatchBinding, error) {
+			in.ID = runnerBindingID(in.BaseURL, in.PlatformProject, in.WorkflowID)
+			prior, found, err := readRunnerBinding(ctx, tx.snapshot, key.Project, in.ID)
+			if err != nil {
 				return empty, err
 			}
-		}
-		if err := tx.put(runnerBindingKey(key.Project, in.ID), in); err != nil {
-			return empty, err
-		}
-		if err := tx.runnerEvent(&project, "", runtimeOwner, "dispatch_binding_updated", "", tx.snapshot.observedTime()); err != nil {
-			return empty, err
-		}
-		return in, nil
+			if found && prior.RunnerID == in.RunnerID && prior.Enabled == in.Enabled {
+				return prior, nil
+			}
+			if prior.Version == math.MaxInt {
+				return empty, ErrNodeIntegrity
+			}
+			in.Version = prior.Version + 1
+			if !found {
+				if err := tx.updateRunnerDirectory(ctx, runnerBindingDirectory(key.Project), in.ID, false); err != nil {
+					return empty, err
+				}
+			}
+			if err := tx.put(runnerBindingKey(key.Project, in.ID), in); err != nil {
+				return empty, err
+			}
+			if err := tx.runnerEvent(&project, "", runtimeOwner, "dispatch_binding_updated", "", tx.snapshot.observedTime()); err != nil {
+				return empty, err
+			}
+			return in, nil
+		})
 	})
+	return out, reconcileRequestMutation(input.RequestID, err, "Read the current Runner binding before retrying this edit.")
 }
 
 func (tx *runtimeMutation) runnerEvent(project *runtimeProject, taskID, actor, kind, status string, at time.Time) error {

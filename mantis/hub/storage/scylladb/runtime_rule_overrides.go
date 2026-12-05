@@ -163,7 +163,7 @@ func (s *TenantStore) WriteRuntimeRuleOverride(ctx context.Context, key storage.
 			return tx.writeRuleOverride(ctx, &project, ref, in, template, access.actor.ID)
 		})
 	})
-	return out, reconcileRuleEdit(in.RequestID, err, "Read the current rule override before retrying this edit.")
+	return out, reconcileRequestMutation(in.RequestID, err, "Read the current rule override before retrying this edit.")
 }
 
 func (tx *runtimeMutation) writeRuleOverride(ctx context.Context, project *runtimeProject, ref storage.RuleOverrideKey,

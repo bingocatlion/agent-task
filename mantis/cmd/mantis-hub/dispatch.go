@@ -212,6 +212,7 @@ func dispatchBindingCommand(ctx context.Context, args []string) error {
 	workflow := flags.String("workflow", "", "LoopForge workflow ID")
 	runner := flags.String("runner", "", "Exact LoopForge Runner ID")
 	disable := flags.Bool("disable", false, "Disable this target binding")
+	request := flags.String("request-id", "", "Stable request ID for this configuration change")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -224,7 +225,7 @@ func dispatchBindingCommand(ctx context.Context, args []string) error {
 		return err
 	}
 	input := hub.DispatchBinding{Project: *project, BaseURL: *platform, PlatformProject: *platformProject,
-		WorkflowID: *workflow, RunnerID: *runner, Enabled: !*disable}
+		WorkflowID: *workflow, RunnerID: *runner, Enabled: !*disable, RequestID: *request}
 	var result hub.DispatchBinding
 	if err := client.call(ctx, "POST", "/dispatches/bindings", input, &result); err != nil {
 		return err

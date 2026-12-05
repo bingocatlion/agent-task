@@ -42,6 +42,8 @@ const cutoverProvisioningReceiptKinds = "'" + storage.ProjectCreationKind + "','
 const cutoverRuleProjectEditKinds = "'" + storage.RuleBindingWriteKind + "','" + storage.RuleVariablesWriteKind +
 	"','" + storage.RuleGrantWriteKind + "','" + storage.RuleOverrideWriteKind + "','" + storage.LegacyRuleBindingKind + "'"
 
+const cutoverRunnerSettingsKinds = "'" + storage.RunnerBindingWriteKind + "','" + storage.RunnerAutoPolicyWriteKind + "'"
+
 var cutoverProjections = []cutoverProjection{
 	{"projects", "id deps_unblock_on event_cursor rule_display_name rule_variables rule_variables_revision", `SELECT p.id,p.unblock_on,
 		COALESCE((SELECT MAX(e.cursor) FROM events e WHERE e.project=p.id),0),CAST(p.rule_name AS BLOB),p.rule_vars,p.rule_vars_revision
@@ -192,6 +194,13 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 		cutoverFilteredCommandReceipts(db, tenant, "checklist_import_receipts", cutoverChecklistReceiptPredicate),
 		cutoverCommandReceipts(db, tenant, "provisioning_receipts", cutoverProvisioningReceiptKinds),
 		cutoverCommandReceipts(db, tenant, "rule_project_edit_receipts", cutoverRuleProjectEditKinds))
+	var hasRunnerSettingsReceipts bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM command_receipts WHERE kind IN (`+cutoverRunnerSettingsKinds+`))`).Scan(&hasRunnerSettingsReceipts); err != nil {
+		return storage.CutoverImage{}, err
+	}
+	if hasRunnerSettingsReceipts {
+		image.Tables = append(image.Tables, cutoverCommandReceipts(db, tenant, "runner_settings_receipts", cutoverRunnerSettingsKinds))
+	}
 	var err error
 	image.Deferred, err = deferredCutoverTables(ctx, db)
 	if err != nil {
@@ -302,7 +311,7 @@ func deferredCutoverTables(ctx context.Context, db *sql.DB) (map[string]int64, e
 				cutoverRefPolicyReceiptKinds + `,` + cutoverGraphPublicationReceiptKinds + `,` + cutoverRuleReceiptKinds + `,` + cutoverRegistrationReceiptKinds + `,` +
 				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` +
 				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `,` +
-				cutoverAgentDeactivationKinds + `,` + cutoverProvisioningReceiptKinds + `,` + cutoverRuleProjectEditKinds + `)` +
+				cutoverAgentDeactivationKinds + `,` + cutoverProvisioningReceiptKinds + `,` + cutoverRuleProjectEditKinds + `,` + cutoverRunnerSettingsKinds + `)` +
 				` AND NOT (` + cutoverChecklistReceiptPredicate + `)`
 		}
 		if object.name == "dispatches" {

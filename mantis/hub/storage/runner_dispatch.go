@@ -32,6 +32,7 @@ type DispatchBinding struct {
 	RunnerID        string `json:"runner_id"`
 	Enabled         bool   `json:"enabled"`
 	Version         int    `json:"version,omitempty"`
+	RequestID       string `json:"request_id,omitempty" db:"-" bson:"-"`
 }
 
 // Dispatch identifies one task attempt and its associated upstream run.
@@ -109,6 +110,7 @@ type AutoDispatchPolicy struct {
 	BindingVersion int    `json:"binding_version,omitempty"`
 	AgentID        string `json:"agent_id,omitempty"`
 	Enabled        bool   `json:"enabled"`
+	RequestID      string `json:"request_id,omitempty" db:"-" bson:"-"`
 }
 
 // AutomaticRunnerWork carries the observed policy and pinned target. The

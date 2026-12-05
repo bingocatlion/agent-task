@@ -44,36 +44,41 @@ func readRunnerAutoPolicy(ctx context.Context, tx pgx.Tx, key storage.ProjectKey
 }
 
 func (s *Schema) PutRunnerAutoPolicy(ctx context.Context, key storage.ProjectKey, credential string, input storage.AutoDispatchPolicy) (storage.AutoDispatchPolicy, error) {
+	if input.RequestID != "" && ((input.Project != "" && input.Project != key.Project) || input.BindingVersion != 0) {
+		return storage.AutoDispatchPolicy{}, claimFault("VALIDATION", "Supply the project and omit the assigned Runner binding version.")
+	}
+	input.Project = key.Project
 	var out storage.AutoDispatchPolicy
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		owner, now, err := lockReviewActor(ctx, tx, key, credential, true)
 		if err != nil {
 			return err
 		}
-		kind := "dispatch_auto_enabled"
-		if input.Enabled {
-			if err := enableRunnerAutoPolicy(ctx, tx, key, input); err != nil {
-				return err
+		out, err = input.Record(ctx, commandReceipts{tx, key.Tenant}, func(input storage.AutoDispatchPolicy) (storage.AutoDispatchPolicy, error) {
+			kind := "dispatch_auto_enabled"
+			if input.Enabled {
+				if err := enableRunnerAutoPolicy(ctx, tx, key, input); err != nil {
+					return storage.AutoDispatchPolicy{}, err
+				}
+			} else {
+				kind = "dispatch_auto_disabled"
+				changed, err := tx.Exec(ctx, `UPDATE mantis.runner_auto_policies SET enabled=false,version=version+1
+					WHERE tenant_id=$1 AND project_id=$2 AND enabled`, key.Tenant, key.Project)
+				if err != nil {
+					return storage.AutoDispatchPolicy{}, err
+				}
+				if changed.RowsAffected() == 0 {
+					return readRunnerAutoPolicy(ctx, tx, key)
+				}
 			}
-		} else {
-			kind = "dispatch_auto_disabled"
-			changed, err := tx.Exec(ctx, `UPDATE mantis.runner_auto_policies SET enabled=false,version=version+1
-				WHERE tenant_id=$1 AND project_id=$2 AND enabled`, key.Tenant, key.Project)
-			if err != nil {
-				return err
+			if _, err := appendTaskEvent(ctx, tx, key, "", owner.id, kind, "", now); err != nil {
+				return storage.AutoDispatchPolicy{}, err
 			}
-			if changed.RowsAffected() == 0 {
-				out, err = readRunnerAutoPolicy(ctx, tx, key)
-				return err
-			}
-		}
-		if _, err := appendTaskEvent(ctx, tx, key, "", owner.id, kind, "", now); err != nil {
-			return err
-		}
-		out, err = readRunnerAutoPolicy(ctx, tx, key)
+			return readRunnerAutoPolicy(ctx, tx, key)
+		})
 		return err
 	})
-	return out, err
+	return out, keyedCommandError(input.RequestID, err)
 }
 
 func enableRunnerAutoPolicy(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, input storage.AutoDispatchPolicy) error {

@@ -22,6 +22,7 @@ const returnAgentCreationReceiptPredicate = "kind='" + storage.AgentCreationKind
 const returnAgentDeactivationReceiptPredicate = "kind='" + storage.AgentDeactivationKind + "'"
 const returnChecklistImportReceiptPredicate = "(kind='" + storage.ChecklistImportKind + "' OR kind LIKE '" + storage.ChecklistImportPartPrefix + "%')"
 const returnProvisioningReceiptPredicate = "kind IN ('" + storage.ProjectCreationKind + "','" + storage.EnrollmentIssuanceKind + "')"
+const returnRunnerSettingsReceiptPredicate = "kind IN ('" + storage.RunnerBindingWriteKind + "','" + storage.RunnerAutoPolicyWriteKind + "')"
 const returnRuleProjectEditReceiptPredicate = "kind IN ('" + storage.RuleBindingWriteKind + "','" + storage.RuleVariablesWriteKind +
 	"','" + storage.RuleGrantWriteKind + "','" + storage.RuleOverrideWriteKind + "','" + storage.LegacyRuleBindingKind + "')"
 const returnDocumentReceiptPredicate = "kind='" + storage.DocumentWriteKind + "'"
@@ -166,6 +167,13 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 		returnRawCommandReceipts(tx, tenant, "checklist_import_receipts", returnChecklistImportReceiptPredicate),
 		returnRawCommandReceipts(tx, tenant, "provisioning_receipts", returnProvisioningReceiptPredicate),
 		returnRawCommandReceipts(tx, tenant, "rule_project_edit_receipts", returnRuleProjectEditReceiptPredicate))
+	var hasRunnerSettingsReceipts bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.command_receipts WHERE tenant_id=$1 AND `+returnRunnerSettingsReceiptPredicate+`)`, tenant).Scan(&hasRunnerSettingsReceipts); err != nil {
+		return err
+	}
+	if hasRunnerSettingsReceipts {
+		image.Tables = append(image.Tables, returnRawCommandReceipts(tx, tenant, "runner_settings_receipts", returnRunnerSettingsReceiptPredicate))
+	}
 	image.Tables = append(image.Tables, returnPostgresCommandReceipts(tx, tenant, "return_postgres_review_receipts", "review-task"),
 		returnPostgresCommandReceipts(tx, tenant, "return_postgres_creation_receipts", "create-task"))
 	image.Tables = append(image.Tables, returnClaimReceipts(tx, tenant)...)
@@ -295,7 +303,7 @@ func returnDeferred(ctx context.Context, tx pgx.Tx, tenant string) (map[string]i
 				returnCredentialRenewalReceiptPredicate + " OR " + returnCredentialRevocationReceiptPredicate + " OR " + returnProjectGrantReceiptPredicate + " OR " +
 				returnCredentialRotationReceiptPredicate + " OR " + returnCredentialIssuanceReceiptPredicate + " OR " + returnAgentCreationReceiptPredicate + " OR " +
 				returnAgentDeactivationReceiptPredicate + " OR " + returnChecklistImportReceiptPredicate + " OR " + returnProvisioningReceiptPredicate + " OR " +
-				returnRuleProjectEditReceiptPredicate + " OR " +
+				returnRuleProjectEditReceiptPredicate + " OR " + returnRunnerSettingsReceiptPredicate + " OR " +
 				returnPostgresCommandPredicate + " OR " + returnPostgresClaimPredicate + " OR " + returnPostgresHandoffPredicate + ")"
 		}
 		if err := tx.QueryRow(ctx, query).Scan(&count); err != nil {

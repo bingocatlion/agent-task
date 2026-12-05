@@ -23,6 +23,18 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	query, target := postgresStageFixture(t, dsn, instance)
 	key, neighbour := setupRuntimeFixture(t, source)
 	binding, input := createScyllaRunnerPolicyFixture(t, source, key)
+	bindingCommand := binding
+	bindingCommand.ID, bindingCommand.Version, bindingCommand.RequestID = "", 0, "scylla-runner-settings"
+	if original, err := source.PutRunnerBinding(ctx, key, testOwnerBearer, bindingCommand); err != nil || original != binding {
+		t.Fatalf("save original binding receipt: %+v, %v", original, err)
+	}
+	policyCommand := input
+	policyCommand.RequestID = "scylla-runner-policy"
+	originalPolicy, err := source.PutRunnerAutoPolicy(ctx, key, testOwnerBearer, policyCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	failedTask := createLeaseTask(t, source, key)
 	failedRequest := runnerCutoverReservation(key, failedTask.ID, "failed-run", testAgentBearer, binding)
 	failedRef := storage.RunnerDispatchRef{ProjectKey: key, RequestID: failedRequest.RequestID}
@@ -146,7 +158,7 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	stageArgs := []string{"db-scylla-stage", "-tenant", key.Tenant, "-operation", operation, "-backup", bundle, "-backup-key-file", backupKey}
 	var stage, again storage.CutoverStage
 	if err := json.Unmarshal(runCLI(stageArgs...), &stage); err != nil || stage.Phase != "staged" || stage.Copied["runner_bindings"] != 2 ||
-		stage.Copied["runner_auto_policies"] != 1 || stage.Copied["runner_dispatches"] != 3 {
+		stage.Copied["runner_auto_policies"] != 1 || stage.Copied["runner_dispatches"] != 3 || stage.Copied["runner_settings_receipts"] != 2 {
 		t.Fatalf("stage Runner source: %+v, %v", stage.Copied, err)
 	}
 	if err := json.Unmarshal(runCLI(stageArgs...), &again); err != nil || again.TargetID != stage.TargetID || !maps.Equal(again.Copied, stage.Copied) {
@@ -194,6 +206,16 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	if _, err := target.PutRunnerAutoPolicy(ctx, key, testOwnerBearer, input); err != nil {
 		t.Fatal(err)
 	}
+	if prior, err := target.PutRunnerBinding(ctx, key, testOwnerBearer, bindingCommand); err != nil || prior != binding {
+		t.Fatalf("transferred Runner binding receipt changed: %+v, %v", prior, err)
+	}
+	if prior, err := target.PutRunnerAutoPolicy(ctx, key, testOwnerBearer, policyCommand); err != nil || prior != originalPolicy {
+		t.Fatalf("transferred automatic policy receipt changed: %+v, %v", prior, err)
+	}
+	changedPolicy := policyCommand
+	changedPolicy.Enabled = false
+	_, err = target.PutRunnerAutoPolicy(ctx, key, testOwnerBearer, changedPolicy)
+	assertRuntimeFault(t, err, "CONFLICT")
 	if jobs, err := target.AutomaticRunnerWork(ctx, key.Tenant, binding.BaseURL, ""); err != nil || len(jobs) != 1 ||
 		jobs[0].Target != current || jobs[0].PolicyVersion <= job[0].PolicyVersion {
 		t.Fatalf("refreshed binding could not resume scheduling: %+v, %v", jobs, err)

@@ -92,17 +92,19 @@ func (s *Store) PutRunnerBinding(ctx context.Context, key storage.ProjectKey, cr
 		!identifier.MatchString(in.PlatformProject) || !identifier.MatchString(in.WorkflowID) || !identifier.MatchString(in.RunnerID) {
 		return empty, fault("VALIDATION", "Use valid project, platform URL, workflow and Runner identifiers.")
 	}
-	return runTenantMutation(ctx, s, keyForProject(key), "", func(ctx context.Context) (storage.DispatchBinding, error) {
+	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.DispatchBinding, error) {
 		owner, project, err := s.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
 			return empty, err
 		}
-		filter := runnerBindingFilter(project.ID, in.BaseURL, in.PlatformProject, in.WorkflowID)
-		prior, err := s.storeRunnerBinding(ctx, project.ID, filter, in)
-		if err != nil {
-			return empty, err
-		}
-		return prior, s.appendLeaseEvent(ctx, &project, "", owner.ID, "dispatch_binding_updated", "")
+		return in.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, func(in storage.DispatchBinding) (storage.DispatchBinding, error) {
+			filter := runnerBindingFilter(project.ID, in.BaseURL, in.PlatformProject, in.WorkflowID)
+			prior, err := s.storeRunnerBinding(ctx, project.ID, filter, in)
+			if err != nil {
+				return empty, err
+			}
+			return prior, s.appendLeaseEvent(ctx, &project, "", owner.ID, "dispatch_binding_updated", "")
+		})
 	})
 }
 

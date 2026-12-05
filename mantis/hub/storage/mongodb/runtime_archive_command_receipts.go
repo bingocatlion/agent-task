@@ -43,6 +43,8 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 		return collectArchiveRow(raw, rows.ruleCatalogReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	}
 	switch kind {
+	case storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind:
+		return collectArchiveRow(raw, rows.runnerReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.LegacyRulePublishKind:
 		return collectArchiveRow(raw, rows.legacyRuleReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.ProjectCreationKind, storage.EnrollmentIssuanceKind:

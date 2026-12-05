@@ -193,6 +193,32 @@ async function verifyAgentCreation(writer, peer) {
   console.log('Two ScyllaDB Hubs recovered original Agent and Reviewer credentials and refused a rotated primary during grace');
 }
 
+async function verifyRunnerSettingReceipts(first, second) {
+  const settingsProject = 'runner-settings-receipts';
+  await request(first, '/projects', { id: settingsProject });
+  const runnerAgent = await request(first, '/agents', { project: settingsProject, name: 'Runner settings worker', scope: 'write' });
+  const bindingInput = { project: settingsProject, base_url: 'https://runner.example', platform_project: 'testing',
+    workflow_id: 'verify', runner_id: 'runner-a', enabled: true, request_id: 'initial-runner-binding' };
+  const runnerBinding = await loseResponse(first, '/dispatches/bindings', bindingInput, result => result.version === 1);
+  const autoInput = { project: settingsProject, binding_id: runnerBinding.id, agent_id: runnerAgent.agent_id,
+    enabled: true, request_id: 'initial-runner-policy' };
+  const auto = await loseResponse(first, '/dispatches/auto-policy', autoInput, result => result.binding_version === 1);
+  const disable = await request(second, '/dispatches/auto-policy', { project: settingsProject, enabled: false });
+  const current = await request(second, '/dispatches/bindings', { ...bindingInput, runner_id: 'runner-b', request_id: undefined });
+  const runnerTask = await request(second, '/tasks/create', { project: settingsProject, title: 'Waiting for a Runner', request_id: 'runner-settings-queued-task' });
+  const snapshot = `/projects/${settingsProject}/snapshot`;
+  const cursor = (await request(second, snapshot)).event_cursor;
+  assert.deepEqual(await request(second, '/dispatches/bindings', bindingInput), runnerBinding);
+  assert.deepEqual(await request(second, '/dispatches/auto-policy', autoInput), auto);
+  assert.equal((await request(second, '/dispatches/bindings', { ...bindingInput, runner_id: 'other' }, owner, 409)).code, 'CONFLICT');
+  assert.equal((await request(second, '/dispatches/auto-policy', { ...autoInput, enabled: false }, owner, 409)).code, 'CONFLICT');
+  await request(second, '/dispatches/auto-policy', autoInput, runnerAgent.token, 403);
+  assert.deepEqual(await request(second, `/projects/${settingsProject}/dispatch-auto`), disable);
+  assert.deepEqual((await request(second, `/projects/${settingsProject}/tasks/${runnerTask.id}/dispatch`, undefined, runnerAgent.token)).targets, [current]);
+  assert.equal((await request(second, snapshot)).event_cursor, cursor);
+  console.log('Two ScyllaDB Hubs recovered Runner bindings and policy receipts after REST response loss without changing current settings');
+}
+
 async function verifyProjectCreation(writer, peer) {
   const input = {id: 'keyed-project', request_id: 'project-original'};
   const original = await loseResponse(writer, '/projects', input, result => result?.id === input.id);
@@ -761,6 +787,7 @@ async function verifyRulePublishing(first, second, agent, repositoryID, taskID) 
   const followingLegacy = await tool(second, agent, 'get_rules', { project });
   assert.equal(followingLegacy.rules[0].version, 2);
   console.log('Two ScyllaDB Hubs recovered legacy publications and pins after REST response loss without replacing the current binding');
+  await verifyRunnerSettingReceipts(first, second);
   const [stale] = await request(second, '/projects/' + project + '/rule-sync-statuses');
   assert.deepEqual(stale, { receipt: initialSync, state: 'out_of_date' });
   const next = { ...sync, expected_revision: 1, request_id: 'reconfirmed-workspace' };

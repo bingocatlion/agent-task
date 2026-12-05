@@ -56,11 +56,13 @@ Run `MANTIS_VERIFY_REAL_RUNNER=1 bash e2e/mantis/postgres-schema.sh` to exercise
 
 | Endpoint | Authorization and behavior |
 | --- | --- |
-| `POST /api/hub/v1/dispatches/bindings` | Owner only. Writes `project`, `base_url`, `platform_project`, `workflow_id`, `runner_id` and `enabled`. Returns the binding ID and version. |
+| `POST /api/hub/v1/dispatches/bindings` | Owner only. Writes `project`, `base_url`, `platform_project`, `workflow_id`, `runner_id` and `enabled`. Returns the binding ID and version. Accepts a stable `request_id`. |
 | `POST /api/hub/v1/dispatches/submit` | Project Agent credential with write access. Sends `project`, optional `change`, `request_id`, `base_url`, `platform_project` and `workflow_id`. Advances the dispatch using server-held credentials and returns the current receipt. |
 | `POST /api/hub/v1/dispatches/reconcile` | Owner only. Sends `project`, `request_id` and `action` (`inspect`, `cancel`, `release`, `retry`). The server resolves the target and verifies its execution state. |
-| `POST /api/hub/v1/dispatches/auto-policy` | Owner only. Enables or disables the project policy. Enabling requires `project`, `binding_id`, `agent_id` and `enabled: true`. |
+| `POST /api/hub/v1/dispatches/auto-policy` | Owner only. Enables or disables the project policy. Enabling requires `project`, `binding_id`, `agent_id` and `enabled: true`. Accepts a stable `request_id`. |
 | `GET /api/hub/v1/projects/{project}/dispatch-auto` | Owner only. Reads the configured policy. The default is disabled. |
+
+On an interrupted binding or policy write, send the original parameters and `request_id` again. A successful replay returns the original settings and leaves subsequent changes in effect. Reusing the same request ID for different parameters returns `409 CONFLICT`. The `dispatch-bind` and `dispatch-auto` CLI commands accept `-request-id`.
 
 Update the CLI alongside the Hub for dispatch. The regular `serve` process uses the managed endpoint. It does not expose the former reserve and update endpoints that accepted execution status from the client.
 

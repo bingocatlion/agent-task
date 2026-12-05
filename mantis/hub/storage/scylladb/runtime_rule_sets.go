@@ -133,7 +133,7 @@ func (s *TenantStore) CreateRuntimeRuleSet(ctx context.Context, tenant, credenti
 			return out, tx.put(ruleSetDirectoryKey, slices.Insert(slugs, position, in.Slug))
 		})
 	})
-	return out, reconcileRuleEdit(in.RequestID, err, "Read the rule set before retrying creation.")
+	return out, reconcileRequestMutation(in.RequestID, err, "Read the rule set before retrying creation.")
 }
 
 func compareRuntimeRuleRefs(a, b runtimeRuleFileRef) int {
@@ -211,7 +211,7 @@ func (s *TenantStore) WriteRuntimeRuleFile(ctx context.Context, tenant, credenti
 			return out, tx.put("project/"+project.ID, project)
 		})
 	})
-	return out, reconcileRuleEdit(in.RequestID, err, "Read the current draft before retrying this edit.")
+	return out, reconcileRequestMutation(in.RequestID, err, "Read the current draft before retrying this edit.")
 }
 
 func readRuntimeRuleFiles(ctx context.Context, snap Snapshot, slug string, refs []runtimeRuleFileRef) ([]storage.RuleFileVersion, error) {
@@ -248,7 +248,7 @@ func reconcileRuleMutation(err error, message string) error {
 	return err
 }
 
-func reconcileRuleEdit(requestID string, err error, message string) error {
+func reconcileRequestMutation(requestID string, err error, message string) error {
 	if requestID != "" {
 		message = "Replay the original request with the same identifier and parameters to reconcile the result."
 	}

@@ -85,6 +85,21 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	sourceRunner := DispatchBinding{Project: "demo", BaseURL: "https://runner.example", PlatformProject: "testing",
+		WorkflowID: "verify", RunnerID: "source-runner", Enabled: true, RequestID: "source-runner-binding"}
+	sourceRunnerResult, err := live.PutDispatchBinding(ctx, owner, sourceRunner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceAuto := AutoDispatchPolicy{Project: "demo", BindingID: sourceRunnerResult.ID, AgentID: sourceRotationAgent.ID,
+		Enabled: true, RequestID: "source-runner-policy"}
+	sourceAutoResult, err := live.PutAutoDispatchPolicy(ctx, owner, sourceAuto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := live.PutAutoDispatchPolicy(ctx, owner, AutoDispatchPolicy{Project: "demo"}); err != nil {
+		t.Fatal(err)
+	}
 	const secondaryProject = "permissions"
 	sourceProject := Project{ID: secondaryProject, RequestID: "source-project-creation"}
 	sourceProjectResult, err := live.CreateProject(ctx, owner, sourceProject)
@@ -272,6 +287,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["rule_catalog_receipts"] != 2 {
 		t.Fatalf("expected two SQLite rule catalog receipts, got %d", stage.Copied["rule_catalog_receipts"])
 	}
+	if stage.Copied["runner_settings_receipts"] != 2 {
+		t.Fatalf("expected both SQLite Runner settings receipts, got %d", stage.Copied["runner_settings_receipts"])
+	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -290,6 +308,16 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	pgOwner, err := runtime.authenticate(ctx, ownerToken)
 	if err != nil {
 		t.Fatal(err)
+	}
+	runnerKey := runtime.projectKey("demo")
+	if prior, err := schema.PutRunnerBinding(ctx, runnerKey, ownerToken, sourceRunner); err != nil || prior != sourceRunnerResult {
+		t.Fatalf("PostgreSQL changed the SQLite Runner binding receipt: %+v (%v)", prior, err)
+	}
+	if prior, err := schema.PutRunnerAutoPolicy(ctx, runnerKey, ownerToken, sourceAuto); err != nil || prior != sourceAutoResult {
+		t.Fatalf("PostgreSQL changed the SQLite automatic policy receipt: %+v (%v)", prior, err)
+	}
+	if policy, err := schema.ReadRunnerAutoPolicy(ctx, runnerKey, ownerToken); err != nil || policy.Enabled {
+		t.Fatalf("PostgreSQL replay changed the stored disabled policy: %+v (%v)", policy, err)
 	}
 	if original, err := runtime.createProject(ctx, pgOwner, sourceProject); err != nil || original != sourceProjectResult {
 		t.Fatalf("PostgreSQL changed the original SQLite project: %v", err)
@@ -453,6 +481,49 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
+	nativeRunner := sourceRunner
+	nativeRunner.RunnerID, nativeRunner.RequestID = "postgres-runner", "native-runner-binding"
+	nativeAuto := sourceAuto
+	nativeAuto.RequestID = "native-runner-policy"
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT fixture_reject_runner_settings CHECK (kind NOT IN ('runner-binding-write','runner-auto-policy-write')) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	var runnerEventsBefore, runnerEventsAfter int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id='demo' AND kind LIKE 'dispatch_%'`, tenant).Scan(&runnerEventsBefore); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := schema.PutRunnerBinding(ctx, runnerKey, ownerToken, nativeRunner); err == nil {
+		t.Fatal("faulted Runner binding receipt did not roll back the command")
+	}
+	if _, err := schema.PutRunnerAutoPolicy(ctx, runnerKey, ownerToken, nativeAuto); err == nil {
+		t.Fatal("faulted automatic policy receipt did not roll back the command")
+	}
+	var activeRunner string
+	var bindingVersion int
+	if err := db.QueryRow(ctx, `SELECT runner_id,version FROM mantis.runner_bindings WHERE tenant_id=$1 AND project_id='demo' AND id=$2`, tenant, sourceRunnerResult.ID).Scan(&activeRunner, &bindingVersion); err != nil || activeRunner != sourceRunnerResult.RunnerID || bindingVersion != sourceRunnerResult.Version {
+		t.Fatalf("receipt failure changed the Runner binding: %s v%d (%v)", activeRunner, bindingVersion, err)
+	}
+	if policy, err := schema.ReadRunnerAutoPolicy(ctx, runnerKey, ownerToken); err != nil || policy.Enabled {
+		t.Fatalf("receipt failure enabled automatic policy: %+v (%v)", policy, err)
+	}
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id='demo' AND kind LIKE 'dispatch_%'`, tenant).Scan(&runnerEventsAfter); err != nil || runnerEventsAfter != runnerEventsBefore {
+		t.Fatalf("receipt failure appended dispatch events: %d to %d (%v)", runnerEventsBefore, runnerEventsAfter, err)
+	}
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT fixture_reject_runner_settings`); err != nil {
+		t.Fatal(err)
+	}
+	nativeRunnerResult, err := schema.PutRunnerBinding(ctx, runnerKey, ownerToken, nativeRunner)
+	if err != nil || nativeRunnerResult.Version != sourceRunnerResult.Version+1 {
+		t.Fatalf("expected the replacement Runner binding: %+v (%v)", nativeRunnerResult, err)
+	}
+	nativeAutoResult, err := schema.PutRunnerAutoPolicy(ctx, runnerKey, ownerToken, nativeAuto)
+	if err != nil || nativeAutoResult.BindingVersion != nativeRunnerResult.Version {
+		t.Fatalf("expected the replacement automatic policy: %+v (%v)", nativeAutoResult, err)
+	}
+	if _, err := schema.PutRunnerAutoPolicy(ctx, runnerKey, ownerToken, AutoDispatchPolicy{}); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (
 		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation','faulted-project-creation','faulted-enrollment-issuance','faulted-agent-deactivation','faulted-rule-variables','faulted-rule-binding')
 		AND request_id NOT IN ('faulted-rule-override','faulted-rule-grant','faulted-legacy-binding')
@@ -930,6 +1001,19 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	restoredOwner, err := restored.Authenticate(ctx, ownerToken, ownerToken)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, pair := range []struct{ input, expected DispatchBinding }{{sourceRunner, sourceRunnerResult}, {nativeRunner, nativeRunnerResult}} {
+		if prior, err := restored.PutDispatchBinding(ctx, restoredOwner, pair.input); err != nil || prior != pair.expected {
+			t.Fatalf("returned SQLite changed the Runner binding receipt: %+v (%v)", prior, err)
+		}
+	}
+	for _, pair := range []struct{ input, expected AutoDispatchPolicy }{{sourceAuto, sourceAutoResult}, {nativeAuto, nativeAutoResult}} {
+		if prior, err := restored.PutAutoDispatchPolicy(ctx, restoredOwner, pair.input); err != nil || prior != pair.expected {
+			t.Fatalf("returned SQLite changed the automatic policy receipt: %+v (%v)", prior, err)
+		}
+	}
+	if policy, err := restored.AutoDispatchPolicy(ctx, restoredOwner, "demo"); err != nil || policy.Enabled || policy.BindingVersion != nativeRunnerResult.Version {
+		t.Fatalf("SQLite did not preserve the current disabled policy: %+v (%v)", policy, err)
 	}
 	for _, pair := range []struct{ input, expected Project }{{sourceProject, sourceProjectResult}, {nativeProject, nativeProjectResult}} {
 		if original, err := restored.CreateProject(ctx, restoredOwner, pair.input); err != nil || original != pair.expected {

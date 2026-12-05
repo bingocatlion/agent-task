@@ -105,7 +105,7 @@ func (s *TenantStore) WriteRuntimeRuleGrant(ctx context.Context, tenant, credent
 			return tx.writeRuntimeRuleGrant(ctx, current, row, *in.ExpectedVersion)
 		})
 	})
-	return out, reconcileRuleEdit(in.RequestID, err, "Read the current rule grant before retrying this edit.")
+	return out, reconcileRequestMutation(in.RequestID, err, "Read the current rule grant before retrying this edit.")
 }
 
 func (tx *runtimeMutation) writeRuntimeRuleGrant(ctx context.Context, current primaryCredential, row storage.RuleGrant, expected int64) (storage.RuleGrant, error) {

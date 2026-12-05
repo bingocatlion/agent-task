@@ -70,34 +70,36 @@ func (s *Store) PutAutoDispatchPolicy(ctx context.Context, owner Actor, in AutoD
 	if err := validateAutoDispatchPolicy(owner, in); err != nil {
 		return AutoDispatchPolicy{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (AutoDispatchPolicy, error) {
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (AutoDispatchPolicy, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return AutoDispatchPolicy{}, err
 		}
-		now := s.now().UnixMilli()
-		if !in.Enabled {
-			previous, err := sqlite.ReadAutomaticRunnerPolicy(ctx, tx, in.Project)
-			if err != nil || !previous.Enabled {
-				return previous, err
+		return in.Record(ctx, sqlite.Receipts(tx), func(in AutoDispatchPolicy) (AutoDispatchPolicy, error) {
+			now := s.now().UnixMilli()
+			if !in.Enabled {
+				previous, err := sqlite.ReadAutomaticRunnerPolicy(ctx, tx, in.Project)
+				if err != nil || !previous.Enabled {
+					return previous, err
+				}
+				if err := sqlite.DisableAutomaticRunnerPolicy(ctx, tx, in.Project); err != nil {
+					return previous, err
+				}
+				previous.Enabled = false
+				return previous, event(ctx, tx, in.Project, "", owner.ID, "dispatch_auto_disabled", "", now)
 			}
-			if err := sqlite.DisableAutomaticRunnerPolicy(ctx, tx, in.Project); err != nil {
-				return previous, err
+			version, err := sqlite.ReadEligibleAutomaticBindingVersion(ctx, tx, in, now)
+			if errors.Is(err, sql.ErrNoRows) {
+				return in, fault("FORBIDDEN", "An enabled binding and an active write Agent in this project are required.")
 			}
-			previous.Enabled = false
-			return previous, event(ctx, tx, in.Project, "", owner.ID, "dispatch_auto_disabled", "", now)
-		}
-		version, err := sqlite.ReadEligibleAutomaticBindingVersion(ctx, tx, in, now)
-		if errors.Is(err, sql.ErrNoRows) {
-			return in, fault("FORBIDDEN", "An enabled binding and an active write Agent in this project are required.")
-		}
-		if err != nil {
-			return in, err
-		}
-		in.BindingVersion = version
-		if err := sqlite.EnableAutomaticRunnerPolicy(ctx, tx, in); err != nil {
-			return in, err
-		}
-		return in, event(ctx, tx, in.Project, "", owner.ID, "dispatch_auto_enabled", "", now)
+			if err != nil {
+				return in, err
+			}
+			in.BindingVersion = version
+			if err := sqlite.EnableAutomaticRunnerPolicy(ctx, tx, in); err != nil {
+				return in, err
+			}
+			return in, event(ctx, tx, in.Project, "", owner.ID, "dispatch_auto_enabled", "", now)
+		})
 	})
 }
 
@@ -111,5 +113,5 @@ func validateAutoDispatchPolicy(owner Actor, in AutoDispatchPolicy) error {
 	if in.BindingVersion != 0 || (in.Enabled && (!validID(in.BindingID) || !validID(in.AgentID))) {
 		return fault("VALIDATION", "Enabling automatic dispatch requires a binding ID and an Agent ID.")
 	}
-	return nil
+	return validateOptionalCommandRequestID(in.RequestID)
 }

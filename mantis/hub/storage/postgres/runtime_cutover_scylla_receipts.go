@@ -146,6 +146,13 @@ func scyllaStageReceipts(image storage.RuntimeArchive) ([]storage.CutoverTable, 
 		}
 		tables = append(tables, table)
 	}
+	if len(image.RunnerReceipts) != 0 {
+		table, err := controlStageReceipts(image.Tenant, "runner_settings_receipts", image.RunnerReceipts, storage.ValidateRunnerSettingsReceipt)
+		if err != nil {
+			return nil, err
+		}
+		tables = append(tables, table)
+	}
 	return tables, nil
 }
 

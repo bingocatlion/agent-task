@@ -21,16 +21,18 @@ func (s *Store) PutDispatchBinding(ctx context.Context, actor Actor, in Dispatch
 	if err != nil {
 		return DispatchBinding{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (DispatchBinding, error) {
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (DispatchBinding, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return DispatchBinding{}, err
 		}
-		saved, err := sqlite.PutRunnerBinding(ctx, tx, randomID("b_"), in)
-		if err != nil {
-			return DispatchBinding{}, err
-		}
-		err = event(ctx, tx, in.Project, "", actor.ID, "dispatch_binding_updated", "", s.now().UnixMilli())
-		return saved, err
+		return in.Record(ctx, sqlite.Receipts(tx), func(in DispatchBinding) (DispatchBinding, error) {
+			saved, err := sqlite.PutRunnerBinding(ctx, tx, randomID("b_"), in)
+			if err != nil {
+				return DispatchBinding{}, err
+			}
+			err = event(ctx, tx, in.Project, "", actor.ID, "dispatch_binding_updated", "", s.now().UnixMilli())
+			return saved, err
+		})
 	})
 }
 
@@ -40,7 +42,7 @@ func normalizeDispatchBinding(in DispatchBinding) (DispatchBinding, error) {
 		!validID(in.PlatformProject) || !validID(in.WorkflowID) || !validID(in.RunnerID) {
 		return DispatchBinding{}, fault("VALIDATION", "Use valid project, platform URL, workflow and Runner identifiers.")
 	}
-	return in, nil
+	return in, validateOptionalCommandRequestID(in.RequestID)
 }
 
 // findDispatchBinding resolves the enabled binding under the reservation transaction.

@@ -47,7 +47,7 @@ func (s *Store) PutRunnerAutoPolicy(ctx context.Context, key storage.ProjectKey,
 		return zero, fault("VALIDATION", "Supply a valid project and, when enabling, a Runner binding and Agent.")
 	}
 	input.Project = key.Project
-	return runTenantMutation(ctx, s, keyForProject(key), "", func(ctx context.Context) (storage.AutoDispatchPolicy, error) {
+	return runTenantMutation(ctx, s, keyForProject(key), input.RequestID, func(ctx context.Context) (storage.AutoDispatchPolicy, error) {
 		owner, err := s.fenceActor(ctx, key.Tenant, key.Project, credential)
 		if err != nil {
 			return zero, err
@@ -55,27 +55,29 @@ func (s *Store) PutRunnerAutoPolicy(ctx context.Context, key storage.ProjectKey,
 		if !owner.Owner {
 			return zero, fault("FORBIDDEN", "Owner access is required.")
 		}
-		var token credentialID
-		if input.Enabled {
-			token, err = s.scheduledRunnerCredential(ctx, keyForProject(key), input.AgentID)
+		return input.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, func(input storage.AutoDispatchPolicy) (storage.AutoDispatchPolicy, error) {
+			var token credentialID
+			if input.Enabled {
+				token, err = s.scheduledRunnerCredential(ctx, keyForProject(key), input.AgentID)
+				if err != nil {
+					return zero, schedulingAuthorizationError(err)
+				}
+				if _, err := s.runnerSchedulingActor(ctx, keyForProject(key), token, input.AgentID, s.fence); err != nil {
+					return zero, schedulingAuthorizationError(err)
+				}
+			}
+			project, err := s.fenceLeaseProject(ctx, key)
 			if err != nil {
+				return zero, err
+			}
+			if !input.Enabled {
+				return s.disableRunnerPolicy(ctx, &project, owner.ID)
+			}
+			if _, err := s.workerCredentialDeadlineDigest(ctx, project, token.Digest); err != nil {
 				return zero, schedulingAuthorizationError(err)
 			}
-			if _, err := s.runnerSchedulingActor(ctx, keyForProject(key), token, input.AgentID, s.fence); err != nil {
-				return zero, schedulingAuthorizationError(err)
-			}
-		}
-		project, err := s.fenceLeaseProject(ctx, key)
-		if err != nil {
-			return zero, err
-		}
-		if !input.Enabled {
-			return s.disableRunnerPolicy(ctx, &project, owner.ID)
-		}
-		if _, err := s.workerCredentialDeadlineDigest(ctx, project, token.Digest); err != nil {
-			return zero, schedulingAuthorizationError(err)
-		}
-		return s.enableRunnerPolicy(ctx, &project, owner.ID, input)
+			return s.enableRunnerPolicy(ctx, &project, owner.ID, input)
+		})
 	})
 }
 

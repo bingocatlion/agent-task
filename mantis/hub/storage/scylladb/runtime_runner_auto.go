@@ -73,31 +73,34 @@ func (s *TenantStore) PutRunnerAutoPolicy(ctx context.Context, key storage.Proje
 		return empty, runtimeFault("VALIDATION", "Supply a valid project and, when enabling, a Runner binding and Agent.")
 	}
 	in.Project = key.Project
-	return runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.AutoDispatchPolicy, error) {
+	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.AutoDispatchPolicy, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, credential)
 		if err != nil {
 			return empty, err
 		}
-		prior, err := readRunnerAutoPolicy(ctx, tx.snapshot, key.Project)
-		if err != nil {
-			return empty, err
-		}
-		next := prior
-		next.Value.Enabled = false
-		if in.Enabled {
-			next, err = tx.enableRunnerAutoPolicy(ctx, prior, in)
+		return in.Record(ctx, credentialReceipts{tx}, func(in storage.AutoDispatchPolicy) (storage.AutoDispatchPolicy, error) {
+			prior, err := readRunnerAutoPolicy(ctx, tx.snapshot, key.Project)
 			if err != nil {
 				return empty, err
 			}
-		}
-		if prior == next {
-			return prior.Value, nil
-		}
-		if err := tx.publishRunnerAutoPolicy(ctx, &project, prior, next); err != nil {
-			return empty, err
-		}
-		return next.Value, tx.put("project/"+project.ID, project)
+			next := prior
+			next.Value.Enabled = false
+			if in.Enabled {
+				next, err = tx.enableRunnerAutoPolicy(ctx, prior, in)
+				if err != nil {
+					return empty, err
+				}
+			}
+			if prior == next {
+				return prior.Value, nil
+			}
+			if err := tx.publishRunnerAutoPolicy(ctx, &project, prior, next); err != nil {
+				return empty, err
+			}
+			return next.Value, tx.put("project/"+project.ID, project)
+		})
 	})
+	return out, reconcileRequestMutation(in.RequestID, err, "Read the current automatic dispatch policy before retrying this edit.")
 }
 
 func (tx *runtimeMutation) enableRunnerAutoPolicy(ctx context.Context, prior runtimeRunnerPolicy, in storage.AutoDispatchPolicy) (runtimeRunnerPolicy, error) {

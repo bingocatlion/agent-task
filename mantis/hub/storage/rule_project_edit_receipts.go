@@ -4,8 +4,6 @@ package storage
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 )
@@ -102,56 +100,7 @@ func recordRuleProjectEdit[T any](ctx context.Context, key CommandKey, receipts 
 	if !ValidRuntimeIdentifier(key.Project) || !ValidRuntimeIdentifier(key.RequestID) {
 		return zero, &TaskClaimError{Code: "VALIDATION", Message: "Supply a valid project and request ID."}
 	}
-	return recordRuleCommand(ctx, key, receipts, parameters, ValidateRuleProjectEditReceipt, change)
-}
-
-type ruleReceiptWriter[K any] interface {
-	Find(context.Context, K) (Receipt, bool, error)
-	Save(context.Context, K, Receipt) error
-}
-
-func recordRuleCommand[K any, T any](ctx context.Context, key K, receipts ruleReceiptWriter[K], parameters any,
-	validate func(K, Receipt) error, change func() (T, error)) (T, error) {
-	var zero T
-	input, err := json.Marshal(parameters)
-	if err != nil {
-		return zero, err
-	}
-	digest := sha256.Sum256(input)
-	fingerprint := hex.EncodeToString(digest[:])
-	prior, found, err := receipts.Find(ctx, key)
-	if err != nil {
-		return zero, err
-	}
-	if found {
-		if prior.Fingerprint != fingerprint {
-			return zero, &TaskClaimError{Code: "CONFLICT", Message: "Request ID was already used with different command parameters."}
-		}
-		if err := validate(key, prior); err != nil {
-			return zero, err
-		}
-		var result T
-		if err := json.Unmarshal(prior.Body, &result); err != nil {
-			return zero, err
-		}
-		return result, nil
-	}
-	result, err := change()
-	if err != nil {
-		return zero, err
-	}
-	body, err := json.Marshal(result)
-	if err != nil {
-		return zero, err
-	}
-	receipt := Receipt{Fingerprint: fingerprint, Body: body}
-	if err := validate(key, receipt); err != nil {
-		return zero, err
-	}
-	if err := receipts.Save(ctx, key, receipt); err != nil {
-		return zero, err
-	}
-	return result, nil
+	return recordCommandReceipt(ctx, key, receipts, parameters, ValidateRuleProjectEditReceipt, change)
 }
 
 func ValidateRuleProjectEditReceipt(key CommandKey, receipt Receipt) error {

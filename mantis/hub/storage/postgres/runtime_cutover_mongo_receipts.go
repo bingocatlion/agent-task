@@ -117,6 +117,10 @@ func mongoStageRuleProjectEditReceipts(image storage.RuntimeArchive) (mongoStage
 	return mongoStageControlReceipts(image.Tenant, "rule_project_edit_receipts", image.RuleEditReceipts, storage.ValidateRuleProjectEditReceipt)
 }
 
+func mongoStageRunnerSettingsReceipts(image storage.RuntimeArchive) (mongoStageProjection, error) {
+	return mongoStageControlReceipts(image.Tenant, "runner_settings_receipts", image.RunnerReceipts, storage.ValidateRunnerSettingsReceipt)
+}
+
 func mongoStageControlReceipts(tenant, batch string, rows []storage.RuntimeArchiveReceipt, validate func(storage.CommandKey, storage.Receipt) error) (mongoStageProjection, error) {
 	if len(rows) == 0 {
 		return mongoStageProjection{}, nil

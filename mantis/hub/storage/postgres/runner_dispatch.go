@@ -16,26 +16,32 @@ var _ storage.RunnerDispatches = (*Schema)(nil)
 func (s *Schema) RunnerDispatches() storage.RunnerDispatches { return s }
 
 func (s *Schema) PutRunnerBinding(ctx context.Context, key storage.ProjectKey, credential string, in storage.DispatchBinding) (storage.DispatchBinding, error) {
-	out := in
+	if in.RequestID != "" && in.Project != key.Project {
+		return storage.DispatchBinding{}, claimFault("VALIDATION", "Supply the project for this Runner binding.")
+	}
+	var out storage.DispatchBinding
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, now, err := lockReviewActor(ctx, tx, key, credential, true)
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO mantis.runner_bindings AS current
-			(tenant_id,project_id,id,base_url,platform_project,workflow_id,runner_id,enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-			ON CONFLICT(tenant_id,project_id,base_url,platform_project,workflow_id) DO UPDATE SET
-			runner_id=EXCLUDED.runner_id,enabled=EXCLUDED.enabled,version=current.version+
-			CASE WHEN current.runner_id<>EXCLUDED.runner_id OR current.enabled<>EXCLUDED.enabled THEN 1 ELSE 0 END
-			RETURNING id,version`, key.Tenant, key.Project, generateTaskToken("b_"), in.BaseURL, in.PlatformProject, in.WorkflowID, in.RunnerID, in.Enabled).
-			Scan(&out.ID, &out.Version)
-		if err != nil {
-			return err
-		}
-		_, err = appendTaskEvent(ctx, tx, key, "", actor.id, "dispatch_binding_updated", "", now)
+		out, err = in.Record(ctx, commandReceipts{tx, key.Tenant}, func(in storage.DispatchBinding) (storage.DispatchBinding, error) {
+			err := tx.QueryRow(ctx, `INSERT INTO mantis.runner_bindings AS current
+				(tenant_id,project_id,id,base_url,platform_project,workflow_id,runner_id,enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+				ON CONFLICT(tenant_id,project_id,base_url,platform_project,workflow_id) DO UPDATE SET
+				runner_id=EXCLUDED.runner_id,enabled=EXCLUDED.enabled,version=current.version+
+				CASE WHEN current.runner_id<>EXCLUDED.runner_id OR current.enabled<>EXCLUDED.enabled THEN 1 ELSE 0 END
+				RETURNING id,version`, key.Tenant, key.Project, generateTaskToken("b_"), in.BaseURL, in.PlatformProject, in.WorkflowID, in.RunnerID, in.Enabled).
+				Scan(&in.ID, &in.Version)
+			if err != nil {
+				return in, err
+			}
+			_, err = appendTaskEvent(ctx, tx, key, "", actor.id, "dispatch_binding_updated", "", now)
+			return in, err
+		})
 		return err
 	})
-	return out, err
+	return out, keyedCommandError(in.RequestID, err)
 }
 
 type runtimeRunnerDispatch struct {

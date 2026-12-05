@@ -121,6 +121,14 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** conflicting parameters under the same scoped key are rejected
 - **AND** the publication or binding and its receipt commit together and survive supported transfers
 
+#### Scenario: Replay Runner configuration after the project changes it again
+
+- **WHEN** a current Owner retries a project Runner binding or automatic dispatch policy change with the original request ID and input
+- **THEN** Hub returns the original binding or policy, including its assigned binding version
+- **AND** the replay preserves the current binding, dispatch policy and Runner work without appending events
+- **AND** different parameters under the same project and command key are rejected
+- **AND** the receipt, configuration change and applicable project audit event commit together and survive supported storage transfers
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

@@ -91,7 +91,7 @@ func recordRuleCatalog(ctx context.Context, key RuleCatalogReceiptKey, receipts 
 	if !ValidRuntimeIdentifier(key.RuleSet) || !ValidRuntimeIdentifier(key.RequestID) {
 		return ruleCatalogAcknowledgment{}, &TaskClaimError{Code: "VALIDATION", Message: "Supply a valid rule set and request ID."}
 	}
-	return recordRuleCommand(ctx, key, receipts, parameters, ValidateRuleCatalogReceipt, change)
+	return recordCommandReceipt(ctx, key, receipts, parameters, ValidateRuleCatalogReceipt, change)
 }
 
 func ValidateRuleCatalogReceipt(key RuleCatalogReceiptKey, receipt Receipt) error {

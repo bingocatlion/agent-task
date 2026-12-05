@@ -90,7 +90,7 @@ func (s *TenantStore) PublishRuntimeLegacyRule(ctx context.Context, tenant, cred
 			return row.public(), tx.put(legacyRuleHeadKey(in.Slug), ref.Version)
 		})
 	})
-	return out, reconcileRuleEdit(in.RequestID, err, "Read the latest rule revision before retrying publication.")
+	return out, reconcileRequestMutation(in.RequestID, err, "Read the latest rule revision before retrying publication.")
 }
 
 // BindRuntimeLegacyRule selects a pinned revision or follows a project's current legacy rule head.
@@ -135,7 +135,7 @@ func (s *TenantStore) BindRuntimeLegacyRule(ctx context.Context, key storage.Pro
 			return in, tx.put(legacyRuleBindingsKey(key.Project), bindings)
 		})
 	})
-	return out, reconcileRuleEdit(in.RequestID, err, "Read the current legacy rule binding before retrying this edit.")
+	return out, reconcileRequestMutation(in.RequestID, err, "Read the current legacy rule binding before retrying this edit.")
 }
 
 func compareLegacyBindingSlugs(a, b storage.RuleBinding) int { return cmp.Compare(a.Slug, b.Slug) }

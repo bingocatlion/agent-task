@@ -374,9 +374,26 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	var binding struct {
 		ID string `json:"id"`
 	}
-	if err := json.Unmarshal(runHub("", "dispatch-bind", "-url", hubURL, "-project", "demo", "-loopforge-url", platformURL,
-		"-loopforge-project", project, "-workflow", workflow, "-runner", machine.ID), &binding); err != nil || binding.ID == "" {
+	bindingArgs := []string{"dispatch-bind", "-url", hubURL, "-project", "demo", "-loopforge-url", platformURL,
+		"-loopforge-project", project, "-workflow", workflow, "-runner", machine.ID, "-request-id", "real-runner-binding"}
+	originalBinding := runHub("", bindingArgs...)
+	if err := json.Unmarshal(originalBinding, &binding); err != nil || binding.ID == "" {
 		t.Fatalf("unexpected Runner binding: %+v (%v)", binding, err)
+	}
+	if replay := runHub("", bindingArgs...); string(replay) != string(originalBinding) {
+		t.Fatalf("CLI changed the original Runner binding receipt: %s", replay)
+	}
+	policyArgs := []string{"dispatch-auto", "-url", hubURL, "-project", "demo", "-action", "disable", "-request-id", "real-runner-disabled-policy"}
+	originalPolicy := runHub("", policyArgs...)
+	var initialPolicy struct {
+		Project string `json:"project"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := json.Unmarshal(originalPolicy, &initialPolicy); err != nil || initialPolicy.Project != "demo" || initialPolicy.Enabled {
+		t.Fatalf("unexpected initial policy: %+v (%v)", initialPolicy, err)
+	}
+	if replay := runHub("", policyArgs...); string(replay) != string(originalPolicy) {
+		t.Fatalf("CLI changed the original disabled policy receipt: %s", replay)
 	}
 	var receipt struct {
 		TaskID string `json:"task_id"`

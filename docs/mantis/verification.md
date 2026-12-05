@@ -474,6 +474,10 @@ Hub Go 全量 race、integration、构建、vet 和 lint 通过，平台构建�
 
 [复验命令](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#runner-出站与真实执行验收) · [派发和取消操作](runner-dispatch.md)
 
+### Runner 配置写入回执
+
+2026-12-05（北京时间）。`dispatch-bind` 和 `dispatch-auto` 的请求回执与适用的审计事件同事务。两实例断连重放保存旧回执，当前版本或停用状态保持。SQLite 与 PostgreSQL 往返、MongoDB 与 PostgreSQL 往返、ScyllaDB 迁入 PostgreSQL 均通过。真实 Runner 回归核对原运行关联及审批回写。[验收记录](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#runner-配置写入回执)
+
 ### 项目实时同步与事务回写
 
 2026-12-01（北京时间）。两个本机 Mantis Hub 进程使用同一隔离 SQLite 3.51.2 文件。Hub 构建 SHA-256 为 `570e0bdb128230b51bce39ff55ac927a0a9e1261f5a437b7e3cc29a9f9e2e4ea`。SQL 23 为 `023_writeback_outbox.sql`，SHA-256 为 `b4ef7e256ca55e1dbffd23a8f2135266d4cdb6c48bad66d776e390275bd0027a`。

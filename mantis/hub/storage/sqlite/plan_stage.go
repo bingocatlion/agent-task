@@ -15,10 +15,14 @@ type PlanStageRecord struct {
 	PreviewID string
 }
 
-func InsertPlanStage(ctx context.Context, tx *sql.Tx, ref storage.PlanStageRef, version int64, manifest []byte) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO bundle_stages(id,project,change_key,expected_version,manifest)
+func InsertPlanStage(ctx context.Context, tx *sql.Tx, ref storage.PlanStageRef, version int64, manifest []byte) (bool, error) {
+	result, err := tx.ExecContext(ctx, `INSERT INTO bundle_stages(id,project,change_key,expected_version,manifest)
 		VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, ref.StageID, ref.Project, ref.Change, version, string(manifest))
-	return err
+	if err != nil {
+		return false, err
+	}
+	inserted, err := result.RowsAffected()
+	return inserted != 0, err
 }
 
 func ReadPlanStage(ctx context.Context, tx *sql.Tx, ref storage.PlanStageRef) (PlanStageRecord, error) {

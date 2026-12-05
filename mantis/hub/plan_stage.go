@@ -36,21 +36,27 @@ func (s *Store) StartPlanStage(ctx context.Context, actor Actor, in PlanStageInp
 	if err := validatePlanStage(in); err != nil {
 		return PlanStage{}, err
 	}
-	header, err := json.Marshal(in)
-	if err != nil {
-		return PlanStage{}, err
-	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (PlanStage, error) {
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (PlanStage, error) {
 		if err := requireProject(ctx, tx, in.Bundle.Project); err != nil {
 			return PlanStage{}, err
 		}
-		version, err := sqlite.CurrentPlanVersion(ctx, tx, in.Bundle.Project, in.Bundle.Change)
-		if err != nil {
-			return PlanStage{}, err
-		}
-		stage := PlanStage{StageID: "stage_" + hash(strconv.FormatInt(version, 10)+"\n"+string(header))}
-		ref := PlanStageRef{Project: in.Bundle.Project, Change: in.Bundle.Change, StageID: stage.StageID}
-		return stage, sqlite.InsertPlanStage(ctx, tx, ref, version, header)
+		return in.Record(ctx, sqlite.Receipts(tx), func(input PlanStageInput) (PlanStage, error) {
+			header, err := json.Marshal(input)
+			if err != nil {
+				return PlanStage{}, err
+			}
+			version, err := sqlite.CurrentPlanVersion(ctx, tx, input.Bundle.Project, input.Bundle.Change)
+			if err != nil {
+				return PlanStage{}, err
+			}
+			stage := PlanStage{StageID: "stage_" + hash(strconv.FormatInt(version, 10)+"\n"+string(header))}
+			ref := PlanStageRef{Project: input.Bundle.Project, Change: input.Bundle.Change, StageID: stage.StageID}
+			inserted, err := sqlite.InsertPlanStage(ctx, tx, ref, version, header)
+			if err == nil && inserted && in.RequestID != "" {
+				err = event(ctx, tx, ref.Project, "", actor.ID, storage.PlanStageStartedEvent, "", s.now().UnixMilli())
+			}
+			return stage, err
+		})
 	})
 }
 

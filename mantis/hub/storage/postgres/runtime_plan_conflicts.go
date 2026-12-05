@@ -92,17 +92,40 @@ func (s *Schema) ListRuntimePlanConflicts(ctx context.Context, key storage.Proje
 	return out, err
 }
 
-func (s *Schema) ReviewRuntimePlanConflict(ctx context.Context, key storage.ProjectKey, token, change, id string) error {
-	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+func (s *Schema) ReviewRuntimePlanConflict(ctx context.Context, key storage.ProjectKey, token string, in storage.ReviewPlanImportConflictInput) error {
+	if in.RequestID != "" && in.Project != key.Project {
+		return claimFault("VALIDATION", "Supply the project for this OpenSpec conflict.")
+	}
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, now, err := lockReviewActor(ctx, tx, key, token, true)
 		if err != nil {
 			return err
 		}
-		reviewed, err := tx.Exec(ctx, `UPDATE mantis.plan_import_conflicts SET reviewed_at=COALESCE(reviewed_at,$5),reviewed_by=COALESCE(reviewed_by,$6)
-			WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3 AND id=$4`, key.Tenant, key.Project, change, id, now, actor.id)
-		if err == nil && reviewed.RowsAffected() == 0 {
-			return claimFault("NOT_FOUND", "OpenSpec conflict not found in the selected change.")
-		}
-		return err
+		return in.Record(ctx, commandReceipts{tx, key.Tenant}, func() error {
+			var pending bool
+			if in.RequestID != "" {
+				err := tx.QueryRow(ctx, `SELECT reviewed_at IS NULL FROM mantis.plan_import_conflicts
+					WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3 AND id=$4`, key.Tenant, key.Project, in.Change, in.ID).Scan(&pending)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return claimFault("NOT_FOUND", "OpenSpec conflict not found in the selected change.")
+				}
+				if err != nil {
+					return err
+				}
+			}
+			reviewed, err := tx.Exec(ctx, `UPDATE mantis.plan_import_conflicts SET reviewed_at=COALESCE(reviewed_at,$5),reviewed_by=COALESCE(reviewed_by,$6)
+				WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3 AND id=$4`, key.Tenant, key.Project, in.Change, in.ID, now, actor.id)
+			if err != nil {
+				return err
+			}
+			if reviewed.RowsAffected() == 0 {
+				return claimFault("NOT_FOUND", "OpenSpec conflict not found in the selected change.")
+			}
+			if pending {
+				_, err = appendTaskEvent(ctx, tx, key, "", actor.id, storage.PlanConflictReviewEvent, "", now)
+			}
+			return err
+		})
 	})
+	return keyedCommandError(in.RequestID, err)
 }

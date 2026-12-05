@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -71,14 +72,14 @@ func previewBundleWithClient(ctx context.Context, c apiClient, input hub.PlanBun
 			return preview, err
 		}
 	}
-	staging := hub.PlanStageInput{Bundle: input, FileProofs: make(map[string]hub.PlanStageFileProof, len(input.Files))}
+	staging := hub.PlanStageInput{Bundle: input, RequestID: "stage-" + rand.Text(), FileProofs: make(map[string]hub.PlanStageFileProof, len(input.Files))}
 	staging.Bundle.Files = nil
 	for path, content := range input.Files {
 		digest := sha256.Sum256([]byte(content))
 		staging.FileProofs[path] = hub.PlanStageFileProof{SHA256: hex.EncodeToString(digest[:]), Size: len(content)}
 	}
 	var stage hub.PlanStage
-	if err := c.call(ctx, http.MethodPost, "/openspec/stages", staging, &stage); err != nil {
+	if err := c.postWithReceipt(ctx, "/openspec/stages", staging, &stage); err != nil {
 		return preview, err
 	}
 	ref := hub.PlanStageRef{Project: input.Project, Change: input.Change, StageID: stage.StageID}

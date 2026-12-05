@@ -66,7 +66,7 @@ func TestMongoPlanConflictReopensWithoutExposingContent(t *testing.T) {
 	}
 
 	reviewer, reviewed := mockTaskStore(t, append(ownerReviewFence(), ok, ok)...)
-	if err := reviewer.ReviewRuntimePlanConflict(t.Context(), claimProject, owner, change, in.ID); err != nil {
+	if err := reviewer.ReviewRuntimePlanConflict(t.Context(), claimProject, owner, storage.ReviewPlanImportConflictInput{PlanImportHistoryInput: storage.PlanImportHistoryInput{Change: change}, ID: in.ID}); err != nil {
 		t.Fatal(err)
 	}
 	writes, err := (*reviewed)[3].Command.Lookup("updates").Array().Values()
@@ -90,7 +90,7 @@ func TestMongoPlanConflictReopensWithoutExposingContent(t *testing.T) {
 
 	t.Run("Agent access cannot review an item", func(t *testing.T) {
 		peer, commands := mockTaskStore(t, append(claimFenceReplies()[:3:3], ok)...)
-		err := peer.ReviewRuntimePlanConflict(t.Context(), claimProject, "fixture-worker", change, in.ID)
+		err := peer.ReviewRuntimePlanConflict(t.Context(), claimProject, "fixture-worker", storage.ReviewPlanImportConflictInput{PlanImportHistoryInput: storage.PlanImportHistoryInput{Change: change}, ID: in.ID})
 		assertClaimFault(t, err, "FORBIDDEN")
 		if len(*commands) != 4 || (*commands)[3].CommandName != "abortTransaction" {
 			t.Fatal("non-Owner credential executed a review update")
@@ -160,7 +160,7 @@ func TestMongoPlanConflictReopensWithoutExposingContent(t *testing.T) {
 
 	t.Run("missing review is scoped to the requested project and change", func(t *testing.T) {
 		peer, commands := mockTaskStore(t, append(ownerReviewFence(), bson.D{{Key: "ok", Value: 1}, {Key: "n", Value: 0}}, ok)...)
-		err := peer.ReviewRuntimePlanConflict(t.Context(), claimProject, owner, change, in.ID)
+		err := peer.ReviewRuntimePlanConflict(t.Context(), claimProject, owner, storage.ReviewPlanImportConflictInput{PlanImportHistoryInput: storage.PlanImportHistoryInput{Change: change}, ID: in.ID})
 		assertClaimFault(t, err, "NOT_FOUND")
 		writes, err := (*commands)[3].Command.Lookup("updates").Array().Values()
 		if err != nil || len(writes) != 1 || len(*commands) != 5 {
@@ -200,6 +200,6 @@ func TestMongoPlanConflictValidationRejectsUnstorableInputs(t *testing.T) {
 	}
 	_, err := store.ListRuntimePlanConflicts(t.Context(), claimProject, "fixture-owner", "")
 	assertClaimFault(t, err, "VALIDATION")
-	err = store.ReviewRuntimePlanConflict(t.Context(), claimProject, "fixture-owner", "feature", "")
+	err = store.ReviewRuntimePlanConflict(t.Context(), claimProject, "fixture-owner", storage.ReviewPlanImportConflictInput{PlanImportHistoryInput: storage.PlanImportHistoryInput{Change: "feature"}, ID: ""})
 	assertClaimFault(t, err, "VALIDATION")
 }

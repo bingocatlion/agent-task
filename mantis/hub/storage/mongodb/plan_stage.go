@@ -54,29 +54,46 @@ func (s *Store) StartRuntimePlanStage(ctx context.Context, key storage.ProjectKe
 	if err := storage.ValidatePlanStage(in); err != nil {
 		return empty, err
 	}
-	encoded, err := json.Marshal(in)
-	if err != nil {
-		return empty, err
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	request := in.RequestID
+	if request == "" {
+		request = in.Bundle.Change
 	}
-	if len(encoded) > maxPlanManifestBytes {
-		return empty, fault("TOO_LARGE", "OpenSpec stage manifest exceeds four MiB.")
-	}
-	return planDraftCommand(ctx, s, key, credential, in.Bundle.Change, func(ctx context.Context, _ storage.RuntimeActor, project projectState) (storage.PlanStage, error) {
-		base := planID{Scope: project.ID, Change: in.Bundle.Change}
-		plan, err := s.readChecklistPlan(ctx, base)
+	return runTenantMutation(ctx, s, keyForProject(key), request, func(ctx context.Context) (storage.PlanStage, error) {
+		actor, project, err := s.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
 			return empty, err
 		}
-		ref := "stage_" + digestCredential(strconv.FormatInt(plan.ImportVersion, 10)+"\n"+string(encoded))
-		id := planResourceID{Plan: base, Reference: ref}
-		sealed, err := s.sealPlanBytes(id, "manifest", "", encoded)
-		if err != nil {
-			return empty, err
-		}
-		fields := bson.D{{Key: "expected_version", Value: plan.ImportVersion}, {Key: "manifest", Value: sealed}}
-		update := bson.D{{Key: "$setOnInsert", Value: fields}}
-		_, err = s.db.Collection(planStageCollection).UpdateByID(ctx, id, update, options.UpdateOne().SetUpsert(true))
-		return storage.PlanStage{StageID: ref}, err
+		return in.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, func(input storage.PlanStageInput) (storage.PlanStage, error) {
+			encoded, err := json.Marshal(input)
+			if err != nil {
+				return empty, err
+			}
+			if len(encoded) > maxPlanManifestBytes {
+				return empty, fault("TOO_LARGE", "OpenSpec stage manifest exceeds four MiB.")
+			}
+			if err := s.usePlanContentKey(ctx, project.ID); err != nil {
+				return empty, err
+			}
+			base := planID{Scope: project.ID, Change: input.Bundle.Change}
+			plan, err := s.readChecklistPlan(ctx, base)
+			if err != nil {
+				return empty, err
+			}
+			ref := "stage_" + digestCredential(strconv.FormatInt(plan.ImportVersion, 10)+"\n"+string(encoded))
+			id := planResourceID{Plan: base, Reference: ref}
+			sealed, err := s.sealPlanBytes(id, "manifest", "", encoded)
+			if err != nil {
+				return empty, err
+			}
+			fields := bson.D{{Key: "expected_version", Value: plan.ImportVersion}, {Key: "manifest", Value: sealed}}
+			update := bson.D{{Key: "$setOnInsert", Value: fields}}
+			inserted, err := s.db.Collection(planStageCollection).UpdateByID(ctx, id, update, options.UpdateOne().SetUpsert(true))
+			if err == nil && inserted.UpsertedCount != 0 && in.RequestID != "" {
+				err = s.appendLeaseEvent(ctx, &project, "", actor.ID, storage.PlanStageStartedEvent, "")
+			}
+			return storage.PlanStage{StageID: ref}, err
+		})
 	})
 }
 

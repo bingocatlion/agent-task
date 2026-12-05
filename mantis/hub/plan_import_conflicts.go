@@ -90,9 +90,17 @@ func (s *Store) ReviewPlanImportConflict(ctx context.Context, actor Actor, in Re
 	if !validID(in.Change) || !validID(in.ID) {
 		return empty{}, fault("VALIDATION", "Supply a valid change and conflict ID.")
 	}
-	matched, err := sqlite.ReviewPlanImportConflict(ctx, s.db, in, actor.ID, s.now().UnixMilli())
-	if err == nil && !matched {
-		return empty{}, fault("NOT_FOUND", "OpenSpec conflict not found in the selected change.")
-	}
-	return empty{}, err
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (empty, error) {
+		return empty{}, in.Record(ctx, sqlite.Receipts(tx), func() error {
+			now := s.now().UnixMilli()
+			changed, err := sqlite.ReviewPlanImportConflict(ctx, tx, in, actor.ID, now)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fault("NOT_FOUND", "OpenSpec conflict not found in the selected change.")
+			}
+			if err == nil && changed && in.RequestID != "" {
+				err = event(ctx, tx, in.Project, "", actor.ID, storage.PlanConflictReviewEvent, "", now)
+			}
+			return err
+		})
+	})
 }

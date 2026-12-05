@@ -4,6 +4,7 @@
 package hub
 
 import (
+	"encoding/base64"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,7 +29,11 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal("a fresh local mantis_test_note_* database with verify-full is required")
 	}
 	directory := t.TempDir()
-	live, err := Open(filepath.Join(directory, "source.sqlite"), Options{})
+	keys := filepath.Join(directory, "fixture-content-keys.json")
+	if err := os.WriteFile(keys, []byte(`{"active":"fixture","keys":{"fixture":"YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	live, err := Open(filepath.Join(directory, "source.sqlite"), Options{ContentKeyFile: keys})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +54,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	sourcePlanControl := sourcePlanControlFixture(t, live, owner)
 	graphRepo := RepositoryRef{Project: sourceBinding.Project, RepositoryID: sourceBinding.ID}
 	initialInventory := int64(0)
 	observedCommit := strings.Repeat("a", 40)
@@ -250,13 +256,13 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 
-	schema, err := pg.Open(ctx, dsn, pg.Options{GraphBlobDir: filepath.Join(directory, "graphs")})
+	schema, err := pg.Open(ctx, dsn, pg.Options{ContentKeyFile: keys, GraphBlobDir: filepath.Join(directory, "graphs")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = schema.Close() })
 	const tenant = "note-fixture"
-	stage, err := StageSQLiteCutover(ctx, schema, tenant, bundle, "")
+	stage, err := StageSQLiteCutover(ctx, schema, tenant, bundle, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,6 +317,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	if stage.Copied["graph_build_receipts"] != 2 {
 		t.Fatalf("expected the original SQLite graph build and failure receipts, got %d", stage.Copied["graph_build_receipts"])
+	}
+	if stage.Copied["plan_control_receipts"] != 2 {
+		t.Fatalf("expected both SQLite plan control receipts, got %d", stage.Copied["plan_control_receipts"])
 	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
@@ -517,6 +526,17 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatalf("PostgreSQL changed the SQLite failure receipt: %+v (%v)", prior, err)
 	}
 	pgGraph, pgBuild, pgFailure, pgFailedBuild, pgReplacement := nativeGraphBuildReceipts(t, db, runtime, pgOwner, sourceGraph)
+	if stage, err := runtime.startPlanStage(ctx, pgOwner, sourcePlanControl.start); err != nil || stage != sourcePlanControl.stage {
+		t.Fatalf("PostgreSQL lost the historical SQLite stage: %+v (%v)", stage, err)
+	}
+	if _, err := runtime.reviewPlanConflict(ctx, pgOwner, sourcePlanControl.review); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := runtime.listPlanConflicts(ctx, pgOwner, sourcePlanControl.review.PlanImportHistoryInput); err != nil || len(pending) != 1 || pending[0].ID != sourcePlanControl.review.ID {
+		t.Fatalf("PostgreSQL historical review hid a recurring SQLite conflict: %+v (%v)", pending, err)
+	}
+	nativePlanControl := nativePlanControlFixture(t, db, schema, runtime, pgOwner, ownerToken)
+
 	var runnerEventsBefore, runnerEventsAfter int
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id='demo' AND kind LIKE 'dispatch_%'`, tenant).Scan(&runnerEventsBefore); err != nil {
 		t.Fatal(err)
@@ -1011,18 +1031,18 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	destination := filepath.Join(directory, "returned")
 	returned, err := StagePostgresReturn(ctx, schema, tenant, stage.TargetID, back.PostgresReturn.CutoverID,
-		back.PostgresReturn.Epoch, destination, "")
+		back.PostgresReturn.Epoch, destination, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(destination, snapshotDatabase)
-	if _, err := SealPostgresReturn(ctx, schema, returned.PostgresReturn, path, ownerToken, ""); err != nil {
+	if _, err := SealPostgresReturn(ctx, schema, returned.PostgresReturn, path, ownerToken, keys); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ActivatePostgresReturn(ctx, schema, returned.PostgresReturn, path, ownerToken, ""); err != nil {
+	if _, err := ActivatePostgresReturn(ctx, schema, returned.PostgresReturn, path, ownerToken, keys); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := Open(path, Options{})
+	restored, err := Open(path, Options{ContentKeyFile: keys})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1030,6 +1050,19 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	restoredOwner, err := restored.Authenticate(ctx, ownerToken, ownerToken)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, fixture := range []planControlCutoverFixture{sourcePlanControl, nativePlanControl} {
+		stage, err := restored.StartPlanStage(ctx, restoredOwner, fixture.start)
+		if err != nil || stage != fixture.stage {
+			t.Fatalf("returned SQLite changed a plan stage receipt: %+v (%v)", stage, err)
+		}
+		if _, err := restored.ReviewPlanImportConflict(ctx, restoredOwner, fixture.review); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := restored.PlanImportConflicts(ctx, restoredOwner, fixture.review.PlanImportHistoryInput)
+		if err != nil || len(pending) != 1 || pending[0].ID != fixture.review.ID {
+			t.Fatalf("returned SQLite hid a recurring conflict: %+v (%v)", pending, err)
+		}
 	}
 	for _, pair := range []struct {
 		input    GraphBuildInput
@@ -1531,4 +1564,145 @@ func nativeGraphBuildReceipts(t *testing.T, db *pgxpool.Pool, runtime *PostgresR
 		t.Fatalf("prepare a replacement PostgreSQL graph: %+v (%v)", replacement, err)
 	}
 	return input, build, failure, failed, replacement
+}
+
+const planControlCutoverChecklist = "# Acceptance\n- [ ] 1.1 Verify OpenSpec stage replay\n"
+
+type planControlCutoverFixture struct {
+	start  PlanStageInput
+	stage  PlanStage
+	review ReviewPlanImportConflictInput
+}
+
+func cutoverPlanControlInput(label string) PlanStageInput {
+	return PlanStageInput{Bundle: PlanBundleInput{Project: "demo", Change: label + "-plan-control"},
+		FileProofs: map[string]PlanStageFileProof{"tasks.md": {Size: len(planControlCutoverChecklist), SHA256: hash(planControlCutoverChecklist)}},
+		RequestID:  label + "-start-plan-stage"}
+}
+
+func cutoverPlanControlStageFile(input PlanStageInput, stage PlanStage) PutPlanStageFileInput {
+	return PutPlanStageFileInput{PlanStageRef: PlanStageRef{Project: input.Bundle.Project, Change: input.Bundle.Change, StageID: stage.StageID},
+		Path: "tasks.md", ContentBase64: base64.StdEncoding.EncodeToString([]byte(planControlCutoverChecklist))}
+}
+
+func cutoverPlanControlApply(ref PlanStageRef, preview PlanImportPreview) ApplyPlanBundleInput {
+	return ApplyPlanBundleInput{Project: ref.Project, Change: ref.Change, ImportID: preview.ImportID,
+		ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion}
+}
+
+func sourcePlanControlFixture(t *testing.T, live *Store, owner Actor) planControlCutoverFixture {
+	t.Helper()
+	ctx := t.Context()
+	input := cutoverPlanControlInput("sqlite")
+	stage, err := live.StartPlanStage(ctx, owner, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := cutoverPlanControlStageFile(input, stage)
+	if _, err := live.PutPlanStageFile(ctx, owner, file); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := live.PreviewPlanStage(ctx, owner, file.PlanStageRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := live.ApplyPlanBundle(ctx, owner, cutoverPlanControlApply(file.PlanStageRef, preview)); err != nil {
+		t.Fatal(err)
+	}
+	scope := PlanImportHistoryInput{Project: file.Project, Change: file.Change}
+	observe := func() PlanImportConflict {
+		t.Helper()
+		err := live.reportPlanImportConflict(ctx, scope.Project, scope.Change, "apply", preview.ImportID, fault("VERSION_CONFLICT", "Inspect the current plan."))
+		if PublicFault(err).Code != "VERSION_CONFLICT" {
+			t.Fatal(err)
+		}
+		pending, err := live.PlanImportConflicts(ctx, owner, scope)
+		if err != nil || len(pending) != 1 {
+			t.Fatalf("expected a pending SQLite import conflict: %+v (%v)", pending, err)
+		}
+		return pending[0]
+	}
+	review := ReviewPlanImportConflictInput{PlanImportHistoryInput: scope, ID: observe().ID, RequestID: "sqlite-plan-conflict-review"}
+	if _, err := live.ReviewPlanImportConflict(ctx, owner, review); err != nil {
+		t.Fatal(err)
+	}
+	if observe().ID != review.ID {
+		t.Fatal("SQLite conflict did not recur")
+	}
+	return planControlCutoverFixture{start: input, stage: stage, review: review}
+}
+
+func nativePlanControlFixture(t *testing.T, db *pgxpool.Pool, schema *pg.Schema, runtime *PostgresRuntime, owner Actor, ownerToken string) planControlCutoverFixture {
+	t.Helper()
+	ctx := t.Context()
+	input := cutoverPlanControlInput("postgres")
+	exec := func(statement string) {
+		t.Helper()
+		if _, err := db.Exec(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readCounts := func() (int, int) {
+		t.Helper()
+		var stages, events int
+		if err := db.QueryRow(ctx, `SELECT (SELECT count(*) FROM mantis.plan_stages WHERE project_id=$1 AND change_key=$2),
+			(SELECT count(*) FROM mantis.project_events WHERE project_id=$1 AND kind IN ('plan_stage_started','plan_import_conflict_reviewed'))`,
+			input.Bundle.Project, input.Bundle.Change).Scan(&stages, &events); err != nil {
+			t.Fatal(err)
+		}
+		return stages, events
+	}
+	beforeStages, beforeEvents := readCounts()
+	exec(`ALTER TABLE mantis.command_receipts ADD CONSTRAINT reject_plan_stage_receipt CHECK (kind<>'start-plan-stage') NOT VALID`)
+	if _, err := runtime.startPlanStage(ctx, owner, input); err == nil {
+		t.Fatal("a rejected stage receipt still committed")
+	}
+	exec(`ALTER TABLE mantis.command_receipts DROP CONSTRAINT reject_plan_stage_receipt`)
+	if stages, events := readCounts(); stages != beforeStages || events != beforeEvents {
+		t.Fatalf("stage receipt failure changed data or audit: %d/%d", stages, events)
+	}
+	stage, err := runtime.startPlanStage(ctx, owner, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := cutoverPlanControlStageFile(input, stage)
+	if _, err := runtime.putPlanStageFile(ctx, owner, file); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := runtime.previewPlanStage(ctx, owner, file.PlanStageRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.applyPlanBundle(ctx, owner, cutoverPlanControlApply(file.PlanStageRef, preview)); err != nil {
+		t.Fatal(err)
+	}
+	scope := PlanImportHistoryInput{Project: file.Project, Change: file.Change}
+	key := runtime.projectKey(scope.Project)
+	conflict := storage.PlanImportConflict{ID: "postgres-plan-control-conflict", Phase: "apply", SourceID: preview.ImportID,
+		Code: "VERSION_CONFLICT", Message: "Inspect the current plan."}
+	observe := func() {
+		t.Helper()
+		if err := schema.RecordRuntimePlanConflict(ctx, key, ownerToken, scope.Change, conflict); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe()
+	review := ReviewPlanImportConflictInput{PlanImportHistoryInput: scope, ID: conflict.ID, RequestID: "postgres-plan-conflict-review"}
+	_, oldAudit := readCounts()
+	exec(`ALTER TABLE mantis.command_receipts ADD CONSTRAINT reject_plan_review_receipt CHECK (kind<>'review-plan-import-conflict') NOT VALID`)
+	if _, err := runtime.reviewPlanConflict(ctx, owner, review); err == nil {
+		t.Fatal("a rejected review receipt still committed")
+	}
+	exec(`ALTER TABLE mantis.command_receipts DROP CONSTRAINT reject_plan_review_receipt`)
+	if _, events := readCounts(); events != oldAudit {
+		t.Fatalf("review receipt failure appended an event: %d to %d", oldAudit, events)
+	}
+	if pending, err := runtime.listPlanConflicts(ctx, owner, scope); err != nil || len(pending) != 1 || pending[0].ID != conflict.ID {
+		t.Fatalf("review receipt failure hid the conflict: %+v (%v)", pending, err)
+	}
+	if _, err := runtime.reviewPlanConflict(ctx, owner, review); err != nil {
+		t.Fatal(err)
+	}
+	observe()
+	return planControlCutoverFixture{start: input, stage: stage, review: review}
 }

@@ -43,26 +43,47 @@ func (s *Schema) planDraftCommand(ctx context.Context, key storage.ProjectKey, t
 }
 
 func (s *Schema) StartRuntimePlanStage(ctx context.Context, key storage.ProjectKey, token string, in storage.PlanStageInput) (storage.PlanStage, error) {
-	var out storage.PlanStage
-	body, err := json.Marshal(in)
-	if err != nil {
-		return out, err
+	if in.RequestID != "" && in.Bundle.Project != key.Project {
+		return storage.PlanStage{}, claimFault("VALIDATION", "Supply the project for this OpenSpec stage.")
 	}
-	err = s.planDraftCommand(ctx, key, token, func(tx pgx.Tx, keys runtimePlanKeys, _ string, _ time.Time) error {
-		version, err := runtimePlanVersion(ctx, tx, key, in.Bundle.Change)
+	var out storage.PlanStage
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		owner, now, err := lockReviewActor(ctx, tx, key, token, true)
 		if err != nil {
 			return err
 		}
-		out.StageID = "stage_" + credentialDigest(strconv.FormatInt(version, 10)+"\n"+string(body))
-		ciphertext, err := keys.seal(body, "manifest", in.Bundle.Change, out.StageID)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO mantis.plan_stages(tenant_id,project_id,change_key,id,expected_version,manifest)
-			VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, key.Tenant, key.Project, in.Bundle.Change, out.StageID, version, ciphertext)
+		out, err = in.Record(ctx, commandReceipts{tx, key.Tenant}, func(input storage.PlanStageInput) (storage.PlanStage, error) {
+			body, err := json.Marshal(input)
+			if err != nil {
+				return storage.PlanStage{}, err
+			}
+			keys, err := s.runtimePlanKeys(ctx, tx, key, true)
+			if err != nil {
+				return storage.PlanStage{}, err
+			}
+			version, err := runtimePlanVersion(ctx, tx, key, input.Bundle.Change)
+			if err != nil {
+				return storage.PlanStage{}, err
+			}
+			stage := storage.PlanStage{StageID: "stage_" + credentialDigest(strconv.FormatInt(version, 10)+"\n"+string(body))}
+			ciphertext, err := keys.seal(body, "manifest", input.Bundle.Change, stage.StageID)
+			if err != nil {
+				return stage, err
+			}
+			inserted, err := tx.Exec(ctx, `INSERT INTO mantis.plan_stages(tenant_id,project_id,change_key,id,expected_version,manifest)
+				VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, key.Tenant, key.Project, input.Bundle.Change, stage.StageID, version, ciphertext)
+			if err == nil && inserted.RowsAffected() != 0 && in.RequestID != "" {
+				_, err = appendTaskEvent(ctx, tx, key, "", owner.id, storage.PlanStageStartedEvent, "", now)
+			}
+			return stage, err
+		})
 		return err
 	})
-	return out, keyedCommandError(out.StageID, err)
+	request := in.RequestID
+	if request == "" {
+		request = out.StageID
+	}
+	return out, keyedCommandError(request, err)
 }
 
 func getRuntimePlanStage(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, keys runtimePlanKeys, ref storage.PlanStageRef) (runtimePlanStage, error) {

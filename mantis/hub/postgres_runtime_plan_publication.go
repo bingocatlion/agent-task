@@ -64,7 +64,7 @@ func (s *PostgresRuntime) reviewPlanConflict(ctx context.Context, actor Actor, i
 	if !validID(in.Change) || !validID(in.ID) {
 		return empty{}, fault("VALIDATION", "Supply a valid change and conflict ID.")
 	}
-	return empty{}, s.features.ReviewRuntimePlanConflict(ctx, s.projectKey(in.Project), actor.runtimeCredential, in.Change, in.ID)
+	return empty{}, s.features.ReviewRuntimePlanConflict(ctx, s.projectKey(in.Project), actor.runtimeCredential, in)
 }
 
 func (s *PostgresRuntime) reportRuntimePlanConflict(ctx context.Context, actor Actor, project, change, phase, source string, err error) error {

@@ -62,6 +62,7 @@ type PlanStageFileProof struct {
 type PlanStageInput struct {
 	Bundle     PlanBundleInput               `json:"bundle"`
 	FileProofs map[string]PlanStageFileProof `json:"file_proofs"`
+	RequestID  string                        `json:"request_id,omitempty"`
 }
 
 type PlanStage struct {
@@ -111,7 +112,8 @@ type PlanImportConflict struct {
 
 type ReviewPlanImportConflictInput struct {
 	PlanImportHistoryInput
-	ID string `json:"id"`
+	ID        string `json:"id"`
+	RequestID string `json:"request_id,omitempty"`
 }
 
 const PlanConflictMessageDomain = "plan-conflict-message/v1"

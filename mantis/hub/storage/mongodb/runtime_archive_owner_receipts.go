@@ -29,3 +29,25 @@ func (rows *mongoArchiveRows) projectControlReceiptRows(ctx context.Context, rec
 	}
 	return out, nil
 }
+
+func (rows *mongoArchiveRows) projectPlanControlReceipts(ctx context.Context) ([]storage.RuntimeArchiveReceipt, error) {
+	receipts, err := rows.projectControlReceiptRows(ctx, rows.planControlReceipts)
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range receipts {
+		ack, err := storage.DecodePlanControlReceipt(record.CommandKey, record.Receipt)
+		if err != nil {
+			return nil, err
+		}
+		ref := planResourceID{Plan: planID{Scope: projectID{Tenant: rows.tenant, Project: record.Project}, Change: ack.Change}, Reference: ack.ID}
+		if record.Kind == storage.PlanStageStartKind {
+			if _, found := rows.planDrafts.stages[ref]; !found {
+				return nil, errors.New("MongoDB OpenSpec receipt references a missing stage")
+			}
+		} else if _, found := rows.planConflicts[ref]; !found {
+			return nil, errors.New("MongoDB OpenSpec receipt references a missing import conflict")
+		}
+	}
+	return receipts, nil
+}

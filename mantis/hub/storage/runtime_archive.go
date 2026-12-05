@@ -25,6 +25,7 @@ type RuntimeArchive struct {
 	ProvisionReceipts   []RuntimeArchiveReceipt `json:"-"`
 	RuleEditReceipts    []RuntimeArchiveReceipt `json:"-"`
 	RunnerReceipts      []RuntimeArchiveReceipt `json:"-"`
+	PlanControlReceipts []RuntimeArchiveReceipt `json:"-"`
 	RepositoryReceipts  []RuntimeArchiveReceipt `json:",omitempty"`
 	Execution           RuntimeArchiveExecution
 	History             RuntimeArchiveHistory

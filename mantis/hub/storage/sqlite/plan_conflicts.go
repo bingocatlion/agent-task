@@ -44,12 +44,14 @@ func ListPlanImportConflicts(ctx context.Context, tx *sql.Tx, scope storage.Plan
 	return out, rows.Err()
 }
 
-func ReviewPlanImportConflict(ctx context.Context, db *sql.DB, in storage.ReviewPlanImportConflictInput, actor string, now int64) (bool, error) {
-	result, err := db.ExecContext(ctx, `UPDATE bundle_import_conflicts SET reviewed_at=coalesce(reviewed_at,?),
-		reviewed_by=coalesce(reviewed_by,?) WHERE project=? AND change_key=? AND id=?`, now, actor, in.Project, in.Change, in.ID)
-	if err != nil {
+func ReviewPlanImportConflict(ctx context.Context, tx *sql.Tx, in storage.ReviewPlanImportConflictInput, actor string, now int64) (bool, error) {
+	const scope = ` WHERE project=? AND change_key=? AND id=?`
+	var pending bool
+	if err := tx.QueryRowContext(ctx, `SELECT reviewed_at IS NULL FROM bundle_import_conflicts`+scope,
+		in.Project, in.Change, in.ID).Scan(&pending); err != nil {
 		return false, err
 	}
-	matched, err := result.RowsAffected()
-	return matched != 0, err
+	_, err := tx.ExecContext(ctx, `UPDATE bundle_import_conflicts SET reviewed_at=coalesce(reviewed_at,?),
+		reviewed_by=coalesce(reviewed_by,?)`+scope, now, actor, in.Project, in.Change, in.ID)
+	return pending, err
 }

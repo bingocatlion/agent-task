@@ -131,6 +131,10 @@ func mongoStageGraphBuildReceipts(image storage.RuntimeArchive) (mongoStageProje
 	return mongoStageControlReceipts(image.Tenant, "graph_build_receipts", rows, storage.ValidateGraphBuildReceipt)
 }
 
+func mongoStagePlanControlReceipts(image storage.RuntimeArchive) (mongoStageProjection, error) {
+	return mongoStageControlReceipts(image.Tenant, "plan_control_receipts", image.PlanControlReceipts, storage.ValidatePlanControlReceipt)
+}
+
 func mongoStageControlReceipts(tenant, batch string, rows []storage.RuntimeArchiveReceipt, validate func(storage.CommandKey, storage.Receipt) error) (mongoStageProjection, error) {
 	if len(rows) == 0 {
 		return mongoStageProjection{}, nil

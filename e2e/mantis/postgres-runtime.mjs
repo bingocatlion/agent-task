@@ -862,7 +862,10 @@ async function verifyStagedPlan(a, b, project, reader) {
   } finally {
     await rm(workspace, { recursive: true });
   }
-  assert.deepEqual(await request(a, `/projects/${project}/snapshot`), before);
+  const afterPreview = await request(a, `/projects/${project}/snapshot`);
+  assert.deepEqual(afterPreview, {...before, event_cursor: before.event_cursor + 1});
+  const previewEvents = await request(b, `/projects/${project}/events?after=${before.event_cursor}`);
+  assert.deepEqual(previewEvents.items.map(event => event.kind), ['plan_stage_started']);
 
   const apply = { project, change, import_id: preview.import_id, manifest_sha256: preview.manifest_sha256,
     expected_plan_version: preview.expected_plan_version };
@@ -876,7 +879,7 @@ async function verifyStagedPlan(a, b, project, reader) {
     CHECK (change_key<>'staged-plan' OR name<>'tasks.md');`);
   try {
     await request(b, '/openspec/import/apply', apply, owner, 500);
-    assert.deepEqual(await request(a, `/projects/${project}/snapshot`), before);
+    assert.deepEqual(await request(a, `/projects/${project}/snapshot`), afterPreview);
     assert.equal(fixtureSQL(`SELECT count(*) FROM mantis.plan_documents WHERE tenant_id='${tenant}' AND change_key='staged-plan'`), '0');
   } finally {
     fixtureSQL('ALTER TABLE mantis.plan_documents DROP CONSTRAINT fixture_no_checklist_publish;');

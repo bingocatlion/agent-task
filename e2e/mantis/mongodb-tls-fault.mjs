@@ -3539,6 +3539,50 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.deepEqual(await api(root, '/graphs/builds', owner, graph.replacement), graph.later)
       assert.equal((await api(root, snapshot, owner)).event_cursor, cursor)
     }
+    const seedPlanControlReceipts = async (root, label) => {
+      const change = label + '-plan-control';
+      const checklist = '# Acceptance\n- [ ] 1.1 Verify plan control receipts\n';
+      const input = {bundle: {project, change, files: {}}, file_proofs: {'tasks.md': {size: Buffer.byteLength(checklist),
+        sha256: createHash('sha256').update(checklist).digest('hex')}}, request_id: label + '-plan-stage'};
+      const stage = await api(root, '/openspec/stages', owner, input);
+      const ref = {project, change, stage_id: stage.stage_id};
+      await api(root, '/openspec/stages/files', owner, {...ref, path: 'tasks.md', content_base64: Buffer.from(checklist).toString('base64')});
+      const preview = await api(root, '/openspec/stages/preview', owner, ref);
+      const apply = {project, change, import_id: preview.import_id, manifest_sha256: preview.manifest_sha256,
+        expected_plan_version: preview.expected_plan_version};
+      const published = await api(root, '/openspec/import/apply', owner, apply);
+      assert.equal(published.tasks.length, 1);
+      const [task] = published.tasks;
+      const changed = {...apply, manifest_sha256: '0'.repeat(64)};
+      const report = () => api(root, '/openspec/import/apply', owner, changed, 409);
+      const path = `/projects/${project}/changes/${change}/import-conflicts`;
+      assert.equal((await report()).code, 'CONFLICT');
+      const [conflict] = await api(root, path, owner);
+      const review = {project, change, id: conflict.id, request_id: label + '-plan-review'};
+      const reviewed = await api(root, '/openspec/import/conflicts/review', owner, review);
+      assert.deepEqual(await api(root, path, owner), []);
+      assert.equal((await report()).code, 'CONFLICT');
+      const [reopened] = await api(root, path, owner);
+      assert.equal(reopened.id, conflict.id);
+      const latest = await api(root, '/openspec/stages', owner, {...input, request_id: undefined});
+      assert.notEqual(latest.stage_id, stage.stage_id);
+      return {input, stage, ref, preview, review, reviewed, path, latest, task};
+    };
+    const verifyPlanControlReceipts = async (root, fixture) => {
+      const snapshot = `/projects/${project}/snapshot`;
+      const before = await api(root, snapshot, owner);
+      assert.deepEqual(before.tasks.filter(task => task.change === fixture.input.bundle.change).map(task => task.id), [fixture.task.id]);
+      const [pending] = await api(root, fixture.path, owner);
+      assert.equal(pending.id, fixture.review.id);
+      assert.deepEqual(await api(root, '/openspec/stages', owner, fixture.input), fixture.stage);
+      assert.deepEqual(await api(root, '/openspec/stages/preview', owner, fixture.ref), fixture.preview);
+      assert.deepEqual(await api(root, '/openspec/import/conflicts/review', owner, fixture.review), fixture.reviewed);
+      assert.equal((await api(root, '/openspec/stages', owner, {...fixture.input, bundle: {...fixture.input.bundle, goal: 'Different goal'}}, 409)).code, 'CONFLICT');
+      assert.equal((await api(root, '/openspec/import/conflicts/review', owner, {...fixture.review, id: 'changed-conflict'}, 409)).code, 'CONFLICT');
+      assert.deepEqual(await api(root, fixture.path, owner), [pending]);
+      assert.deepEqual(await api(root, '/openspec/stages', owner, {...fixture.input, request_id: undefined}), fixture.latest);
+      assert.deepEqual(await api(root, snapshot, owner), before);
+    };
     const backupKey = join(work, 'return-seal-backup-key.json')
     writeFileSync(backupKey, JSON.stringify({active: 'archive', keys: {archive: randomBytes(32).toString('base64')}}), {mode: 0o600})
     const sourceConfig = previous ? {...config, MANTIS_MONGODB_DATABASE: 'mantis_return_source_bson_029',
@@ -3550,6 +3594,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const mongoRuleEdits = previous ? null : await seedRuleEdits(source, 'mongo-source')
     const mongoRunnerSettings = previous ? null : await seedRunnerSettings(source, 'mongo-source')
     const mongoGraphBuilds = previous ? null : await seedGraphBuildReceipts(source, 'mongo-source')
+    const mongoPlanControls = previous ? null : await seedPlanControlReceipts(source, 'mongo-source')
     const taskInput = {project, title: 'Preserve one task across both transfers', request_id: 'return-seal-task'}
     const originalTask = await api(source, '/tasks/create', owner, taskInput)
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'begin', '-operation', operation, '-epoch', '1'], sourceConfig, previous)
@@ -3578,6 +3623,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const pgRunnerSettings = previous ? null : await seedRunnerSettings(postgres, 'postgres-native')
     if (mongoGraphBuilds) await verifyGraphBuildReceipts(postgres, mongoGraphBuilds)
     const pgGraphBuilds = previous ? null : await seedGraphBuildReceipts(postgres, 'postgres-native')
+    if (mongoPlanControls) await verifyPlanControlReceipts(postgres, mongoPlanControls)
+    const pgPlanControls = previous ? null : await seedPlanControlReceipts(postgres, 'postgres-native')
     const seededCommands = await seedPostgresReturnCommands(postgres, owner, project, originalTask)
     const returnFlags = ['-id', 'seal-return-to-mongo', '-target-id', staged.target_id]
     const expected = epoch => [...returnFlags, '-expected-epoch', String(epoch)]
@@ -3721,6 +3768,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       await verifyGraphBuildReceipts(hub, pgGraphBuilds)
       console.log('MongoDB and PostgreSQL preserved original graph preparation and failure receipts after the graph target advanced')
     }
+    if (pgPlanControls) {
+      await verifyPlanControlReceipts(hub, mongoPlanControls);
+      await verifyPlanControlReceipts(hub, pgPlanControls);
+      console.log('MongoDB and PostgreSQL preserved OpenSpec stage and review receipts across publication, recurring conflict and round trip');
+    }
     if (nativeInvite) {
       const before = await api(hub, `/projects/${project}/snapshot`, owner)
       assert.deepEqual(await api(hub, '/projects', owner, projectInput), originalProject)
@@ -3751,7 +3803,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     call(['db-backup', '-driver', 'mongodb', '-out', nextBackup, '-backup-key-file', backupKey], target)
     const nextArchive = run(['db-mongo-inspect', '-tenant', tenant, '-backup', nextBackup, '-backup-key-file', backupKey, '-verify-live-source'], target)
     assert.equal(nextArchive.write_freeze.epoch, nextFreeze.epoch)
-    assert.equal(nextArchive.tasks, 5)
+    const publishedPlanTasks = [mongoPlanControls, pgPlanControls].filter(Boolean).length
+    assert.equal(nextArchive.tasks, 5 + publishedPlanTasks)
     assert.deepEqual(nextArchive.deferred ?? {}, {})
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'cancel', '-operation', 'next-mongo-transfer',
       '-epoch', String(nextFreeze.epoch)], target)

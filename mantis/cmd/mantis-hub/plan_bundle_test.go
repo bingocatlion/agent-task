@@ -1,10 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"mantis.local/mantis/hub"
@@ -68,7 +73,53 @@ func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	var attempts atomic.Int32
+	var original atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != hub.APIPrefix+"/openspec/stages" {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		attempt := attempts.Add(1)
+		if attempt > 2 {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read staged import request: %v", err)
+			return
+		}
+		_ = r.Body.Close()
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var input hub.PlanStageInput
+		if err := json.Unmarshal(body, &input); err != nil || input.RequestID == "" {
+			t.Errorf("CLI staging requires a stable request ID: %v", err)
+		}
+		if attempt == 2 {
+			if original.Load() != string(body) {
+				t.Error("CLI changed its stage request after a lost response")
+			}
+			handler.ServeHTTP(w, r)
+			return
+		}
+		original.Store(string(body))
+		committed := httptest.NewRecorder()
+		handler.ServeHTTP(committed, r)
+		if committed.Code != http.StatusOK {
+			t.Errorf("staged import request did not commit: %d %s", committed.Code, committed.Body.String())
+			w.WriteHeader(committed.Code)
+			return
+		}
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("drop staged import response: %v", err)
+			return
+		}
+		if err := conn.Close(); err != nil {
+			t.Errorf("close staged import response: %v", err)
+		}
+	}))
 	t.Cleanup(server.Close)
 	t.Setenv("MANTIS_TOKEN", key)
 	args := []string{"-url", server.URL, "-project", "demo", "-change", "bundle", "-file", filepath.Join(dir, "tasks.md"), "-bundle"}
@@ -113,6 +164,9 @@ func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
 	large := []string{"-url", server.URL, "-project", "demo", "-change", "large", "-file", filepath.Join(dir, "tasks.md"), "-bundle"}
 	if err := command(ctx, "import", append(large, "-dry-run")); err != nil {
 		t.Fatal(err)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("expected one retry of staged creation, got %d attempts", attempts.Load())
 	}
 	if pending, err := store.ListDocuments(ctx, owner, hub.DocumentScope{Project: "demo", Change: "large"}); hub.PublicFault(err).Code != "NOT_FOUND" || len(pending) != 0 {
 		t.Fatalf("staged file upload exposed documents before application: %+v %v", pending, err)

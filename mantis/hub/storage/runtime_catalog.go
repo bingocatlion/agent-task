@@ -257,5 +257,5 @@ type RuntimeCatalog interface {
 	RuntimeKnowledgeMaintenance
 	RecordRuntimePlanConflict(context.Context, ProjectKey, string, string, PlanImportConflict) error
 	ListRuntimePlanConflicts(context.Context, ProjectKey, string, string) ([]PlanImportConflict, error)
-	ReviewRuntimePlanConflict(context.Context, ProjectKey, string, string, string) error
+	ReviewRuntimePlanConflict(context.Context, ProjectKey, string, ReviewPlanImportConflictInput) error
 }

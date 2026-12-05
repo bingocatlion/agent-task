@@ -78,25 +78,40 @@ func (s *Store) ListRuntimePlanConflicts(ctx context.Context, key storage.Projec
 }
 
 // ReviewRuntimePlanConflict preserves the original reviewer and timestamp until a later observation reopens the conflict.
-func (s *Store) ReviewRuntimePlanConflict(ctx context.Context, key storage.ProjectKey, token, change, id string) error {
-	if !validProjectKey(key) || !identifier.MatchString(change) || !identifier.MatchString(id) {
+func (s *Store) ReviewRuntimePlanConflict(ctx context.Context, key storage.ProjectKey, token string, in storage.ReviewPlanImportConflictInput) error {
+	if !validProjectKey(key) || (in.RequestID != "" && in.Project != key.Project) || !identifier.MatchString(in.Change) || !identifier.MatchString(in.ID) {
 		return fault("VALIDATION", "Supply a valid project, change and conflict ID.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	_, err := runTenantMutation(ctx, s, keyForProject(key), "", func(ctx context.Context) (bool, error) {
+	_, err := runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (bool, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
 			return false, err
 		}
-		conflict := planResourceID{Plan: planID{Scope: project.ID, Change: change}, Reference: id}
-		update := mongo.Pipeline{{{Key: "$set", Value: bson.D{
-			{Key: "reviewed_at", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$reviewed_at", project.LeaseClock}}}},
-			{Key: "reviewed_by", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$reviewed_by", bson.D{{Key: "$literal", Value: actor.ID}}}}}},
-		}}}}
-		res, err := s.db.Collection(planConflictCollection).UpdateByID(ctx, conflict, update)
-		if err == nil && res.MatchedCount == 0 {
-			err = fault("NOT_FOUND", "OpenSpec conflict not found in the selected change.")
-		}
+		err = in.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, func() error {
+			conflict := planResourceID{Plan: planID{Scope: project.ID, Change: in.Change}, Reference: in.ID}
+			update := mongo.Pipeline{{{Key: "$set", Value: bson.D{
+				{Key: "reviewed_at", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$reviewed_at", project.LeaseClock}}}},
+				{Key: "reviewed_by", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$reviewed_by", bson.D{{Key: "$literal", Value: actor.ID}}}}}},
+			}}}}
+			collection := s.db.Collection(planConflictCollection)
+			if in.RequestID == "" {
+				res, err := collection.UpdateByID(ctx, conflict, update)
+				if err == nil && res.MatchedCount == 0 {
+					err = fault("NOT_FOUND", "OpenSpec conflict not found in the selected change.")
+				}
+				return err
+			}
+			var before archivedPlanConflict
+			err := collection.FindOneAndUpdate(ctx, bson.D{{Key: "_id", Value: conflict}}, update).Decode(&before)
+			if errors.Is(err, mongo.ErrNoDocuments) {
+				return fault("NOT_FOUND", "OpenSpec conflict not found in the selected change.")
+			}
+			if err == nil && before.ReviewedAt == nil {
+				err = s.appendLeaseEvent(ctx, &project, "", actor.ID, storage.PlanConflictReviewEvent, "")
+			}
+			return err
+		})
 		return err == nil, err
 	})
 	return err

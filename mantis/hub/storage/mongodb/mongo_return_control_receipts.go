@@ -77,7 +77,7 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 			storage.ProjectCreationKind, storage.EnrollmentIssuanceKind,
 			storage.AgentDeactivationKind,
 			storage.RuleBindingWriteKind, storage.RuleVariablesWriteKind, storage.RuleGrantWriteKind, storage.RuleOverrideWriteKind, storage.LegacyRuleBindingKind,
-			storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind, storage.GraphPrepareKind, storage.GraphFailureKind,
+			storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind, storage.GraphPrepareKind, storage.GraphFailureKind, storage.PlanStageStartKind, storage.PlanConflictReviewKind,
 		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^" + storage.ChecklistImportPartPrefix}}},
@@ -113,7 +113,7 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 				return mongoReturnDataReceipt{}, err
 			}
 			counts[name]++
-		} else if storage.IsChecklistImportReceiptKind(id.Kind) || storage.IsProvisioningReceiptKind(id.Kind) || storage.IsRuleProjectEditReceipt(id.Kind) || storage.IsRunnerSettingsReceipt(id.Kind) || storage.IsGraphBuildReceipt(id.Kind) {
+		} else if storage.IsChecklistImportReceiptKind(id.Kind) || storage.IsProvisioningReceiptKind(id.Kind) || storage.IsRuleProjectEditReceipt(id.Kind) || storage.IsRunnerSettingsReceipt(id.Kind) || storage.IsGraphBuildReceipt(id.Kind) || storage.IsPlanControlReceipt(id.Kind) {
 			if _, found := rows.projects[id.Scope]; !found {
 				var project archivedMongoProject
 				if err := s.findMongoReturnReceiptReference(ctx, projectCollection, id.Scope, &project); err != nil {
@@ -127,6 +127,23 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 					return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL provisioning receipt is inconsistent: "+err.Error())
 				}
 				counts["provisioning_receipts"]++
+			case storage.IsPlanControlReceipt(id.Kind):
+				ack, err := storage.DecodePlanControlReceipt(item.CommandKey, item.Receipt)
+				if err != nil {
+					return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL OpenSpec control receipt is inconsistent: "+err.Error())
+				}
+				ref := planResourceID{Plan: planID{Scope: id.Scope, Change: ack.Change}, Reference: ack.ID}
+				if item.Kind == storage.PlanStageStartKind {
+					var staged planStageDocument
+					err = s.findMongoReturnReceiptReference(ctx, planStageCollection, ref, &staged)
+				} else {
+					var conflict planConflictDocument
+					err = s.findMongoReturnReceiptReference(ctx, planConflictCollection, ref, &conflict)
+				}
+				if err != nil {
+					return mongoReturnDataReceipt{}, err
+				}
+				counts["plan_control_receipts"]++
 			case storage.IsGraphBuildReceipt(id.Kind):
 				build, err := storage.DecodeGraphBuildReceipt(item.CommandKey, item.Receipt)
 				if err != nil {

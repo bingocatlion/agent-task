@@ -100,17 +100,17 @@ func (s *TenantStore) PutRuntimePlanStageFile(ctx context.Context, key storage.P
 		return runtimeFault("VALIDATION", "Supply a valid OpenSpec stage and file.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	_, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (struct{}, error) {
+	_, err := runRuntimeReconciledCommand(ctx, s, key.Tenant, true, func(tx *runtimeMutation, replayOnly bool) (struct{}, error) {
 		if _, err := ownerProject(ctx, tx.snapshot, key, token); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, s.storeRuntimePlanStageFile(ctx, tx, ref, path, body, proof)
+		return struct{}{}, s.storeRuntimePlanStageFile(ctx, tx, ref, path, body, proof, replayOnly)
 	})
 	return planCommitError(err)
 }
 
 func (s *TenantStore) storeRuntimePlanStageFile(ctx context.Context, tx *runtimeMutation, ref storage.PlanStageRef, path string,
-	body []byte, proof storage.PlanStageFileProof,
+	body []byte, proof storage.PlanStageFileProof, replayOnly bool,
 ) error {
 	stage, manifest, err := s.readRuntimePlanStage(ctx, tx.snapshot, ref)
 	if err != nil {
@@ -136,6 +136,9 @@ func (s *TenantStore) storeRuntimePlanStageFile(ctx context.Context, tx *runtime
 			return ErrNodeIntegrity
 		}
 		return nil
+	}
+	if replayOnly {
+		return ErrCommitUnknown
 	}
 	encrypted, err := s.contentKeys.Seal(tx.snapshot.tenant, ref.Project, []byte(rowKey), body)
 	if err != nil {

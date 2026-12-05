@@ -6080,3 +6080,17 @@ DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c1
 | 项目事件与审核 | 只产生两条预留事件及各一条取消、释放、重试和审前交接事件。第二次尝试的成功回报只让原任务进入审核一次，待处理 outbox 清空。 |
 
 复验入口为 `TestLiveScyllaTenantReconcilesRunnerCommandsAfterHeadAdvances`。测试用夹具回报执行结果，使用真实 CQL 提交和独立会话验证故障恢复。同轮原生自动派发预留、执行终态和规则写入三项断连回归通过。`e2e/mantis/scylladb-team-atomicity.sh --storage-contract` 在同机三成员运行双 Hub HTTP 合同，7 通过、0 失败、0 跳过。Go 全量测试、构建、vet、存储竞态和带集成标签的变更 lint 通过。
+
+## ScyllaDB 分段导入与回执恢复验收
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17，CQL 004，同机三成员 TLS、RF3，两个独立 CQL 会话。修复前，上传密文已提交，另一会话推进租户根后，原调用仍返回 `COMMIT_UNKNOWN`。修复后，分段上传、暂存预览和直接清单导入从最新根只读恢复原响应。
+
+| 验收场景 | 实测结果 |
+| --- | --- |
+| 分段上传 | 提交前断连返回 `COMMIT_UNKNOWN`，缺少文件时不能生成预览。提交后可确认原文件和摘要，更改字节返回 `CONFLICT`。预览封存后仍可确认原上传。 |
+| 暂存预览 | 提交前断连未生成历史记录，恢复未重复执行编译。提交后从原暂存恢复预览 ID、文件清单与预期计划版本。Agent 请求被拒。 |
+| 两版发布 | 发布提交后应答丢失，用原导入 ID 跨会话取回第 1 版。后来发布的第 2 版保留，原任务 ID 相同，两版设计文档可读，未产生第 3 版。 |
+| 直接导入清单 | 恢复旧清单的单项任务回执，后来导入的新增任务保留。同键修改目标返回 `CONFLICT`。 |
+| 冲突审核与事件 | 审核断连后按原请求跨会话重放，后来再次出现的冲突仍待审核。项目仅产生六条预期事件。 |
+
+复验入口为 `TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances`，使用测试编译器解析两个示例文件。实际提交、密文读写及两次发布均在真库完成。暂存创建与 Runner 对账同轮复验通过。三成员 TLS、RF3 的双 Hub HTTP 存储合同 7 通过、0 失败、0 跳过。`e2e/mantis/scylladb-runtime.sh` 在单节点真库通过双 Hub REST 和 MCP 的分段导入、并发发布、原冲突审核及多段清单重放。Go 全量测试、构建、vet、存储竞态和带集成标签的变更 lint 通过。

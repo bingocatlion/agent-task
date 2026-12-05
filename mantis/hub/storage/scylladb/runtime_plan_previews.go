@@ -39,18 +39,18 @@ func (s *TenantStore) PreviewRuntimePlanStage(ctx context.Context, key storage.P
 		return storage.PlanImportPreview{}, runtimeFault("VALIDATION", "Supply a valid project, change and stage ID.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.PlanImportPreview, error) {
+	out, err := runRuntimeReconciledCommand(ctx, s, key.Tenant, true, func(tx *runtimeMutation, replayOnly bool) (storage.PlanImportPreview, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, token)
 		if err != nil {
 			return storage.PlanImportPreview{}, err
 		}
-		return s.previewRuntimeStage(ctx, tx, project, ref, compile)
+		return s.previewRuntimeStage(ctx, tx, project, ref, compile, replayOnly)
 	})
 	return out, planCommitError(err)
 }
 
 func (s *TenantStore) previewRuntimeStage(ctx context.Context, tx *runtimeMutation, project runtimeProject, ref storage.PlanStageRef,
-	compile storage.CompilePlanBundle,
+	compile storage.CompilePlanBundle, replayOnly bool,
 ) (storage.PlanImportPreview, error) {
 	stage, manifest, err := s.readRuntimePlanStage(ctx, tx.snapshot, ref)
 	if err != nil {
@@ -65,6 +65,9 @@ func (s *TenantStore) previewRuntimeStage(ctx context.Context, tx *runtimeMutati
 			return storage.PlanImportPreview{}, err
 		}
 		return readPlanPreviewView(ctx, tx.snapshot, ref.Project, ref.Change, prior)
+	}
+	if replayOnly {
+		return storage.PlanImportPreview{}, ErrCommitUnknown
 	}
 	plan, _, err := record[runtimePlan](ctx, tx.snapshot, runtimePlanKey(ref.Project, ref.Change))
 	if err != nil {

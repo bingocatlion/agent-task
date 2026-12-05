@@ -60,15 +60,16 @@ func (s *TenantStore) ImportRuntimePlan(ctx context.Context, in storage.RuntimeP
 		return nil, err
 	}
 	in.Digest = strings.ToLower(in.Digest)
-	out, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) ([]storage.RuntimeTask, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) ([]storage.RuntimeTask, error) {
 		project, err := ownerProject(ctx, tx.snapshot, in.ProjectKey, in.Credential)
 		if err != nil {
 			return nil, err
 		}
-		return in.RecordChecklistImport(ctx, credentialReceipts{tx}, func() ([]storage.RuntimeTask, error) {
+		return in.RecordChecklistImport(ctx, receipts, func() ([]storage.RuntimeTask, error) {
 			return tx.importRuntimePlan(ctx, project, in)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, in.Tenant, in.RequestID, credentialReceiptKey, plan)
 	if errors.Is(err, ErrCommitUnknown) {
 		if in.RequestID != "" {
 			return nil, runtimeFault("COMMIT_UNKNOWN", "Replay the original checklist with the same request ID and parameters to reconcile the result.")

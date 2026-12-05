@@ -12,6 +12,7 @@ ENGINES = {
     "sqlite": ("sqlite-two-process-one-host", "3.51.2"),
     "postgres": ("postgres-tls-two-process-one-host", "16.15 (Homebrew)"),
     "mongodb": ("mongodb-three-member-loopback-tls-after-loss", "8.0.32"),
+    "mongodb-auth-quorum": ("mongodb-three-member-loopback-x509-scram-after-quorum-recovery", "8.0.32"),
     "scylladb": ("scylladb-single-node-two-process-one-host", "2025.1.17-0.test"),
 }
 CASES = [
@@ -40,12 +41,13 @@ class StorageContractGateTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.reports = {}
-        for engine, (topology, version) in ENGINES.items():
-            artifact = f"mantis-{engine}-storage-contract"
+        for profile, (topology, version) in ENGINES.items():
+            engine = "mongodb" if profile == "mongodb-auth-quorum" else profile
+            artifact = f"mantis-{profile}-storage-contract"
             target = len(list(HUB.glob(MIGRATIONS[engine])))
             path = self.root / artifact / f"{artifact}.json"
             path.parent.mkdir()
-            path.write_text(json.dumps({
+            report = {
                 "schema": 1,
                 "fixture": "b12ca71234ab",
                 "topology": topology,
@@ -57,8 +59,27 @@ class StorageContractGateTests(unittest.TestCase):
                 "binary_sha256": "0" * 64,
                 "passed": 7, "failed": 0, "skipped": 0,
                 "cases": [{"name": name, "status": "passed"} for name in CASES],
-            }), encoding="utf-8")
-            self.reports[engine] = path
+            }
+            if engine == "mongodb":
+                report["storage_topology"] = {
+                    "engine": "mongodb", "replica_set": "mantis-native",
+                    "reported_data_members": 3, "reported_arbiters": 0,
+                    "tls_verified": True, "snapshot_read": True,
+                }
+                report["mongodb_fault"] = {
+                    "stopped_primary": 0, "replacement_primary": 1, "termination": "SIGKILL",
+                }
+            if profile == "mongodb-auth-quorum":
+                report["fixture"] = "a02345678901"
+                report["mongodb_fault"]["quorum"] = {
+                    "rejected_http_status": 503, "rejected_code": "STORAGE_UNAVAILABLE",
+                    "rejected_project_count": 0, "recovered_project_count": 1,
+                    "recovered_http_status": 200, "replay_http_status": 200,
+                    "rejected_probes": ["no runtime credential", "wrong SCRAM password", "wrong certificate name",
+                                        "plaintext", "untrusted-CA", "skip-verification"],
+                }
+            path.write_text(json.dumps(report), encoding="utf-8")
+            self.reports[profile] = path
 
     def verify(self, *args, **expected):
         return subprocess.run(
@@ -74,13 +95,60 @@ class StorageContractGateTests(unittest.TestCase):
                 self.assertIn("7 passed, 0 failed, 0 skipped", result.stdout)
         result = self.verify(self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(result.stdout.splitlines()), 4)
+        self.assertEqual(len(result.stdout.splitlines()), 5)
 
     def test_rejects_missing_backend(self):
         self.reports["postgres"].unlink()
         result = self.verify(self.root)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Missing storage contract report for postgres", result.stderr)
+
+    def test_rejects_four_backends_without_mongodb_auth_quorum_evidence(self):
+        self.reports["mongodb-auth-quorum"].unlink()
+        result = self.verify(self.root)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Missing storage contract report for mongodb-auth-quorum", result.stderr)
+
+    def test_rejects_mongodb_labels_without_observed_topology_and_fault_evidence(self):
+        for profile, field, value in [
+            ("mongodb", "storage_topology.reported_data_members", 2),
+            ("mongodb", "storage_topology.reported_arbiters", 1),
+            ("mongodb", "storage_topology.tls_verified", False),
+            ("mongodb", "storage_topology.snapshot_read", False),
+            ("mongodb", "mongodb_fault.replacement_primary", 0),
+            ("mongodb", "mongodb_fault.stopped_primary", 3),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum", None),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum.rejected_http_status", 200),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum.rejected_code", "INTERNAL"),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum.replay_http_status", 503),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum.recovered_project_count", 2),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum.rejected_probes", ["wrong SCRAM password"] * 6),
+        ]:
+            with self.subTest(profile=profile, field=field, value=value):
+                path = self.reports[profile]
+                original = path.read_text(encoding="utf-8")
+                report = json.loads(original)
+                target = report
+                keys = field.split(".")
+                for key in keys[:-1]:
+                    target = target[key]
+                target[keys[-1]] = value
+                path.write_text(json.dumps(report), encoding="utf-8")
+                for args in [(self.root,), (profile, path)]:
+                    result = self.verify(*args)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"Invalid storage contract report for {profile}", result.stderr)
+                path.write_text(original, encoding="utf-8")
+
+    def test_rejects_mongodb_auth_quorum_from_different_build_or_same_fixture(self):
+        path = self.reports["mongodb-auth-quorum"]
+        original = path.read_text(encoding="utf-8")
+        for key, value in [("binary_sha256", "d" * 64), ("fixture", "b12ca71234ab")]:
+            with self.subTest(key=key):
+                path.write_text(json.dumps({**json.loads(original), key: value}), encoding="utf-8")
+                result = self.verify(self.root)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("require one build and distinct fixtures", result.stderr)
 
     def test_rejects_invalid_postgres_evidence_in_both_workflow_modes(self):
         path = self.reports["postgres"]

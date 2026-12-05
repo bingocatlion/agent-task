@@ -319,13 +319,19 @@ jobs:
           dpkg-deb --extract "$download" "$mongo_dir"
           go -C mantis build -trimpath -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
           bash e2e/mantis/postgres-schema.sh --mongodb-stage "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
-          MANTIS_MONGO_AUTH_QUORUM=1 MANTIS_CONTRACT_REPORT="$RUNNER_TEMP/mantis-mongodb-auth-quorum.json" \
+          MANTIS_MONGO_AUTH_QUORUM=1 MANTIS_CONTRACT_REPORT="$RUNNER_TEMP/mantis-mongodb-auth-quorum-storage-contract.json" \
             node e2e/mantis/mongodb-tls-fault.mjs "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
+      - name: Verify MongoDB authentication and majority-recovery evidence
+        if: matrix.engine == 'mongodb'
+        env:
+          MANTIS_EXPECTED_SOURCE_SHA: ${{ github.sha }}
+          MANTIS_EXPECTED_RUN_ID: ${{ github.run_id }}
+        run: bash scripts/verify-mantis-storage-contract.sh mongodb-auth-quorum "$RUNNER_TEMP/mantis-mongodb-auth-quorum-storage-contract.json"
       - uses: actions/upload-artifact@v7
         if: matrix.engine == 'mongodb'
         with:
-          name: mantis-mongodb-auth-quorum
-          path: ${{ runner.temp }}/mantis-mongodb-auth-quorum.json
+          name: mantis-mongodb-auth-quorum-storage-contract
+          path: ${{ runner.temp }}/mantis-mongodb-auth-quorum-storage-contract.json
           if-no-files-found: error
       - name: Verify ScyllaDB single-node Hub storage contracts
         if: matrix.engine == 'scylladb'

@@ -4155,8 +4155,10 @@ try {
   assert.equal(probe.tls_verified, true)
   assert.equal(probe.snapshot_read, true)
   assert.equal(probe.reported_data_members, 3)
+  assert.equal(probe.reported_arbiters, 0)
   console.log(probe)
   const withoutCA = env.MANTIS_MONGODB_URI.replace(/&tlsCAFile=[^&]+/, '')
+  const rejectedProbes = []
   for (const [label, uri] of [
     ...authenticationRejections,
     ['plaintext', withoutCA.replace('&tls=true', '')],
@@ -4165,6 +4167,7 @@ try {
   ]) {
     const result = execProbe(uri)
     assert.equal(result.status, 1, label + ' must be rejected by the probe')
+    rejectedProbes.push(label)
     console.log('Rejected:', label)
   }
   if (!onlyChecklist && !onlyReturnSeal && !onlyAuthQuorum) {
@@ -4198,11 +4201,13 @@ try {
   const id = addresses.indexOf(oldPrimary)
   assert.notEqual(id, -1)
   assert.ok(members[id].child.kill('SIGKILL'))
-  assert.equal((await members[id].exit).signal, 'SIGKILL')
+  const {signal: termination} = await members[id].exit
+  assert.equal(termination, 'SIGKILL')
   const newPrimary = execFileSync(mongoInit, ['after-loss', ...addresses], {
     encoding: 'utf8', env: {...env, MANTIS_FIXTURE_OLD_PRIMARY: oldPrimary}
   }).trim()
   assert.ok(addresses.includes(newPrimary) && newPrimary !== oldPrimary)
+  const mongoFault = {stopped_primary: id, replacement_primary: addresses.indexOf(newPrimary), termination}
   console.log('Abrupt primary loss and re-election verified:', oldPrimary, '→', newPrimary)
   for (const endpoint of [first, second]) {
     assert.ok((await read(endpoint, '/projects')).some(project => project.id === 'before-primary-change'))
@@ -4217,6 +4222,7 @@ try {
     const held = members[addresses.findIndex(address => address !== oldPrimary && address !== newPrimary)]
     const rejectedProject = 'rejected-without-majority'
     const requestId = 'create-during-quorum-loss'
+    let rejection
     assert.ok(held.child.kill('SIGSTOP'))
     try {
       execFileSync(mongoInit, ['minority', ...addresses], {
@@ -4226,25 +4232,31 @@ try {
       const disputedAt = performance.now()
       const denied = await write(first, rejectedProject, 8_000, requestId)
       assert.equal(denied.status, 503, 'the Hub must report database unavailability before the client deadline')
-      assert.equal((await denied.json()).code, 'STORAGE_UNAVAILABLE')
+      const {code} = await denied.json()
+      assert.equal(code, 'STORAGE_UNAVAILABLE')
+      rejection = {rejected_http_status: denied.status, rejected_code: code}
       console.log('MongoDB without a majority returned HTTP 503 STORAGE_UNAVAILABLE in', Math.round(performance.now() - disputedAt), 'ms')
     } finally {
       held.child.kill('SIGCONT')
     }
     startMember(id)
     execFileSync(mongoInit, ['members-ready', ...addresses], {env, encoding: 'utf8', timeout: 50_000})
-    assert.deepEqual(JSON.parse(execProbe(env.MANTIS_MONGODB_URI).stdout), probe)
+    let rejectedProjectCount = 0
     for (const endpoint of [first, second]) {
       const ids = (await read(endpoint, '/projects')).map(project => project.id)
       assert.ok(ids.includes('before-primary-change') && ids.includes('after-primary-change'))
-      assert.ok(!ids.includes(rejectedProject))
+      rejectedProjectCount += ids.filter(id => id === rejectedProject).length
     }
+    assert.equal(rejectedProjectCount, 0)
     const applied = await write(second, rejectedProject, 8_000, requestId)
     assert.equal(applied.status, 200)
     const replay = await write(first, rejectedProject, 8_000, requestId)
     assert.equal(replay.status, 200)
     assert.deepEqual(await replay.json(), await applied.json())
-    assert.equal((await read(first, '/projects')).filter(project => project.id === rejectedProject).length, 1)
+    const recoveredProjectCount = (await read(first, '/projects')).filter(project => project.id === rejectedProject).length
+    assert.equal(recoveredProjectCount, 1)
+    mongoFault.quorum = {...rejection, rejected_probes: rejectedProbes, rejected_project_count: rejectedProjectCount,
+      recovered_http_status: applied.status, replay_http_status: replay.status, recovered_project_count: recoveredProjectCount}
     console.log('The original keyed project write succeeded exactly once after quorum recovery')
     console.log('MongoDB restored three authenticated members and both original Hub processes recovered without a partial minority write')
   }
@@ -4269,6 +4281,9 @@ try {
   if (!onlyChecklist && !onlyReconciliation && !onlyAuthQuorum) {
     await verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAdmin)
   }
+  const finalProbe = JSON.parse(execProbe(env.MANTIS_MONGODB_URI).stdout)
+  assert.deepEqual(finalProbe, probe)
+  const contractReport = join(work, 'storage-contract.json')
   execFileSync(process.execPath, ['e2e/mantis/storage-contract.mjs', '--endpoints', first, second], {
     env: {
       ...env,
@@ -4276,12 +4291,18 @@ try {
       MANTIS_CONTRACT_ENGINE: 'mongodb',
       MANTIS_CONTRACT_TOPOLOGY: onlyAuthQuorum ? 'mongodb-three-member-loopback-x509-scram-after-quorum-recovery' : 'mongodb-three-member-loopback-tls-after-loss',
       MANTIS_CONTRACT_BINARY_SHA256: createHash('sha256').update(readFileSync(binary)).digest('hex'),
-      ...(process.env.MANTIS_CONTRACT_REPORT && { MANTIS_CONTRACT_REPORT: resolve(process.env.MANTIS_CONTRACT_REPORT) }),
+      MANTIS_CONTRACT_REPORT: contractReport,
     },
     cwd: root,
     timeout: 150_000,
     stdio: 'inherit',
   })
+  if (process.env.MANTIS_CONTRACT_REPORT) {
+    const report = JSON.parse(readFileSync(contractReport, 'utf8'))
+    report.storage_topology = finalProbe
+    report.mongodb_fault = mongoFault
+    writeFileSync(resolve(process.env.MANTIS_CONTRACT_REPORT), JSON.stringify(report, null, 2) + '\n', {flag: 'wx', mode: 0o600})
+  }
   if (!onlyReturnSeal && !onlyChecklist && !onlyReconciliation && !onlyAuthQuorum) {
     const backup = join(work, 'preflight-backup')
     const backupKey = join(work, 'preflight-key.json')

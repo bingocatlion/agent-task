@@ -31,7 +31,10 @@ schema_target() {
 }
 
 verify_report() {
-  local engine="$1" report="$2" topology version_pattern directory extension target
+  local profile="$1" report="$2" engine="$1" topology version_pattern directory extension target
+  if [[ "$profile" == mongodb-auth-quorum ]]; then
+    engine=mongodb
+  fi
   directory="$repo_root/mantis/hub/storage/$engine/migrations"
   extension=sql
   case "$engine" in
@@ -46,6 +49,9 @@ verify_report() {
       ;;
     mongodb)
       topology=mongodb-three-member-loopback-tls-after-loss
+      if [[ "$profile" == mongodb-auth-quorum ]]; then
+        topology=mongodb-three-member-loopback-x509-scram-after-quorum-recovery
+      fi
       version_pattern='^8\.0\.32$'
       extension=json
       ;;
@@ -61,19 +67,39 @@ verify_report() {
   esac
 
   if [[ ! -f "$report" || ! -s "$report" ]]; then
-    printf 'Missing storage contract report for %s: %s\n' "$engine" "$report" >&2
+    printf 'Missing storage contract report for %s: %s\n' "$profile" "$report" >&2
     return 1
   fi
   target="$(schema_target "$directory" "$extension")" || return 1
 
-  if ! jq -es --arg engine "$engine" --arg topology "$topology" --arg version "$version_pattern" \
+  if ! jq -es --arg engine "$engine" --arg profile "$profile" --arg topology "$topology" --arg version "$version_pattern" \
     --argjson target "$target" --arg source_sha "$source_sha" --arg run_id "$run_id" '
+    def mongo_failover:
+      (.storage_topology |
+        .engine == "mongodb" and .replica_set == "mantis-native" and
+        .reported_data_members == 3 and .reported_arbiters == 0 and
+        .tls_verified == true and .snapshot_read == true) and
+      (.mongodb_fault |
+        .stopped_primary as $before | .replacement_primary as $after |
+        .termination == "SIGKILL" and $before != $after and
+        ([0, 1, 2] | index($before) != null and index($after) != null));
+    def mongo_auth_quorum:
+      (.mongodb_fault.quorum |
+        .rejected_http_status == 503 and .rejected_code == "STORAGE_UNAVAILABLE" and
+        .recovered_http_status == 200 and .replay_http_status == 200 and
+        .rejected_project_count == 0 and .recovered_project_count == 1 and
+        (.rejected_probes | sort) == ([
+          "no runtime credential", "wrong SCRAM password", "wrong certificate name",
+          "plaintext", "untrusted-CA", "skip-verification"
+        ] | sort));
     length == 1 and (.[0] |
       (.schema == 1) and (.storage.engine == $engine) and (.topology == $topology) and
       (.fixture | type == "string" and test("^[a-f0-9]{12}$")) and
       (.storage.engine_version | type == "string" and test($version)) and
       (.storage.schema_version == $target and .storage.target_version == $target) and
       ($source_sha == "" or (.ci.source_sha == $source_sha and .ci.run_id == $run_id)) and
+      ($engine != "mongodb" or mongo_failover) and
+      ($profile != "mongodb-auth-quorum" or mongo_auth_quorum) and
       (.binary_sha256 | type == "string" and test("^[a-f0-9]{64}$")) and
       (.cases | type == "array") and
       (.passed == 7 and .passed == (.cases | length)) and (.failed == 0 and .skipped == 0) and
@@ -88,7 +114,7 @@ verify_report() {
         "project-scoped cursor and rejected mutations publish no partial effects"
       ] | sort)))
   ' "$report" > /dev/null; then
-    printf 'Invalid storage contract report for %s: %s\n' "$engine" "$report" >&2
+    printf 'Invalid storage contract report for %s: %s\n' "$profile" "$report" >&2
     return 1
   fi
 
@@ -97,16 +123,24 @@ verify_report() {
 
 case "$#" in
   1)
-    for engine in sqlite postgres mongodb scylladb; do
-      artifact="mantis-$engine-storage-contract"
-      verify_report "$engine" "$1/$artifact/$artifact.json"
+    for profile in sqlite postgres mongodb scylladb mongodb-auth-quorum; do
+      artifact="mantis-$profile-storage-contract"
+      verify_report "$profile" "$1/$artifact/$artifact.json"
     done
+    mongo_report="$1/mantis-mongodb-storage-contract/mantis-mongodb-storage-contract.json"
+    quorum_report="$1/mantis-mongodb-auth-quorum-storage-contract/mantis-mongodb-auth-quorum-storage-contract.json"
+    if ! jq -e --slurpfile base "$mongo_report" '
+      .binary_sha256 == $base[0].binary_sha256 and .fixture != $base[0].fixture
+    ' "$quorum_report" >/dev/null; then
+      printf 'MongoDB failover and authentication reports require one build and distinct fixtures\n' >&2
+      exit 1
+    fi
     ;;
   2)
     verify_report "$1" "$2"
     ;;
   *)
-    printf 'Usage: %s REPORT_DIRECTORY | ENGINE REPORT_FILE\n' "$0" >&2
+    printf 'Usage: %s REPORT_DIRECTORY | PROFILE REPORT_FILE\n' "$0" >&2
     exit 2
     ;;
 esac

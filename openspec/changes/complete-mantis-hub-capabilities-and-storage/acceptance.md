@@ -5989,3 +5989,18 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 提交前断连用例返回 `COMMIT_UNKNOWN`，未新增签发事件。签发后及对账前被另一会话替换时返回 `LEASE_LOST`，原回执未返回票据。有效替换票仍可兑换。五类知识命令断连回归同时通过。
 
 两个独立 Hub 进程在同一三成员拓扑上通过 7 项共享 HTTP 合同，0 失败、0 跳过。Mantis 全量 Go 测试、构建、vet、存储竞态及带集成标签的变更 lint 通过。真库用例由 `TestLiveScyllaTenantTaskCloseoutReplaysAfterEachLostReply` 与 `TestLiveScyllaTenantRecoveryPreparationChecksCurrentTicketAfterReplyLoss` 复现。
+
+## MongoDB 认证与多数派恢复发布门禁
+
+2026-12-06（北京时间）。回归先复现只有四份基础报告时汇总仍成功。平台数据库矩阵、`platform-required` 和发布前置校验现在共同要求四库基础报告及额外的 MongoDB 认证与多数派恢复报告。在托管运行中，所有报告仍绑定预期提交和运行 ID。MongoDB 两份报告需显示同一构建摘要和各自的夹具 ID。
+
+| 证据 | 校验结果 |
+| --- | --- |
+| MongoDB 基础故障转移 | MongoDB 8.0.32 同机三成员，主节点由 SIGKILL 退出，另一成员当选。故障后实际探测报告三个数据成员、零仲裁节点、TLS 核验和快照事务。 |
+| MongoDB 认证与多数派 | X.509 节点认证及 SCRAM 运行身份的夹具拒绝六类无效认证和 TLS 探测。失去多数派时真实 Hub 返回 HTTP 503 `STORAGE_UNAVAILABLE`。两个 Hub 均读不到该项目。 |
+| 恢复与重放 | 恢复多数派后，原请求提交返回 200，跨 Hub 重放返回 200 且结果一致。最终仅一个新项目。 |
+| 证据拒绝 | 拒绝缺少认证报告、成员数或 TLS 不符、替换节点与旧主相同、错误的少数派响应、重复提交及 MongoDB 两份报告构建或夹具不匹配。 |
+
+报告保存观测成员序号、转移结果及拒绝和重放状态。通过既有构建摘要与 CI 来源校验后，汇总才允许进入发布。MongoDB 跨主机故障域及团队容量由 6.1 与 6.5 继续跟踪。
+
+本地完整运行 SQLite、PostgreSQL TLS、MongoDB 基础故障转移、ScyllaDB 单节点及 MongoDB 认证恢复五份报告。汇总验证 35 项通过、0 失败、0 跳过。MongoDB 基础夹具完成 PostgreSQL 暂存、封存、回迁接写及原回执重放。认证夹具实测无多数派的写入在 3.004 秒返回 503。另在真实报告副本中删除认证报告和篡改恢复后的项目数，汇总分别拒绝。九项门禁测试、ShellCheck、工作流 YAML 解析和 OpenSpec 严格校验通过。

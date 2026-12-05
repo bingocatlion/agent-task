@@ -37,10 +37,10 @@ func TestScyllaKnowledgeRetentionResumesAfterRemovingReservedObject(t *testing.T
 		t.Fatal(err)
 	}
 	work, found, err := record[knowledgeRetentionWork](ctx, view, knowledgeRetentionKey(key.Project))
-	if err != nil || !found || !work.valid() || len(work.Graphs) != 1 || work.FileVersions != 1 {
+	if err != nil || !found || !work.valid() || len(work.Objects) != 1 || work.FileVersions != 1 {
 		t.Fatalf("pending batch = %+v, %v, %v", work, found, err)
 	}
-	removed := filepath.Join(blobs.Directory, work.Graphs[0].Directory, work.Graphs[0].Name)
+	removed := filepath.Join(blobs.Directory, work.Objects[0].Repository, work.Objects[0].Name)
 	if _, err := os.Stat(removed); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("reserved orphan is still present, stat %v", err)
 	}
@@ -69,7 +69,7 @@ func TestScyllaKnowledgeRetentionPreservesReplacedCandidate(t *testing.T) {
 	in := knowledgeRetentionFixturePolicy(key)
 	in.Apply = true
 	start := reserveKnowledgeRetentionFixture(t, writer, key, in)
-	target := filepath.Join(blobs.Directory, start.Graphs[0].Directory, start.Graphs[0].Name)
+	target := filepath.Join(blobs.Directory, start.Objects[0].Repository, start.Objects[0].Name)
 	if err := os.WriteFile(target, []byte("replacement staged content"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +78,124 @@ func TestScyllaKnowledgeRetentionPreservesReplacedCandidate(t *testing.T) {
 	}
 	if data, err := os.ReadFile(target); err != nil || string(data) != "replacement staged content" {
 		t.Fatalf("replacement was changed: %q, %v", data, err)
+	}
+}
+
+func TestScyllaKnowledgeRetentionPreservesReplacementWithMatchingMetadata(t *testing.T) {
+	db := newProtectionTestBackend()
+	verifyKnowledgeRetentionPreservesReplacementWithMatchingMetadata(t, &TenantStore{db: db}, &TenantStore{db: db})
+}
+
+func verifyKnowledgeRetentionPreservesReplacementWithMatchingMetadata(t *testing.T, writer, peer *TenantStore) {
+	t.Helper()
+	// given
+	key, _, _, blobs, protected, orphans := setupKnowledgeRetentionFixture(t, writer, peer)
+	ctx := t.Context()
+	now := time.Now()
+	if err := os.Chtimes(orphans[0], now, now); err != nil {
+		t.Fatal(err)
+	}
+	in := knowledgeRetentionFixturePolicy(key)
+	in.Apply = true
+	work := reserveKnowledgeRetentionFixture(t, writer, key, in)
+	pending := work.Objects[0]
+	target := filepath.Join(blobs.Directory, pending.Repository, pending.Name)
+	if target != orphans[1] || pending.Digest != "" || pending.Identity == "" || len(work.Graphs) != 0 {
+		t.Fatalf("expected only the abandoned stage to be reserved: %+v", pending)
+	}
+	original, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := strings.Repeat("x", int(original.Size()))
+	staging := target + ".replacement"
+	if err := os.WriteFile(staging, []byte(replacement), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(staging, original.ModTime(), original.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(staging, target); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := os.Stat(target)
+	if err != nil || os.SameFile(original, observed) || original.Size() != observed.Size() || !original.ModTime().Equal(observed.ModTime()) {
+		t.Fatalf("expected a replacement with the original size and mtime: %v", err)
+	}
+
+	// when
+	result, err := peer.RetainRuntimeKnowledge(ctx, key, testOwnerBearer, in)
+
+	// then
+	if err != nil || result != (storage.RuntimeKnowledgeRetentionResult{FileVersions: 1, GraphObjects: 0}) {
+		t.Fatalf("matching-metadata replacement counted as deleted: %+v (%v)", result, err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != replacement {
+		t.Fatalf("replacement stage was not preserved: %v", err)
+	}
+	for _, path := range []string{orphans[0], protected} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("retention removed a graph outside the original batch: %v", err)
+		}
+	}
+	if replay, err := writer.RetainRuntimeKnowledge(ctx, key, testOwnerBearer, in); err != nil || replay != result {
+		t.Fatalf("different session did not replay the original count: %+v (%v)", replay, err)
+	}
+}
+
+func TestScyllaKnowledgeRetentionSafelyResumesLegacyJournal(t *testing.T) {
+	db := newProtectionTestBackend()
+	verifyKnowledgeRetentionSafelyResumesLegacyJournal(t, &TenantStore{db: db}, &TenantStore{db: db})
+}
+
+func verifyKnowledgeRetentionSafelyResumesLegacyJournal(t *testing.T, writer, peer *TenantStore) {
+	t.Helper()
+	// given
+	key, _, _, blobs, protected, _ := setupKnowledgeRetentionFixture(t, writer, peer)
+	ctx := t.Context()
+	in := knowledgeRetentionFixturePolicy(key)
+	in.Apply, in.Limit, in.FileKeepVersions = true, 2, 2
+	work := reserveKnowledgeRetentionFixture(t, writer, key, in)
+	if len(work.Objects) != 2 {
+		t.Fatalf("expected two reserved graph candidates, got %d", len(work.Objects))
+	}
+	absolute := func(target graphblob.RetentionTarget) string {
+		return filepath.Join(blobs.Directory, target.Repository, target.Name)
+	}
+	absent, present := absolute(work.Objects[0]), absolute(work.Objects[1])
+	body, err := os.ReadFile(present)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(absent); err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range work.Objects {
+		work.Graphs = append(work.Graphs, legacyReservedGraphObject{Directory: candidate.Repository, Name: candidate.Name,
+			Digest: candidate.Digest, Size: candidate.Size, Modified: candidate.Modified})
+	}
+	work.Objects = nil
+	if _, err := runRuntimeMutation(ctx, writer, key.Tenant, func(tx *runtimeMutation) (struct{}, error) {
+		return struct{}{}, tx.put(knowledgeRetentionKey(key.Project), work)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// when
+	result, err := peer.RetainRuntimeKnowledge(ctx, key, testOwnerBearer, in)
+
+	// then
+	if err != nil || result != (storage.RuntimeKnowledgeRetentionResult{FileVersions: 1, GraphObjects: 1}) {
+		t.Fatalf("legacy batch did not account for only the absent object: %+v (%v)", result, err)
+	}
+	if kept, err := os.ReadFile(present); err != nil || string(kept) != string(body) {
+		t.Fatalf("legacy batch removed or changed an object whose identity was unknown: %v", err)
+	}
+	if _, err := os.Stat(protected); err != nil {
+		t.Fatalf("legacy batch affected a referenced graph: %v", err)
+	}
+	if replay, err := writer.RetainRuntimeKnowledge(ctx, key, testOwnerBearer, in); err != nil || replay != result {
+		t.Fatalf("legacy batch result was not replayable: %+v (%v)", replay, err)
 	}
 }
 

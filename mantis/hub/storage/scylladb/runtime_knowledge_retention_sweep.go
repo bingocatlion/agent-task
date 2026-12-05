@@ -4,7 +4,6 @@ package scylladb
 import (
 	"context"
 	"errors"
-	"time"
 
 	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/hub/storage/graphblob"
@@ -45,66 +44,15 @@ func (s *TenantStore) sweepKnowledgeRetention(ctx context.Context, key storage.P
 	if err != nil {
 		return 0, err
 	}
-	return sweepReservedGraphs(ctx, blobs, refs, work)
-}
-
-func sweepReservedGraphs(ctx context.Context, blobs graphblob.JournalStore, refs map[string]map[string]bool, work knowledgeRetentionWork) (int, error) {
-	byDirectory := make(map[string][]reservedGraphObject)
-	for _, target := range work.Graphs {
-		if referenced, present := refs[target.Directory]; present && !referenced[target.Digest] {
-			byDirectory[target.Directory] = append(byDirectory[target.Directory], target)
+	var targets []graphblob.RetentionTarget
+	for _, target := range work.retentionTargets() {
+		if _, present := refs[target.Repository]; present {
+			targets = append(targets, target)
 		}
 	}
-	retired := 0
-	for dir, targets := range byDirectory {
-		count, err := sweepReservedDirectory(ctx, blobs, dir, targets, work.Before)
-		if err != nil {
-			return 0, err
-		}
-		retired += count
-	}
-	return retired, nil
-}
-
-func sweepReservedDirectory(ctx context.Context, blobs graphblob.JournalStore, directory string, targets []reservedGraphObject, cutoff time.Time) (int, error) {
-	current, err := blobs.List(ctx, directory)
-	if err != nil {
-		return 0, err
-	}
-	byName := make(map[string]graphblob.JournalCandidate, len(current))
-	for _, file := range current {
-		candidate, ok := file.(graphblob.JournalCandidate)
-		if !ok || byName[candidate.RetentionName()] != nil {
-			return 0, ErrNodeIntegrity
-		}
-		byName[candidate.RetentionName()] = candidate
-	}
-	retired := 0
-	for _, target := range targets {
-		candidate := byName[target.Name]
-		if candidate == nil {
-			// The previous process may have removed this exact reserved object before recording its receipt.
-			retired++
-			continue
-		}
-		if candidate.ContentDigest() != target.Digest || candidate.RetentionSize() != target.Size ||
-			!candidate.ModifiedAt().Equal(target.Modified) || !candidate.ModifiedAt().Before(cutoff) {
-			continue
-		}
-		removed, err := blobs.RemoveCandidate(ctx, directory, candidate)
-		if err != nil {
-			return 0, err
-		}
-		if removed {
-			retired++
-		}
-	}
-	if retired != 0 {
-		if err := blobs.SyncRepository(ctx, directory); err != nil {
-			return 0, err
-		}
-	}
-	return retired, nil
+	return graphblob.ReconcileRetention(ctx, blobs, targets, nil, func(_ context.Context, directory, digest string) (bool, error) {
+		return refs[directory][digest], nil
+	})
 }
 
 // Recover a stranded graph fence before the Owner can open a transport snapshot.

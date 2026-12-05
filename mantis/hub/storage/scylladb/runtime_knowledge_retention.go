@@ -19,7 +19,9 @@ type knowledgeRetentionWork struct {
 	Operation, RequestID, Fingerprint string
 	Before                            time.Time
 	Limit, FileVersions               int
-	Graphs                            []reservedGraphObject
+	// Keep the new journal separate so older binaries cannot apply it without checking identity.
+	Objects []graphblob.RetentionTarget `json:",omitempty"`
+	Graphs  []legacyReservedGraphObject `json:",omitempty"`
 }
 
 type knowledgeRetentionStart struct {
@@ -27,7 +29,8 @@ type knowledgeRetentionStart struct {
 	result storage.RuntimeKnowledgeRetentionResult
 }
 
-type reservedGraphObject struct {
+// Older batches recorded locators but could not identify a replacement file.
+type legacyReservedGraphObject struct {
 	Directory, Name, Digest string
 	Size                    int64
 	Modified                time.Time
@@ -81,17 +84,40 @@ func (s *TenantStore) RetainRuntimeKnowledge(ctx context.Context, key storage.Pr
 	}
 	start, err := s.startKnowledgeRetention(ctx, key, owner, in, fingerprint)
 	if err != nil || start.work.Operation == "" {
-		return start.result, err
+		return s.reconcileKnowledgeRetentionResult(ctx, key, owner, in, start.result, err)
 	}
 	removed, err := s.sweepKnowledgeRetention(ctx, key, owner, start.work)
 	if err != nil {
 		return empty, err
 	}
-	return s.finishKnowledgeRetention(ctx, key, owner, start.work, removed)
+	result, err := s.finishKnowledgeRetention(ctx, key, owner, start.work, removed)
+	return s.reconcileKnowledgeRetentionResult(ctx, key, owner, in, result, err)
 }
 
-// replaySettledKnowledgeRetention reads a pinned snapshot after a graph lock
-// failure. An active collection can still prevent a new snapshot pin.
+// An uncertain preparation or settlement can be reported as complete only if
+// a fresh protected root contains the original final receipt.
+func (s *TenantStore) reconcileKnowledgeRetentionResult(ctx context.Context, key storage.ProjectKey, owner string,
+	in storage.RuntimeKnowledgeRetention, result storage.RuntimeKnowledgeRetentionResult, err error,
+) (storage.RuntimeKnowledgeRetentionResult, error) {
+	if !errors.Is(err, ErrCommitUnknown) || in.RequestID == "" {
+		return result, err
+	}
+	var empty storage.RuntimeKnowledgeRetentionResult
+	if ctx.Err() == nil {
+		prior, readErr := s.replaySettledKnowledgeRetention(ctx, key, owner, in)
+		if readErr == nil && prior != nil {
+			return *prior, nil
+		}
+		var fault *storage.TaskClaimError
+		if errors.As(readErr, &fault) && (fault.Code == "UNAUTHORIZED" || fault.Code == "FORBIDDEN" || fault.Code == "CONFLICT") {
+			return empty, readErr
+		}
+	}
+	return empty, runtimeFault("COMMIT_UNKNOWN", "Replay the original knowledge retention request with the same identifier and parameters.")
+}
+
+// replaySettledKnowledgeRetention reads a pinned snapshot without modifying
+// the batch. An active collection can still prevent a new snapshot pin.
 func (s *TenantStore) replaySettledKnowledgeRetention(ctx context.Context, key storage.ProjectKey, owner string,
 	in storage.RuntimeKnowledgeRetention,
 ) (_ *storage.RuntimeKnowledgeRetentionResult, resultErr error) {
@@ -244,7 +270,7 @@ func (s *TenantStore) startKnowledgeRetention(ctx context.Context, key storage.P
 			return knowledgeRetentionStart{result: result}, err
 		}
 		work = knowledgeRetentionWork{Operation: operation, RequestID: in.RequestID, Fingerprint: fingerprint,
-			Before: before, Limit: in.Limit, FileVersions: len(expired), Graphs: targets}
+			Before: before, Limit: in.Limit, FileVersions: len(expired), Objects: targets}
 		if err := tx.put(knowledgeRetentionKey(key.Project), work); err != nil {
 			return empty, err
 		}
@@ -268,15 +294,18 @@ func readKnowledgeRetentionWork(ctx context.Context, view Snapshot, key storage.
 }
 
 func (work knowledgeRetentionWork) valid() bool {
+	count := len(work.Objects) + len(work.Graphs)
 	if !storage.ValidRuntimeIdentifier(work.Operation) || (work.RequestID != "" && !storage.ValidRuntimeIdentifier(work.RequestID)) ||
 		!validNodeRef(work.Fingerprint) || work.Before.IsZero() || work.Limit < 1 || work.Limit > graphCollectionLimit(true) ||
-		work.FileVersions < 0 || work.FileVersions > work.Limit || len(work.Graphs) < 1 || len(work.Graphs) > work.Limit {
+		work.FileVersions < 0 || work.FileVersions > work.Limit || count < 1 || count > work.Limit ||
+		(len(work.Objects) != 0 && len(work.Graphs) != 0) {
 		return false
 	}
 	seen := map[[2]string]bool{}
-	for _, target := range work.Graphs {
-		locator := [2]string{target.Directory, target.Name}
-		if !target.valid() || !target.Modified.Before(work.Before) || seen[locator] {
+	for _, target := range work.retentionTargets() {
+		locator := [2]string{target.Repository, target.Name}
+		if !validGraphRetentionTarget(target) || !target.Modified.Before(work.Before) || seen[locator] ||
+			(len(work.Objects) != 0 && target.Identity == "") {
 			return false
 		}
 		seen[locator] = true
@@ -284,16 +313,27 @@ func (work knowledgeRetentionWork) valid() bool {
 	return true
 }
 
-func reserveGraphObjects(candidates []graphPruneCandidate) ([]reservedGraphObject, error) {
-	out := make([]reservedGraphObject, 0, len(candidates))
+// A legacy target with no identity can be confirmed absent, but cannot match a present object.
+func (work knowledgeRetentionWork) retentionTargets() []graphblob.RetentionTarget {
+	if len(work.Objects) != 0 {
+		return work.Objects
+	}
+	targets := make([]graphblob.RetentionTarget, 0, len(work.Graphs))
+	for _, item := range work.Graphs {
+		targets = append(targets, graphblob.RetentionTarget{Repository: item.Directory, Name: item.Name,
+			Digest: item.Digest, Size: item.Size, Modified: item.Modified})
+	}
+	return targets
+}
+
+func reserveGraphObjects(candidates []graphPruneCandidate) ([]graphblob.RetentionTarget, error) {
+	out := make([]graphblob.RetentionTarget, 0, len(candidates))
 	for _, entry := range candidates {
-		file, ok := entry.file.(graphblob.JournalCandidate)
-		if !ok {
-			return nil, runtimeFault("VALIDATION", "The graph blob store does not support resumable retention.")
+		target, err := graphblob.ReserveRetentionTarget(entry.directory, entry.file)
+		if err != nil {
+			return nil, runtimeFault("VALIDATION", "The graph blob store cannot identify versions for resumable retention.")
 		}
-		target := reservedGraphObject{Directory: entry.directory, Name: file.RetentionName(), Digest: file.ContentDigest(),
-			Size: file.RetentionSize(), Modified: file.ModifiedAt()}
-		if !target.valid() {
+		if !validGraphRetentionTarget(target) {
 			return nil, ErrNodeIntegrity
 		}
 		out = append(out, target)
@@ -301,8 +341,8 @@ func reserveGraphObjects(candidates []graphPruneCandidate) ([]reservedGraphObjec
 	return out, nil
 }
 
-func (target reservedGraphObject) valid() bool {
-	directory, ok := strings.CutPrefix(target.Directory, "repo_")
+func validGraphRetentionTarget(target graphblob.RetentionTarget) bool {
+	directory, ok := strings.CutPrefix(target.Repository, "repo_")
 	if !ok || !validNodeRef(directory) || target.Size < 0 || target.Modified.IsZero() {
 		return false
 	}

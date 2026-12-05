@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"mantis.local/mantis/hub/storage"
 	pg "mantis.local/mantis/hub/storage/postgres"
 	"mantis.local/mantis/hub/storage/sqlite"
 )
@@ -83,6 +84,16 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	const secondaryProject = "permissions"
+	if _, err := live.CreateProject(ctx, owner, Project{ID: secondaryProject}); err != nil {
+		t.Fatal(err)
+	}
+	sourceGrant := storage.ProjectGrantCommand{AgentID: sourceRotationAgent.ID, RequestID: "source-project-grant",
+		Grant: storage.AgentProjectGrant{Project: secondaryProject, Scope: "write", Enabled: true}}
+	granted, err := live.putProjectGrant(ctx, owner, sourceGrant)
+	if err != nil || granted.Version != 1 {
+		t.Fatalf("SQLite project grant fixture failed: %+v (%v)", granted, err)
+	}
 	sourceRotation := RotateCredentialInput{GraceSeconds: 300, LifetimeSeconds: 3600, RequestID: "source-credential-rotation"}
 	sourceRotated, err := live.RotateCredentials(ctx, owner, sourceRotationAgent.ID, sourceRotation)
 	if err != nil || sourceRotated.Token == "" {
@@ -149,6 +160,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["repository_link_receipts"] != 1 {
 		t.Fatalf("missing imported repository link receipt: %v", stage.Copied["repository_link_receipts"])
 	}
+	if stage.Copied["project_grant_receipts"] != 1 {
+		t.Fatalf("missing imported project grant receipt: %v", stage.Copied["project_grant_receipts"])
+	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -167,6 +181,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	pgOwner, err := runtime.authenticate(ctx, ownerToken)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if replayed, err := runtime.putProjectGrant(ctx, pgOwner, sourceGrant); err != nil || replayed != granted {
+		t.Fatalf("PostgreSQL did not recover the SQLite grant: %+v (%v)", replayed, err)
 	}
 	fromSQLite, err := runtime.addTaskNote(ctx, pgOwner, input)
 	if err != nil || len(fromSQLite.Notes) != 1 || fromSQLite.Notes[0] != first.Notes[0] {
@@ -279,7 +296,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link'))`); err != nil {
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant'))`); err != nil {
 		t.Fatal(err)
 	}
 	changed.RequestID = "faulted-note"
@@ -463,6 +480,19 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		bindingCount != 1 || linkEvents != 1 {
 		t.Fatalf("faulted repository link left a binding or event: bindings=%d events=%d (%v)", bindingCount, linkEvents, err)
 	}
+	nativeGrant := storage.ProjectGrantCommand{AgentID: sourceGrant.AgentID, RequestID: "faulted-project-grant",
+		ExpectedVersion: granted.Version, Grant: storage.AgentProjectGrant{Project: secondaryProject}}
+	if _, err := runtime.putProjectGrant(ctx, pgOwner, nativeGrant); err == nil {
+		t.Fatal("a rejected receipt committed project revocation")
+	}
+	var grantEnabled bool
+	var grantEvents int
+	if err := db.QueryRow(ctx, `SELECT
+		(SELECT enabled FROM mantis.project_grants WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3),
+		(SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$2 AND kind='agent_project_grant_revoked')`,
+		tenant, secondaryProject, sourceGrant.AgentID).Scan(&grantEnabled, &grantEvents); err != nil || !grantEnabled || grantEvents != 0 {
+		t.Fatalf("faulted project revocation changed the grant or emitted an event: %t, %d (%v)", grantEnabled, grantEvents, err)
+	}
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT test_fail_note_receipt`); err != nil {
 		t.Fatal(err)
 	}
@@ -472,6 +502,10 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	nativeBinding, err := runtime.linkRepository(ctx, pgOwner, nativeLink)
 	if err != nil {
 		t.Fatal(err)
+	}
+	nativeRevocation, err := runtime.putProjectGrant(ctx, pgOwner, nativeGrant)
+	if err != nil || nativeRevocation.Enabled || nativeRevocation.Version != granted.Version+1 {
+		t.Fatalf("PostgreSQL grant revocation failed: %+v (%v)", nativeRevocation, err)
 	}
 	nativeDecision := RegistrationDecision{Decision: "reject", RequestID: "target-registration"}
 	rejected, err := runtime.DecideRegistration(ctx, pgOwner, "demo", nativeRegistration.ID, nativeDecision)
@@ -513,6 +547,16 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	restoredOwner, err := restored.Authenticate(ctx, ownerToken, ownerToken)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if replayed, err := restored.putProjectGrant(ctx, restoredOwner, sourceGrant); err != nil || replayed != granted {
+		t.Fatalf("returned SQLite changed the original grant receipt: %+v (%v)", replayed, err)
+	}
+	if replayed, err := restored.putProjectGrant(ctx, restoredOwner, nativeGrant); err != nil || replayed != nativeRevocation {
+		t.Fatalf("returned SQLite changed the PostgreSQL revocation receipt: %+v (%v)", replayed, err)
+	}
+	grants, err := restored.listProjectGrants(ctx, restoredOwner, sourceGrant.AgentID)
+	if err != nil || len(grants) != 2 || grants[1] != nativeRevocation {
+		t.Fatalf("replay restored revoked project access after the roundtrip: %+v (%v)", grants, err)
 	}
 	if got, err := restored.LinkRepository(ctx, restoredOwner, nativeLink); err != nil || got != nativeBinding {
 		t.Fatalf("restored SQLite did not recover the native PostgreSQL binding: %v", err)

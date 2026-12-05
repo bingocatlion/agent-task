@@ -25,6 +25,19 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 
 	source := &TenantStore{db: newProtectionTestBackend()}
 	key, followingProject := setupRuntimeFixture(t, source)
+	grantChange := storage.RuntimeCredentialChange{Tenant: key.Tenant, Project: followingProject.Project, AgentID: "agent",
+		OwnerCredential: testOwnerBearer, RequestID: "archived-project-grant"}
+	grantInput := storage.AgentProjectGrant{Scope: "read", Enabled: true}
+	historicalGrant, err := source.PutRuntimeProjectGrant(ctx, grantChange, grantInput, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantRevoke := grantChange
+	grantRevoke.RequestID = "archived-project-grant-revoke"
+	currentGrant, err := source.PutRuntimeProjectGrant(ctx, grantRevoke, storage.AgentProjectGrant{}, historicalGrant.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
 	draft := checklistImport(t, key, "deploy", "- [ ] 1.1 Deploy\n- [ ] 1.2 Track\n", false)
 	tasks, err := source.ImportRuntimePlan(ctx, draft)
 	if err != nil || len(tasks) != 2 {
@@ -283,12 +296,25 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 		stage.Copied["rule_set_release_files"] != 1 || stage.Copied["project_rule_sets"] != 2 ||
 		stage.Copied["project_rule_overrides"] != 2 || stage.Copied["rule_grants"] != 2 ||
 		stage.Copied["rules"] != 2 || stage.Copied["rule_bindings"] != 2 ||
-		stage.Copied["credential_lifecycle_receipts"] != 1 ||
+		stage.Copied["credential_lifecycle_receipts"] != 3 ||
 		stage.Copied["rule_sync_states"] != 1 || stage.Copied["rule_sync_command_receipts"] != 2 ||
 		stage.Deferred["command-receipts"] != 0 || stage.Deferred["writeback-receipts"] != 0 {
 		t.Fatalf("native source stage missed a business record or its deferred protocol: %+v %v", stage, err)
 	}
 	verifyReceiptStageUpgrade(t, ctx, query, target, projection, freeze.ID, stage)
+	if replayed, err := target.PutRuntimeProjectGrant(ctx, grantChange, grantInput, 0); err != nil || replayed != historicalGrant {
+		t.Fatalf("PostgreSQL changed the historical ScyllaDB grant reply: %+v (%v)", replayed, err)
+	}
+	if replayed, err := target.PutRuntimeProjectGrant(ctx, grantRevoke, storage.AgentProjectGrant{}, historicalGrant.Version); err != nil || replayed != currentGrant {
+		t.Fatalf("PostgreSQL changed the historical ScyllaDB revocation reply: %+v (%v)", replayed, err)
+	}
+	grantInput.Scope = "admin"
+	_, err = target.PutRuntimeProjectGrant(ctx, grantChange, grantInput, 0)
+	assertRuntimeFault(t, err, "CONFLICT")
+	grants, err := target.ListRuntimeProjectGrants(ctx, grantChange)
+	if err != nil || len(grants) != 2 || grants[1] != currentGrant || grants[1].Enabled {
+		t.Fatalf("replay restored revoked ScyllaDB access: %+v (%v)", grants, err)
+	}
 	if linked, err := target.ApplyRuntimeRepositoryLink(ctx, key, testOwnerBearer, link); err != nil || linked != link.Binding {
 		t.Fatalf("repository link did not replay in the PostgreSQL staging target: %v", err)
 	}

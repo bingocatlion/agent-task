@@ -58,6 +58,24 @@ test("passes the original repository link ID and decodes the binding", async () 
   assert.deepEqual(await hub.linkRepository(input), binding);
 });
 
+test("preserves the request ID and expected revision for project grant changes", async () => {
+  const calls = [];
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      assert.equal(url, "https://example.test/api/hub/v1/agents/worker/project-grants/demo");
+      calls.push([options.method, JSON.parse(options.body)]);
+      return Response.json({ project: "demo", version: 2, enabled: options.method === "PUT" });
+    },
+  });
+  const put = { scope: "read", reviewer: true, expected_version: 1, request_id: "grant-demo" };
+  await hub.putAgentProjectGrant("worker", "demo", put);
+  await hub.revokeAgentProjectGrant("worker", "demo", 2, "revoke-demo");
+  await hub.revokeAgentProjectGrant("worker", "demo", 2, "revoke-demo");
+  const revoke = { expected_version: 2, request_id: "revoke-demo" };
+  assert.deepEqual(calls, [["PUT", put], ["DELETE", revoke], ["DELETE", revoke]]);
+});
+
 test("uses isolated credentials and a resumable Hub event cursor", async () => {
   const requests = [];
   const fetch = async (url, options) => {

@@ -126,6 +126,7 @@ func command(ctx context.Context, name string, args []string) error {
 	permissionsFile := flags.String("permissions-file", "", "JSON array of exact resource permissions for a new independent credential")
 	grantReviewer := flags.Bool("reviewer", false, "give the project grant independent approval access; requires -scope read")
 	grantVersion := flags.Int64("expected-version", -1, "required project grant revision; use 0 for a new grant")
+	grantRequest := flags.String("grant-request-id", "", "Stable request ID for retrying project grant changes")
 	credentialID := flags.String("credential-id", "", "credential ID to revoke")
 	beforeGeneration := flags.Int64("before-generation", 0, "optional cursor for older credentials")
 	seq := flags.Bool("sequential", false, "Make each task depend on the preceding task in the same group")
@@ -249,6 +250,9 @@ func command(ctx context.Context, name string, args []string) error {
 		}
 		path := "/agents/" + url.PathEscape(*id) + "/project-grants/" + url.PathEscape(*project)
 		input := map[string]any{"expected_version": *grantVersion}
+		if *grantRequest != "" {
+			input["request_id"] = *grantRequest
+		}
 		method := http.MethodDelete
 		if name == "project-grant-put" {
 			method = http.MethodPut

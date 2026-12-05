@@ -141,7 +141,8 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 			unusedTaskHistory[key] = true
 		case "agent", "grant", "credential", "credential-generation":
 			authorityRecords[key] = body
-		case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind, storage.CredentialRevocationKind:
+		case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
+			storage.CredentialRevocationKind, storage.ProjectGrantKind:
 			project, request, _ := strings.Cut(coordinate, "/")
 			receipt, err := decodeArchiveValue[storage.Receipt](body)
 			if err != nil || projects[project] == nil || !storage.ValidRuntimeIdentifier(request) ||
@@ -230,6 +231,19 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 	out.Authority, err = projectArchiveAuthority(ctx, authorityRecords, projects, out.CommittedAt)
 	if err != nil {
 		return empty, err
+	}
+	for _, prior := range out.CredentialLifecycle {
+		if prior.Kind != storage.ProjectGrantKind {
+			continue
+		}
+		saved, err := storage.DecodeProjectGrantReceipt(prior.CommandKey, prior.Receipt)
+		if err != nil {
+			return empty, ErrNodeIntegrity
+		}
+		grant, err := decodeArchiveValue[runtimeGrant](authorityRecords[grantKey(prior.Project, saved.AgentID)])
+		if err != nil || !saved.MatchesGrant(grant.AgentProjectGrant) {
+			return empty, ErrNodeIntegrity
+		}
 	}
 	if err := projectArchiveKnowledge(ctx, &out, knowledgeRecords, projects, keys); err != nil {
 		return empty, err

@@ -48,75 +48,87 @@ func (s *Schema) ListRuntimeProjectGrants(ctx context.Context, in storage.Runtim
 
 func (s *Schema) PutRuntimeProjectGrant(ctx context.Context, in storage.RuntimeCredentialChange, input storage.AgentProjectGrant, expected int64) (storage.AgentProjectGrant, error) {
 	var out storage.AgentProjectGrant
+	input.Project = in.Project
+	cmd := storage.ProjectGrantCommand{AgentID: in.AgentID, Grant: input, ExpectedVersion: expected, RequestID: in.RequestID}
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
 			return err
 		}
-		current := storage.AgentProjectGrant{Project: in.Project, Primary: in.Project == target.home}
-		err = tx.QueryRow(ctx, `SELECT scope,reviewer,enabled,version FROM mantis.project_grants
-			WHERE tenant_id=$1 AND agent_id=$2 AND project_id=$3 AND NOT is_owner`, in.Tenant, in.AgentID, in.Project).
-			Scan(&current.Scope, &current.Reviewer, &current.Enabled, &current.Version)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if current.Version != expected {
-			return claimFault("CONFLICT", "The project grant changed. Reload it before updating.")
-		}
-		if current.Primary && !input.Enabled {
-			return claimFault("CONFLICT", "Use Agent deactivation to revoke the primary project.")
-		}
-		if !input.Enabled && current.Version == 0 {
-			return claimFault("NOT_FOUND", "Project grant not found.")
-		}
-		if !input.Enabled {
-			input.Scope, input.Reviewer = current.Scope, current.Reviewer
-		}
-		if current.Version != 0 && current.Enabled == input.Enabled && current.Scope == input.Scope && current.Reviewer == input.Reviewer {
-			out = current
-			return nil
-		}
-		out = storage.AgentProjectGrant{Project: current.Project, Scope: input.Scope, Reviewer: input.Reviewer,
-			Enabled: input.Enabled, Primary: current.Primary, Version: current.Version + 1}
-		if _, err := tx.Exec(ctx, `INSERT INTO mantis.project_grants(tenant_id,project_id,agent_id,scope,reviewer,enabled,version)
-			VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant_id,project_id,agent_id) DO UPDATE SET
-			scope=EXCLUDED.scope,reviewer=EXCLUDED.reviewer,enabled=EXCLUDED.enabled,version=EXCLUDED.version`,
-			in.Tenant, in.Project, in.AgentID, out.Scope, out.Reviewer, out.Enabled, out.Version); err != nil {
-			return err
-		}
-		if target.home == "" {
-			if err := tx.QueryRow(ctx, `SELECT COALESCE(home_project=$3,false) FROM mantis.agents WHERE tenant_id=$1 AND id=$2`,
-				in.Tenant, in.AgentID, in.Project).Scan(&out.Primary); err != nil {
-				return err
-			}
-		}
-		kind, status := "agent_project_grant_updated", "active"
-		if !out.Enabled {
-			kind, status = "agent_project_grant_revoked", "disabled"
-			if _, err := tx.Exec(ctx, `UPDATE mantis.agent_tokens SET revoked_at=$4
-				WHERE tenant_id=$1 AND agent_id=$2 AND project_id=$3 AND revoked_at IS NULL`,
-				in.Tenant, in.AgentID, in.Project, target.at); err != nil {
-				return err
-			}
-		}
-		if !out.Enabled || (current.Version > 0 && !current.Enabled) {
-			// An imported grant can retain ref entries from a store that only revoked project access.
-			if _, err := tx.Exec(ctx, `WITH removed AS (
-				DELETE FROM mantis.repository_ref_grants WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3
-				RETURNING repository_id
-			) UPDATE mantis.repository_ref_policies SET version=version+1
-				WHERE tenant_id=$1 AND project_id=$2 AND repository_id IN (SELECT repository_id FROM removed)`,
-				in.Tenant, in.Project, in.AgentID); err != nil {
-				return err
-			}
-		}
-		if !out.Enabled || out.Reviewer || out.Scope == "read" {
-			if _, err := tx.Exec(ctx, `UPDATE mantis.runner_auto_policies SET enabled=false,version=version+1
-				WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3 AND enabled`, in.Tenant, in.Project, in.AgentID); err != nil {
-				return err
-			}
-		}
-		return writeCredentialEvent(ctx, tx, target, kind, status)
+		out, err = cmd.Record(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, func() (storage.AgentProjectGrant, error) {
+			return changeProjectGrant(ctx, tx, target, in, input, expected)
+		})
+		return err
 	})
-	return out, err
+	if err != nil {
+		return storage.AgentProjectGrant{}, keyedCommandError(in.RequestID, err)
+	}
+	return out, nil
+}
+
+func changeProjectGrant(ctx context.Context, tx pgx.Tx, target credentialTarget, in storage.RuntimeCredentialChange,
+	input storage.AgentProjectGrant, expected int64) (storage.AgentProjectGrant, error) {
+	current := storage.AgentProjectGrant{Project: in.Project, Primary: in.Project == target.home}
+	err := tx.QueryRow(ctx, `SELECT scope,reviewer,enabled,version FROM mantis.project_grants
+		WHERE tenant_id=$1 AND agent_id=$2 AND project_id=$3 AND NOT is_owner`, in.Tenant, in.AgentID, in.Project).
+		Scan(&current.Scope, &current.Reviewer, &current.Enabled, &current.Version)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return storage.AgentProjectGrant{}, err
+	}
+	if current.Version != expected {
+		return storage.AgentProjectGrant{}, claimFault("CONFLICT", "The project grant changed. Reload it before updating.")
+	}
+	if current.Primary && !input.Enabled {
+		return storage.AgentProjectGrant{}, claimFault("CONFLICT", "Use Agent deactivation to revoke the primary project.")
+	}
+	if !input.Enabled && current.Version == 0 {
+		return storage.AgentProjectGrant{}, claimFault("NOT_FOUND", "Project grant not found.")
+	}
+	if !input.Enabled {
+		input.Scope, input.Reviewer = current.Scope, current.Reviewer
+	}
+	if current.Version != 0 && current.Enabled == input.Enabled && current.Scope == input.Scope && current.Reviewer == input.Reviewer {
+		return current, nil
+	}
+	out := storage.AgentProjectGrant{Project: current.Project, Scope: input.Scope, Reviewer: input.Reviewer,
+		Enabled: input.Enabled, Primary: current.Primary, Version: current.Version + 1}
+	if _, err := tx.Exec(ctx, `INSERT INTO mantis.project_grants(tenant_id,project_id,agent_id,scope,reviewer,enabled,version)
+		VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant_id,project_id,agent_id) DO UPDATE SET
+		scope=EXCLUDED.scope,reviewer=EXCLUDED.reviewer,enabled=EXCLUDED.enabled,version=EXCLUDED.version`,
+		in.Tenant, in.Project, in.AgentID, out.Scope, out.Reviewer, out.Enabled, out.Version); err != nil {
+		return storage.AgentProjectGrant{}, err
+	}
+	if target.home == "" {
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(home_project=$3,false) FROM mantis.agents WHERE tenant_id=$1 AND id=$2`,
+			in.Tenant, in.AgentID, in.Project).Scan(&out.Primary); err != nil {
+			return storage.AgentProjectGrant{}, err
+		}
+	}
+	kind, status := "agent_project_grant_updated", "active"
+	if !out.Enabled {
+		kind, status = "agent_project_grant_revoked", "disabled"
+		if _, err := tx.Exec(ctx, `UPDATE mantis.agent_tokens SET revoked_at=$4
+			WHERE tenant_id=$1 AND agent_id=$2 AND project_id=$3 AND revoked_at IS NULL`,
+			in.Tenant, in.AgentID, in.Project, target.at); err != nil {
+			return storage.AgentProjectGrant{}, err
+		}
+	}
+	if !out.Enabled || (current.Version > 0 && !current.Enabled) {
+		// An imported grant can retain ref entries from a store that only revoked project access.
+		if _, err := tx.Exec(ctx, `WITH removed AS (
+			DELETE FROM mantis.repository_ref_grants WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3
+			RETURNING repository_id
+		) UPDATE mantis.repository_ref_policies SET version=version+1
+			WHERE tenant_id=$1 AND project_id=$2 AND repository_id IN (SELECT repository_id FROM removed)`,
+			in.Tenant, in.Project, in.AgentID); err != nil {
+			return storage.AgentProjectGrant{}, err
+		}
+	}
+	if !out.Enabled || out.Reviewer || out.Scope == "read" {
+		if _, err := tx.Exec(ctx, `UPDATE mantis.runner_auto_policies SET enabled=false,version=version+1
+			WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3 AND enabled`, in.Tenant, in.Project, in.AgentID); err != nil {
+			return storage.AgentProjectGrant{}, err
+		}
+	}
+	return out, writeCredentialEvent(ctx, tx, target, kind, status)
 }

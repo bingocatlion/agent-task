@@ -5424,3 +5424,16 @@ Go 全量普通测试、全量竞态检测、`integration`、build、vet 与 gol
 | MongoDB 8.0.32、BSON 030 | 三成员 TLS 真库切主后完成 PostgreSQL 双向迁移。MongoDB 原生仓库绑定回执在停写的 PostgreSQL 目标可查。PostgreSQL 原生绑定接写到 MongoDB 后返回原 ID。整体复验 19 份原响应及 20 个改参拒绝，重放后项目游标保持 28。 |
 
 SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的共享合同均为 7 项通过、0 项失败、0 项跳过。四份报告一起通过当前本地发布门禁。托管 CI、跨主机拓扑与其余写入命令单独跟踪。
+
+## 项目授权回执与跨库重放
+
+2026-12-05（北京时间）。Owner 可在 REST、MCP、CLI、MUI 管理台、TypeScript SDK 和 Rust SDK 为项目授权变更提供稳定请求 ID。首次写入使用 `expected_version` 检查并发修改。重放返回原修订，授权检查仍使用当前有效状态。
+
+| 夹具 | 结果 |
+| --- | --- |
+| SQLite 3.51.2 | 注入真实提交后断连，以第二个 Store 取回原授权。回执写入故障回滚撤权，旧凭证继续有效。撤权成功后重放新旧回执，授权仍撤销。两次授权操作各有一个事件。 |
+| PostgreSQL 16.15 TLS | SQLite 授权回执迁入 PostgreSQL 后保留原响应。回执约束拒绝时，撤权和审计事件一起回滚。解除故障后提交，并回切 SQLite 后复验两条历史回执与最新撤权状态。 |
+| MongoDB 8.0.32 三成员 TLS | 切主后，原生 MongoDB 授权与撤权回执迁入 PostgreSQL 能精确重放。PostgreSQL 原生旧修订迁入已接写的 MongoDB 后可取回，当前角色和版本保留。改参重放拒绝。 |
+| ScyllaDB 2025.1.17 | 真库双 Hub 在 REST 提交后断开响应，将原请求转至 MCP 响应。历史授权与撤权都可重放，旧凭证及分支权限保持撤销。内存源归档经 PostgreSQL TLS 目标复验原修订、同键改参拒绝与现行撤权。 |
+
+本地四库共享合同各 7 项通过，0 失败，0 跳过。管理台会保留中断请求的原 ID，直到授权与凭证列表刷新成功。

@@ -105,6 +105,10 @@ func scyllaStageReceipts(image storage.RuntimeArchive) ([]storage.CutoverTable, 
 				if err := storage.ValidateCredentialRevocationReceipt(prior.Receipt); err != nil {
 					return nil, err
 				}
+			case storage.ProjectGrantKind:
+				if _, err := storage.DecodeProjectGrantReceipt(prior.CommandKey, prior.Receipt); err != nil {
+					return nil, err
+				}
 			default:
 				return nil, errors.New("unsupported ScyllaDB credential lifecycle receipt")
 			}

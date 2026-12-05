@@ -606,12 +606,12 @@ export function createHubApi(http: HttpClient) {
         { method: "POST", json: { ...input, permissions: input.permissions ?? [] } }),
     agentProjectGrants: (id: string, options?: CallOptions) =>
       http.json<{ items: HubAgentProjectGrant[] }>(`${api}/agents/${encodePathSegment(id)}/project-grants`, options),
-    putAgentProjectGrant: (id: string, project: string, input: { scope: HubAgentScope; reviewer?: boolean; expected_version: number }) =>
+    putAgentProjectGrant: (id: string, project: string, input: { scope: HubAgentScope; reviewer?: boolean; expected_version: number; request_id?: string }) =>
       http.json<HubAgentProjectGrant>(`${api}/agents/${encodePathSegment(id)}/project-grants/${encodePathSegment(project)}`,
         { method: "PUT", json: input }),
-    revokeAgentProjectGrant: (id: string, project: string, expectedVersion: number) =>
+    revokeAgentProjectGrant: (id: string, project: string, expectedVersion: number, requestId?: string) =>
       http.json<HubAgentProjectGrant>(`${api}/agents/${encodePathSegment(id)}/project-grants/${encodePathSegment(project)}`,
-        { method: "DELETE", json: { expected_version: expectedVersion } }),
+        { method: "DELETE", json: { expected_version: expectedVersion, request_id: requestId } }),
     revokeAgentCredential: (id: string, tokenID: string, requestId?: string) =>
       http.json<Record<string, never>>(`${api}/agents/${encodePathSegment(id)}/credentials/${encodePathSegment(tokenID)}`,
         { method: "DELETE", query: { request_id: requestId } }),

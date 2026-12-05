@@ -151,29 +151,30 @@ func TestMongoCredentialCatalogReadsLegacyGenerationAndRevokesExactToken(t *test
 
 func TestMongoGrantRevokedTokensRemainStaleAfterRegrant(t *testing.T) {
 	in, agent, grant, project := credentialFixture()
+	in.RequestID = "revoke-review-grant"
 	ok := mongoWriteAccepted()
-	fences := append(managedAgentReplies(agent), reflectMongoValue(grant), reflectMongoValue(project))
-	store, seen := mockTaskStore(t, append(fences[:5:5], ok, ok, ok, ok, ok, ok)...)
+	fences := append(managedAgentReplies(agent), findTasksReply(receiptCollection), reflectMongoValue(grant), reflectMongoValue(project))
+	store, seen := mockTaskStore(t, append(fences[:6:6], ok, ok, ok, ok, ok, ok, ok)...)
 	revoked, err := store.PutRuntimeProjectGrant(t.Context(), in, storage.AgentProjectGrant{}, grant.Version)
 	if err != nil || revoked.Enabled || revoked.Version != grant.Version+1 || revoked.Primary {
 		t.Fatalf("project grant was not revoked: %+v (%v)", revoked, err)
 	}
-	updates, err := (*seen)[5].Command.Lookup("updates").Array().Values()
+	updates, err := (*seen)[6].Command.Lookup("updates").Array().Values()
 	if err != nil || len(updates) != 1 {
 		t.Fatal("missing project-scoped revocation update")
 	}
 	filter := updates[0].Document().Lookup("q").Document()
-	set := mongoUpdateFields(t, (*seen)[6].Command).Lookup("$set").Document()
+	set := mongoUpdateFields(t, (*seen)[7].Command).Lookup("$set").Document()
 	if filter.Lookup("project").StringValue() != grant.ID.Project || filter.Lookup("actor").StringValue() != grant.ID.Actor ||
 		filter.Lookup("_id.tenant").StringValue() != grant.ID.Tenant || set.Lookup("credential_epoch").AsInt64() != grant.CredentialEpoch+1 {
 		t.Fatal("grant revoke did not isolate the target project or advance the credential epoch")
 	}
-	refUpdates, err := (*seen)[7].Command.Lookup("updates").Array().Values()
-	if err != nil || len(refUpdates) != 1 || (*seen)[7].Command.Lookup("update").StringValue() != repositoryRefPolicyCollection {
+	refUpdates, err := (*seen)[8].Command.Lookup("updates").Array().Values()
+	if err != nil || len(refUpdates) != 1 || (*seen)[8].Command.Lookup("update").StringValue() != repositoryRefPolicyCollection {
 		t.Fatal("missing repository policy update")
 	}
 	refFilter := refUpdates[0].Document().Lookup("q").Document()
-	refChange := mongoUpdateFields(t, (*seen)[7].Command)
+	refChange := mongoUpdateFields(t, (*seen)[8].Command)
 	if refFilter.Lookup("_id.tenant").StringValue() != grant.ID.Tenant ||
 		refFilter.Lookup("_id.project").StringValue() != grant.ID.Project ||
 		refFilter.Lookup("grants.agent").StringValue() != grant.ID.Actor ||
@@ -181,13 +182,31 @@ func TestMongoGrantRevokedTokensRemainStaleAfterRegrant(t *testing.T) {
 		refChange.Lookup("$inc", "version").AsInt64() != 1 {
 		t.Fatal("ref update did not fence only the targeted branch grants")
 	}
+	event := handoffReceiptFromInsert[eventDocument](t, (*seen)[10].Command)
+	receipt := handoffReceiptFromInsert[taskResultReceipt](t, (*seen)[11].Command)
+	if receipt.ID.Scope != project.ID || receipt.ID.Kind != storage.ProjectGrantKind || receipt.ID.Request != in.RequestID ||
+		event.Value.Kind != "agent_project_grant_revoked" || (*seen)[12].CommandName != "commitTransaction" {
+		t.Fatal("grant revocation did not save the original result with its audit event")
+	}
+	for _, i := range []int{6, 7, 8, 10, 11, 12} {
+		if (*seen)[i].Command.Lookup("txnNumber").AsInt64() != (*seen)[0].Command.Lookup("txnNumber").AsInt64() {
+			t.Fatal("revocation, audit and receipt were not in the same transaction")
+		}
+	}
+	older := in
+	in.RequestID = "reinstate-review-grant"
 	grant.Active, grant.Version, grant.CredentialEpoch = false, revoked.Version, grant.CredentialEpoch+1
-	fences = append(managedAgentReplies(agent), reflectMongoValue(grant), reflectMongoValue(project))
-	store, seen = mockTaskStore(t, append(fences[:5:5], ok, ok, ok, ok, ok)...)
+	fences = append(managedAgentReplies(agent), findTasksReply(receiptCollection), reflectMongoValue(grant), reflectMongoValue(project))
+	store, seen = mockTaskStore(t, append(fences[:6:6], ok, ok, ok, ok, ok, ok)...)
 	active, err := store.PutRuntimeProjectGrant(t.Context(), in, storage.AgentProjectGrant{Scope: "read", Reviewer: true, Enabled: true}, revoked.Version)
 	if err != nil || !active.Enabled || active.Version != revoked.Version+1 ||
-		mongoUpdateFields(t, (*seen)[5].Command).Lookup("$set", "credential_epoch").AsInt64() != grant.CredentialEpoch {
+		mongoUpdateFields(t, (*seen)[6].Command).Lookup("$set", "credential_epoch").AsInt64() != grant.CredentialEpoch {
 		t.Fatalf("regrant did not preserve the new epoch: %+v (%v)", active, err)
+	}
+	store, seen = mockTaskStore(t, append(managedAgentReplies(agent), findTasksReply(receiptCollection, receipt), ok)...)
+	if replay, err := store.PutRuntimeProjectGrant(t.Context(), older, storage.AgentProjectGrant{}, revoked.Version-1); err != nil ||
+		replay != revoked || (*seen)[4].CommandName != "commitTransaction" {
+		t.Fatalf("replaying the old revocation applied it again: %+v (%v)", replay, err)
 	}
 	grant.Active = true
 	lookupReplies := []bson.D{

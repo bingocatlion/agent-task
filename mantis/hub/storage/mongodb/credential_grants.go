@@ -52,26 +52,36 @@ func (s *Store) PutRuntimeProjectGrant(ctx context.Context, in storage.RuntimeCr
 		(input.Enabled && !validAgentScope(input.Scope)) {
 		return empty, fault("VALIDATION", "Supply a valid project, Agent and grant version.")
 	}
-	return runTenantMutation(ctx, s, tenantWriteScope(in.Tenant), "", func(ctx context.Context) (storage.AgentProjectGrant, error) {
+	input.Project = in.Project
+	cmd := storage.ProjectGrantCommand{AgentID: in.AgentID, Grant: input, ExpectedVersion: expected, RequestID: in.RequestID}
+	return runTenantMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, func(ctx context.Context) (storage.AgentProjectGrant, error) {
 		agent, err := s.fenceManagedAgent(ctx, in)
 		if err != nil {
 			return empty, err
 		}
-		id := grantID{Tenant: in.Tenant, Project: in.Project, Actor: in.AgentID}
-		scope := bson.D{{Key: "_id", Value: id}}
-		var row managedGrant
-		err = s.fence(ctx, grantCollection, scope, &row)
-		found := err == nil
-		if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
-			return empty, err
-		}
-		if !found {
-			row.ID = id
-		} else if row.ID != id || !validAgentScope(row.Scope) || row.Version < 0 || row.CredentialEpoch < 0 {
-			return empty, errors.New("MongoDB Agent project grant has invalid coordinates or version")
-		}
-		return s.applyGrantChange(ctx, agent, row, found, input, expected)
+		return cmd.Record(ctx, credentialReceipts{store: s, tenant: in.Tenant}, func() (storage.AgentProjectGrant, error) {
+			return s.changeProjectGrant(ctx, in, agent, cmd)
+		})
 	})
+}
+
+func (s *Store) changeProjectGrant(ctx context.Context, in storage.RuntimeCredentialChange, agent managedAgent,
+	cmd storage.ProjectGrantCommand) (storage.AgentProjectGrant, error) {
+	var empty storage.AgentProjectGrant
+	id := grantID{Tenant: in.Tenant, Project: in.Project, Actor: in.AgentID}
+	scope := bson.D{{Key: "_id", Value: id}}
+	var row managedGrant
+	err := s.fence(ctx, grantCollection, scope, &row)
+	found := err == nil
+	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+		return empty, err
+	}
+	if !found {
+		row.ID = id
+	} else if row.ID != id || !validAgentScope(row.Scope) || row.Version < 0 || row.CredentialEpoch < 0 {
+		return empty, errors.New("MongoDB Agent project grant has invalid coordinates or version")
+	}
+	return s.applyGrantChange(ctx, agent, row, found, cmd.Grant, cmd.ExpectedVersion)
 }
 
 func (s *Store) applyGrantChange(ctx context.Context, agent managedAgent, row managedGrant, found bool,

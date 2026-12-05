@@ -89,7 +89,7 @@ PostgreSQL 复用会话提示、身份合同和接入向导。身份在项目读
 
 每次调用复核，覆盖已缓存工具与撤销竞态。HTTP MCP 与 stdio 转发属于 MCP 授权通道。REST 权限单独记载。
 
-SQLite 与 PostgreSQL 共用 MCP 管理工具注册和输入契约，调用与 REST 共享领域方法。`admin_decide_registration`、`admin_rotate_credential`、`admin_renew_credential` 支持按稳定请求 ID 恢复回执。项目授权写入和撤销检查 `expected_version`。凭证列表和审计仅返回元数据。系统 Owner 才能发现和调用这些工具。
+SQLite 与 PostgreSQL 共用 MCP 管理工具注册和输入契约，调用与 REST 共享领域方法。`admin_decide_registration`、`admin_rotate_credential`、`admin_renew_credential` 支持按稳定请求 ID 恢复回执。`admin_put_project_grant` 和 `admin_revoke_project_grant` 接受 `expected_version` 及可选 `request_id`。凭证列表和审计仅返回元数据。系统 Owner 才能发现和调用这些工具。
 
 会话提示由客户端显式选择。`hub-start` 返回当前项目的生效规则版本和角色指引。引用 `hub://project/{project}/rules/{target}` 可读取渲染内容。`hub-resume` 返回指定任务的恢复提示和附带数据，也可通过 `hub://project/{project}/tasks/{task}/resume` 只读访问。接力数据包含最新快照、代次、期限和至多 16 条近期笔记。规则与上下文资源按授权项目读取，模板本身不包含项目名称。stdio 转发提示和资源请求，复用远端授权。 [MCP Prompts](https://modelcontextprotocol.io/specification/2025-11-25/server/prompts) · [MCP Resources](https://modelcontextprotocol.io/specification/2025-11-25/server/resources)
 
@@ -161,6 +161,8 @@ SQLite SQL 040 与 PostgreSQL SQL 018 给每个凭证保存 `both`、`rest` 或 
 SQLite SQL 041 与 PostgreSQL SQL 019 支持同一 Agent 关联多个项目。Owner 管理版本化项目授权，可赋予只读、执行、项目管理或独立审核。每个 Token 固定到一个项目，使用该项目的当前角色。旧 Token 继续绑定原主项目。PostgreSQL 用租户和项目组成复合外键。迁移前存在多条项目授权且无法确定主项目时，旧 Token 继续拒绝认证，Owner 可从明确项目另签新 Token。
 
 项目授权更新使用 `expected_version`，新建用 0。撤销保留版本并在一个事务内吊销绑定该项目的 Token、清理该项目的保护分支授权、关闭相应的自动执行策略并记入审计。恢复授权后需签发新 Token。运行器以派发时的项目和凭证复核结果写入。SQLite 对升级前的派发保留主凭证的兼容读取。独立 Token 可配置任务、文档及记忆的精确资源和动作规则。
+
+项目授权的回执以目标项目、Owner、命令种类和 `request_id` 为键。摘要包含 Agent、操作及预期版本。启用或更新时还包含角色及审核权限。Hub 先执行 Owner 鉴权，再读回执，最后在新请求上核对当前版本。回执、授权、审计及授权撤销的后续影响一起提交。旧请求可返回历史修订，实际权限以当前授权和凭证状态为准。跨库导入保留历史修订回执及现行授权状态。
 
 ScyllaDB 由类型化项目授权接口挂载 REST 和 MCP。Owner 从同一权威根读取主项目与历史授权版本。撤权在一次根发布中推进项目授权代次、吊销该项目的凭证、递增受影响仓库的分支策略版本并清除对应条目。其他项目的凭证和仓库中的其他 Agent 授权继续有效。重新启用曾撤销的项目授权时，ScyllaDB、PostgreSQL 和 MongoDB 在同一次提交中清除旧版 Hub 可能留下的分支授权。MongoDB 沿用项目事务栅栏，在同一事务内删除目标 Agent 的分支条目并递增相应策略版本。
 

@@ -41,6 +41,13 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** using the same request ID for a different token in the same home project returns a conflict and leaves that token unchanged
 - **AND** the acknowledgment and credential fence remain effective after a supported storage transfer
 
+#### Scenario: Replay a project grant after a newer revision
+
+- **WHEN** an Owner retries an update or revocation with the same target project, Agent, expected version, parameters and request ID
+- **THEN** Hub returns the saved revision without changing the current grant, restoring access or publishing another audit event
+- **AND** using the same request ID for a different Agent, operation, role or expected version in the same project returns a conflict
+- **AND** a supported storage transfer preserves the historical result and the current authorization state
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

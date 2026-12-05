@@ -85,6 +85,57 @@ mod tests {
             server.join().unwrap();
         }
     }
+
+    #[tokio::test]
+    async fn sends_project_grant_revisions_and_request_ids_as_flat_json() {
+        for method in ["PUT", "DELETE", "DELETE"] {
+            let (base, server) = serve_once(
+                concat!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                    r#"{"project":"demo","scope":"read","reviewer":true,"enabled":true,"primary":false,"version":2}"#,
+                ),
+                move |line, _, body| {
+                    assert_eq!(
+                        line,
+                        format!("{method} /api/hub/v1/agents/worker/project-grants/demo HTTP/1.1")
+                    );
+                    let draft: serde_json::Value = serde_json::from_slice(body).unwrap();
+                    let expected = if method == "PUT" {
+                        serde_json::json!({"scope":"read", "reviewer":true, "expected_version":1, "request_id":"grant-demo"})
+                    } else {
+                        serde_json::json!({"expected_version":2, "request_id":"revoke-demo"})
+                    };
+                    assert_eq!(draft, expected);
+                },
+            );
+            let hub = HubClient::new(&base, "fixture-owner").unwrap();
+            let saved = if method == "PUT" {
+                let draft = ProjectGrantDraft {
+                    scope: "read",
+                    reviewer: true,
+                    expected_version: 1,
+                };
+                hub.put_agent_project_grant_with_request(
+                    "worker",
+                    "demo",
+                    &draft,
+                    Some("grant-demo"),
+                )
+                .await
+            } else {
+                hub.revoke_agent_project_grant_with_request(
+                    "worker",
+                    "demo",
+                    2,
+                    Some("revoke-demo"),
+                )
+                .await
+            }
+            .unwrap();
+            assert_eq!(saved.version, 2);
+            server.join().unwrap();
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -367,9 +418,27 @@ impl HubClient {
         project: &str,
         grant: &ProjectGrantDraft<'_>,
     ) -> Result<AgentProjectGrant, Error> {
+        self.put_agent_project_grant_with_request(agent, project, grant, None)
+            .await
+    }
+
+    pub async fn put_agent_project_grant_with_request(
+        &self,
+        agent: &str,
+        project: &str,
+        grant: &ProjectGrantDraft<'_>,
+        request_id: Option<&str>,
+    ) -> Result<AgentProjectGrant, Error> {
+        #[derive(Serialize)]
+        struct Command<'a> {
+            #[serde(flatten)]
+            grant: &'a ProjectGrantDraft<'a>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_id: Option<&'a str>,
+        }
         let endpoint = self.endpoint(&["agents", agent, "project-grants", project])?;
         self.transport
-            .json(Method::PUT, endpoint, Some(grant))
+            .json(Method::PUT, endpoint, Some(&Command { grant, request_id }))
             .await
     }
 
@@ -379,12 +448,32 @@ impl HubClient {
         project: &str,
         expected_version: u64,
     ) -> Result<AgentProjectGrant, Error> {
+        self.revoke_agent_project_grant_with_request(agent, project, expected_version, None)
+            .await
+    }
+
+    pub async fn revoke_agent_project_grant_with_request(
+        &self,
+        agent: &str,
+        project: &str,
+        expected_version: u64,
+        request_id: Option<&str>,
+    ) -> Result<AgentProjectGrant, Error> {
+        #[derive(Serialize)]
+        struct Command<'a> {
+            expected_version: u64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_id: Option<&'a str>,
+        }
         let endpoint = self.endpoint(&["agents", agent, "project-grants", project])?;
         self.transport
             .json(
                 Method::DELETE,
                 endpoint,
-                Some(&serde_json::json!({"expected_version": expected_version})),
+                Some(&Command {
+                    expected_version,
+                    request_id,
+                }),
             )
             .await
     }

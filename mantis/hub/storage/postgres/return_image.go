@@ -15,6 +15,7 @@ const returnRegistrationReceiptPredicate = "kind IN ('" + storage.RegistrationDe
 const returnRegistrationClaimReceiptPredicate = "kind='" + storage.RegistrationClaimKind + "'"
 const returnCredentialRenewalReceiptPredicate = "kind='" + storage.CredentialRenewalKind + "'"
 const returnCredentialRevocationReceiptPredicate = "kind='" + storage.CredentialRevocationKind + "'"
+const returnProjectGrantReceiptPredicate = "kind='" + storage.ProjectGrantKind + "'"
 const returnCredentialRotationReceiptPredicate = "kind='" + storage.CredentialRotationKind + "'"
 const returnCredentialIssuanceReceiptPredicate = "kind='" + storage.CredentialIssuanceKind + "'"
 const returnDocumentReceiptPredicate = "kind='" + storage.DocumentWriteKind + "'"
@@ -151,6 +152,7 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 		returnRawCommandReceipts(tx, tenant, "registration_claim_receipts", returnRegistrationClaimReceiptPredicate),
 		returnJSONReceipts(tx, tenant, "credential_renewal_receipts", returnCredentialRenewalReceiptPredicate),
 		returnRawCommandReceipts(tx, tenant, "credential_revocation_receipts", returnCredentialRevocationReceiptPredicate),
+		returnRawCommandReceipts(tx, tenant, "project_grant_receipts", returnProjectGrantReceiptPredicate),
 		returnRawCommandReceipts(tx, tenant, "credential_rotation_receipts", returnCredentialRotationReceiptPredicate),
 		returnRawCommandReceipts(tx, tenant, "credential_issuance_receipts", returnCredentialIssuanceReceiptPredicate))
 	image.Tables = append(image.Tables, returnPostgresCommandReceipts(tx, tenant, "return_postgres_review_receipts", "review-task"),
@@ -265,7 +267,7 @@ func returnDeferred(ctx context.Context, tx pgx.Tx, tenant string) (map[string]i
 			query += " WHERE NOT (" + returnWritebackPredicate + " OR " + returnMemoryReceiptPredicate + " OR " + returnDocumentReceiptPredicate + " OR " + returnRepositoryReceiptPredicate + " OR " +
 				returnRepositoryLinkReceiptPredicate + " OR " + returnRefPolicyReceiptPredicate + " OR " + returnGraphPublicationReceiptPredicate + " OR " + returnRuleReceiptPredicate + " OR " +
 				returnTaskDetailPredicate + " OR " + returnRegistrationReceiptPredicate + " OR " + returnRegistrationClaimReceiptPredicate + " OR " +
-				returnCredentialRenewalReceiptPredicate + " OR " + returnCredentialRevocationReceiptPredicate + " OR " +
+				returnCredentialRenewalReceiptPredicate + " OR " + returnCredentialRevocationReceiptPredicate + " OR " + returnProjectGrantReceiptPredicate + " OR " +
 				returnCredentialRotationReceiptPredicate + " OR " + returnCredentialIssuanceReceiptPredicate + " OR " +
 				returnPostgresCommandPredicate + " OR " + returnPostgresClaimPredicate + " OR " + returnPostgresHandoffPredicate + ")"
 		}

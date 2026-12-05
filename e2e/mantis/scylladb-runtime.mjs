@@ -99,14 +99,14 @@ async function tool(root, token, name, args) {
   return output.structuredContent.data;
 }
 
-async function loseOwnerResponse(writer, path, body, committedResponse) {
+async function loseOwnerResponse(writer, path, body, committedResponse, method = 'POST') {
   let committed;
   let upstreamError;
   const relay = createServer(async (req, res) => {
     try {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
-      committed = await request(writer, path, JSON.parse(Buffer.concat(chunks)));
+      committed = await request(writer, path, JSON.parse(Buffer.concat(chunks)), owner, 200, method);
     } catch (error) {
       upstreamError = error;
     } finally {
@@ -115,7 +115,7 @@ async function loseOwnerResponse(writer, path, body, committedResponse) {
   });
   try {
     await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve));
-    await assert.rejects(raw('http://127.0.0.1:' + relay.address().port, path, body));
+    await assert.rejects(raw('http://127.0.0.1:' + relay.address().port, path, body, owner, method));
     if (upstreamError) throw upstreamError;
     assert.ok(committedResponse(committed), 'The upstream must commit before the relay drops the response');
     return committed;
@@ -284,10 +284,13 @@ async function verifyProjectGrants(writer, peer) {
   assert.ok(nonOwnerTools.tools.every(item => !item.name.startsWith('admin_') || !item.name.includes('project_grant')));
   await request(peer, targetSnapshot, undefined, agent.token, 403);
 
-  const putViaMCP = expected_version => tool(peer, owner, 'admin_put_project_grant', {
-    agent_id: agent.agent_id, project: target, scope: 'read', expected_version,
+  const putViaMCP = (expected_version, request_id) => tool(peer, owner, 'admin_put_project_grant', {
+    agent_id: agent.agent_id, project: target, scope: 'read', expected_version, request_id,
   });
-  const added = await putViaMCP(0);
+  const addInput = {scope: 'read', expected_version: 0, request_id: 'add-target-grant'};
+  const committed = await loseOwnerResponse(writer, grantPath, addInput, result => result.version === 1, 'PUT');
+  const added = await putViaMCP(0, addInput.request_id);
+  assert.deepEqual(added, committed);
   assert.equal(added.version, 1);
   assert.equal(added.primary, false);
   assert.equal(added.enabled, true);
@@ -322,10 +325,13 @@ async function verifyProjectGrants(writer, peer) {
   assert.ok(!visible.default_branch);
 
   const revoked = await tool(peer, owner, 'admin_revoke_project_grant', {
-    agent_id: agent.agent_id, project: target, expected_version: 2,
+    agent_id: agent.agent_id, project: target, expected_version: 2, request_id: 'revoke-target-grant',
   });
   assert.equal(revoked.version, 3);
   assert.equal(revoked.enabled, false);
+  assert.deepEqual(await request(writer, grantPath, {expected_version: 2, request_id: 'revoke-target-grant'}, owner, 200, 'DELETE'), revoked);
+  assert.deepEqual(await putViaMCP(0, addInput.request_id), added);
+  assert.equal((await request(writer, grantPath, {...addInput, scope: 'admin'}, owner, 409, 'PUT')).code, 'CONFLICT');
   assert.equal((await request(writer, '/whoami', undefined, scoped.token, 401)).code, 'UNAUTHORIZED');
   await request(writer, `/projects/${home}/snapshot`, undefined, agent.token);
   assert.equal((await request(writer, '/repositories/ref-access', { ...policy, expected_version: 1 }, owner, 409)).code, 'VERSION_CONFLICT');

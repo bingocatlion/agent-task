@@ -251,6 +251,7 @@ function CredentialInventory({ api, agent, tasks, channels, projectGrants, exact
   const [page, setPage] = useState<HubCredentialPage>();
   const pendingIssuances = useRef(new Map<string, string>());
   const pendingRevocations = useRef(new Map<string, string>());
+  const pendingProjectGrants = useRef(new Map<string, string>());
   const [label, setLabel] = useState("");
   const [days, setDays] = useState("30");
   const [channel, setChannel] = useState<HubCredentialChannel>("both");
@@ -320,6 +321,14 @@ function CredentialInventory({ api, agent, tasks, channels, projectGrants, exact
     onChanged();
   }
 
+  async function updateProjectGrant(key: string, request: (requestId: string) => Promise<HubAgentProjectGrant>) {
+    const requestId = pendingProjectGrants.current.get(key) ?? crypto.randomUUID();
+    pendingProjectGrants.current.set(key, requestId);
+    await request(requestId);
+    await refreshGrants();
+    pendingProjectGrants.current.delete(key);
+  }
+
   return (
     <Dialog open onClose={() => !busy && close()} fullWidth maxWidth="sm" aria-labelledby="agent-token-inventory">
       <DialogTitle id="agent-token-inventory">管理 Agent Token</DialogTitle>
@@ -346,10 +355,11 @@ function CredentialInventory({ api, agent, tasks, channels, projectGrants, exact
             </TextField>
             <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
               <Button disabled={busy || !grantProject} onClick={() => void apply(async () => {
-                await api.putAgentProjectGrant(id, grantProject, {
-                  scope: role === "reviewer" ? "read" : role, reviewer: role === "reviewer", expected_version: grant?.version ?? 0,
-                });
-                await refreshGrants();
+                const expected = grant?.version ?? 0;
+                await updateProjectGrant(JSON.stringify(["put", grantProject, expected, role]), request_id =>
+                  api.putAgentProjectGrant(id, grantProject, {
+                    scope: role === "reviewer" ? "read" : role, reviewer: role === "reviewer", expected_version: expected, request_id,
+                  }));
               })}>保存项目授权</Button>
               {grant?.enabled && !grant.primary && <Button disabled={busy} color="error"
                 onClick={() => setRevokingProject(grant)}>撤销项目授权</Button>}
@@ -359,9 +369,10 @@ function CredentialInventory({ api, agent, tasks, channels, projectGrants, exact
               <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
                 <Button disabled={busy} onClick={() => setRevokingProject(undefined)}>取消</Button>
                 <Button disabled={busy} color="error" onClick={() => void apply(async () => {
-                  await api.revokeAgentProjectGrant(id, revokingProject.project, revokingProject.version);
+                  const { project, version } = revokingProject;
+                  await updateProjectGrant(JSON.stringify(["revoke", project, version]), requestId =>
+                    api.revokeAgentProjectGrant(id, project, version, requestId));
                   setRevokingProject(undefined);
-                  await refreshGrants();
                 })}>确认撤销项目授权</Button>
               </Stack>
             </Alert>}

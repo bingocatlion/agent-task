@@ -38,9 +38,19 @@ func (rows *mongoArchiveRows) projectCredentialReceipts(ctx context.Context) ([]
 				return nil, errors.New("MongoDB archive credential renewal receipt has invalid metadata")
 			}
 		}
-		out = append(out, storage.RuntimeArchiveReceipt{CommandKey: storage.CommandKey{Project: key.Scope.Project,
-			Principal: key.Principal, Kind: key.Kind, RequestID: key.Request},
-			Receipt: receipt})
+		coordinates := storage.CommandKey{Project: key.Scope.Project, Principal: key.Principal, Kind: key.Kind, RequestID: key.Request}
+		if key.Kind == storage.ProjectGrantKind {
+			saved, err := storage.DecodeProjectGrantReceipt(coordinates, receipt)
+			if err != nil {
+				return nil, err
+			}
+			agent, agentKnown := rows.agents[agentID{Tenant: rows.tenant, Actor: saved.AgentID}]
+			grant, grantKnown := rows.grants[grantID{Tenant: rows.tenant, Project: key.Scope.Project, Actor: saved.AgentID}]
+			if !agentKnown || agent.Owner || !grantKnown || !saved.MatchesGrant(grantMetadata(grant, agent.Identity.Home)) {
+				return nil, errors.New("MongoDB archive project grant receipt has no matching revision")
+			}
+		}
+		out = append(out, storage.RuntimeArchiveReceipt{CommandKey: coordinates, Receipt: receipt})
 	}
 	return out, nil
 }

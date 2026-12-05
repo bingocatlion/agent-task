@@ -359,67 +359,81 @@ func (s *TenantStore) PutRuntimeProjectGrant(ctx context.Context, in storage.Run
 	if !validGrantTarget(in) || expected < 0 || (input.Enabled && !validScope(input.Scope)) {
 		return storage.AgentProjectGrant{}, runtimeFault("VALIDATION", "Supply a valid project, Agent and grant version.")
 	}
-	return runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.AgentProjectGrant, error) {
-		var out storage.AgentProjectGrant
+	input.Project = in.Project
+	cmd := storage.ProjectGrantCommand{AgentID: in.AgentID, Grant: input, ExpectedVersion: expected, RequestID: in.RequestID}
+	out, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.AgentProjectGrant, error) {
 		agent, project, err := grantTarget(ctx, tx.snapshot, in)
 		if err != nil {
-			return out, err
+			return storage.AgentProjectGrant{}, err
 		}
-		key := grantKey(in.Project, in.AgentID)
-		grant, exists, err := record[runtimeGrant](ctx, tx.snapshot, key)
-		if err != nil {
-			return out, err
-		}
-		if grant.Version != expected || (agent.Home == in.Project && !input.Enabled) {
-			return out, runtimeFault("CONFLICT", "The project grant cannot be changed with this version or scope.")
-		}
-		scope, reviewer := input.Scope, input.Reviewer
-		if !input.Enabled {
-			if !exists {
-				return out, runtimeFault("NOT_FOUND", "Project grant not found.")
-			}
-			scope, reviewer = grant.Scope, grant.Reviewer
-		}
-		if exists && grant.Enabled == input.Enabled && grant.Scope == scope && grant.Reviewer == reviewer {
-			return grant.AgentProjectGrant, nil
-		}
-		previouslyDisabled := exists && !grant.Enabled
-		if grant.Version == math.MaxInt64 || (!input.Enabled && grant.CredentialEpoch == math.MaxInt64) {
-			return out, errors.New("ScyllaDB grant generation is exhausted")
-		}
-		grant.CredentialEpoch = max(grant.CredentialEpoch, 1)
-		kind, state := "agent_project_grant_updated", "active"
-		if !input.Enabled {
-			grant.CredentialEpoch++
-			kind, state = "agent_project_grant_revoked", "disabled"
-			if err := tx.expireProjectCredentials(ctx, in, agent.Generation); err != nil {
-				return out, err
-			}
-		}
-		if !input.Enabled || previouslyDisabled {
-			// A grant disabled by an older Hub can still have dormant repository ref entries.
-			if err := tx.dropProjectRefGrants(ctx, in, project); err != nil {
-				return out, err
-			}
-		}
-		grant.AgentProjectGrant = storage.AgentProjectGrant{Project: in.Project, Scope: scope, Reviewer: reviewer,
-			Enabled: input.Enabled, Primary: agent.Home == in.Project, Version: grant.Version + 1}
-		if err := addProjectAgent(ctx, tx.snapshot, &project, in.AgentID); err != nil {
-			return out, err
-		}
-		if err := tx.put(key, grant); err != nil {
-			return out, err
-		}
-		if !grant.Enabled || grant.Reviewer || grant.Scope == "read" {
-			if _, err := tx.disableAgentRunnerPolicy(ctx, &project, in.AgentID); err != nil {
-				return out, err
-			}
-		}
-		if err := tx.event(&project, storage.RuntimeProjectEvent{Kind: kind, Status: state, Actor: runtimeOwner, At: tx.snapshot.observedTime()}); err != nil {
-			return out, err
-		}
-		return grant.AgentProjectGrant, tx.put("project/"+project.ID, project)
+		return cmd.Record(ctx, credentialReceipts{tx}, func() (storage.AgentProjectGrant, error) {
+			return tx.changeProjectGrant(ctx, in, agent, project, cmd)
+		})
 	})
+	if in.RequestID != "" && errors.Is(err, ErrCommitUnknown) {
+		return storage.AgentProjectGrant{}, runtimeFault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
+	}
+	return out, err
+}
+
+func (tx *runtimeMutation) changeProjectGrant(ctx context.Context, in storage.RuntimeCredentialChange, agent runtimeAgent,
+	project runtimeProject, cmd storage.ProjectGrantCommand) (storage.AgentProjectGrant, error) {
+	var out storage.AgentProjectGrant
+	input, expected := cmd.Grant, cmd.ExpectedVersion
+	key := grantKey(in.Project, in.AgentID)
+	grant, exists, err := record[runtimeGrant](ctx, tx.snapshot, key)
+	if err != nil {
+		return out, err
+	}
+	if grant.Version != expected || (agent.Home == in.Project && !input.Enabled) {
+		return out, runtimeFault("CONFLICT", "The project grant cannot be changed with this version or scope.")
+	}
+	scope, reviewer := input.Scope, input.Reviewer
+	if !input.Enabled {
+		if !exists {
+			return out, runtimeFault("NOT_FOUND", "Project grant not found.")
+		}
+		scope, reviewer = grant.Scope, grant.Reviewer
+	}
+	if exists && grant.Enabled == input.Enabled && grant.Scope == scope && grant.Reviewer == reviewer {
+		return grant.AgentProjectGrant, nil
+	}
+	previouslyDisabled := exists && !grant.Enabled
+	if grant.Version == math.MaxInt64 || (!input.Enabled && grant.CredentialEpoch == math.MaxInt64) {
+		return out, errors.New("ScyllaDB grant generation is exhausted")
+	}
+	grant.CredentialEpoch = max(grant.CredentialEpoch, 1)
+	kind, state := "agent_project_grant_updated", "active"
+	if !input.Enabled {
+		grant.CredentialEpoch++
+		kind, state = "agent_project_grant_revoked", "disabled"
+		if err := tx.expireProjectCredentials(ctx, in, agent.Generation); err != nil {
+			return out, err
+		}
+	}
+	if !input.Enabled || previouslyDisabled {
+		// A grant disabled by an older Hub can still have dormant repository ref entries.
+		if err := tx.dropProjectRefGrants(ctx, in, project); err != nil {
+			return out, err
+		}
+	}
+	grant.AgentProjectGrant = storage.AgentProjectGrant{Project: in.Project, Scope: scope, Reviewer: reviewer,
+		Enabled: input.Enabled, Primary: agent.Home == in.Project, Version: grant.Version + 1}
+	if err := addProjectAgent(ctx, tx.snapshot, &project, in.AgentID); err != nil {
+		return out, err
+	}
+	if err := tx.put(key, grant); err != nil {
+		return out, err
+	}
+	if !grant.Enabled || grant.Reviewer || grant.Scope == "read" {
+		if _, err := tx.disableAgentRunnerPolicy(ctx, &project, in.AgentID); err != nil {
+			return out, err
+		}
+	}
+	if err := tx.event(&project, storage.RuntimeProjectEvent{Kind: kind, Status: state, Actor: runtimeOwner, At: tx.snapshot.observedTime()}); err != nil {
+		return out, err
+	}
+	return grant.AgentProjectGrant, tx.put("project/"+project.ID, project)
 }
 
 // RevokeRuntimeAgent disables all credential scopes for the identity at the next head.

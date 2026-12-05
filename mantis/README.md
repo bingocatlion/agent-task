@@ -492,12 +492,12 @@ mantis-hub credential-revoke -id AGENT_ID -credential-id TOKEN_ID -credential-re
 
 ```sh
 mantis-hub project-grant-list -id AGENT_ID
-mantis-hub project-grant-put -id AGENT_ID -project team-review -scope read -reviewer -expected-version 0
+mantis-hub project-grant-put -id AGENT_ID -project team-review -scope read -reviewer -expected-version 0 -grant-request-id add-reviewer
 mantis-hub credential-issue -id AGENT_ID -credential-project team-review -label '审核工作站'
-mantis-hub project-grant-revoke -id AGENT_ID -project team-review -expected-version 1
+mantis-hub project-grant-revoke -id AGENT_ID -project team-review -expected-version 1 -grant-request-id remove-reviewer
 ```
 
-Owner 可使用 `GET /agents/{id}/project-grants` 查询，以及 `PUT` 或 `DELETE /agents/{id}/project-grants/{project}` 管理项目授权。变更时使用最新的 `expected_version`。签发独立 Token 时传 `project`，省略时使用主项目。 [多项目授权验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#agent-多项目授权验收)
+Owner 可使用 `GET /agents/{id}/project-grants` 查询，以及 `PUT` 或 `DELETE /agents/{id}/project-grants/{project}` 管理项目授权。新变更使用最新的 `expected_version`。中断后用原 `request_id`、版本和参数重试，可取得原修订。签发独立 Token 时传 `project`，省略时使用主项目。 [项目授权回执验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#项目授权回执与跨库重放)
 
 签发独立 Token 时也可以传 `permissions`。每条权限指定资源 `task`、具体任务 ID、动作和 `rest`、`mcp` 或 `both`。项目角色也须具备所需权限。JSON 文件示例为 `[ { "resource": "task", "resource_id": "TASK_ID", "action": "read", "channel": "rest" } ]`，用实际任务 ID 替换 `TASK_ID`。Owner 可在「管理 Token」勾选「限制到指定资源」。同一个 Token 可以添加不同任务、文档及记忆的动作和通道。文档可选项目、变更和任务范围。记忆可选项目、任务和当前 Agent 的私有范围。读取版本留空时授权该对象的各个可见版本，填写正整数时授权该版本。
 

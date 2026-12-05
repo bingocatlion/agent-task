@@ -18,6 +18,7 @@ var mongoReturnCredentialReceiptNames = map[string]string{
 	storage.CredentialRotationKind:   "credential_rotation_receipts",
 	storage.CredentialRenewalKind:    "credential_renewal_receipts",
 	storage.CredentialRevocationKind: "credential_revocation_receipts",
+	storage.ProjectGrantKind:         "project_grant_receipts",
 }
 
 // StagePostgresReturnControlReceipts preserves credential and writeback idempotency behind the target fence.
@@ -69,7 +70,7 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 	}
 	filter := bson.D{{Key: "$or", Value: bson.A{
 		bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{
-			storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind, storage.CredentialRevocationKind,
+			storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind, storage.CredentialRevocationKind, storage.ProjectGrantKind,
 		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
 	}}}
@@ -90,7 +91,8 @@ func returnControlReceiptID(tenant string, key storage.CommandKey) receiptID {
 func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant string, previous map[string]int64,
 	receipts []storage.RuntimeArchiveReceipt) (mongoReturnDataReceipt, error) {
 	rows := mongoArchiveRows{tenant: tenant, projects: make(map[projectID]archivedMongoProject), agents: make(map[agentID]archivedMongoAgent),
-		plans: make(map[planID]planDocument), tasks: make(map[taskID]taskDocument),
+		grants: make(map[grantID]managedGrant),
+		plans:  make(map[planID]planDocument), tasks: make(map[taskID]taskDocument),
 		credentialReceipts: make(map[receiptID]taskResultReceipt), writebackReceipts: make(map[receiptID]taskResultReceipt)}
 	counts := make(map[string]int64)
 	for _, item := range receipts {
@@ -142,12 +144,33 @@ func (s *Store) projectMongoReturnCredentialReceipt(ctx context.Context, rows *m
 		}
 		rows.projects[id.Scope] = project
 	}
-	if id.Kind == storage.CredentialRenewalKind {
+	var agentRef string
+	switch id.Kind {
+	case storage.CredentialRenewalKind:
 		var meta storage.RuntimeCredentialMetadata
 		if err := json.Unmarshal(record.Body, &meta); err != nil || !identifier.MatchString(meta.Actor.ID) {
 			return fault("SOURCE_MISMATCH", "The PostgreSQL return credential renewal has invalid Agent metadata.")
 		}
-		key := agentID{Tenant: rows.tenant, Actor: meta.Actor.ID}
+		agentRef = meta.Actor.ID
+	case storage.ProjectGrantKind:
+		key := storage.CommandKey{Project: id.Scope.Project, Principal: id.Principal, Kind: id.Kind, RequestID: id.Request}
+		saved, err := storage.DecodeProjectGrantReceipt(key, storage.Receipt{Fingerprint: record.Fingerprint,
+			CredentialFingerprint: record.CredentialFingerprint, Body: record.Body})
+		if err != nil {
+			return fault("SOURCE_MISMATCH", "The PostgreSQL return project grant receipt is inconsistent.")
+		}
+		agentRef = saved.AgentID
+		keyGrant := grantID{Tenant: rows.tenant, Project: id.Scope.Project, Actor: agentRef}
+		if _, known := rows.grants[keyGrant]; !known {
+			var grant managedGrant
+			if err := s.findMongoReturnReceiptReference(ctx, grantCollection, keyGrant, &grant); err != nil {
+				return err
+			}
+			rows.grants[keyGrant] = grant
+		}
+	}
+	if agentRef != "" {
+		key := agentID{Tenant: rows.tenant, Actor: agentRef}
 		if _, known := rows.agents[key]; !known {
 			var agent archivedMongoAgent
 			if err := s.findMongoReturnReceiptReference(ctx, agentCollection, key, &agent); err != nil {

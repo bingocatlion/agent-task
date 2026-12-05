@@ -36,9 +36,12 @@ func TestSQLiteProjectRevocationRollsBackCredentialRefAndRunnerFences(t *testing
 	}
 	agent, err := writer.CreateAgent(ctx, owner, AgentInput{Project: home, Name: "Cross-project worker", Scope: "write"})
 	check(err)
-	grant, err := writer.putProjectGrant(ctx, owner, agent.ID, storage.AgentProjectGrant{
-		Project: secondary, Scope: "write", Enabled: true,
-	}, 0)
+	putGrant := func(input storage.AgentProjectGrant, expected int64) (storage.AgentProjectGrant, error) {
+		return writer.putProjectGrant(ctx, owner, storage.ProjectGrantCommand{
+			AgentID: agent.ID, Grant: input, ExpectedVersion: expected,
+		})
+	}
+	grant, err := putGrant(storage.AgentProjectGrant{Project: secondary, Scope: "write", Enabled: true}, 0)
 	check(err)
 	token, err := writer.IssueCredential(ctx, owner, agent.ID, IssueCredentialInput{Project: secondary, Label: "Secondary work"})
 	check(err)
@@ -64,7 +67,7 @@ func TestSQLiteProjectRevocationRollsBackCredentialRefAndRunnerFences(t *testing
 		BEGIN SELECT RAISE(ABORT, 'injected grant audit failure'); END`)
 	check(err)
 	revocation := storage.AgentProjectGrant{Project: secondary}
-	if _, err := writer.putProjectGrant(ctx, owner, agent.ID, revocation, grant.Version); err == nil ||
+	if _, err := putGrant(revocation, grant.Version); err == nil ||
 		!strings.Contains(err.Error(), "injected grant audit failure") {
 		t.Fatalf("revocation did not abort at the audit event: %v", err)
 	}
@@ -97,10 +100,10 @@ func TestSQLiteProjectRevocationRollsBackCredentialRefAndRunnerFences(t *testing
 	read(true, grant.Version, policy.Version)
 	_, err = writer.db.ExecContext(ctx, "DROP TRIGGER fail_project_revocation_audit")
 	check(err)
-	_, err = writer.putProjectGrant(ctx, owner, agent.ID, revocation, grant.Version)
+	_, err = putGrant(revocation, grant.Version)
 	check(err)
 	read(false, grant.Version+1, policy.Version+1)
-	_, err = writer.putProjectGrant(ctx, owner, agent.ID, grant, grant.Version+1)
+	_, err = putGrant(grant, grant.Version+1)
 	check(err)
 	if _, err := peer.Authenticate(ctx, token.Token, ""); PublicFault(err).Code != "UNAUTHORIZED" {
 		t.Fatalf("reinstating the grant revived an old credential: %v", err)

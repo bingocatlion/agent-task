@@ -875,10 +875,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const runner = await seedRunnerCutover(api, source, owner, reviewProject, runnerPlatform)
     const grantPath = `/agents/${worker.agent_id}/project-grants/${reviewProject}`
     const credentialPath = `/agents/${worker.agent_id}/credentials`
-    const grant = await api(source, grantPath, owner, {scope: 'read', expected_version: 0}, 200, 'PUT')
+    const secondaryGrant = {scope: 'read', expected_version: 0, request_id: 'mongo-secondary-grant'}
+    const grant = await api(source, grantPath, owner, secondaryGrant, 200, 'PUT')
     const issue = {project: reviewProject, channel: 'rest', lifetime_seconds: 3600, label: 'Review credential'}
     const retired = await api(source, credentialPath, owner, {...issue, request_id: 'review-old-token'})
-    const disabled = await api(source, grantPath, owner, {expected_version: grant.version}, 200, 'DELETE')
+    const revokeSecondaryGrant = {expected_version: grant.version, request_id: 'mongo-secondary-grant-revoke'}
+    const disabled = await api(source, grantPath, owner, revokeSecondaryGrant, 200, 'DELETE')
     await api(source, grantPath, owner, {scope: 'read', expected_version: disabled.version}, 200, 'PUT')
     const current = await api(source, credentialPath, owner, {...issue, request_id: 'review-current-token'})
     const ruleSlug = 'legacy-handover-checks', appendixSlug = 'legacy-appendix'
@@ -1793,6 +1795,9 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal((await api(freshHub, '/memory/files/get', owner, {...reapedFile, version: 2})).version, 2)
     assert.equal((await api(freshHub, '/knowledge/retention', owner, {...firstRetention, request_id: 'new-target-retention'})).file_versions, 1)
     assert.equal((await api(freshHub, '/memory/files/get', owner, {...reapedFile, version: 2}, 404)).code, 'NOT_FOUND')
+    assert.deepEqual(await api(freshHub, grantPath, owner, secondaryGrant, 200, 'PUT'), grant)
+    assert.deepEqual(await api(freshHub, grantPath, owner, revokeSecondaryGrant, 200, 'DELETE'), disabled)
+    assert.equal((await api(freshHub, grantPath, owner, {...secondaryGrant, scope: 'admin'}, 409, 'PUT')).code, 'CONFLICT')
     assert.equal((await api(freshHub, '/whoami', retired.token, undefined, 401)).code, 'UNAUTHORIZED')
     assert.equal((await api(freshHub, '/memory/get', retired.token, memoryRef, 401)).code, 'UNAUTHORIZED')
     assert.equal((await api(freshHub, '/memory/get', current.token, memoryRef, 403)).code, 'FORBIDDEN')
@@ -3297,7 +3302,15 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     await record('/openspec/ack', owner, {...writeback, confirmation_id: 'native-return-writeback-confirm',
       file_sha256: digest('- [x] 1.1 Verify writeback replay\n')}, {file_sha256: digest('Changed writeback')})
     assert.deepEqual(await api(postgres, pendingRoute, owner), [])
+    const grants = `/agents/${worker.agent_id}/project-grants`
+    const currentGrant = (await api(postgres, grants, owner)).items.find(item => item.project === project)
+    const grantPath = `${grants}/${project}`
+    const grantInput = {scope: 'read', expected_version: currentGrant.version, request_id: 'postgres-native-grant'}
+    const originalGrant = await api(postgres, grantPath, owner, grantInput, 200, 'PUT')
+    assert.equal(originalGrant.version, currentGrant.version + 1)
+    await api(postgres, grantPath, owner, {scope: currentGrant.scope, expected_version: originalGrant.version}, 200, 'PUT')
     return {token: worker.token, receipts, claim, handoff, replayedHandoff, retiredMemory, retiredMemoryReplay, pendingRoute, taskReceiptCount,
+      grant: {grants, path: grantPath, input: grantInput, original: originalGrant, scope: currentGrant.scope},
       revocation: {route: revokeRoute, changedRoute: changedRevokeRoute, response: revoked, revokedToken: retired.token, keptToken: kept.token}}
   }
 
@@ -3310,6 +3323,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal((await api(hub, route, token, {...input, ...changed}, 409)).code, 'CONFLICT', route)
     }
     const revocation = seeded.revocation
+    const grant = seeded.grant
+    assert.deepEqual(await api(hub, grant.path, owner, grant.input, 200, 'PUT'), grant.original)
+    assert.equal((await api(hub, grant.path, owner, {...grant.input, scope: 'admin'}, 409, 'PUT')).code, 'CONFLICT')
+    const currentGrant = (await api(hub, grant.grants, owner)).items.find(item => item.project === project)
+    assert.equal(currentGrant.scope, grant.scope)
+    assert.equal(currentGrant.version, grant.original.version + 1)
     assert.deepEqual(await api(hub, revocation.route, owner, undefined, 200, 'DELETE'), revocation.response)
     assert.equal((await api(hub, revocation.changedRoute, owner, undefined, 409, 'DELETE')).code, 'CONFLICT')
     assert.equal((await api(hub, '/whoami', revocation.revokedToken, undefined, 401)).code, 'UNAUTHORIZED')

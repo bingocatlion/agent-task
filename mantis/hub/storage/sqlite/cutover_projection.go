@@ -32,6 +32,7 @@ const cutoverRegistrationClaimKinds = "'" + storage.RegistrationClaimKind + "'"
 
 const cutoverCredentialRenewalKinds = "'" + storage.CredentialRenewalKind + "'"
 const cutoverCredentialRevocationKinds = "'" + storage.CredentialRevocationKind + "'"
+const cutoverProjectGrantReceiptKinds = "'" + storage.ProjectGrantKind + "'"
 const cutoverCredentialRotationKinds = "'" + storage.CredentialRotationKind + "'"
 const cutoverCredentialIssuanceKinds = "'" + storage.CredentialIssuanceKind + "'"
 
@@ -177,6 +178,7 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 		cutoverCommandReceipts(db, tenant, "registration_claim_receipts", cutoverRegistrationClaimKinds),
 		cutoverCommandReceipts(db, tenant, "credential_renewal_receipts", cutoverCredentialRenewalKinds),
 		cutoverCommandReceipts(db, tenant, "credential_revocation_receipts", cutoverCredentialRevocationKinds),
+		cutoverCommandReceipts(db, tenant, "project_grant_receipts", cutoverProjectGrantReceiptKinds),
 		cutoverCommandReceipts(db, tenant, "credential_rotation_receipts", cutoverCredentialRotationKinds),
 		cutoverCommandReceipts(db, tenant, "credential_issuance_receipts", cutoverCredentialIssuanceKinds))
 	var err error
@@ -283,7 +285,8 @@ func deferredCutoverTables(ctx context.Context, db *sql.DB) (map[string]int64, e
 			query += ` WHERE kind NOT IN ('review-task',` + cutoverTaskReceiptKinds + `,` + cutoverClaimReceiptKinds + `,` +
 				cutoverMemoryReceiptKinds + `,` + cutoverDocumentReceiptKinds + `,` + cutoverRepositoryReceiptKinds + `,` + cutoverRepositoryLinkReceiptKinds + `,` +
 				cutoverRefPolicyReceiptKinds + `,` + cutoverGraphPublicationReceiptKinds + `,` + cutoverRuleReceiptKinds + `,` + cutoverRegistrationReceiptKinds + `,` +
-				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `)`
+				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` +
+				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `)`
 		}
 		if object.name == "dispatches" {
 			query += " WHERE NOT (" + settledCutoverDispatch + ")"

@@ -67,6 +67,10 @@ func mongoStageCredentialReceipts(image storage.RuntimeArchive) (mongoStageProje
 				if err := storage.ValidateCredentialRevocationReceipt(receipt); err != nil {
 					return mongoStageProjection{}, err
 				}
+			case storage.ProjectGrantKind:
+				if _, err := storage.DecodeProjectGrantReceipt(key, receipt); err != nil {
+					return mongoStageProjection{}, err
+				}
 			default:
 				return mongoStageProjection{}, errors.New("unsupported MongoDB credential receipt in the PostgreSQL staging projection")
 			}

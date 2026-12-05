@@ -485,6 +485,7 @@ func verifyRunnerTerminalReconciliation(t *testing.T, writer, peer *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	verifyRunnerProgressReconciliation(t, writer, peer, ref, work, reserved.Key)
 	observe := storage.RunnerObservation{RunID: "run-a", Status: "succeeded", Evidence: "Original artifact"}
 
 	// when the commit is rejected before publication
@@ -527,6 +528,71 @@ func verifyRunnerTerminalReconciliation(t *testing.T, writer, peer *Store) {
 	if err != nil || row.Work != nil || row.Evidence != observe.Evidence {
 		t.Fatalf("the original evidence and outbox settlement were not visible: %+v (%v)", row.Work, err)
 	}
+}
+
+func verifyRunnerProgressReconciliation(t *testing.T, writer, peer *Store, ref storage.RunnerDispatchRef,
+	work storage.RunnerDispatchWork, dispatchKey string,
+) {
+	t.Helper()
+	ctx := t.Context()
+	unresolved := storage.RunnerObservation{Status: "unresolved"}
+	stop := enableReconciliationFault(t, writer, "commitTransaction", bson.D{
+		{Key: "errorCode", Value: 50}, {Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
+	})
+	unknown, err := writer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, unresolved)
+	stop()
+	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	row, err := peer.readRunnerDispatch(ctx, runnerRefID(ref))
+	if err != nil || unknown.TaskID != "" || row.Value.Status != work.Dispatch.Status {
+		t.Fatalf("the rejected progress commit exposed an unconfirmed observation: %+v, %s (%v)", unknown, row.Value.Status, err)
+	}
+	lostProgress := bson.D{
+		{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the Runner progress result"}}},
+		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
+	}
+	for _, observed := range []storage.RunnerObservation{unresolved, {Status: "running", RunID: "run-a"}} {
+		stop = enableReconciliationFault(t, writer, "commitTransaction", lostProgress)
+		result, err := writer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observed)
+		stop()
+		if err != nil || result.Status != observed.Status || result.RunID != observed.RunID || result.Key != dispatchKey {
+			t.Fatalf("Runner progress reply was not recovered: %+v (%v)", result, err)
+		}
+		published, err := peer.readRunnerDispatch(ctx, runnerRefID(ref))
+		if err != nil || published.Value.Status != observed.Status || published.Value.RunID != observed.RunID || published.Work == nil {
+			t.Fatalf("peer did not find the progress and outbox together: %s, %s (%v)", published.Value.Status, published.Value.RunID, err)
+		}
+	}
+
+	config, err := mongoClientOptions(os.Getenv("MANTIS_MONGODB_TEST_URI"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := storage.RunnerObservation{Status: "running", RunID: "run-a"}
+	var later storage.Dispatch
+	var laterErr error
+	config.SetMonitor(&event.CommandMonitor{Succeeded: func(_ context.Context, command *event.CommandSucceededEvent) {
+		if command.CommandName == "commitTransaction" && command.Reply.Lookup("writeConcernError").Type != 0 {
+			later, laterErr = peer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, running)
+		}
+	}})
+	client, err := mongo.Connect(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disconnectMongo(ctx, client)
+	monitored := Store{db: client.Database(writer.db.Name(), options.Database().
+		SetReadConcern(readconcern.Majority()).SetWriteConcern(writeconcern.Majority())), writeAdmission: true}
+	stop = enableReconciliationFault(t, writer, "commitTransaction", lostProgress)
+	unknown, err = monitored.ObserveRunnerDispatch(ctx, ref, work.ClaimID, running)
+	stop()
+	if laterErr != nil || later.Status != running.Status || later.RunID != running.RunID {
+		t.Fatalf("the peer did not publish the later identical observation: %+v (%v)", later, laterErr)
+	}
+	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	if unknown.TaskID != "" {
+		t.Fatal("the later identical poll was mistaken for the original commit")
+	}
+	t.Log("MongoDB recovered unresolved and running Runner progress and kept a superseded identical poll unknown")
 }
 
 func createReconciliationAgent(t *testing.T, store *Store, key storage.ProjectKey, id string) string {

@@ -3,6 +3,7 @@ package mongodb
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"math"
 
@@ -19,6 +20,10 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 	case "running", "succeeded", "failed", "cancelled", "unresolved":
 	default:
 		return empty, fault("VALIDATION", "Unrecognized Runner status.")
+	}
+	progressMarker := ""
+	if !(storage.Dispatch{Status: in.Status}).Terminal() {
+		progressMarker = rand.Text()
 	}
 	result, err := runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, func(ctx context.Context) (storage.Dispatch, error) {
 		row, project, authorized, err := s.lockRunnerDispatch(ctx, ref)
@@ -44,6 +49,9 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 		row.Value.Status, row.Value.RunID = in.Status, in.RunID
 		current := row.ownsTask(task)
 		active := current && authorized && heldBy(task.Value, row.Agent, project.LeaseClock)
+		if progressMarker != "" {
+			row.Work.ProgressObservation = progressMarker
+		}
 		if row.Value.Terminal() {
 			row.Value.ReleasePending = current && !active
 			row.Work, row.Evidence = nil, in.Evidence
@@ -60,13 +68,21 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 		return row.Value, s.saveRunnerDispatch(ctx, row)
 	})
 	var uncertain *storage.TaskClaimError
-	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil ||
-		!(storage.Dispatch{Status: in.Status}).Terminal() {
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return result, err
 	}
 	result, readErr := runTransaction(ctx, s.db.Client(), "", func(tx context.Context) (storage.Dispatch, error) {
 		row, err := s.readRunnerDispatch(tx, runnerRefID(ref))
-		if err != nil || !row.Value.Terminal() || row.ResultDigest == "" {
+		if err != nil {
+			return empty, uncertain
+		}
+		if progressMarker != "" {
+			if row.Work == nil || row.Work.ProgressObservation != progressMarker || row.Value.Status != in.Status || row.Value.RunID != in.RunID {
+				return empty, uncertain
+			}
+			return row.Value, nil
+		}
+		if !row.Value.Terminal() || row.ResultDigest == "" {
 			return empty, uncertain
 		}
 		return replayRunnerTerminalObservation(row, in)

@@ -95,7 +95,8 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref st
 		}
 		out.CanAdvance = authorized && row.ownsTask(task) && heldBy(task.Value, row.Agent, project.LeaseClock) && !row.Value.CancelRequested
 		out.ClaimID = "outbox_" + rand.Text()
-		row.Work = &runnerWork{ClaimDigest: digestCredential(out.ClaimID), Until: project.LeaseClock.Add(runnerOutboxLease)}
+		row.Work.ClaimDigest = digestCredential(out.ClaimID)
+		row.Work.Until = project.LeaseClock.Add(runnerOutboxLease)
 		return out, s.saveRunnerDispatch(ctx, row)
 	})
 }

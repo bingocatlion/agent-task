@@ -54,8 +54,9 @@ type runnerDispatch struct {
 }
 
 type runnerWork struct {
-	ClaimDigest string    `bson:"claim_digest,omitempty"`
-	Until       time.Time `bson:"until"`
+	ClaimDigest         string    `bson:"claim_digest,omitempty"`
+	Until               time.Time `bson:"until"`
+	ProgressObservation string    `bson:"progress_observation,omitempty"`
 }
 
 type runnerOccupation struct {

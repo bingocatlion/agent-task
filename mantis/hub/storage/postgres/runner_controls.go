@@ -11,32 +11,47 @@ import (
 )
 
 func (s *Schema) BeginRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, platform string, cancel bool) (storage.Dispatch, error) {
+	return s.beginRunnerControl(ctx, ref, credential, platform, cancel, storage.RunnerControlCommand{}, ref.RequestID)
+}
+
+func (s *Schema) RequestRunnerCancellationWithReceipt(ctx context.Context, tenant, credential, platform string, in storage.RunnerControlCommand) (storage.Dispatch, error) {
+	if err := in.ValidateCancellationReceiptID(); err != nil {
+		return storage.Dispatch{}, err
+	}
+	return s.beginRunnerControl(ctx, in.Ref(tenant), credential, platform, true, in, in.ControlRequestID)
+}
+
+func (s *Schema) beginRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, platform string, cancel bool,
+	in storage.RunnerControlCommand, request string,
+) (storage.Dispatch, error) {
 	var out storage.Dispatch
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
 		if err != nil {
 			return err
 		}
-		d, err := loadControlledRunnerDispatch(ctx, tx, ref)
-		out = d.Dispatch
-		if err != nil {
-			return err
-		}
-		if d.Target == nil || d.Target.BaseURL != platform {
-			return claimFault("CONFLICT", "The saved dispatch binding does not match the configured platform.")
-		}
-		if !cancel || d.Terminal() || d.CancelRequested {
-			return nil
-		}
-		if _, err := tx.Exec(ctx, `UPDATE mantis.runner_dispatches SET cancel_requested=true
-			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID); err != nil {
-			return err
-		}
-		out.CancelRequested = true
-		_, err = appendTaskEvent(ctx, tx, ref.ProjectKey, d.TaskID, owner.id, "dispatch_cancel_requested", d.Status, now)
+		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: ref.Tenant}, func() (storage.Dispatch, error) {
+			d, err := loadControlledRunnerDispatch(ctx, tx, ref)
+			if err != nil {
+				return d.Dispatch, err
+			}
+			if d.Target == nil || d.Target.BaseURL != platform {
+				return d.Dispatch, claimFault("CONFLICT", "The saved dispatch binding does not match the configured platform.")
+			}
+			if !cancel || d.Terminal() || d.CancelRequested {
+				return d.Dispatch, nil
+			}
+			if _, err := tx.Exec(ctx, `UPDATE mantis.runner_dispatches SET cancel_requested=true
+				WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID); err != nil {
+				return d.Dispatch, err
+			}
+			d.CancelRequested = true
+			_, err = appendTaskEvent(ctx, tx, ref.ProjectKey, d.TaskID, owner.id, "dispatch_cancel_requested", d.Status, now)
+			return d.Dispatch, err
+		})
 		return err
 	})
-	return out, keyedCommandError(ref.RequestID, err)
+	return out, keyedCommandError(request, err)
 }
 
 func (s *Schema) ReadRunnerControlReceipt(ctx context.Context, tenant, credential string, in storage.RunnerControlCommand) (storage.Dispatch, bool, error) {

@@ -3679,10 +3679,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const mongoPlanControls = previous ? null : await seedPlanControlReceipts(source, 'mongo-source')
     const mongoFilePin = previous ? null : await seedFilePin(source, 'mongo-source')
     const controlProject = 'return-settled-runner'
-    let sourceControl
+    let sourceControl, sourceCancellation, sourceCancellationReceipt
     if (transferPlatform) {
       await api(source, '/projects', owner, {id: controlProject})
       sourceControl = await seedRunnerCutover(api, source, owner, controlProject, transferPlatform, true)
+      sourceCancellation = {project: controlProject, request_id: sourceControl.succeeded.input.request_id, action: 'cancel',
+        control_request_id: 'original-cancel-on-mongodb'}
+      sourceCancellationReceipt = await api(source, '/dispatches/reconcile', owner, sourceCancellation)
     }
     const searchProject = 'return-search-index';
     const searchRoute = '/memory/search/rebuild';
@@ -3706,12 +3709,15 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const sealForward = run(['db-mongo-seal', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     run(['db-mongo-activate', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     const postgres = await boot('audit', tenant, 'postgres', config, previous)
-    let pgControl, pgControlReceipt
+    let pgControl, pgControlReceipt, pgCancellation, pgCancellationReceipt
     if (sourceControl) {
       assert.deepEqual(await api(postgres, '/dispatches/reconcile', owner, sourceControl.control), sourceControl.originalRetry)
       pgControl = {project: controlProject, request_id: sourceControl.failed.input.request_id, action: 'retry',
         control_request_id: 'confirmed-retry-on-postgres'}
       pgControlReceipt = await api(postgres, '/dispatches/reconcile', owner, pgControl)
+      assert.deepEqual(await api(postgres, '/dispatches/reconcile', owner, sourceCancellation), sourceCancellationReceipt)
+      pgCancellation = {...pgControl, action: 'cancel', control_request_id: 'original-cancel-on-postgres'}
+      pgCancellationReceipt = await api(postgres, '/dispatches/reconcile', owner, pgCancellation)
     }
     let pgIndex;
     if (!previous) {
@@ -3881,10 +3887,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       const before = await api(hub, snapshot, owner)
       assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, sourceControl.control), sourceControl.originalRetry)
       assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, pgControl), pgControlReceipt)
+      assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, sourceCancellation), sourceCancellationReceipt)
+      assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, pgCancellation), pgCancellationReceipt)
       assert.equal((await api(hub, '/dispatches/reconcile', owner, {...pgControl, action: 'release'}, 409)).code, 'CONFLICT')
       assert.deepEqual(await api(hub, snapshot, owner), before)
       transferPlatform.close()
       console.log('MongoDB and PostgreSQL replayed both settled Runner retry receipts after activated return')
+      console.log('MongoDB and PostgreSQL replayed both Runner cancellation receipts after activated return')
     }
     if (pgIndex) {
       const beforeIndexReplay = await api(hub, `/projects/${searchProject}/snapshot`, owner);

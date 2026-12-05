@@ -10,6 +10,20 @@ import (
 var _ storage.RunnerDispatches = (*TenantStore)(nil)
 
 func (s *TenantStore) BeginRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, platform string, cancel bool) (storage.Dispatch, error) {
+	return s.beginRunnerControl(ctx, ref, credential, platform, cancel, storage.RunnerControlCommand{})
+}
+
+func (s *TenantStore) RequestRunnerCancellationWithReceipt(ctx context.Context, tenant, credential, platform string, in storage.RunnerControlCommand) (storage.Dispatch, error) {
+	if err := in.ValidateCancellationReceiptID(); err != nil {
+		return storage.Dispatch{}, err
+	}
+	out, err := s.beginRunnerControl(ctx, in.Ref(tenant), credential, platform, true, in)
+	return out, reconcileRequestMutation(in.ControlRequestID, err, "")
+}
+
+func (s *TenantStore) beginRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, platform string, cancel bool,
+	in storage.RunnerControlCommand,
+) (storage.Dispatch, error) {
 	var empty storage.Dispatch
 	if !validRunnerRef(ref) || !validRunnerEndpoint(platform) {
 		return empty, runtimeFault("VALIDATION", "Supply a valid Runner dispatch and platform.")
@@ -19,25 +33,27 @@ func (s *TenantStore) BeginRunnerControl(ctx context.Context, ref storage.Runner
 		if err != nil {
 			return empty, err
 		}
-		row, err := requireRunnerDispatch(ctx, tx.snapshot, ref)
-		if err != nil {
-			return empty, err
-		}
-		if row.Value.Target.BaseURL != platform {
-			return empty, runtimeFault("CONFLICT", "The saved dispatch belongs to a different execution platform.")
-		}
-		if !cancel || row.Value.Terminal() || row.Value.CancelRequested {
-			return row.Value, nil
-		}
-		row.Value.CancelRequested = true
-		at := tx.snapshot.observedTime()
-		if row.WorkClaim == "" && row.WorkUntil.After(at) {
-			row.WorkUntil = at
-		}
-		if err := tx.put(runnerDispatchKey(ref), row); err != nil {
-			return empty, err
-		}
-		return row.Value, tx.runnerEvent(&project, row.Value.TaskID, runtimeOwner, "dispatch_cancel_requested", row.Value.Status, at)
+		return in.Record(ctx, credentialReceipts{tx}, func() (storage.Dispatch, error) {
+			row, err := requireRunnerDispatch(ctx, tx.snapshot, ref)
+			if err != nil {
+				return empty, err
+			}
+			if row.Value.Target.BaseURL != platform {
+				return empty, runtimeFault("CONFLICT", "The saved dispatch belongs to a different execution platform.")
+			}
+			if !cancel || row.Value.Terminal() || row.Value.CancelRequested {
+				return row.Value, nil
+			}
+			row.Value.CancelRequested = true
+			at := tx.snapshot.observedTime()
+			if row.WorkClaim == "" && row.WorkUntil.After(at) {
+				row.WorkUntil = at
+			}
+			if err := tx.put(runnerDispatchKey(ref), row); err != nil {
+				return empty, err
+			}
+			return row.Value, tx.runnerEvent(&project, row.Value.TaskID, runtimeOwner, "dispatch_cancel_requested", row.Value.Status, at)
+		})
 	})
 }
 

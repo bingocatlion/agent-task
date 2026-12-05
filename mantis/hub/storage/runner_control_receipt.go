@@ -13,7 +13,7 @@ import (
 const RunnerSettledControlKind = "runner-settled-control"
 
 // RunnerControlCommand identifies an existing dispatch and optionally names
-// one settled release or retry command independently of the dispatch.
+// a cancellation, settled release or retry independently of the dispatch.
 type RunnerControlCommand struct {
 	Project          string `json:"project"`
 	RequestID        string `json:"request_id"`
@@ -21,9 +21,10 @@ type RunnerControlCommand struct {
 	ControlRequestID string `json:"control_request_id,omitempty"`
 }
 
-// RuntimeRunnerControlReceipts adds stable settled replies to a Runner adapter.
+// RuntimeRunnerControlReceipts adds stable control replies to a Runner adapter.
 type RuntimeRunnerControlReceipts interface {
 	ReadRunnerControlReceipt(ctx context.Context, tenant, credential string, in RunnerControlCommand) (Dispatch, bool, error)
+	RequestRunnerCancellationWithReceipt(ctx context.Context, tenant, credential, platform string, in RunnerControlCommand) (Dispatch, error)
 	ApplySettledRunnerControlWithReceipt(ctx context.Context, tenant, credential string, in RunnerControlCommand, verified Dispatch) (Dispatch, error)
 }
 
@@ -32,7 +33,7 @@ type runnerControlParameters struct {
 	Action     string `json:"action"`
 }
 
-type settledRunnerControlReceipt struct {
+type runnerControlReceipt struct {
 	runnerControlParameters
 	Result Dispatch `json:"dispatch"`
 }
@@ -46,10 +47,17 @@ func (in RunnerControlCommand) ValidateReceiptID() error {
 		return nil
 	}
 	if !ValidRuntimeIdentifier(in.Project) || !ValidRuntimeIdentifier(in.RequestID) || !ValidRuntimeIdentifier(in.ControlRequestID) ||
-		(in.Action != "release" && in.Action != "retry") {
-		return &TaskClaimError{Code: "VALIDATION", Message: "Supply a valid control request ID for a settled release or retry."}
+		(in.Action != "cancel" && in.Action != "release" && in.Action != "retry") {
+		return &TaskClaimError{Code: "VALIDATION", Message: "Supply a valid control request ID for cancellation, settled release or retry."}
 	}
 	return nil
+}
+
+func (in RunnerControlCommand) ValidateCancellationReceiptID() error {
+	if in.Action != "cancel" || in.ControlRequestID == "" {
+		return &TaskClaimError{Code: "VALIDATION", Message: "Cancellation requires a control request ID."}
+	}
+	return in.ValidateReceiptID()
 }
 
 func (in RunnerControlCommand) key() CommandKey {
@@ -82,7 +90,7 @@ func (in RunnerControlCommand) ReadReceipt(ctx context.Context, receipts Receipt
 	return out.Result, true, nil
 }
 
-// Record commits the original settled outcome with the task and audit updates.
+// Record commits the original control reply with the corresponding changes.
 func (in RunnerControlCommand) Record(ctx context.Context, receipts ReceiptWriter, change func() (Dispatch, error)) (Dispatch, error) {
 	if in.ControlRequestID == "" {
 		return change()
@@ -94,7 +102,7 @@ func (in RunnerControlCommand) Record(ctx context.Context, receipts ReceiptWrite
 	if err != nil {
 		return Dispatch{}, err
 	}
-	row := settledRunnerControlReceipt{runnerControlParameters: in.parameters(), Result: result}
+	row := runnerControlReceipt{runnerControlParameters: in.parameters(), Result: result}
 	body, err := json.Marshal(row)
 	if err != nil {
 		return Dispatch{}, err
@@ -116,8 +124,8 @@ func ValidateRunnerControlReceipt(key CommandKey, receipt Receipt) error {
 	return err
 }
 
-func decodeRunnerControlReceipt(key CommandKey, receipt Receipt) (settledRunnerControlReceipt, error) {
-	var row settledRunnerControlReceipt
+func decodeRunnerControlReceipt(key CommandKey, receipt Receipt) (runnerControlReceipt, error) {
+	var row runnerControlReceipt
 	if err := json.Unmarshal(receipt.Body, &row); err != nil {
 		return row, err
 	}
@@ -125,14 +133,36 @@ func decodeRunnerControlReceipt(key CommandKey, receipt Receipt) (settledRunnerC
 	digest, keyed := strings.CutPrefix(d.Key, KeyedDispatchPrefix)
 	if key.Kind != RunnerSettledControlKind || key.Principal != "@owner" || !ValidRuntimeIdentifier(key.Project) ||
 		!ValidRuntimeIdentifier(key.RequestID) || !ValidRuntimeIdentifier(row.DispatchID) || receipt.CredentialFingerprint != "" ||
-		receipt.Fingerprint != row.runnerControlParameters.fingerprint() || (row.Action != "release" && row.Action != "retry") ||
-		!d.Terminal() || d.ReleasePending || (row.Action == "retry" && d.Status == "succeeded") ||
+		receipt.Fingerprint != row.runnerControlParameters.fingerprint() || !validRunnerControlOutcome(row.Action, d) ||
 		!ValidRuntimeIdentifier(d.TaskID) || d.Attempt < 1 || !keyed || !ValidSHA256(digest) ||
-		(d.RunID == "" && d.Status != "cancelled") || (d.RunID != "" && !ValidRuntimeIdentifier(d.RunID)) ||
+		(d.RunID != "" && !ValidRuntimeIdentifier(d.RunID)) ||
 		d.Target == nil || d.Target.Project != key.Project || !validRunnerReceiptURL(d.Target.BaseURL) {
-		return row, errors.New("invalid settled Runner control receipt")
+		return row, errors.New("invalid Runner control receipt")
 	}
 	return row, nil
+}
+
+func validRunnerControlOutcome(action string, d Dispatch) bool {
+	if d.Terminal() {
+		if d.RunID == "" && d.Status != "cancelled" {
+			return false
+		}
+		switch action {
+		case "cancel":
+			return true
+		case "release":
+			return !d.ReleasePending
+		case "retry":
+			return !d.ReleasePending && d.Status != "succeeded"
+		default:
+			return false
+		}
+	}
+	if action != "cancel" || !d.CancelRequested || d.ReleasePending {
+		return false
+	}
+	return (d.Status == "running" && d.RunID != "") ||
+		((d.Status == "submitting" || d.Status == "unresolved") && d.RunID == "")
 }
 
 func IsRunnerArchiveReceipt(kind string) bool {

@@ -21,16 +21,43 @@ func (s *Store) BeginDispatchControl(ctx context.Context, owner Actor, in Dispat
 		return Dispatch{}, err
 	}
 	return inTx(ctx, s.db, func(tx *sql.Tx) (Dispatch, error) {
-		d, err := controlDispatch(ctx, tx, in.Project, in.RequestID)
-		if err != nil || d.Terminal() || d.CancelRequested || in.Action != "cancel" {
-			return d.Dispatch, err
-		}
-		if err := sqlite.RequestRunnerCancellation(ctx, tx, in.Project, in.RequestID); err != nil {
-			return d.Dispatch, err
-		}
-		d.CancelRequested = true
-		return d.Dispatch, event(ctx, tx, in.Project, d.TaskID, owner.ID, "dispatch_cancel_requested", d.Status, s.now().UnixMilli())
+		return s.beginDispatchControl(ctx, tx, owner, in, "")
 	})
+}
+
+func (s *Store) RequestRunnerCancellationWithReceipt(ctx context.Context, owner Actor, platform string, in DispatchControlInput) (Dispatch, error) {
+	if err := validateDispatchControl(owner, in); err != nil {
+		return Dispatch{}, err
+	}
+	if err := in.ValidateCancellationReceiptID(); err != nil {
+		return Dispatch{}, err
+	}
+	return commandTx(ctx, s.db, in.ControlRequestID, func(tx *sql.Tx) (Dispatch, error) {
+		if err := s.authorizeReadProjectTx(ctx, tx, owner, in.Project); err != nil {
+			return Dispatch{}, err
+		}
+		return in.Record(ctx, sqlite.Receipts(tx), func() (Dispatch, error) {
+			return s.beginDispatchControl(ctx, tx, owner, in, platform)
+		})
+	})
+}
+
+func (s *Store) beginDispatchControl(ctx context.Context, tx *sql.Tx, owner Actor, in DispatchControlInput, platform string) (Dispatch, error) {
+	d, err := controlDispatch(ctx, tx, in.Project, in.RequestID)
+	if err != nil {
+		return d.Dispatch, err
+	}
+	if platform != "" && (d.Target == nil || d.Target.BaseURL != platform) {
+		return Dispatch{}, fault("CONFLICT", "The saved dispatch binding does not match the configured platform.")
+	}
+	if d.Terminal() || d.CancelRequested || in.Action != "cancel" {
+		return d.Dispatch, nil
+	}
+	if err := sqlite.RequestRunnerCancellation(ctx, tx, in.Project, in.RequestID); err != nil {
+		return d.Dispatch, err
+	}
+	d.CancelRequested = true
+	return d.Dispatch, event(ctx, tx, in.Project, d.TaskID, owner.ID, "dispatch_cancel_requested", d.Status, s.now().UnixMilli())
 }
 
 // ReadRunnerControlReceipt rechecks Owner access before replaying the original response.

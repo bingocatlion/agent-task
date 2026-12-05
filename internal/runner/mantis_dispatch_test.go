@@ -663,18 +663,25 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 				t.Fatalf("control response: %s (%v)", out, err)
 			}
 		}
-		requestControl("cancel")
-		if receipt.Status != "running" {
+		const cancelRequestID = "cancel-physical-runner"
+		cancelArgs := func() []string {
+			return []string{"dispatch-reconcile", "-url", hubURL, "-project", "demo", "-request-id", "physical-runner",
+				"-action", "cancel", "-control-request-id", cancelRequestID}
+		}
+		firstCancel := runHub("", cancelArgs()...)
+		if err := json.Unmarshal(firstCancel, &receipt); err != nil {
+			t.Fatalf("cancellation receipt: %s (%v)", firstCancel, err)
+		}
+		if receipt.Status != "running" || !receipt.Cancel {
 			t.Fatalf("initial cancellation response must remain pending until Runner stops: %+v", receipt)
 		}
 		if restartCancel {
-			if !receipt.Cancel {
-				t.Fatal("pending cancellation lost the durable intent")
-			}
 			payload := func(action string) map[string]string {
 				return map[string]string{"project": "demo", "request_id": "physical-runner", "action": action}
 			}
-			callHubStatus(http.StatusForbidden, http.MethodPost, "/dispatches/reconcile", agent.Token, payload("cancel"), nil)
+			forbidden := payload("cancel")
+			forbidden["control_request_id"] = cancelRequestID
+			callHubStatus(http.StatusForbidden, http.MethodPost, "/dispatches/reconcile", agent.Token, forbidden, nil)
 			callHubStatus(http.StatusConflict, http.MethodPost, "/dispatches/reconcile", ownerKey, payload("retry"), nil)
 			stopHub()
 			allowCancel.Store(true)
@@ -691,6 +698,10 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 			requestControl("inspect")
 			return receipt.Status == "cancelled"
 		})
+		if replay := runHub("", cancelArgs()...); string(replay) != string(firstCancel) {
+			t.Fatalf("cancellation request did not replay its accepted intent after settlement: %s", replay)
+		}
+		t.Log("the Hub replayed the original cancellation intent after the real Runner stopped")
 	} else {
 		waitFor(t, 10*time.Second, "Runner failure recorded by Hub", func() bool {
 			submit()

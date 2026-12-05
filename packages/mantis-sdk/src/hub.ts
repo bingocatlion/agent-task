@@ -697,9 +697,9 @@ export function createHubApi(http: HttpClient) {
       http.json<HubDispatchReceipt>(`${api}/dispatches/submit`, { ...options, method: "POST", json: {
         project, request_id: requestId, resume: true,
       } }),
-    controlDispatch: (project: string, requestId: string, action: HubDispatchAction) =>
+    controlDispatch: (project: string, requestId: string, action: HubDispatchAction, controlRequestId?: string) =>
       http.json<HubDispatchReceipt>(`${api}/dispatches/reconcile`, { method: "POST", json: {
-        project, request_id: requestId, action,
+        project, request_id: requestId, action, control_request_id: controlRequestId,
       } }),
     memory: (reference: HubMemoryRef, options?: CallOptions) =>
       http.json<HubMemory>(`${api}/memory/get`, { ...options, method: "POST", json: reference }),

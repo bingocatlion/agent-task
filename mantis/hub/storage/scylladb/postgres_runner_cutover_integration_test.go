@@ -119,6 +119,12 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 		}
 	}
 	assertUnsettled("runner-active-transfer")
+	cancelCommand := storage.RunnerControlCommand{Project: pendingRef.Project, RequestID: pendingRef.RequestID,
+		Action: "cancel", ControlRequestID: "original-runner-cancellation"}
+	accepted, err := source.RequestRunnerCancellationWithReceipt(ctx, key.Tenant, testOwnerBearer, other.BaseURL, cancelCommand)
+	if err != nil || !accepted.CancelRequested || accepted.Status != "submitting" {
+		t.Fatalf("accept source cancellation: %+v, %v", accepted, err)
+	}
 	if err := source.RevokeRuntimeAgent(ctx, key.Tenant, testOwnerBearer, second.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +169,7 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	stageArgs := []string{"db-scylla-stage", "-tenant", key.Tenant, "-operation", operation, "-backup", bundle, "-backup-key-file", backupKey}
 	var stage, again storage.CutoverStage
 	if err := json.Unmarshal(runCLI(stageArgs...), &stage); err != nil || stage.Phase != "staged" || stage.Copied["runner_bindings"] != 2 ||
-		stage.Copied["runner_auto_policies"] != 1 || stage.Copied["runner_dispatches"] != 3 || stage.Copied["runner_settings_receipts"] != 3 {
+		stage.Copied["runner_auto_policies"] != 1 || stage.Copied["runner_dispatches"] != 3 || stage.Copied["runner_settings_receipts"] != 4 {
 		t.Fatalf("stage Runner source: %+v, %v", stage.Copied, err)
 	}
 	if err := json.Unmarshal(runCLI(stageArgs...), &again); err != nil || again.TargetID != stage.TargetID || !maps.Equal(again.Copied, stage.Copied) {
@@ -187,6 +193,12 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	_, _, err = target.ReadRunnerControlReceipt(ctx, key.Tenant, testOwnerBearer, changedControl)
 	assertRuntimeFault(t, err, "CONFLICT")
 	t.Log("ScyllaDB settled Runner release receipt survived PostgreSQL activation")
+	cancelReplay, found, err := target.ReadRunnerControlReceipt(ctx, key.Tenant, testOwnerBearer, cancelCommand)
+	if err != nil || !found {
+		t.Fatalf("activated PostgreSQL did not find the source cancellation receipt: %v", err)
+	}
+	assertSourceReplay(t, "original Runner cancellation intent", cancelReplay, accepted, err)
+	t.Log("ScyllaDB pending cancellation receipt survived PostgreSQL activation after settlement")
 	prior, err := target.ReserveRunnerDispatch(ctx, failedRequest)
 	if err != nil || prior == nil || prior.Start || prior.Title != original.Title || prior.Key != failed.Key || prior.RunID != failed.RunID ||
 		prior.Input != original.Input || prior.InputDigest != original.InputDigest || *prior.Target != binding {

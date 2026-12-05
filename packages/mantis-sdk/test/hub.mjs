@@ -2,6 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMantisClient, MantisSdkError } from "../dist/index.js";
 
+test("sends the same independent request ID when replaying a Runner cancellation", async () => {
+  const requests = [];
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      assert.equal(url, "https://example.test/api/hub/v1/dispatches/reconcile");
+      assert.equal(options.method, "POST");
+      requests.push(JSON.parse(options.body));
+      return Response.json({ cancel_requested: true });
+    },
+  });
+  await hub.controlDispatch("demo", "dispatch-a", "cancel", "cancel-a");
+  await hub.controlDispatch("demo", "dispatch-a", "cancel", "cancel-a");
+  await hub.controlDispatch("demo", "dispatch-a", "inspect");
+  const expected = { project: "demo", request_id: "dispatch-a", action: "cancel", control_request_id: "cancel-a" };
+  assert.deepEqual(requests, [expected, expected, { project: "demo", request_id: "dispatch-a", action: "inspect" }]);
+});
+
 test("passes a stable request ID to immediate Agent rotation without changing unkeyed calls", async () => {
   const requests = [];
   const { hub } = createMantisClient({

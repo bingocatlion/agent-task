@@ -17,6 +17,9 @@ func managedDispatchControl(store *hub.Store, platform apiClient) hub.DispatchCo
 		if prior, found, err := store.ReadRunnerControlReceipt(ctx, actor, in); err != nil || found {
 			return prior, err
 		}
+		if in.Action == "cancel" && in.ControlRequestID != "" {
+			return store.RequestRunnerCancellationWithReceipt(ctx, actor, platform.base, in)
+		}
 		current, err := store.BeginDispatchControl(ctx, actor, in)
 		if err != nil {
 			return current, err
@@ -91,7 +94,7 @@ func dispatchControlCommand(ctx context.Context, args []string) error {
 	base := flags.String("url", "http://"+defaultAddr, "Hub base URL")
 	project := flags.String("project", "", "Hub project ID")
 	request := flags.String("request-id", "", "Existing dispatch request ID")
-	controlID := flags.String("control-request-id", "", "Stable request ID for a settled release or retry")
+	controlID := flags.String("control-request-id", "", "Stable request ID for cancellation, settled release or retry")
 	action := flags.String("action", "inspect", "Inspect, cancel, release, or retry an existing dispatch")
 	if err := flags.Parse(args); err != nil {
 		return err

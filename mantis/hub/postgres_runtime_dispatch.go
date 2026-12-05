@@ -78,7 +78,7 @@ func (s *PostgresRuntime) controlRunnerDispatch(ctx context.Context, actor Actor
 		var supported bool
 		receipts, supported = backend.(storage.RuntimeRunnerControlReceipts)
 		if !supported {
-			return Dispatch{}, fault("VALIDATION", "This storage adapter requires a settled control without a control request ID.")
+			return Dispatch{}, fault("VALIDATION", "This storage adapter does not support a control request ID.")
 		}
 		if prior, found, err := receipts.ReadRunnerControlReceipt(ctx, s.tenant, actor.runtimeCredential, in); err != nil || found {
 			return prior, err
@@ -86,6 +86,9 @@ func (s *PostgresRuntime) controlRunnerDispatch(ctx context.Context, actor Actor
 	}
 	if process == nil || verify == nil {
 		return Dispatch{}, fault("CONFLICT", "This Hub has no configured execution platform.")
+	}
+	if in.Action == "cancel" && receipts != nil {
+		return receipts.RequestRunnerCancellationWithReceipt(ctx, s.tenant, actor.runtimeCredential, platform, in)
 	}
 	ref := in.Ref(s.tenant)
 	current, err := backend.BeginRunnerControl(ctx, ref, actor.runtimeCredential, platform, in.Action == "cancel")

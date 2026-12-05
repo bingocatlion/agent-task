@@ -232,6 +232,49 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 		t.Fatal("Runner result did not reach independent approval")
 	}
 
+	preCreate := create("Cancel before the Runner starts")
+	_, err = a.ReserveRunnerDispatch(ctx, reservation(preCreate, "before-start"))
+	check(err)
+	cancelInput := storage.RunnerControlCommand{Project: key.Project, RequestID: "before-start",
+		Action: "cancel", ControlRequestID: "early-cancel-receipt"}
+	cancelRef := cancelInput.Ref(key.Tenant)
+	before, err = b.SnapshotRuntimeProject(ctx, key, owner)
+	check(err)
+	exec(`ALTER TABLE mantis.command_receipts ADD CONSTRAINT reject_cancellation_receipt
+		CHECK (request_id <> 'early-cancel-receipt') NOT VALID`)
+	_, err = a.RequestRunnerCancellationWithReceipt(ctx, key.Tenant, owner, put.BaseURL, cancelInput)
+	if err == nil {
+		t.Fatal("cancellation survived the rejected receipt insert")
+	}
+	pending, err := b.BeginRunnerControl(ctx, cancelRef, owner, put.BaseURL, false)
+	check(err)
+	after, err = b.SnapshotRuntimeProject(ctx, key, owner)
+	check(err)
+	due, err = b.PendingRunnerDispatches(ctx, key.Tenant, put.BaseURL)
+	check(err)
+	if pending.CancelRequested || before.Cursor != after.Cursor || len(due) != 1 || due[0] != cancelRef {
+		t.Fatal("receipt failure changed the cancellation intent, audit cursor or pending work")
+	}
+	exec(`ALTER TABLE mantis.command_receipts DROP CONSTRAINT reject_cancellation_receipt`)
+	accepted, err := a.RequestRunnerCancellationWithReceipt(ctx, key.Tenant, owner, put.BaseURL, cancelInput)
+	check(err)
+	if !accepted.CancelRequested || accepted.RunID != "" || accepted.Status != "submitting" {
+		t.Fatalf("invalid pre-start cancellation: %+v", accepted)
+	}
+	cancelWork, err := b.ClaimRunnerDispatch(ctx, put.BaseURL, cancelRef)
+	check(err)
+	if cancelWork.ClaimID == "" || cancelWork.CanAdvance {
+		t.Fatal("the peer could not reconcile cancellation without creating a run")
+	}
+	_, err = b.ObserveRunnerDispatch(ctx, cancelRef, cancelWork.ClaimID, storage.RunnerObservation{Status: "cancelled"})
+	check(err)
+	replayed, found, err := b.ReadRunnerControlReceipt(ctx, key.Tenant, owner, cancelInput)
+	check(err)
+	if !found || !replayed.CancelRequested || replayed.Status != accepted.Status || replayed.Key != accepted.Key {
+		t.Fatalf("the peer did not recover the original pre-start acceptance: %+v", replayed)
+	}
+	t.Log("PostgreSQL rolled back cancellation intent and audit on a rejected receipt, then sealed pre-start work")
+
 	second := create("Late Runner result")
 	_, err = b.ReserveRunnerDispatch(ctx, reservation(second, "late"))
 	check(err)

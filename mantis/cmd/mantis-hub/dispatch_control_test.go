@@ -16,14 +16,18 @@ import (
 )
 
 func TestManagedControl_HoldsExpiredTask_UntilOwnerConfirmsRunnerStopped(t *testing.T) {
-	testManagedExpiredCancellation(t, false)
+	testManagedExpiredCancellation(t, false, "")
 }
 
 func TestRunnerOutbox_RecoversCancellation_WhenHubRestartsAfterLeaseExpiry(t *testing.T) {
-	testManagedExpiredCancellation(t, true)
+	testManagedExpiredCancellation(t, true, "")
 }
 
-func testManagedExpiredCancellation(t *testing.T, background bool) {
+func TestRunnerOutbox_RecoversOriginalCancellationReceiptAfterSettlement(t *testing.T) {
+	testManagedExpiredCancellation(t, true, "cancel-expired-run")
+}
+
+func testManagedExpiredCancellation(t *testing.T, background bool, cancelRequestID string) {
 	t.Helper()
 	// given
 	ctx := t.Context()
@@ -155,12 +159,20 @@ func testManagedExpiredCancellation(t *testing.T, background bool) {
 	}
 	var requested hub.Dispatch
 	var resumed *hub.Store
+	var firstCancellation hub.Dispatch
 	inspect := hub.DispatchControlInput{Project: in.Project, RequestID: in.RequestID, Action: "inspect"}
 	if background {
-		cancel := inspect
-		cancel.Action = "cancel"
-		if _, err := store.BeginDispatchControl(ctx, owner, cancel); err != nil {
-			t.Fatal(err)
+		if cancelRequestID != "" {
+			firstCancellation = request(ownerToken, "cancel", http.StatusOK, cancelRequestID)
+			if !firstCancellation.CancelRequested || firstCancellation.Status != "running" || lookups.Load() != 0 || cancels.Load() != 0 {
+				t.Fatalf("expected an accepted intent before any platform calls: %+v", firstCancellation)
+			}
+		} else {
+			cancel := inspect
+			cancel.Action = "cancel"
+			if _, err := store.BeginDispatchControl(ctx, owner, cancel); err != nil {
+				t.Fatal(err)
+			}
 		}
 		resumed, err = hub.Open(path, options)
 		if err != nil {
@@ -234,6 +246,17 @@ func testManagedExpiredCancellation(t *testing.T, background bool) {
 		t.Fatal(err)
 	}
 	beforeReplay := lookups.Load()
+	if cancelRequestID != "" {
+		replayedCancellation := request(ownerToken, "cancel", http.StatusOK, cancelRequestID)
+		firstBody, firstErr := json.Marshal(firstCancellation)
+		replayedBody, replayErr := json.Marshal(replayedCancellation)
+		if firstErr != nil || replayErr != nil || !bytes.Equal(firstBody, replayedBody) ||
+			lookups.Load() != beforeReplay || cancels.Load() != 1 {
+			t.Fatal("the peer did not replay the original cancellation intent without contacting the Runner")
+		}
+		request(ownerToken, "release", http.StatusConflict, cancelRequestID)
+		request(agent.Token, "cancel", http.StatusForbidden, cancelRequestID)
+	}
 	replayed := request(ownerToken, "retry", http.StatusOK, "retry-after-confirmed-stop")
 	firstBody, err := json.Marshal(firstRetry)
 	if err != nil {

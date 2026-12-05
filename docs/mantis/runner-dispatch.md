@@ -40,11 +40,11 @@ Apply execution migration `050_mantis_run_dispatch_keys.sql` and deploy the keye
 Use the Owner credential to cancel or reconcile an existing request.
 
 ```sh
-mantis-hub dispatch-reconcile -project demo -request-id demo-search-1 -action cancel
+mantis-hub dispatch-reconcile -project demo -request-id demo-search-1 -action cancel -control-request-id stop-demo-search-1
 mantis-hub dispatch-reconcile -project demo -request-id demo-search-1 -action inspect
 ```
 
-The Hub resumes a committed cancellation after a restart. Use `inspect` to read the latest verified outcome. If cancellation happened before creation, the platform seals the key to prevent later creation. After a stale attempt reaches a confirmed terminal state, `release` moves the task to blocked. For a failed or cancelled dispatch, `retry` rechecks the platform evidence and restores the task's eligibility. A fresh dispatch request gets a new key and task attempt. A stale request cannot change a later attempt.
+With a control request ID, the first cancellation response records acceptance and the saved dispatch state. Send the original ID and parameters after an interrupted response to recover that acceptance. The Hub resumes the committed cancellation using its existing outbox after a restart. Use `inspect` to read the latest verified outcome. If cancellation happened before creation, the platform seals the key to prevent later creation. After a stale attempt reaches a confirmed terminal state, `release` moves the task to blocked. For a failed or cancelled dispatch, `retry` rechecks the platform evidence and restores the task's eligibility. A fresh dispatch request gets a new key and task attempt. A stale request cannot change a later attempt.
 
 ## PostgreSQL team Hub
 
@@ -58,7 +58,7 @@ Run `MANTIS_VERIFY_REAL_RUNNER=1 bash e2e/mantis/postgres-schema.sh` to exercise
 | --- | --- |
 | `POST /api/hub/v1/dispatches/bindings` | Owner only. Writes `project`, `base_url`, `platform_project`, `workflow_id`, `runner_id` and `enabled`. Returns the binding ID and version. Accepts a stable `request_id`. |
 | `POST /api/hub/v1/dispatches/submit` | Project Agent credential with write access. Sends `project`, optional `change`, `request_id`, `base_url`, `platform_project` and `workflow_id`. Advances the dispatch using server-held credentials and returns the current receipt. |
-| `POST /api/hub/v1/dispatches/reconcile` | Owner only. Sends `project`, `request_id` and `action` (`inspect`, `cancel`, `release`, `retry`). The server resolves the target and verifies its execution state. |
+| `POST /api/hub/v1/dispatches/reconcile` | Owner only. Sends `project`, `request_id` and `action` (`inspect`, `cancel`, `release`, `retry`). An optional `control_request_id` names a cancellation, settled release or retry. Reusing it for another action or dispatch in the project returns `409 CONFLICT`. |
 | `POST /api/hub/v1/dispatches/auto-policy` | Owner only. Enables or disables the project policy. Enabling requires `project`, `binding_id`, `agent_id` and `enabled: true`. Accepts a stable `request_id`. |
 | `GET /api/hub/v1/projects/{project}/dispatch-auto` | Owner only. Reads the configured policy. The default is disabled. |
 

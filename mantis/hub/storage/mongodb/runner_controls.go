@@ -11,30 +11,45 @@ import (
 
 // BeginRunnerControl records cancellation intent before any upstream action.
 func (s *Store) BeginRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, platform string, cancel bool) (storage.Dispatch, error) {
+	return s.beginRunnerControl(ctx, ref, credential, platform, cancel, storage.RunnerControlCommand{}, ref.RequestID)
+}
+
+func (s *Store) RequestRunnerCancellationWithReceipt(ctx context.Context, tenant, credential, platform string, in storage.RunnerControlCommand) (storage.Dispatch, error) {
+	if err := in.ValidateCancellationReceiptID(); err != nil {
+		return storage.Dispatch{}, err
+	}
+	return s.beginRunnerControl(ctx, in.Ref(tenant), credential, platform, true, in, in.ControlRequestID)
+}
+
+func (s *Store) beginRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, platform string, cancel bool,
+	in storage.RunnerControlCommand, request string,
+) (storage.Dispatch, error) {
 	var empty storage.Dispatch
 	if !validRunnerRef(ref) || !validRunnerEndpoint(platform) {
 		return empty, fault("VALIDATION", "Supply a valid Runner dispatch and platform.")
 	}
-	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, func(ctx context.Context) (storage.Dispatch, error) {
+	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), request, func(ctx context.Context) (storage.Dispatch, error) {
 		owner, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
 		}
-		row, err := s.requireRunnerDispatch(ctx, runnerRefID(ref))
-		if err != nil {
-			return empty, err
-		}
-		if row.Value.Target.BaseURL != platform {
-			return empty, fault("CONFLICT", "The saved dispatch binding does not match the configured platform.")
-		}
-		if !cancel || row.Value.Terminal() || row.Value.CancelRequested {
-			return row.Value, nil
-		}
-		row.Value.CancelRequested = true
-		if err := s.saveRunnerDispatch(ctx, row); err != nil {
-			return empty, err
-		}
-		return row.Value, s.appendLeaseEvent(ctx, &project, row.Value.TaskID, owner.ID, "dispatch_cancel_requested", row.Value.Status)
+		return in.Record(ctx, credentialReceipts{s, ref.Tenant}, func() (storage.Dispatch, error) {
+			row, err := s.requireRunnerDispatch(ctx, runnerRefID(ref))
+			if err != nil {
+				return empty, err
+			}
+			if row.Value.Target.BaseURL != platform {
+				return empty, fault("CONFLICT", "The saved dispatch binding does not match the configured platform.")
+			}
+			if !cancel || row.Value.Terminal() || row.Value.CancelRequested {
+				return row.Value, nil
+			}
+			row.Value.CancelRequested = true
+			if err := s.saveRunnerDispatch(ctx, row); err != nil {
+				return empty, err
+			}
+			return row.Value, s.appendLeaseEvent(ctx, &project, row.Value.TaskID, owner.ID, "dispatch_cancel_requested", row.Value.Status)
+		})
 	})
 }
 

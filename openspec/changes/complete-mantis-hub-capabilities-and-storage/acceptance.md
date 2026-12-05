@@ -5739,3 +5739,16 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 - 沿用现有命令回执表和各引擎当前数据库迁移版本。排队取消继续使用已持久化的取消意图和 Runner outbox。控制请求 ID 适用于已结算操作。
 
 复现入口为 `TestManagedControl_HoldsExpiredTask_UntilOwnerConfirmsRunnerStopped`、`TestMantisPostgresDispatchRecoversCancellationAfterRestart`、`TestMantisScyllaDispatchCancellation`、`TestMantisMongoDBDispatch/cancel`、`TestLiveScyllaPostgresTransfersRunnerHistory` 及跨库脚本 `e2e/mantis/postgres-cutover.mjs`、`e2e/mantis/mongodb-tls-fault.mjs`。
+
+## Runner 取消意图回执
+
+2026-12-05（北京时间）。Owner 通过 REST 的 `control_request_id`、CLI 的 `-control-request-id` 或 TypeScript SDK 传入独立控制 ID。首次接受时，Hub 保存取消标记、项目审计和原响应。原出站记录由后台继续处理。调用方使用相同 ID 取回首次响应，并用 `inspect` 查询实际结果。同一项目中，同键改派发或改操作返回 `CONFLICT`。重放仍检查 Owner 权限。
+
+| 验收 | 结果 |
+| --- | --- |
+| 丢响应与重启 | SQLite 双 Hub 验证首次请求在平台调用前返回，另一实例续跑取消。执行结算后重放保留原响应，平台查询和取消调用没有增加。普通 Agent 重放返回 403。 |
+| 真实 Runner | SQLite、PostgreSQL TLS、MongoDB 三成员 TLS 切主后、ScyllaDB 单节点分别停止实际终端任务。四个后端均在执行停止后返回首次取消响应。团队存储另验证 Hub 重启后由出站任务完成取消。 |
+| 事务失败和创建前封存 | PostgreSQL 约束拒绝插入回执后，取消标记、审计游标和待处理任务保持原值。移除约束后重试，另一连接池继续结算，禁止创建上游运行。 |
+| 迁移 | SQLite 与 PostgreSQL 双向切换保留取消回执。MongoDB 与 PostgreSQL 的往返切换在目标激活后返回两端的原取消响应。ScyllaDB 已结算的运行迁移至 PostgreSQL 后，仍可取回运行终止前保存的取消确认。 |
+
+新增 SQLite 用例在修复前返回 HTTP 400。TypeScript 用例先复现控制 ID 未发送，随后验证请求体和兼容调用。四库真库合同各 7 项通过，0 项失败，0 项跳过。此条证据覆盖原有 Runner 出站任务和取消意图原子入账。OpenSpec 2.2、2.3 的其他写入入口继续验收。

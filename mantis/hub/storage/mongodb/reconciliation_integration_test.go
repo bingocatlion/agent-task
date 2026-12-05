@@ -1,0 +1,526 @@
+//go:build mongodb_integration
+
+// SPDX-License-Identifier: GPL-3.0-only
+package mongodb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
+	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
+	"mantis.local/mantis/hub/storage"
+)
+
+const reconciliationOwner = "mongodb-reconciliation-fixture-owner"
+
+func TestMongoLiveReconciliation(t *testing.T) {
+	uri := os.Getenv("MANTIS_MONGODB_TEST_URI")
+	if !strings.HasPrefix(uri, "mongodb://") {
+		t.Fatal("reconciliation requires an explicit replica set fixture")
+	}
+	config, err := mongoClientOptions(uri)
+	if err != nil || config.Auth != nil || config.ReplicaSet == nil || *config.ReplicaSet != "mantis-native" ||
+		config.TLSConfig == nil || config.TLSConfig.RootCAs == nil {
+		t.Fatal("reconciliation requires the isolated MongoDB TLS fixture")
+	}
+	if len(config.Hosts) != 3 {
+		t.Fatal("reconciliation requires three configured fixture members")
+	}
+	for _, host := range config.Hosts {
+		if !loopbackEndpoint(host) {
+			t.Fatal("MongoDB fault injection requires loopback addresses")
+		}
+	}
+
+	writer := newMongoRestoreFixture(t, uri)
+	reader, err := Open(t.Context(), uri, writer.db.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := reader.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := writer.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.BootstrapRuntimeOwner(t.Context(), "reconciliation", reconciliationOwner); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("snapshot stays fixed while another client commits", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "snapshot")
+		batch := reconciliationBatch(key, "new-visible-task", reconciliationOwner, "Peer published")
+		fingerprintReconciliationBatch(t, &batch)
+		count := func(tx context.Context) (int64, error) {
+			return writer.db.Collection(taskCollection).CountDocuments(tx, projectTaskFilter(keyForProject(key)))
+		}
+		stillEmpty, err := runTransaction(ctx, writer.db.Client(), "", func(tx context.Context) (bool, error) {
+			if n, err := count(tx); err != nil || n != 0 {
+				return false, fmt.Errorf("expected an empty initial snapshot, found %d (%v)", n, err)
+			}
+			if _, err := reader.CreateRuntimeTasks(ctx, batch); err != nil {
+				return false, err
+			}
+			n, err := count(tx)
+			return n == 0, err
+		})
+		if err != nil || !stillEmpty {
+			t.Fatalf("a peer write changed the active snapshot: %v", err)
+		}
+		visible, err := writer.SnapshotRuntimeProject(ctx, key, reconciliationOwner)
+		if err != nil || visible.Cursor != 1 || len(visible.Tasks) != 1 {
+			t.Fatalf("new snapshot did not see the majority write: %+v (%v)", visible, err)
+		}
+	})
+
+	t.Run("committed command with an unknown response", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "unknown-commit")
+		batch := reconciliationBatch(key, "commit-unknown", reconciliationOwner, "First task", "Dependent task")
+		batch.Drafts[1].DependsRefs = []string{batch.Drafts[0].Ref}
+		fingerprintReconciliationBatch(t, &batch)
+
+		stop := enableReconciliationFault(t, writer, "commitTransaction", bson.D{
+			{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the commit result"}}},
+			{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
+		})
+		result, err := writer.CreateRuntimeTasks(ctx, batch)
+		stop()
+		var fault *storage.TaskClaimError
+		if len(result) != 0 || !errors.As(err, &fault) || fault.Code != "COMMIT_UNKNOWN" {
+			t.Fatalf("expected an unknown commit without a result, got %d tasks (%v)", len(result), err)
+		}
+
+		before, err := reader.SnapshotRuntimeProject(ctx, key, reconciliationOwner)
+		if err != nil || len(before.Tasks) != 2 || before.Cursor != 2 {
+			t.Fatalf("peer did not read the committed majority snapshot: tasks=%d cursor=%d (%v)", len(before.Tasks), before.Cursor, err)
+		}
+		original, err := reader.CreateRuntimeTasks(ctx, batch)
+		if err != nil || len(original) != 2 || len(original[1].Dependencies) != 1 ||
+			original[1].Dependencies[0].ID != original[0].ID {
+			t.Fatalf("peer did not recover the original receipt and task dependency: %+v (%v)", original, err)
+		}
+		tasks := map[string]bool{}
+		for _, task := range before.Tasks {
+			tasks[task.ID] = true
+		}
+		if !tasks[original[0].ID] || !tasks[original[1].ID] {
+			t.Fatal("the replay returned different task identities")
+		}
+		batch.Drafts[0].Title = "Conflicting title"
+		fingerprintReconciliationBatch(t, &batch)
+		_, err = reader.CreateRuntimeTasks(ctx, batch)
+		assertClaimFault(t, err, "CONFLICT")
+		after, err := writer.ReadRuntimeProjectEvents(ctx, key, reconciliationOwner, before.Cursor, true)
+		if err != nil || len(after.Items) != 0 || after.Next != before.Cursor {
+			t.Fatalf("reconciliation or rejection published an extra event: %+v (%v)", after, err)
+		}
+	})
+
+	t.Run("unknown uncommitted command leaves no partial rows", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "uncommitted")
+		batch := reconciliationBatch(key, "commit-before-publish", reconciliationOwner, "Recovered after a rejected commit")
+		fingerprintReconciliationBatch(t, &batch)
+		stop := enableReconciliationFault(t, writer, "commitTransaction", bson.D{
+			{Key: "errorCode", Value: 50}, {Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
+		})
+		rows, err := writer.CreateRuntimeTasks(ctx, batch)
+		stop()
+		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		if len(rows) != 0 {
+			t.Fatalf("unknown commit returned %d unconfirmed tasks", len(rows))
+		}
+		before, err := reader.SnapshotRuntimeProject(ctx, key, reconciliationOwner)
+		if err != nil || before.Cursor != 0 || len(before.Tasks) != 0 {
+			t.Fatalf("rejected commit left partial state: %+v (%v)", before, err)
+		}
+		committed, err := reader.CreateRuntimeTasks(ctx, batch)
+		if err != nil || len(committed) != 1 {
+			t.Fatalf("peer did not safely execute the original request: %+v (%v)", committed, err)
+		}
+		after, err := writer.SnapshotRuntimeProject(ctx, key, reconciliationOwner)
+		if err != nil || after.Cursor != 1 || len(after.Tasks) != 1 || after.Tasks[0].ID != committed[0].ID {
+			t.Fatalf("reconciled command did not publish once: %+v (%v)", after, err)
+		}
+	})
+
+	t.Run("transient write restarts the transaction", func(t *testing.T) {
+		key := reconciliationProject(t, writer, "transient")
+		batch := reconciliationBatch(key, "retry-transient", reconciliationOwner, "Publish once")
+		fingerprintReconciliationBatch(t, &batch)
+		stop := enableReconciliationFault(t, writer, "insert", bson.D{
+			{Key: "errorCode", Value: 112}, {Key: "errorLabels", Value: bson.A{"TransientTransactionError"}},
+		})
+		rows, err := writer.CreateRuntimeTasks(t.Context(), batch)
+		stop()
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("transient write did not retry the original command: %+v (%v)", rows, err)
+		}
+		snapshot, err := reader.SnapshotRuntimeProject(t.Context(), key, reconciliationOwner)
+		if err != nil || snapshot.Cursor != 1 || len(snapshot.Tasks) != 1 || snapshot.Tasks[0].ID != rows[0].ID {
+			t.Fatalf("transient retry left duplicate or partial state: %+v (%v)", snapshot, err)
+		}
+	})
+
+	t.Run("revoke and write serialize across independent clients", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "concurrent-revocation")
+		writesFirst := 0
+		for attempt := range 6 {
+			agent := fmt.Sprintf("revoked-%d", attempt)
+			credential := createReconciliationAgent(t, writer, key, agent)
+			batch := reconciliationBatch(key, agent, credential, "Attempted write by "+agent)
+			fingerprintReconciliationBatch(t, &batch)
+			before, err := writer.SnapshotRuntimeProject(ctx, key, reconciliationOwner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeErr, revokeErr := concurrentReconciliationChanges(func() error {
+				_, err := writer.CreateRuntimeTasks(ctx, batch)
+				return err
+			}, func() error {
+				return reader.RevokeRuntimeAgent(ctx, key.Tenant, reconciliationOwner, agent)
+			})
+			if revokeErr != nil {
+				t.Fatalf("revocation failed: %v", revokeErr)
+			}
+			page, err := reader.ReadRuntimeProjectEvents(ctx, key, reconciliationOwner, before.Cursor, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if writeErr != nil {
+				assertClaimFault(t, writeErr, "UNAUTHORIZED")
+				if len(page.Items) != 1 {
+					t.Fatalf("a rejected write changed the event stream: %+v", page)
+				}
+			} else {
+				writesFirst++
+				if len(page.Items) != 2 || page.Items[0].Kind != "task_created" || page.Items[0].Actor != agent {
+					t.Fatalf("successful write was not ordered before revocation: %+v", page)
+				}
+			}
+			last := page.Items[len(page.Items)-1]
+			if last.Kind != "agent_revoked" || last.Actor != agent {
+				t.Fatalf("expected revocation to publish last: %+v", page)
+			}
+			_, err = writer.CreateRuntimeTasks(ctx, batch)
+			assertClaimFault(t, err, "UNAUTHORIZED")
+			after, err := reader.ReadRuntimeProjectEvents(ctx, key, reconciliationOwner, page.Next, true)
+			if err != nil || len(after.Items) != 0 || after.Next != page.Next {
+				t.Fatalf("a revoked replay advanced the event cursor: %+v (%v)", after, err)
+			}
+		}
+		t.Logf("six races: write committed first in %d, revocation committed first in %d", writesFirst, 6-writesFirst)
+	})
+
+	t.Run("revocation wins against an in-flight snapshot", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		key := reconciliationProject(t, writer, "revocation-first")
+		credential := createReconciliationAgent(t, writer, key, "stale-writer")
+		batch := reconciliationBatch(key, "write-under-revocation", credential, "Must not publish")
+		fingerprintReconciliationBatch(t, &batch)
+
+		atCredentialFence, resume := make(chan struct{}, 1), make(chan struct{})
+		config.SetMonitor(&event.CommandMonitor{Started: func(ctx context.Context, command *event.CommandStartedEvent) {
+			collection, _ := command.Command.Lookup("findAndModify").StringValueOK()
+			if collection == credentialCollection {
+				select {
+				case atCredentialFence <- struct{}{}:
+				default:
+				}
+				select {
+				case <-resume:
+				case <-ctx.Done():
+				}
+			}
+		}})
+		client, err := mongo.Connect(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocked := Store{db: client.Database(writer.db.Name(), options.Database().
+			SetReadConcern(readconcern.Majority()).SetWriteConcern(writeconcern.Majority())), writeAdmission: true}
+		defer disconnectMongo(ctx, client)
+		result := make(chan error, 1)
+		go func() {
+			_, err := blocked.CreateRuntimeTasks(ctx, batch)
+			result <- err
+		}()
+		select {
+		case <-atCredentialFence:
+		case err := <-result:
+			t.Fatalf("the write returned before reaching its authority fence: %v", err)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for the write to reach the authority fence")
+		}
+		err = reader.RevokeRuntimeAgent(ctx, key.Tenant, reconciliationOwner, "stale-writer")
+		close(resume)
+		if err != nil {
+			t.Fatalf("revocation could not commit while the write was in flight: %v", err)
+		}
+		select {
+		case err := <-result:
+			assertClaimFault(t, err, "UNAUTHORIZED")
+		case <-ctx.Done():
+			t.Fatal("the in-flight write did not finish after revocation")
+		}
+		snapshot, err := reader.SnapshotRuntimeProject(ctx, key, reconciliationOwner)
+		if err != nil || len(snapshot.Tasks) != 0 || snapshot.Cursor != 1 {
+			t.Fatalf("stale authorization published task state or an event: %+v (%v)", snapshot, err)
+		}
+	})
+
+	t.Run("dependency edit and claim cannot both use the old version", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "concurrent-dependency")
+		credential := createReconciliationAgent(t, writer, key, "claiming-agent")
+		editsFirst := 0
+		for attempt := range 6 {
+			batch := reconciliationBatch(key, fmt.Sprintf("dependency-%d", attempt), reconciliationOwner, "Prerequisite", "Candidate")
+			fingerprintReconciliationBatch(t, &batch)
+			tasks, err := writer.CreateRuntimeTasks(ctx, batch)
+			if err != nil || len(tasks) != 2 {
+				t.Fatalf("could not seed dependency race: %v", err)
+			}
+			target := tasks[1]
+			edit := storage.RuntimeTaskDependencyEdit{
+				RuntimeTaskEdit: storage.RuntimeTaskEdit{
+					TaskAccess: storage.TaskAccess{ProjectKey: key, TaskID: target.ID, Credential: reconciliationOwner},
+					RequestID:  "edit-" + batch.RequestID, InputSHA256: digestCredential(target.ID + tasks[0].ID), ExpectedVersion: target.Version,
+				},
+				PrerequisiteID: tasks[0].ID, Enabled: true,
+			}
+			claim := storage.TaskClaimCommand{ProjectKey: key, TaskID: target.ID, Credential: credential, RequestID: "claim-" + batch.RequestID}
+			editErr, claimErr := concurrentReconciliationChanges(func() error {
+				_, err := writer.EditRuntimeTaskDependency(ctx, edit)
+				return err
+			}, func() error {
+				_, err := reader.Claim(ctx, claim)
+				return err
+			})
+			current, err := reader.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: target.ID, Credential: reconciliationOwner})
+			if err != nil || current.Version != target.Version+1 {
+				t.Fatalf("dependency race published an invalid task version: %+v (%v)", current, err)
+			}
+			if editErr == nil {
+				editsFirst++
+				assertClaimFault(t, claimErr, "DEPS_UNMET")
+				if current.Status != "todo" || len(current.Dependencies) != 1 ||
+					current.Dependencies[0].ID != tasks[0].ID || current.Dependencies[0].Satisfied {
+					t.Fatalf("claim ignored the committed prerequisite: %+v", current)
+				}
+			} else {
+				assertClaimFault(t, editErr, "VERSION_CONFLICT")
+				if claimErr != nil || current.Status != "doing" || len(current.Dependencies) != 0 {
+					t.Fatalf("stale edit changed the claimed task: %+v (%v)", current, claimErr)
+				}
+			}
+		}
+		t.Logf("six races: dependency edit committed first in %d, claim committed first in %d", editsFirst, 6-editsFirst)
+	})
+
+	t.Run("stale search projection falls back and catches up", func(t *testing.T) {
+		ctx := t.Context()
+		keys, err := storage.LoadContentKeys(os.Getenv("MANTIS_CONTENT_KEY_FILE"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writer.contentKeys, reader.contentKeys = keys, keys
+		key := reconciliationProject(t, writer, "search-projection")
+		observer := createReconciliationAgent(t, writer, key, "projection-observer")
+		private := createReconciliationAgent(t, writer, key, "projection-private")
+		retained := createReconciliationAgent(t, writer, key, "projection-peer")
+		if _, err := writer.PutRuntimeMemory(ctx, key, private, storage.RuntimeMemoryWrite{
+			MemoryRef: storage.MemoryRef{Project: key.Project, Scope: "agent", Owner: "projection-private", Key: "private/note"},
+			Body:      "Current cedar private information", RequestID: "private-memory",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ref := storage.MemoryRef{Project: key.Project, Scope: "project", Key: "project/recovery"}
+		oldWrite := storage.RuntimeMemoryWrite{MemoryRef: ref, Body: "Initial reef evidence", RequestID: "old-memory"}
+		initial, err := writer.PutRuntimeMemory(ctx, key, reconciliationOwner, oldWrite)
+		if err != nil || initial.Version != 1 {
+			t.Fatalf("could not write old memory: %+v (%v)", initial, err)
+		}
+		filter := bson.D{{Key: "_id", Value: memoryKey(keyForProject(key), ref)}}
+		head := writer.db.Collection(memoryHeadCollection)
+		getProjection := func(store *Store) memorySearchProjection {
+			t.Helper()
+			var row struct {
+				Search memorySearchProjection `bson:"search"`
+			}
+			if err := store.db.Collection(memoryHeadCollection).FindOne(ctx, filter).Decode(&row); err != nil {
+				t.Fatal(err)
+			}
+			return row.Search
+		}
+		stale := getProjection(writer)
+		latest, err := writer.PutRuntimeMemory(ctx, key, reconciliationOwner, storage.RuntimeMemoryWrite{
+			MemoryRef: ref, Body: "Current cedar evidence", ExpectedVersion: &initial.Version, RequestID: "new-memory",
+		})
+		if err != nil || latest.Version != 2 {
+			t.Fatalf("could not write current memory: %+v (%v)", latest, err)
+		}
+		original := getProjection(writer)
+		if !stale.Complete || !original.Complete || stale.Version != 1 || original.Version != 2 || reflect.DeepEqual(stale.Terms, original.Terms) {
+			t.Fatal("fixture projections do not distinguish the two revisions")
+		}
+		res, err := head.UpdateOne(ctx, filter, bson.D{{Key: "$set", Value: bson.D{{Key: "search", Value: stale}}}})
+		if err != nil || res.ModifiedCount != 1 {
+			t.Fatalf("could not reproduce projection lag: %v", err)
+		}
+		search := func(store *Store, credential, term string) []storage.RuntimeMemoryRecord {
+			t.Helper()
+			var matches []storage.RuntimeMemoryRecord
+			err := store.WalkRuntimeMemoryCatalog(ctx, key, credential,
+				storage.MemoryCatalogFilter{SearchText: term, Limit: 10},
+				func(row storage.RuntimeMemoryRecord) (bool, error) {
+					matches = append(matches, row)
+					return true, nil
+				})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return matches
+		}
+		assertCurrent := func(store *Store, credential string) {
+			t.Helper()
+			current := search(store, credential, "cedar")
+			if len(current) != 1 || current[0].Key != ref.Key || current[0].Version != latest.Version ||
+				current[0].Body != latest.Body || len(search(store, credential, "reef")) != 0 {
+				t.Fatal("search failed to return only the authorized current revision")
+			}
+		}
+		assertCurrent(reader, observer)
+		if err := writer.RevokeRuntimeAgent(ctx, key.Tenant, reconciliationOwner, "projection-observer"); err != nil {
+			t.Fatal(err)
+		}
+		visited := false
+		err = reader.WalkRuntimeMemoryCatalog(ctx, key, observer, storage.MemoryCatalogFilter{SearchText: "cedar"},
+			func(storage.RuntimeMemoryRecord) (bool, error) {
+				visited = true
+				return false, nil
+			})
+		assertClaimFault(t, err, "UNAUTHORIZED")
+		if visited {
+			t.Fatal("a stale projection returned data after the observer was revoked")
+		}
+		before, err := reader.SnapshotRuntimeProject(ctx, key, reconciliationOwner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rebuild, err := reader.RebuildRuntimeMemorySearch(ctx, key, reconciliationOwner)
+		if err != nil || rebuild.Indexed != 1 || rebuild.Generation != before.Cursor ||
+			!reflect.DeepEqual(getProjection(writer), original) {
+			t.Fatalf("projection did not catch up to the current snapshot: %+v (%v)", rebuild, err)
+		}
+		assertCurrent(writer, retained)
+		tail, err := writer.ReadRuntimeProjectEvents(ctx, key, reconciliationOwner, before.Cursor, true)
+		if err != nil || len(tail.Items) != 0 || tail.Next != before.Cursor {
+			t.Fatalf("rebuilding the projection changed the business event stream: %+v (%v)", tail, err)
+		}
+	})
+}
+
+func createReconciliationAgent(t *testing.T, store *Store, key storage.ProjectKey, id string) string {
+	t.Helper()
+	credential := "mongodb-reconciliation-fixture-agent-" + id
+	if _, _, err := store.CreateRuntimeAgent(t.Context(), storage.RuntimeAgentDraft{
+		ProjectKey: key, ID: id, Name: id, Scope: "write", OwnerCredential: reconciliationOwner, Credential: credential,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return credential
+}
+
+func concurrentReconciliationChanges(first, second func() error) (error, error) {
+	start := make(chan struct{})
+	left, right := make(chan error, 1), make(chan error, 1)
+	go func() {
+		<-start
+		left <- first()
+	}()
+	go func() {
+		<-start
+		right <- second()
+	}()
+	close(start)
+	return <-left, <-right
+}
+
+func reconciliationProject(t *testing.T, store *Store, project string) storage.ProjectKey {
+	t.Helper()
+	key := storage.ProjectKey{Tenant: "reconciliation", Project: project}
+	if _, err := store.CreateRuntimeProject(t.Context(), key, reconciliationOwner, "done"); err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func reconciliationBatch(key storage.ProjectKey, request, credential string, titles ...string) storage.RuntimeTaskBatch {
+	drafts := make([]storage.RuntimeTaskDraft, len(titles))
+	for i, title := range titles {
+		drafts[i] = storage.RuntimeTaskDraft{Ref: string(rune('a' + i)), Title: title}
+	}
+	return storage.RuntimeTaskBatch{
+		TaskAccess: storage.TaskAccess{ProjectKey: key, Credential: credential}, RequestID: request, Drafts: drafts,
+	}
+}
+
+func fingerprintReconciliationBatch(t *testing.T, batch *storage.RuntimeTaskBatch) {
+	t.Helper()
+	raw, err := json.Marshal(batch.Drafts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch.InputSHA256 = digestCredential(string(raw))
+}
+
+func enableReconciliationFault(t *testing.T, store *Store, target string, settings bson.D) func() {
+	t.Helper()
+	data := append(bson.D{{Key: "failCommands", Value: bson.A{target}}, {Key: "appName", Value: "mantis-hub"}}, settings...)
+	command := bson.D{{Key: "configureFailPoint", Value: "failCommand"}, {Key: "mode", Value: bson.D{{Key: "times", Value: 1}}},
+		{Key: "data", Value: data}}
+	admin := store.db.Client().Database("admin")
+	var start struct{ Count int64 }
+	if err := admin.RunCommand(t.Context(), command).Decode(&start); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	stop := func() {
+		t.Helper()
+		if stopped {
+			return
+		}
+		stopped = true
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var end struct{ Count int64 }
+		err := admin.RunCommand(ctx,
+			bson.D{{Key: "configureFailPoint", Value: "failCommand"}, {Key: "mode", Value: "off"}}).Decode(&end)
+		if err != nil || end.Count != start.Count+1 {
+			t.Errorf("expected one %s fault injection, got %d (%v)", target, end.Count-start.Count, err)
+		}
+	}
+	t.Cleanup(stop)
+	return stop
+}

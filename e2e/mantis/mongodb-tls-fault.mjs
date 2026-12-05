@@ -18,6 +18,10 @@ const [embedded, binary] = process.argv.slice(2).map(path => resolve(path))
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const childProcesses = []
 const work = mkdtempSync(join(tmpdir(), 'mantis-mongodb-tls-'))
+const onlyChecklist = process.env.MANTIS_MONGO_CHECKLIST_ONLY === '1'
+const onlyReturnSeal = process.env.MANTIS_MONGO_RETURN_SEAL_ONLY === '1'
+const onlyReconciliation = process.env.MANTIS_MONGO_RECONCILIATION_ONLY === '1'
+assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation].filter(Boolean).length <= 1, 'Select at most one focused fixture')
 let passed = false
 let runnerPlatform
 
@@ -60,7 +64,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(outcome.stdout, '')
   }
 
-  if (process.env.MANTIS_MONGO_RETURN_SEAL_ONLY === '1') {
+  if (onlyReturnSeal) {
     assert.ok(process.env.MANTIS_MONGO_RETURN_SEAL_DSN)
     assert.ok(process.env.MANTIS_MONGO_RETURN_SEAL_COPY_DSN)
     return verifyPostgresReturnSeal()
@@ -3648,6 +3652,15 @@ try {
     assert.equal(result.status, 1, label + ' must be rejected by the probe')
     console.log('Rejected:', label)
   }
+  if (!onlyChecklist && !onlyReturnSeal) {
+    execFileSync('go', ['test', '-tags=mongodb_integration', '-count=1', '-timeout=2m', '-run', '^TestMongoLiveReconciliation$', '-v',
+      './hub/storage/mongodb'], {
+      cwd: join(root, 'mantis'),
+      env: {...env, MANTIS_MONGODB_TEST_URI: env.MANTIS_MONGODB_URI},
+      timeout: 150_000,
+      stdio: 'inherit',
+    })
+  }
   const first = await boot('auto')
   const second = await boot('audit')
   const read = async (url, route) => {
@@ -3681,7 +3694,7 @@ try {
   }
   const fixtureAdmin = (action, overrides = {}) =>
     execFileSync(mongoInit, [action, ...addresses], {env: {...env, ...overrides}, encoding: 'utf8', timeout: 15_000})
-  if (process.env.MANTIS_MONGO_RETURN_SEAL_ONLY !== '1') {
+  if (!onlyReturnSeal && !onlyReconciliation) {
     const checklistEnv = {...env, MANTIS_MONGODB_DATABASE: 'mantis_checklist_fixture'}
     const checklistWriter = await boot('auto', 'mongo-checklist', 'mongodb', checklistEnv)
     const checklistPeer = await boot('audit', 'mongo-checklist', 'mongodb', checklistEnv)
@@ -3697,7 +3710,7 @@ try {
       stdio: 'inherit',
     })
   }
-  if (process.env.MANTIS_MONGO_CHECKLIST_ONLY !== '1') {
+  if (!onlyChecklist && !onlyReconciliation) {
     await verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAdmin)
   }
   execFileSync(process.execPath, ['e2e/mantis/storage-contract.mjs', '--endpoints', first, second], {
@@ -3713,7 +3726,7 @@ try {
     timeout: 150_000,
     stdio: 'inherit',
   })
-  if (process.env.MANTIS_MONGO_RETURN_SEAL_ONLY !== '1' && process.env.MANTIS_MONGO_CHECKLIST_ONLY !== '1') {
+  if (!onlyReturnSeal && !onlyChecklist && !onlyReconciliation) {
     const backup = join(work, 'preflight-backup')
     const backupKey = join(work, 'preflight-key.json')
     writeFileSync(backupKey, JSON.stringify({active: 'preflight', keys: {preflight: randomBytes(32).toString('base64')}}), {mode: 0o600})

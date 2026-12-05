@@ -274,11 +274,12 @@
   - 原生适配器接通 Planner 委托管理、按通道发现和指定草稿或覆盖编辑。见 [MongoDB Planner 规则委托](acceptance.md#mongodb-planner-规则委托)。
   - 原生适配器接通工作区规则确认、原请求重放、单工作区状态与项目总览。见 [MongoDB 工作区规则回执](acceptance.md#mongodb-工作区规则回执)。
   - 原生适配器接通权限过滤的规则管理视图。MongoDB 已接入团队 Hub 的 REST、MCP、租约回收、注册过期和 Runner 出站队列入口。HTTP 处理链使用驱动模拟验收，完整的真库合同由 6.5 跟踪。见 [MongoDB 规则管理与 Hub 启动接入](acceptance.md#mongodb-规则管理与-hub-启动接入)。
-- [ ] 6.3 实现 snapshot/majority、事务重试、未知提交对账及投影追赶。验证并发撤权和依赖变更。
-  - 真实 Runner 复验撤权后的迟到结果继续保存证据，平台尚有清理工作时保持占用，Owner 在平台确认后释放。清单回写夹具验证双 Hub 的依赖门禁和确认提交后断连重放。驱动层未知提交和投影追赶继续验收。见 [MongoDB 真实 Runner 回传与撤权](acceptance.md#mongodb-真实-runner-回传与撤权)。
-  - 批量建单复用驱动事务重试，提交结果不明返回 `COMMIT_UNKNOWN`，原请求重试读取权威回执。离线复验回执写入失败触发中止及未知结果不返回未确认任务。真实并发与投影仍待验证。见 [MongoDB 任务提交](acceptance.md#mongodb-任务提交与项目事件)。
+- [x] 6.3 实现 snapshot/majority、事务重试、未知提交对账及投影追赶。验证并发撤权和依赖变更。
+  - MongoDB TLS 副本集通过 8 项真库用例。确认快照稳定、已提交与未提交的未知结果按原键对账、瞬时写入自动重试、撤权先于进行中写入、依赖版本竞争，以及过期检索投影回退、按权限过滤和重建。见 [MongoDB 事务对账与检索投影追赶](acceptance.md#mongodb-事务对账与检索投影追赶)。
+  - 真实 Runner 复验撤权后的迟到结果继续保存证据，平台尚有清理工作时保持占用，Owner 在平台确认后释放。清单回写夹具另外验证双 Hub 的依赖门禁和确认提交后断连重放。见 [MongoDB 真实 Runner 回传与撤权](acceptance.md#mongodb-真实-runner-回传与撤权)。
+  - 批量建单复用驱动事务重试，提交结果不明返回 `COMMIT_UNKNOWN`，原请求重试读取权威回执。离线复验回执写入失败触发中止及未知结果不返回未确认任务。见 [MongoDB 任务提交](acceptance.md#mongodb-任务提交与项目事件)。
   - 领单沿用 `snapshot` 和 `majority`。驱动模拟验证提交应答未知、原租约及原空结果重放、异参冲突、旧代次拒绝，以及项目写入栅栏后再次核对凭证期限。见 [MongoDB 领单与租约回收](acceptance.md#mongodb-领单与租约回收)。
-  - 带键心跳及票据消费可在模拟未知提交后按原输入重放。回执写入失败时心跳事务中止，已失去授权的身份无法读取原回执。真实副本集仍待验收。见 [MongoDB 续租与恢复票据](acceptance.md#mongodb-续租与恢复票据)。
+  - 带键心跳及票据消费可在模拟未知提交后按原输入重放。回执写入失败时心跳事务中止，已失去授权的身份无法读取原回执。按命令扩展未知提交真库覆盖由 2.2 跟踪。见 [MongoDB 续租与恢复票据](acceptance.md#mongodb-续租与恢复票据)。
   - 交接回执和续领回执分两阶段提交。驱动模拟复验续领未知提交、未开始的续领补做、原结果重放和旧代次拒绝。见 [MongoDB 交接与续领](acceptance.md#mongodb-交接与续领)。
   - 审核驱动模拟覆盖原请求重放、异参冲突、回执写失败导致整体中止，以及未知提交返回 `COMMIT_UNKNOWN`。见 [MongoDB 审核与回写登记](acceptance.md#mongodb-审核与回写登记)。
   - 回写确认驱动模拟验证批量全项核对、过期来源拒绝、原确认键重放、异参冲突以及未知提交对账。见 [MongoDB 清单导入与回写确认](acceptance.md#mongodb-清单导入与回写确认)。

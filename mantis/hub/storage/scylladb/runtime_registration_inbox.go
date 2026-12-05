@@ -129,7 +129,7 @@ func (s *TenantStore) ExpireRuntimeRegistrations(ctx context.Context, tenant str
 	if !storage.ValidRuntimeIdentifier(tenant) {
 		return 0, runtimeFault("VALIDATION", "Supply a valid tenant.")
 	}
-	return runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (int64, error) {
+	count, err := runRuntimeExpiryBatch(ctx, s, tenant, func(tx *runtimeMutation, batch *runtimeExpiryBatch) (int, error) {
 		ids, err := readProjectDirectory(ctx, tx.snapshot)
 		if err != nil {
 			return 0, err
@@ -141,14 +141,17 @@ func (s *TenantStore) ExpireRuntimeRegistrations(ctx context.Context, tenant str
 			}
 			last := len(index.Active) - 1
 			if last >= 0 && !index.Active[last].Expires.After(tx.snapshot.observedTime()) {
-				return tx.expireProjectRegistrations(ctx, id, index)
+				return tx.expireProjectRegistrations(ctx, id, index, batch)
 			}
 		}
 		return 0, nil
 	})
+	return int64(count), err
 }
 
-func (tx *runtimeMutation) expireProjectRegistrations(ctx context.Context, projectID string, index runtimeRegistrationIndex) (int64, error) {
+func (tx *runtimeMutation) expireProjectRegistrations(ctx context.Context, projectID string, index runtimeRegistrationIndex,
+	batch *runtimeExpiryBatch,
+) (int, error) {
 	project, err := projectRecord(ctx, tx.snapshot, projectID)
 	if err != nil {
 		return 0, err
@@ -172,7 +175,7 @@ func (tx *runtimeMutation) expireProjectRegistrations(ctx context.Context, proje
 		if err := tx.put(runtimeRegistrationKey(row.ID), row); err != nil {
 			return 0, err
 		}
-		if err := tx.event(&project, registrationEvent(row)); err != nil {
+		if err := batch.event(tx, &project, registrationEvent(row)); err != nil {
 			return 0, err
 		}
 		count++
@@ -183,5 +186,5 @@ func (tx *runtimeMutation) expireProjectRegistrations(ctx context.Context, proje
 	if err := tx.put(registrationIndexKey(project.ID), index); err != nil {
 		return 0, err
 	}
-	return int64(count), tx.put("project/"+project.ID, project)
+	return count, tx.put("project/"+project.ID, project)
 }

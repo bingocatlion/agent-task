@@ -150,7 +150,7 @@ func selectRuntimeClaimTask(ctx context.Context, tx *runtimeMutation, project *r
 			return nil, err
 		}
 	}
-	if _, err := expireRuntimeLeases(tx, project, candidates, at, maxReapBatch); err != nil {
+	if _, err := expireRuntimeLeases(tx, project, candidates, at, maxReapBatch, nil); err != nil {
 		return nil, err
 	}
 	eligible := candidates[:0]

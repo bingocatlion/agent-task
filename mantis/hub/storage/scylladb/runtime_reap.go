@@ -17,7 +17,7 @@ func (s *TenantStore) Reap(ctx context.Context, key storage.ProjectKey, limit in
 	if !validProject(key) || limit < 1 || limit > maxReapBatch {
 		return 0, runtimeFault("VALIDATION", "Recovery requires a valid project and a batch size between 1 and 64.")
 	}
-	return runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (int, error) {
+	return runRuntimeExpiryBatch(ctx, s, key.Tenant, func(tx *runtimeMutation, batch *runtimeExpiryBatch) (int, error) {
 		project, err := projectRecord(ctx, tx.snapshot, key.Project)
 		if err != nil {
 			return 0, err
@@ -30,7 +30,7 @@ func (s *TenantStore) Reap(ctx context.Context, key storage.ProjectKey, limit in
 		if err != nil {
 			return 0, err
 		}
-		count, err := expireRuntimeLeases(tx, &project, tasks, at, limit)
+		count, err := expireRuntimeLeases(tx, &project, tasks, at, limit, batch)
 		if err != nil || count == 0 {
 			return 0, err
 		}
@@ -39,7 +39,9 @@ func (s *TenantStore) Reap(ctx context.Context, key storage.ProjectKey, limit in
 	})
 }
 
-func expireRuntimeLeases(tx *runtimeMutation, project *runtimeProject, candidates []projectTask, at time.Time, limit int) (int, error) {
+func expireRuntimeLeases(tx *runtimeMutation, project *runtimeProject, candidates []projectTask,
+	at time.Time, limit int, batch *runtimeExpiryBatch,
+) (int, error) {
 	var expired []*storage.RuntimeTask
 	for i := range candidates {
 		row := &candidates[i].row
@@ -64,7 +66,7 @@ func expireRuntimeLeases(tx *runtimeMutation, project *runtimeProject, candidate
 		}
 		row.Status, row.Holder, row.LeaseUntil = status, "", nil
 		row.Version++
-		if err := tx.event(project, storage.RuntimeProjectEvent{TaskID: row.ID, Actor: "system", Kind: "lease_expired", Status: status, At: at}); err != nil {
+		if err := batch.event(tx, project, storage.RuntimeProjectEvent{TaskID: row.ID, Actor: "system", Kind: "lease_expired", Status: status, At: at}); err != nil {
 			return 0, err
 		}
 		row.Notes = append(row.Notes, storage.RuntimeNote{ID: project.Cursor, Author: "system", Kind: "lease_expired", Body: note, Created: at})

@@ -153,7 +153,19 @@ func eventKey(project string, cursor int64) string {
 	return "event/" + project + "/" + strconv.FormatInt(cursor, 10)
 }
 
+// storedRuntimeEvent adds a batch witness to the stored event without exposing it in project streams.
+type storedRuntimeEvent struct {
+	storage.RuntimeProjectEvent
+	ExpiryBatch string `json:"expiry_batch,omitempty"`
+}
+
+// event appends a project event within the current mutation.
 func (tx *runtimeMutation) event(project *runtimeProject, event storage.RuntimeProjectEvent) error {
+	return tx.appendEvent(project, storedRuntimeEvent{RuntimeProjectEvent: event})
+}
+
+// appendEvent assigns the next cursor and stages the event for publication.
+func (tx *runtimeMutation) appendEvent(project *runtimeProject, event storedRuntimeEvent) error {
 	if project.Cursor == math.MaxInt64 {
 		return errors.New("ScyllaDB project event cursor is exhausted")
 	}

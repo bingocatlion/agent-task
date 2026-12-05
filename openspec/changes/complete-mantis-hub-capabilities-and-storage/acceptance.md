@@ -6433,3 +6433,16 @@ MySQL 8.4.13 真库验证接收方切换后，同一代次可补记旧接收方�
 | 对账前撤销凭证 | 只读与显式报告的对账均返回 `UNAUTHORIZED`，身份和租约内容为空。 |
 
 `TestLiveScyllaTenantRecoversIdentityAfterHeadAdvances` 和 `TestLiveScyllaTenantDeniesIdentityAfterRevocation` 通过。同轮 OpenSpec 冲突记录对账回归通过。双 Hub HTTP 合同 7 通过、0 失败、0 跳过。单节点 CQL 004 夹具的双 Hub 运行时也通过 REST、MCP HTTP 和 MCP stdio 复验。身份和凭证活动的 8 项定向用例各通过三轮竞态检测。Mantis Go 测试、构建、vet 及带真库标签的变更 lint 通过。OpenSpec 2.2 和 2.3 继续跟踪统一回执与企业通知送达。
+
+## ScyllaDB 后台过期批次断连复验
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17 同机三成员、三机架、TLS、RF3。两个独立 CQL 会话在租户根发布前后注入故障。后台将标记与原批次的首条过期事件同根提交。丢失应答后，从新的只读快照比对该标记。
+
+| 场景 | 结果 |
+| --- | --- |
+| 租约回收提交后丢失应答 | 另一会话先领取任务并推进代次。原调用返回原批次数量 1，新租约保留。 |
+| 租约回收未提交，另一会话先回收同一租约 | 原调用返回 `COMMIT_UNKNOWN` 和计数 0。两个任务各有一条过期事件，中间只有一次接力。 |
+| 注册过期提交后丢失应答 | 另一会话先完成另一项目的批次。两个调用各确认 1 条，两个项目各保留一条注册过期事件。 |
+| 再次运行注册过期 | 新调用返回 0。两项目的已过期申请均保留在历史中。 |
+
+`TestLiveScyllaTenantReconcilesReapBatchAfterTakeover`、`TestLiveScyllaTenantReconcilesRegistrationExpiryAfterAnotherSweep` 及 Agent 身份断连回归通过。双 Hub HTTP 合同 7 通过、0 失败、0 跳过。单节点 CQL 004 的双 Hub 运行时通过 REST、MCP 和 stdio，以及后台回收后接力、审核和 `tasks.md` 回写。四项定向用例各完成三轮竞态检测。Go 测试、构建、vet、变更 lint 和 OpenSpec 严格校验通过。

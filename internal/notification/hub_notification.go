@@ -18,6 +18,31 @@ func hasHubNotificationTarget(bot domain.NotificationBot, item domain.Notificati
 		bot.Target.ID == item.TargetID && bot.Target.Type == item.TargetType
 }
 
+func (s *Service) recordHubNotificationReceipt(ctx context.Context, item domain.NotificationDelivery, messageID string) (bool, error) {
+	// A provider success is already externally visible. Give its receipt a
+	// bounded write window even if the caller ended while the provider replied.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	sentAt := time.Now().UTC()
+	var err error
+	for attempt := range 3 {
+		if attempt > 0 {
+			timer := time.NewTimer(time.Duration(attempt) * 50 * time.Millisecond)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return true, errors.Join(err, ctx.Err())
+			}
+		}
+		err = s.Store.RecordHubNotificationReceipt(ctx, item, messageID, sentAt)
+		if err == nil || errors.Is(err, repo.ErrHubNoticeReceiptSuperseded) {
+			break
+		}
+	}
+	return true, err
+}
+
 // processHubWeCom persists intent immediately before calling the provider.
 // WeCom has no idempotent retry key for this send, so an ambiguous attempt is
 // settled as unknown and can be reconciled by an administrator.
@@ -34,9 +59,10 @@ func (s *Service) processHubWeCom(ctx context.Context, item domain.NotificationD
 	}
 
 	var began, resumed bool
+	var intent domain.NotificationDelivery
 	var intentErr error
 	err := s.send(ctx, bot, item.TargetID, content, func() error {
-		_, _, resumed, intentErr = s.Store.BeginNotificationPush(item)
+		intent, _, resumed, intentErr = s.Store.BeginNotificationPush(item)
 		began = intentErr == nil && !resumed
 		if resumed {
 			return botinteraction.ErrCardDeliveryUnknown
@@ -50,7 +76,7 @@ func (s *Service) processHubWeCom(ctx context.Context, item domain.NotificationD
 		return true, intentErr
 	}
 	if err == nil {
-		return finish("sent", "", now)
+		return s.recordHubNotificationReceipt(ctx, intent, "")
 	}
 	if resumed || (began && classifyProviderSend(err).Outcome == botinteraction.Unknown) {
 		return finish("send_unknown", "发送结果待核对，无法确认是否送达", now)

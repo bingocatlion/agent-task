@@ -165,6 +165,20 @@ func TestMySQLStageGPushAndDrafts(t *testing.T) {
 		got.TargetID != "other" || got.SendKey != startedHub.SendKey || got.SendStartedAtUS != startedHub.SendStartedAtUS {
 		t.Fatalf("unconfirmed notice lost its original send evidence: %q (%v)", got.Status, err)
 	}
+	const messageID = "mysql-confirmed-message"
+	if err := s.RecordHubNotificationReceipt(t.Context(), startedHub, messageID, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordHubNotificationReceipt(t.Context(), startedHub, messageID, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordHubNotificationReceipt(t.Context(), startedHub, "not-the-original-message", now); !errors.Is(err, ErrHubNoticeReceiptSuperseded) {
+		t.Fatalf("inconsistent old receipt accepted: %v", err)
+	}
+	if got, err := s.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, startedEvent); err != nil || got.Status != "sent" ||
+		got.TargetID != "other" || got.SendKey != startedHub.SendKey || got.PlatformMessageID != messageID || got.ReceiptSource != "platform" {
+		t.Fatalf("late provider result lost the original target or receipt: %q (%v)", got.Status, err)
+	}
 
 	// Expired reply switched to a push.
 	item := domain.BotInteraction{ID: "gi-" + suffix, BotID: bot.ID, ProjectID: bot.ProjectID, SenderID: "staff", Reply: "答复", Status: domain.BotReplyFailed, TerminalReason: "route_expired", DeliveryGeneration: 1, SendKey: "old", CreatedAt: now, UpdatedAt: now}

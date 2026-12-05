@@ -16,11 +16,12 @@ import (
 )
 
 var (
-	ErrHubNoticeEvent    = errors.New("unsupported Hub notification event")
-	ErrHubNoticeTarget   = errors.New("Hub notification target is unavailable")
-	ErrHubNoticeConflict = errors.New("Hub notification event has different data for the same source cursor")
-	ErrHubNoticeLease    = errors.New("Hub notification lease expired before send")
-	hubNoticeCoordinate  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	ErrHubNoticeEvent             = errors.New("unsupported Hub notification event")
+	ErrHubNoticeTarget            = errors.New("Hub notification target is unavailable")
+	ErrHubNoticeConflict          = errors.New("Hub notification event has different data for the same source cursor")
+	ErrHubNoticeLease             = errors.New("Hub notification lease expired before send")
+	ErrHubNoticeReceiptSuperseded = errors.New("Hub notification receipt no longer matches the current send")
+	hubNoticeCoordinate           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 )
 
 // lockHubNoticeTarget orders the send intent against changes to the bot configuration.
@@ -80,6 +81,39 @@ func hubRecipientLookupError(err error) error {
 		return ErrHubNoticeTarget
 	}
 	return err
+}
+
+// RecordHubNotificationReceipt records a successful provider response for the
+// exact send intent. It also accepts a late receipt if recovery already moved
+// that same send to send_unknown. An active replacement or manual resend keeps
+// its own receipt and lease.
+func (r *NotificationsRepo) RecordHubNotificationReceipt(ctx context.Context, item domain.NotificationDelivery, messageID string, sentAt time.Time) error {
+	if item.SourceType != domain.NotificationSourceHub || item.SendKey == "" || item.SendStartedAtUS <= 0 || item.DeliveryGeneration <= 0 {
+		return ErrHubNoticeReceiptSuperseded
+	}
+	matchIntent := func(db *gorm.DB) *gorm.DB {
+		return db.Where("id = ? AND source_type = ? AND target_id = ? AND target_type = ?", item.ID, item.SourceType, item.TargetID, item.TargetType).
+			Where("send_key = ? AND delivery_generation = ? AND send_started_at_us = ?", item.SendKey, item.DeliveryGeneration, item.SendStartedAtUS)
+	}
+	db := r.DB.WithContext(ctx)
+	updates := notificationPushUpdates(NotificationPushResult{Status: "sent", Next: sentAt, PlatformMessageID: messageID}, sentAt)
+	result := matchIntent(db.Model(&domain.NotificationDelivery{})).
+		Where("((status = ? AND lease_token = ?) OR status = ?)", "sending", item.LeaseToken, "send_unknown").Updates(updates)
+	if result.Error != nil || result.RowsAffected != 0 {
+		return result.Error
+	}
+	var row domain.NotificationDelivery
+	err := matchIntent(db.Select("status", "receipt_source", "platform_message_id", "sent_at")).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrHubNoticeReceiptSuperseded
+	}
+	if err != nil {
+		return err
+	}
+	if row.Status != "sent" || row.ReceiptSource != "platform" || row.PlatformMessageID != messageID || row.SentAt == nil {
+		return ErrHubNoticeReceiptSuperseded
+	}
+	return nil
 }
 
 // QueueHubEventNotice saves one delivery per destination and Hub event cursor.

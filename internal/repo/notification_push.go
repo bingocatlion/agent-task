@@ -140,16 +140,21 @@ type NotificationPushResult struct {
 }
 
 func (r *NotificationsRepo) FinishNotificationPush(item domain.NotificationDelivery, res NotificationPushResult) error {
+	updates := notificationPushUpdates(res, time.Now().UTC())
+	return r.DB.Model(&domain.NotificationDelivery{}).Where("id = ? AND status = ? AND lease_token = ?", item.ID, "sending", item.LeaseToken).Updates(updates).Error
+}
+
+func notificationPushUpdates(res NotificationPushResult, sentAt time.Time) map[string]any {
 	updates := map[string]any{"status": res.Status, "last_error": truncateBotDetail(res.Detail), "next_attempt_at": res.Next, "lease_until": nil, "lease_token": ""}
 	if res.Status == "sent" {
-		updates["sent_at"] = time.Now().UTC()
+		updates["sent_at"] = sentAt
 		updates["receipt_source"] = "platform"
 		updates["platform_message_id"] = res.PlatformMessageID
 	}
 	if res.Status == "pending" && !res.KeepStarted {
 		updates["send_started_at_us"] = 0
 	}
-	return r.DB.Model(&domain.NotificationDelivery{}).Where("id = ? AND status = ? AND lease_token = ?", item.ID, "sending", item.LeaseToken).Updates(updates).Error
+	return updates
 }
 
 // ConfirmNotificationReceived records an administrator's check that a

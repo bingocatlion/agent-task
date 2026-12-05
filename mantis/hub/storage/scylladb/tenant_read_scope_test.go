@@ -17,6 +17,26 @@ type readScopeTestBackend struct {
 	beforeHeadRead func()
 }
 
+func TestScyllaTransportAuthenticationAtStableHeadAvoidsProtectionWrites(t *testing.T) {
+	ctx := t.Context()
+	store, _, key := runtimeMutationScopeFixture(t)
+	before, err := store.tenantProtection(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := store.AuthenticateRuntime(ctx, key.Tenant, testAgentBearer)
+	if err != nil || actor.ID != "agent" || actor.Project != key.Project || actor.Scope != "write" {
+		t.Fatalf("stable transport authentication returned invalid authority: %+v (%v)", actor, err)
+	}
+	after, err := store.tenantProtection(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Revision != before.Revision {
+		t.Fatalf("stable transport authentication advanced protection revision from %d to %d", before.Revision, after.Revision)
+	}
+}
+
 func (db *readScopeTestBackend) readHead(ctx context.Context, tenant string) (tenantHead, error) {
 	if db.beforeHeadRead != nil {
 		hook := db.beforeHeadRead

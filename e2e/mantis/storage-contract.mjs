@@ -146,8 +146,8 @@ async function scyllaCoordinatorCounters(hosts) {
         const match = pattern.exec(line);
         return match ? [Number(match[1])] : [];
       });
-      assert.ok(values.length && values.every(value => Number.isSafeInteger(value) && value >= 0), `Missing or invalid ${metric}`);
-      return [key, values.reduce((total, value) => total + value, 0)];
+      assert.ok(values.every(value => Number.isSafeInteger(value) && value >= 0), `Invalid ${metric}`);
+      return [key, values.length ? values.reduce((total, value) => total + value, 0) : undefined];
     }));
   }));
 }
@@ -155,7 +155,14 @@ async function scyllaCoordinatorCounters(hosts) {
 function scyllaCoordinatorDeltas(before, after) {
   const totals = { observed_nodes: before.length };
   for (const key of Object.keys(scyllaCoordinatorMetrics)) {
-    const deltas = before.map((start, index) => after[index][key] - start[key]);
+    // A coordinator may have no histogram sample at the start of a run.
+    // Require the series in the cluster and detect loss of a known series.
+    assert.ok(after.some(sample => sample[key] !== undefined), `Missing ScyllaDB ${key} counter on all coordinators`);
+    const deltas = before.map((start, index) => {
+      const end = after[index][key];
+      assert.ok(start[key] === undefined || end !== undefined, `ScyllaDB ${key} counter disappeared`);
+      return (end ?? 0) - (start[key] ?? 0);
+    });
     assert.ok(deltas.every(delta => Number.isSafeInteger(delta) && delta >= 0), `ScyllaDB ${key} counter changed discontinuously`);
     totals[key] = deltas.reduce((total, delta) => total + delta, 0);
   }

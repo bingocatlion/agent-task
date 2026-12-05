@@ -88,6 +88,11 @@ func (s *TenantStore) AuthenticateRuntime(ctx context.Context, tenant, credentia
 	if !storage.ValidRuntimeIdentifier(tenant) {
 		return storage.RuntimeActor{}, runtimeFault("VALIDATION", "Supply a valid tenant.")
 	}
+	if _, native := s.db.(nativeTenantProtection); native {
+		if actor, checked, err := s.authenticateAtStableHead(ctx, tenant, credential); checked || err != nil {
+			return actor, err
+		}
+	}
 	snapshot, err := s.OpenSnapshot(ctx, tenant)
 	if errors.Is(err, ErrCollectionActive) {
 		if err := s.recoverKnowledgeRetentionFence(ctx, tenant, credential); err != nil {
@@ -102,6 +107,30 @@ func (s *TenantStore) AuthenticateRuntime(ctx context.Context, tenant, credentia
 	snapshot.verifiedNodes = make(map[string]treeNode)
 	actor, _, err := resolveRuntimeActor(ctx, snapshot, "", credential, true)
 	return actor, err
+}
+
+// authenticateAtStableHead limits the unpinned view to transport authentication.
+// Collection preserves the published root. If publication moves during the
+// lookup, discard every value, including negative results, and use a pinned
+// snapshot. Command authorization still runs against each command's own root.
+func (s *TenantStore) authenticateAtStableHead(ctx context.Context, tenant, credential string) (storage.RuntimeActor, bool, error) {
+	var empty storage.RuntimeActor
+	protection, err := s.tenantProtection(ctx, tenant)
+	if err != nil || protection.Collection != nil {
+		return empty, false, err
+	}
+	view, err := s.Read(ctx, tenant)
+	if err != nil {
+		return empty, false, err
+	}
+	view.readScope = &snapshotReadScope{}
+	view.verifiedNodes = make(map[string]treeNode)
+	actor, _, authErr := resolveRuntimeActor(ctx, view, "", credential, true)
+	current, err := s.Read(ctx, tenant)
+	if err != nil || !sameTenantHeadPosition(current.head, view.head) {
+		return empty, false, err
+	}
+	return actor, true, authErr
 }
 
 // CheckRuntimeProjectRead checks whether the credential may open a project-wide stream.

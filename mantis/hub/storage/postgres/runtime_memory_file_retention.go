@@ -9,40 +9,64 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
+// PinRuntimeMemoryFile changes retention protection for callers without a request identifier.
 func (s *Schema) PinRuntimeMemoryFile(ctx context.Context, key storage.ProjectKey, token string, file storage.MemoryFileRef, pinned bool) error {
-	if !validRuntimeFile(key, file) || file.Version <= 0 {
-		return claimFault("VALIDATION", "Supply a supported file path and an exact version.")
+	_, err := s.PinRuntimeMemoryFileWithReceipt(ctx, key, token, storage.MemoryFilePin{MemoryFileRef: file, Pinned: &pinned})
+	return err
+}
+
+// PinRuntimeMemoryFileWithReceipt atomically records the protection, audit event and first acknowledgment.
+func (s *Schema) PinRuntimeMemoryFileWithReceipt(ctx context.Context, key storage.ProjectKey, token string, in storage.MemoryFilePin) (storage.MemoryFilePin, error) {
+	if !validRuntimeFile(key, in.MemoryFileRef) || in.Version <= 0 {
+		return storage.MemoryFilePin{}, claimFault("VALIDATION", "Supply a supported file path and an exact version.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	ref := file.Address()
-	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	ref := in.Address()
+	var out storage.MemoryFilePin
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, now, err := lockRuntimeMemoryWrite(ctx, tx, key, token, ref)
 		if err != nil {
 			return err
 		}
-		if !pinned {
-			_, err := tx.Exec(ctx, `DELETE FROM mantis.memory_file_pins WHERE tenant_id=$1 AND project_id=$2 AND memory_key=$3 AND version=$4`,
-				key.Tenant, key.Project, ref.Key, ref.Version)
+		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, func() error {
+			if err := setRuntimeMemoryFilePin(ctx, tx, key, ref, *in.Pinned, actor.ID, now); err != nil || in.RequestID == "" {
+				return err
+			}
+			_, err := appendTaskEvent(ctx, tx, key, "", actor.ID, storage.MemoryFilePinEvent, in.Status(), now)
 			return err
-		}
-		var visible bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.memory_entries m`+memoryTombstoneJoin+
-			` WHERE `+memoryCoordinate+` AND m.version=$7 AND `+memoryVisible+`)`,
-			key.Tenant, key.Project, ref.Scope, ref.TaskID, ref.Owner, ref.Key, ref.Version).Scan(&visible)
-		if err != nil {
-			return err
-		}
-		if !visible {
-			return claimFault("NOT_FOUND", "Memory file version was not found.")
-		}
-		// Preserve the recorder on the MongoDB return path, which carries this provenance.
-		_, err = tx.Exec(ctx, `INSERT INTO mantis.memory_file_pins(tenant_id,project_id,memory_key,version,pinned_by,pinned_at)
-			SELECT $1,$2,$3,$4,CASE WHEN from_mongo THEN $5::text END,CASE WHEN from_mongo THEN $6::timestamptz END
-			FROM (SELECT EXISTS(SELECT 1 FROM mantis.cutover_target_stage WHERE tenant_id=$1
-				AND activated_at IS NOT NULL AND mongo_source_id IS NOT NULL) AS from_mongo) source
-			ON CONFLICT DO NOTHING`, key.Tenant, key.Project, ref.Key, ref.Version, actor.ID, now)
+		})
 		return err
 	})
+	if err != nil {
+		return storage.MemoryFilePin{}, keyedCommandError(in.RequestID, err)
+	}
+	return out, nil
+}
+
+// setRuntimeMemoryFilePin checks visibility under the project write lock before protecting a revision.
+func setRuntimeMemoryFilePin(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, ref storage.MemoryRef, pinned bool, agent string, now time.Time) error {
+	if !pinned {
+		_, err := tx.Exec(ctx, `DELETE FROM mantis.memory_file_pins WHERE tenant_id=$1 AND project_id=$2 AND memory_key=$3 AND version=$4`,
+			key.Tenant, key.Project, ref.Key, ref.Version)
+		return err
+	}
+	var visible bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.memory_entries m`+memoryTombstoneJoin+
+		` WHERE `+memoryCoordinate+` AND m.version=$7 AND `+memoryVisible+`)`,
+		key.Tenant, key.Project, ref.Scope, ref.TaskID, ref.Owner, ref.Key, ref.Version).Scan(&visible)
+	if err != nil {
+		return err
+	}
+	if !visible {
+		return claimFault("NOT_FOUND", "Memory file version was not found.")
+	}
+	// Preserve the recorder on the MongoDB return path, which carries this provenance.
+	_, err = tx.Exec(ctx, `INSERT INTO mantis.memory_file_pins(tenant_id,project_id,memory_key,version,pinned_by,pinned_at)
+		SELECT $1,$2,$3,$4,CASE WHEN from_mongo THEN $5::text END,CASE WHEN from_mongo THEN $6::timestamptz END
+		FROM (SELECT EXISTS(SELECT 1 FROM mantis.cutover_target_stage WHERE tenant_id=$1
+			AND activated_at IS NOT NULL AND mongo_source_id IS NOT NULL) AS from_mongo) source
+		ON CONFLICT DO NOTHING`, key.Tenant, key.Project, ref.Key, ref.Version, agent, now)
+	return err
 }
 
 const memoryFileRetentionCandidates = `

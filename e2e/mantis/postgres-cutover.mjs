@@ -478,6 +478,9 @@ try {
   const file = { project: 'demo', machine: 'fixture-workstation', logical_path: 'AGENTS.md' };
   await api('/memory/files', { ...file, content: 'Original portable instructions', expected_version: 0 });
   await api('/memory/files', { ...file, content: 'Current portable instructions', expected_version: 1 });
+  if (!previousBinary) {
+    await memoryCommand('/memory/files/pin', { ...file, version: 1, pinned: false, request_id: 'source-file-unpin' }, { pinned: true });
+  }
   await api('/memory/files/pin', { ...file, version: 1, pinned: true });
   const offline = await memoryCommand('/memory/files/sync', { ...file, content: 'Stale offline draft',
     expected_version: 1, request_id: 'cutover-offline-memory' }, { content: 'Different offline draft' });
@@ -1423,7 +1426,19 @@ try {
       await request('/memory/files', { ...nativeFile, content: 'Original native instructions', expected_version: 0 });
       await request('/memory/files', { ...nativeFile, content: 'Current native instructions', expected_version: 1 });
       await request('/memory/files', { ...emptyNativeFile, content: '', expected_version: 0 });
-      await request('/memory/files/pin', { ...nativeFile, version: 1, pinned: true });
+      const nativePin = { ...nativeFile, version: 1, pinned: true, request_id: 'native-file-pin' };
+      const pinEffects = () => sql(`SELECT
+        (SELECT count(*) FROM mantis.memory_file_pins WHERE project_id='${evidenceProject}'),
+        (SELECT count(*) FROM mantis.project_events WHERE project_id='${evidenceProject}' AND kind='memory_file_pin_changed')`);
+      const beforePin = await pinEffects();
+      await sql(`ALTER TABLE mantis.command_receipts ADD CONSTRAINT fixture_reject_file_pin CHECK (request_id <> 'native-file-pin') NOT VALID`);
+      try {
+        await request('/memory/files/pin', nativePin, undefined, 500);
+      } finally {
+        await sql('ALTER TABLE mantis.command_receipts DROP CONSTRAINT fixture_reject_file_pin');
+      }
+      assert.equal(await pinEffects(), beforePin);
+      const originalPin = await request('/memory/files/pin', nativePin);
       const sync = { ...nativeFile, content: 'Offline native instructions', expected_version: 1, request_id: 'native-file-sync' };
       const syncReceipt = await request('/memory/files/sync', sync);
       assert.equal(syncReceipt.state, 'conflict');
@@ -1434,6 +1449,7 @@ try {
       nativeMemoryReceipts = [
         { path: '/memory', input: initialMemory, saved: initialMemoryReceipt, changed: { body: 'Changed PostgreSQL memory' } },
         { path: '/memory/delete', input: deletion, token: evidenceAgent.token, saved: deletionReceipt, changed: { expected_version: 2 } },
+        { path: '/memory/files/pin', input: nativePin, saved: originalPin, changed: { version: 2 } },
         { path: '/memory/files/sync', input: sync, saved: syncReceipt, changed: { content: 'Different offline content' } },
         { path: '/knowledge/retention', input: retention, saved: retentionReceipt, changed: { limit: 3 } },
       ];

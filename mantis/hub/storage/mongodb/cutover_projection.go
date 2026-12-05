@@ -75,8 +75,10 @@ func (archive RuntimeArchive) CutoverProjection(observed time.Time, keys *storag
 		image.KnowledgeReceipts = append(slices.Clone(image.KnowledgeReceipts), archive.memoryReceipts...)
 		image.Knowledge.FileConflicts = len(archive.memoryFileConflicts)
 		image.Knowledge.FilePins = len(archive.memoryFilePins)
-		image.KnowledgeReceipts = append(image.KnowledgeReceipts, archive.memoryFileReceipts...)
 		image.MemoryTables = append(image.MemoryTables, archive.memoryFileTables(keys)...)
+	}
+	if len(archive.memoryFileReceipts) != 0 {
+		image.KnowledgeReceipts = append(slices.Clone(image.KnowledgeReceipts), archive.memoryFileReceipts...)
 	}
 	if len(archive.retentionReceipts) != 0 {
 		image.KnowledgeReceipts = append(slices.Clone(image.KnowledgeReceipts), archive.retentionReceipts...)

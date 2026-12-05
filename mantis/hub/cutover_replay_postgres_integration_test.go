@@ -600,9 +600,9 @@ func TestPostgresCutoverReplaysOriginalCommands(t *testing.T) {
 			equalCutoverJSON(t, request(t, http.MethodGet, conflict.ReceiptPath, check.Owner, nil, http.StatusOK), conflict.Record)
 		})
 		t.Run("replay_migrated_memory_commands", func(t *testing.T) {
-			want := 7
+			want := 8
 			if os.Getenv("MANTIS_CUTOVER_PREVIOUS_BINARY") != "" {
-				want = 5 // The historical source cannot write memory revision or knowledge retention receipts.
+				want = 5 // The historical source lacks receipts for memory writes, file pins and knowledge retention.
 			}
 			if len(fixture.MemoryReceipts) != want {
 				t.Fatalf("expected %d memory command receipts, got %d", want, len(fixture.MemoryReceipts))

@@ -5641,3 +5641,15 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 - 新记录复用现有数据库回执表。SQLite SQL 56、PostgreSQL SQL 55、MongoDB BSON 30、ScyllaDB CQL 4 均沿用现有版本。
 
 复现入口为 `e2e/mantis/storage-contract.mjs` 的 `same-task contention and lease-generation fencing`、`TestPrepareResume_RecoversCurrentTicketAfterCommittedDisconnect`、`TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections` 和 `TestLiveScyllaPostgresTransfersPlanWorkspace`。Rust SDK 使用 `prepare_task_resume_with_request_id`。TypeScript SDK 通过 `prepareTaskResume` 透传请求 ID。
+
+## 工作区文件固定回执
+
+2026-12-05（北京时间）。`POST /api/hub/v1/memory/files/pin` 与 MCP `memory_file_pin` 支持可选 `request_id`。同一项目按原机器、逻辑路径、版本和固定标记重试时，返回首次确认。后续固定及已清理版本的状态维持当前值。同键换参数返回 `CONFLICT`。操作权限沿用 Owner 校验。
+
+- SQLite 注入提交成功后连接中断，收到 `COMMIT_UNKNOWN`。第二个连接确认原取消固定已提交，重新固定后重放旧请求仍保护该版本。检查单个 `memory_file_pin_changed` 事件及不同参数返回冲突。
+- PostgreSQL 拒绝写入回执时，新增固定与审计事件一并回滚。MCP 签发取消固定，REST 重放原确认后运行真实文件清理。后续固定仍有效。明确取消固定并清理后，旧固定回执仍可读取。
+- SQLite → PostgreSQL → SQLite 复验源端和目标端的历史确认。原生 ScyllaDB → PostgreSQL 执行冻结、封存和激活，重放历史取消固定后仍存在原固定记录。
+- MongoDB 使用同机三成员 TLS 副本集。MongoDB → PostgreSQL → MongoDB 完成返回激活。两端签发的旧取消固定均可重放，后续固定的过龄文件版本仍受保护。
+- 四库合同共 28 通过、0 失败、0 跳过。四库沿用现有回执表和存储版本。回执保留项目、机器、路径及版本。
+
+复现入口为 `TestMemoryFilePin_ReplaysUnpinWithoutRemovingANewerPin`、`e2e/mantis/storage-contract.mjs` 的记忆合同、`e2e/mantis/hub-independent-credentials.mjs` 的 PostgreSQL 文件保留检查，以及 `TestLiveScyllaPostgresTransfersProtectedKnowledge`。

@@ -973,6 +973,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const pinnedFile = {project: readyProject, machine: 'transfer', logical_path: 'CLAUDE.md'}
     await api(source, '/memory/files', owner, {...pinnedFile, content: 'Pinned guide', expected_version: 0})
     await api(source, '/memory/files', owner, {...pinnedFile, content: 'Latest guide', expected_version: 1})
+    const originalUnpin = {...pinnedFile, version: 1, pinned: false, request_id: 'mongo-original-file-unpin'}
+    const unpinReceipt = previousActivationHub ? undefined : await api(source, '/memory/files/pin', owner, originalUnpin)
     await api(source, '/memory/files/pin', owner, {...pinnedFile, version: 1, pinned: true})
     const reapedFile = {project: readyProject, machine: 'transfer', logical_path: 'memory/retention-fixture.md'}
     await api(source, '/memory/files', owner, {...reapedFile, content: 'Source version eligible for retention', expected_version: 0})
@@ -1400,7 +1402,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(inspected.knowledge_retention_receipts, 1)
     assert.equal(stage.copied.memory_file_conflicts, 2)
     assert.equal(stage.copied.memory_file_pins, 1)
-    assert.equal(stage.copied.mongo_memory_file_receipts, 5)
+    assert.equal(stage.copied.mongo_memory_file_receipts, unpinReceipt ? 6 : 5)
     assert.equal(sql('SELECT pinned_by FROM mantis.memory_file_pins WHERE pinned_at IS NOT NULL'), 'owner')
     assert.equal(stage.copied.memory_tombstones, 1)
     assert.equal(stage.copied.mongo_memory_receipts, 7)
@@ -1806,6 +1808,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal((await api(freshHub, '/memory/files/get', owner, syncedFile)).body, pendingEdit.content)
     winnerSQL(`UPDATE mantis.memory_entries SET created_at=statement_timestamp()-interval '2 hours'
       WHERE project_id='ready-project' AND scope='file' AND memory_key='transfer/CLAUDE.md' AND version=1`)
+    if (unpinReceipt) {
+      assert.deepEqual(await api(freshHub, '/memory/files/pin', owner, originalUnpin), unpinReceipt)
+      assert.equal((await api(freshHub, '/memory/files/pin', owner, {...originalUnpin, pinned: true}, 409)).code, 'CONFLICT')
+    }
     const retention = {project: readyProject, file_keep_versions: 1, file_max_age_hours: 1, apply: true}
     assert.equal((await api(freshHub, '/memory/files/retention', owner, retention)).file_versions, 0)
     assert.equal((await api(freshHub, '/memory/files/get', owner, {...pinnedFile, version: 1})).body, 'Pinned guide')
@@ -2048,7 +2054,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(nativeFileConflict.head.version, 4)
     await api(freshHub, '/memory/files', owner, {...pinnedFile, content: 'New native file head', expected_version: 2})
     const nativePin = {...pinnedFile, version: 2}
-    await api(freshHub, '/memory/files/pin', owner, {...nativePin, pinned: true})
+    await api(freshHub, '/memory/files/pin', owner, {...nativePin, pinned: true, request_id: 'postgres-ready-file-pin'})
     const legacyPin = {project: readyProject, machine: 'transfer', logical_path: 'memory/legacy-pin.md', version: 1}
     const legacyFile = {project: readyProject, machine: legacyPin.machine, logical_path: legacyPin.logical_path}
     await api(freshHub, '/memory/files', owner, {...legacyFile, content: 'Legacy pinned version', expected_version: 0})
@@ -2549,7 +2555,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual(returnedFiles.reservation, reservation)
     assert.equal(returnedFiles.copied.memory_file_conflicts, returnSource.rows.memory_file_conflicts)
     assert.equal(returnedFiles.copied.memory_file_pins, returnSource.rows.memory_file_pins)
-    assert.ok(returnedFiles.copied.memory_file_receipts >= 7)
+    assert.ok(returnedFiles.copied.memory_file_receipts >= (unpinReceipt ? 9 : 8))
     assert.ok(returnedFiles.copied.knowledge_retention_receipts >= 2)
     const probeReturnFile = (file, conflict = nativeFileConflict.conflict_id, token = owner, database = returnTarget.MANTIS_MONGODB_DATABASE) =>
       JSON.parse(fixtureAdmin('verify-fixture-mongo-return-file', {MANTIS_FIXTURE_RETURN_DB: database,
@@ -3404,6 +3410,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const tenant = 'postgres-return-seal', project = 'return-seal-project', operation = 'freeze-for-postgres'
     const config = {...env, MANTIS_TENANT_ID: tenant, MANTIS_POSTGRES_DSN: process.env.MANTIS_MONGO_RETURN_SEAL_DSN}
     const options = {encoding: 'utf8', timeout: 30_000}
+    const sql = text => {
+      const dsn = new URL(config.MANTIS_POSTGRES_DSN)
+      dsn.searchParams.delete('pool_max_conns')
+      return execFileSync('psql', [dsn.href, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', text], options).trim()
+    }
     const call = (args, settings = config, hub = binary) => execFileSync(hub, args, {...options, env: settings})
     const run = (...args) => JSON.parse(call(...args))
     const deny = (args, code, settings = config) => {
@@ -3413,6 +3424,26 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal(result.stdout, '')
     }
     const previous = process.env.MANTIS_MONGO_RETURN_SEAL_PREVIOUS_HUB
+    const filePinPath = '/memory/files/pin'
+    const seedFilePin = async (root, machine) => {
+      const file = {project, machine, logical_path: 'AGENTS.md'}
+      await api(root, '/memory/files', owner, {...file, expected_version: 0, content: 'Preserve this pinned workspace revision.'})
+      await api(root, '/memory/files', owner, {...file, expected_version: 1, content: 'Current workspace revision.'})
+      const request = {...file, version: 1, pinned: false, request_id: `${machine}-unpin`}
+      const saved = await api(root, filePinPath, owner, request)
+      await api(root, filePinPath, owner, {...request, pinned: true, request_id: undefined})
+      return {request, saved}
+    }
+    const verifyFilePins = async (root, fixtures) => {
+      const events = `/projects/${project}/events?after=0`
+      const prior = await api(root, events, owner)
+      for (const {request, saved} of fixtures) {
+        assert.deepEqual(await api(root, filePinPath, owner, request), saved)
+        assert.equal((await api(root, filePinPath, owner, {...request, pinned: true}, 409)).code, 'CONFLICT')
+      }
+      assert.deepEqual(await api(root, events, owner), prior)
+      assert.equal((await api(root, '/memory/files/retention', owner, {project, file_keep_versions: 1, file_max_age_hours: 1})).file_versions, 0)
+    }
     const seedDeactivation = async (root, label) => {
       const agent = await api(root, '/agents', owner, {project, name: `${label} deactivation fixture`})
       const path = `/agents/${agent.agent_id}?request_id=${label}-deactivation`
@@ -3611,6 +3642,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const mongoRunnerSettings = previous ? null : await seedRunnerSettings(source, 'mongo-source')
     const mongoGraphBuilds = previous ? null : await seedGraphBuildReceipts(source, 'mongo-source')
     const mongoPlanControls = previous ? null : await seedPlanControlReceipts(source, 'mongo-source')
+    const mongoFilePin = previous ? null : await seedFilePin(source, 'mongo-source')
     const taskInput = {project, title: 'Preserve one task across both transfers', request_id: 'return-seal-task'}
     const originalTask = await api(source, '/tasks/create', owner, taskInput)
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'begin', '-operation', operation, '-epoch', '1'], sourceConfig, previous)
@@ -3641,6 +3673,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const pgGraphBuilds = previous ? null : await seedGraphBuildReceipts(postgres, 'postgres-native')
     if (mongoPlanControls) await verifyPlanControlReceipts(postgres, mongoPlanControls)
     const pgPlanControls = previous ? null : await seedPlanControlReceipts(postgres, 'postgres-native')
+    const pgFilePin = previous ? null : await seedFilePin(postgres, 'postgres-native')
+    if (pgFilePin) {
+      sql(`UPDATE mantis.memory_entries SET created_at=statement_timestamp()-interval '2 hours' WHERE project_id='return-seal-project'
+        AND scope='file' AND version=1 AND memory_key IN ('mongo-source/AGENTS.md','postgres-native/AGENTS.md')`)
+      await verifyFilePins(postgres, [mongoFilePin, pgFilePin])
+    }
     const seededCommands = await seedPostgresReturnCommands(postgres, owner, project, originalTask)
     const returnFlags = ['-id', 'seal-return-to-mongo', '-target-id', staged.target_id]
     const expected = epoch => [...returnFlags, '-expected-epoch', String(epoch)]
@@ -3685,11 +3723,6 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       ['db-mongo-return-seal', ...stage(target, index, 'ready').slice(1), '-expected-target-sha256', readyReports[index].target_sha256])
     const activate = index => ['db-mongo-return-activate', ...seals[index].slice(1)]
     deny(activate(0), /SOURCE_NOT_SEALED/, targets[0])
-    const sql = text => {
-      const dsn = new URL(config.MANTIS_POSTGRES_DSN)
-      dsn.searchParams.delete('pool_max_conns')
-      return execFileSync('psql', [dsn.href, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', text], options).trim()
-    }
     deny(seals[0].map((value, index, all) => all[index-1] === '-expected-target-sha256' ? '1'.repeat(64) : value),
       /TARGET_MISMATCH/, targets[0])
     sql(`CREATE FUNCTION mantis.reject_fixture_return_seal() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -3764,6 +3797,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (priorCatalog) assert.deepEqual(await api(hub, '/rule-sets', owner, priorCatalogInput), priorCatalog)
     if (priorLiteral) assert.deepEqual(await api(hub, '/rules', owner, priorLiteralInput), priorLiteral)
     await verifyPostgresReturnCommands(hub, owner, project, seededCommands)
+    if (pgFilePin) {
+      await verifyFilePins(hub, [mongoFilePin, pgFilePin])
+      console.log('MongoDB and PostgreSQL preserved file protection across historical unpin replay and the activated return')
+    }
     if (pgDeactivation) {
       await verifyDeactivation(hub, mongoDeactivation)
       await verifyDeactivation(hub, pgDeactivation)

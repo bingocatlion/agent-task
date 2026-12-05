@@ -553,6 +553,21 @@ try {
     assert.equal(events.items.filter(event => event.kind === 'memory_saved').length, 4);
     await at(0)('/agents/' + a.agent_id, undefined, 200, 'DELETE');
     assert.equal((await at(1, a.token)('/memory', newer, 401)).code, 'UNAUTHORIZED');
+
+    const file = { project, machine: 'workspace', logical_path: 'AGENTS.md' };
+    await at(0)('/memory/files/sync', { ...file, content: 'Protected workspace history', expected_version: 0,
+      request_id: 'save-pin-fixture' });
+    const pinPath = '/memory/files/pin';
+    const unpin = { ...file, version: 1, pinned: false, request_id: 'unpin-lost' };
+    const committed = await dropCommittedResponse(pinPath, owner, unpin);
+    assert.deepEqual(committed, { ...file, version: 1, pinned: false });
+    await at(1)(pinPath, { ...unpin, pinned: true, request_id: 'newer-pin' });
+    assert.deepEqual(await at(1)(pinPath, unpin), committed);
+    assert.equal((await at(1)(pinPath, { ...unpin, pinned: true }, 409)).code, 'CONFLICT');
+    assert.equal((await at(0, reader.token)(pinPath, unpin, 403)).code, 'FORBIDDEN');
+    const pinEvents = await at(0)(`/projects/${project}/events?after=${events.next_cursor}`);
+    assert.deepEqual(pinEvents.items.filter(event => event.kind === 'memory_file_pin_changed').map(event => event.status),
+      ['unpinned', 'pinned']);
   });
 
   await runCase('project-scoped cursor and rejected mutations publish no partial effects', async () => {

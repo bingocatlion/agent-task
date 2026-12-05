@@ -225,6 +225,7 @@ type RuntimeMemoryFiles interface {
 // RuntimeMemoryFileRetention manages exact file-version pins and bounded pruning.
 type RuntimeMemoryFileRetention interface {
 	PinRuntimeMemoryFile(context.Context, ProjectKey, string, MemoryFileRef, bool) error
+	PinRuntimeMemoryFileWithReceipt(context.Context, ProjectKey, string, MemoryFilePin) (MemoryFilePin, error)
 	RetainRuntimeMemoryFiles(context.Context, ProjectKey, string, MemoryFileRetentionInput) (MemoryFileRetentionReport, error)
 }
 

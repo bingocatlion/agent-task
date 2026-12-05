@@ -65,14 +65,11 @@ func (rows *mongoArchiveRows) projectMemoryFiles(ctx context.Context, image *Run
 		}
 		prior := rows.memoryFileReceipts[id]
 		_, project := rows.projects[id.Scope]
-		if !project || id.Principal != archiveOwner || !identifier.MatchString(id.Request) ||
-			!archiveDigest(prior.Fingerprint) || prior.Count != 1 || prior.CredentialFingerprint != "" || !validFileReceipt(id, prior.Body, rows.memoryFileConflicts) {
-			return errors.New("MongoDB archive file sync receipt has invalid coordinates or result")
+		receipt := storage.Receipt{Fingerprint: prior.Fingerprint, CredentialFingerprint: prior.CredentialFingerprint, Body: prior.Body}
+		if !project || prior.Count != 1 || !validMongoReturnFileReceipt(id, receipt, rows.memoryFileConflicts) {
+			return errors.New("MongoDB archive file receipt has invalid coordinates or result")
 		}
-		image.memoryFileReceipts = append(image.memoryFileReceipts, storage.RuntimeArchiveReceipt{
-			CommandKey: storage.CommandKey{Project: id.Scope.Project, Principal: id.Principal, Kind: id.Kind, RequestID: id.Request},
-			Receipt:    storage.Receipt{Fingerprint: prior.Fingerprint, Body: prior.Body},
-		})
+		image.memoryFileReceipts = append(image.memoryFileReceipts, storage.RuntimeArchiveReceipt{CommandKey: fileReceiptKey(id), Receipt: receipt})
 	}
 	return nil
 }

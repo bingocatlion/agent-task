@@ -31,8 +31,13 @@ func (s *Store) stageMongoReturnFileReceipts(ctx context.Context, tenant string,
 			knowledgeReceipts++
 		}
 	}
-	filter := bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{memoryFileSyncKind, memoryFileResolveKind, storage.KnowledgeRetentionKind}}}}}
+	filter := bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{memoryFileSyncKind, memoryFileResolveKind, storage.MemoryFilePinKind, storage.KnowledgeRetentionKind}}}}}
 	return knowledgeReceipts, s.checkMongoReturnRowCount(ctx, receiptCollection, filter, int64(len(receipts)))
+}
+
+// fileReceiptKey recovers the portable request scope from a MongoDB receipt ID.
+func fileReceiptKey(id receiptID) storage.CommandKey {
+	return storage.CommandKey{Project: id.Scope.Project, Principal: id.Principal, Kind: id.Kind, RequestID: id.Request}
 }
 
 func validMongoReturnFileReceipt(key receiptID, receipt storage.Receipt, conflicts map[memoryFileConflictID]memoryFileConflict) bool {
@@ -42,6 +47,8 @@ func validMongoReturnFileReceipt(key receiptID, receipt storage.Receipt, conflic
 	switch key.Kind {
 	case memoryFileSyncKind, memoryFileResolveKind:
 		return key.Principal == archiveOwner && validFileReceipt(key, receipt.Body, conflicts)
+	case storage.MemoryFilePinKind:
+		return storage.ValidateMemoryFilePinReceipt(fileReceiptKey(key), receipt) == nil
 	case storage.KnowledgeRetentionKind:
 		expected := projectCommandReceiptID(key.Scope, storage.KnowledgeRetentionReceiptKey(key.Scope.Project, key.Request))
 		var counts map[string]*int

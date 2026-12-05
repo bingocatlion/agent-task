@@ -20,6 +20,16 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	_, keys := testGraphStorage(t)
 	source.contentKeys, peer.contentKeys = keys, keys
 	f := seedArchiveKnowledge(t, source)
+	unpinned := false
+	historicalUnpin := storage.MemoryFilePin{MemoryFileRef: f.file, Pinned: &unpinned, RequestID: "move-file-unpin"}
+	historicalUnpin.Version = 2
+	originalUnpin, err := source.PinRuntimeMemoryFileWithReceipt(ctx, f.key, testOwnerBearer, historicalUnpin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.PinRuntimeMemoryFile(ctx, f.key, testOwnerBearer, historicalUnpin.MemoryFileRef, true); err != nil {
+		t.Fatal(err)
+	}
 	provisioned := storage.ProjectKey{Tenant: f.key.Tenant, Project: "provisioned-at-source"}
 	provision := storage.ProjectCreationCommand{
 		Project: storage.RuntimeProject{ID: provisioned.Project, UnblockOn: "review"}, RequestID: "move-project-receipt",
@@ -229,7 +239,7 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	}
 	for table, expected := range map[string]int64{
 		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
-		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 9, "agent_token_activity": 1, "provisioning_receipts": 1,
+		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 10, "agent_token_activity": 1, "provisioning_receipts": 1,
 		"rule_project_edit_receipts": 5, "rule_catalog_receipts": 2, "legacy_rule_publish_receipts": 1,
 	} {
 		if got := stage.Copied[table]; got != expected {
@@ -418,6 +428,13 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	diff := f.retention
 	diff.BlobMinAgeHours++
 	_, err = target.RetainRuntimeKnowledge(ctx, f.key, testOwnerBearer, diff)
+	assertRuntimeFault(t, err, "CONFLICT")
+	replayedUnpin, err := target.PinRuntimeMemoryFileWithReceipt(ctx, f.key, testOwnerBearer, historicalUnpin)
+	assertSourceReplay(t, "historical file unpin", replayedUnpin, originalUnpin, err)
+	changedPin := historicalUnpin
+	pinned := true
+	changedPin.Pinned = &pinned
+	_, err = target.PinRuntimeMemoryFileWithReceipt(ctx, f.key, testOwnerBearer, changedPin)
 	assertRuntimeFault(t, err, "CONFLICT")
 	var pins, receipts int
 	if err := query.QueryRow(ctx, `SELECT

@@ -530,7 +530,7 @@ SQLite 与 PostgreSQL SQL 022 均支持 `POST /memory`、`/memory/get`、`/memor
 
 团队版的 `mantis-hub memory-sync` 可通过机器名和工作目录同步五类受支持文件。冲突候选由 Owner 使用 `/memory/files/conflicts/*` 或对应的 MCP 工具预览及审批。数据库保留基础、观察和决策版本引用。 [团队文件同步验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-023-工作区文件同步与冲突审批)
 
-Owner 可通过 `POST /memory/files/pin` 或 MCP `memory_file_pin` 固定精确修订。SQLite 与 PostgreSQL SQL 024 共用 `POST /memory/files/retention`、MCP `prune_memory_files` 和 CLI `prune-memory-files`。命令默认预览。加 `-apply` 才清理过期文件修订，默认保留最新 50 版及 180 天内的版本。固定、冲突引用和删除边界一并保护。 [工作区文件保留验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-024-工作区文件版本保留)
+Owner 可通过 `POST /memory/files/pin` 或 MCP `memory_file_pin` 固定精确修订。 传入可选 `request_id` 后，可以用同一项目、机器、路径、版本和固定标记重试。响应返回首次确认，后续版本保护仍按当前设置生效。同键换参数返回 `CONFLICT`。SQLite 与 PostgreSQL SQL 024 共用 `POST /memory/files/retention`、MCP `prune_memory_files` 和 CLI `prune-memory-files`。命令默认预览。加 `-apply` 才清理过期文件修订，默认保留最新 50 版及 180 天内的版本。固定、冲突引用和删除边界一并保护。 [工作区文件保留验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-024-工作区文件版本保留)
 
 团队版可用 `prune-knowledge` 预览文件和图谱清理，加 `-apply` 才执行。图谱清理只处理项目绑定目录中超过保护期且无快照引用的对象。实际清理遇到活跃图谱读取、发布或备份时返回 409。参与操作的 Hub 与 PostgreSQL 备份程序需使用支持同一维护锁的版本。 [图谱清理验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-图谱清理与备份协调)
 

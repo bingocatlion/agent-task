@@ -21,44 +21,68 @@ func memoryFilePinKey(ref storage.MemoryRef) string {
 	return "memory-file-pin/" + strings.TrimPrefix(memoryRevisionKey(ref), "memory-revision/")
 }
 
+// PinRuntimeMemoryFile changes retention protection for callers without a request identifier.
 func (s *TenantStore) PinRuntimeMemoryFile(ctx context.Context, key storage.ProjectKey, bearer string, file storage.MemoryFileRef, pinned bool) error {
-	if !validRuntimeFile(key, file) || file.Version == 0 {
-		return runtimeFault("VALIDATION", "Supply a supported file path and an exact version.")
-	}
-	ref := file.Address()
-	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	_, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (struct{}, error) {
-		var empty struct{}
-		if _, err := s.authorizeFileMaintenance(ctx, tx, key, bearer); err != nil {
-			return empty, err
-		}
-		coordinate := memoryFilePinKey(ref)
-		prior, exists, err := record[storage.MemoryRef](ctx, tx.snapshot, coordinate)
-		if err != nil {
-			return empty, err
-		}
-		if exists && prior != ref {
-			return empty, ErrNodeIntegrity
-		}
-		if !pinned {
-			if exists {
-				tx.changes = append(tx.changes, Mutation{Key: coordinate, Delete: true})
-			}
-			return empty, nil
-		}
-		head, err := readMemoryHead(ctx, tx.snapshot, ref)
-		if err != nil {
-			return empty, err
-		}
-		if ref.Version <= head.Retired || ref.Version > head.Version || head.prunedRange(ref.Version) != nil {
-			return empty, runtimeFault("NOT_FOUND", "Memory file version was not found.")
-		}
-		if _, err := loadMemoryRevision(ctx, tx.snapshot, ref, head); err != nil || exists {
-			return empty, err
-		}
-		return empty, tx.put(coordinate, ref)
-	})
+	_, err := s.PinRuntimeMemoryFileWithReceipt(ctx, key, bearer, storage.MemoryFilePin{MemoryFileRef: file, Pinned: &pinned})
 	return err
+}
+
+// PinRuntimeMemoryFileWithReceipt commits the protection and acknowledgment at the same tenant root.
+func (s *TenantStore) PinRuntimeMemoryFileWithReceipt(ctx context.Context, key storage.ProjectKey, bearer string, in storage.MemoryFilePin) (storage.MemoryFilePin, error) {
+	if !validRuntimeFile(key, in.MemoryFileRef) || in.Version == 0 {
+		return storage.MemoryFilePin{}, runtimeFault("VALIDATION", "Supply a supported file path and an exact version.")
+	}
+	ref := in.Address()
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.MemoryFilePin, error) {
+		held, err := s.authorizeFileMaintenance(ctx, tx, key, bearer)
+		if err != nil {
+			return storage.MemoryFilePin{}, err
+		}
+		return in.Record(ctx, knowledgeReceipts{tx}, func() error {
+			if err := tx.setWorkspaceFilePin(ctx, ref, *in.Pinned); err != nil || in.RequestID == "" {
+				return err
+			}
+			if err := tx.event(&held.project, storage.RuntimeProjectEvent{Actor: held.actor.ID,
+				Kind: storage.MemoryFilePinEvent, Status: in.Status(), At: held.at}); err != nil {
+				return err
+			}
+			return tx.put("project/"+held.project.ID, held.project)
+		})
+	})
+	if in.RequestID != "" {
+		return out, reconcileRequestMutation(in.RequestID, err, "")
+	}
+	return out, err
+}
+
+// setWorkspaceFilePin preserves the visibility and identity checks used by retention.
+func (tx *runtimeMutation) setWorkspaceFilePin(ctx context.Context, ref storage.MemoryRef, pinned bool) error {
+	coordinate := memoryFilePinKey(ref)
+	prior, exists, err := record[storage.MemoryRef](ctx, tx.snapshot, coordinate)
+	if err != nil {
+		return err
+	}
+	if exists && prior != ref {
+		return ErrNodeIntegrity
+	}
+	if !pinned {
+		if exists {
+			tx.changes = append(tx.changes, Mutation{Key: coordinate, Delete: true})
+		}
+		return nil
+	}
+	head, err := readMemoryHead(ctx, tx.snapshot, ref)
+	if err != nil {
+		return err
+	}
+	if ref.Version <= head.Retired || ref.Version > head.Version || head.prunedRange(ref.Version) != nil {
+		return runtimeFault("NOT_FOUND", "Memory file version was not found.")
+	}
+	if _, err := loadMemoryRevision(ctx, tx.snapshot, ref, head); err != nil || exists {
+		return err
+	}
+	return tx.put(coordinate, ref)
 }
 
 func (s *TenantStore) authorizeFileMaintenance(ctx context.Context, tx *runtimeMutation, key storage.ProjectKey, bearer string) (heldTask, error) {

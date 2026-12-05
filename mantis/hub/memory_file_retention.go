@@ -81,5 +81,5 @@ func (s *PostgresRuntime) pinMemoryFile(ctx context.Context, actor Actor, in Mem
 	if _, err := validateMemoryFilePin(actor, in); err != nil {
 		return MemoryFilePinInput{}, err
 	}
-	return in, s.memoryFileRetention().PinRuntimeMemoryFile(ctx, s.projectKey(in.Project), actor.runtimeCredential, in.MemoryFileRef, *in.Pinned)
+	return s.memoryFileRetention().PinRuntimeMemoryFileWithReceipt(ctx, s.projectKey(in.Project), actor.runtimeCredential, in)
 }

@@ -155,7 +155,7 @@ func prepareMongoStage(image storage.RuntimeArchive) (mongoStagePlan, error) {
 		switch receipt.Kind {
 		case storage.DocumentWriteKind:
 			plan.documents.receipts++
-		case "memory-file-sync", "memory-file-resolve":
+		case "memory-file-sync", "memory-file-resolve", storage.MemoryFilePinKind:
 			plan.memory.files.receipts++
 		case storage.MemoryWriteKind, "memory-delete":
 			plan.memory.receipts++

@@ -10,7 +10,7 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
-const returnMemoryReceiptPredicate = `kind IN ('memory-delete','memory-file-sync','memory-file-resolve','` + storage.KnowledgeRetentionKind + `','` + storage.MemoryWriteKind + `')`
+const returnMemoryReceiptPredicate = `kind IN ('memory-delete','memory-file-sync','memory-file-resolve','` + storage.MemoryFilePinKind + `','` + storage.KnowledgeRetentionKind + `','` + storage.MemoryWriteKind + `')`
 
 var returnProtectedMemory = []protectedReturnProjection{
 	{"memory_entries", returnProjection{"memories", "project task_id scope owner key version body author created body_size",

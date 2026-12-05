@@ -58,6 +58,10 @@ func (k *archivedKnowledge) addKnowledgeReceipt(coordinate string, body []byte) 
 		if err := k.checkFileSyncReceipt(command, receipt.Body); err != nil {
 			return err
 		}
+	case storage.MemoryFilePinKind:
+		if err := storage.ValidateMemoryFilePinReceipt(command, receipt); err != nil {
+			return ErrNodeIntegrity
+		}
 	case "knowledge-retention":
 		if command.Principal != "@owner" {
 			return ErrNodeIntegrity

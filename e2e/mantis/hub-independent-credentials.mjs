@@ -889,7 +889,15 @@ async function verifyWorkspaceFileRetention(first, second) {
   assert.equal((await cli(first, ['prune-memory-files', '-project', project, '-file-keep-versions', '1', '-file-max-age-hours', '1'])).file_versions, 3);
   assert.equal((await prune(first, keep)).file_versions, 3);
   assert.equal((await read(second, file, 3)).version, 3, 'preview must preserve the candidate');
-  await pin(second, file, 7, true);
+  const delayedUnpin = { ...file, version: 7, pinned: false, request_id: 'original-unpin-version-seven' };
+  const { result: initialUnpin } = await mcpRequest(first, owner, 'tools/call', { name: 'memory_file_pin', arguments: delayedUnpin });
+  const expectedUnpin = { ...file, version: 7, pinned: false };
+  assert.deepEqual(initialUnpin.structuredContent.data, expectedUnpin);
+  const protect = { ...delayedUnpin, pinned: true, request_id: 'protect-version-seven' };
+  const protectedVersion = await call(second, '/memory/files/pin', 'POST', protect);
+  assert.deepEqual(protectedVersion, { ...expectedUnpin, pinned: true });
+  assert.deepEqual(await call(second, '/memory/files/pin', 'POST', delayedUnpin), expectedUnpin);
+  assert.equal((await call(first, '/memory/files/pin', 'POST', { ...delayedUnpin, pinned: true }, owner, 409)).code, 'CONFLICT');
   const firstBatch = await prune(first, { ...keep, limit: 1, apply: true });
   assert.equal(firstBatch.file_versions, 1);
   await read(second, file, 3, 404);
@@ -898,6 +906,8 @@ async function verifyWorkspaceFileRetention(first, second) {
   const concurrent = await Promise.all([prune(first, { ...keep, apply: true }), prune(second, { ...keep, apply: true })]);
   assert.deepEqual(concurrent.map(report => report.file_versions).sort(), [0, 2]);
   await read(first, file, 7, 404);
+  assert.deepEqual(await call(first, '/memory/files/pin', 'POST', protect), protectedVersion);
+  await read(second, file, 7, 404);
   await pin(second, file, 3, true, owner, 404);
   await pin(second, deleted, 2, true, owner, 404);
   const pendingDetails = await call(first, '/memory/files/conflicts/get', 'POST', { project, conflict_id: pending.conflict_id });
@@ -921,7 +931,7 @@ async function verifyWorkspaceFileRetention(first, second) {
   assert.equal((await read(second, file, 9)).body, offline.content);
   const { result } = await mcpRequest(first, owner, 'tools/call', { name: 'prune_memory_files', arguments: { project } });
   assert.equal(result.structuredContent.data.applied, false);
-  console.log('PostgreSQL file retention protected pins, recent versions, tombstones and conflict references, and approved a pruned offline base.');
+  console.log('PostgreSQL file retention protected pins, recent versions, tombstones and conflict references. REST replayed the original MCP unpin and the receipt for a pruned version.');
 }
 
 async function verifyTeamRuleSets(first, second) {

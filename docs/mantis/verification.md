@@ -459,6 +459,8 @@ PostgreSQL SQL 012 通过真实 CodeGraph 1.5.0、两进程、TLS 和共享加�
 
 `prepare_resume` 和 `POST /api/hub/v1/tasks/resume/prepare` 支持可选 `request_id`。客户端保存项目、任务和租约代次，断连后以原凭证重试。重放只返回当前有效且未消费的原票和到期时间。原签发命令只产生一次审计事件。 [恢复票据签发验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#恢复票据签发回执)
 
+Owner 使用 `memory_file_pin` 或 `POST /api/hub/v1/memory/files/pin` 时可以带 `request_id`。原确认可在固定状态改变后重放，已清理的文件版本仍保持已清理状态。项目事件记录固定操作，回执记录机器、路径及版本。 [工作区文件固定回执](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#工作区文件固定回执)
+
 ### Runner 事务出站与恢复
 
 2026-12-01（北京时间）。Hub/SQLite 在本机独立进程运行，执行平台通过真实原生终端 Runner 运行。Hub 构建 SHA-256 为 `3ee17cc9537746a42839a19bc7527caeb2988adea01bb65e929589b2d58a45dd`。SQLite 3.51.2 账本校验 SQL 22，迁移 SHA-256 为 `c927bb637d8bfa4462105c8d03ef98f8021baeac527900a67133965b930427e8`。

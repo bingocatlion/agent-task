@@ -37,6 +37,14 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** a replaced, consumed, expired or invalidated ticket returns `LEASE_LOST` when the Agent still has request access
 - **AND** supported transfers preserve the original request binding and enforce the destination lease state
 
+#### Scenario: Replay a workspace file protection change after a later update
+
+- **WHEN** an Owner retries pinning or unpinning a workspace file with the original request ID and exact revision coordinates
+- **THEN** Hub returns the first acknowledgment and preserves the current retention protection, including after the revision is pruned
+- **AND** changing the file, revision or protection flag under the same project and request ID returns `CONFLICT`
+- **AND** the protection change, project audit event and acknowledgment commit together
+- **AND** supported storage transfers preserve the acknowledgment and current protection
+
 #### Scenario: Replay a repository binding by canonical coordinates
 
 - **WHEN** an Owner retries a committed repository link with the original request ID and equivalent Git remote and OpenSpec root

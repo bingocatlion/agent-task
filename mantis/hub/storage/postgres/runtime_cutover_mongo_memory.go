@@ -26,7 +26,7 @@ func mongoStageMemoryReceipts(image storage.RuntimeArchive) (mongoStageProjectio
 	var rows [][]any
 	for _, receipt := range image.KnowledgeReceipts {
 		switch receipt.Kind {
-		case storage.DocumentWriteKind, "memory-file-sync", "memory-file-resolve", storage.KnowledgeRetentionKind:
+		case storage.DocumentWriteKind, "memory-file-sync", "memory-file-resolve", storage.MemoryFilePinKind, storage.KnowledgeRetentionKind:
 			continue
 		case storage.MemoryWriteKind, "memory-delete":
 			if len(image.MemoryTables) == 0 || receipt.Receipt.CredentialFingerprint != "" {

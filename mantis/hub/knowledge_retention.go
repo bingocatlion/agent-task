@@ -12,10 +12,7 @@ import (
 	"mantis.local/mantis/hub/storage/sqlite"
 )
 
-type MemoryFilePinInput struct {
-	MemoryFileRef
-	Pinned *bool `json:"pinned"`
-}
+type MemoryFilePinInput = storage.MemoryFilePin
 
 func validateMemoryFilePin(actor Actor, in MemoryFilePinInput) (MemoryRef, error) {
 	ref, err := memoryFileReference(actor, in.MemoryFileRef)
@@ -28,27 +25,36 @@ func validateMemoryFilePin(actor Actor, in MemoryFilePinInput) (MemoryRef, error
 	if in.Version <= 0 || in.Pinned == nil {
 		return MemoryRef{}, fault("VALIDATION", "Supply an exact file version and a pinned flag.")
 	}
-	return ref, nil
+	return ref, validateOptionalCommandRequestID(in.RequestID)
 }
 
+// PinMemoryFile records the original Owner acknowledgment with the protection change.
 func (s *Store) PinMemoryFile(ctx context.Context, actor Actor, in MemoryFilePinInput) (MemoryFilePinInput, error) {
 	ref, err := validateMemoryFilePin(actor, in)
 	if err != nil {
 		return MemoryFilePinInput{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (MemoryFilePinInput, error) {
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (MemoryFilePinInput, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return MemoryFilePinInput{}, err
 		}
-		if *in.Pinned {
-			if _, err := s.readVisibleMemory(ctx, tx, ref); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return MemoryFilePinInput{}, fault("NOT_FOUND", "Memory file version was not found.")
+		return in.Record(ctx, sqlite.Receipts(tx), func() error {
+			if *in.Pinned {
+				if _, err := s.readVisibleMemory(ctx, tx, ref); err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						return fault("NOT_FOUND", "Memory file version was not found.")
+					}
+					return err
 				}
-				return MemoryFilePinInput{}, err
 			}
-		}
-		return in, sqlite.SetMemoryFilePin(ctx, tx, ref, *in.Pinned)
+			if err := sqlite.SetMemoryFilePin(ctx, tx, ref, *in.Pinned); err != nil {
+				return err
+			}
+			if in.RequestID != "" {
+				return event(ctx, tx, in.Project, "", actor.ID, storage.MemoryFilePinEvent, in.Status(), s.now().UnixMilli())
+			}
+			return nil
+		})
 	})
 }
 

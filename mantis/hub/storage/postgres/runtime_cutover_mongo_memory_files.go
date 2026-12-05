@@ -20,11 +20,17 @@ type mongoMemoryFiles struct {
 func mongoStageMemoryFileReceipts(image storage.RuntimeArchive) (mongoStageProjection, error) {
 	var rows [][]any
 	for _, receipt := range image.KnowledgeReceipts {
-		if receipt.Kind != "memory-file-sync" && receipt.Kind != "memory-file-resolve" {
+		switch receipt.Kind {
+		case storage.MemoryFilePinKind:
+			if err := storage.ValidateMemoryFilePinReceipt(receipt.CommandKey, receipt.Receipt); err != nil {
+				return mongoStageProjection{}, err
+			}
+		case "memory-file-sync", "memory-file-resolve":
+			if len(image.MemoryTables) == 0 || receipt.Principal != "owner" || receipt.Receipt.CredentialFingerprint != "" {
+				return mongoStageProjection{}, errors.New("invalid MongoDB file sync receipt projection")
+			}
+		default:
 			continue
-		}
-		if len(image.MemoryTables) == 0 || receipt.Principal != "owner" || receipt.Receipt.CredentialFingerprint != "" {
-			return mongoStageProjection{}, errors.New("invalid MongoDB file sync receipt projection")
 		}
 		rows = append(rows, scyllaReceiptRow(image.Tenant, receipt.CommandKey, receipt.Receipt))
 	}

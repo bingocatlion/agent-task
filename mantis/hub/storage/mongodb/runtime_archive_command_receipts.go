@@ -57,7 +57,7 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 		return collectArchiveRow(raw, rows.documentReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.MemoryWriteKind, memoryDeleteKind:
 		return collectArchiveRow(raw, rows.memoryReceipts, func(row taskResultReceipt) receiptID { return row.ID })
-	case memoryFileSyncKind, memoryFileResolveKind:
+	case memoryFileSyncKind, memoryFileResolveKind, storage.MemoryFilePinKind:
 		return collectArchiveRow(raw, rows.memoryFileReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.KnowledgeRetentionKind:
 		return collectArchiveRow(raw, rows.retentionReceipts, func(row taskResultReceipt) receiptID { return row.ID })

@@ -18,21 +18,31 @@ const (
 	maxFileRetentionBatch    = 1000
 )
 
-// PinRuntimeMemoryFile protects a specific visible backup revision from physical pruning.
+// PinRuntimeMemoryFile changes retention protection for callers without a request identifier.
 func (s *Store) PinRuntimeMemoryFile(ctx context.Context, key storage.ProjectKey, token string, file storage.MemoryFileRef, pinned bool) error {
-	if !validMemoryFile(key, file) || file.Version <= 0 {
-		return fault("VALIDATION", "Supply a supported file path and an exact version.")
+	_, err := s.PinRuntimeMemoryFileWithReceipt(ctx, key, token, storage.MemoryFilePin{MemoryFileRef: file, Pinned: &pinned})
+	return err
+}
+
+// PinRuntimeMemoryFileWithReceipt checks the Owner in the transaction that changes protection.
+func (s *Store) PinRuntimeMemoryFileWithReceipt(ctx context.Context, key storage.ProjectKey, token string, in storage.MemoryFilePin) (storage.MemoryFilePin, error) {
+	if !validMemoryFile(key, in.MemoryFileRef) || in.Version <= 0 {
+		return storage.MemoryFilePin{}, fault("VALIDATION", "Supply a supported file path and an exact version.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	_, err := runTenantMutation(ctx, s, keyForProject(key), "", func(ctx context.Context) (bool, error) {
+	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.MemoryFilePin, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
-			return false, err
+			return storage.MemoryFilePin{}, err
 		}
-		id := memoryRevisionID{Memory: memoryKey(project.ID, file.Address()), Version: file.Version}
-		return s.setWorkspaceFilePin(ctx, project, actor.ID, id, pinned)
+		id := memoryRevisionID{Memory: memoryKey(project.ID, in.Address()), Version: in.Version}
+		return in.Record(ctx, credentialReceipts{s, key.Tenant}, func() error {
+			if _, err := s.setWorkspaceFilePin(ctx, project, actor.ID, id, *in.Pinned); err != nil || in.RequestID == "" {
+				return err
+			}
+			return s.appendLeaseEvent(ctx, &project, "", actor.ID, storage.MemoryFilePinEvent, in.Status())
+		})
 	})
-	return err
 }
 
 // setWorkspaceFilePin checks visibility under the same project fence used for pruning.

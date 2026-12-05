@@ -4,8 +4,11 @@ package scylladb
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"maps"
+	"runtime"
 	"slices"
+	"sync"
 )
 
 type batchNodeReader interface {
@@ -121,20 +124,69 @@ func (s Snapshot) prefetchPinnedKeys(ctx context.Context, keys []string, expand 
 		if len(missing) == 0 {
 			break
 		}
-		bodies, err := reader.readNodes(ctx, s.tenant, slices.Collect(maps.Keys(missing)))
+		refs := slices.Collect(maps.Keys(missing))
+		bodies, err := reader.readNodes(ctx, s.tenant, refs)
 		if err != nil {
 			return err
 		}
-		if len(bodies) != len(missing) {
-			return ErrNodeIntegrity
+		if err := verifyPrefetchedNodes(ctx, refs, bodies, s.verifiedNodes); err != nil {
+			return err
 		}
-		for ref := range missing {
+	}
+	return nil
+}
+
+// Each parallel chunk validates enough nodes to amortize goroutine scheduling.
+const prefetchedNodeDecodeChunk = 256
+
+// Cap per-snapshot decoding concurrency while leaving capacity for transport and writes.
+const maxPrefetchedNodeDecoders = 4
+
+// verifyPrefetchedNodes checks the exact response before extending the pinned cache.
+func verifyPrefetchedNodes(ctx context.Context, refs []string, bodies map[string][]byte, verified map[string]treeNode) error {
+	if len(bodies) != len(refs) {
+		return ErrNodeIntegrity
+	}
+	decoded := make([]treeNode, len(refs))
+	decode := func(start, stop int) error {
+		for i := start; i < stop; i++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			ref := refs[i]
 			node, err := decodeTreeNode(ref, bodies[ref])
 			if err != nil {
 				return err
 			}
-			s.verifiedNodes[ref] = node
+			decoded[i] = node
 		}
+		return nil
+	}
+	workers := min(maxPrefetchedNodeDecoders, runtime.GOMAXPROCS(0), len(refs)/prefetchedNodeDecodeChunk)
+	if workers <= 1 {
+		if err := decode(0, len(refs)); err != nil {
+			return err
+		}
+	} else {
+		var group sync.WaitGroup
+		failures := make([]error, workers)
+		for worker := range workers {
+			group.Go(func() {
+				start := worker * len(refs) / workers
+				stop := (worker + 1) * len(refs) / workers
+				failures[worker] = decode(start, stop)
+			})
+		}
+		group.Wait()
+		if err := errors.Join(failures...); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for index, ref := range refs {
+		verified[ref] = decoded[index]
 	}
 	return nil
 }

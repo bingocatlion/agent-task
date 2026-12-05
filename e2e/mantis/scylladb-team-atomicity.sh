@@ -6,18 +6,24 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 mode=${1:-}
 case "$mode" in
   ''|--storage-contract) ;;
-  --compare-hotspot)
+  --compare-hotspot|--compare-native-hotspot)
     if [[ $# != 3 || ! -f "$2" || ! -x "$2" || ! -d "$3" ]]; then
-      printf 'Usage: %s --compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY\n' "$0" >&2
+      printf 'Usage: %s %s LINUX_BASELINE_BINARY REPORT_DIRECTORY\n' "$0" "$mode" >&2
       exit 2
     fi
-    command -v jq >/dev/null
+    if [[ "$mode" == --compare-hotspot ]]; then
+      command -v jq >/dev/null
+      suffix=json
+    else
+      suffix=log
+    fi
     baseline=$(cd "$(dirname "$2")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$2")")
     report_dir=$(cd "$3" && pwd -P)
     compare_order=(baseline-a candidate-a candidate-b baseline-b)
     for trial in "${compare_order[@]}"; do
-      if [[ -e "$report_dir/$trial.json" || -L "$report_dir/$trial.json" ]]; then
-        printf 'Report already exists: %s\n' "$report_dir/$trial.json" >&2
+      report="$report_dir/$trial.$suffix"
+      if [[ -e "$report" || -L "$report" ]]; then
+        printf 'Report already exists: %s\n' "$report" >&2
         exit 2
       fi
     done
@@ -27,13 +33,14 @@ case "$mode" in
     test -f "$web_dir/index.html"
     : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
     ;;
-  *) printf 'Usage: %s [--storage-contract|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--storage-contract|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
 esac
 work=$(mktemp -d /tmp/mantis-scylla-atomicity.XXXXXX)
 work=$(cd "$work" && pwd -P)
 network=$(basename "$work")
 image=scylladb/scylla:2025.1.17
 containers=()
+addresses=()
 network_created=false
 browser_network=
 
@@ -61,7 +68,7 @@ case "$(docker info --format '{{.Architecture}}')" in
   x86_64|amd64) arch=amd64 ;;
   *) printf 'Unsupported Docker host architecture\n' >&2; exit 1 ;;
 esac
-if [[ -n "$mode" ]]; then
+if [[ -n "$mode" && "$mode" != --compare-native-hotspot ]]; then
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" build -o "$work/mantis-hub" ./cmd/mantis-hub
 else
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" test -c -tags=scylladb_integration \
@@ -102,8 +109,10 @@ for rack in 1 2 3; do
     --reactor-backend=epoll --endpoint-snitch GossipingPropertyFileSnitch \
     ${seeds[@]+"${seeds[@]}"} >/dev/null
   containers+=("$name")
+  address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
+  addresses+=("$address")
   if [[ -z "$seed_ip" ]]; then
-    seed_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
+    seed_ip=$address
   fi
   ready=false
   for ((attempt = 0; attempt < 30; attempt++)); do
@@ -130,11 +139,16 @@ team_env=(
 
 run_storage_contract() {
   local binary=$1 keyspace=$2 report=$3 hotspot=$4 result=0
+  local metric_hosts=''
+  if [[ "$hotspot" == 1 ]]; then
+    metric_hosts=$(IFS=,; printf '%s' "${addresses[*]}")
+  fi
   docker run --rm --network "$network" \
     -v "$binary:/fixture/mantis-hub:ro" -v "$work/ca.crt:/fixture/ca.crt:ro" \
     -v "$root/e2e/mantis/storage-contract.mjs:/fixture/storage-contract.mjs:ro" \
     "${team_env[@]}" -e MANTIS_SCYLLADB_KEYSPACE="$keyspace" \
     -e MANTIS_SCYLLADB_HTTP_HOTSPOT="$hotspot" \
+    -e MANTIS_SCYLLADB_METRICS_HOSTS="$metric_hosts" \
     node:22-bookworm-slim node /fixture/storage-contract.mjs --scylladb-team /fixture/mantis-hub \
     > "$work/storage-contract.json" || result=$?
   cat "$work/storage-contract.json" || return 2
@@ -211,8 +225,36 @@ run_suite() {
     -e MANTIS_SCYLLADB_TEST_TEAM_TLS_NAME=mantis-scylla-fixture \
     -e MANTIS_SCYLLADB_TEST_TEAM_CA_FILE=/mantis-test-ca.crt \
     -e MANTIS_SCYLLADB_TEST_REPLICA_GATE="${2:-}" \
-    "${containers[0]}" /mantis-atomicity.test -test.run "$1" -test.v -test.timeout="${3:-2m}"
+    "${containers[0]}" "${4:-/mantis-atomicity.test}" -test.run "$1" -test.v -test.timeout="${3:-2m}"
 }
+
+if [[ "$mode" == --compare-native-hotspot ]]; then
+  docker cp "$baseline" "${containers[0]}:/mantis-control.test"
+  baseline_sha=$(openssl dgst -sha256 -r "$baseline" | awk '{print $1}')
+  candidate_sha=$(openssl dgst -sha256 -r "$work/atomicity.test" | awk '{print $1}')
+  for trial in "${compare_order[@]}"; do
+    test_binary=/mantis-atomicity.test
+    binary_sha=$candidate_sha
+    if [[ "$trial" == baseline-* ]]; then
+      test_binary=/mantis-control.test
+      binary_sha=$baseline_sha
+    fi
+    report="$report_dir/$trial.log"
+    if ! (
+      set -o noclobber
+      umask 077
+      {
+        printf 'trial=%s binary_sha256=%s\n' "$trial" "$binary_sha"
+        run_suite '^TestLiveScylla(Quiet|Hot)TenantWriteSample$' '' 3m "$test_binary"
+      } > "$report" 2>&1
+    ); then
+      if [[ -f "$report" ]]; then cat -- "$report"; fi
+      exit 1
+    fi
+    cat -- "$report"
+  done
+  exit 0
+fi
 
 if [[ "${MANTIS_SCYLLADB_TEST_BOARD:-}" == only ]]; then
   run_suite '^TestLiveScyllaBoardTenThousandTasks$' '' 5m30s

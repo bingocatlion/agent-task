@@ -4,6 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { isIPv4 } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -100,6 +101,42 @@ async function readiness() {
   storageIdentity = first;
 }
 
+const scyllaCoordinatorMetrics = {
+  operations: 'scylla_storage_proxy_coordinator_cas_total_operations',
+  reads: 'scylla_storage_proxy_coordinator_cas_read_latency_count',
+  writes: 'scylla_storage_proxy_coordinator_cas_write_latency_count',
+};
+
+async function scyllaCoordinatorCounters(hosts) {
+  assert.equal(hosts.length, 3, 'ScyllaDB RF3 metrics must include all three fixture members');
+  assert.equal(new Set(hosts).size, hosts.length, 'ScyllaDB metric hosts must be distinct');
+  assert.ok(hosts.every(isIPv4), 'ScyllaDB metric hosts must be fixture IP addresses');
+  return Promise.all(hosts.map(async host => {
+    const response = await fetch(`http://${host}:9180/metrics`, { signal: AbortSignal.timeout(5000) });
+    assert.equal(response.status, 200, 'Read the ScyllaDB coordinator metrics');
+    const lines = (await response.text()).split('\n');
+    return Object.fromEntries(Object.entries(scyllaCoordinatorMetrics).map(([key, metric]) => {
+      const pattern = new RegExp(`^${metric}(?:\\{[^}]*\\})?\\s+(\\S+)$`);
+      const values = lines.flatMap(line => {
+        const match = pattern.exec(line);
+        return match ? [Number(match[1])] : [];
+      });
+      assert.ok(values.length && values.every(value => Number.isSafeInteger(value) && value >= 0), `Missing or invalid ${metric}`);
+      return [key, values.reduce((total, value) => total + value, 0)];
+    }));
+  }));
+}
+
+function scyllaCoordinatorDeltas(before, after) {
+  const totals = { observed_nodes: before.length };
+  for (const key of Object.keys(scyllaCoordinatorMetrics)) {
+    const deltas = before.map((start, index) => after[index][key] - start[key]);
+    assert.ok(deltas.every(delta => Number.isSafeInteger(delta) && delta >= 0), `ScyllaDB ${key} counter changed discontinuously`);
+    totals[key] = deltas.reduce((total, delta) => total + delta, 0);
+  }
+  return totals;
+}
+
 async function measureScyllaHotspot() {
   const agents = 20;
   const writes = 4;
@@ -111,6 +148,8 @@ async function measureScyllaHotspot() {
     const agent = await at(index % endpoints.length)('/agents', { project, name: 'Capacity ' + index, scope: 'write' });
     tokens.push(agent.token);
   }
+  const metricsHosts = process.env.MANTIS_SCYLLADB_METRICS_HOSTS?.split(',').filter(Boolean) ?? [];
+  const before = metricsHosts.length ? await scyllaCoordinatorCounters(metricsHosts) : null;
   const samples = [];
   await Promise.all(tokens.map(async (token, index) => {
     const node = index % endpoints.length;
@@ -130,6 +169,7 @@ async function measureScyllaHotspot() {
       samples.push({ index, node, input, id, fault, elapsed: performance.now() - begin });
     }
   }));
+  const afterWrites = before ? await scyllaCoordinatorCounters(metricsHosts) : null;
   const counts = samples.reduce((out, sample) => {
     if (sample.fault) out.set(sample.fault, (out.get(sample.fault) ?? 0) + 1);
     return out;
@@ -141,6 +181,7 @@ async function measureScyllaHotspot() {
     acknowledged: durations.length, p95_ms: p95 === undefined ? null : Number(p95.toFixed(2)), gate_ms: 50,
     faults: Object.fromEntries(counts), committed: 0, replayed: 0, passed: false,
   };
+  if (before) writeCapacity.coordinator_cas = scyllaCoordinatorDeltas(before, afterWrites);
 
   // Capture the published state before any replay can affect an uncommitted request.
   const [board, events] = await Promise.all([

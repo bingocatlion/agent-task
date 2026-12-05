@@ -6109,3 +6109,18 @@ DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c1
 | 项目事件 | 两个项目共十条预期事件，原回执重放未追加事件。 |
 
 复验入口为 `TestLiveScyllaTenantReconcilesAuthorityCommandsAfterHeadAdvances`。同轮另有传输鉴权、知识权限与计划导入三个原生回归通过。三成员 TLS、RF3 的双 Hub HTTP 合同 7 通过、0 失败、0 跳过。`e2e/mantis/scylladb-runtime.sh` 在单节点真库通过双 Hub 的项目创建、Agent 凭证、项目授权和停用 REST 与 MCP 回执复验。Go 全量测试、构建、vet、存储竞态及带集成标签的变更 lint 通过。
+
+## ScyllaDB 同分桶条件批次容量复验
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17、CQL 004、同机三成员 TLS、RF3。当前暂存窗口内，同分桶的最多四条小对象条件插入可以合成一个 CQL 批次。任何已存在对象都会拒绝整批，逐条条件回退可补齐缺失对象。真库确认原有对象的写入代次和创建时间保持，发布前继续逐字节核对 quorum 回读结果。 [ScyllaDB 条件批次限制](https://docs.scylladb.com/manual/branch-2025.1/features/lwt.html)
+
+| 样本 | p95（ms） | CAS 总次数 | CAS 读 | CAS 写 |
+| --- | ---: | ---: | ---: | ---: |
+| 基线 A | 925.81 | 4,644 | 445 | 4,199 |
+| 候选 A | 829.09 | 3,954 | 453 | 3,501 |
+| 候选 B | 924.73 | 3,744 | 443 | 3,301 |
+| 基线 B | 781.42 | 4,716 | 461 | 4,255 |
+
+四轮各由 20 个 Agent 经两个独立 Hub 提交 80 笔。各轮直接确认、持久任务及对端重放均为 80，七项共享 HTTP 合同通过、0 失败、0 跳过。计数来自三个协调器的采样窗口。配对 CAS 写入分别减少 698 和 954 次，约 17% 和 22%。采用合批以减少协调器写入。两轮 p95 一降一升，仍高于 50 ms。生产跨主机拓扑与热点容量门禁继续跟踪。
+
+复验入口为 `TestLiveScyllaTenantConditionalNodeBatchRetainsExistingIncarnations` 和 `e2e/mantis/scylladb-team-atomicity.sh --compare-hotspot <基线构建> <报告目录>`。基线二进制 SHA-256 为 `6a73cde6cadec28be867349704f42d87ee4110212353e404a09d674a29fc093e`，候选为 `71602ee27fb3db1a0c1e1abb691da53bdfc8c2d5facb8d46f1c8375ac93b1522`。

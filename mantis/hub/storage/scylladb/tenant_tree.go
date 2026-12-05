@@ -293,8 +293,13 @@ func (t nodeTree) persistBatch(ctx context.Context, refs []string) error {
 
 // persistQuorumBatch writes independent immutable objects, then verifies all
 // their exact bytes at quorum before the tenant root can be published.
+type conditionalNodeBatchWriter interface {
+	insertNodeGroup(context.Context, string, []string, map[string][]byte) (bool, error)
+}
+
 func (t nodeTree) persistQuorumBatch(ctx context.Context, refs []string, reader batchNodeReader) error {
 	db, tenant := t.snapshot.store.db, t.snapshot.tenant
+	batchWriter, _ := db.(conditionalNodeBatchWriter)
 	partitions := make(map[int][]int, len(refs))
 	for i, ref := range refs {
 		bucket, err := bucketFor(ref)
@@ -309,9 +314,22 @@ func (t nodeTree) persistQuorumBatch(ctx context.Context, refs []string, reader 
 	// state even when their clustering keys differ.
 	for _, indices := range partitions {
 		writes.Go(func() {
-			for _, i := range indices {
-				ref := refs[i]
-				failures[i] = db.insertNode(ctx, tenant, ref, t.staged[ref])
+			for group := range slices.Chunk(indices, 4) {
+				if batchWriter != nil && len(group) > 1 {
+					var groupedRefs []string
+					for _, i := range group {
+						groupedRefs = append(groupedRefs, refs[i])
+					}
+					if applied, err := batchWriter.insertNodeGroup(ctx, tenant, groupedRefs, t.staged); err == nil && applied {
+						continue
+					}
+					// An existing row rejects the entire batch. Individual
+					// conditional inserts can supply the missing rows safely.
+				}
+				for _, i := range group {
+					ref := refs[i]
+					failures[i] = db.insertNode(ctx, tenant, ref, t.staged[ref])
+				}
 			}
 		})
 	}

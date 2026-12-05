@@ -184,12 +184,49 @@ func (db *cqlCatalog) insertNode(ctx context.Context, tenant, ref string, body [
 	if err != nil {
 		return err
 	}
-	statement := `INSERT INTO ` + db.keyspace() + `.immutable_nodes (tenant_id, bucket, node_ref, content_sha256, body, created_at, incarnation) VALUES (?, ?, ?, ?, ?, toTimestamp(now()), ?) IF NOT EXISTS`
-	_, err = db.executeCAS(ctx, statement, tenant, bucket, ref, ref, body, "node_"+rand.Text())
+	_, err = db.executeCAS(ctx, db.insertNodeStatement(), tenant, bucket, ref, ref, body, "node_"+rand.Text())
 	if err != nil {
 		return probeError(ctx, "ScyllaDB tenant node staging result was not confirmed")
 	}
 	return nil
+}
+
+func (db *cqlCatalog) insertNodeStatement() string {
+	return `INSERT INTO ` + db.keyspace() + `.immutable_nodes (tenant_id, bucket, node_ref, content_sha256, body, created_at, incarnation) VALUES (?, ?, ?, ?, ?, toTimestamp(now()), ?) IF NOT EXISTS`
+}
+
+func (db *cqlCatalog) insertNodeGroup(ctx context.Context, tenant string, refs []string, bodies map[string][]byte) (bool, error) {
+	if len(refs) < 2 {
+		return false, nil
+	}
+	bucket, err := bucketFor(refs[0])
+	if err != nil {
+		return false, err
+	}
+	var size int
+	for _, ref := range refs {
+		actual, err := bucketFor(ref)
+		if err != nil || actual != bucket {
+			return false, ErrNodeIntegrity
+		}
+		size += len(bodies[ref])
+	}
+	// Keep large encrypted objects on the existing single-row path.
+	if size > 32<<10 {
+		return false, nil
+	}
+	batch := db.session.BatchWithContext(ctx, gocql.LoggedBatch).
+		SerialConsistency(gocql.LocalSerial).DefaultTimestamp(false).RetryPolicy(&gocql.SimpleRetryPolicy{NumRetries: 0})
+	batch.SetConsistency(gocql.LocalQuorum)
+	statement := db.insertNodeStatement()
+	for _, ref := range refs {
+		batch.Query(statement, tenant, bucket, ref, ref, bodies[ref], "node_"+rand.Text())
+	}
+	applied, iter, err := db.session.MapExecuteBatchCAS(batch, make(map[string]any))
+	if iter != nil {
+		err = errors.Join(err, iter.Close())
+	}
+	return applied, err
 }
 
 func (db *cqlCatalog) visitTenantNodes(ctx context.Context, tenant string, visit func(string, time.Time) error) error {

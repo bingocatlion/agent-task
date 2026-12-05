@@ -6,6 +6,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -16,6 +17,35 @@ import (
 	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
 )
+
+type runnerCommitLoss struct {
+	transactionStarter
+	afterCommit func()
+}
+
+func (s runnerCommitLoss) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+	tx, err := s.transactionStarter.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return runnerLostCommitTx{Tx: tx, afterCommit: s.afterCommit}, nil
+}
+
+type runnerLostCommitTx struct {
+	pgx.Tx
+	afterCommit func()
+}
+
+// Commit injects reply loss before or after committing the real PostgreSQL transaction.
+func (tx runnerLostCommitTx) Commit(ctx context.Context) error {
+	if tx.afterCommit != nil {
+		if err := tx.Tx.Commit(ctx); err != nil {
+			return err
+		}
+		tx.afterCommit()
+	}
+	return io.ErrUnexpectedEOF
+}
 
 func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
@@ -108,11 +138,29 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 		!slices.Equal(controls.History, automatic.History[:runnerControlVersion]) {
 		t.Fatal("SQL 014 did not preserve the SQL 013 migration history")
 	}
+	previous.scripts = a.scripts[:legacyRuleReceiptVersion]
+	prior, err := previous.Migrate(ctx)
+	check(err)
 	current, err := a.Migrate(ctx)
 	check(err)
-	if current.Version != latestSchemaVersion ||
-		!slices.Equal(automatic.History, current.History[:runnerAutomaticVersion]) {
-		t.Fatal("The current runtime upgrade did not preserve the SQL 014 migration history")
+	if current.Version != runnerTerminalEvidenceVersion || len(current.Recorded) != 1 ||
+		!slices.Equal(automatic.History, prior.History[:runnerAutomaticVersion]) ||
+		!slices.Equal(prior.History, current.History[:legacyRuleReceiptVersion]) {
+		t.Fatal("The terminal evidence migration changed the history through SQL 055")
+	}
+	_, err = a.pool.Exec(ctx, `ALTER TABLE mantis.runner_dispatches DROP CONSTRAINT runner_terminal_evidence_digest,
+		ADD CONSTRAINT runner_terminal_evidence_digest CHECK (true)`)
+	check(err)
+	if _, err := b.Audit(ctx); err == nil || !strings.Contains(err.Error(), "Runner terminal evidence differs from the migration catalog") {
+		t.Fatalf("audit accepted drift in the terminal evidence constraint: %v", err)
+	}
+	_, err = a.pool.Exec(ctx, `ALTER TABLE mantis.runner_dispatches DROP CONSTRAINT runner_terminal_evidence_digest,
+		ADD CONSTRAINT runner_terminal_evidence_digest CHECK (octet_length(result_evidence_sha256) = 32)`)
+	check(err)
+	audited, err := b.Audit(ctx)
+	check(err)
+	if !slices.Equal(audited.History, current.History) {
+		t.Fatal("The migration audit changed the ledger")
 	}
 	put, err := a.RunnerDispatches().PutRunnerBinding(ctx, key, owner, storage.DispatchBinding{Project: key.Project,
 		BaseURL: "https://runner-fixture.invalid", PlatformProject: "sandbox", WorkflowID: "verify", RunnerID: "runner-a", Enabled: true})
@@ -216,11 +264,47 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	check(err)
 	_, err = b.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, storage.RunnerObservation{RunID: "wrong-run", Status: "succeeded", Evidence: "wrong"})
 	want(err, "CONFLICT")
-	settled, err := b.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, storage.RunnerObservation{RunID: "run-a", Status: "succeeded", Evidence: "Verified execution result"})
+	result := storage.RunnerObservation{RunID: "run-a", Status: "succeeded", Evidence: "Verified execution result"}
+	before, err = a.SnapshotRuntimeProject(ctx, key, owner)
+	check(err)
+	exec(`ALTER TABLE mantis.runner_dispatches ADD CONSTRAINT reject_terminal_digest
+		CHECK (result_evidence_sha256 IS NULL) NOT VALID`)
+	if _, err := b.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, result); err == nil {
+		t.Fatal("Runner settlement survived the rejected digest")
+	}
+	exec(`ALTER TABLE mantis.runner_dispatches DROP CONSTRAINT reject_terminal_digest`)
+	unconfirmed, err := b.observeRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: b.pool}, ref, leaseB.ClaimID, result)
+	want(err, "COMMIT_UNKNOWN")
+	if unconfirmed.TaskID != "" {
+		t.Fatal("An uncommitted Runner reply exposed a terminal result")
+	}
+	after, err = a.SnapshotRuntimeProject(ctx, key, owner)
+	check(err)
+	var outbox bool
+	check(a.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.runner_dispatch_outbox
+		WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3)`, key.Tenant, key.Project, ref.RequestID).Scan(&outbox))
+	if after.Cursor != before.Cursor || !outbox {
+		t.Fatal("Rejected terminal settlements changed the cursor or consumed the outbox")
+	}
+	settled, err := b.observeRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: b.pool, afterCommit: func() {
+		current, err := a.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: first, Credential: owner})
+		check(err)
+		if current.Status != "review" || len(current.Notes) != 1 || current.Notes[0].Body != result.Evidence {
+			t.Fatal("The peer did not observe the committed result before the reply was lost")
+		}
+	}}, ref, leaseB.ClaimID, result)
 	check(err)
 	if settled.Status != "succeeded" || settled.ReleasePending {
 		t.Fatalf("execution did not settle: %+v", settled)
 	}
+	_, err = a.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, storage.RunnerObservation{RunID: "run-a", Status: "succeeded", Evidence: "Different execution result"})
+	want(err, "CONFLICT")
+	recovered, err := a.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, result)
+	check(err)
+	if recovered.Key != settled.Key || recovered.Status != settled.Status {
+		t.Fatal("Cross-pool replay did not recover the original result")
+	}
+	t.Log("PostgreSQL recovered the committed terminal result after reply loss, rejected changed evidence and rolled back a rejected digest")
 	task, err := a.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: first, Credential: owner})
 	check(err)
 	if task.Status != "review" || task.Revision != 1 || task.Attempt != 1 || len(task.Notes) != 1 || task.Notes[0].Kind != "runner_result" {

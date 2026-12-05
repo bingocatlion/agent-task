@@ -50,17 +50,18 @@ type runtimeRunnerDispatch struct {
 	generation                     int64
 	autoPolicyVersion              int64
 	sqliteCutover                  bool
+	resultEvidenceDigest           []byte
 }
 
 func loadRunnerDispatch(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef) (runtimeRunnerDispatch, error) {
 	var d runtimeRunnerDispatch
 	var target []byte
 	err := tx.QueryRow(ctx, `SELECT d.task_id,d.attempt,t.title,d.lease_generation,d.agent_id,d.credential_digest,d.fingerprint,
-		COALESCE(d.dispatch_key,''),d.target,d.execution_input,d.input_digest,d.run_id,d.status,d.release_pending,d.cancel_requested,d.automatic,d.auto_policy_version,d.sqlite_cutover
+		COALESCE(d.dispatch_key,''),d.target,d.execution_input,d.input_digest,d.run_id,d.status,d.release_pending,d.cancel_requested,d.automatic,d.auto_policy_version,d.sqlite_cutover,d.result_evidence_sha256
 		FROM mantis.runner_dispatches d JOIN mantis.tasks t ON (t.tenant_id,t.project_id,t.id)=(d.tenant_id,d.project_id,d.task_id)
 		WHERE d.tenant_id=$1 AND d.project_id=$2 AND d.request_id=$3`, ref.Tenant, ref.Project, ref.RequestID).
 		Scan(&d.TaskID, &d.Attempt, &d.Title, &d.generation, &d.agent, &d.credential, &d.fingerprint,
-			&d.Key, &target, &d.Input, &d.InputDigest, &d.RunID, &d.Status, &d.ReleasePending, &d.CancelRequested, &d.Automatic, &d.autoPolicyVersion, &d.sqliteCutover)
+			&d.Key, &target, &d.Input, &d.InputDigest, &d.RunID, &d.Status, &d.ReleasePending, &d.CancelRequested, &d.Automatic, &d.autoPolicyVersion, &d.sqliteCutover, &d.resultEvidenceDigest)
 	if err != nil {
 		return d, err
 	}

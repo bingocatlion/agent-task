@@ -41,13 +41,13 @@ func claimFault(code, msg string) error { return &storage.TaskClaimError{Code: c
 
 func credentialDigest(secret string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(secret))) }
 
-func taskCommand(ctx context.Context, pool *pgxpool.Pool, body func(pgx.Tx) error) error {
-	return taskCommandWithIsolation(ctx, pool, pgx.ReadCommitted, body)
+func taskCommand(ctx context.Context, database transactionStarter, body func(pgx.Tx) error) error {
+	return taskCommandWithIsolation(ctx, database, pgx.ReadCommitted, body)
 }
 
-func taskCommandWithIsolation(ctx context.Context, pool *pgxpool.Pool, isolation pgx.TxIsoLevel, body func(pgx.Tx) error) error {
+func taskCommandWithIsolation(ctx context.Context, database transactionStarter, isolation pgx.TxIsoLevel, body func(pgx.Tx) error) error {
 	for attempt := 0; ; attempt++ {
-		err := taskTransaction(ctx, pool, isolation, body)
+		err := taskTransaction(ctx, database, isolation, body)
 		var pgErr *pgconn.PgError
 		if attempt == 2 || !errors.As(err, &pgErr) || (pgErr.Code != "40001" && pgErr.Code != "40P01") {
 			return err

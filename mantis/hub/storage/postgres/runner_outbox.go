@@ -2,7 +2,9 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"time"
 
@@ -127,18 +129,30 @@ func (s *Schema) MayStartRunnerDispatch(ctx context.Context, platform string, re
 }
 
 func (s *Schema) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDispatchRef, claim string, in storage.RunnerObservation) (storage.Dispatch, error) {
+	return s.observeRunnerDispatch(ctx, s.pool, ref, claim, in)
+}
+
+// observeRunnerDispatch commits the Runner result and reconciles an uncertain terminal commit by its digest.
+func (s *Schema) observeRunnerDispatch(ctx context.Context, writer transactionStarter, ref storage.RunnerDispatchRef,
+	claim string, in storage.RunnerObservation,
+) (storage.Dispatch, error) {
+	if len(in.Evidence) > maxRunnerEvidence || !validTaskText(in.Evidence) {
+		return storage.Dispatch{}, claimFault("VALIDATION", "Invalid Runner evidence.")
+	}
+	var digest []byte
+	if (storage.Dispatch{Status: in.Status}).Terminal() {
+		value := sha256.Sum256([]byte(in.Evidence))
+		digest = value[:]
+	}
 	var out storage.Dispatch
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		d, now, authorized, err := lockRunnerDispatch(ctx, tx, ref)
 		out = d.Dispatch
 		if err != nil {
 			return err
 		}
 		if d.Terminal() {
-			if d.Status == in.Status && d.RunID == in.RunID {
-				return nil
-			}
-			return claimFault("CONFLICT", "This dispatch is already closed.")
+			return matchRunnerTerminalEvidence(d, in, digest)
 		}
 		var held string
 		err = tx.QueryRow(ctx, `SELECT claim_id FROM mantis.runner_dispatch_outbox
@@ -150,18 +164,56 @@ func (s *Schema) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDi
 		if err != nil {
 			return err
 		}
-		out, err = persistRunnerObservation(ctx, tx, ref, d, in, authorized, now)
+		out, err = persistRunnerObservation(ctx, tx, ref, d, in, digest, authorized, now)
 		return err
 	})
+	if errors.Is(err, errUnknownTaskCommit) {
+		if digest != nil && ctx.Err() == nil {
+			return s.reconcileRunnerTerminalEvidence(ctx, ref, in, digest)
+		}
+		return storage.Dispatch{}, keyedCommandError(ref.RequestID, err)
+	}
 	return out, keyedCommandError(ref.RequestID, err)
 }
 
-func persistRunnerObservation(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef, d runtimeRunnerDispatch,
-	in storage.RunnerObservation, authorized bool, now time.Time,
-) (storage.Dispatch, error) {
-	if len(in.Evidence) > maxRunnerEvidence || !validTaskText(in.Evidence) {
-		return d.Dispatch, claimFault("VALIDATION", "Invalid Runner evidence.")
+// matchRunnerTerminalEvidence preserves status-only replay for historical terminal rows.
+func matchRunnerTerminalEvidence(d runtimeRunnerDispatch, in storage.RunnerObservation, digest []byte) error {
+	if d.Status != in.Status || d.RunID != in.RunID ||
+		(d.resultEvidenceDigest != nil && !bytes.Equal(d.resultEvidenceDigest, digest)) {
+		return claimFault("CONFLICT", "This Runner dispatch is closed with a different result.")
 	}
+	return nil
+}
+
+// reconcileRunnerTerminalEvidence reads only an independently published terminal row with a digest.
+func (s *Schema) reconcileRunnerTerminalEvidence(ctx context.Context, ref storage.RunnerDispatchRef,
+	in storage.RunnerObservation, digest []byte,
+) (storage.Dispatch, error) {
+	var out storage.Dispatch
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		d, err := loadRunnerDispatch(ctx, tx, ref)
+		if err != nil || !d.Terminal() || d.resultEvidenceDigest == nil {
+			return errUnknownTaskCommit
+		}
+		if err := matchRunnerTerminalEvidence(d, in, digest); err != nil {
+			return err
+		}
+		out = d.Dispatch
+		return nil
+	})
+	if err != nil {
+		var fault *storage.TaskClaimError
+		if errors.As(err, &fault) {
+			return storage.Dispatch{}, err
+		}
+		return storage.Dispatch{}, keyedCommandError(ref.RequestID, errUnknownTaskCommit)
+	}
+	return out, nil
+}
+
+func persistRunnerObservation(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef, d runtimeRunnerDispatch,
+	in storage.RunnerObservation, digest []byte, authorized bool, now time.Time,
+) (storage.Dispatch, error) {
 	if in.Status == "unresolved" && in.RunID == "" && d.RunID != "" {
 		return d.Dispatch, nil
 	}
@@ -190,8 +242,8 @@ func persistRunnerObservation(ctx context.Context, tx pgx.Tx, ref storage.Runner
 			return d.Dispatch, err
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE mantis.runner_dispatches SET status=$4,run_id=$5,release_pending=$6
-		WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID, d.Status, d.RunID, d.ReleasePending)
+	_, err = tx.Exec(ctx, `UPDATE mantis.runner_dispatches SET status=$4,run_id=$5,release_pending=$6,result_evidence_sha256=$7
+		WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID, d.Status, d.RunID, d.ReleasePending, digest)
 	return d.Dispatch, err
 }
 

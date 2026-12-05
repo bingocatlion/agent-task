@@ -16,6 +16,8 @@ import { verifyReturnActivation } from './postgres-return-activation.mjs';
 const [program] = process.argv.slice(2);
 assert.ok(program, 'Usage: node e2e/mantis/postgres-cutover.mjs HUB_BINARY');
 const binary = resolve(program);
+const migrationFiles = await readdir(new URL('../../mantis/hub/storage/postgres/migrations/', import.meta.url));
+const expectedMigrationVersion = migrationFiles.filter(name => /^\d{3}_.+\.sql$/.test(name)).length;
 const previousBinary = process.env.MANTIS_CUTOVER_PREVIOUS_BINARY;
 const sourceBinary = previousBinary || binary;
 const dsn = new URL(process.env.MANTIS_CUTOVER_POSTGRES_DSN);
@@ -846,7 +848,7 @@ try {
   assert.equal(staged.copied.rules, 3);
   assert.equal(staged.copied.rule_bindings, 4);
   assert.ok(!Object.hasOwn(deferred, 'rules') && !Object.hasOwn(deferred, 'rule_bindings'));
-  assert.equal(await sql(`SELECT max(version) FROM mantis.schema_migrations WHERE state='applied'`), '55');
+  assert.equal(await sql(`SELECT max(version) FROM mantis.schema_migrations WHERE state='applied'`), String(expectedMigrationVersion));
   assert.equal(staged.copied.writeback_receipts, 2);
   assert.ok(!Object.hasOwn(deferred, 'writeback_receipts'));
   assert.equal(await sql(`SELECT COUNT(*) FROM mantis.command_receipts WHERE kind LIKE 'writeback:%' AND principal_id='@project'

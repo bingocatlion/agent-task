@@ -193,6 +193,7 @@ func verifyProvenanceRestage(t *testing.T, query *pgx.Conn, target *postgres.Sch
 	ctx := t.Context()
 	if _, err := query.Exec(ctx, `DROP TABLE mantis.knowledge_retention_batches, mantis.scylla_task_credential_provenance, mantis.mongo_project_clock_floors,
 		mantis.mongo_project_grant_epochs, mantis.mongo_credential_grant_epochs, mantis.rule_catalog_receipts, mantis.legacy_rule_publish_receipts;
+		ALTER TABLE mantis.runner_dispatches DROP COLUMN result_evidence_sha256;
 		ALTER TABLE mantis.plan_import_conflicts DROP COLUMN message_ciphertext;
 		ALTER TABLE mantis.memory_file_pins DROP COLUMN pinned_by, DROP COLUMN pinned_at;
 		ALTER TABLE mantis.cutover_target_stage DROP COLUMN scylla_seal,

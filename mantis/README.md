@@ -59,7 +59,7 @@ make mantis-db-status MANTIS_DB_DRIVER=postgres
 make mantis-db-upgrade MANTIS_DB_DRIVER=postgres
 ```
 
-这组管理命令使用 PostgreSQL 原生迁移，当前目标版本为 PostgreSQL SQL 045。SQL 045 新增知识清理批次表。使用独立运行角色时，升级后重新应用 `mantis/deploy/postgres/roles.sql`。安装时以 `mantis-db-status` 返回的目标版本为准。可运行 `bash e2e/mantis/postgres-schema.sh` 在隔离临时库复验双实例迁移、任务、任务审核、Agent 注册审批、图谱和备份恢复。安装 CodeGraph 后可加 `MANTIS_VERIFY_CODEGRAPH=1` 复验真实索引。
+这组管理命令使用 PostgreSQL 原生迁移，当前目标版本为 PostgreSQL SQL 056。SQL 056 给新完成的 Runner 派发保存终态证据摘要，用于断连对账。使用独立运行角色时，升级后重新应用 `mantis/deploy/postgres/roles.sql`。安装时以 `mantis-db-status` 返回的目标版本为准。可运行 `bash e2e/mantis/postgres-schema.sh` 在隔离临时库复验双实例迁移、任务、任务审核、Agent 注册审批、图谱和备份恢复。安装 CodeGraph 后可加 `MANTIS_VERIFY_CODEGRAPH=1` 复验真实索引。
 
 启动时同时核对 SQL 账本和数据库的实际结构。即使账本已是 SQL 041，跨库回执类型约束与该版本的清单不一致时，`auto` 与 `audit` 模式都会拒绝启动并保留原账本。 [PostgreSQL 初始化与启动审计验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-初始化与启动审计)
 

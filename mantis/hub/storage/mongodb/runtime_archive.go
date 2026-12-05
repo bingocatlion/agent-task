@@ -279,7 +279,7 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 		return empty, storage.MigrationStatus{}, nil, err
 	}
 	for _, prior := range runnerReceipts {
-		if err := storage.ValidateRunnerSettingsReceipt(prior.CommandKey, prior.Receipt); err != nil {
+		if err := storage.ValidateRunnerArchiveReceipt(prior.CommandKey, prior.Receipt); err != nil {
 			return empty, storage.MigrationStatus{}, nil, err
 		}
 	}

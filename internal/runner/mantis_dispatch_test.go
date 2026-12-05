@@ -3,6 +3,7 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -808,7 +809,12 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	if restartCancel {
 		waitForRunnerCleanup()
 		retry := map[string]string{"project": "demo", "request_id": "physical-runner", "action": "retry"}
-		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, retry, &receipt)
+		keyedRetry := map[string]string{"project": "demo", "request_id": "physical-runner", "action": "retry", "control_request_id": "owner-resumes-stopped-run"}
+		originalControl := runHub("", "dispatch-reconcile", "-url", hubURL, "-project", "demo",
+			"-request-id", "physical-runner", "-action", "retry", "-control-request-id", keyedRetry["control_request_id"])
+		if !json.Valid(originalControl) {
+			t.Fatal("Runner control CLI returned an invalid receipt")
+		}
 		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, retry, &receipt)
 		revised, ok := store.Workflow(workflow)
 		if !ok {
@@ -834,6 +840,19 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 			t.Fatalf("confirmed cancellation did not let a new run advance on the same task: %+v", next)
 		}
 		callHubStatus(http.StatusConflict, http.MethodPost, "/dispatches/reconcile", ownerKey, retry, nil)
+		firstHub := hubURL
+		otherHub, stopOtherHub := startHub()
+		hubURL = otherHub
+		var recovered json.RawMessage
+		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, keyedRetry, &recovered)
+		if !bytes.Equal(bytes.TrimSpace(originalControl), bytes.TrimSpace(recovered)) {
+			t.Fatal("another Hub did not replay the original retry after a second real Runner run")
+		}
+		keyedRetry["action"] = "release"
+		callHubStatus(http.StatusConflict, http.MethodPost, "/dispatches/reconcile", ownerKey, keyedRetry, nil)
+		stopOtherHub()
+		hubURL = firstHub
+		t.Log("a second Hub replayed the original settled retry after the next real Runner attempt succeeded")
 	}
 	final, err := os.ReadFile(checklist)
 	if err != nil || string(final) != content {

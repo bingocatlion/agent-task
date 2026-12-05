@@ -14,6 +14,9 @@ import (
 
 func managedDispatchControl(store *hub.Store, platform apiClient) hub.DispatchControlStep {
 	return func(ctx context.Context, actor hub.Actor, in hub.DispatchControlInput) (hub.Dispatch, error) {
+		if prior, found, err := store.ReadRunnerControlReceipt(ctx, actor, in); err != nil || found {
+			return prior, err
+		}
 		current, err := store.BeginDispatchControl(ctx, actor, in)
 		if err != nil {
 			return current, err
@@ -22,12 +25,15 @@ func managedDispatchControl(store *hub.Store, platform apiClient) hub.DispatchCo
 			return retrySettledDispatch(ctx, store, platform, actor, in, current)
 		}
 		if current.Terminal() {
-			if in.Action == "release" && current.ReleasePending {
+			if in.Action == "release" && (current.ReleasePending || in.ControlRequestID != "") {
 				return store.ApplyDispatchObservation(ctx, actor, in, hub.DispatchUpdate{})
 			}
 			return current, nil
 		}
 
+		if in.ControlRequestID != "" {
+			return current, &hub.Fault{Code: "CONFLICT", Message: "Release requires a settled dispatch."}
+		}
 		return reconcileRunnerDispatch(ctx, platform, current, func(observed hub.DispatchUpdate) (hub.Dispatch, error) {
 			return store.ApplyDispatchObservation(ctx, actor, in, observed)
 		})
@@ -85,6 +91,7 @@ func dispatchControlCommand(ctx context.Context, args []string) error {
 	base := flags.String("url", "http://"+defaultAddr, "Hub base URL")
 	project := flags.String("project", "", "Hub project ID")
 	request := flags.String("request-id", "", "Existing dispatch request ID")
+	controlID := flags.String("control-request-id", "", "Stable request ID for a settled release or retry")
 	action := flags.String("action", "inspect", "Inspect, cancel, release, or retry an existing dispatch")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -98,7 +105,7 @@ func dispatchControlCommand(ctx context.Context, args []string) error {
 		return err
 	}
 	var result hub.Dispatch
-	if err := client.call(ctx, "POST", "/dispatches/reconcile", hub.DispatchControlInput{Project: *project, RequestID: *request, Action: *action}, &result); err != nil {
+	if err := client.call(ctx, "POST", "/dispatches/reconcile", hub.DispatchControlInput{Project: *project, RequestID: *request, Action: *action, ControlRequestID: *controlID}, &result); err != nil {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(result)

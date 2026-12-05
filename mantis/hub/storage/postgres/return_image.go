@@ -22,7 +22,7 @@ const returnAgentCreationReceiptPredicate = "kind='" + storage.AgentCreationKind
 const returnAgentDeactivationReceiptPredicate = "kind='" + storage.AgentDeactivationKind + "'"
 const returnChecklistImportReceiptPredicate = "(kind='" + storage.ChecklistImportKind + "' OR kind LIKE '" + storage.ChecklistImportPartPrefix + "%')"
 const returnProvisioningReceiptPredicate = "kind IN ('" + storage.ProjectCreationKind + "','" + storage.EnrollmentIssuanceKind + "')"
-const returnRunnerSettingsReceiptPredicate = "kind IN ('" + storage.RunnerBindingWriteKind + "','" + storage.RunnerAutoPolicyWriteKind + "')"
+const returnRunnerSettingsReceiptPredicate = "kind IN ('" + storage.RunnerBindingWriteKind + "','" + storage.RunnerAutoPolicyWriteKind + "','" + storage.RunnerSettledControlKind + "')"
 const returnRuleProjectEditReceiptPredicate = "kind IN ('" + storage.RuleBindingWriteKind + "','" + storage.RuleVariablesWriteKind +
 	"','" + storage.RuleGrantWriteKind + "','" + storage.RuleOverrideWriteKind + "','" + storage.LegacyRuleBindingKind + "')"
 const returnDocumentReceiptPredicate = "kind='" + storage.DocumentWriteKind + "'"

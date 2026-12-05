@@ -72,17 +72,31 @@ func (s *PostgresRuntime) controlRunnerDispatch(ctx context.Context, actor Actor
 	if err := validateDispatchControl(actor, in); err != nil {
 		return Dispatch{}, err
 	}
+	backend := s.runnerExecutions()
+	var receipts storage.RuntimeRunnerControlReceipts
+	if in.ControlRequestID != "" {
+		var supported bool
+		receipts, supported = backend.(storage.RuntimeRunnerControlReceipts)
+		if !supported {
+			return Dispatch{}, fault("VALIDATION", "This storage adapter requires a settled control without a control request ID.")
+		}
+		if prior, found, err := receipts.ReadRunnerControlReceipt(ctx, s.tenant, actor.runtimeCredential, in); err != nil || found {
+			return prior, err
+		}
+	}
 	if process == nil || verify == nil {
 		return Dispatch{}, fault("CONFLICT", "This Hub has no configured execution platform.")
 	}
-	ref := storage.RunnerDispatchRef{ProjectKey: s.projectKey(in.Project), RequestID: in.RequestID}
-	backend := s.runnerExecutions()
+	ref := in.Ref(s.tenant)
 	current, err := backend.BeginRunnerControl(ctx, ref, actor.runtimeCredential, platform, in.Action == "cancel")
 	if err != nil {
 		return current, err
 	}
 	if in.Action == "retry" && (current.ReleasePending || (current.Status != "failed" && current.Status != "cancelled")) {
 		return current, fault("CONFLICT", "Only a settled failed or cancelled attempt can be retried after releasing occupancy.")
+	}
+	if !current.Terminal() && receipts != nil {
+		return current, fault("CONFLICT", "Release requires a settled dispatch.")
 	}
 	if !current.Terminal() {
 		current, err = process(ctx, ref, false)
@@ -92,6 +106,14 @@ func (s *PostgresRuntime) controlRunnerDispatch(ctx context.Context, actor Actor
 	}
 	if in.Action == "release" && !current.Terminal() {
 		return current, fault("CONFLICT", "The platform has not confirmed the execution has stopped. Occupancy is retained.")
+	}
+	if receipts != nil {
+		if in.Action == "retry" || current.ReleasePending {
+			if err := verify(ctx, current); err != nil {
+				return current, err
+			}
+		}
+		return receipts.ApplySettledRunnerControlWithReceipt(ctx, s.tenant, actor.runtimeCredential, in, current)
 	}
 	if in.Action != "retry" && (in.Action != "release" || !current.ReleasePending) {
 		return current, nil

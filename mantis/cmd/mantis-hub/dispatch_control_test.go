@@ -66,7 +66,7 @@ func testManagedExpiredCancellation(t *testing.T, background bool) {
 		t.Fatal(err)
 	}
 	var cancelled, settled atomic.Bool
-	var cancels atomic.Int32
+	var cancels, lookups atomic.Int32
 	var key string
 	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload map[string]any
@@ -77,6 +77,7 @@ func testManagedExpiredCancellation(t *testing.T, background bool) {
 			payload = map[string]any{"ok": true}
 		case r.Method == http.MethodPost && r.URL.Path == "/api/runs/dispatch/"+key+"/seal",
 			r.Method == http.MethodGet && r.URL.Path == "/api/runs/by-dispatch-key/"+key:
+			lookups.Add(1)
 			status := "running"
 			if cancelled.Load() {
 				status = "cancelled"
@@ -115,9 +116,16 @@ func testManagedExpiredCancellation(t *testing.T, background bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := func(token, action string, want int) hub.Dispatch {
+	request := func(token, action string, want int, controlID ...string) hub.Dispatch {
 		t.Helper()
-		body := []byte(`{"project":"demo","request_id":"cancel-fixture","action":"` + action + `"}`)
+		input := map[string]string{"project": "demo", "request_id": "cancel-fixture", "action": action}
+		if len(controlID) != 0 {
+			input["control_request_id"] = controlID[0]
+		}
+		body, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
 		req := httptest.NewRequest(http.MethodPost, hub.APIPrefix+"/dispatches/reconcile", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
@@ -204,7 +212,7 @@ func testManagedExpiredCancellation(t *testing.T, background bool) {
 	if task := assertTask("blocked"); len(task.Notes) != 1 || cancels.Load() != 1 {
 		t.Fatalf("the Owner release duplicated platform cancellation or evidence: %+v", task)
 	}
-	request(ownerToken, "retry", http.StatusOK)
+	firstRetry := request(ownerToken, "retry", http.StatusOK, "retry-after-confirmed-stop")
 	request(ownerToken, "retry", http.StatusOK)
 	assertTask("todo")
 	claim, err := store.ClaimNext(ctx, actor, hub.ClaimInput{Project: "demo"})
@@ -212,6 +220,31 @@ func testManagedExpiredCancellation(t *testing.T, background bool) {
 		t.Fatalf("expected a new attempt after confirmed stop: %+v (%v)", claim, err)
 	}
 	request(ownerToken, "retry", http.StatusConflict)
+	peer, err := hub.Open(path, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := peer.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	handler, err = hub.NewManagedHandler(peer, ownerToken, managedDispatchStep(peer, endpoint), managedDispatchControl(peer, endpoint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeReplay := lookups.Load()
+	replayed := request(ownerToken, "retry", http.StatusOK, "retry-after-confirmed-stop")
+	firstBody, err := json.Marshal(firstRetry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayedBody, err := json.Marshal(replayed)
+	if err != nil || !bytes.Equal(firstBody, replayedBody) || lookups.Load() != beforeReplay {
+		t.Fatal("the peer did not recover the original retry without contacting the platform")
+	}
+	request(ownerToken, "release", http.StatusConflict, "retry-after-confirmed-stop")
+	request(agent.Token, "retry", http.StatusForbidden, "retry-after-confirmed-stop")
 	if _, err := store.ApplyVerifiedDispatchResult(ctx, actor, hub.DispatchUpdate{Project: "demo", RequestID: in.RequestID, RunID: "run-original", Status: "succeeded"}); err != nil {
 		t.Fatalf("a stale verified callback should return its closed receipt: %v", err)
 	}

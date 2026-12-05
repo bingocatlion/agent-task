@@ -39,39 +39,71 @@ func (s *Schema) BeginRunnerControl(ctx context.Context, ref storage.RunnerDispa
 	return out, keyedCommandError(ref.RequestID, err)
 }
 
+func (s *Schema) ReadRunnerControlReceipt(ctx context.Context, tenant, credential string, in storage.RunnerControlCommand) (storage.Dispatch, bool, error) {
+	key := in.Ref(tenant).ProjectKey
+	var out storage.Dispatch
+	var found bool
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, _, err := lockReviewActor(ctx, tx, key, credential, true); err != nil {
+			return err
+		}
+		var err error
+		out, found, err = in.ReadReceipt(ctx, commandReceipts{tx: tx, tenant: tenant})
+		return err
+	})
+	return out, found, err
+}
+
 func (s *Schema) ApplySettledRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, action string, verified storage.Dispatch) (storage.Dispatch, error) {
+	return s.ApplySettledRunnerControlWithReceipt(ctx, ref.Tenant, credential,
+		storage.RunnerControlCommand{Project: ref.Project, RequestID: ref.RequestID, Action: action}, verified)
+}
+
+func (s *Schema) ApplySettledRunnerControlWithReceipt(ctx context.Context, tenant, credential string, in storage.RunnerControlCommand, verified storage.Dispatch) (storage.Dispatch, error) {
+	ref := in.Ref(tenant)
 	var out storage.Dispatch
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
 		if err != nil {
 			return err
 		}
-		d, err := loadControlledRunnerDispatch(ctx, tx, ref)
-		out = d.Dispatch
-		if err != nil {
-			return err
-		}
-		if !d.Terminal() || d.Key != verified.Key || d.RunID != verified.RunID || d.Status != verified.Status ||
-			d.TaskID != verified.TaskID || d.Attempt != verified.Attempt {
-			return claimFault("CONFLICT", "The verified result no longer matches the saved dispatch.")
-		}
-		switch action {
-		case "release":
-			if !d.ReleasePending {
-				return nil
-			}
-			if err := releaseSettledRunnerOccupancy(ctx, tx, ref, d, owner.id, now); err != nil {
-				return err
-			}
-			out.ReleasePending = false
-			return nil
-		case "retry":
-			return requeueSettledRunnerTask(ctx, tx, ref, d, owner.id, now)
-		default:
-			return claimFault("VALIDATION", "A release or retry action is required.")
-		}
+		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: tenant}, func() (storage.Dispatch, error) {
+			return applySettledRunnerControl(ctx, tx, ref, in.Action, verified, owner.id, now)
+		})
+		return err
 	})
-	return out, keyedCommandError(ref.RequestID, err)
+	request := in.ControlRequestID
+	if request == "" {
+		request = ref.RequestID
+	}
+	return out, keyedCommandError(request, err)
+}
+
+func applySettledRunnerControl(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef, action string,
+	verified storage.Dispatch, owner string, now time.Time,
+) (storage.Dispatch, error) {
+	d, err := loadControlledRunnerDispatch(ctx, tx, ref)
+	if err != nil {
+		return d.Dispatch, err
+	}
+	if !d.Terminal() || d.Key != verified.Key || d.RunID != verified.RunID || d.Status != verified.Status ||
+		d.TaskID != verified.TaskID || d.Attempt != verified.Attempt {
+		return d.Dispatch, claimFault("CONFLICT", "The verified result no longer matches the saved dispatch.")
+	}
+	switch action {
+	case "release":
+		if d.ReleasePending {
+			if err := releaseSettledRunnerOccupancy(ctx, tx, ref, d, owner, now); err != nil {
+				return d.Dispatch, err
+			}
+			d.ReleasePending = false
+		}
+		return d.Dispatch, nil
+	case "retry":
+		return d.Dispatch, requeueSettledRunnerTask(ctx, tx, ref, d, owner, now)
+	default:
+		return d.Dispatch, claimFault("VALIDATION", "A release or retry action is required.")
+	}
 }
 
 func loadControlledRunnerDispatch(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef) (runtimeRunnerDispatch, error) {

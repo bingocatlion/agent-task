@@ -7,16 +7,13 @@ import (
 	"errors"
 	"fmt"
 
+	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/hub/storage/sqlite"
 )
 
 // DispatchControlInput identifies an existing dispatch. The execution server,
 // rather than the caller, supplies the run identity and its observed outcome.
-type DispatchControlInput struct {
-	Project   string `json:"project"`
-	RequestID string `json:"request_id"`
-	Action    string `json:"action"`
-}
+type DispatchControlInput = storage.RunnerControlCommand
 
 // BeginDispatchControl records cancellation intent before any platform write.
 func (s *Store) BeginDispatchControl(ctx context.Context, owner Actor, in DispatchControlInput) (Dispatch, error) {
@@ -36,29 +33,56 @@ func (s *Store) BeginDispatchControl(ctx context.Context, owner Actor, in Dispat
 	})
 }
 
+// ReadRunnerControlReceipt rechecks Owner access before replaying the original response.
+func (s *Store) ReadRunnerControlReceipt(ctx context.Context, owner Actor, in DispatchControlInput) (Dispatch, bool, error) {
+	if err := validateDispatchControl(owner, in); err != nil || in.ControlRequestID == "" {
+		return Dispatch{}, false, err
+	}
+	type replay struct {
+		out   Dispatch
+		found bool
+	}
+	response, err := authorizedRead(ctx, s, owner, func(tx *sql.Tx) (replay, error) {
+		if err := s.authorizeReadProjectTx(ctx, tx, owner, in.Project); err != nil {
+			return replay{}, err
+		}
+		out, found, err := in.ReadReceipt(ctx, sqlite.Receipts(tx))
+		return replay{out: out, found: found}, err
+	})
+	return response.out, response.found, err
+}
+
 // ApplyDispatchObservation persists server-verified execution evidence. A
 // late observation never submits the task for review under expired authority.
 func (s *Store) ApplyDispatchObservation(ctx context.Context, owner Actor, in DispatchControlInput, observed DispatchUpdate) (Dispatch, error) {
 	if err := validateDispatchControl(owner, in); err != nil {
 		return Dispatch{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (Dispatch, error) {
-		d, err := controlDispatch(ctx, tx, in.Project, in.RequestID)
-		if err != nil {
+	return commandTx(ctx, s.db, in.ControlRequestID, func(tx *sql.Tx) (Dispatch, error) {
+		if err := s.authorizeReadProjectTx(ctx, tx, owner, in.Project); err != nil {
 			return Dispatch{}, err
 		}
-		now := s.now().UnixMilli()
-		if !d.Terminal() {
-			if err := recordDispatchObservation(ctx, tx, owner, &d, in, observed, now, false); err != nil {
+		return in.Record(ctx, sqlite.Receipts(tx), func() (Dispatch, error) {
+			d, err := controlDispatch(ctx, tx, in.Project, in.RequestID)
+			if err != nil {
 				return Dispatch{}, err
 			}
-		}
-		if in.Action == "release" && d.ReleasePending {
-			if err := releaseDispatchOccupancy(ctx, tx, owner, &d, in, now); err != nil {
-				return Dispatch{}, err
+			now := s.now().UnixMilli()
+			if !d.Terminal() {
+				if in.ControlRequestID != "" {
+					return Dispatch{}, fault("CONFLICT", "Release requires a settled dispatch.")
+				}
+				if err := recordDispatchObservation(ctx, tx, owner, &d, in, observed, now, false); err != nil {
+					return Dispatch{}, err
+				}
 			}
-		}
-		return d.Dispatch, nil
+			if in.Action == "release" && d.ReleasePending {
+				if err := releaseDispatchOccupancy(ctx, tx, owner, &d, in, now); err != nil {
+					return Dispatch{}, err
+				}
+			}
+			return d.Dispatch, nil
+		})
 	})
 }
 
@@ -104,29 +128,34 @@ func (s *Store) RequeueSettledDispatch(ctx context.Context, owner Actor, in Disp
 	if in.Action != "retry" {
 		return Dispatch{}, fault("VALIDATION", "Retry action is required.")
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (Dispatch, error) {
-		d, err := controlDispatch(ctx, tx, in.Project, in.RequestID)
-		if err != nil {
+	return commandTx(ctx, s.db, in.ControlRequestID, func(tx *sql.Tx) (Dispatch, error) {
+		if err := s.authorizeReadProjectTx(ctx, tx, owner, in.Project); err != nil {
 			return Dispatch{}, err
 		}
-		if (d.Status != "failed" && d.Status != "cancelled") || d.ReleasePending ||
-			d.Key != verified.Key || d.RunID != verified.RunID || d.Status != verified.Status {
-			return Dispatch{}, fault("CONFLICT", "Retry requires verified failed or cancelled execution and released occupancy.")
-		}
-		status, attempt, err := sqlite.ReadRunnerTaskState(ctx, tx, d.TaskID)
-		if err != nil {
-			return Dispatch{}, err
-		}
-		if attempt != d.Attempt || (status != "blocked" && status != "todo") {
-			return Dispatch{}, fault("CONFLICT", "The task has advanced beyond this dispatch attempt.")
-		}
-		if status == "todo" {
-			return d.Dispatch, nil
-		}
-		if err := sqlite.RequeueRunnerTask(ctx, tx, d.TaskID); err != nil {
-			return Dispatch{}, err
-		}
-		return d.Dispatch, event(ctx, tx, in.Project, d.TaskID, owner.ID, "dispatch_retry_enabled", "todo", s.now().UnixMilli())
+		return in.Record(ctx, sqlite.Receipts(tx), func() (Dispatch, error) {
+			d, err := controlDispatch(ctx, tx, in.Project, in.RequestID)
+			if err != nil {
+				return Dispatch{}, err
+			}
+			if (d.Status != "failed" && d.Status != "cancelled") || d.ReleasePending ||
+				d.Key != verified.Key || d.RunID != verified.RunID || d.Status != verified.Status {
+				return Dispatch{}, fault("CONFLICT", "Retry requires verified failed or cancelled execution and released occupancy.")
+			}
+			status, attempt, err := sqlite.ReadRunnerTaskState(ctx, tx, d.TaskID)
+			if err != nil {
+				return Dispatch{}, err
+			}
+			if attempt != d.Attempt || (status != "blocked" && status != "todo") {
+				return Dispatch{}, fault("CONFLICT", "The task has advanced beyond this dispatch attempt.")
+			}
+			if status == "todo" {
+				return d.Dispatch, nil
+			}
+			if err := sqlite.RequeueRunnerTask(ctx, tx, d.TaskID); err != nil {
+				return Dispatch{}, err
+			}
+			return d.Dispatch, event(ctx, tx, in.Project, d.TaskID, owner.ID, "dispatch_retry_enabled", "todo", s.now().UnixMilli())
+		})
 	})
 }
 
@@ -140,7 +169,7 @@ func validateDispatchControl(owner Actor, in DispatchControlInput) error {
 	if !validID(in.RequestID) || (in.Action != "inspect" && in.Action != "cancel" && in.Action != "release" && in.Action != "retry") {
 		return fault("VALIDATION", "A request ID and an inspect, cancel, release, or retry action are required.")
 	}
-	return nil
+	return in.ValidateReceiptID()
 }
 
 func controlDispatch(ctx context.Context, tx *sql.Tx, project, request string) (storedDispatch, error) {

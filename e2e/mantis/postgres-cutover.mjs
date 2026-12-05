@@ -226,6 +226,9 @@ try {
   const runnerReceipt = await api('/dispatches/submit', runnerRequest, agent.token);
   assert.equal(runnerReceipt.status, 'succeeded');
   assert.equal(runnerReceipt.run_id, 'original-run');
+  const sourceRunnerControl = { project: 'demo', request_id: runnerRequest.request_id, action: 'release',
+    control_request_id: 'source-original-release' };
+  const originalRunnerControl = previousBinary ? null : await api('/dispatches/reconcile', sourceRunnerControl);
   const replacement = await api('/dispatches/bindings', { ...bindingInput, runner_id: 'new-runner' });
   assert.equal(replacement.id, target.id);
   assert.equal(replacement.version, target.version + 1);
@@ -1297,8 +1300,12 @@ try {
       assert.match(view.dispatch.evidence, /Native return Runner evidence/);
       assert.equal(view.dispatch.runner_id, 'native-runner');
       assert.equal(view.targets[0].runner_id, 'next-native-runner');
+      const nativeControl = { project: evidenceProject, request_id: nativeDispatch.request_id, action: 'release',
+        control_request_id: 'postgres-native-release' };
+      const nativeControlReceipt = await request('/dispatches/reconcile', nativeControl);
+      if (originalRunnerControl) assert.deepEqual(await request('/dispatches/reconcile', sourceRunnerControl), originalRunnerControl);
       nativeRunner = { request: nativeDispatch, receipt, view, viewPath, policy, history: await request(`/projects/${evidenceProject}/dispatches`),
-        otherToken: otherRunnerCredential.token };
+        otherToken: otherRunnerCredential.token, control: nativeControl, controlReceipt: nativeControlReceipt };
       const nativeBatch = { project: evidenceProject, request_id: 'native-return-batch', tasks: [
         { ref: 'dependent', title: 'Native dependent task', depends_on_refs: ['prerequisite'] },
         { ref: 'prerequisite', title: 'Native prerequisite task' },
@@ -2055,6 +2062,10 @@ try {
       assert.deepEqual(await request(nativeRunner.viewPath, undefined, evidenceAgent.token), nativeRunner.view);
       assert.deepEqual(await request(`/projects/${evidenceProject}/dispatch-auto`), nativeRunner.policy);
       assert.deepEqual(await request('/dispatches/submit', runnerRequest, agent.token), runnerReceipt);
+      if (originalRunnerControl) assert.deepEqual(await request('/dispatches/reconcile', sourceRunnerControl), originalRunnerControl);
+      assert.deepEqual(await request('/dispatches/reconcile', nativeRunner.control), nativeRunner.controlReceipt);
+      assert.equal((await request('/dispatches/reconcile', { ...nativeRunner.control, action: 'retry' }, undefined, 409)).code, 'CONFLICT');
+      console.log('SQLite and PostgreSQL preserved settled Runner control receipts after the return cutover.');
       assert.deepEqual(await request('/dispatches/submit', { ...nativeRunner.request, labels: ['native-evidence', 'native-run'] }, evidenceAgent.token), nativeRunner.receipt);
       assert.equal((await request('/dispatches/submit', { ...nativeRunner.request, labels: ['changed'] }, evidenceAgent.token, 409)).code, 'CONFLICT');
       assert.equal((await request('/dispatches/submit', nativeRunner.request, nativeRunner.otherToken, 409)).code, 'CONFLICT');

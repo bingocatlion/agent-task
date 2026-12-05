@@ -139,11 +139,11 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 			out.RuleEditReceipts = append(out.RuleEditReceipts, storage.RuntimeArchiveReceipt{CommandKey: key, Receipt: receipt})
 			continue
 		}
-		if storage.IsRunnerSettingsReceipt(family) {
+		if storage.IsRunnerArchiveReceipt(family) {
 			project, request, _ := strings.Cut(coordinate, "/")
 			key := storage.CommandKey{Project: project, Principal: "@owner", Kind: family, RequestID: request}
 			receipt, err := decodeArchiveValue[storage.Receipt](body)
-			if err != nil || projects[project] == nil || storage.ValidateRunnerSettingsReceipt(key, receipt) != nil {
+			if err != nil || projects[project] == nil || storage.ValidateRunnerArchiveReceipt(key, receipt) != nil {
 				return empty, ErrNodeIntegrity
 			}
 			out.RunnerReceipts = append(out.RunnerReceipts, storage.RuntimeArchiveReceipt{CommandKey: key, Receipt: receipt})

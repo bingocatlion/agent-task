@@ -5726,3 +5726,16 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 - SQLite 维护每个连接的 FTS 投影。其他引擎维护项目投影。迁移保留报告，目标继续按本库规则维护检索数据。四库沿用现有迁移版本。
 
 复现入口为 `e2e/mantis/storage-contract.mjs`、`e2e/mantis/postgres-cutover.mjs`、`e2e/mantis/mongodb-tls-fault.mjs` 和 `TestLiveScyllaPostgresTransfersProtectedKnowledge`。OpenSpec 2.2 和 2.3 继续跟踪其余命令和实际企业通知。
+
+
+## Runner 已结算释放与重试回执
+
+2026-12-05（北京时间）。Owner 对已结算派发执行 `release` 或 `retry` 时，可传入 `control_request_id`。原 `request_id` 标识派发。项目和控制请求 ID 定位回执，输入摘要绑定派发与动作。
+
+- SQLite 测试确认，首个重试完成后可以开始下一次领单。另一 Hub 取回原响应时不访问执行平台。重用同键改成释放返回 `CONFLICT`。非 Owner 请求返回 `FORBIDDEN`。
+- 在 PostgreSQL TLS、MongoDB 三成员 TLS 和 ScyllaDB 单节点，以真实终端 Runner 执行取消和重新派发。第二次运行成功后，另一 Hub 取回首次重试响应。旧接口仍会拒绝已推进尝试的重试。
+- PostgreSQL 注入回执写入约束失败。失败后原任务仍为阻塞，任务版本与审计计数保持原值。解除约束后，同一命令只产生一次重新入队审计。
+- ScyllaDB 冻结迁移至 PostgreSQL 后重放释放回执。SQLite 与 PostgreSQL 往返保留两侧释放回执。MongoDB 与 PostgreSQL 往返保留两侧重试回执，旧动作重放不改项目快照。
+- 沿用现有命令回执表和各引擎当前数据库迁移版本。排队取消继续使用已持久化的取消意图和 Runner outbox。控制请求 ID 适用于已结算操作。
+
+复现入口为 `TestManagedControl_HoldsExpiredTask_UntilOwnerConfirmsRunnerStopped`、`TestMantisPostgresDispatchRecoversCancellationAfterRestart`、`TestMantisScyllaDispatchCancellation`、`TestMantisMongoDBDispatch/cancel`、`TestLiveScyllaPostgresTransfersRunnerHistory` 及跨库脚本 `e2e/mantis/postgres-cutover.mjs`、`e2e/mantis/mongodb-tls-fault.mjs`。

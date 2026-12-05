@@ -38,37 +38,73 @@ func (s *Store) BeginRunnerControl(ctx context.Context, ref storage.RunnerDispat
 	})
 }
 
+func (s *Store) ReadRunnerControlReceipt(ctx context.Context, tenant, credential string, in storage.RunnerControlCommand) (storage.Dispatch, bool, error) {
+	key := in.Ref(tenant).ProjectKey
+	if !validProjectKey(key) {
+		return storage.Dispatch{}, false, fault("VALIDATION", "Supply a valid project.")
+	}
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	type replay struct {
+		out   storage.Dispatch
+		found bool
+	}
+	response, err := runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (replay, error) {
+		actor, _, err := s.readAuthorizedProject(ctx, key, credential)
+		if err != nil {
+			return replay{}, err
+		}
+		if !actor.Owner {
+			return replay{}, fault("FORBIDDEN", "Owner access is required.")
+		}
+		out, found, err := in.ReadReceipt(ctx, credentialReceipts{s, tenant})
+		return replay{out: out, found: found}, err
+	})
+	return response.out, response.found, err
+}
+
 // ApplySettledRunnerControl only releases or retries the exact verified execution.
 func (s *Store) ApplySettledRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, action string, verified storage.Dispatch) (storage.Dispatch, error) {
+	return s.ApplySettledRunnerControlWithReceipt(ctx, ref.Tenant, credential,
+		storage.RunnerControlCommand{Project: ref.Project, RequestID: ref.RequestID, Action: action}, verified)
+}
+
+func (s *Store) ApplySettledRunnerControlWithReceipt(ctx context.Context, tenant, credential string, in storage.RunnerControlCommand, verified storage.Dispatch) (storage.Dispatch, error) {
+	ref, action := in.Ref(tenant), in.Action
 	var empty storage.Dispatch
 	if !validRunnerRef(ref) || (action != "release" && action != "retry") {
 		return empty, fault("VALIDATION", "Supply a valid dispatch and release or retry action.")
 	}
-	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, func(ctx context.Context) (storage.Dispatch, error) {
+	request := in.ControlRequestID
+	if request == "" {
+		request = ref.RequestID
+	}
+	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), request, func(ctx context.Context) (storage.Dispatch, error) {
 		owner, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
 		}
-		row, err := s.requireRunnerDispatch(ctx, runnerRefID(ref))
-		if err != nil {
-			return empty, err
-		}
-		d := row.Value
-		if !d.Terminal() || d.Key != verified.Key || d.RunID != verified.RunID || d.Status != verified.Status ||
-			d.TaskID != verified.TaskID || d.Attempt != verified.Attempt {
-			return empty, fault("CONFLICT", "The verified result no longer matches the saved dispatch.")
-		}
-		if action == "release" && !d.ReleasePending {
-			return d, nil
-		}
-		task, err := s.readClaimTask(ctx, project.ID, d.TaskID)
-		if err != nil {
-			return empty, err
-		}
-		if action == "release" {
-			return s.releaseSettledRunnerTask(ctx, &project, task, row, owner.ID)
-		}
-		return d, s.retrySettledRunnerTask(ctx, &project, task, row, owner.ID)
+		return in.Record(ctx, credentialReceipts{s, tenant}, func() (storage.Dispatch, error) {
+			row, err := s.requireRunnerDispatch(ctx, runnerRefID(ref))
+			if err != nil {
+				return empty, err
+			}
+			d := row.Value
+			if !d.Terminal() || d.Key != verified.Key || d.RunID != verified.RunID || d.Status != verified.Status ||
+				d.TaskID != verified.TaskID || d.Attempt != verified.Attempt {
+				return empty, fault("CONFLICT", "The verified result no longer matches the saved dispatch.")
+			}
+			if action == "release" && !d.ReleasePending {
+				return d, nil
+			}
+			task, err := s.readClaimTask(ctx, project.ID, d.TaskID)
+			if err != nil {
+				return empty, err
+			}
+			if action == "release" {
+				return s.releaseSettledRunnerTask(ctx, &project, task, row, owner.ID)
+			}
+			return d, s.retrySettledRunnerTask(ctx, &project, task, row, owner.ID)
+		})
 	})
 }
 

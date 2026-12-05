@@ -834,4 +834,6 @@ mantis-hub rules-sync -project demo -target codex -dir /path/to/worktree
 
 MCP `next_task` 和 `heartbeat` 以及 REST 的 `/tasks/next` 和 `/tasks/heartbeat` 返回 `rules_digest`。可选字段 `rules_target` 默认为 `codex`，也可选 `claude` 或 `cursor`。传同一任务与客户端上次读到的 `known_rules_digest`，Hub 同时返回 `rules_changed`。变化后调用 `get_rules` 并传任务 ID 和客户端目标。模板错误由 `rules_error` 返回，续租或领单仍生效。Rust SDK 通过 `leases` 模块的 `next_task_with_rules` 和 `heartbeat_with_rules` 访问这项能力，TypeScript SDK 的 `nextTask` 与 `heartbeat` 接受相同字段。
 
+Owner 对已结算的 Runner 执行 `release` 或 `retry` 时，可在 `dispatch-reconcile` 传入 `-control-request-id`。`-request-id` 仍标识原派发。REST 字段为 `control_request_id`。重试同一控制请求可取回原响应，即使任务已经开始下一次尝试。 [验收记录](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#runner-已结算释放与重试回执)
+
 [通过 Mantis Runner 执行一项 Hub 任务](../docs/mantis/runner-dispatch.md)

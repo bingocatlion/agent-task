@@ -68,16 +68,19 @@ func TestRunnerCloneKeepsItsTotalLimitConfigurable(t *testing.T) {
 }
 
 func TestRunnerRepositoryCacheDoesNotRetryAStoppedTransfer(t *testing.T) {
-	t.Setenv(gitwork.CloneTimeoutEnv, "500ms")
+	// Let the cold cache finish setup, then stop the transfer after it starts.
+	t.Setenv(gitwork.CloneTimeoutEnv, "10s")
+	t.Setenv(gitwork.CloneStallEnv, "2s")
 	calls := filepath.Join(t.TempDir(), "clone-calls")
 	t.Setenv("LOOPFORGE_TEST_CLONE_CALLS", calls)
 	installFakeRunnerClone(t, `    echo clone >>"$LOOPFORGE_TEST_CLONE_CALLS"
+    echo "Receiving objects: 1%" >&2
     exec sleep 60`)
 	ctx := gitwork.WithRepositoryCache(context.Background(), t.TempDir())
 	repo := &domain.RunnerRepository{RepositoryID: "web", Ref: "main", CloneURL: "https://git.example.invalid/team/web.git"}
 	err := cloneRepository(ctx, t.TempDir(), repo)
-	if !procwatch.Stopped(err) {
-		t.Fatalf("want stopped clone, got %v", err)
+	if !procwatch.Stopped(err) || !strings.Contains(err.Error(), "已 2s 没有任何输出") || !strings.Contains(err.Error(), "Receiving objects: 1%") {
+		t.Fatalf("want one detected transfer stall, got %v", err)
 	}
 	got, err := os.ReadFile(calls)
 	if err != nil || string(got) != "clone\n" {

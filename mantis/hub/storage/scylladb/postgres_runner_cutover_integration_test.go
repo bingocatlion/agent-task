@@ -5,6 +5,7 @@ package scylladb
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -126,7 +128,10 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 		t.Fatal("late result lost the active task occupation")
 	}
 	assertUnsettled("runner-release-transfer")
-	if released, err := source.ApplySettledRunnerControl(ctx, pendingRef, testOwnerBearer, "release", late); err != nil || released.ReleasePending {
+	control := storage.RunnerControlCommand{Project: pendingRef.Project, RequestID: pendingRef.RequestID,
+		Action: "release", ControlRequestID: "original-runner-release"}
+	released, err := source.ApplySettledRunnerControlWithReceipt(ctx, key.Tenant, testOwnerBearer, control, late)
+	if err != nil || released.ReleasePending {
 		t.Fatalf("verify release before cutover: %+v, %v", released, err)
 	}
 
@@ -158,7 +163,7 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	stageArgs := []string{"db-scylla-stage", "-tenant", key.Tenant, "-operation", operation, "-backup", bundle, "-backup-key-file", backupKey}
 	var stage, again storage.CutoverStage
 	if err := json.Unmarshal(runCLI(stageArgs...), &stage); err != nil || stage.Phase != "staged" || stage.Copied["runner_bindings"] != 2 ||
-		stage.Copied["runner_auto_policies"] != 1 || stage.Copied["runner_dispatches"] != 3 || stage.Copied["runner_settings_receipts"] != 2 {
+		stage.Copied["runner_auto_policies"] != 1 || stage.Copied["runner_dispatches"] != 3 || stage.Copied["runner_settings_receipts"] != 3 {
 		t.Fatalf("stage Runner source: %+v, %v", stage.Copied, err)
 	}
 	if err := json.Unmarshal(runCLI(stageArgs...), &again); err != nil || again.TargetID != stage.TargetID || !maps.Equal(again.Copied, stage.Copied) {
@@ -172,6 +177,16 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	runCLI(append([]string{"db-scylla-cutover", "seal"}, coords...)...)
 	runCLI(append([]string{"db-scylla-cutover", "activate"}, coords...)...)
 
+	controlReplay, found, err := target.ReadRunnerControlReceipt(ctx, key.Tenant, testOwnerBearer, control)
+	if err != nil || !found {
+		t.Fatalf("activated PostgreSQL did not find the source release receipt: %v", err)
+	}
+	assertSourceReplay(t, "original Runner release", controlReplay, released, err)
+	changedControl := control
+	changedControl.Action = "retry"
+	_, _, err = target.ReadRunnerControlReceipt(ctx, key.Tenant, testOwnerBearer, changedControl)
+	assertRuntimeFault(t, err, "CONFLICT")
+	t.Log("ScyllaDB settled Runner release receipt survived PostgreSQL activation")
 	prior, err := target.ReserveRunnerDispatch(ctx, failedRequest)
 	if err != nil || prior == nil || prior.Start || prior.Title != original.Title || prior.Key != failed.Key || prior.RunID != failed.RunID ||
 		prior.Input != original.Input || prior.InputDigest != original.InputDigest || *prior.Target != binding {
@@ -229,9 +244,38 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	_, err = target.UpdateRuntimeTask(ctx, storage.RuntimeTaskUpdate{RuntimeTaskEdit: storage.RuntimeTaskEdit{
 		TaskAccess: failedAccess, ExpectedVersion: renamed.Version}, Status: &reopened})
 	assertRuntimeFault(t, err, "NOT_CLAIMABLE")
-	if _, err := target.ApplySettledRunnerControl(ctx, failedRef, testOwnerBearer, "retry", failed); err != nil {
+	retry := storage.RunnerControlCommand{Project: failedRef.Project, RequestID: failedRef.RequestID,
+		Action: "retry", ControlRequestID: "retry-receipt-rollback"}
+	countRetries := func() int {
+		t.Helper()
+		var count int
+		if err := query.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events
+			WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3 AND kind='dispatch_retry_enabled'`,
+			key.Tenant, key.Project, failedTask.ID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	beforeRetry := countRetries()
+	if _, err := query.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT fail_runner_control_receipt
+		CHECK (request_id <> 'retry-receipt-rollback') NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
+	_, err = target.ApplySettledRunnerControlWithReceipt(ctx, key.Tenant, testOwnerBearer, retry, failed)
+	var rejected *pgconn.PgError
+	if !errors.As(err, &rejected) || rejected.Code != "23514" {
+		t.Fatalf("expected the retry receipt constraint to reject the transaction: %v", err)
+	}
+	if task, err := target.ReadRuntimeTask(ctx, failedAccess); err != nil || task.Status != "blocked" || task.Version != renamed.Version || countRetries() != beforeRetry {
+		t.Fatalf("a rejected receipt published a retry or its audit event: %v", err)
+	}
+	if _, err := query.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT fail_runner_control_receipt`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.ApplySettledRunnerControlWithReceipt(ctx, key.Tenant, testOwnerBearer, retry, failed); err != nil || countRetries() != beforeRetry+1 {
+		t.Fatalf("retry did not commit once after the receipt constraint was removed: %v", err)
+	}
+	t.Log("PostgreSQL rolled back the Runner requeue and audit event after the receipt insert failed")
 	if task, err := target.ReadRuntimeTask(ctx, failedAccess); err != nil || task.Status != reopened {
 		t.Fatalf("verified retry failed after cutover: %+v, %v", task, err)
 	}

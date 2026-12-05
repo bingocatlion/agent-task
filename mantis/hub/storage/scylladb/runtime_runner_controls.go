@@ -41,37 +41,65 @@ func (s *TenantStore) BeginRunnerControl(ctx context.Context, ref storage.Runner
 	})
 }
 
+func (s *TenantStore) ReadRunnerControlReceipt(ctx context.Context, tenant, credential string, in storage.RunnerControlCommand) (_ storage.Dispatch, _ bool, resultErr error) {
+	key := in.Ref(tenant).ProjectKey
+	if !validProject(key) {
+		return storage.Dispatch{}, false, runtimeFault("VALIDATION", "Supply a valid project.")
+	}
+	view, err := s.OpenSnapshot(ctx, tenant)
+	if err != nil {
+		return storage.Dispatch{}, false, err
+	}
+	defer view.finishSnapshotRead(ctx, &resultErr)
+	if _, err := ownerProject(ctx, view, key, credential); err != nil {
+		return storage.Dispatch{}, false, err
+	}
+	return in.ReadReceipt(ctx, credentialReceipts{&runtimeMutation{snapshot: view}})
+}
+
 func (s *TenantStore) ApplySettledRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, action string, verified storage.Dispatch) (storage.Dispatch, error) {
+	return s.ApplySettledRunnerControlWithReceipt(ctx, ref.Tenant, credential,
+		storage.RunnerControlCommand{Project: ref.Project, RequestID: ref.RequestID, Action: action}, verified)
+}
+
+func (s *TenantStore) ApplySettledRunnerControlWithReceipt(ctx context.Context, tenant, credential string, in storage.RunnerControlCommand, verified storage.Dispatch) (storage.Dispatch, error) {
+	ref, action := in.Ref(tenant), in.Action
 	var empty storage.Dispatch
 	if !validRunnerRef(ref) || (action != "release" && action != "retry") {
 		return empty, runtimeFault("VALIDATION", "Supply a Runner dispatch and a release or retry action.")
 	}
-	return runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.Dispatch, error) {
+	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (storage.Dispatch, error) {
 		project, err := ownerProject(ctx, tx.snapshot, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
 		}
-		row, err := requireRunnerDispatch(ctx, tx.snapshot, ref)
-		if err != nil {
-			return empty, err
-		}
-		d := row.Value
-		if !d.Terminal() || d.Key != verified.Key || d.Status != verified.Status || d.RunID != verified.RunID ||
-			d.Attempt != verified.Attempt || d.TaskID != verified.TaskID {
-			return empty, runtimeFault("CONFLICT", "The verified result no longer matches the saved dispatch.")
-		}
-		if action == "release" && !d.ReleasePending {
-			return d, nil
-		}
-		task, err := loadTaskRecord(ctx, tx.snapshot, ref.Project, d.TaskID)
-		if err != nil {
-			return empty, err
-		}
-		if action == "release" {
-			return tx.releaseSettledRunnerTask(ref, &project, task, row)
-		}
-		return d, tx.retrySettledRunnerTask(&project, task, row)
+		return in.Record(ctx, credentialReceipts{tx}, func() (storage.Dispatch, error) {
+			row, err := requireRunnerDispatch(ctx, tx.snapshot, ref)
+			if err != nil {
+				return empty, err
+			}
+			d := row.Value
+			if !d.Terminal() || d.Key != verified.Key || d.Status != verified.Status || d.RunID != verified.RunID ||
+				d.Attempt != verified.Attempt || d.TaskID != verified.TaskID {
+				return empty, runtimeFault("CONFLICT", "The verified result no longer matches the saved dispatch.")
+			}
+			if action == "release" && !d.ReleasePending {
+				return d, nil
+			}
+			task, err := loadTaskRecord(ctx, tx.snapshot, ref.Project, d.TaskID)
+			if err != nil {
+				return empty, err
+			}
+			if action == "release" {
+				return tx.releaseSettledRunnerTask(ref, &project, task, row)
+			}
+			return d, tx.retrySettledRunnerTask(&project, task, row)
+		})
 	})
+	if in.ControlRequestID != "" {
+		err = reconcileRequestMutation(in.ControlRequestID, err, "")
+	}
+	return out, err
 }
 
 func (tx *runtimeMutation) releaseSettledRunnerTask(ref storage.RunnerDispatchRef, project *runtimeProject, task storage.RuntimeTask,

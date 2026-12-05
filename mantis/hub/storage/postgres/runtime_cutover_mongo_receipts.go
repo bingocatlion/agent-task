@@ -118,7 +118,7 @@ func mongoStageRuleProjectEditReceipts(image storage.RuntimeArchive) (mongoStage
 }
 
 func mongoStageRunnerSettingsReceipts(image storage.RuntimeArchive) (mongoStageProjection, error) {
-	return mongoStageControlReceipts(image.Tenant, "runner_settings_receipts", image.RunnerReceipts, storage.ValidateRunnerSettingsReceipt)
+	return mongoStageControlReceipts(image.Tenant, "runner_settings_receipts", image.RunnerReceipts, storage.ValidateRunnerArchiveReceipt)
 }
 
 func mongoStageGraphBuildReceipts(image storage.RuntimeArchive) (mongoStageProjection, error) {

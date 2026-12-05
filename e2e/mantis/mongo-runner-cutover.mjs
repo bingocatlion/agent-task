@@ -45,7 +45,7 @@ async function runnerResult(api, hub, view, token, status) {
   assert.fail(`Runner transfer fixture did not settle as ${status}`)
 }
 
-export async function seedRunnerCutover(api, source, owner, project, platform) {
+export async function seedRunnerCutover(api, source, owner, project, platform, keyedControl = false) {
   const priorStarts = platform.starts()
   const worker = await api(source, '/agents', owner, {project, name: 'Runner transfer Agent', scope: 'write'})
   const bind = (workflow_id, runner_id) => api(source, '/dispatches/bindings', owner,
@@ -64,8 +64,10 @@ export async function seedRunnerCutover(api, source, owner, project, platform) {
   const succeeded = await submit(await newTask('runner-success-task', 'Successful source task'), original, 'succeeded', 'runner-success')
   const failedTask = await newTask('runner-failed-task', 'Failed source task')
   const firstFailure = await submit(failedTask, fail, 'failed', 'runner-failed-first')
-  const retry = failure => api(source, '/dispatches/reconcile', owner, {project, request_id: failure.input.request_id, action: 'retry'})
-  await retry(firstFailure)
+  const retryInput = failure => ({project, request_id: failure.input.request_id, action: 'retry'})
+  const retry = failure => api(source, '/dispatches/reconcile', owner, retryInput(failure))
+  const control = keyedControl ? {...retryInput(firstFailure), control_request_id: 'original-runner-retry'} : retryInput(firstFailure)
+  const originalRetry = await api(source, '/dispatches/reconcile', owner, control)
   const failed = await submit(failedTask, fail, 'failed', 'runner-failed-again')
   assert.equal(failed.result.attempt, firstFailure.result.attempt + 1)
   const reblocked = await submit(await newTask('runner-reblocked-task', 'Manually reblocked source task'), fail, 'failed', 'runner-reblocked')
@@ -84,7 +86,7 @@ export async function seedRunnerCutover(api, source, owner, project, platform) {
   assert.equal(succeeded.result.target.version, 1)
   assert.equal(current.version, 2)
   assert.equal(platform.starts() - priorStarts, 5)
-  return {worker, succeeded, firstFailure, failed, reblocked, automatic, policy, current, historyPath, policyPath, history, succeededView, view}
+  return {worker, succeeded, firstFailure, failed, reblocked, automatic, policy, current, historyPath, policyPath, history, succeededView, view, control, originalRetry}
 }
 
 export async function verifyRunnerCutover(api, target, owner, outsider, project, platform, fixture) {

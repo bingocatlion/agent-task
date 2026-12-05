@@ -3408,7 +3408,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
 
   async function verifyPostgresReturnSeal() {
     const tenant = 'postgres-return-seal', project = 'return-seal-project', operation = 'freeze-for-postgres'
-    const config = {...env, MANTIS_TENANT_ID: tenant, MANTIS_POSTGRES_DSN: process.env.MANTIS_MONGO_RETURN_SEAL_DSN}
+    const previous = process.env.MANTIS_MONGO_RETURN_SEAL_PREVIOUS_HUB
+    const transferPlatform = previous ? null : await startRunnerCutoverPlatform()
+    const config = {...env, MANTIS_TENANT_ID: tenant, MANTIS_POSTGRES_DSN: process.env.MANTIS_MONGO_RETURN_SEAL_DSN,
+      ...(transferPlatform && {MANTIS_LOOPFORGE_URL: transferPlatform.url, MANTIS_LOOPFORGE_TOKEN: randomBytes(32).toString('hex')})}
     const options = {encoding: 'utf8', timeout: 30_000}
     const sql = text => {
       const dsn = new URL(config.MANTIS_POSTGRES_DSN)
@@ -3423,7 +3426,6 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.match(result.stderr, code)
       assert.equal(result.stdout, '')
     }
-    const previous = process.env.MANTIS_MONGO_RETURN_SEAL_PREVIOUS_HUB
     const seedDirectEnrollment = async (root, label) => {
       const invite = await api(root, '/agents/enrollment', owner, {project, scope: 'read'})
       const input = {code: invite.code, name: `${label} workstation`, request_id: `${label}-direct-enrollment`,
@@ -3676,6 +3678,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const mongoGraphBuilds = previous ? null : await seedGraphBuildReceipts(source, 'mongo-source')
     const mongoPlanControls = previous ? null : await seedPlanControlReceipts(source, 'mongo-source')
     const mongoFilePin = previous ? null : await seedFilePin(source, 'mongo-source')
+    const controlProject = 'return-settled-runner'
+    let sourceControl
+    if (transferPlatform) {
+      await api(source, '/projects', owner, {id: controlProject})
+      sourceControl = await seedRunnerCutover(api, source, owner, controlProject, transferPlatform, true)
+    }
     const searchProject = 'return-search-index';
     const searchRoute = '/memory/search/rebuild';
     const fromMongo = {project: searchProject, request_id: 'mongo-rebuild-before-cutover'};
@@ -3698,6 +3706,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const sealForward = run(['db-mongo-seal', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     run(['db-mongo-activate', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     const postgres = await boot('audit', tenant, 'postgres', config, previous)
+    let pgControl, pgControlReceipt
+    if (sourceControl) {
+      assert.deepEqual(await api(postgres, '/dispatches/reconcile', owner, sourceControl.control), sourceControl.originalRetry)
+      pgControl = {project: controlProject, request_id: sourceControl.failed.input.request_id, action: 'retry',
+        control_request_id: 'confirmed-retry-on-postgres'}
+      pgControlReceipt = await api(postgres, '/dispatches/reconcile', owner, pgControl)
+    }
     let pgIndex;
     if (!previous) {
       assert.deepEqual(await api(postgres, searchRoute, owner, fromMongo), emptyIndex);
@@ -3861,6 +3876,16 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (priorCatalog) assert.deepEqual(await api(hub, '/rule-sets', owner, priorCatalogInput), priorCatalog)
     if (priorLiteral) assert.deepEqual(await api(hub, '/rules', owner, priorLiteralInput), priorLiteral)
     await verifyPostgresReturnCommands(hub, owner, project, seededCommands)
+    if (sourceControl) {
+      const snapshot = `/projects/${controlProject}/snapshot`
+      const before = await api(hub, snapshot, owner)
+      assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, sourceControl.control), sourceControl.originalRetry)
+      assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, pgControl), pgControlReceipt)
+      assert.equal((await api(hub, '/dispatches/reconcile', owner, {...pgControl, action: 'release'}, 409)).code, 'CONFLICT')
+      assert.deepEqual(await api(hub, snapshot, owner), before)
+      transferPlatform.close()
+      console.log('MongoDB and PostgreSQL replayed both settled Runner retry receipts after activated return')
+    }
     if (pgIndex) {
       const beforeIndexReplay = await api(hub, `/projects/${searchProject}/snapshot`, owner);
       assert.deepEqual(await api(hub, searchRoute, owner, fromMongo), emptyIndex);
@@ -3935,7 +3960,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const nextArchive = run(['db-mongo-inspect', '-tenant', tenant, '-backup', nextBackup, '-backup-key-file', backupKey, '-verify-live-source'], target)
     assert.equal(nextArchive.write_freeze.epoch, nextFreeze.epoch)
     const publishedPlanTasks = [mongoPlanControls, pgPlanControls].filter(Boolean).length
-    assert.equal(nextArchive.tasks, 5 + publishedPlanTasks)
+    assert.equal(nextArchive.tasks, 5 + publishedPlanTasks + (sourceControl ? 4 : 0))
     assert.deepEqual(nextArchive.deferred ?? {}, {})
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'cancel', '-operation', 'next-mongo-transfer',
       '-epoch', String(nextFreeze.epoch)], target)

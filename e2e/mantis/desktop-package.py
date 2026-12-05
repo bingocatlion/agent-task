@@ -2,16 +2,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Verify installed macOS release bundles, migration history and restart safety."""
 from contextlib import contextmanager
+import base64
 import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import runpy
 import secrets
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -76,6 +79,37 @@ def seed_sql9(path):
     return ledger
 
 
+def wait_for_desktop_project(process, data, project):
+    # Only the authenticated WebView calls select_desktop_project. Release builds omit its debug log.
+    preferences = data / "desktop-monitor.json"
+    deadline = time.monotonic() + 10
+    while process.poll() is None and time.monotonic() < deadline:
+        try:
+            selected = json.loads(preferences.read_text()).get("selected_project")
+        except FileNotFoundError:
+            selected = None
+        if selected == project:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"The installed WebView did not select the migrated project {project!r}")
+
+
+def install_from_image(image, root):
+    mount = root / "mount"
+    mount.mkdir()
+    mounted = plistlib.loads(subprocess.check_output([
+        "/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, "-plist", image,
+    ], timeout=60))
+    installed = root / "Installed Applications" / "Mantis.app"
+    try:
+        installed.parent.mkdir()
+        subprocess.run(["/usr/bin/ditto", mount / "Mantis.app", installed], check=True, timeout=30)
+    finally:
+        device = next(item["dev-entry"] for item in mounted["system-entities"] if item.get("mount-point") == str(mount))
+        subprocess.run(["/usr/bin/hdiutil", "detach", device], check=True, timeout=30, stdout=subprocess.DEVNULL)
+    return installed
+
+
 def verify(application, root):
     binary = application / "Contents/MacOS/mantis-desktop"
     sidecar = binary.with_name("mantis-hub")
@@ -83,6 +117,12 @@ def verify(application, root):
     assert packaged_web.is_file(), "Installed bundle must contain the Hub management interface"
     isolated = {key: value for key, value in os.environ.items() if not key.startswith("MANTIS_")}
     isolated["PATH"] = "/usr/bin:/bin"
+    key_file = root / "fixture-content-keys.json"
+    key_material = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+    fd = os.open(key_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump({"active": "fixture", "keys": {"fixture": key_material}}, stream)
+    isolated["MANTIS_CONTENT_KEY_FILE"] = str(key_file)
 
     def boot(data, name):
         return launch(binary, data, root / f"{name}.log", wait_for_webview=False, fixture_env=isolated)
@@ -128,6 +168,7 @@ def verify(application, root):
             assert {(row["title"], row["status"]) for row in baseline_tasks} == {
                 ("Approved task", "done"), ("Ready downstream task", "todo"),
             }
+            wait_for_desktop_project(process, upgrade, "baseline")
             api(base, token, "/projects", "POST", {"id": "desktop-package-proof"})
         finally:
             stop(process)
@@ -157,13 +198,21 @@ def verify(application, root):
         "old_migrations_preserved": SQL9, "restart_ledger_unchanged": True,
         "package_served_web_assets": True, "unauthenticated_access_rejected": True,
         "checksum_mismatch_rejected": True, "keychain_upgrade": True, "restart_data_preserved": True,
+        "installed_webview_selected_migrated_project": True,
     }
 
 
 if __name__ == "__main__":
     if sys.platform != "darwin" or len(sys.argv) != 2:
-        sys.exit("Usage: python3 e2e/mantis/desktop-package.py /path/to/installed/Mantis.app")
-    app = Path(sys.argv[1]).resolve(strict=True)
-    subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app], check=True)
+        sys.exit("Usage: python3 e2e/mantis/desktop-package.py /path/to/Mantis.app-or-Mantis.dmg")
+    source = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="mantis-installed-package-") as scratch:
-        print(json.dumps(verify(app, Path(scratch)), indent=2))
+        root = Path(scratch).resolve()
+        from_image = source.suffix.lower() == ".dmg"
+        app = install_from_image(source, root) if from_image else source
+        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app], check=True, timeout=20)
+        report = verify(app, root)
+        report["relocated_after_dmg_install"] = from_image
+        if from_image:
+            report["image_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+        print(json.dumps(report, indent=2))

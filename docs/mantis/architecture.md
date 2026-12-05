@@ -195,7 +195,7 @@ Hub 按任务命令、身份、文档和项目事件划分存储边界。任务�
 
 | 后端 | 使用范围 | 真库证据与发布条件 |
 |---|---|---|
-| SQLite | Hub 桌面和单实例默认 | 已通过双机 Agent 接力、审核和回写，以及备份恢复。macOS arm64 Release 安装包已验收空库安装、SQL 009 到 056 自动升级和重启审计。[桌面安装与迁移](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#macos-release-安装包与启动迁移) |
+| SQLite | Hub 桌面和单实例默认 | 已通过双机 Agent 接力、审核和回写，以及备份恢复。macOS arm64 Release 安装包已验收 SQL 009 到 056 自动升级、重启审计及 Release 原生 WebView 访问。[桌面安装与迁移](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#当前-macos-tauri-release-原生-webview-验收) |
 | PostgreSQL | Hub 团队多实例候选 | TLS、独立数据库角色、备份恢复和 SQLite 迁移往返已实测。跨主机容量尚未通过。[跨主机容量](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-跨主机容量复验) |
 | MongoDB | Hub 副本集适配器，待团队拓扑验收 | 同机三成员通过合同与 PostgreSQL 双向迁移。已验证源库封存、目标独占接写及部分命令重放。还需扩展重放并验证跨主机拓扑与负载。[接写后重放](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-接写后命令重放) |
 | ScyllaDB | Hub 适配器，待团队拓扑验收 | 同机三成员通过七项 HTTP 合同。仍需完成全量业务验证，热点写入延迟需要达到目标。[热点与 quorum 复核](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单批量发布与-quorum-复核) |

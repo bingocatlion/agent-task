@@ -6475,4 +6475,18 @@ MySQL 8.4.13 真库验证接收方切换后，同一代次可补记旧接收方�
 
 旧包在 GNU tar 1.34 上复现 Apple 扩展属性警告。调整 Makefile 的归档选项后，三个包解包均为零警告，执行权限保留。Linux 无用户配置目录的验收进程使用单独的 `MANTIS_CONTENT_KEY_FILE`。密钥文件保持私有并独立于数据库目录。两种 tar 实现均接受归档选项。
 
-复验入口为 `make mantis-package` 和 `node e2e/mantis/standalone-package.mjs <mantis-hub.tar.gz>`。在包对应的平台执行后者。Windows 安装与本轮 Tauri 构建复验仍待执行。团队引擎的跨主机拓扑及托管门禁继续由 8.6 汇总。
+复验入口为 `make mantis-package` 和 `node e2e/mantis/standalone-package.mjs <mantis-hub.tar.gz>`。在包对应的平台执行后者。团队引擎的跨主机拓扑及托管门禁继续由 8.6 汇总。 [当前 Tauri Release 复验](#当前-macos-tauri-release-原生-webview-验收)
+
+## 当前 macOS Tauri Release 原生 WebView 验收
+
+2026-12-06（北京时间）。从 `6cc7f4e4` 对应的应用源码构建 Mantis 0.1.0。macOS 27.2.1，Tauri Release 的桌面可执行文件和 Hub sidecar 均为 arm64。DMG 以只读方式挂载，应用复制到路径含空格的隔离安装目录。卸载磁盘映像后校验包签名并启动。签名使用本地 ad hoc 方式，Apple 公证仍待执行。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 空库启动 | 安装包内 Hub 仅监听回环地址。SQLite 创建并审计 56 条迁移记录，管理台资源可读，无凭证 API 请求返回 401。 |
+| SQL 009 升级及凭证迁移 | 原 9 条记录和两条任务保留。旧 Owner Token 从私有文件迁入 Keychain，原 Token 继续通过认证。 |
+| Release 原生 WebView | 迁移完成后，原生 WebView 通过 IPC 读取身份与项目，自动选中 `baseline` 并写入本次安装的桌面偏好。 |
+| 关闭与重启 | 保留 56 条账本、旧任务和新建项目。篡改首条摘要后，包内 `init` 与 `db-status` 拒绝，余下账本保持。 |
+| Chromium 管理台 | 以包内 Hub 和资源验证看板、批量审核、MCP 接入向导、规则、撤权、断网和 SSE 重连。 |
+
+DMG SHA-256 为 `2e89dfc1313237a93a6c80f4a4bbb686f8dea09bd3792e75f68f2a452c2033e2`。`python3 e2e/mantis/desktop-package.py <Mantis.dmg>` 可从只读映像复验。直接传入 `Mantis.app` 的入口也通过。测试使用隔离内容密钥及临时 Keychain 条目。Windows 仍无本轮安装记录。8.6 继续汇总真实客户端、多机数据库和托管门禁证据。

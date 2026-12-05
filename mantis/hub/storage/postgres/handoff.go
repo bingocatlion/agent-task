@@ -151,13 +151,13 @@ func completeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, age
 }
 
 func resolveHandoffNext(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, digest, fingerprint string, requireImported bool) (*storage.TaskLease, bool, error) {
-	agent, policy, now, err := lockAuthorizedTaskProject(ctx, tx, in.ProjectKey, digest)
+	agent, expires, err := lockClaimActor(ctx, tx, in.ProjectKey, digest)
 	if err != nil {
 		return nil, false, err
 	}
 	key := storage.CommandKey{Project: in.Project, Principal: agent, Kind: "handoff-next", RequestID: in.RequestID}
 	cmd := storage.TaskClaimCommand{ProjectKey: in.ProjectKey, Labels: []string{}, Credential: in.Credential, SQLiteInputSHA256: in.SQLiteInputSHA256}
-	next, err := resolveClaimReceipt(ctx, tx, cmd, key, policy, digest, fingerprint, now, requireImported)
+	next, err := resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, expires, requireImported)
 	var fault *storage.TaskClaimError
 	if errors.As(err, &fault) && fault.Code == "LEASE_LOST" {
 		return nil, true, nil

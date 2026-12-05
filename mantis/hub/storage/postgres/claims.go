@@ -149,14 +149,18 @@ func validProjectKey(key storage.ProjectKey) bool {
 
 func claimInTx(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand) (*storage.TaskLease, error) {
 	digest := credentialDigest(cmd.Credential)
-	agent, policy, now, err := lockAuthorizedTaskProject(ctx, tx, cmd.ProjectKey, digest)
+	if cmd.RequestID == "" {
+		agent, policy, now, err := lockAuthorizedTaskProject(ctx, tx, cmd.ProjectKey, digest)
+		if err != nil {
+			return nil, err
+		}
+		return selectClaim(ctx, tx, cmd, agent, policy, now)
+	}
+	agent, expires, err := lockClaimActor(ctx, tx, cmd.ProjectKey, digest)
 	if err != nil {
 		return nil, err
 	}
-	if cmd.RequestID == "" {
-		return selectClaim(ctx, tx, cmd, agent, policy, now)
-	}
-	return claimWithReceipt(ctx, tx, cmd, agent, policy, digest, now)
+	return claimWithReceipt(ctx, tx, cmd, agent, digest, expires)
 }
 
 func lockAuthorizedTaskProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, digest string) (string, string, time.Time, error) {
@@ -227,12 +231,18 @@ func checkLockedAgentCredential(ctx context.Context, err error, channel, policy,
 	return nil
 }
 
+const lockTaskProjectSQL = `WITH locked AS MATERIALIZED (
+		SELECT deps_unblock_on FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE
+	) SELECT deps_unblock_on,clock_timestamp() FROM locked`
+
 func lockTaskProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey) (string, time.Time, error) {
+	return scanLockedTaskProject(tx.QueryRow(ctx, lockTaskProjectSQL, key.Tenant, key.Project))
+}
+
+func scanLockedTaskProject(row pgx.Row) (string, time.Time, error) {
 	var policy string
 	var now time.Time
-	err := tx.QueryRow(ctx, `WITH locked AS MATERIALIZED (
-		SELECT deps_unblock_on FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE
-	) SELECT deps_unblock_on,clock_timestamp() FROM locked`, key.Tenant, key.Project).Scan(&policy, &now)
+	err := row.Scan(&policy, &now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", time.Time{}, claimFault("NOT_FOUND", "Project not found.")
 	}

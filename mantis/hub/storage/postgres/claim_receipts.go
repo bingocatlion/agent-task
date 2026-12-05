@@ -38,7 +38,7 @@ func (r commandReceipts) Save(ctx context.Context, key storage.CommandKey, recei
 	return err
 }
 
-func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, policy, digest string, now time.Time) (*storage.TaskLease, error) {
+func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, digest string, expires time.Time) (*storage.TaskLease, error) {
 	kind := "claim-next"
 	if cmd.TaskID != "" {
 		kind = "claim-task"
@@ -48,26 +48,25 @@ func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimComma
 	if err != nil {
 		return nil, err
 	}
-	return resolveClaimReceipt(ctx, tx, cmd, key, policy, digest, credentialDigest(string(query)), now, false)
+	return resolveClaimReceipt(ctx, tx, cmd, key, digest, credentialDigest(string(query)), expires, false)
 }
 
 func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, key storage.CommandKey,
-	policy, digest, fingerprint string, now time.Time, requireImported bool) (*storage.TaskLease, error) {
-	writer := commandReceipts{tx: tx, tenant: cmd.Tenant}
-	prior, found, imported, err := writer.findClaim(ctx, key)
+	digest, fingerprint string, expires time.Time, requireImported bool) (*storage.TaskLease, error) {
+	policy, now, prior, err := lockTaskProjectAndClaimReceipt(ctx, tx, cmd.ProjectKey, key, expires)
 	if err != nil {
 		return nil, err
 	}
-	if requireImported && (!found || !imported) {
+	if requireImported && (prior == nil || !prior.imported) {
 		return nil, errors.New("the imported handoff is missing its sealed continuation receipt")
 	}
-	if imported {
-		return nil, archivedClaimOutcome(cmd, key, digest, prior)
+	if prior != nil && prior.imported {
+		return nil, archivedClaimOutcome(cmd, key, digest, prior.Receipt)
 	}
-	if found && prior.Fingerprint != fingerprint {
+	if prior != nil && prior.Fingerprint != fingerprint {
 		return nil, claimFault("CONFLICT", "Request ID was used for a different claim.")
 	}
-	if found && prior.CredentialFingerprint != digest {
+	if prior != nil && prior.CredentialFingerprint != digest {
 		return nil, claimFault("LEASE_LOST", "The credential used for this claim is no longer active.")
 	}
 	aead, err := storage.NewClaimReceiptCipher(storage.ClaimReceiptKey(cmd.Credential))
@@ -75,7 +74,7 @@ func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCo
 		return nil, err
 	}
 	associated := storage.ClaimReceiptCoordinates(cmd.Tenant, key)
-	if found {
+	if prior != nil {
 		raw, err := aead.Open(nil, nil, prior.Body, associated)
 		defer clear(raw)
 		if err != nil {
@@ -91,24 +90,54 @@ func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCo
 	if err != nil {
 		return nil, err
 	}
+	writer := commandReceipts{tx: tx, tenant: cmd.Tenant}
 	return lease, writer.Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, CredentialFingerprint: digest,
 		Body: aead.Seal(nil, nil, raw, associated)})
 }
 
-func (r commandReceipts) findClaim(ctx context.Context, key storage.CommandKey) (storage.Receipt, bool, bool, error) {
-	var receipt storage.Receipt
-	var imported bool
-	err := r.tx.QueryRow(ctx, `SELECT fingerprint,credential_fingerprint,body,false AS imported FROM mantis.command_receipts
+const findClaimReceiptSQL = `SELECT fingerprint,credential_fingerprint,body,false AS imported FROM mantis.command_receipts
 		WHERE tenant_id=$1 AND project_id=$2 AND principal_id=$3 AND kind=$4 AND request_id=$5
 		UNION ALL
 		SELECT fingerprint,credential_fingerprint,body,true FROM mantis.cutover_claim_receipts
 		WHERE tenant_id=$1 AND project_id=$2 AND principal_id=$3 AND kind=$4 AND request_id=$5
-		ORDER BY imported LIMIT 1`, r.tenant, key.Project, key.Principal, key.Kind, key.RequestID).
-		Scan(&receipt.Fingerprint, &receipt.CredentialFingerprint, &receipt.Body, &imported)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return receipt, false, false, nil
+		ORDER BY imported LIMIT 1`
+
+type claimReceipt struct {
+	storage.Receipt
+	imported bool
+}
+
+// Keep the receipt lookup in a separate statement so it sees commits made
+// while the preceding project lock was waiting under Read Committed.
+func lockTaskProjectAndClaimReceipt(ctx context.Context, tx pgx.Tx, project storage.ProjectKey, key storage.CommandKey,
+	expires time.Time) (string, time.Time, *claimReceipt, error) {
+	var batch pgx.Batch
+	var policy string
+	var now time.Time
+	var receipt *claimReceipt
+	batch.Queue(lockTaskProjectSQL, project.Tenant, project.Project).QueryRow(func(row pgx.Row) error {
+		var err error
+		policy, now, err = scanLockedTaskProject(row)
+		if err == nil && !expires.After(now) {
+			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+		}
+		return err
+	})
+	batch.Queue(findClaimReceiptSQL, project.Tenant, key.Project, key.Principal, key.Kind, key.RequestID).QueryRow(func(row pgx.Row) error {
+		var prior claimReceipt
+		err := row.Scan(&prior.Fingerprint, &prior.CredentialFingerprint, &prior.Body, &prior.imported)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err == nil {
+			receipt = &prior
+		}
+		return err
+	})
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+		return "", time.Time{}, nil, err
 	}
-	return receipt, err == nil, imported, err
+	return policy, now, receipt, nil
 }
 
 func archivedClaimOutcome(cmd storage.TaskClaimCommand, key storage.CommandKey, digest string, prior storage.Receipt) error {

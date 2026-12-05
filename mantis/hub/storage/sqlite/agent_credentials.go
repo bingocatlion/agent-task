@@ -31,6 +31,17 @@ func ReadPrimaryCredential(ctx context.Context, tx *sql.Tx, agent string) (Prima
 	return out, err
 }
 
+// CreatedPrimaryCredentialActive rejects superseded, expired and role-changed credentials.
+func CreatedPrimaryCredentialActive(ctx context.Context, tx *sql.Tx, prior storage.RuntimeIssuedCredential, digest string, at int64) (bool, error) {
+	var active bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM agent_credential_access c JOIN agents a ON a.id=c.agent_id AND a.token_hash=c.token_hash
+		WHERE c.agent_id=? AND c.project=? AND c.scope=? AND c.reviewer=? AND c.token_hash=? AND c.expires>?
+		AND c.channel='both' AND a.name=?)`, prior.Actor.ID, prior.Actor.Project, prior.Actor.Scope,
+		prior.Actor.Reviewer, digest, at, prior.Actor.Name).Scan(&active)
+	return active, err
+}
+
 // CredentialInsert carries the persisted token identity and digest.
 type CredentialInsert struct {
 	TokenID, TokenDigest string

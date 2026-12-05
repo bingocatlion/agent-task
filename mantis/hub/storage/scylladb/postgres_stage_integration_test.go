@@ -25,6 +25,13 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 
 	source := &TenantStore{db: newProtectionTestBackend()}
 	key, followingProject := setupRuntimeFixture(t, source)
+	creation := storage.RuntimeAgentCreation{RuntimeAgentDraft: storage.RuntimeAgentDraft{ProjectKey: followingProject,
+		OwnerCredential: testOwnerBearer, ID: "archived-reviewer", Name: "Archived reviewer", Scope: "read", Reviewer: true,
+		Credential: "fixture-original-archived-reviewer-credential"}, RequestID: "archive-creation"}
+	created, err := source.CreateRuntimeAgentWithReceipt(ctx, creation)
+	if err != nil || created.Token == "" {
+		t.Fatalf("ScyllaDB creation fixture failed: %v", err)
+	}
 	grantChange := storage.RuntimeCredentialChange{Tenant: key.Tenant, Project: followingProject.Project, AgentID: "agent",
 		OwnerCredential: testOwnerBearer, RequestID: "archived-project-grant"}
 	grantInput := storage.AgentProjectGrant{Scope: "read", Enabled: true}
@@ -296,12 +303,17 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 		stage.Copied["rule_set_release_files"] != 1 || stage.Copied["project_rule_sets"] != 2 ||
 		stage.Copied["project_rule_overrides"] != 2 || stage.Copied["rule_grants"] != 2 ||
 		stage.Copied["rules"] != 2 || stage.Copied["rule_bindings"] != 2 ||
-		stage.Copied["credential_lifecycle_receipts"] != 3 ||
+		stage.Copied["credential_lifecycle_receipts"] != 4 ||
 		stage.Copied["rule_sync_states"] != 1 || stage.Copied["rule_sync_command_receipts"] != 2 ||
 		stage.Deferred["command-receipts"] != 0 || stage.Deferred["writeback-receipts"] != 0 {
 		t.Fatalf("native source stage missed a business record or its deferred protocol: %+v %v", stage, err)
 	}
 	verifyReceiptStageUpgrade(t, ctx, query, target, projection, freeze.ID, stage)
+	creation.ID, creation.Credential = "different-generated-id", "different-generated-credential"
+	if replayed, err := target.CreateRuntimeAgentWithReceipt(ctx, creation); err != nil || replayed.Actor != created.Actor ||
+		replayed.Token != created.Token || !replayed.Expires.Equal(created.Expires) {
+		t.Fatalf("PostgreSQL changed the original ScyllaDB creation response: %v", err)
+	}
 	if replayed, err := target.PutRuntimeProjectGrant(ctx, grantChange, grantInput, 0); err != nil || replayed != historicalGrant {
 		t.Fatalf("PostgreSQL changed the historical ScyllaDB grant reply: %+v (%v)", replayed, err)
 	}

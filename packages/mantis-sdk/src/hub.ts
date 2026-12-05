@@ -576,8 +576,8 @@ export function createHubApi(http: HttpClient) {
       http.json<HubTaskDetail>(`${api}/tasks/dependencies/remove`, { ...options, method: "POST", json: input }),
     agents: (project: string, options?: CallOptions) =>
       http.json<HubAgent[]>(`${projectPath(project)}/agents`, options),
-    createAgent: (project: string, name: string, scope: HubAgentScope) =>
-      http.json<HubIssuedAgent>(`${api}/agents`, { method: "POST", json: { project, name, scope } }),
+    createAgent: (project: string, name: string, scope: HubAgentScope, requestId?: string) =>
+      http.json<HubIssuedAgent>(`${api}/agents`, { method: "POST", json: { project, name, scope, request_id: requestId } }),
     createApprovalEnrollment: (project: string, scope: HubAgentScope) =>
       http.json<HubEnrollmentCode>(`${api}/agents/enrollment/approval`, { method: "POST", json: { project, scope } }),
     agentRegistrations: (project: string, options?: CallOptions) =>
@@ -585,8 +585,8 @@ export function createHubApi(http: HttpClient) {
     decideRegistration: (project: string, id: string, decision: "approve" | "reject", requestId?: string) =>
       http.json<HubAgentRegistration>(`${projectPath(project)}/registrations/${encodePathSegment(id)}/decision`,
         { method: "POST", json: { decision, request_id: requestId } }),
-    createReviewer: (project: string, name: string) =>
-      http.json<HubIssuedAgent>(`${api}/reviewers`, { method: "POST", json: { project, name } }),
+    createReviewer: (project: string, name: string, requestId?: string) =>
+      http.json<HubIssuedAgent>(`${api}/reviewers`, { method: "POST", json: { project, name, request_id: requestId } }),
     rotateAgent: (id: string) =>
       http.json<HubIssuedAgent>(`${api}/agents/${encodePathSegment(id)}/rotate`, { method: "POST" }),
     rotateAgentCredentials: (id: string, input: { grace_seconds?: number; lifetime_seconds?: number; request_id?: string }) =>

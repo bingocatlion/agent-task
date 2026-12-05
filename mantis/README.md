@@ -463,6 +463,8 @@ unset MANTIS_REGISTRATION_PROOF MANTIS_ENROLL_CODE
 
 Owner 可从 Agent 页立即轮换、设置宽限窗口、续期或撤销。默认新凭证有效 30 天，可指定最长 90 天。宽限最多一天，受上一代原到期时间和新凭证有效期约束。第二次有宽限的轮换只保留当前与紧邻的上一代。续期返回同一代次和新的到期时间。撤销会停用 Agent 的全部代次。停用后可由 Owner 按同一身份签发新凭证。
 
+直接创建 Agent 时，可用 `mantis-hub agent -project demo -name Worker -scope write -agent-request-id create-worker`。REST 的 `/agents`、`/reviewers` 和相应 MCP 工具接受 `request_id`。响应中断后，用原 Owner 凭证、请求 ID 和参数重试。只有当前有效的原主凭证可取回，不会重复创建 Agent。[创建回执验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#owner-创建-agent-与-reviewer-回执)
+
 ```sh
 mantis-hub rotate -id AGENT_ID
 mantis-hub rotate -id AGENT_ID -grace-seconds 600 -lifetime-seconds 2592000 -credential-request-id ROTATION_REQUEST_ID

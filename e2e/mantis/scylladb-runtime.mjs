@@ -174,6 +174,25 @@ async function verifyIndependentCredentials(writer, peer, worker) {
   console.log('Two ScyllaDB Hubs passed REST response loss and MCP issuance replay, generation pagination, channel fencing and independent token revocation');
 }
 
+async function verifyAgentCreation(writer, peer) {
+  const project = 'keyed-agent';
+  await request(writer, '/projects', {id: project});
+  const input = {project, name: 'Recoverable Agent', request_id: 'agent-original'};
+  const created = await loseOwnerResponse(writer, '/agents', input, result => Boolean(result.agent_id && result.token));
+  assert.deepEqual(await tool(peer, owner, 'admin_create_agent', {...input, scope: 'write'}), created);
+  assert.equal((await request(peer, '/agents', {...input, name: 'Other Agent'}, owner, 409)).code, 'CONFLICT');
+  assert.equal((await request(peer, '/reviewers', input, owner, 409)).code, 'CONFLICT');
+  await request(peer, `/agents/${created.agent_id}/credentials/rotate`, {lifetime_seconds: 3600, grace_seconds: 300});
+  assert.equal((await request(writer, '/whoami', undefined, created.token)).agent_id, created.agent_id);
+  assert.equal((await request(writer, '/agents', input, owner, 409)).code, 'CONFLICT');
+  const reviewerInput = {project, name: 'Recoverable Reviewer', request_id: 'reviewer-original'};
+  const reviewer = await request(writer, '/reviewers', reviewerInput);
+  assert.equal(reviewer.reviewer, true);
+  assert.deepEqual(await request(peer, '/reviewers', reviewerInput), reviewer);
+  assert.equal((await request(writer, `/projects/${project}/agents`)).length, 2);
+  console.log('Two ScyllaDB Hubs recovered original Agent and Reviewer credentials and refused a rotated primary during grace');
+}
+
 async function verifyPrimaryCredentials(writer, peer) {
   const credentialProject = 'primary-credentials';
   await request(writer, '/projects', { id: credentialProject });
@@ -438,6 +457,7 @@ try {
   await verifyPrimaryCredentials(a.url, b.url);
   await verifyCredentialActivity(a.url, b.url);
   await verifyProjectGrants(a.url, b.url);
+  await verifyAgentCreation(a.url, b.url);
   await verifyRulePublishing(a.url, b.url, workers[0].token, binding.id, task.id);
   const reviewer = await request(a.url, '/reviewers', { project, name: 'Verifier' });
   const noteBody = Buffer.from('Review the original lease generation').toString('base64');

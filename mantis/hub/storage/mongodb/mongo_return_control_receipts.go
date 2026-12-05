@@ -19,6 +19,7 @@ var mongoReturnCredentialReceiptNames = map[string]string{
 	storage.CredentialRenewalKind:    "credential_renewal_receipts",
 	storage.CredentialRevocationKind: "credential_revocation_receipts",
 	storage.ProjectGrantKind:         "project_grant_receipts",
+	storage.AgentCreationKind:        "agent_creation_receipts",
 }
 
 // StagePostgresReturnControlReceipts preserves credential and writeback idempotency behind the target fence.
@@ -70,7 +71,8 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 	}
 	filter := bson.D{{Key: "$or", Value: bson.A{
 		bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{
-			storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind, storage.CredentialRevocationKind, storage.ProjectGrantKind,
+			storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
+			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind,
 		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
 	}}}

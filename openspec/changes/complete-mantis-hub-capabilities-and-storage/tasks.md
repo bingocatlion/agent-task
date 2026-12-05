@@ -65,7 +65,8 @@
   - 图谱上传发布接入稳定请求 ID，校验仓库、构建和制品摘要。首次发布回执可在默认分支更新后重放。见 [图谱发布回执与跨库重放](acceptance.md#图谱发布回执与跨库重放)。
   - ScyllaDB 工作区确认按项目、主体和请求 ID 保存输入摘要及原响应。测试覆盖提交前断连、提交后应答丢失和改参冲突。见 [ScyllaDB 工作区规则同步](acceptance.md#scylladb-工作区规则同步与回执迁移)。
   - 项目授权新增、更新及撤销接入稳定请求 ID。SQLite 提交后断连、ScyllaDB 跨 Hub HTTP/MCP，以及 SQLite、MongoDB 与 PostgreSQL 的迁移复验均返回原修订。旧授权回执不会恢复已撤销的凭证。见 [项目授权回执与跨库重放](acceptance.md#项目授权回执与跨库重放)。
-  - 待继续核对 Owner 直接创建 Agent 和单文件 OpenSpec 清单导入等写入。
+  - Owner 直接创建 Agent 与 Reviewer 接入加密回执。数据库提交后断连或浏览器丢失响应时可取回原身份和原凭证。复验异参、错 Owner 密钥、旧主凭证拒绝及受支持的跨库重放。见 [Owner 创建 Agent 与 Reviewer 回执](acceptance.md#owner-创建-agent-与-reviewer-回执)。
+  - 待继续核对单文件 OpenSpec 清单导入等写入。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
   - ScyllaDB 工作区头、最近回执目录、原请求回执及项目事件经同一条件提交发布。规则或权限先变更时，从新根重新校验请求。见 [ScyllaDB 工作区规则同步](acceptance.md#scylladb-工作区规则同步与回执迁移)。
   - Runner、tasks.md 回写和项目事件已有 SQLite 与 PostgreSQL 验收。项目通知中继在两个 Hub 后端完成实际 HTTP 联调，验证提交后断连、重放和接收方变更。连接真实企业通道的通知送达，以及尚未接入域命令的适用原子写入随 2.2 继续复核。见 [通知投递验收](acceptance.md#项目机器人通知回执)。
@@ -75,6 +76,7 @@
   - 独立凭证行、项目审计事件和加密签发回执一起提交。PostgreSQL 注入回执约束失败后，凭证及事件回滚。见 [独立 Agent 凭证签发回执](acceptance.md#独立-agent-凭证签发回执)。
   - 单枚凭证撤销、项目审计和回执一起提交。PostgreSQL 注入回执写入失败后，凭证保持有效且项目事件未增加。见 [单枚 Agent 凭证撤销回执](acceptance.md#单枚-agent-凭证撤销回执)。
   - 项目授权、回执、审计事件和撤权栅栏在同一次提交中发布。SQLite 和 PostgreSQL 拒绝写入撤权回执时，分别复核凭证继续有效及授权与事件回滚。见 [项目授权回执与跨库重放](acceptance.md#项目授权回执与跨库重放)。
+  - 直接创建 Agent 和 Reviewer 同时提交初始项目授权、主凭证、审计事件及加密回执。PostgreSQL 回执写入约束失败后，身份和事件均回滚。见 [Owner 创建 Agent 与 Reviewer 回执](acceptance.md#owner-创建-agent-与-reviewer-回执)。
   - ScyllaDB 单枚撤销的凭证状态和事件经同一根发布。已暂存的任务命令在根变化后重新核对凭证，拒绝写入。跨库转移保留原撤销时间。见 [ScyllaDB 独立凭证](acceptance.md#scylladb-独立凭证)。
   - ScyllaDB 将主凭证代次、旧代次截止时间、回执及项目审计写入同一根。续期在旧期限前完成提交，重新启用已禁用的身份时阻止旧凭证恢复。见 [ScyllaDB 主凭证生命周期](acceptance.md#scylladb-主凭证生命周期)。
   - SQLite 规则集发布在同一事务冻结可发布的草稿文件、保存请求回执并通知跟随发布的项目。项目事件写入失败时，发布及冻结版本一起回滚。见 [SQLite 规则发布与授权适配](acceptance.md#sqlite-规则发布与授权适配)。

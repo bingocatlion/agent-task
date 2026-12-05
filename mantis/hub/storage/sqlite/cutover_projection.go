@@ -35,6 +35,7 @@ const cutoverCredentialRevocationKinds = "'" + storage.CredentialRevocationKind 
 const cutoverProjectGrantReceiptKinds = "'" + storage.ProjectGrantKind + "'"
 const cutoverCredentialRotationKinds = "'" + storage.CredentialRotationKind + "'"
 const cutoverCredentialIssuanceKinds = "'" + storage.CredentialIssuanceKind + "'"
+const cutoverAgentCreationKinds = "'" + storage.AgentCreationKind + "'"
 
 var cutoverProjections = []cutoverProjection{
 	{"projects", "id deps_unblock_on event_cursor rule_display_name rule_variables rule_variables_revision", `SELECT p.id,p.unblock_on,
@@ -180,7 +181,8 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 		cutoverCommandReceipts(db, tenant, "credential_revocation_receipts", cutoverCredentialRevocationKinds),
 		cutoverCommandReceipts(db, tenant, "project_grant_receipts", cutoverProjectGrantReceiptKinds),
 		cutoverCommandReceipts(db, tenant, "credential_rotation_receipts", cutoverCredentialRotationKinds),
-		cutoverCommandReceipts(db, tenant, "credential_issuance_receipts", cutoverCredentialIssuanceKinds))
+		cutoverCommandReceipts(db, tenant, "credential_issuance_receipts", cutoverCredentialIssuanceKinds),
+		cutoverCommandReceipts(db, tenant, "agent_creation_receipts", cutoverAgentCreationKinds))
 	var err error
 	image.Deferred, err = deferredCutoverTables(ctx, db)
 	if err != nil {
@@ -286,7 +288,7 @@ func deferredCutoverTables(ctx context.Context, db *sql.DB) (map[string]int64, e
 				cutoverMemoryReceiptKinds + `,` + cutoverDocumentReceiptKinds + `,` + cutoverRepositoryReceiptKinds + `,` + cutoverRepositoryLinkReceiptKinds + `,` +
 				cutoverRefPolicyReceiptKinds + `,` + cutoverGraphPublicationReceiptKinds + `,` + cutoverRuleReceiptKinds + `,` + cutoverRegistrationReceiptKinds + `,` +
 				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` +
-				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `)`
+				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `)`
 		}
 		if object.name == "dispatches" {
 			query += " WHERE NOT (" + settledCutoverDispatch + ")"

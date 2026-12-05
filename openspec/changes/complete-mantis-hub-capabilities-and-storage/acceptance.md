@@ -5437,3 +5437,17 @@ SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的共享合同均为 7 项通过、0
 | ScyllaDB 2025.1.17 | 真库双 Hub 在 REST 提交后断开响应，将原请求转至 MCP 响应。历史授权与撤权都可重放，旧凭证及分支权限保持撤销。内存源归档经 PostgreSQL TLS 目标复验原修订、同键改参拒绝与现行撤权。 |
 
 本地四库共享合同各 7 项通过，0 失败，0 跳过。管理台会保留中断请求的原 ID，直到授权与凭证列表刷新成功。
+
+## Owner 创建 Agent 与 Reviewer 回执
+
+2026-12-05（北京时间）。Owner 可给直接创建 Agent 或 Reviewer 的请求指定 `request_id`。首次提交一起写入身份、初始项目授权、主凭证、审计事件及加密回执。重放先校验当前 Owner、原请求参数及原主凭证。处于轮换宽限期的上一代 Token 无法通过创建回执获取。
+
+| 验收夹具 | 结果 |
+| --- | --- |
+| SQLite 3.51.2 | 真实提交后断连返回 `COMMIT_UNKNOWN`。第二个 Store 用相同请求 ID 恢复原 Agent ID、Token 和到期时间。等价默认范围可以重放，改名、改成 Reviewer、非 Owner、错 Owner 密钥和已经轮换的旧 Token 均被拒绝。库中只有一条身份及创建事件，回执正文没有明文 Token。 |
+| PostgreSQL 16.15 TLS | SQLite 创建的 Reviewer 在目标库按原请求恢复。PostgreSQL 回执写入约束失败时，原子回滚 Agent 与事件。故障解除后重试成功，回迁 SQLite 后保持两份原回执。撤销原 Agent 后拒绝重放。 |
+| MongoDB 8.0.32 三成员 TLS | 切主后迁移 MongoDB 原生 Agent 到 PostgreSQL 并恢复原身份和 Token。PostgreSQL 原生 Reviewer 回迁到已接写的 MongoDB 后，恢复原身份和 Token，并用原 Token 通过真实认证。 |
+| ScyllaDB 2025.1.17 | 真库双 Hub 在 REST 提交后断开响应，再经 MCP 取回原 Agent。Reviewer 可跨 Hub 重放，改参和轮换宽限期内的旧 Token 被拒绝。内存源的冻结归档在 PostgreSQL TLS 目标复验历史回执。 |
+| MUI 与客户端 | Chromium 在接入向导里中止已经成功提交的 Reviewer 响应。再次点击时发送原 ID，显示原 Token，真实列表只有一个 Reviewer。TypeScript 与 Rust 验证请求 ID 的 JSON 传输，Go CLI 支持 `-agent-request-id`。 |
+
+四库本地共享合同各 7 项通过，0 失败，0 跳过。

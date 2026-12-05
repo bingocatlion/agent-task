@@ -61,9 +61,10 @@ type Project struct {
 }
 
 type AgentInput struct {
-	Project string `json:"project"`
-	Name    string `json:"name"`
-	Scope   string `json:"scope,omitempty"`
+	Project   string `json:"project"`
+	Name      string `json:"name"`
+	Scope     string `json:"scope,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
 }
 type IssuedAgent struct {
 	Actor

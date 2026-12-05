@@ -101,6 +101,11 @@ func scyllaStageReceipts(image storage.RuntimeArchive) ([]storage.CutoverTable, 
 		for _, prior := range image.CredentialLifecycle {
 			switch prior.Kind {
 			case storage.CredentialRotationKind, storage.CredentialRenewalKind:
+			case storage.AgentCreationKind:
+				if len(prior.Receipt.Body) < 32 || prior.Principal != "@owner" || !identifier.MatchString(prior.Project) ||
+					!identifier.MatchString(prior.RequestID) || !storage.ValidSHA256(prior.Receipt.Fingerprint) || prior.Receipt.CredentialFingerprint != "" {
+					return nil, errors.New("invalid ScyllaDB Agent creation receipt")
+				}
 			case storage.CredentialRevocationKind:
 				if err := storage.ValidateCredentialRevocationReceipt(prior.Receipt); err != nil {
 					return nil, err

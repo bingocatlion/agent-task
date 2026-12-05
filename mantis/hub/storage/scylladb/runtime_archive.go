@@ -142,7 +142,7 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 		case "agent", "grant", "credential", "credential-generation":
 			authorityRecords[key] = body
 		case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
-			storage.CredentialRevocationKind, storage.ProjectGrantKind:
+			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind:
 			project, request, _ := strings.Cut(coordinate, "/")
 			receipt, err := decodeArchiveValue[storage.Receipt](body)
 			if err != nil || projects[project] == nil || !storage.ValidRuntimeIdentifier(request) ||

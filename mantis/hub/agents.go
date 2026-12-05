@@ -43,6 +43,49 @@ func agentScope(scope string) (string, error) {
 	}
 	return scope, nil
 }
+
+func (s *Store) createAgent(ctx context.Context, actor Actor, in AgentInput, reviewer bool) (IssuedAgent, error) {
+	if err := ownerOnly(actor); err != nil {
+		return IssuedAgent{}, err
+	}
+	if err := projectAccess(actor, in.Project); err != nil {
+		return IssuedAgent{}, err
+	}
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return IssuedAgent{}, err
+	}
+	scope, err := agentScope(in.Scope)
+	if err != nil {
+		return IssuedAgent{}, err
+	}
+	cmd := storage.RuntimeAgentCreation{RuntimeAgentDraft: storage.RuntimeAgentDraft{
+		ProjectKey: storage.ProjectKey{Project: in.Project}, Name: in.Name, Scope: scope, Reviewer: reviewer,
+	}, RequestID: in.RequestID}
+	out, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (storage.RuntimeIssuedCredential, error) {
+		return cmd.Record(ctx, sqlite.Receipts(tx), actor.rotationReceiptKey, func(prior storage.RuntimeIssuedCredential) (bool, error) {
+			return sqlite.CreatedPrimaryCredentialActive(ctx, tx, prior, hash(prior.Token), s.now().UnixMilli())
+		}, func() (storage.RuntimeIssuedCredential, error) {
+			created, err := s.issueInTx(ctx, tx, in, reviewer)
+			if err != nil {
+				return storage.RuntimeIssuedCredential{}, err
+			}
+			if in.RequestID != "" {
+				if err := event(ctx, tx, in.Project, "", created.ID, "agent_created", "active", s.now().UnixMilli()); err != nil {
+					return storage.RuntimeIssuedCredential{}, err
+				}
+			}
+			identity := storage.RuntimeActor{ID: created.ID, Project: created.Project, Name: created.Name, Scope: created.Scope, Reviewer: created.Reviewer}
+			return storage.InitialAgentCredential(identity, created.Token, created.Expires), nil
+		})
+	})
+	if err != nil {
+		return IssuedAgent{}, err
+	}
+	identity := runtimeActor(out.Actor, "")
+	identity.credentialHash, identity.claimReceiptKey = hash(out.Token), claimReceiptKey(out.Token)
+	return IssuedAgent{Actor: identity, Token: out.Token, Expires: out.Expires}, nil
+}
+
 func (s *Store) issueInTx(ctx context.Context, tx *sql.Tx, in AgentInput, reviewer bool) (IssuedAgent, error) {
 	return s.issueAgentInTx(ctx, tx, in, reviewer, randomID("a_"))
 }

@@ -82,22 +82,15 @@ func (s *Store) Review(ctx context.Context, actor Actor, in ReviewInput) (TaskDe
 
 // ReviewerInput issues a dedicated non-executing identity for one project.
 type ReviewerInput struct {
-	Project string `json:"project"`
-	Name    string `json:"name"`
+	Project   string `json:"project"`
+	Name      string `json:"name"`
+	RequestID string `json:"request_id,omitempty"`
 }
 
 // CreateReviewer is restricted to the Owner. Existing read, write and admin
 // Agent credentials do not inherit this role.
 func (s *Store) CreateReviewer(ctx context.Context, actor Actor, in ReviewerInput) (IssuedAgent, error) {
-	if err := ownerOnly(actor); err != nil {
-		return IssuedAgent{}, err
-	}
-	if err := projectAccess(actor, in.Project); err != nil {
-		return IssuedAgent{}, err
-	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (IssuedAgent, error) {
-		return s.issueInTx(ctx, tx, AgentInput{Project: in.Project, Name: in.Name, Scope: "read"}, true)
-	})
+	return s.createAgent(ctx, actor, AgentInput{Project: in.Project, Name: in.Name, Scope: "read", RequestID: in.RequestID}, true)
 }
 
 // reviewAccess separates project review authority from execution scope.

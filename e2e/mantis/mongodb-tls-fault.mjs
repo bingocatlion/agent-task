@@ -869,7 +869,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       MANTIS_GRAPH_BLOB_DIR: graphStore('ready-postgres-graphs')}
     const source = await boot('audit', readyTenant, 'mongodb', sourceEnv)
     await api(source, '/projects', owner, {id: readyProject, deps_unblock_on: 'done'})
-    const worker = await api(source, '/agents', owner, {project: readyProject, name: 'Existing migration worker', scope: 'write'})
+    const workerDraft = {project: readyProject, name: 'Existing migration worker', scope: 'write', request_id: 'mongo-original-agent'}
+    const worker = await api(source, '/agents', owner, workerDraft)
     const reviewProject = 'migrated-review-scope'
     await api(source, '/projects', owner, {id: reviewProject})
     const runner = await seedRunnerCutover(api, source, owner, reviewProject, runnerPlatform)
@@ -1725,6 +1726,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.notEqual(newTask.id, task.id)
     assert.deepEqual(JSON.parse(execFileSync(binary, activate, winnerOptions)), activation)
     const freshHub = await boot('audit', readyTenant, 'postgres', winnerEnv)
+    assert.deepEqual(await api(freshHub, '/agents', owner, workerDraft), worker)
+    assert.equal((await api(freshHub, '/agents', owner, {...workerDraft, name: 'Different Worker'}, 409)).code, 'CONFLICT')
     const migratedRunnerHistory = await verifyRunnerCutover(api, freshHub, owner, registration.claimed.agent, reviewProject, runnerPlatform, runner)
     const migratedRegistrationHistory = await verifyRegistrationCutover(freshHub, owner, worker, readyProject, registration)
     await verifyGraphCutover(freshHub, owner, worker, refs)
@@ -3309,7 +3312,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const originalGrant = await api(postgres, grantPath, owner, grantInput, 200, 'PUT')
     assert.equal(originalGrant.version, currentGrant.version + 1)
     await api(postgres, grantPath, owner, {scope: currentGrant.scope, expected_version: originalGrant.version}, 200, 'PUT')
+    const reviewerDraft = {project, name: 'Native return Reviewer', request_id: 'postgres-native-reviewer'}
+    const reviewer = await api(postgres, '/reviewers', owner, reviewerDraft)
+    assert.equal(reviewer.reviewer, true)
     return {token: worker.token, receipts, claim, handoff, replayedHandoff, retiredMemory, retiredMemoryReplay, pendingRoute, taskReceiptCount,
+      creation: {input: reviewerDraft, original: reviewer},
       grant: {grants, path: grantPath, input: grantInput, original: originalGrant, scope: currentGrant.scope},
       revocation: {route: revokeRoute, changedRoute: changedRevokeRoute, response: revoked, revokedToken: retired.token, keptToken: kept.token}}
   }
@@ -3323,6 +3330,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal((await api(hub, route, token, {...input, ...changed}, 409)).code, 'CONFLICT', route)
     }
     const revocation = seeded.revocation
+    const creation = seeded.creation
+    assert.deepEqual(await api(hub, '/reviewers', owner, creation.input), creation.original)
+    assert.equal((await api(hub, '/whoami', creation.original.token)).agent_id, creation.original.agent_id)
+    assert.equal((await api(hub, '/reviewers', owner, {...creation.input, name: 'Changed Reviewer'}, 409)).code, 'CONFLICT')
     const grant = seeded.grant
     assert.deepEqual(await api(hub, grant.path, owner, grant.input, 200, 'PUT'), grant.original)
     assert.equal((await api(hub, grant.path, owner, {...grant.input, scope: 'admin'}, 409, 'PUT')).code, 'CONFLICT')

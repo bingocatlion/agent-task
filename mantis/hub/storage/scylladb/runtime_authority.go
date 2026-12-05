@@ -215,50 +215,82 @@ func (s *TenantStore) CreateRuntimeProject(ctx context.Context, key storage.Proj
 
 // CreateRuntimeAgent publishes an identity, primary grant and project-bound token together.
 func (s *TenantStore) CreateRuntimeAgent(ctx context.Context, in storage.RuntimeAgentDraft) (storage.RuntimeActor, time.Time, error) {
+	issued, err := s.CreateRuntimeAgentWithReceipt(ctx, storage.RuntimeAgentCreation{RuntimeAgentDraft: in})
+	return issued.Actor, issued.Expires, err
+}
+
+func (s *TenantStore) CreateRuntimeAgentWithReceipt(ctx context.Context, in storage.RuntimeAgentCreation) (storage.RuntimeIssuedCredential, error) {
+	var empty storage.RuntimeIssuedCredential
 	if !validProject(in.ProjectKey) || !storage.ValidRuntimeIdentifier(in.ID) || in.ID == runtimeOwner || len(in.Credential) < 16 ||
 		strings.TrimSpace(in.Name) == "" || len(in.Name) > 256 || !validScope(in.Scope) {
-		return storage.RuntimeActor{}, time.Time{}, runtimeFault("VALIDATION", "Supply a valid Agent, scope and credential.")
+		return empty, runtimeFault("VALIDATION", "Supply a valid Agent, scope and credential.")
 	}
-	expires, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (time.Time, error) {
-		if err := requireRuntimeOwner(ctx, tx.snapshot, in.OwnerCredential); err != nil {
-			return time.Time{}, err
-		}
-		project, err := projectRecord(ctx, tx.snapshot, in.Project)
+	out, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.RuntimeIssuedCredential, error) {
+		project, err := ownerProject(ctx, tx.snapshot, in.ProjectKey, in.OwnerCredential)
 		if err != nil {
-			return time.Time{}, err
+			return empty, err
 		}
-		for _, key := range []string{"agent/" + in.ID, credentialKey(in.Credential)} {
-			if _, exists, err := tx.snapshot.Get(ctx, key); err != nil {
-				return time.Time{}, err
-			} else if exists {
-				return time.Time{}, runtimeFault("CONFLICT", "Agent or credential already exists.")
-			}
-		}
-		expires := tx.snapshot.observedTime().Add(storage.AgentCredentialLifetime)
-		if err := tx.put("agent/"+in.ID, runtimeAgent{Name: in.Name, Home: in.Project, Generation: 1}); err != nil {
-			return time.Time{}, err
-		}
-		grant := runtimeGrant{AgentProjectGrant: storage.AgentProjectGrant{Project: in.Project, Scope: in.Scope, Reviewer: in.Reviewer,
-			Enabled: true, Primary: true, Version: 1}, CredentialEpoch: 1}
-		if err := addProjectAgent(ctx, tx.snapshot, &project, in.ID); err != nil {
-			return time.Time{}, err
-		}
-		if err := tx.put("project/"+project.ID, project); err != nil {
-			return time.Time{}, err
-		}
-		if err := tx.put(grantKey(in.Project, in.ID), grant); err != nil {
-			return time.Time{}, err
-		}
-		if err := tx.put(credentialGenerationKey(in.ID, 1), credentialKey(in.Credential)); err != nil {
-			return time.Time{}, err
-		}
-		return expires, tx.put(credentialKey(in.Credential), runtimeCredential{Agent: in.ID, Project: in.Project,
-			Channel: storage.CredentialChannelBoth, ID: in.ID, Generation: 1, GrantEpoch: 1, Expires: expires})
+		return in.Record(ctx, credentialReceipts{tx}, storage.CredentialRotationKey(in.OwnerCredential),
+			func(prior storage.RuntimeIssuedCredential) (bool, error) {
+				return createdPrimaryCredentialActive(ctx, tx.snapshot, in, prior)
+			}, func() (storage.RuntimeIssuedCredential, error) {
+				expires, err := tx.createRuntimeAgent(ctx, project, in)
+				actor := storage.RuntimeActor{ID: in.ID, Project: in.Project, Name: in.Name, Scope: in.Scope, Reviewer: in.Reviewer}
+				return storage.InitialAgentCredential(actor, in.Credential, expires), err
+			})
 	})
-	if err != nil {
-		return storage.RuntimeActor{}, time.Time{}, err
+	if in.RequestID != "" && errors.Is(err, ErrCommitUnknown) {
+		return empty, runtimeFault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
 	}
-	return storage.RuntimeActor{ID: in.ID, Project: in.Project, Name: in.Name, Scope: in.Scope, Reviewer: in.Reviewer}, expires, nil
+	return out, err
+}
+
+func createdPrimaryCredentialActive(ctx context.Context, view Snapshot, in storage.RuntimeAgentCreation, prior storage.RuntimeIssuedCredential) (bool, error) {
+	current, err := readPrimaryCredential(ctx, view, storage.RuntimeCredentialChange{Tenant: in.Tenant, Project: in.Project,
+		OwnerCredential: in.OwnerCredential, AgentID: prior.Actor.ID})
+	var fault *storage.TaskClaimError
+	if errors.As(err, &fault) && (fault.Code == "NOT_FOUND" || fault.Code == "CONFLICT" || fault.Code == "VALIDATION") {
+		return false, nil
+	}
+	return err == nil && current.active() && current.token.Generation == 1 &&
+		current.key == credentialKey(prior.Token) && current.agent.Name == prior.Actor.Name &&
+		current.grant.Scope == prior.Actor.Scope && current.grant.Reviewer == prior.Actor.Reviewer, err
+}
+
+func (tx *runtimeMutation) createRuntimeAgent(ctx context.Context, project runtimeProject, in storage.RuntimeAgentCreation) (time.Time, error) {
+	for _, key := range []string{"agent/" + in.ID, credentialKey(in.Credential)} {
+		if _, exists, err := tx.snapshot.Get(ctx, key); err != nil {
+			return time.Time{}, err
+		} else if exists {
+			return time.Time{}, runtimeFault("CONFLICT", "Agent or credential already exists.")
+		}
+	}
+	expires := tx.snapshot.observedTime().Add(storage.AgentCredentialLifetime)
+	if err := tx.put("agent/"+in.ID, runtimeAgent{Name: in.Name, Home: in.Project, Generation: 1}); err != nil {
+		return time.Time{}, err
+	}
+	grant := runtimeGrant{AgentProjectGrant: storage.AgentProjectGrant{Project: in.Project, Scope: in.Scope, Reviewer: in.Reviewer,
+		Enabled: true, Primary: true, Version: 1}, CredentialEpoch: 1}
+	if err := addProjectAgent(ctx, tx.snapshot, &project, in.ID); err != nil {
+		return time.Time{}, err
+	}
+	if in.RequestID != "" {
+		if err := tx.event(&project, storage.RuntimeProjectEvent{Kind: "agent_created", Status: "active",
+			Actor: in.ID, At: tx.snapshot.observedTime()}); err != nil {
+			return time.Time{}, err
+		}
+	}
+	if err := tx.put("project/"+project.ID, project); err != nil {
+		return time.Time{}, err
+	}
+	if err := tx.put(grantKey(in.Project, in.ID), grant); err != nil {
+		return time.Time{}, err
+	}
+	if err := tx.put(credentialGenerationKey(in.ID, 1), credentialKey(in.Credential)); err != nil {
+		return time.Time{}, err
+	}
+	return expires, tx.put(credentialKey(in.Credential), runtimeCredential{Agent: in.ID, Project: in.Project,
+		Channel: storage.CredentialChannelBoth, ID: in.ID, Generation: 1, GrantEpoch: 1, Expires: expires})
 }
 
 // IssueRuntimeCredential issues a credential only for the current generation of one project grant.

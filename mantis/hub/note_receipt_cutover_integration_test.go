@@ -88,6 +88,11 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if _, err := live.CreateProject(ctx, owner, Project{ID: secondaryProject}); err != nil {
 		t.Fatal(err)
 	}
+	sourceCreation := ReviewerInput{Project: secondaryProject, Name: "Original SQLite reviewer", RequestID: "source-creation"}
+	sourceCreated, err := live.CreateReviewer(ctx, owner, sourceCreation)
+	if err != nil || sourceCreated.Token == "" || !sourceCreated.Reviewer {
+		t.Fatalf("SQLite keyed Reviewer creation failed: %v", err)
+	}
 	sourceGrant := storage.ProjectGrantCommand{AgentID: sourceRotationAgent.ID, RequestID: "source-project-grant",
 		Grant: storage.AgentProjectGrant{Project: secondaryProject, Scope: "write", Enabled: true}}
 	granted, err := live.putProjectGrant(ctx, owner, sourceGrant)
@@ -163,6 +168,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["project_grant_receipts"] != 1 {
 		t.Fatalf("missing imported project grant receipt: %v", stage.Copied["project_grant_receipts"])
 	}
+	if stage.Copied["agent_creation_receipts"] != 1 {
+		t.Fatalf("missing imported Agent creation receipt: %v", stage.Copied["agent_creation_receipts"])
+	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -185,6 +193,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if replayed, err := runtime.putProjectGrant(ctx, pgOwner, sourceGrant); err != nil || replayed != granted {
 		t.Fatalf("PostgreSQL did not recover the SQLite grant: %+v (%v)", replayed, err)
 	}
+	sourceAgentInput := AgentInput{Project: sourceCreation.Project, Name: sourceCreation.Name, RequestID: sourceCreation.RequestID}
+	replayedCreation, err := runtime.createReviewer(ctx, pgOwner, sourceAgentInput)
+	assertCreatedAgentReceipt(t, replayedCreation, sourceCreated, err)
 	fromSQLite, err := runtime.addTaskNote(ctx, pgOwner, input)
 	if err != nil || len(fromSQLite.Notes) != 1 || fromSQLite.Notes[0] != first.Notes[0] {
 		t.Fatalf("SQLite receipt replay on PostgreSQL: %v, notes=%d", err, len(fromSQLite.Notes))
@@ -296,7 +307,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant'))`); err != nil {
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation'))`); err != nil {
 		t.Fatal(err)
 	}
 	changed.RequestID = "faulted-note"
@@ -493,6 +504,17 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		tenant, secondaryProject, sourceGrant.AgentID).Scan(&grantEnabled, &grantEvents); err != nil || !grantEnabled || grantEvents != 0 {
 		t.Fatalf("faulted project revocation changed the grant or emitted an event: %t, %d (%v)", grantEnabled, grantEvents, err)
 	}
+	nativeCreation := AgentInput{Project: secondaryProject, Name: "PostgreSQL native Agent", RequestID: "faulted-agent-creation"}
+	if result, err := runtime.createAgent(ctx, pgOwner, nativeCreation); err == nil || result.Token != "" {
+		t.Fatal("a rejected receipt committed Agent creation or returned a credential")
+	}
+	var partialAgents, creationEvents int
+	if err := db.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM mantis.agents WHERE tenant_id=$1 AND name=$2),
+		(SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$3 AND kind='agent_created')`,
+		tenant, nativeCreation.Name, secondaryProject).Scan(&partialAgents, &creationEvents); err != nil || partialAgents != 0 || creationEvents != 1 {
+		t.Fatalf("faulted creation published partial identity or audit: %d, %d (%v)", partialAgents, creationEvents, err)
+	}
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT test_fail_note_receipt`); err != nil {
 		t.Fatal(err)
 	}
@@ -506,6 +528,10 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	nativeRevocation, err := runtime.putProjectGrant(ctx, pgOwner, nativeGrant)
 	if err != nil || nativeRevocation.Enabled || nativeRevocation.Version != granted.Version+1 {
 		t.Fatalf("PostgreSQL grant revocation failed: %+v (%v)", nativeRevocation, err)
+	}
+	nativeCreated, err := runtime.createAgent(ctx, pgOwner, nativeCreation)
+	if err != nil || nativeCreated.Token == "" {
+		t.Fatalf("PostgreSQL native Agent creation failed: %v", err)
 	}
 	nativeDecision := RegistrationDecision{Decision: "reject", RequestID: "target-registration"}
 	rejected, err := runtime.DecideRegistration(ctx, pgOwner, "demo", nativeRegistration.ID, nativeDecision)
@@ -550,6 +576,16 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	if replayed, err := restored.putProjectGrant(ctx, restoredOwner, sourceGrant); err != nil || replayed != granted {
 		t.Fatalf("returned SQLite changed the original grant receipt: %+v (%v)", replayed, err)
+	}
+	replayedCreation, err = restored.CreateReviewer(ctx, restoredOwner, sourceCreation)
+	assertCreatedAgentReceipt(t, replayedCreation, sourceCreated, err)
+	replayedCreation, err = restored.CreateAgent(ctx, restoredOwner, nativeCreation)
+	assertCreatedAgentReceipt(t, replayedCreation, nativeCreated, err)
+	if err := restored.RevokeAgent(ctx, restoredOwner, nativeCreated.ID); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := restored.CreateAgent(ctx, restoredOwner, nativeCreation); PublicFault(err).Code != "CONFLICT" || result.Token != "" {
+		t.Fatalf("returned SQLite disclosed a revoked primary token: %v", err)
 	}
 	if replayed, err := restored.putProjectGrant(ctx, restoredOwner, nativeGrant); err != nil || replayed != nativeRevocation {
 		t.Fatalf("returned SQLite changed the PostgreSQL revocation receipt: %+v (%v)", replayed, err)
@@ -819,5 +855,13 @@ func assertRegistrationReceipt(t *testing.T, got, expected AgentRegistration, er
 		got.Scope != expected.Scope || got.State != expected.State || !got.Created.Equal(expected.Created) ||
 		!got.Expires.Equal(expected.Expires) || !got.Updated.Equal(expected.Updated) {
 		t.Fatalf("registration receipt did not preserve the original decision: %v", err)
+	}
+}
+
+func assertCreatedAgentReceipt(t *testing.T, got, want IssuedAgent, err error) {
+	t.Helper()
+	if err != nil || got.ID != want.ID || got.Token != want.Token || got.Scope != want.Scope ||
+		got.Reviewer != want.Reviewer || !got.Expires.Equal(want.Expires) {
+		t.Fatalf("cutover changed the original Agent creation response: %v", err)
 	}
 }

@@ -184,10 +184,17 @@ func (s *PostgresRuntime) issueRuntimeAgent(ctx context.Context, actor Actor, in
 	if err != nil {
 		return IssuedAgent{}, err
 	}
-	token := randomID("mt_")
-	issued, expires, err := s.schema.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{ProjectKey: s.projectKey(in.Project),
-		OwnerCredential: actor.runtimeCredential, Credential: token, ID: randomID("a_"), Name: in.Name, Scope: scope, Reviewer: reviewer})
-	return IssuedAgent{Actor: runtimeActor(issued, ""), Token: token, Expires: expires}, err
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return IssuedAgent{}, err
+	}
+	issued, err := s.schema.CreateRuntimeAgentWithReceipt(ctx, storage.RuntimeAgentCreation{RuntimeAgentDraft: storage.RuntimeAgentDraft{
+		ProjectKey: s.projectKey(in.Project), OwnerCredential: actor.runtimeCredential, Credential: randomID("mt_"),
+		ID: randomID("a_"), Name: in.Name, Scope: scope, Reviewer: reviewer,
+	}, RequestID: in.RequestID})
+	if err != nil {
+		return IssuedAgent{}, err
+	}
+	return IssuedAgent{Actor: runtimeActor(issued.Actor, ""), Token: issued.Token, Expires: issued.Expires}, nil
 }
 
 func (s *PostgresRuntime) Reap(ctx context.Context) (int64, error) {

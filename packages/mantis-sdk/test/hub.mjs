@@ -76,6 +76,26 @@ test("preserves the request ID and expected revision for project grant changes",
   assert.deepEqual(calls, [["PUT", put], ["DELETE", revoke], ["DELETE", revoke]]);
 });
 
+test("sends a stable request ID when creating an Agent or Reviewer", async () => {
+  const requests = [];
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      assert.equal(options.method, "POST");
+      requests.push([new URL(url).pathname, JSON.parse(options.body)]);
+      return Response.json({ agent_id: "worker", token: "fixture-issued", expires_at: "2030-01-01T00:00:00Z" });
+    },
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await hub.createAgent("demo", "Worker", "write", "create-worker");
+  }
+  await hub.createReviewer("demo", "Reviewer", "create-reviewer");
+  const agent = ["/api/hub/v1/agents", { project: "demo", name: "Worker", scope: "write", request_id: "create-worker" }];
+  assert.deepEqual(requests, [agent, agent,
+    ["/api/hub/v1/reviewers", { project: "demo", name: "Reviewer", request_id: "create-reviewer" }],
+  ]);
+});
+
 test("uses isolated credentials and a resumable Hub event cursor", async () => {
   const requests = [];
   const fetch = async (url, options) => {

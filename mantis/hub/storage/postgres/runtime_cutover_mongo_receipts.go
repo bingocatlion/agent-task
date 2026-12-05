@@ -59,7 +59,7 @@ func mongoStageCredentialReceipts(image storage.RuntimeArchive) (mongoStageProje
 				return mongoStageProjection{}, errors.New("invalid MongoDB credential receipt in the PostgreSQL staging projection")
 			}
 			switch key.Kind {
-			case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind:
+			case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind, storage.AgentCreationKind:
 				if len(receipt.Body) < 32 {
 					return mongoStageProjection{}, errors.New("invalid MongoDB credential receipt body")
 				}

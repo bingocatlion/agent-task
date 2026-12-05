@@ -87,6 +87,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sends_agent_and_reviewer_creation_request_ids() {
+        for (route, scope) in [("agents", Some("write")), ("reviewers", None)] {
+            let (base, server) = serve_once(
+                concat!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                    r#"{"agent_id":"worker","name":"Worker","owner":false,"reviewer":true,"token":"fixture-issued","expires_at":"2030-01-01T00:00:00Z"}"#,
+                ),
+                move |line, _, body| {
+                    assert_eq!(line, format!("POST /api/hub/v1/{route} HTTP/1.1"));
+                    let draft: serde_json::Value = serde_json::from_slice(body).unwrap();
+                    assert_eq!(draft["request_id"], "fixture-create");
+                    assert_eq!(draft["project"], "demo");
+                    assert_eq!(draft["name"], "Worker");
+                    assert_eq!(
+                        draft.get("scope").and_then(serde_json::Value::as_str),
+                        scope
+                    );
+                },
+            );
+            let hub = HubClient::new(&base, "fixture-owner").unwrap();
+            let created = if let Some(scope) = scope {
+                hub.create_agent("demo", "Worker", scope, Some("fixture-create"))
+                    .await
+            } else {
+                hub.create_reviewer("demo", "Worker", Some("fixture-create"))
+                    .await
+            }
+            .unwrap();
+            assert_eq!(created.identity.agent_id, "worker");
+            assert!(created.reviewer);
+            server.join().unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn sends_project_grant_revisions_and_request_ids_as_flat_json() {
         for method in ["PUT", "DELETE", "DELETE"] {
             let (base, server) = serve_once(
@@ -209,6 +244,27 @@ pub struct IssuedCredential {
     pub expires_at: String,
 }
 
+/// A newly created Agent and its primary credential. This type omits Debug deliberately.
+#[derive(Deserialize)]
+pub struct CreatedAgent {
+    #[serde(flatten)]
+    pub identity: Identity,
+    pub token: String,
+    pub expires_at: String,
+    #[serde(default)]
+    pub reviewer: bool,
+}
+
+#[derive(Serialize)]
+struct AgentCreationDraft<'a> {
+    project: &'a str,
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_id: Option<&'a str>,
+}
+
 #[derive(Serialize)]
 struct CredentialDraft<'a> {
     label: &'a str,
@@ -245,6 +301,43 @@ pub struct ProjectGrantDraft<'a> {
 }
 
 impl HubClient {
+    pub async fn create_agent(
+        &self,
+        project: &str,
+        name: &str,
+        scope: &str,
+        request_id: Option<&str>,
+    ) -> Result<CreatedAgent, Error> {
+        let endpoint = self.endpoint(&["agents"])?;
+        let draft = AgentCreationDraft {
+            project,
+            name,
+            scope: Some(scope),
+            request_id,
+        };
+        self.transport
+            .json(Method::POST, endpoint, Some(&draft))
+            .await
+    }
+
+    pub async fn create_reviewer(
+        &self,
+        project: &str,
+        name: &str,
+        request_id: Option<&str>,
+    ) -> Result<CreatedAgent, Error> {
+        let endpoint = self.endpoint(&["reviewers"])?;
+        let draft = AgentCreationDraft {
+            project,
+            name,
+            scope: None,
+            request_id,
+        };
+        self.transport
+            .json(Method::POST, endpoint, Some(&draft))
+            .await
+    }
+
     /// Issues a credential with a nonempty, explicit allowlist for named resources.
     pub async fn issue_agent_resource_credential(
         &self,

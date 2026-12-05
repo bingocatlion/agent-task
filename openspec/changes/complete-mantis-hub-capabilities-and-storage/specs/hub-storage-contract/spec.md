@@ -48,6 +48,14 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** using the same request ID for a different Agent, operation, role or expected version in the same project returns a conflict
 - **AND** a supported storage transfer preserves the historical result and the current authorization state
 
+#### Scenario: Recover an Owner-created Agent or Reviewer
+
+- **WHEN** an Owner retries a committed Agent or Reviewer creation with the original project, role, name and request ID
+- **THEN** Hub returns the original identity, bearer and expiry while that bearer remains the current active primary credential for the original role
+- **AND** the Agent, primary grant, credential, creation event and encrypted receipt belong to one commit
+- **AND** changed command parameters, a different Owner credential, or a superseded, revoked or expired primary credential cannot disclose the saved bearer
+- **AND** a supported storage transfer preserves the receipt without restoring an old credential
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

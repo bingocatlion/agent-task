@@ -149,6 +149,7 @@ func command(ctx context.Context, name string, args []string) error {
 	linkRequest := flags.String("repository-request-id", "", "Stable request ID for retrying a repository link")
 	registrationRequest := flags.String("registration-request-id", "", "Stable request ID for retrying a registration submission, decision or claim")
 	credentialRequest := flags.String("credential-request-id", "", "Stable request ID for retrying credential issuance, rotation, renewal or revocation")
+	agentRequest := flags.String("agent-request-id", "", "Stable request ID for retrying Agent creation")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -166,7 +167,7 @@ func command(ctx context.Context, name string, args []string) error {
 	case "project":
 		err = c.call(ctx, http.MethodPost, "/projects", hub.Project{ID: *project, UnblockOn: *unblock}, &result)
 	case "agent":
-		err = c.call(ctx, http.MethodPost, "/agents", hub.AgentInput{Project: *project, Name: *agentName, Scope: *scope}, &result)
+		err = c.call(ctx, http.MethodPost, "/agents", hub.AgentInput{Project: *project, Name: *agentName, Scope: *scope, RequestID: *agentRequest}, &result)
 	case "enrollment":
 		path := "/agents/enrollment"
 		if *requireApproval {

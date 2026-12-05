@@ -164,23 +164,47 @@ func missingAuthority(err error) error {
 
 // CreateRuntimeAgent installs one active identity, project grant and scoped token.
 func (s *Store) CreateRuntimeAgent(ctx context.Context, in storage.RuntimeAgentDraft) (storage.RuntimeActor, time.Time, error) {
+	issued, err := s.CreateRuntimeAgentWithReceipt(ctx, storage.RuntimeAgentCreation{RuntimeAgentDraft: in})
+	return issued.Actor, issued.Expires, err
+}
+
+func (s *Store) CreateRuntimeAgentWithReceipt(ctx context.Context, in storage.RuntimeAgentCreation) (storage.RuntimeIssuedCredential, error) {
+	var empty storage.RuntimeIssuedCredential
 	if !identifier.MatchString(in.Tenant) || !identifier.MatchString(in.Project) || !identifier.MatchString(in.ID) || in.ID == "owner" ||
 		len(in.Credential) < 16 || strings.TrimSpace(in.Name) == "" || len(in.Name) > 256 ||
 		!validAgentScope(in.Scope) {
-		return storage.RuntimeActor{}, time.Time{}, fault("VALIDATION", "Supply a valid Agent, scope and credential.")
+		return empty, fault("VALIDATION", "Supply a valid Agent, scope and credential.")
 	}
 	result := storage.RuntimeActor{ID: in.ID, Name: in.Name, Project: in.Project, Scope: in.Scope, Reviewer: in.Reviewer}
-	expires, err := runTenantMutation(ctx, s, keyForProject(in.ProjectKey), "", func(ctx context.Context) (time.Time, error) {
+	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context) (storage.RuntimeIssuedCredential, error) {
 		_, project, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.OwnerCredential)
 		if err != nil {
-			return time.Time{}, err
+			return empty, err
 		}
-		return s.insertRuntimeAgent(ctx, in, project.LeaseClock)
+		return in.Record(ctx, credentialReceipts{store: s, tenant: in.Tenant}, storage.CredentialRotationKey(in.OwnerCredential),
+			func(prior storage.RuntimeIssuedCredential) (bool, error) {
+				return s.createdPrimaryCredentialActive(ctx, in, prior)
+			}, func() (storage.RuntimeIssuedCredential, error) {
+				expires, err := s.insertRuntimeAgent(ctx, in.RuntimeAgentDraft, project.LeaseClock)
+				if err == nil && in.RequestID != "" {
+					err = s.appendLeaseEvent(ctx, &project, "", result.ID, "agent_created", "active")
+				}
+				return storage.InitialAgentCredential(result, in.Credential, expires), err
+			})
 	})
-	if err != nil {
-		return storage.RuntimeActor{}, time.Time{}, err
+}
+
+func (s *Store) createdPrimaryCredentialActive(ctx context.Context, in storage.RuntimeAgentCreation, prior storage.RuntimeIssuedCredential) (bool, error) {
+	current, err := s.fencePrimaryCredential(ctx, storage.RuntimeCredentialChange{Tenant: in.Tenant, Project: in.Project,
+		OwnerCredential: in.OwnerCredential, AgentID: prior.Actor.ID})
+	var conflict *storage.TaskClaimError
+	if errors.As(err, &conflict) && (conflict.Code == "NOT_FOUND" || conflict.Code == "FORBIDDEN" || conflict.Code == "VALIDATION") {
+		return false, nil
 	}
-	return result, expires, nil
+	return err == nil && current.active() && current.token.Revoked == nil && current.token.Generation == 1 &&
+		current.token.Authority.Channel == storage.CredentialChannelBoth && current.token.Authority.Policy == "" &&
+		current.token.ID.Digest == digestCredential(prior.Token) && current.agent.Name == prior.Actor.Name &&
+		current.grant.Scope == prior.Actor.Scope && current.grant.Reviewer == prior.Actor.Reviewer, err
 }
 
 // insertRuntimeAgent installs the primary credential under an existing project transaction.

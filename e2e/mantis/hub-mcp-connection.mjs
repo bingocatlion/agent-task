@@ -169,10 +169,32 @@ export async function verifyMCPConnection(browser, read, write, api, ownerToken,
     await choose("选择身份", "新建身份");
     await choose("角色", "Reviewer");
     await wizard.getByRole("textbox", { name: "身份名称" }).fill("MCP guided reviewer");
+    let firstCreation;
+    let originalRequestId;
+    await page.route("**/api/hub/v1/reviewers", async route => {
+      const draft = route.request().postDataJSON();
+      if (!originalRequestId) {
+        originalRequestId = draft.request_id;
+        assert.ok(originalRequestId);
+        const committed = await route.fetch();
+        assert.equal(committed.status(), 200);
+        firstCreation = await committed.json();
+        await route.abort("failed");
+      } else {
+        assert.equal(draft.request_id, originalRequestId);
+        await route.continue();
+      }
+    });
+    await wizard.getByRole("button", { name: "签发并生成配置", exact: true }).click();
+    await expect(wizard.getByRole("alert").filter({ hasText: "凭证签发失败" })).toBeVisible();
     await wizard.getByRole("button", { name: "签发并生成配置", exact: true }).click();
     await expect(wizard.getByText("新 Token 仅在此处显示", { exact: true })).toBeVisible();
     const issued = await wizard.getByLabel("新 Agent Token").inputValue();
-    assert.ok(issued.length >= 32);
+    assert.ok(issued.length >= 32 && issued === firstCreation.token, "wizard did not recover the first credential");
+    const projectAgents = await api(read, "/projects/demo/agents");
+    assert.deepEqual(projectAgents.filter(agent => agent.name === "MCP guided reviewer").map(agent => agent.agent_id),
+      [firstCreation.agent_id]);
+    await page.unroute("**/api/hub/v1/reviewers");
     assert.ok(!(await preview.inputValue()).includes(issued), "configuration contained an issued credential");
     await wizard.getByRole("button", { name: "测试 Hub 连接", exact: true }).click();
     await expect(wizard.getByRole("status").filter({ hasText: "HTTP MCP 已连通" })).toContainText("Reviewer");
@@ -187,7 +209,7 @@ export async function verifyMCPConnection(browser, read, write, api, ownerToken,
     );
 
     console.log(
-      "MUI MCP wizard verified in Chromium with six environment-only templates, remote stdio revocation and role-scoped Hub sessions.",
+      "MUI MCP wizard verified in Chromium with six environment-only templates, remote stdio revocation and Reviewer credential replay after a committed response was dropped.",
     );
   } finally {
     await context.close();

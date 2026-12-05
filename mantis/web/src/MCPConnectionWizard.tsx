@@ -58,6 +58,7 @@ export function MCPConnectionWizard({
   const [copied, setCopied] = useState(false);
   const check = useRef<AbortController | null>(null);
   const testButton = useRef<HTMLButtonElement>(null);
+  const creationRequests = useRef(new Map<string, string>());
   const restoreTestFocus = useRef(false);
 
   useEffect(() => {
@@ -110,15 +111,19 @@ export function MCPConnectionWizard({
     }
     setBusy(true);
     try {
+      const signature = JSON.stringify([project, name.trim(), role, role === "reviewer" ? null : scope]);
+      const requestId = creationRequests.current.get(signature) ?? crypto.randomUUID();
+      creationRequests.current.set(signature, requestId);
       const created =
         role === "reviewer"
-          ? await api.createReviewer(project, name.trim())
-          : await api.createAgent(project, name.trim(), scope);
+          ? await api.createReviewer(project, name.trim(), requestId)
+          : await api.createAgent(project, name.trim(), scope, requestId);
       const { token: credential, ...createdIdentity } = created;
       setIdentity(createdIdentity);
       setToken(credential);
       setIssued(true);
       onIssued();
+      creationRequests.current.delete(signature);
     } catch {
       setError("凭证签发失败。请核对项目权限后重试。");
     } finally {

@@ -226,15 +226,7 @@ func (s *Store) Projects(ctx context.Context, actor Actor) ([]Project, error) {
 }
 
 func (s *Store) CreateAgent(ctx context.Context, actor Actor, in AgentInput) (IssuedAgent, error) {
-	if err := ownerOnly(actor); err != nil {
-		return IssuedAgent{}, err
-	}
-	if err := projectAccess(actor, in.Project); err != nil {
-		return IssuedAgent{}, err
-	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (IssuedAgent, error) {
-		return s.issueInTx(ctx, tx, in, false)
-	})
+	return s.createAgent(ctx, actor, in, false)
 }
 
 func (s *Store) RevokeAgent(ctx context.Context, actor Actor, agentID string) error {

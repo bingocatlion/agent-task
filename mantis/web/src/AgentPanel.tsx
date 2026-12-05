@@ -84,7 +84,8 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
     try {
       switch (intent.action) {
         case "issue":
-          setIssued(await api.createAgent(project, name.trim(), scope));
+          setIssued(await api.createAgent(project, name.trim(), scope,
+            credentialRequestId(JSON.stringify(["issue", project, name.trim(), scope]))));
           setName("");
           break;
         case "rotate": {

@@ -248,20 +248,52 @@ func (s *Schema) RuntimeProjects(ctx context.Context, tenant, token string) ([]s
 }
 
 func (s *Schema) CreateRuntimeAgent(ctx context.Context, in storage.RuntimeAgentDraft) (storage.RuntimeActor, time.Time, error) {
-	var out storage.RuntimeActor
-	var expires time.Time
+	issued, err := s.CreateRuntimeAgentWithReceipt(ctx, storage.RuntimeAgentCreation{RuntimeAgentDraft: in})
+	return issued.Actor, issued.Expires, err
+}
+
+func (s *Schema) CreateRuntimeAgentWithReceipt(ctx context.Context, in storage.RuntimeAgentCreation) (storage.RuntimeIssuedCredential, error) {
+	var out storage.RuntimeIssuedCredential
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := requireRuntimeOwner(ctx, tx, in.Tenant, in.OwnerCredential); err != nil {
 			return err
 		}
-		if _, _, err := lockTaskProject(ctx, tx, in.ProjectKey); err != nil {
+		_, at, err := lockTaskProject(ctx, tx, in.ProjectKey)
+		if err != nil {
 			return err
 		}
-		var err error
-		out, expires, err = insertRuntimeAgent(ctx, tx, in)
+		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, storage.CredentialRotationKey(in.OwnerCredential),
+			func(prior storage.RuntimeIssuedCredential) (bool, error) {
+				return createdPrimaryCredentialActive(ctx, tx, in.ProjectKey, prior, at)
+			}, func() (storage.RuntimeIssuedCredential, error) {
+				actor, expires, err := insertRuntimeAgent(ctx, tx, in.RuntimeAgentDraft)
+				if err == nil && in.RequestID != "" {
+					_, err = appendTaskEvent(ctx, tx, in.ProjectKey, "", actor.ID, "agent_created", "active", at)
+				}
+				return storage.InitialAgentCredential(actor, in.Credential, expires), err
+			})
 		return err
 	})
-	return out, expires, err
+	if err != nil {
+		return storage.RuntimeIssuedCredential{}, keyedCommandError(in.RequestID, err)
+	}
+	return out, nil
+}
+
+func createdPrimaryCredentialActive(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, prior storage.RuntimeIssuedCredential, at time.Time) (bool, error) {
+	var active bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM mantis.agents a
+		JOIN mantis.project_grants g ON (g.tenant_id,g.agent_id,g.project_id)=(a.tenant_id,a.id,a.home_project)
+		JOIN mantis.agent_tokens t ON (t.tenant_id,t.agent_id)=(a.tenant_id,a.id)
+		WHERE a.tenant_id=$1 AND a.id=$2 AND a.home_project=$3 AND a.name=$4 AND a.disabled_at IS NULL
+		AND g.enabled AND NOT g.is_owner AND g.scope=$5 AND g.reviewer=$6
+		AND t.token_id=$2 AND COALESCE(t.project_id,a.home_project)=$3 AND t.token_hash=$7
+		AND t.generation=1 AND NOT t.independent AND t.channel='both' AND t.revoked_at IS NULL AND t.expires_at>$8
+		AND NOT EXISTS(SELECT 1 FROM mantis.agent_tokens newer WHERE newer.tenant_id=$1 AND newer.agent_id=$2
+			AND NOT newer.independent AND newer.generation>1))`, key.Tenant, prior.Actor.ID, key.Project,
+		prior.Actor.Name, prior.Actor.Scope, prior.Actor.Reviewer, credentialDigest(prior.Token), at).Scan(&active)
+	return active, err
 }
 
 // insertRuntimeAgent records the identity, first credential and project grant together.

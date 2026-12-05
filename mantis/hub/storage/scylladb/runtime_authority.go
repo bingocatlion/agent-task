@@ -493,45 +493,64 @@ func (tx *runtimeMutation) changeProjectGrant(ctx context.Context, in storage.Ru
 
 // RevokeRuntimeAgent disables all credential scopes for the identity at the next head.
 func (s *TenantStore) RevokeRuntimeAgent(ctx context.Context, tenant, owner, target string) error {
-	if !storage.ValidRuntimeIdentifier(tenant) || !storage.ValidRuntimeIdentifier(target) || target == runtimeOwner {
+	return s.DeactivateRuntimeAgent(ctx, storage.RuntimeAgentDeactivation{Tenant: tenant, AgentID: target, OwnerCredential: owner})
+}
+
+func (s *TenantStore) DeactivateRuntimeAgent(ctx context.Context, cmd storage.RuntimeAgentDeactivation) error {
+	if !storage.ValidRuntimeIdentifier(cmd.Tenant) || !storage.ValidRuntimeIdentifier(cmd.AgentID) || cmd.AgentID == runtimeOwner {
 		return runtimeFault("VALIDATION", "Supply a valid non-Owner Agent.")
 	}
-	_, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (bool, error) {
-		if err := requireRuntimeOwner(ctx, tx.snapshot, owner); err != nil {
-			return false, err
+	_, err := runRuntimeMutation(ctx, s, cmd.Tenant, func(tx *runtimeMutation) (struct{}, error) {
+		if err := requireRuntimeOwner(ctx, tx.snapshot, cmd.OwnerCredential); err != nil {
+			return struct{}{}, err
 		}
-		key := "agent/" + target
-		agent, exists, err := record[runtimeAgent](ctx, tx.snapshot, key)
+		agent, exists, err := record[runtimeAgent](ctx, tx.snapshot, "agent/"+cmd.AgentID)
 		if err != nil {
-			return false, err
+			return struct{}{}, err
 		}
 		if !exists {
-			return false, runtimeFault("NOT_FOUND", "Agent not found.")
+			return struct{}{}, runtimeFault("NOT_FOUND", "Agent not found.")
 		}
-		if agent.Disabled {
-			return true, nil
-		}
-		projects, err := readProjectDirectory(ctx, tx.snapshot)
-		if err != nil {
-			return false, err
-		}
-		for _, id := range projects {
-			project, err := projectRecord(ctx, tx.snapshot, id)
-			if err != nil {
-				return false, err
-			}
-			changed, err := tx.disableAgentRunnerPolicy(ctx, &project, target)
-			if err != nil {
-				return false, err
-			}
-			if changed {
-				if err := tx.put("project/"+id, project); err != nil {
-					return false, err
-				}
-			}
-		}
-		agent.Disabled = true
-		return true, tx.put(key, agent)
+		return struct{}{}, cmd.Record(ctx, agent.Home, credentialReceipts{tx}, func() error {
+			return tx.deactivateRuntimeAgent(ctx, cmd, agent)
+		})
 	})
+	if cmd.RequestID != "" && errors.Is(err, ErrCommitUnknown) {
+		return runtimeFault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
+	}
 	return err
+}
+
+func (tx *runtimeMutation) deactivateRuntimeAgent(ctx context.Context, cmd storage.RuntimeAgentDeactivation, agent runtimeAgent) error {
+	if agent.Disabled {
+		return nil
+	}
+	projects, err := readProjectDirectory(ctx, tx.snapshot)
+	if err != nil {
+		return err
+	}
+	for _, id := range projects {
+		project, err := projectRecord(ctx, tx.snapshot, id)
+		if err != nil {
+			return err
+		}
+		changed, err := tx.disableAgentRunnerPolicy(ctx, &project, cmd.AgentID)
+		if err != nil {
+			return err
+		}
+		if cmd.RequestID != "" && id == agent.Home {
+			err := tx.event(&project, storage.RuntimeProjectEvent{Kind: "agent_revoked", Actor: cmd.AgentID, Status: "disabled", At: tx.snapshot.observedTime()})
+			if err != nil {
+				return err
+			}
+			changed = true
+		}
+		if changed {
+			if err := tx.put("project/"+id, project); err != nil {
+				return err
+			}
+		}
+	}
+	agent.Disabled = true
+	return tx.put("agent/"+cmd.AgentID, agent)
 }

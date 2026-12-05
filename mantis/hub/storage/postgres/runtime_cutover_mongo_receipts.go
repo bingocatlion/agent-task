@@ -67,6 +67,10 @@ func mongoStageCredentialReceipts(image storage.RuntimeArchive) (mongoStageProje
 				if err := storage.ValidateCredentialRevocationReceipt(receipt); err != nil {
 					return mongoStageProjection{}, err
 				}
+			case storage.AgentDeactivationKind:
+				if _, err := storage.DecodeAgentDeactivationReceipt(key, receipt); err != nil {
+					return mongoStageProjection{}, err
+				}
 			case storage.ProjectGrantKind:
 				if _, err := storage.DecodeProjectGrantReceipt(key, receipt); err != nil {
 					return mongoStageProjection{}, err

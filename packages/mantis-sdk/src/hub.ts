@@ -636,8 +636,8 @@ export function createHubApi(http: HttpClient) {
     revokeAgentCredential: (id: string, tokenID: string, requestId?: string) =>
       http.json<Record<string, never>>(`${api}/agents/${encodePathSegment(id)}/credentials/${encodePathSegment(tokenID)}`,
         { method: "DELETE", query: { request_id: requestId } }),
-    revokeAgent: (id: string) =>
-      http.json<Record<string, never>>(`${api}/agents/${encodePathSegment(id)}`, { method: "DELETE" }),
+    revokeAgent: (id: string, requestId?: string) =>
+      http.json<Record<string, never>>(`${api}/agents/${encodePathSegment(id)}`, { method: "DELETE", query: { request_id: requestId } }),
     importChecklist: (input: HubChecklistImport, options?: CallOptions) =>
       http.json<HubTask[]>(`${api}/openspec/import`, { ...options, method: "POST", json: input }),
     plans: (project: string, options?: CallOptions) =>

@@ -28,6 +28,22 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const disabledAgent = "revoked-before-cutover"
+	const retiredBearer = "fixture-bearer-revoked-before-cutover"
+	if _, _, err := source.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{ProjectKey: provisioned, ID: disabledAgent,
+		OwnerCredential: testOwnerBearer, Credential: retiredBearer, Name: "Disabled before cutover", Scope: "write"}); err != nil {
+		t.Fatal(err)
+	}
+	deactivation := storage.RuntimeAgentDeactivation{Tenant: f.key.Tenant, AgentID: disabledAgent,
+		OwnerCredential: testOwnerBearer, RequestID: "move-agent-deactivation"}
+	if err := source.DeactivateRuntimeAgent(ctx, deactivation); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := source.RotateRuntimeAgent(ctx, storage.RuntimeCredentialChange{Tenant: f.key.Tenant, AgentID: disabledAgent,
+		OwnerCredential: testOwnerBearer, NewCredential: "fixture-bearer-after-agent-reactivation", Lifetime: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
 	credential := storage.RuntimeCredentialChange{Tenant: f.key.Tenant, AgentID: "agent", OwnerCredential: testOwnerBearer,
 		NewCredential: "fixture-revoked-before-knowledge-cutover", RequestID: "credential-before-knowledge-cutover",
 		Channel: storage.CredentialChannelBoth, Lifetime: time.Hour, Label: "Revoked before cutover"}
@@ -163,9 +179,24 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	changed.Project.UnblockOn = "done"
 	_, err = target.CreateRuntimeProjectWithReceipt(ctx, provisioned, testOwnerBearer, changed)
 	assertRuntimeFault(t, err, "CONFLICT")
+	if err := target.DeactivateRuntimeAgent(ctx, deactivation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.AuthenticateRuntime(ctx, f.key.Tenant, replacement.Token); err != nil {
+		t.Fatalf("archived deactivation affected the replacement credential: %v", err)
+	}
+	_, err = target.AuthenticateRuntime(ctx, f.key.Tenant, retiredBearer)
+	assertRuntimeFault(t, err, "UNAUTHORIZED")
 	events, err := target.ReadRuntimeProjectEvents(ctx, provisioned, testOwnerBearer, 0, true)
-	if err != nil || len(events.Items) != 1 || events.Items[0].Kind != "project_created" {
-		t.Fatalf("target did not retain exactly one project creation event: %+v (%v)", events, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := make(map[string]int)
+	for _, item := range events.Items {
+		counts[item.Kind]++
+	}
+	if counts["project_created"] != 1 || counts["agent_revoked"] != 1 {
+		t.Fatalf("target did not retain exactly one event per command: %v", counts)
 	}
 	if err := source.EndTenantWriteFreeze(ctx, fence); !errors.Is(err, ErrTenantSourceSealed) {
 		t.Fatalf("original freeze could release the sealed source: %v", err)

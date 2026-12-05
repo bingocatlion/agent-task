@@ -203,6 +203,25 @@ async function verifyProjectCreation(writer, peer) {
   console.log('Two ScyllaDB Hubs replayed project creation after response loss and published one event');
 }
 
+async function verifyAgentDeactivation(writer, peer) {
+  const project = 'keyed-deactivation';
+  await request(writer, '/projects', {id: project});
+  const first = await request(writer, '/agents', {project, name: 'Deactivation target'});
+  const second = await request(writer, '/agents', {project, name: 'Other Agent'});
+  const path = agent => `/agents/${agent.agent_id}?request_id=original-deactivation`;
+  const original = await loseOwnerResponse(writer, path(first), {}, result => Object.keys(result).length === 0, 'DELETE');
+  assert.deepEqual(await tool(peer, owner, 'admin_revoke_agent', {agent_id: first.agent_id, request_id: 'original-deactivation'}), original);
+  assert.equal((await request(peer, path(second), undefined, owner, 409, 'DELETE')).code, 'CONFLICT');
+  assert.equal((await request(peer, '/whoami', undefined, second.token)).agent_id, second.agent_id);
+  const replacement = await request(peer, `/agents/${first.agent_id}/credentials/rotate`, {lifetime_seconds: 3600});
+  assert.deepEqual(await request(writer, path(first), undefined, owner, 200, 'DELETE'), original);
+  assert.equal((await request(writer, '/whoami', undefined, replacement.token)).agent_id, first.agent_id);
+  assert.equal((await request(writer, '/whoami', undefined, first.token, 401)).code, 'UNAUTHORIZED');
+  const events = await request(writer, `/projects/${project}/events?after=0`);
+  assert.equal(events.items.filter(event => event.kind === 'agent_revoked').length, 1);
+  console.log('Two ScyllaDB Hubs recovered Agent deactivation via MCP and kept the replacement credential active');
+}
+
 async function verifyChecklistImportReceipts(writer, peer) {
   const project = 'checklist-receipts';
   await request(writer, '/projects', {id: project});
@@ -489,6 +508,7 @@ try {
   await verifyProjectGrants(a.url, b.url);
   await verifyAgentCreation(a.url, b.url);
   await verifyProjectCreation(a.url, b.url);
+  await verifyAgentDeactivation(a.url, b.url);
   await verifyChecklistImportReceipts(a.url, b.url);
   await verifyRulePublishing(a.url, b.url, workers[0].token, binding.id, task.id);
   const reviewer = await request(a.url, '/reviewers', { project, name: 'Verifier' });

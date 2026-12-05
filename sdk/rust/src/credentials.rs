@@ -87,6 +87,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sends_the_same_agent_deactivation_id_on_retry() {
+        for _ in 0..2 {
+            let (base, server) = serve_once(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{}",
+                |line, _, body| {
+                    assert_eq!(
+                        line,
+                        "DELETE /api/hub/v1/agents/worker?request_id=fixture-deactivate HTTP/1.1"
+                    );
+                    assert!(body.is_empty());
+                },
+            );
+            let hub = HubClient::new(&base, "fixture-owner").unwrap();
+            hub.revoke_agent("worker", Some("fixture-deactivate"))
+                .await
+                .unwrap();
+            server.join().unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn sends_agent_and_reviewer_creation_request_ids() {
         for (route, scope) in [("agents", Some("write")), ("reviewers", None)] {
             let (base, server) = serve_once(
@@ -461,6 +482,21 @@ impl HubClient {
             },
         )
         .await
+    }
+
+    /// Disables an Agent. Reuse the request ID to recover the original acknowledgment.
+    pub async fn revoke_agent(&self, agent: &str, request_id: Option<&str>) -> Result<(), Error> {
+        let mut endpoint = self.endpoint(&["agents", agent])?;
+        if let Some(request_id) = request_id {
+            endpoint
+                .query_pairs_mut()
+                .append_pair("request_id", request_id);
+        }
+        let _: serde_json::Value = self
+            .transport
+            .json(Method::DELETE, endpoint, None::<&()>)
+            .await?;
+        Ok(())
     }
 
     /// Revokes one credential by its catalog ID.

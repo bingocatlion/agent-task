@@ -86,11 +86,16 @@ func (s *PostgresRuntime) revokeCredential(ctx context.Context, actor Actor, id,
 	return s.independentCredentials().RevokeRuntimeCredential(ctx, change)
 }
 
-func (s *PostgresRuntime) revokeAgent(ctx context.Context, actor Actor, id string) error {
+func (s *PostgresRuntime) revokeAgent(ctx context.Context, actor Actor, id, requestID string) error {
 	if err := ownerOnly(actor); err != nil {
 		return err
 	}
-	return s.schema.RevokeRuntimeAgent(ctx, s.tenant, actor.runtimeCredential, id)
+	if err := validateOptionalCommandRequestID(requestID); err != nil {
+		return err
+	}
+	return s.schema.DeactivateRuntimeAgent(ctx, storage.RuntimeAgentDeactivation{
+		Tenant: s.tenant, AgentID: id, OwnerCredential: actor.runtimeCredential, RequestID: requestID,
+	})
 }
 
 // rotateRuntimeCredential validates the allowed overlap and generates one replacement.

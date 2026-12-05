@@ -113,32 +113,46 @@ func credentialRevocation(project projectState) bson.D {
 
 // RevokeRuntimeAgent disables the identity and fences all of its current credentials and recovery tickets.
 func (s *Store) RevokeRuntimeAgent(ctx context.Context, tenant, ownerCredential, target string) error {
-	in := storage.RuntimeCredentialChange{Tenant: tenant, OwnerCredential: ownerCredential, AgentID: target}
+	return s.DeactivateRuntimeAgent(ctx, storage.RuntimeAgentDeactivation{Tenant: tenant, OwnerCredential: ownerCredential, AgentID: target})
+}
+
+func (s *Store) DeactivateRuntimeAgent(ctx context.Context, cmd storage.RuntimeAgentDeactivation) error {
+	in := storage.RuntimeCredentialChange{Tenant: cmd.Tenant, OwnerCredential: cmd.OwnerCredential, AgentID: cmd.AgentID}
 	if !validCredentialTarget(in) {
 		return fault("VALIDATION", "Supply a valid non-Owner Agent.")
 	}
-	_, err := runTenantMutation(ctx, s, tenantWriteScope(tenant), target, func(ctx context.Context) (bool, error) {
+	operationID := cmd.RequestID
+	if operationID == "" {
+		operationID = cmd.AgentID
+	}
+	_, err := runTenantMutation(ctx, s, tenantWriteScope(cmd.Tenant), operationID, func(ctx context.Context) (struct{}, error) {
 		agent, err := s.fenceManagedAgent(ctx, in)
 		if err != nil {
-			return false, err
+			return struct{}{}, err
 		}
-		project, err := s.fenceLeaseProject(ctx, storage.ProjectKey{Tenant: tenant, Project: agent.Home})
-		if err != nil {
-			return false, err
-		}
-		filter := append(agentCredentialFilter(agent.ID), bson.E{Key: "active", Value: true})
-		revoked, err := s.db.Collection(credentialCollection).UpdateMany(ctx, filter, credentialRevocation(project))
-		if err != nil || (!agent.Active && revoked.ModifiedCount == 0) {
-			return false, err
-		}
-		if err := s.advanceAgentGrantEpochs(ctx, agent.ID); err != nil {
-			return false, err
-		}
-		if _, err := s.db.Collection(agentCollection).UpdateByID(ctx, agent.ID,
-			bson.D{{Key: "$set", Value: bson.D{{Key: "active", Value: false}}}}); err != nil {
-			return false, err
-		}
-		return true, s.appendLeaseEvent(ctx, &project, "", target, "agent_revoked", "disabled")
+		return struct{}{}, cmd.Record(ctx, agent.Home, credentialReceipts{store: s, tenant: cmd.Tenant}, func() error {
+			return s.deactivateRuntimeAgent(ctx, agent)
+		})
 	})
 	return err
+}
+
+func (s *Store) deactivateRuntimeAgent(ctx context.Context, agent managedAgent) error {
+	project, err := s.fenceLeaseProject(ctx, storage.ProjectKey{Tenant: agent.ID.Tenant, Project: agent.Home})
+	if err != nil {
+		return err
+	}
+	filter := append(agentCredentialFilter(agent.ID), bson.E{Key: "active", Value: true})
+	revoked, err := s.db.Collection(credentialCollection).UpdateMany(ctx, filter, credentialRevocation(project))
+	if err != nil || (!agent.Active && revoked.ModifiedCount == 0) {
+		return err
+	}
+	if err := s.advanceAgentGrantEpochs(ctx, agent.ID); err != nil {
+		return err
+	}
+	if _, err := s.db.Collection(agentCollection).UpdateByID(ctx, agent.ID,
+		bson.D{{Key: "$set", Value: bson.D{{Key: "active", Value: false}}}}); err != nil {
+		return err
+	}
+	return s.appendLeaseEvent(ctx, &project, "", agent.ID.Actor, "agent_revoked", "disabled")
 }

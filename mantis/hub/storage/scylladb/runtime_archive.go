@@ -162,19 +162,24 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 		case "agent", "grant", "credential", "credential-generation":
 			authorityRecords[key] = body
 		case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
-			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind:
+			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.AgentDeactivationKind:
 			project, request, _ := strings.Cut(coordinate, "/")
 			receipt, err := decodeArchiveValue[storage.Receipt](body)
 			if err != nil || projects[project] == nil || !storage.ValidRuntimeIdentifier(request) ||
 				!validNodeRef(receipt.Fingerprint) || receipt.CredentialFingerprint != "" {
 				return empty, ErrNodeIntegrity
 			}
-			if family == storage.CredentialRevocationKind {
+			switch family {
+			case storage.CredentialRevocationKind:
 				if storage.ValidateCredentialRevocationReceipt(receipt) != nil {
 					return empty, ErrNodeIntegrity
 				}
-			} else if len(receipt.Body) < 32 {
-				return empty, ErrNodeIntegrity
+			case storage.AgentDeactivationKind:
+				// Validate against the complete authority map after collecting all records.
+			default:
+				if len(receipt.Body) < 32 {
+					return empty, ErrNodeIntegrity
+				}
 			}
 			if family == storage.CredentialRenewalKind {
 				meta, err := decodeArchiveValue[storage.RuntimeCredentialMetadata](receipt.Body)
@@ -262,6 +267,17 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 		return empty, err
 	}
 	for _, prior := range out.CredentialLifecycle {
+		if prior.Kind == storage.AgentDeactivationKind {
+			saved, err := storage.DecodeAgentDeactivationReceipt(prior.CommandKey, prior.Receipt)
+			if err != nil {
+				return empty, ErrNodeIntegrity
+			}
+			agent, err := decodeArchiveValue[runtimeAgent](authorityRecords["agent/"+saved.AgentID])
+			if err != nil || agent.Home != prior.Project {
+				return empty, ErrNodeIntegrity
+			}
+			continue
+		}
 		if prior.Kind != storage.ProjectGrantKind {
 			continue
 		}

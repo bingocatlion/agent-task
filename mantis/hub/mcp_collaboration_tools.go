@@ -50,6 +50,6 @@ func registerCollaborationTools(r *mcpRegistry, s *Store) {
 	tool(r, readerTool, "list_rule_sync_receipts", "List recent workspace receipts for this identity, or the whole project as Owner.", s.ListRuleSyncReceipts)
 	registerAgentAdministrationTools(r, mcpAgentAdministration{
 		enrollmentService: s, independentCredentials: s, agentProjectGrants: s,
-		listAgents: s.Agents, createAgent: s.CreateAgent, rotate: s.RotateCredentials, renew: s.RenewCredentials, revoke: s.RevokeAgent, events: s.Events,
+		listAgents: s.Agents, createAgent: s.CreateAgent, rotate: s.RotateCredentials, renew: s.RenewCredentials, revoke: s.revokeAgent, events: s.Events,
 	})
 }

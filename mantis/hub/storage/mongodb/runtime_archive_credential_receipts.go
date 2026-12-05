@@ -25,12 +25,25 @@ func (rows *mongoArchiveRows) projectCredentialReceipts(ctx context.Context) ([]
 			return nil, errors.New("MongoDB archive credential receipt has invalid coordinates or body")
 		}
 		receipt := storage.Receipt{Fingerprint: prior.Fingerprint, Body: prior.Body}
-		if key.Kind == storage.CredentialRevocationKind {
+		coordinates := storage.CommandKey{Project: key.Scope.Project, Principal: key.Principal, Kind: key.Kind, RequestID: key.Request}
+		switch key.Kind {
+		case storage.CredentialRevocationKind:
 			if err := storage.ValidateCredentialRevocationReceipt(receipt); err != nil {
 				return nil, err
 			}
-		} else if len(prior.Body) < 32 {
-			return nil, errors.New("MongoDB archive credential receipt has invalid body")
+		case storage.AgentDeactivationKind:
+			saved, err := storage.DecodeAgentDeactivationReceipt(coordinates, receipt)
+			if err != nil {
+				return nil, err
+			}
+			agent, known := rows.agents[agentID{Tenant: rows.tenant, Actor: saved.AgentID}]
+			if !known || agent.Owner || agent.Identity.Home != coordinates.Project {
+				return nil, errors.New("MongoDB archive Agent deactivation receipt has no matching home project")
+			}
+		default:
+			if len(prior.Body) < 32 {
+				return nil, errors.New("MongoDB archive credential receipt has invalid body")
+			}
 		}
 		if key.Kind == storage.CredentialRenewalKind {
 			var metadata storage.RuntimeCredentialMetadata
@@ -38,7 +51,6 @@ func (rows *mongoArchiveRows) projectCredentialReceipts(ctx context.Context) ([]
 				return nil, errors.New("MongoDB archive credential renewal receipt has invalid metadata")
 			}
 		}
-		coordinates := storage.CommandKey{Project: key.Scope.Project, Principal: key.Principal, Kind: key.Kind, RequestID: key.Request}
 		if key.Kind == storage.ProjectGrantKind {
 			saved, err := storage.DecodeProjectGrantReceipt(coordinates, receipt)
 			if err != nil {

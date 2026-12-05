@@ -5478,3 +5478,15 @@ SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的共享合同均为 7 项通过、0
 | MongoDB 8.0.32 三成员 TLS | 切主后从 MongoDB 迁往 PostgreSQL，恢复 MongoDB 原生项目和注册码。PostgreSQL 回迁至重新接写的 MongoDB 后，恢复原项目及 PostgreSQL 新签发的注册码。切换审批模式被拒绝，项目游标保持原值。 |
 | ScyllaDB 2025.1.17 | 两个真库 Hub 在 REST 提交后断开响应，用另一个 Hub 的 MCP 恢复原项目。从真实 ScyllaDB 冻结、封存及切换到 PostgreSQL TLS 后继续恢复原项目。重放只保留一个创建事件，变更依赖策略返回冲突。ScyllaDB 当前提供项目创建，Agent 注册码签发仍由支持该能力的后端提供。 |
 | MUI 与客户端 | SQLite 和 PostgreSQL 的 Chromium 测试丢弃已提交的注册码和项目创建响应。浏览器重发同一个请求 ID，CLI 取回同一结果。Go CLI 使用 `-project-request-id` 或 `-registration-request-id`。TypeScript 和 Rust SDK 核对请求 ID 和路由。 |
+
+## Agent 停用回执
+
+2026-12-05（北京时间）。Owner 可通过 REST 和 MCP 为 Agent 停用提供 `request_id`。同一主项目内，相同 ID 对应同一个 Agent。恢复请求确认时，旧凭证保持失效，此后签发的替换凭证保持有效。停用回执和审计事件各保存一份。
+
+| 夹具 | 结果 |
+| --- | --- |
+| SQLite 3.51.2 | 提交后数据库回执丢失，接口返回 `COMMIT_UNKNOWN`，第二个 Hub 恢复原确认。同键改为停用另一个 Agent 返回冲突。写回执失败时，凭证状态、Runner 取消标记和事件回滚。重试成功后只记录一次 Runner 取消事件。 |
+| PostgreSQL 16.15 TLS | 拒绝写回执时撤销操作及审计事件回滚。与 SQLite 双向迁移后分别恢复两端原停用确认。早期凭证保持失效，替换凭证继续通过认证。 |
+| MongoDB 8.0.32 三成员 TLS | 真实 MongoDB 迁入 PostgreSQL 后恢复源停用确认。回迁到重新接写的 MongoDB 后，复验两端原生停用回执、原凭证失效和替换凭证有效。重放保持项目事件游标。 |
+| ScyllaDB 2025.1.17 | 两个 Hub 分别从 REST 和 MCP 恢复一次停用。真实 ScyllaDB 冻结、封存并切换到 PostgreSQL TLS 后，回执、旧凭证失效与替换凭证保持不变。 |
+| MUI 与客户端 | SQLite 和 PostgreSQL 的 Chromium 在停用提交后中止响应，按原 ID 重试。CLI 用 `-agent-request-id` 在后续轮换后恢复原停用确认。Rust SDK 核对 DELETE 路径、查询参数和重放请求。 |

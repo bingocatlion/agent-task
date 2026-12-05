@@ -8,6 +8,8 @@
 
 `hub.createProject`、`hub.createEnrollment` 和 `hub.createApprovalEnrollment` 接受可选的 `requestId`。响应中断后，用原参数和请求 ID 重试。注册码只可由原 Owner 凭证取回，并且必须尚未使用且仍有效。
 
+`hub.revokeAgent(agentId, requestId)` 可恢复指定 Agent 的停用确认。同一主项目中的请求 ID 只对应一次操作。Agent 后续轮换凭证时，重放旧请求会保留替换凭证。
+
 ## 接入浏览器
 
 ```ts

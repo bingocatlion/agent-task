@@ -15,7 +15,7 @@ type mcpAgentAdministration struct {
 	createAgent func(context.Context, Actor, AgentInput) (IssuedAgent, error)
 	rotate      func(context.Context, Actor, string, RotateCredentialInput) (AgentCredentialStatus, error)
 	renew       func(context.Context, Actor, string, RenewCredentialInput) (AgentCredentialStatus, error)
-	revoke      func(context.Context, Actor, string) error
+	revoke      func(context.Context, Actor, string, string) error
 	events      func(context.Context, Actor, string, int64) (EventPage, error)
 }
 
@@ -44,10 +44,13 @@ func registerAgentAdministrationTools(r *mcpRegistry, service mcpAgentAdministra
 }
 
 func registerAgentCoreTools(r *mcpRegistry, create func(context.Context, Actor, AgentInput) (IssuedAgent, error),
-	revoke func(context.Context, Actor, string) error, events func(context.Context, Actor, string, int64) (EventPage, error)) {
+	revoke func(context.Context, Actor, string, string) error, events func(context.Context, Actor, string, int64) (EventPage, error)) {
 	tool(r, ownerTool, "admin_create_agent", "Issue a project-bound Agent credential. Store the returned token securely.", create)
-	tool(r, ownerTool, "admin_revoke_agent", "Deactivate an Agent and revoke all of its credentials.", func(ctx context.Context, a Actor, in agentRef) (empty, error) {
-		return empty{}, revoke(ctx, a, in.AgentID)
+	tool(r, ownerTool, "admin_revoke_agent", "Deactivate an Agent and revoke all of its credentials. Reuse request_id to recover the original confirmation.", func(ctx context.Context, a Actor, in struct {
+		agentRef
+		RequestID string `json:"request_id,omitempty"`
+	}) (empty, error) {
+		return empty{}, revoke(ctx, a, in.AgentID, in.RequestID)
 	})
 	tool(r, ownerTool, "admin_audit_query", "Read one project's audit events after a cursor.", func(ctx context.Context, a Actor, in auditQuery) (EventPage, error) {
 		return events(ctx, a, in.Project, in.After)

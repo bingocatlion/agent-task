@@ -383,6 +383,35 @@ try {
   assert.equal((await identify(immediate.token)).status, 200);
   await inventory.getByRole('button', { name: '关闭', exact: true }).click();
   await admin.setViewportSize({ width: 1280, height: 720 });
+  await card.getByRole('button', { name: '撤销', exact: true }).click();
+  const deactivate = admin.getByRole('dialog', { name: '撤销凭证' });
+  const deactivateURL = base + '/api/hub/v1/agents/' + id + '?request_id=*';
+  const deactivateKeys = [];
+  await admin.route(deactivateURL, async route => {
+    deactivateKeys.push(new URL(route.request().url()).searchParams.get('request_id'));
+    if (deactivateKeys.length === 1) {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.abort('failed');
+    } else {
+      await route.continue();
+    }
+  });
+  const deactivateButton = deactivate.getByRole('button', { name: '确认撤销', exact: true });
+  await deactivateButton.click();
+  await expect(deactivate.getByRole('alert')).toBeVisible();
+  assert.equal((await identify(immediate.token)).status, 401);
+  await deactivateButton.click();
+  await expect(deactivate).toBeHidden();
+  assert.match(deactivateKeys[0], /^[a-f0-9-]{36}$/);
+  assert.deepEqual(deactivateKeys, [deactivateKeys[0], deactivateKeys[0]]);
+  await admin.unroute(deactivateURL);
+  const restoredAgent = await command(['rotate', '-id', id], { MANTIS_OWNER_TOKEN: owner });
+  assert.deepEqual(await command(['revoke', '-id', id, '-agent-request-id', deactivateKeys[0]],
+    { MANTIS_OWNER_TOKEN: owner }), {});
+  assert.equal((await identify(restoredAgent.token)).status, 200);
+  assert.equal((await identify(immediate.token)).status, 401);
+  console.log('PASS ' + (postgresDSN ? 'PostgreSQL' : 'SQLite') + ' MUI and CLI replayed Agent deactivation without revoking its replacement');
   await admin.getByRole('button', { name: '新建项目', exact: true }).click();
   const newProject = admin.getByRole('dialog', { name: '新建项目' });
   await newProject.getByLabel('项目 ID').fill('browser-provisioning');

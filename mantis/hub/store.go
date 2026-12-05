@@ -253,24 +253,49 @@ func (s *Store) CreateAgent(ctx context.Context, actor Actor, in AgentInput) (Is
 }
 
 func (s *Store) RevokeAgent(ctx context.Context, actor Actor, agentID string) error {
+	return s.revokeAgent(ctx, actor, agentID, "")
+}
+
+func (s *Store) revokeAgent(ctx context.Context, actor Actor, agentID, requestID string) error {
 	if err := ownerOnly(actor); err != nil {
 		return err
 	}
-	_, err := inTx(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
-		now := s.now().UnixMilli()
-		project, changed, err := sqlite.DeactivateAgent(ctx, tx, agentID, now)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = fault("NOT_FOUND", "Agent not found.")
+	if err := validateOptionalCommandRequestID(requestID); err != nil {
+		return err
+	}
+	cmd := storage.RuntimeAgentDeactivation{AgentID: agentID, RequestID: requestID}
+	_, err := commandTx(ctx, s.db, requestID, func(tx *sql.Tx) (empty, error) {
+		var home string
+		if requestID != "" {
+			var err error
+			home, err = sqlite.ReadAgentHome(ctx, tx, agentID)
+			if errors.Is(err, sql.ErrNoRows) {
+				err = fault("NOT_FOUND", "Agent not found.")
+			}
+			if err != nil {
+				return empty{}, err
+			}
 		}
-		if err != nil || !changed {
-			return struct{}{}, err
-		}
-		if err := sqlite.RevokeAgentRunnerDispatches(ctx, tx, actor.ID, agentID, now); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, event(ctx, tx, project, "", agentID, "agent_revoked", "disabled", now)
+		return empty{}, cmd.Record(ctx, home, sqlite.Receipts(tx), func() error {
+			return s.deactivateAgent(ctx, tx, actor.ID, agentID)
+		})
 	})
 	return err
+}
+
+func (s *Store) deactivateAgent(ctx context.Context, tx *sql.Tx, owner, agent string) error {
+	now := s.now().UnixMilli()
+	project, changed, err := sqlite.DeactivateAgent(ctx, tx, agent, now)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fault("NOT_FOUND", "Agent not found.")
+	}
+	if err != nil || !changed {
+		return err
+	}
+	if err := sqlite.RevokeAgentRunnerDispatches(ctx, tx, owner, agent, now); err != nil {
+		return err
+	}
+	return event(ctx, tx, project, "", agent, "agent_revoked", "disabled", now)
 }
 
 func requireProject(ctx context.Context, tx *sql.Tx, project string) error {

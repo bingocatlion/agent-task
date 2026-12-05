@@ -110,6 +110,8 @@ func TestEnrollmentIssuanceRecoversOnlyTheOriginalUnusedCode(t *testing.T) {
 	}
 }
 
+const ownerCommandReceiptFixtureKey = "synthetic-owner-project-enrollment-fixture"
+
 func openProjectEnrollmentReceiptFixture(t *testing.T) (*Store, *Store, func(context.CancelFunc) *Store, Actor) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "hub.sqlite")
@@ -127,8 +129,7 @@ func openProjectEnrollmentReceiptFixture(t *testing.T) (*Store, *Store, func(con
 		t.Fatal(err)
 	}
 	peer := open()
-	const key = "synthetic-owner-project-enrollment-fixture"
-	owner, err := writer.Authenticate(t.Context(), key, key)
+	owner, err := writer.Authenticate(t.Context(), ownerCommandReceiptFixtureKey, ownerCommandReceiptFixtureKey)
 	if err != nil {
 		t.Fatal(err)
 	}

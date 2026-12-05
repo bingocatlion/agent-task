@@ -216,26 +216,34 @@ func (s *Schema) RenewRuntimeAgent(ctx context.Context, in storage.RuntimeCreden
 
 // RevokeRuntimeAgent immediately invalidates every generation and disables the identity.
 func (s *Schema) RevokeRuntimeAgent(ctx context.Context, tenant, token, agent string) error {
-	in := storage.RuntimeCredentialChange{Tenant: tenant, AgentID: agent, OwnerCredential: token}
-	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return s.DeactivateRuntimeAgent(ctx, storage.RuntimeAgentDeactivation{Tenant: tenant, AgentID: agent, OwnerCredential: token})
+}
+
+func (s *Schema) DeactivateRuntimeAgent(ctx context.Context, cmd storage.RuntimeAgentDeactivation) error {
+	in := storage.RuntimeCredentialChange{Tenant: cmd.Tenant, AgentID: cmd.AgentID, OwnerCredential: cmd.OwnerCredential}
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
 			return err
 		}
-		revoked, err := tx.Exec(ctx, `UPDATE mantis.agent_tokens SET revoked_at=$3
-			WHERE tenant_id=$1 AND agent_id=$2 AND revoked_at IS NULL`, tenant, agent, target.at)
-		if err != nil {
-			return err
-		}
-		if target.disabled && revoked.RowsAffected() == 0 {
-			return nil
-		}
-		if _, err := tx.Exec(ctx, `UPDATE mantis.agents SET disabled_at=COALESCE(disabled_at,$3)
-			WHERE tenant_id=$1 AND id=$2`, tenant, agent, target.at); err != nil {
-			return err
-		}
-		return writeCredentialEvent(ctx, tx, target, "agent_revoked", "disabled")
+		return cmd.Record(ctx, target.home, commandReceipts{tx: tx, tenant: cmd.Tenant}, func() error {
+			return deactivateRuntimeAgent(ctx, tx, target)
+		})
 	})
+	return keyedCommandError(cmd.RequestID, err)
+}
+
+func deactivateRuntimeAgent(ctx context.Context, tx pgx.Tx, target credentialTarget) error {
+	revoked, err := tx.Exec(ctx, `UPDATE mantis.agent_tokens SET revoked_at=$3
+		WHERE tenant_id=$1 AND agent_id=$2 AND revoked_at IS NULL`, target.key.Tenant, target.actor.ID, target.at)
+	if err != nil || (target.disabled && revoked.RowsAffected() == 0) {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE mantis.agents SET disabled_at=COALESCE(disabled_at,$3)
+		WHERE tenant_id=$1 AND id=$2`, target.key.Tenant, target.actor.ID, target.at); err != nil {
+		return err
+	}
+	return writeCredentialEvent(ctx, tx, target, "agent_revoked", "disabled")
 }
 
 // writeCredentialEvent keeps the audit in the same commit as the credential mutation.

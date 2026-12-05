@@ -110,6 +110,10 @@ func scyllaStageReceipts(image storage.RuntimeArchive) ([]storage.CutoverTable, 
 				if err := storage.ValidateCredentialRevocationReceipt(prior.Receipt); err != nil {
 					return nil, err
 				}
+			case storage.AgentDeactivationKind:
+				if _, err := storage.DecodeAgentDeactivationReceipt(prior.CommandKey, prior.Receipt); err != nil {
+					return nil, err
+				}
 			case storage.ProjectGrantKind:
 				if _, err := storage.DecodeProjectGrantReceipt(prior.CommandKey, prior.Receipt); err != nil {
 					return nil, err

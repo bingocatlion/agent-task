@@ -147,7 +147,7 @@ func (a *httpAPI) restRoutes() *http.ServeMux {
 	m.HandleFunc("POST "+APIPrefix+"/agents", action(s.CreateAgent))
 	m.HandleFunc("POST "+APIPrefix+"/reviewers", action(s.CreateReviewer))
 	m.HandleFunc("DELETE "+APIPrefix+"/agents/{id}", read(func(ctx context.Context, a Actor, r *http.Request) (empty, error) {
-		return empty{}, s.RevokeAgent(ctx, a, r.PathValue("id"))
+		return empty{}, s.revokeAgent(ctx, a, r.PathValue("id"), r.URL.Query().Get("request_id"))
 	}))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks", read(func(ctx context.Context, a Actor, r *http.Request) ([]Task, error) {
 		return s.ListTasks(ctx, a, r.PathValue("project"))

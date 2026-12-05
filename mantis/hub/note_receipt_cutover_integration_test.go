@@ -96,6 +96,18 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	disabledSource, err := live.CreateAgent(ctx, owner, AgentInput{Project: secondaryProject, Name: "Disabled SQLite Agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sourceDeactivation = "source-agent-deactivation"
+	if err := live.revokeAgent(ctx, owner, disabledSource.ID, sourceDeactivation); err != nil {
+		t.Fatal(err)
+	}
+	sourceReplacement, err := live.RotateCredentials(ctx, owner, disabledSource.ID, RotateCredentialInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	sourceChecklist := ImportInput{Project: secondaryProject, Change: "source-checklist", RequestID: "source-checklist-original",
 		Entries: []ImportEntry{{Key: "1.1", Title: "Source checklist", Fingerprint: hash("Source checklist")}}}
 	sourceChecklistTasks, err := live.Import(ctx, owner, sourceChecklist)
@@ -191,6 +203,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["provisioning_receipts"] != 2 {
 		t.Fatalf("expected both provisioning receipts, got %d", stage.Copied["provisioning_receipts"])
 	}
+	if stage.Copied["agent_deactivation_receipts"] != 1 {
+		t.Fatalf("expected the SQLite Agent deactivation receipt, got %d", stage.Copied["agent_deactivation_receipts"])
+	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -215,6 +230,15 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	recoveredEnrollment, err := runtime.CreateApprovalEnrollment(ctx, pgOwner, sourceEnrollment)
 	assertEnrollmentReceipt(t, recoveredEnrollment, sourceEnrollmentResult, err)
+	if err := runtime.revokeAgent(ctx, pgOwner, disabledSource.ID, sourceDeactivation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.authenticate(ctx, sourceReplacement.Token); err != nil {
+		t.Fatalf("replaying the SQLite deactivation revoked a replacement in PostgreSQL: %v", err)
+	}
+	if _, err := runtime.authenticate(ctx, disabledSource.Token); PublicFault(err).Code != "UNAUTHORIZED" {
+		t.Fatalf("source credential became active after migration: %v", err)
+	}
 	if replayed, err := runtime.putProjectGrant(ctx, pgOwner, sourceGrant); err != nil || replayed != granted {
 		t.Fatalf("PostgreSQL did not recover the SQLite grant: %+v (%v)", replayed, err)
 	}
@@ -335,7 +359,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	t.Cleanup(db.Close)
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (
-		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation','faulted-project-creation','faulted-enrollment-issuance')
+		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation','faulted-project-creation','faulted-enrollment-issuance','faulted-agent-deactivation')
 		AND NOT (request_id='faulted-checklist-import' AND kind='checklist-import'))`); err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +603,30 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatalf("failed provisioning left state or events: projects=%d grants=%d enrollments=%d events=%d (%v)",
 			partialProjects, partialGrants, partialEnrollments, provisioningEvents, err)
 	}
+	disabledNative, err := runtime.createAgent(ctx, pgOwner, AgentInput{Project: secondaryProject, Name: "Disabled PostgreSQL Agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const nativeDeactivation = "faulted-agent-deactivation"
+	if err := runtime.revokeAgent(ctx, pgOwner, disabledNative.ID, nativeDeactivation); err == nil {
+		t.Fatal("a rejected receipt committed Agent deactivation")
+	}
+	if _, err := runtime.authenticate(ctx, disabledNative.Token); err != nil {
+		t.Fatalf("faulted deactivation invalidated the Agent credential: %v", err)
+	}
+	var failedDeactivationEvents int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND actor=$2 AND kind='agent_revoked'`,
+		tenant, disabledNative.ID).Scan(&failedDeactivationEvents); err != nil || failedDeactivationEvents != 0 {
+		t.Fatalf("faulted deactivation left an audit event: %d (%v)", failedDeactivationEvents, err)
+	}
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT test_fail_note_receipt`); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.revokeAgent(ctx, pgOwner, disabledNative.ID, nativeDeactivation); err != nil {
+		t.Fatal(err)
+	}
+	nativeReplacement, err := runtime.rotateRuntimeCredential(ctx, pgOwner, disabledNative.ID, RotateCredentialInput{})
+	if err != nil {
 		t.Fatal(err)
 	}
 	nativeProjectResult, err := runtime.createProject(ctx, pgOwner, nativeProject)
@@ -659,6 +706,20 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	assertEnrollmentReceipt(t, recoveredEnrollment, sourceEnrollmentResult, err)
 	recoveredEnrollment, err = restored.CreateEnrollment(ctx, restoredOwner, nativeEnrollment)
 	assertEnrollmentReceipt(t, recoveredEnrollment, nativeEnrollmentResult, err)
+	for _, historical := range []struct{ id, request, original, replacement string }{
+		{disabledSource.ID, sourceDeactivation, disabledSource.Token, sourceReplacement.Token},
+		{disabledNative.ID, nativeDeactivation, disabledNative.Token, nativeReplacement.Token},
+	} {
+		if err := restored.revokeAgent(ctx, restoredOwner, historical.id, historical.request); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := restored.Authenticate(ctx, historical.replacement, ownerToken); err != nil {
+			t.Fatalf("historical deactivation disabled a replacement after return: %v", err)
+		}
+		if _, err := restored.Authenticate(ctx, historical.original, ownerToken); PublicFault(err).Code != "UNAUTHORIZED" {
+			t.Fatalf("a credential revoked before return regained access: %v", err)
+		}
+	}
 	if replayed, err := restored.putProjectGrant(ctx, restoredOwner, sourceGrant); err != nil || replayed != granted {
 		t.Fatalf("returned SQLite changed the original grant receipt: %+v (%v)", replayed, err)
 	}

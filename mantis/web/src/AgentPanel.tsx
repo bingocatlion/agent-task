@@ -105,7 +105,7 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
           break;
         }
         case "revoke":
-          await api.revokeAgent(intent.agent.agent_id);
+          await api.revokeAgent(intent.agent.agent_id, credentialRequestId(`revoke:${intent.agent.agent_id}`));
           break;
       }
       setIntent(undefined);

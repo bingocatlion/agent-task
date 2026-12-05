@@ -80,6 +80,14 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** the invitation digest, issuance event and encrypted receipt are committed together
 - **AND** supported transfers preserve the receipt and the invitation's current eligibility
 
+#### Scenario: Recover an Agent deactivation after a replacement credential was issued
+
+- **WHEN** an Owner replays an Agent deactivation using the same Agent and request ID in its primary project
+- **THEN** Hub returns the original acknowledgment without changing current credentials or publishing another audit event
+- **AND** using that request ID for a different Agent in the same primary project returns a conflict
+- **AND** deactivation, applicable credential or dispatch fencing, audit and receipt commit together
+- **AND** supported transfers preserve the receipt without reapplying the old deactivation
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

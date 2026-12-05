@@ -54,7 +54,7 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 	case storage.GraphPublicationKind:
 		return collectArchiveRow(raw, rows.graphArchive.receipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
-		storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind:
+		storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.AgentDeactivationKind:
 		return collectArchiveRow(raw, rows.credentialReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.RegistrationSubmissionKind, storage.RegistrationDecisionKind, storage.RegistrationClaimKind:
 		return collectArchiveRow(raw, rows.registrationReceipts, func(row taskResultReceipt) receiptID { return row.ID })

@@ -36,6 +36,7 @@ const cutoverProjectGrantReceiptKinds = "'" + storage.ProjectGrantKind + "'"
 const cutoverCredentialRotationKinds = "'" + storage.CredentialRotationKind + "'"
 const cutoverCredentialIssuanceKinds = "'" + storage.CredentialIssuanceKind + "'"
 const cutoverAgentCreationKinds = "'" + storage.AgentCreationKind + "'"
+const cutoverAgentDeactivationKinds = "'" + storage.AgentDeactivationKind + "'"
 const cutoverChecklistReceiptPredicate = "kind='" + storage.ChecklistImportKind + "' OR kind LIKE '" + storage.ChecklistImportPartPrefix + "%'"
 const cutoverProvisioningReceiptKinds = "'" + storage.ProjectCreationKind + "','" + storage.EnrollmentIssuanceKind + "'"
 
@@ -185,6 +186,7 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 		cutoverCommandReceipts(db, tenant, "credential_rotation_receipts", cutoverCredentialRotationKinds),
 		cutoverCommandReceipts(db, tenant, "credential_issuance_receipts", cutoverCredentialIssuanceKinds),
 		cutoverCommandReceipts(db, tenant, "agent_creation_receipts", cutoverAgentCreationKinds),
+		cutoverCommandReceipts(db, tenant, "agent_deactivation_receipts", cutoverAgentDeactivationKinds),
 		cutoverFilteredCommandReceipts(db, tenant, "checklist_import_receipts", cutoverChecklistReceiptPredicate),
 		cutoverCommandReceipts(db, tenant, "provisioning_receipts", cutoverProvisioningReceiptKinds))
 	var err error
@@ -296,7 +298,8 @@ func deferredCutoverTables(ctx context.Context, db *sql.DB) (map[string]int64, e
 				cutoverMemoryReceiptKinds + `,` + cutoverDocumentReceiptKinds + `,` + cutoverRepositoryReceiptKinds + `,` + cutoverRepositoryLinkReceiptKinds + `,` +
 				cutoverRefPolicyReceiptKinds + `,` + cutoverGraphPublicationReceiptKinds + `,` + cutoverRuleReceiptKinds + `,` + cutoverRegistrationReceiptKinds + `,` +
 				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` +
-				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `,` + cutoverProvisioningReceiptKinds + `)` +
+				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `,` +
+				cutoverAgentDeactivationKinds + `,` + cutoverProvisioningReceiptKinds + `)` +
 				` AND NOT (` + cutoverChecklistReceiptPredicate + `)`
 		}
 		if object.name == "dispatches" {

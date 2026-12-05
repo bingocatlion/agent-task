@@ -189,6 +189,7 @@ type RuntimeCommandStore interface {
 	CreateRuntimeAgent(context.Context, RuntimeAgentDraft) (RuntimeActor, time.Time, error)
 	CreateRuntimeAgentWithReceipt(context.Context, RuntimeAgentCreation) (RuntimeIssuedCredential, error)
 	RevokeRuntimeAgent(context.Context, string, string, string) error
+	DeactivateRuntimeAgent(context.Context, RuntimeAgentDeactivation) error
 	ImportRuntimePlan(context.Context, RuntimePlanImport) ([]RuntimeTask, error)
 }
 

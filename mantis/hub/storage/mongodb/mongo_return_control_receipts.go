@@ -20,6 +20,7 @@ var mongoReturnCredentialReceiptNames = map[string]string{
 	storage.CredentialRevocationKind: "credential_revocation_receipts",
 	storage.ProjectGrantKind:         "project_grant_receipts",
 	storage.AgentCreationKind:        "agent_creation_receipts",
+	storage.AgentDeactivationKind:    "agent_deactivation_receipts",
 }
 
 // StagePostgresReturnControlReceipts preserves control command idempotency behind the target fence.
@@ -74,6 +75,7 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 			storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
 			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.ChecklistImportKind,
 			storage.ProjectCreationKind, storage.EnrollmentIssuanceKind,
+			storage.AgentDeactivationKind,
 		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^" + storage.ChecklistImportPartPrefix}}},
@@ -177,6 +179,14 @@ func (s *Store) projectMongoReturnCredentialReceipt(ctx context.Context, rows *m
 			return fault("SOURCE_MISMATCH", "The PostgreSQL return credential renewal has invalid Agent metadata.")
 		}
 		agentRef = meta.Actor.ID
+	case storage.AgentDeactivationKind:
+		key := storage.CommandKey{Project: id.Scope.Project, Principal: id.Principal, Kind: id.Kind, RequestID: id.Request}
+		saved, err := storage.DecodeAgentDeactivationReceipt(key, storage.Receipt{Fingerprint: record.Fingerprint,
+			CredentialFingerprint: record.CredentialFingerprint, Body: record.Body})
+		if err != nil {
+			return fault("SOURCE_MISMATCH", "The PostgreSQL return Agent deactivation receipt is inconsistent.")
+		}
+		agentRef = saved.AgentID
 	case storage.ProjectGrantKind:
 		key := storage.CommandKey{Project: id.Scope.Project, Principal: id.Principal, Kind: id.Kind, RequestID: id.Request}
 		saved, err := storage.DecodeProjectGrantReceipt(key, storage.Receipt{Fingerprint: record.Fingerprint,

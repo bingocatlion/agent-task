@@ -89,10 +89,16 @@ func DeactivateAgent(ctx context.Context, tx *sql.Tx, agent string, now int64) (
 	var project string
 	err := tx.QueryRowContext(ctx, `UPDATE agents SET revoked=? WHERE id=? AND revoked IS NULL RETURNING project`, now, agent).Scan(&project)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRowContext(ctx, "SELECT project FROM agents WHERE id=?", agent).Scan(&project)
+		project, err = ReadAgentHome(ctx, tx, agent)
 		return project, false, err
 	}
 	return project, err == nil, err
+}
+
+func ReadAgentHome(ctx context.Context, tx *sql.Tx, agent string) (string, error) {
+	var project string
+	err := tx.QueryRowContext(ctx, "SELECT project FROM agents WHERE id=?", agent).Scan(&project)
+	return project, err
 }
 
 // UpdateAgentPresence preserves previously supplied fields when the new values are empty.

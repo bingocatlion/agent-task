@@ -251,7 +251,7 @@ func (s *PostgresRuntime) registerTaskRoutes(rest *http.ServeMux, registry *mcpR
 	rest.HandleFunc("POST "+APIPrefix+"/agents", action(s.createAgent))
 	rest.HandleFunc("POST "+APIPrefix+"/reviewers", action(s.createReviewer))
 	rest.HandleFunc("DELETE "+APIPrefix+"/agents/{id}", read(func(ctx context.Context, actor Actor, r *http.Request) (empty, error) {
-		return empty{}, s.revokeAgent(ctx, actor, r.PathValue("id"))
+		return empty{}, s.revokeAgent(ctx, actor, r.PathValue("id"), r.URL.Query().Get("request_id"))
 	}))
 	rest.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks", read(func(ctx context.Context, actor Actor, r *http.Request) ([]Task, error) {
 		return s.listTasks(ctx, actor, listTaskInput{Project: r.PathValue("project"), Change: r.URL.Query().Get("change")})

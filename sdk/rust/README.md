@@ -6,6 +6,8 @@ For independent credential issuance, keep one request ID per intended token. Reu
 
 `create_project` and `create_enrollment` accept an optional request ID. Reuse the ID and original parameters after a lost response. Enrollment replay requires the original Owner credential and an unused, unexpired code.
 
+`revoke_agent` accepts an optional request ID. Reuse the original ID and Agent to recover the acknowledgment after a lost response. The replay preserves credentials issued after the original deactivation.
+
 ```toml
 [dependencies]
 mantis-sdk = { path = "path/to/LoopForge/sdk/rust" }

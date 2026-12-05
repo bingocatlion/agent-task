@@ -3397,6 +3397,21 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal(result.stdout, '')
     }
     const previous = process.env.MANTIS_MONGO_RETURN_SEAL_PREVIOUS_HUB
+    const seedDeactivation = async (root, label) => {
+      const agent = await api(root, '/agents', owner, {project, name: `${label} deactivation fixture`})
+      const path = `/agents/${agent.agent_id}?request_id=${label}-deactivation`
+      await api(root, path, owner, undefined, 200, 'DELETE')
+      assert.equal((await api(root, '/whoami', agent.token, undefined, 401)).code, 'UNAUTHORIZED')
+      const replacement = await api(root, `/agents/${agent.agent_id}/credentials/rotate`, owner, {lifetime_seconds: 3600})
+      return {agent, path, replacement}
+    }
+    const verifyDeactivation = async (root, {agent, path, replacement}) => {
+      const before = await api(root, `/projects/${project}/snapshot`, owner)
+      await api(root, path, owner, undefined, 200, 'DELETE')
+      assert.equal((await api(root, '/whoami', replacement.token)).agent_id, agent.agent_id)
+      assert.equal((await api(root, '/whoami', agent.token, undefined, 401)).code, 'UNAUTHORIZED')
+      assert.deepEqual(await api(root, `/projects/${project}/snapshot`, owner), before)
+    }
     const backupKey = join(work, 'return-seal-backup-key.json')
     writeFileSync(backupKey, JSON.stringify({active: 'archive', keys: {archive: randomBytes(32).toString('base64')}}), {mode: 0o600})
     const sourceConfig = previous ? {...config, MANTIS_MONGODB_DATABASE: 'mantis_return_source_bson_029',
@@ -3404,6 +3419,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const source = await boot(previous ? 'auto' : 'audit', tenant, 'mongodb', sourceConfig, previous)
     const projectInput = {id: project, deps_unblock_on: 'done', request_id: previous ? undefined : 'return-seal-project-original'}
     const originalProject = await api(source, '/projects', owner, projectInput)
+    const mongoDeactivation = previous ? null : await seedDeactivation(source, 'mongo-source')
     const taskInput = {project, title: 'Preserve one task across both transfers', request_id: 'return-seal-task'}
     const originalTask = await api(source, '/tasks/create', owner, taskInput)
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'begin', '-operation', operation, '-epoch', '1'], sourceConfig, previous)
@@ -3417,6 +3433,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const postgres = await boot('audit', tenant, 'postgres', config, previous)
     const nativeInviteInput = {project, scope: 'read', request_id: 'return-seal-native-enrollment'}
     const nativeInvite = previous ? null : await api(postgres, '/agents/enrollment', owner, nativeInviteInput)
+    if (mongoDeactivation) await verifyDeactivation(postgres, mongoDeactivation)
+    const pgDeactivation = previous ? null : await seedDeactivation(postgres, 'postgres-native')
     const seededCommands = await seedPostgresReturnCommands(postgres, owner, project, originalTask)
     const returnFlags = ['-id', 'seal-return-to-mongo', '-target-id', staged.target_id]
     const expected = epoch => [...returnFlags, '-expected-epoch', String(epoch)]
@@ -3535,6 +3553,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const hub = await boot('audit', tenant, 'mongodb', target)
     assert.deepEqual(await api(hub, '/tasks/create', owner, taskInput), originalTask)
     await verifyPostgresReturnCommands(hub, owner, project, seededCommands)
+    if (pgDeactivation) {
+      await verifyDeactivation(hub, mongoDeactivation)
+      await verifyDeactivation(hub, pgDeactivation)
+      console.log('MongoDB and PostgreSQL preserved both Agent deactivation receipts and replacement credentials after cutover and return')
+    }
     if (nativeInvite) {
       const before = await api(hub, `/projects/${project}/snapshot`, owner)
       assert.deepEqual(await api(hub, '/projects', owner, projectInput), originalProject)

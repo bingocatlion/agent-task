@@ -151,7 +151,7 @@ func command(ctx context.Context, name string, args []string) error {
 	projectRequest := flags.String("project-request-id", "", "Stable request ID for retrying project creation")
 	registrationRequest := flags.String("registration-request-id", "", "Stable request ID for retrying enrollment issuance or a registration submission, decision or claim")
 	credentialRequest := flags.String("credential-request-id", "", "Stable request ID for retrying credential issuance, rotation, renewal or revocation")
-	agentRequest := flags.String("agent-request-id", "", "Stable request ID for retrying Agent creation")
+	agentRequest := flags.String("agent-request-id", "", "Stable request ID for retrying Agent creation or deactivation")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -298,7 +298,11 @@ func command(ctx context.Context, name string, args []string) error {
 	case "restore":
 		return restore(ctx, c, *project, *machine, *dir, *file)
 	case "revoke":
-		err = c.call(ctx, http.MethodDelete, "/agents/"+url.PathEscape(*id), nil, &result)
+		path := "/agents/" + url.PathEscape(*id)
+		if *agentRequest != "" {
+			path += "?request_id=" + url.QueryEscape(*agentRequest)
+		}
+		err = c.call(ctx, http.MethodDelete, path, nil, &result)
 	case "list":
 		err = c.call(ctx, http.MethodGet, "/projects/"+p+"/tasks", nil, &result)
 	case "review":

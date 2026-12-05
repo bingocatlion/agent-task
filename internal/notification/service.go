@@ -254,35 +254,41 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	finish := func(status, detail string) (bool, error) {
 		return true, s.Store.FinishNotification(*item, status, detail, now)
 	}
+	stop := func(status, detail string) (bool, error) {
+		if item.SendStartedAtUS > 0 {
+			return finish("send_unknown", "原发送结果待核对，已停止重试")
+		}
+		return finish(status, detail)
+	}
 	if now.Sub(item.CreatedAt) > 24*time.Hour {
-		return finish("expired", "通知已超过有效期")
+		return stop("expired", "通知已超过有效期")
 	}
 	bot, err := s.Store.NotificationBot(item.BotID)
 	if err != nil {
-		return finish("cancelled", "机器人已删除")
+		return stop("cancelled", "机器人已删除")
 	}
 	if !bot.Enabled {
-		return finish("cancelled", "机器人已停用")
+		return stop("cancelled", "机器人已停用")
 	}
 	if bot.ProjectID != item.ProjectID {
-		return finish("cancelled", "通知项目不匹配")
+		return stop("cancelled", "通知项目不匹配")
 	}
 	if item.SourceType == "schedule_job" {
 		job, ok := s.Store.ScheduleJob(item.SourceID)
 		if !ok || job.ProjectID != item.ProjectID {
-			return finish("cancelled", "定时任务已删除或项目已变更")
+			return stop("cancelled", "定时任务已删除或项目已变更")
 		}
 	}
 	if item.SourceType == "assistant_task" && !s.Store.AssistantTaskExists(item.ProjectID, item.SourceID) {
-		return finish("cancelled", "AI 助手任务已删除或项目已变更")
+		return stop("cancelled", "AI 助手任务已删除或项目已变更")
 	}
 	if item.RunID != "" {
 		run, ok := s.Store.RunState(item.RunID)
 		if !ok {
-			return finish("expired", "运行已删除")
+			return stop("expired", "运行已删除")
 		}
 		if item.EventType == "waiting" && item.WaitingPolicy != "event" && waitingNodeStale(run, *item) {
-			return finish("expired", "节点已无需人工处理")
+			return stop("expired", "节点已无需人工处理")
 		}
 	}
 	if item.EventType == "waiting" && item.WaitingPolicy == "event" {

@@ -22,6 +22,26 @@ var (
 	hubNoticeCoordinate  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 )
 
+// lockHubNoticeTarget orders the send intent against changes to the bot configuration.
+func (r *NotificationsRepo) lockHubNoticeTarget(tx *gorm.DB, item domain.NotificationDelivery) error {
+	var current notificationBotRow
+	err := r.locking(tx).First(&current, "id = ? AND project_id = ?", item.BotID, item.ProjectID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrHubNoticeTarget
+	}
+	if err != nil {
+		return err
+	}
+	bot, err := current.bot()
+	if err != nil {
+		return err
+	}
+	if !bot.Enabled || bot.Target == nil || bot.Target.ID != item.TargetID || bot.Target.Type != item.TargetType {
+		return ErrHubNoticeTarget
+	}
+	return nil
+}
+
 // QueueHubEventNotice saves one delivery per destination and Hub event cursor.
 // Retries return the original receipt even after delivery or target changes.
 func (r *NotificationsRepo) QueueHubEventNotice(ctx context.Context, platformProject, botID string, notice domain.HubEventNotice) (domain.NotificationDelivery, error) {

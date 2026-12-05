@@ -50,6 +50,13 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **WHEN** a process terminates after the business commit and before it records the Runner response
 - **THEN** recovery reconciles the original dispatch key with the Runner before attempting another dispatch
 
+#### Scenario: Change the destination of an unconfirmed project notification
+
+- **WHEN** an authorized administrator changes a notification recipient while retryable deliveries remain in the queue
+- **THEN** the new recipient and the disposition of unsent work commit together
+- **AND** a delivery with an unconfirmed send keeps its original recipient and send key for reconciliation
+- **AND** a worker that has yet to start a send must recheck the current recipient before publishing its send intent
+
 ### Requirement: Engine-neutral domain and protected projections
 
 The storage contract SHALL define authoritative reads, projection lag, event order, headers and errors without exposing driver types. Search and delivery adapters SHALL recheck visibility as required.

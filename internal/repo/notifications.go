@@ -132,15 +132,27 @@ func (r *NotificationsRepo) SaveNotificationBot(b domain.NotificationBot, secret
 // keeps one receiving configuration per application, and atomically replaces
 // the sealed credential when a secret is provided.
 func (r *NotificationsRepo) SaveNotificationBotChecked(b domain.NotificationBot, secret string, expectedVersion *int64) (domain.NotificationBot, error) {
+	return r.saveNotificationBotChecked(b, secret, expectedVersion, nil)
+}
+
+// SaveNotificationBotWithTargetChange commits the new target and pending delivery changes together.
+func (r *NotificationsRepo) SaveNotificationBotWithTargetChange(b domain.NotificationBot, secret string, expectedVersion *int64, action string) (domain.NotificationBot, error) {
+	if b.Target == nil || b.Target.ID == "" {
+		return domain.NotificationBot{}, ErrNotificationTargetUnverified
+	}
+	return r.saveNotificationBotChecked(b, secret, expectedVersion, &action)
+}
+
+func (r *NotificationsRepo) saveNotificationBotChecked(b domain.NotificationBot, secret string, expectedVersion *int64, targetAction *string) (domain.NotificationBot, error) {
 	input := b
-	err := retryBotDeadlock(func() error { b = input; return r.saveNotificationBot(&b, secret, expectedVersion) })
+	err := retryBotDeadlock(func() error { b = input; return r.saveNotificationBot(&b, secret, expectedVersion, targetAction) })
 	if err != nil {
 		return domain.NotificationBot{}, err
 	}
 	return b, nil
 }
 
-func (r *NotificationsRepo) saveNotificationBot(out *domain.NotificationBot, secret string, expectedVersion *int64) error {
+func (r *NotificationsRepo) saveNotificationBot(out *domain.NotificationBot, secret string, expectedVersion *int64, targetAction *string) error {
 	b := *out
 	defer func() { *out = b }()
 	return r.DB.Transaction(func(tx *gorm.DB) error {
@@ -226,7 +238,13 @@ func (r *NotificationsRepo) saveNotificationBot(out *domain.NotificationBot, sec
 			return err
 		}
 		if secret != "" {
-			return r.users.putBotCredential(tx, b.ID, b.ChannelKind(), secret)
+			if err := r.users.putBotCredential(tx, b.ID, b.ChannelKind(), secret); err != nil {
+				return err
+			}
+		}
+		if targetAction != nil {
+			_, err := switchNotificationTarget(tx, b.ID, *b.Target, *targetAction)
+			return err
 		}
 		return nil
 	})
@@ -456,7 +474,8 @@ func (r *NotificationsRepo) stopNotificationDeliveries(tx *gorm.DB, botID string
 	if deleted {
 		reason = "机器人在发送过程中被删除，送达结果待核对"
 	}
-	if err := tx.Model(&domain.NotificationDelivery{}).Where("bot_id = ? AND status = ?", botID, "sending").Updates(map[string]any{"status": "send_unknown", "last_error": reason, "lease_token": "", "lease_until": nil}).Error; err != nil {
+	if err := tx.Model(&domain.NotificationDelivery{}).Where("bot_id = ? AND (status = ? OR ("+unconfirmedNotificationRetry+"))", botID, "sending").
+		Updates(map[string]any{"status": "send_unknown", "last_error": reason, "lease_token": "", "lease_until": nil}).Error; err != nil {
 		return err
 	}
 	if !deleted {

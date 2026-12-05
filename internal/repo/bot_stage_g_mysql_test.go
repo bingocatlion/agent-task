@@ -90,6 +90,39 @@ func TestMySQLStageGPushAndDrafts(t *testing.T) {
 	if got, _ := s.NotificationDelivery(q.ID); got.TargetID != "other" || got.DeliveryGeneration != 1 {
 		t.Fatalf("migrated = %+v", got)
 	}
+	bot.Target = &domain.BotChat{ID: "other", Name: "o", Type: "single"}
+	bot.SecretConfigured = true
+	bot, err = s.SaveNotificationBotChecked(bot, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startedEvent := domain.HubEventNotice{Source: "mysql-hub", Project: bot.ProjectID, Cursor: 1, Kind: "task_handoff", Status: "review"}
+	startedNotice, err := s.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, startedEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := s.ClaimNotification(time.Now().UTC().Add(time.Second), "mysql-target-change")
+	if err != nil || claim == nil || claim.ID != startedNotice.ID {
+		t.Fatalf("claim for the Hub notice failed: %v", err)
+	}
+	startedHub, _, _, err := s.BeginNotificationPush(*claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishNotificationPush(*claim, NotificationPushResult{Status: "pending", KeepStarted: true, Next: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	bot.Target = &domain.BotChat{ID: "staff", Name: "staff", Type: "single"}
+	if _, err := s.SaveNotificationBotWithTargetChange(bot, "", &bot.ConfigVersion, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.NotificationDelivery(q.ID); err != nil || got.TargetID != "staff" || got.Status != "pending" {
+		t.Fatalf("unsent notice was not migrated: %q (%v)", got.Status, err)
+	}
+	if got, err := s.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, startedEvent); err != nil || got.Status != "send_unknown" ||
+		got.TargetID != "other" || got.SendKey != startedHub.SendKey || got.SendStartedAtUS != startedHub.SendStartedAtUS {
+		t.Fatalf("unconfirmed notice lost its original send evidence: %q (%v)", got.Status, err)
+	}
 
 	// Expired reply switched to a push.
 	item := domain.BotInteraction{ID: "gi-" + suffix, BotID: bot.ID, ProjectID: bot.ProjectID, SenderID: "staff", Reply: "答复", Status: domain.BotReplyFailed, TerminalReason: "route_expired", DeliveryGeneration: 1, SendKey: "old", CreatedAt: now, UpdatedAt: now}

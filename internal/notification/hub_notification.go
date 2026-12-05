@@ -50,6 +50,9 @@ func (s *Service) processHubWeCom(ctx context.Context, item domain.NotificationD
 		}
 		return intentErr
 	})
+	if errors.Is(intentErr, repo.ErrHubNoticeTarget) {
+		return finish("target_unavailable", errHubNotificationTargetChanged.Error(), now)
+	}
 	if intentErr != nil {
 		return true, intentErr
 	}

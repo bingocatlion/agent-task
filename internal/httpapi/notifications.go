@@ -305,7 +305,7 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 			return
 		}
 	}
-	var switchedTarget *domain.BotChat
+	var switchedTarget bool
 	if req.TargetID != nil {
 		if *req.TargetID == "" {
 			bot.Target = nil
@@ -326,7 +326,7 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 					respond(c, err)
 					return
 				} else if pending > 0 && req.PendingTargetAction != "cancel" && req.PendingTargetAction != "migrate" {
-					c.JSON(409, gin.H{"error": fmt.Sprintf("原接收人还有 %d 条待发通知，请选择取消或改发到新接收人", pending), "code": "pending_deliveries", "pending": pending})
+					pendingNotificationTargetChange(c, pending)
 					return
 				}
 				target, err := h.service.VerifyPushTarget(c.Request.Context(), bot, *req.TargetID)
@@ -343,7 +343,7 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 					return
 				}
 				bot.Target = &target
-				switchedTarget = &target
+				switchedTarget = true
 			}
 		} else {
 			if old == nil || req.Secret != "" || old.BotID != req.BotID {
@@ -373,16 +373,20 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 			bot.LastCheckedAt = &now
 		}
 	}
-	saved, err := h.repo.SaveNotificationBotChecked(bot, req.Secret, req.ConfigVersion)
+	var saved domain.NotificationBot
+	var err error
+	if switchedTarget {
+		action := req.PendingTargetAction
+		if action != "cancel" && action != "migrate" {
+			action = ""
+		}
+		saved, err = h.repo.SaveNotificationBotWithTargetChange(bot, req.Secret, req.ConfigVersion, action)
+	} else {
+		saved, err = h.repo.SaveNotificationBotChecked(bot, req.Secret, req.ConfigVersion)
+	}
 	if err != nil {
 		botSaveError(c, err)
 		return
-	}
-	if switchedTarget != nil && (req.PendingTargetAction == "cancel" || req.PendingTargetAction == "migrate") {
-		if _, err := h.repo.SwitchNotificationTarget(saved.ID, *switchedTarget, req.PendingTargetAction); err != nil {
-			respond(c, err)
-			return
-		}
 	}
 	stored, err := h.repo.NotificationBot(saved.ID)
 	if err != nil {
@@ -398,7 +402,10 @@ func botChannelOpen(channel string) bool {
 }
 
 func botSaveError(c *gin.Context, err error) {
+	var pending *repo.PendingNotificationTargetChange
 	switch {
+	case errors.As(err, &pending):
+		pendingNotificationTargetChange(c, pending.Count)
 	case errors.Is(err, repo.ErrInteractiveBotAlreadyExists):
 		c.JSON(409, gin.H{"error": "这个应用已在另一个配置中启用对话，请复用原配置", "code": "receive_slot_taken"})
 	case errors.Is(err, repo.ErrBotConfigChanged):
@@ -410,6 +417,10 @@ func botSaveError(c *gin.Context, err error) {
 	default:
 		respond(c, err)
 	}
+}
+
+func pendingNotificationTargetChange(c *gin.Context, count int64) {
+	c.JSON(409, gin.H{"error": fmt.Sprintf("原接收人还有 %d 条待发通知，请选择取消或改发到新接收人", count), "code": "pending_deliveries", "pending": count})
 }
 
 // tenant reads the enterprise information the channel reports for the

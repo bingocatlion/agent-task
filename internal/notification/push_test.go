@@ -411,6 +411,12 @@ func TestSwitchNotificationTarget(t *testing.T) {
 	if err := svc.Store.DB.Model(&domain.NotificationDelivery{}).Where("bot_id = ?", bot.ID).Update("origin", nil).Error; err != nil {
 		t.Fatal(err)
 	}
+	// An explicit authorization rejection can have a send timestamp but is
+	// known not to have reached the recipient.
+	if err := svc.Store.DB.Model(&domain.NotificationDelivery{}).Where("bot_id = ? AND event_type = ?", bot.ID, "succeeded").
+		Updates(map[string]any{"status": "awaiting_authorization", "send_started_at_us": 123}).Error; err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 	fromChat := domain.NotificationDelivery{ID: "from-chat", ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "succeeded", SourceType: "run", SourceID: "r", Origin: domain.NotificationOriginChat, TargetID: "origin-group", TargetType: "group", Content: "### LOOP 已完成", Status: "pending", CreatedAt: now, NextAttemptAt: now}
 	if err := svc.Store.CreateNotificationDelivery(fromChat); err != nil {

@@ -131,20 +131,29 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 		}
 		return true, s.Store.FinishNotificationPush(*item, res)
 	}
+	stop := func(status, detail string) (bool, error) {
+		if item.SendStartedAtUS > 0 {
+			return done(repo.NotificationPushResult{Status: "send_unknown", Detail: "原发送结果待核对，已停止重试"})
+		}
+		return done(repo.NotificationPushResult{Status: status, Detail: detail})
+	}
 	if item.SourceType == domain.NotificationSourceHub {
 		if err := s.checkHubNotificationTarget(*item); err != nil {
-			return done(repo.NotificationPushResult{Status: "target_unavailable", Detail: err.Error()})
+			return stop("target_unavailable", err.Error())
 		}
 	}
 	if _, err := s.checkDeliveryTarget(bot, *item); err != nil {
-		return done(repo.NotificationPushResult{Status: "target_unavailable", Detail: err.Error()})
+		return stop("target_unavailable", err.Error())
 	}
 	if beforeSend != nil {
 		if err := beforeSend(); err != nil {
-			return done(repo.NotificationPushResult{Status: "expired", Detail: err.Error()})
+			return stop("expired", err.Error())
 		}
 	}
 	begun, elapsed, resumed, err := s.Store.BeginNotificationPush(*item)
+	if errors.Is(err, repo.ErrHubNoticeTarget) {
+		return stop("target_unavailable", errHubNotificationTargetChanged.Error())
+	}
 	if err != nil {
 		return true, err
 	}

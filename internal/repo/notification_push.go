@@ -78,6 +78,11 @@ func (r *NotificationsRepo) MarkBotPushTargetVerified(bot domain.NotificationBot
 // this generation may already have reached the platform.
 func (r *NotificationsRepo) BeginNotificationPush(item domain.NotificationDelivery) (out domain.NotificationDelivery, elapsedUS int64, resumed bool, err error) {
 	err = r.DB.Transaction(func(tx *gorm.DB) error {
+		if item.SourceType == domain.NotificationSourceHub {
+			if err := r.lockHubNoticeTarget(tx, item); err != nil {
+				return err
+			}
+		}
 		var row domain.NotificationDelivery
 		if err := r.locking(tx).First(&row, "id = ? AND status = ? AND lease_token = ?", item.ID, "sending", item.LeaseToken).Error; err != nil {
 			return err
@@ -153,35 +158,81 @@ func (r *NotificationsRepo) ConfirmNotificationReceived(projectID, id string, ac
 // target switch.
 var notificationPendingStatuses = []string{"pending", "awaiting_authorization"}
 
+// A pending row with a send timestamp is an automatic retry of an uncertain send.
+const unconfirmedNotificationRetry = "status = 'pending' AND COALESCE(send_started_at_us, 0) > 0"
+
+// PendingNotificationTargetChange reports work that still needs a disposition.
+type PendingNotificationTargetChange struct{ Count int64 }
+
+func (*PendingNotificationTargetChange) Error() string { return "pending notification target change" }
+
 // queuedForOtherTargets selects the queued deliveries of bot to its
 // configured target, other than target. Messages back to the conversation a
 // run was started from keep their conversation; older rows have no origin.
-func (r *NotificationsRepo) queuedForOtherTargets(botID, target string) *gorm.DB {
-	return r.DB.Model(&domain.NotificationDelivery{}).Where("bot_id = ? AND status IN ? AND target_id <> ? AND (origin IS NULL OR origin <> ?)", botID, notificationPendingStatuses, target, domain.NotificationOriginChat)
+func queuedForOtherTargets(db *gorm.DB, botID, target string) *gorm.DB {
+	return db.Model(&domain.NotificationDelivery{}).Where("bot_id = ? AND status IN ? AND target_id <> ? AND (origin IS NULL OR origin <> ?)", botID, notificationPendingStatuses, target, domain.NotificationOriginChat)
 }
 
 // PendingNotificationsForOtherTargets counts queued deliveries of bot whose
 // frozen target differs from target.
 func (r *NotificationsRepo) PendingNotificationsForOtherTargets(botID, target string) (int64, error) {
+	return pendingNotificationsForOtherTargets(r.DB, botID, target)
+}
+
+func pendingNotificationsForOtherTargets(db *gorm.DB, botID, target string) (int64, error) {
 	var n int64
-	err := r.queuedForOtherTargets(botID, target).Count(&n).Error
+	err := queuedForOtherTargets(db, botID, target).Where("NOT (" + unconfirmedNotificationRetry + ")").Count(&n).Error
 	return n, err
 }
 
 // SwitchNotificationTarget applies the administrator's explicit choice for
 // queued deliveries of an old target: "cancel" stops them, "migrate"
 // re-targets them (a new generation and key, nothing was sent to the new
-// target yet). Rows being sent right now are left alone.
+// target yet). Pending retries whose first send is unconfirmed are preserved for
+// reconciliation. Rows being sent right now are left alone.
 func (r *NotificationsRepo) SwitchNotificationTarget(botID string, target domain.BotChat, action string) (int64, error) {
-	q := r.queuedForOtherTargets(botID, target.ID)
-	var result *gorm.DB
+	if action == "" {
+		return 0, errors.New("unknown target switch action")
+	}
+	var changed int64
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		changed, err = switchNotificationTarget(tx, botID, target, action)
+		return err
+	})
+	return changed, err
+}
+
+func switchNotificationTarget(tx *gorm.DB, botID string, target domain.BotChat, action string) (int64, error) {
+	var updates map[string]any
 	switch action {
+	case "":
+		count, err := pendingNotificationsForOtherTargets(tx, botID, target.ID)
+		if err != nil {
+			return 0, err
+		}
+		if count > 0 {
+			return 0, &PendingNotificationTargetChange{Count: count}
+		}
 	case "cancel":
-		result = q.Updates(map[string]any{"status": "cancelled", "last_error": "接收目标已切换，管理员取消了旧目标的待发通知"})
+		updates = map[string]any{"status": "cancelled", "last_error": "接收目标已切换，管理员取消了旧目标的待发通知"}
 	case "migrate":
-		result = q.Updates(map[string]any{"target_id": target.ID, "target_name": target.Name, "target_type": target.Type, "send_key": "", "delivery_generation": gorm.Expr("delivery_generation + 1"), "send_started_at_us": 0, "last_error": "接收目标已切换，管理员选择改发到新目标"})
+		updates = map[string]any{"target_id": target.ID, "target_name": target.Name, "target_type": target.Type, "send_key": "", "delivery_generation": gorm.Expr("delivery_generation + 1"), "send_started_at_us": 0, "last_error": "接收目标已切换，管理员选择改发到新目标"}
 	default:
 		return 0, errors.New("unknown target switch action")
 	}
-	return result.RowsAffected, result.Error
+	unknown := queuedForOtherTargets(tx, botID, target.ID).Where(unconfirmedNotificationRetry).Updates(map[string]any{
+		"status": "send_unknown", "last_error": "接收目标已切换，原发送结果待核对",
+	})
+	if unknown.Error != nil {
+		return 0, unknown.Error
+	}
+	if updates == nil {
+		return unknown.RowsAffected, nil
+	}
+	result := queuedForOtherTargets(tx, botID, target.ID).Where("NOT (" + unconfirmedNotificationRetry + ")").Updates(updates)
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	return unknown.RowsAffected + result.RowsAffected, nil
 }

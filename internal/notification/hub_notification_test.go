@@ -2,14 +2,53 @@
 package notification
 
 import (
-	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 	"context"
 	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"agentflow/internal/botinteraction"
+	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 )
+
+func TestHubEventNotice_TargetSwitchPreservesAnUnconfirmedPush(t *testing.T) {
+	service, provider, bot := pushFixture(t, domain.BotChannelFeishu)
+	bot = verifyTarget(t, service, bot)
+	bot.SecretConfigured = true
+	if err := service.Store.SaveNotificationBot(bot, ""); err != nil {
+		t.Fatal(err)
+	}
+	event := domain.HubEventNotice{Source: "review-hub", Project: "review-project", Cursor: 4, Kind: "task_handoff", Status: "review"}
+	if _, err := service.Store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event); err != nil {
+		t.Fatal(err)
+	}
+	provider.results = []botinteraction.SendResult{{Outcome: botinteraction.Unknown, SafeDetail: "response lost"}}
+	drain(t, service)
+	started, err := service.Store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event)
+	if err != nil || started.Status != "pending" || started.SendStartedAtUS == 0 || started.SendKey == "" {
+		t.Fatalf("expected a send with an unconfirmed outcome: %q (%v)", started.Status, err)
+	}
+	trialsAndSends := provider.count()
+
+	next := domain.BotChat{ID: "replacement-member", Type: "single"}
+	if _, err := service.Store.SwitchNotificationTarget(bot.ID, next, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := service.Store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event)
+	if err != nil || saved.ID != started.ID || saved.Status != "send_unknown" || saved.TargetID != started.TargetID ||
+		saved.SendKey != started.SendKey || saved.SendStartedAtUS != started.SendStartedAtUS || saved.DeliveryGeneration != started.DeliveryGeneration {
+		t.Fatalf("target switch lost the unconfirmed delivery receipt: %q (%v)", saved.Status, err)
+	}
+	drain(t, service)
+	if provider.count() != trialsAndSends {
+		t.Fatal("target switch triggered another external send")
+	}
+	if err := service.Store.ConfirmNotificationReceived(bot.ProjectID, saved.ID, 42); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestHubEventNotice_ReplaysOneDelivery_WhenReceiptIsLost(t *testing.T) {
 	// given
@@ -110,6 +149,58 @@ func TestHubEventNotice_StopsWithoutSending_WhenConfiguredTargetChanges(t *testi
 	receipt, err := store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event)
 	if err != nil || receipt.Status != "target_unavailable" || provider.sent != 0 {
 		t.Fatalf("expected no send after target changed: %q, sends=%d, err=%v", receipt.Status, provider.sent, err)
+	}
+}
+
+func TestHubEventNotice_CannotBeginSendingAfterTargetSwitch(t *testing.T) {
+	store, _, _, bot, event := hubNotificationFixture(t)
+	queued, err := store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := store.ClaimNotification(time.Now().UTC().Add(time.Second), "recipient-switch-worker")
+	if err != nil || claimed == nil || claimed.ID != queued.ID {
+		t.Fatalf("claim did not return the queued notice: %v", err)
+	}
+	bot.Target = &domain.BotChat{ID: "new-group", Type: "group"}
+	if err := store.SaveNotificationBot(bot, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := store.BeginNotificationPush(*claimed); !errors.Is(err, repo.ErrHubNoticeTarget) {
+		t.Fatalf("an old worker began sending after the target switch: %v", err)
+	}
+	stored, err := store.NotificationDelivery(queued.ID)
+	if err != nil || stored.SendStartedAtUS != 0 || stored.SendKey != "" {
+		t.Fatalf("the revoked target left a send intent: %v", err)
+	}
+}
+
+func TestHubEventNotice_ExpiredLeaseKeepsAnUnconfirmedReceipt(t *testing.T) {
+	store, service, provider, bot, event := hubNotificationFixture(t)
+	queued, err := store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := store.ClaimNotification(time.Now().UTC().Add(time.Second), "interrupted-old-worker")
+	if err != nil || claimed == nil {
+		t.Fatalf("claim failed: %v", err)
+	}
+	started, _, _, err := store.BeginNotificationPush(*claimed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.Model(&domain.NotificationDelivery{}).Where("id = ?", queued.ID).Updates(map[string]any{
+		"created_at": time.Now().UTC().Add(-25 * time.Hour), "lease_until": time.Now().UTC().Add(-time.Second),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	drain(t, service)
+	saved, err := store.QueueHubEventNotice(t.Context(), bot.ProjectID, bot.ID, event)
+	if err != nil || saved.Status != "send_unknown" || saved.SendKey != started.SendKey || provider.sent != 0 {
+		t.Fatalf("expiry lost the unconfirmed send: %q (%v)", saved.Status, err)
+	}
+	if err := store.ConfirmNotificationReceived(bot.ProjectID, saved.ID, 42); err != nil {
+		t.Fatal(err)
 	}
 }
 

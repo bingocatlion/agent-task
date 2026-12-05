@@ -24,12 +24,16 @@ type stubPushChannel struct {
 	mu      sync.Mutex
 	results []botinteraction.SendResult
 	targets []string
+	onPush  func(botinteraction.OutboundMessage)
 }
 
 func (s *stubPushChannel) Push(_ context.Context, _ domain.NotificationBot, _ botinteraction.Credential, msg botinteraction.OutboundMessage) botinteraction.SendResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.targets = append(s.targets, msg.ChatID)
+	if s.onPush != nil {
+		s.onPush(msg)
+	}
 	if len(s.results) == 0 {
 		return botinteraction.SendResult{Outcome: botinteraction.Delivered}
 	}
@@ -106,6 +110,27 @@ func TestPushTargetSelectionTrialSwitchAndConfirm(t *testing.T) {
 	if out := put(map[string]any{"targetId": "staff-2"}); out["code"] != "pending_deliveries" || out["pending"].(float64) != 1 {
 		t.Fatalf("switch without choice = %v", out)
 	}
+	beforeSwitch, err := f.s.NotificationBot(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.DB.Exec(`CREATE TRIGGER fail_target_switch BEFORE UPDATE OF target_id ON notification_deliveries
+		WHEN OLD.id = 'queued' BEGIN SELECT RAISE(ABORT, 'fixture queue failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if out := put(map[string]any{"targetId": "staff-2", "pendingTargetAction": "migrate"}); out["_code"].(float64) != 400 {
+		t.Fatalf("queue write failure = %v", out)
+	}
+	afterFailure, err := f.s.NotificationBot(id)
+	if err != nil || afterFailure.Target == nil || afterFailure.Target.ID != "staff-1" || afterFailure.ConfigVersion != beforeSwitch.ConfigVersion {
+		t.Fatalf("queue write failure committed the new recipient or version: %+v (%v)", afterFailure.Target, err)
+	}
+	if item, err := f.s.NotificationDelivery("queued"); err != nil || item.TargetID != "staff-1" || item.Status != "pending" {
+		t.Fatalf("queue write failure changed the original notice: %+v (%v)", item, err)
+	}
+	if err := f.s.DB.Exec("DROP TRIGGER fail_target_switch").Error; err != nil {
+		t.Fatal(err)
+	}
 	if out := put(map[string]any{"targetId": "staff-2", "pendingTargetAction": "migrate"}); out["_code"].(float64) != 200 {
 		t.Fatalf("migrate = %v", out)
 	}
@@ -132,6 +157,31 @@ func TestPushTargetSelectionTrialSwitchAndConfirm(t *testing.T) {
 	rec = cvBDirectHandlerRequest(t, f, http.MethodPost, "/api/notification-bots/"+id+"/test", nil, nh.test, map[string]string{"id": id}, true)
 	if rec.Code != 200 || push.targets[len(push.targets)-1] != "staff-2" {
 		t.Fatalf("test = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := f.s.DB.Model(&domain.NotificationDelivery{}).Where("id = ?", "queued").Update("status", "cancelled").Error; err != nil {
+		t.Fatal(err)
+	}
+	bot, err = f.s.NotificationBot(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindBotTestUser(t, f.s, bot, "staff-3", f.user.ID)
+	event := domain.HubEventNotice{Source: "trial-hub", Project: "trial-project", Cursor: 1, Kind: "task_handoff", Status: "review"}
+	push.onPush = func(msg botinteraction.OutboundMessage) {
+		if msg.ChatID != "staff-3" {
+			t.Fatalf("trial selected an unexpected target: %q", msg.ChatID)
+		}
+		if _, err := f.s.QueueHubEventNotice(t.Context(), bot.ProjectID, id, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := put(map[string]any{"targetId": "staff-3"}); out["code"] != "pending_deliveries" || out["pending"] != float64(1) {
+		t.Fatalf("queued during trial = %v", out)
+	}
+	push.onPush = nil
+	queuedDuringTrial, err := f.s.QueueHubEventNotice(t.Context(), bot.ProjectID, id, event)
+	if err != nil || queuedDuringTrial.Status != "pending" || queuedDuringTrial.TargetID != "staff-2" {
+		t.Fatalf("notice queued during trial moved without approval: %q (%v)", queuedDuringTrial.TargetID, err)
 	}
 }
 

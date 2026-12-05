@@ -6540,3 +6540,19 @@ Go 全量测试与竞态检测、构建、静态检查和 OpenSpec 严格校验�
 当前版本及两次历史来源演练的双 Hub 存储合同各通过 7 项，0 失败，0 跳过。SQLite 回执跨库保留以及 MongoDB 跨主机故障域和容量继续跟踪。
 
 完整复验从 `e2e/mantis/postgres-schema.sh --mongodb-stage` 启动。历史来源通过 `MANTIS_MONGO_RETURN_SEAL_PREVIOUS_HUB` 选择对应构建。Go 全量测试、竞态检测、构建、静态检查和 OpenSpec 严格校验通过。
+
+## SQLite 与 PostgreSQL Runner 终态回执往返
+
+2026-12-06（北京时间）。SQLite 3.51.2 WAL 源库和 PostgreSQL 16.15 TLS 完成冻结、暂存、封存和激活，再切回独立 SQLite 库。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| SQLite → PostgreSQL | 原回执与 SHA-256 一并导入。返回完整原响应，变更证据返回 `CONFLICT`。 |
+| SQLite → PostgreSQL → SQLite | Owner 释放迟到结果的占用后，两端仍能返回当时等待释放的原响应。同一运行带不同证据返回冲突。 |
+| PostgreSQL 原生结果 → SQLite | 回迁原生证据摘要。原证据返回对应终态，变更证据返回冲突。 |
+
+两条返还记录按原派发键分别校验。原生 PostgreSQL 历史仅包含摘要时，SQLite 按当前终态生成响应。既有 SQLite 与 PostgreSQL 的迁移版本继续适用。
+
+完整 PostgreSQL TLS 迁移脚本、SQLite 切换脚本及跨库定向竞态测试均通过。两库共享存储合同各通过 7 项，0 失败，0 跳过。
+
+Go 全量测试、构建、竞态检测、静态检查和 OpenSpec 严格校验均通过。

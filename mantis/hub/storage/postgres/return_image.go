@@ -230,6 +230,13 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 		image.Tables = append(image.Tables, returnTables(tx, tenant, []returnProjection{returnLegacyRuleReceipts})...)
 	}
 	image.Tables = append(image.Tables, returnTables(tx, tenant, returnRunnerProjections)...)
+	runnerReceipts, hasRunnerEvidence, err := returnRunnerTerminalReceipts(ctx, tx, tenant)
+	if err != nil {
+		return err
+	}
+	if hasRunnerEvidence {
+		image.Tables = append(image.Tables, runnerReceipts)
+	}
 	image.OpenGraphs = func(ctx context.Context) (storage.CutoverGraphs, error) {
 		return s.openReturnGraphs(ctx, tx, tenant, keys)
 	}
@@ -328,7 +335,7 @@ func returnDeferred(ctx context.Context, tx pgx.Tx, tenant string) (map[string]i
 				returnCredentialRenewalReceiptPredicate + " OR " + returnCredentialRevocationReceiptPredicate + " OR " + returnProjectGrantReceiptPredicate + " OR " +
 				returnCredentialRotationReceiptPredicate + " OR " + returnCredentialIssuanceReceiptPredicate + " OR " + returnAgentCreationReceiptPredicate + " OR " +
 				returnAgentDeactivationReceiptPredicate + " OR " + returnChecklistImportReceiptPredicate + " OR " + returnProvisioningReceiptPredicate + " OR " +
-				returnRuleProjectEditReceiptPredicate + " OR " + returnRunnerSettingsReceiptPredicate + " OR " +
+				returnRuleProjectEditReceiptPredicate + " OR " + returnRunnerSettingsReceiptPredicate + " OR " + returnRunnerTerminalPredicate + " OR " +
 				returnPostgresCommandPredicate + " OR " + returnPostgresClaimPredicate + " OR " + returnPostgresHandoffPredicate + ")"
 		}
 		if err := tx.QueryRow(ctx, query).Scan(&count); err != nil {

@@ -124,22 +124,18 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref RunnerDispatchRef
 	return result, readErr
 }
 
-func runnerTerminalReceiptKey(ref RunnerDispatchRef) storage.CommandKey {
-	return storage.CommandKey{Project: ref.Project, Principal: "@project", Kind: "runner-terminal", RequestID: ref.RequestID}
-}
-
 func saveRunnerTerminalReceipt(ctx context.Context, tx *sql.Tx, ref RunnerDispatchRef, d Dispatch, observed DispatchUpdate) error {
 	body, err := json.Marshal(d)
 	if err != nil {
 		return err
 	}
-	return sqlite.Receipts(tx).Save(ctx, runnerTerminalReceiptKey(ref), storage.Receipt{
+	return sqlite.Receipts(tx).Save(ctx, storage.RunnerTerminalReceiptKey(ref.Project, ref.RequestID), storage.Receipt{
 		Fingerprint: hash(dispatchEvidence(observed)), Body: body,
 	})
 }
 
 func readRunnerTerminalReceipt(ctx context.Context, tx *sql.Tx, ref RunnerDispatchRef, d storedDispatch, observed DispatchUpdate) (Dispatch, bool, error) {
-	prior, found, err := sqlite.Receipts(tx).Find(ctx, runnerTerminalReceiptKey(ref))
+	prior, found, err := sqlite.Receipts(tx).Find(ctx, storage.RunnerTerminalReceiptKey(ref.Project, ref.RequestID))
 	if err != nil {
 		return Dispatch{}, false, err
 	}
@@ -149,7 +145,6 @@ func readRunnerTerminalReceipt(ctx context.Context, tx *sql.Tx, ref RunnerDispat
 	if !found {
 		return d.Dispatch, false, nil
 	}
-	var original Dispatch
-	err = json.Unmarshal(prior.Body, &original)
+	original, err := storage.RestoreRunnerTerminalReceipt(d.Dispatch, prior)
 	return original, true, err
 }

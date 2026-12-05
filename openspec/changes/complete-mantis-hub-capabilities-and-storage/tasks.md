@@ -48,6 +48,7 @@
   - PostgreSQL SQL 056 将 Runner 终态的证据摘要绑定到原派发。提交应答丢失后，另一数据库事务核对运行 ID、状态和摘要。改换证据返回 `CONFLICT`。见 [PostgreSQL Runner 终态断连复验](acceptance.md#postgresql-runner-终态断连复验)。
   - SQLite 与 MongoDB 按原派发、运行 ID、终态和证据摘要恢复已提交的 Runner 结果。真库复验提交前未知、提交后应答丢失及同一运行异参拒绝。见 [SQLite 与 MongoDB Runner 终态断连复验](acceptance.md#sqlite-与-mongodb-runner-终态断连复验)。
   - MongoDB 与 PostgreSQL 往返归档按原派发携带已验证的证据摘要。两个目标激活后可重放原证据，变更证据返回 `CONFLICT`。见 [Runner 终态证据往返验收](acceptance.md#mongodb-与-postgresql-runner-终态证据往返验收)。
+  - SQLite 原响应及终态摘要经 PostgreSQL 往返后均可重放。原生 PostgreSQL 摘要回迁 SQLite 后同样拒绝异参证据。见 [SQLite 与 PostgreSQL Runner 终态回执往返](acceptance.md#sqlite-与-postgresql-runner-终态回执往返)。
   - ScyllaDB Runner 出站认领和释放在提交应答丢失后只读确认原租约。取消、到期和被接手的场景验证旧认领无法启动执行或提交结果。见 [Runner 出站租约断连复验](acceptance.md#scylladb-runner-出站租约断连复验)。
   - ScyllaDB Runner 的待确认和运行中状态按本次轮询标记对账。已提交时从当前根确认同一运行。另一轮结果覆盖原标记时保留 `COMMIT_UNKNOWN`。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - OpenSpec 分段上传与预览在 SQLite 提交断连时返回 `COMMIT_UNKNOWN`。真实 CLI 以相同参数跨 Hub 重试暂存创建、单文件上传、预览和发布，恢复一个计划版本。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。

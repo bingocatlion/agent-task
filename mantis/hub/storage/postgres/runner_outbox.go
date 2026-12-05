@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -152,7 +153,8 @@ func (s *Schema) observeRunnerDispatch(ctx context.Context, writer transactionSt
 			return err
 		}
 		if d.Terminal() {
-			return matchRunnerTerminalEvidence(d, in, digest)
+			out, err = readRunnerTerminalResult(ctx, tx, ref, d, in, digest)
+			return err
 		}
 		var held string
 		err = tx.QueryRow(ctx, `SELECT claim_id FROM mantis.runner_dispatch_outbox
@@ -185,6 +187,29 @@ func matchRunnerTerminalEvidence(d runtimeRunnerDispatch, in storage.RunnerObser
 	return nil
 }
 
+func readRunnerTerminalResult(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef, d runtimeRunnerDispatch,
+	in storage.RunnerObservation, digest []byte,
+) (storage.Dispatch, error) {
+	if err := matchRunnerTerminalEvidence(d, in, digest); err != nil {
+		return storage.Dispatch{}, err
+	}
+	if d.resultEvidenceDigest == nil {
+		return d.Dispatch, nil
+	}
+	key := storage.RunnerTerminalReceiptKey(ref.Project, ref.RequestID)
+	prior, found, err := (commandReceipts{tx: tx, tenant: ref.Tenant}).Find(ctx, key)
+	if err != nil {
+		return storage.Dispatch{}, err
+	}
+	if !found {
+		return d.Dispatch, nil
+	}
+	if prior.Fingerprint != hex.EncodeToString(d.resultEvidenceDigest) {
+		return storage.Dispatch{}, errors.New("Runner terminal receipt disagrees with the stored evidence digest")
+	}
+	return storage.RestoreRunnerTerminalReceipt(d.Dispatch, prior)
+}
+
 // reconcileRunnerTerminalEvidence reads only an independently published terminal row with a digest.
 func (s *Schema) reconcileRunnerTerminalEvidence(ctx context.Context, ref storage.RunnerDispatchRef,
 	in storage.RunnerObservation, digest []byte,
@@ -195,11 +220,8 @@ func (s *Schema) reconcileRunnerTerminalEvidence(ctx context.Context, ref storag
 		if err != nil || !d.Terminal() || d.resultEvidenceDigest == nil {
 			return errUnknownTaskCommit
 		}
-		if err := matchRunnerTerminalEvidence(d, in, digest); err != nil {
-			return err
-		}
-		out = d.Dispatch
-		return nil
+		out, err = readRunnerTerminalResult(ctx, tx, ref, d, in, digest)
+		return err
 	})
 	if err != nil {
 		var fault *storage.TaskClaimError

@@ -179,8 +179,18 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 		{"cutover_owner", "id name", `SELECT 'owner','Owner'`},
 	})
 	owner[0].Relation = "agents"
+	runnerReceipts, hasRunnerTerminal, err := runnerTerminalCutoverReceiptTable(ctx, db, tenant)
+	if err != nil {
+		return storage.CutoverImage{}, err
+	}
+	if hasRunnerTerminal {
+		projections = runnerTerminalCutoverProjection(projections)
+	}
 	image := storage.CutoverImage{Tables: append(owner, cutoverTables(db, tenant, projections)...),
 		GraphLinks: cutoverTables(db, tenant, cutoverGraphLinks)}
+	if hasRunnerTerminal {
+		image.Tables = append(image.Tables, runnerReceipts)
+	}
 	image.Tables = append(image.Tables,
 		cutoverCommandReceipts(db, tenant, "memory_command_receipts", cutoverMemoryReceiptKinds),
 		cutoverCommandReceipts(db, tenant, "document_command_receipts", cutoverDocumentReceiptKinds),
@@ -228,7 +238,6 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 	if hasRecoveryReceipts {
 		image.Tables = append(image.Tables, cutoverCommandReceipts(db, tenant, "task_recovery_preparation_receipts", cutoverRecoveryPreparationKind))
 	}
-	var err error
 	image.Deferred, err = deferredCutoverTables(ctx, db)
 	if err != nil {
 		return storage.CutoverImage{}, err
@@ -339,7 +348,7 @@ func deferredCutoverTables(ctx context.Context, db *sql.DB) (map[string]int64, e
 				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` +
 				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `,` +
 				cutoverAgentDeactivationKinds + `,` + cutoverProvisioningReceiptKinds + `,` + cutoverRuleProjectEditKinds + `,` + cutoverRunnerSettingsKinds + `,` + cutoverGraphBuildKinds + `,` + cutoverPlanControlKinds + `,` + cutoverRecoveryPreparationKind + `)` +
-				` AND NOT (` + cutoverChecklistReceiptPredicate + `)`
+				` AND NOT (` + cutoverChecklistReceiptPredicate + `) AND kind<>` + cutoverRunnerTerminalKind
 		}
 		if object.name == "dispatches" {
 			query += " WHERE NOT (" + settledCutoverDispatch + ")"

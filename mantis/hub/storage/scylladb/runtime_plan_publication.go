@@ -17,18 +17,18 @@ func (s *TenantStore) ApplyRuntimePlanBundle(ctx context.Context, key storage.Pr
 		return storage.RuntimePlanPublication{}, runtimeFault("VALIDATION", "Supply the inspected change, import ID and plan version.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.RuntimePlanPublication, error) {
+	out, err := runRuntimeReconciledCommand(ctx, s, key.Tenant, true, func(tx *runtimeMutation, replayOnly bool) (storage.RuntimePlanPublication, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, token)
 		if err != nil {
 			return storage.RuntimePlanPublication{}, err
 		}
-		return s.applyRuntimePlanPreview(ctx, tx, project, in, compile)
+		return s.applyRuntimePlanPreview(ctx, tx, project, in, compile, replayOnly)
 	})
 	return out, planCommitError(err)
 }
 
 func (s *TenantStore) applyRuntimePlanPreview(ctx context.Context, tx *runtimeMutation, project runtimeProject, in storage.ApplyPlanBundleInput,
-	compile storage.CompilePlanBundle,
+	compile storage.CompilePlanBundle, replayOnly bool,
 ) (storage.RuntimePlanPublication, error) {
 	var empty storage.RuntimePlanPublication
 	row, found, err := readRuntimePlanPreview(ctx, tx.snapshot, in.Project, in.Change, in.ImportID)
@@ -45,6 +45,9 @@ func (s *TenantStore) applyRuntimePlanPreview(ctx context.Context, tx *runtimeMu
 	resultKey := planPreviewPayloadKey(in.Project, in.Change, in.ImportID, "result")
 	if history.PublishedVersion != 0 {
 		return readPlanPublication(ctx, tx.snapshot, in.Project, resultKey, row)
+	}
+	if replayOnly {
+		return empty, ErrCommitUnknown
 	}
 	plan, _, err := record[runtimePlan](ctx, tx.snapshot, runtimePlanKey(in.Project, in.Change))
 	if err != nil {

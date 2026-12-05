@@ -37,15 +37,16 @@ func (s *TenantStore) StartRuntimePlanStage(ctx context.Context, key storage.Pro
 		return storage.PlanStage{}, err
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.PlanStage, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.PlanStage, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, token)
 		if err != nil {
 			return storage.PlanStage{}, err
 		}
-		return in.Record(ctx, credentialReceipts{tx}, func(input storage.PlanStageInput) (storage.PlanStage, error) {
+		return in.Record(ctx, receipts, func(input storage.PlanStageInput) (storage.PlanStage, error) {
 			return s.createRuntimePlanStage(ctx, tx, project, in.RequestID, input)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, key.Tenant, in.RequestID, credentialReceiptKey, plan)
 	return out, planCommitError(err)
 }
 

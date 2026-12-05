@@ -28,9 +28,20 @@ func TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances(t *testing.T) {
 	stageInput := storage.PlanStageInput{Bundle: bundle, RequestID: "create-native-stage",
 		FileProofs: map[string]storage.PlanStageFileProof{"tasks.md": proof(tasks), "design.md": proof(design)}}
 	cursor := liveProjectCursor(t, peer, project)
-	stage, err := writer.StartRuntimePlanStage(ctx, project, testOwnerBearer, stageInput)
-	if err != nil {
-		t.Fatal(err)
+	advance := func(label string) func() error {
+		return func() error {
+			if _, err := peer.CreateRuntimeTasks(ctx, taskBatch(other, testOwnerBearer, label)); err != nil {
+				t.Fatal(err)
+			}
+			return context.DeadlineExceeded
+		}
+	}
+	faults.interruptResult = advance("after-native-stage-creation")
+	stage := requireRuntimeCommandReceipt(t, writer, peer, "stage creation", func(s *TenantStore) (storage.PlanStage, error) {
+		return s.StartRuntimePlanStage(ctx, project, testOwnerBearer, stageInput)
+	})
+	if stage.StageID == "" {
+		t.Fatal("stage creation did not recover its original identifier")
 	}
 	ref := storage.PlanStageRef{Project: project.Project, Change: change, StageID: stage.StageID}
 	compile := fixturePlanCompiler(t, project)
@@ -43,7 +54,7 @@ func TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances(t *testing.T) {
 		return s.PutRuntimePlanStageFile(ctx, project, testOwnerBearer, ref, path, []byte(content), stageInput.FileProofs[path])
 	}
 	faults.failBefore = context.DeadlineExceeded
-	err = upload(writer, "design.md", design)
+	err := upload(writer, "design.md", design)
 	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
 	if err := upload(peer, "tasks.md", tasks); err != nil {
 		t.Fatal(err)
@@ -53,14 +64,7 @@ func TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances(t *testing.T) {
 	if compileCount != 0 {
 		t.Fatal("the unconfirmed upload appeared in a preview")
 	}
-	advance := func(label string) func() error {
-		return func() error {
-			if _, err := peer.CreateRuntimeTasks(ctx, taskBatch(other, testOwnerBearer, label)); err != nil {
-				t.Fatal(err)
-			}
-			return context.DeadlineExceeded
-		}
-	}
+
 	faults.interruptResult = advance("after-native-upload")
 	if err := upload(writer, "design.md", design); err != nil {
 		t.Fatalf("uploaded file did not recover the committed acknowledgment: %v", err)
@@ -111,12 +115,13 @@ func TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances(t *testing.T) {
 		}
 		return context.DeadlineExceeded
 	}
-	_, err = writer.ApplyRuntimePlanBundle(ctx, project, testOwnerBearer, apply(preview), compile)
-	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
-	first, err := peer.ApplyRuntimePlanBundle(ctx, project, testOwnerBearer, apply(preview), compile)
+	first, err := writer.ApplyRuntimePlanBundle(ctx, project, testOwnerBearer, apply(preview), compile)
 	if err != nil || first.PlanVersion != 1 || first.ImportID != preview.ImportID || len(first.Tasks) != 1 ||
 		len(second.Tasks) != 1 || first.Tasks[0].ID != second.Tasks[0].ID || len(first.Documents) != 2 || len(second.Documents) != 2 {
 		t.Fatalf("lost publish response changed the plan or original task identity: %v", err)
+	}
+	if replay, err := peer.ApplyRuntimePlanBundle(ctx, project, testOwnerBearer, apply(preview), compile); err != nil || !reflect.DeepEqual(replay, first) {
+		t.Fatalf("peer replay changed the original publication: %v", err)
 	}
 	for _, version := range []struct {
 		result storage.RuntimePlanPublication
@@ -171,8 +176,9 @@ func TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances(t *testing.T) {
 		}
 		return context.DeadlineExceeded
 	}
-	err = writer.ReviewRuntimePlanConflict(ctx, project, testOwnerBearer, review)
-	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+	if err := writer.ReviewRuntimePlanConflict(ctx, project, testOwnerBearer, review); err != nil {
+		t.Fatalf("review did not recover the first acknowledgment: %v", err)
+	}
 	if err := peer.ReviewRuntimePlanConflict(ctx, project, testOwnerBearer, review); err != nil {
 		t.Fatal(err)
 	}
@@ -192,5 +198,69 @@ func TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances(t *testing.T) {
 	if !reflect.DeepEqual(kinds, want) {
 		t.Fatalf("recovery changed the project event stream: %v, want %v", kinds, want)
 	}
-	t.Log("Upload, staged preview and checklist replies recovered; original publication and conflict receipt replayed across sessions")
+	t.Log("Stage creation, upload, preview, publication, checklist and conflict replies recovered across sessions; six unique events verified")
+}
+
+func TestLiveScyllaTenantReconcilesInlinePreviewAfterPlanVersionAdvances(t *testing.T) {
+	faults, writer, peer := liveRuntimeRaceStores(t)
+	project, _ := setupRuntimeFixture(t, writer)
+	_, keys := testGraphStorage(t)
+	writer.contentKeys, peer.contentKeys = keys, keys
+	ctx := t.Context()
+	cursor := liveProjectCursor(t, peer, project)
+	const change = "inline-recovery"
+	const checklist = "- [ ] 1.1 Verify the original task.\n"
+	original := storage.PlanBundleInput{Project: project.Project, Change: change, Files: map[string]string{
+		"tasks.md": checklist, "design.md": "First design.\n",
+	}}
+	compile := fixturePlanCompiler(t, project)
+	compilations := 0
+	countedCompile := func(in storage.PlanBundleInput) (storage.RuntimePlanImport, []storage.ImportFile, []storage.ImportTaskDiff, error) {
+		compilations++
+		return compile(in)
+	}
+	apply := func(preview storage.PlanImportPreview) storage.RuntimePlanPublication {
+		t.Helper()
+		result, err := peer.ApplyRuntimePlanBundle(ctx, project, testOwnerBearer, storage.ApplyPlanBundleInput{
+			Project: project.Project, Change: change, ImportID: preview.ImportID, ManifestSHA256: preview.ManifestSHA256,
+			ExpectedPlanVersion: &preview.ExpectedPlanVersion,
+		}, compile)
+		if err != nil {
+			t.Fatalf("could not advance plan during reconciliation fixture: %v", err)
+		}
+		return result
+	}
+	var committed storage.PlanImportPreview
+	faults.interruptResult = func() error {
+		var err error
+		committed, err = peer.PreviewRuntimePlanBundle(ctx, project, testOwnerBearer, original, compile)
+		if err != nil || committed.ExpectedPlanVersion != 0 {
+			t.Fatalf("peer could not read the first committed preview: %v", err)
+		}
+		first := apply(committed)
+		later := original
+		later.Files = map[string]string{"tasks.md": checklist, "design.md": "Second design.\n"}
+		preview, err := peer.PreviewRuntimePlanBundle(ctx, project, testOwnerBearer, later, compile)
+		if err != nil || preview.ExpectedPlanVersion != 1 {
+			t.Fatalf("peer could not preview the second plan: %v", err)
+		}
+		second := apply(preview)
+		if first.PlanVersion != 1 || second.PlanVersion != 2 || len(first.Tasks) != 1 || len(second.Tasks) != 1 || first.Tasks[0].ID != second.Tasks[0].ID {
+			t.Fatal("the competing publications lost the original task identity")
+		}
+		return context.DeadlineExceeded
+	}
+	got, err := writer.PreviewRuntimePlanBundle(ctx, project, testOwnerBearer, original, countedCompile)
+	if err != nil || !reflect.DeepEqual(got, committed) || compilations != 1 {
+		t.Fatalf("lost reply did not restore the original inline preview: %d compilations, %v", compilations, err)
+	}
+	history, err := peer.ListRuntimePlanImports(ctx, project, testOwnerBearer, change)
+	if err != nil || len(history) != 2 || history[0].PublishedVersion != 2 || history[1].PublishedVersion != 1 || history[1].ImportID != got.ImportID {
+		t.Fatalf("preview reconciliation created another history entry: %+v (%v)", history, err)
+	}
+	page, err := peer.ReadRuntimeProjectEvents(ctx, project, testOwnerBearer, cursor, true)
+	if err != nil || len(page.Items) != 2 || page.Next != cursor+2 || page.Items[0].Kind != "plan_imported" || page.Items[1].Kind != "plan_imported" {
+		t.Fatalf("preview reconciliation changed the project event stream: %+v (%v)", page, err)
+	}
+	t.Log("Original inline preview recovered after two published plan versions with one original compilation")
 }

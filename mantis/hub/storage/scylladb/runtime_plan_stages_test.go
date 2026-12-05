@@ -22,9 +22,10 @@ func TestScyllaStageStartReplaysAcrossHubInstances(t *testing.T) {
 	db.failBeforeCAS = true
 	_, err := writer.StartRuntimePlanStage(ctx, key, testOwnerBearer, in)
 	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+	db.loseCASReply = true
 	stage, err := peer.StartRuntimePlanStage(ctx, key, testOwnerBearer, in)
 	if err != nil || stage.StageID == "" {
-		t.Fatalf("create after pre-commit failure: %+v, %v", stage, err)
+		t.Fatalf("original call could not prove the committed stage: %+v, %v", stage, err)
 	}
 	replay, err := writer.StartRuntimePlanStage(ctx, key, testOwnerBearer, in)
 	if err != nil || replay != stage {

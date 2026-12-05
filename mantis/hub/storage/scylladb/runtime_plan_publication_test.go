@@ -37,11 +37,12 @@ func TestScyllaPlanPublicationReplaysOneAtomicImport(t *testing.T) {
 		t.Fatalf("failed plan changed its preview history: %+v, %v", records, err)
 	}
 	db.loseCASReply = true
-	_, err = writer.ApplyRuntimePlanBundle(ctx, key, testOwnerBearer, apply, compile)
-	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
-	first, err := peer.ApplyRuntimePlanBundle(ctx, key, testOwnerBearer, apply, compile)
+	first, err := writer.ApplyRuntimePlanBundle(ctx, key, testOwnerBearer, apply, compile)
 	if err != nil || first.PlanVersion != 1 || len(first.Tasks) != 1 || len(first.Documents) != 2 {
-		t.Fatalf("retry did not recover the initial publication: %+v, %v", first, err)
+		t.Fatalf("original call could not prove the committed publication: %+v, %v", first, err)
+	}
+	if prior, err := peer.ApplyRuntimePlanBundle(ctx, key, testOwnerBearer, apply, compile); err != nil || !reflect.DeepEqual(prior, first) {
+		t.Fatalf("peer replay changed the initial publication: %+v, %v", prior, err)
 	}
 	for _, doc := range first.Documents {
 		saved, err := peer.ReadRuntimePlanDocument(ctx, key, testAgentBearer, doc.DocumentRef)
@@ -66,5 +67,36 @@ func TestScyllaPlanPublicationReplaysOneAtomicImport(t *testing.T) {
 	board, err = peer.SnapshotRuntimeProject(ctx, key, testOwnerBearer)
 	if err != nil || len(board.Tasks) != 1 || board.Tasks[0].ID != first.Tasks[0].ID || board.Cursor != 2 {
 		t.Fatalf("retry created another task or event: %+v, %v", board, err)
+	}
+}
+
+func TestScyllaInlinePreviewRecoversWithoutRecompiling(t *testing.T) {
+	db, writer, key, _ := runtimeFixture(t)
+	_, keys := testGraphStorage(t)
+	writer.contentKeys = keys
+	peer := &TenantStore{db: db, contentKeys: keys}
+	ctx := t.Context()
+	in := storage.PlanBundleInput{Project: key.Project, Change: "inline-preview", Files: map[string]string{
+		"tasks.md": "- [ ] 1.1 Verify inline plan.\n",
+	}}
+	compiler := fixturePlanCompiler(t, key)
+	compileCount := 0
+	compile := func(in storage.PlanBundleInput) (storage.RuntimePlanImport, []storage.ImportFile, []storage.ImportTaskDiff, error) {
+		compileCount++
+		return compiler(in)
+	}
+	db.failBeforeCAS = true
+	_, err := writer.PreviewRuntimePlanBundle(ctx, key, testOwnerBearer, in, compile)
+	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+	if history, err := peer.ListRuntimePlanImports(ctx, key, testOwnerBearer, in.Change); err != nil || len(history) != 0 || compileCount != 1 {
+		t.Fatalf("unconfirmed preview created a history entry or recompiled: %d compilations, %v", compileCount, err)
+	}
+	db.loseCASReply = true
+	preview, err := writer.PreviewRuntimePlanBundle(ctx, key, testOwnerBearer, in, compile)
+	if err != nil || preview.ImportID == "" || preview.ExpectedPlanVersion != 0 || compileCount != 2 {
+		t.Fatalf("original call could not prove the committed inline preview: %d compilations, %v", compileCount, err)
+	}
+	if replay, err := peer.PreviewRuntimePlanBundle(ctx, key, testOwnerBearer, in, compile); err != nil || !reflect.DeepEqual(replay, preview) || compileCount != 2 {
+		t.Fatalf("peer replay changed the original inline preview: %d compilations, %v", compileCount, err)
 	}
 }

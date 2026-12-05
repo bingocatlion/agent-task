@@ -35,12 +35,13 @@ func TestLiveScyllaPlanStageReconcilesPublishedRoot(t *testing.T) {
 		}
 		return context.DeadlineExceeded
 	}
-	_, err := writer.StartRuntimePlanStage(ctx, key, testOwnerBearer, in)
-	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
-	stage, err := peer.StartRuntimePlanStage(ctx, key, testOwnerBearer, in)
+	stage, err := writer.StartRuntimePlanStage(ctx, key, testOwnerBearer, in)
 	cursor := liveProjectCursor(t, peer, key)
 	if err != nil || stage.StageID == "" || !staging.applied || cursor != before+1 {
-		t.Fatalf("native replay did not recover the published stage: %+v, applied=%v, cursor=%d->%d, %v", stage, staging.applied, before, cursor, err)
+		t.Fatalf("original call did not recover the published stage: %+v, applied=%v, cursor=%d->%d, %v", stage, staging.applied, before, cursor, err)
+	}
+	if original, err := peer.StartRuntimePlanStage(ctx, key, testOwnerBearer, in); err != nil || original != stage {
+		t.Fatalf("native replay changed the committed stage: %+v (%v)", original, err)
 	}
 	ref := storage.PlanStageRef{Project: key.Project, Change: in.Bundle.Change, StageID: stage.StageID}
 	if err := peer.PutRuntimePlanStageFile(ctx, key, testOwnerBearer, ref, "tasks.md", checklist, proof); err != nil {

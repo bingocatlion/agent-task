@@ -6256,3 +6256,20 @@ DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c1
 定向用例先复现已提交的搜索索引重建返回 `COMMIT_UNKNOWN`，修复后定向竞态三轮通过。真库验收入口为 `TestLiveScyllaTenantReconcilesMaintenanceCommandsAfterHeadAdvances`，另复验三项知识命令原子性和授权。其余领域命令及企业通知继续由 OpenSpec 2.2、2.3 跟踪。
 
 同机三成员的双 Hub HTTP 合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `cc465d4b3b1c0e318d9a1dd6b5fac783950dc53cb43694d7cd681b42e01b65cc`。Go 全量测试、构建、vet、带集成标签的变更 lint、格式检查及 OpenSpec 严格校验通过。
+
+## ScyllaDB 计划发布与冲突断连复验
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17、CQL 004，同机三成员 TLS、RF3，两个独立原生 CQL 会话。暂存创建和冲突审核通过原请求 ID 查回执。计划发布通过原导入 ID 及预览内容摘要查已发布响应。直接预览在首次执行中记录待提交的预览 ID，以便在同一次调用中只读对账。
+
+| 场景 | 真库结果 |
+| --- | --- |
+| 暂存创建 | 提交后另一会话推进根，返回原暂存 ID。跨会话可用原清单证明上传，暂存清单保持加密。 |
+| 直接预览 | 另一会话连续发布两版计划后，原请求仍取回自己的预览 ID、清单摘要和初始预期版本。原调用只执行一次编译。 |
+| 源计划发布 | 提交后推进下一版时，原调用取回首次任务 ID、原文档版本和发布回执。后续计划与文档继续保留。 |
+| 冲突审核 | 原审核提交后再次观察到同一冲突，原确认仍可取回。重新打开的冲突保持待审。 |
+| 提交前断连及回执缺失 | 定向回归确认直接预览未创建历史、发布未创建任务、审核未隐藏待审冲突。对账保持 `COMMIT_UNKNOWN`，未重新运行写入。 |
+| 事件 | 分段导入与冲突场景核对六条预期事件。直接预览场景只有两条已发布计划事件，原回执恢复不推进游标。 |
+
+定向用例先分别复现四类已提交命令返回 `COMMIT_UNKNOWN`。修复后定向竞态三轮通过。原生入口为 `TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances` 和 `TestLiveScyllaTenantReconcilesInlinePreviewAfterPlanVersionAdvances`，另复验暂存密文和任务原子发布。原回执格式保留，CQL 账本仍为 004。其余领域命令与企业通知投递继续由 OpenSpec 2.2、2.3 跟踪。
+
+同机三成员的双 Hub HTTP 合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `b9474702bff18fc5b023be4957469c6fcb99917267c0214145c0e91002cebe24`。Go 全量测试、构建、vet、带集成标签的变更 lint、格式检查和 OpenSpec 严格校验通过。

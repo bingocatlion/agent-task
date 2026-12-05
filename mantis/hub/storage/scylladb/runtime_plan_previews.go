@@ -114,16 +114,37 @@ func (s *TenantStore) PreviewRuntimePlanBundle(ctx context.Context, key storage.
 		return storage.PlanImportPreview{}, runtimeFault("VALIDATION", "Supply a valid project and change.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.PlanImportPreview, error) {
+	// The plan version can advance before the response is recovered. Keep the
+	// preview ID chosen by the original attempt rather than recomputing it.
+	var attemptedImportID string
+	out, err := runRuntimeReconciledCommand(ctx, s, key.Tenant, true, func(tx *runtimeMutation, replayOnly bool) (storage.PlanImportPreview, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, token)
 		if err != nil {
 			return storage.PlanImportPreview{}, err
 		}
+		if replayOnly {
+			if attemptedImportID == "" {
+				return storage.PlanImportPreview{}, ErrCommitUnknown
+			}
+			prior, found, err := readRuntimePlanPreview(ctx, tx.snapshot, in.Project, in.Change, attemptedImportID)
+			if err != nil {
+				return storage.PlanImportPreview{}, err
+			}
+			if !found {
+				return storage.PlanImportPreview{}, ErrCommitUnknown
+			}
+			return readPlanPreviewView(ctx, tx.snapshot, in.Project, in.Change, prior)
+		}
+		attemptedImportID = ""
 		plan, _, err := record[runtimePlan](ctx, tx.snapshot, runtimePlanKey(in.Project, in.Change))
 		if err != nil {
 			return storage.PlanImportPreview{}, err
 		}
-		return s.createRuntimePlanPreview(ctx, tx, project, plan, in, compile)
+		preview, err := s.createRuntimePlanPreview(ctx, tx, project, plan, in, compile)
+		if err == nil {
+			attemptedImportID = preview.ImportID
+		}
+		return preview, err
 	})
 	return out, planCommitError(err)
 }

@@ -29,8 +29,9 @@ func TestScyllaPlanConflictReviewPreservesRecurringConflict(t *testing.T) {
 		t.Fatalf("uncommitted review hid a pending conflict: %+v, %v", pending, err)
 	}
 	db.loseCASReply = true
-	err = writer.ReviewRuntimePlanConflict(ctx, key, testOwnerBearer, in)
-	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+	if err := writer.ReviewRuntimePlanConflict(ctx, key, testOwnerBearer, in); err != nil {
+		t.Fatalf("original call could not prove the committed review: %v", err)
+	}
 	pending, err = peer.ListRuntimePlanConflicts(ctx, key, testOwnerBearer, change)
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("committed review did not close the item: %+v, %v", pending, err)

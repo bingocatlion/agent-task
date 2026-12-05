@@ -144,15 +144,16 @@ func (s *TenantStore) ReviewRuntimePlanConflict(ctx context.Context, key storage
 		return runtimeFault("VALIDATION", "Supply a valid project, change and conflict ID.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	_, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (struct{}, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (struct{}, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, token)
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, in.Record(ctx, credentialReceipts{tx}, func() error {
+		return struct{}{}, in.Record(ctx, receipts, func() error {
 			return reviewRuntimePlanConflict(ctx, tx, project, in)
 		})
-	})
+	}
+	_, err := runRuntimeKeyedCommand(ctx, s, key.Tenant, in.RequestID, credentialReceiptKey, plan)
 	return planCommitError(err)
 }
 

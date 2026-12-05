@@ -31,9 +31,7 @@ func registerAgentAdministrationTools(r *mcpRegistry, service mcpAgentAdministra
 	tool(r, ownerTool, "admin_list_agents", "List project Agent identities and credential metadata without tokens.", func(ctx context.Context, a Actor, in projectRef) ([]Presence, error) {
 		return service.listAgents(ctx, a, in.Project)
 	})
-	tool(r, ownerTool, "admin_create_enrollment", "Issue a one-time enrollment code. Reuse request_id to recover its original unused code.", func(ctx context.Context, a Actor, in mcpEnrollmentInput) (EnrollCode, error) {
-		return service.CreateEnrollment(ctx, a, AgentInput{Project: in.Project, Scope: in.Scope, RequestID: in.RequestID})
-	})
+	registerDirectEnrollmentAdminTool(r, service.enrollmentService)
 	tool(r, ownerTool, "admin_rotate_agent", "Replace the primary credential immediately. Reuse request_id after a lost response.", func(ctx context.Context, a Actor, in struct {
 		agentRef
 		RequestID string `json:"request_id,omitempty"`
@@ -44,6 +42,12 @@ func registerAgentAdministrationTools(r *mcpRegistry, service mcpAgentAdministra
 	registerEnrollmentAdminTools(r, service.enrollmentService)
 	registerCredentialAdminTools(r, service)
 	registerProjectGrantAdminTools(r, service.agentProjectGrants)
+}
+
+func registerDirectEnrollmentAdminTool(r *mcpRegistry, service directEnrollmentService) {
+	tool(r, ownerTool, "admin_create_enrollment", "Issue a one-time enrollment code. Reuse request_id to recover its original unused code.", func(ctx context.Context, a Actor, in mcpEnrollmentInput) (EnrollCode, error) {
+		return service.CreateEnrollment(ctx, a, AgentInput{Project: in.Project, Scope: in.Scope, RequestID: in.RequestID})
+	})
 }
 
 func registerAgentCoreTools(r *mcpRegistry, create func(context.Context, Actor, AgentInput) (IssuedAgent, error),

@@ -44,6 +44,26 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unusedInvite := storage.RuntimeEnrollmentIssuance{RuntimeEnrollmentDraft: storage.RuntimeEnrollmentDraft{
+		ProjectKey: provisioned, OwnerCredential: testOwnerBearer, Scope: "read", Code: "fixture-scylla-unused-enrollment-code",
+	}, RequestID: "move-unused-enrollment"}
+	originalInvite, err := source.CreateRuntimeEnrollmentWithReceipt(ctx, unusedInvite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usedInvite := unusedInvite
+	usedInvite.Code, usedInvite.RequestID = "fixture-scylla-used-direct-enrollment-code", "move-used-enrollment"
+	if _, err := source.CreateRuntimeEnrollmentWithReceipt(ctx, usedInvite); err != nil {
+		t.Fatal(err)
+	}
+	direct := storage.RuntimeDirectEnrollment{RuntimeEnrollmentUse: storage.RuntimeEnrollmentUse{
+		Tenant: f.key.Tenant, Code: usedInvite.Code, ID: "direct-enrollee", Name: "Direct enrollee", Proof: strings.Repeat("a1", 32),
+		Credential: "fixture-scylla-original-enrollment-credential",
+	}, RequestID: "move-direct-enrollment-receipt"}
+	originalEnrollment, err := source.EnrollRuntimeAgentWithReceipt(ctx, direct)
+	if err != nil || originalEnrollment.Token == "" {
+		t.Fatalf("source enrollment failed: %v", err)
+	}
 	legacyWrite := storage.RuleInput{Slug: "transferred-literal-rule", Body: "Treat {{value}} literally.", RequestID: "move-literal-publish"}
 	originalLegacy, err := source.PublishRuntimeLegacyRule(ctx, f.key.Tenant, testOwnerBearer, legacyWrite)
 	if err != nil {
@@ -245,7 +265,8 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	}
 	for table, expected := range map[string]int64{
 		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
-		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 11, "agent_token_activity": 1, "provisioning_receipts": 1,
+		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 11, "agent_token_activity": 1, "provisioning_receipts": 3,
+		"agent_enrollments": 2, "scylla_registration_receipts": 1,
 		"rule_project_edit_receipts": 5, "rule_catalog_receipts": 2, "legacy_rule_publish_receipts": 1,
 	} {
 		if got := stage.Copied[table]; got != expected {
@@ -281,6 +302,18 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	}
 	gotProject, err := target.CreateRuntimeProjectWithReceipt(ctx, provisioned, testOwnerBearer, provision)
 	assertSourceReplay(t, "project creation", gotProject, originalProject, err)
+	unusedInvite.Code = "fixture-new-code-must-not-replace-migrated-invitation"
+	replayedInvite, err := target.CreateRuntimeEnrollmentWithReceipt(ctx, unusedInvite)
+	assertSourceReplay(t, "unused invitation", replayedInvite, originalInvite, err)
+	_, err = target.CreateRuntimeEnrollmentWithReceipt(ctx, usedInvite)
+	assertRuntimeFault(t, err, "CONFLICT")
+	direct.ID, direct.Credential = "new-generated-id", "fixture-new-generated-credential-on-retry"
+	gotEnrollment, err := target.EnrollRuntimeAgentWithReceipt(ctx, direct)
+	assertSourceReplay(t, "direct enrollment", gotEnrollment, originalEnrollment, err)
+	direct.Proof = strings.Repeat("b2", 32)
+	_, err = target.EnrollRuntimeAgentWithReceipt(ctx, direct)
+	assertRuntimeFault(t, err, "UNAUTHORIZED")
+	t.Log("ScyllaDB invitation and direct enrollment receipts survived frozen migration and activated PostgreSQL replay")
 	gotLegacy, err := target.PublishRuntimeLegacyRule(ctx, f.key.Tenant, testOwnerBearer, legacyWrite)
 	assertSourceReplay(t, "legacy publication", gotLegacy, originalLegacy, err)
 	gotPin, err := target.BindRuntimeLegacyRule(ctx, provisioned, testOwnerBearer, legacyPin)

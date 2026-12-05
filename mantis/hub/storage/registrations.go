@@ -70,12 +70,17 @@ type RuntimeRegistration struct {
 	Updated time.Time `json:"updated_at"`
 }
 
-// RuntimeRegistrations owns invitation redemption and approval as atomic commands.
-type RuntimeRegistrations interface {
+// RuntimeEnrollments owns one-time invitation issuance and direct redemption.
+type RuntimeEnrollments interface {
 	CreateRuntimeEnrollment(context.Context, RuntimeEnrollmentDraft) (time.Time, error)
 	CreateRuntimeEnrollmentWithReceipt(context.Context, RuntimeEnrollmentIssuance) (RuntimeIssuedEnrollment, error)
 	EnrollRuntimeAgent(context.Context, RuntimeEnrollmentUse) (RuntimeActor, time.Time, error)
 	EnrollRuntimeAgentWithReceipt(context.Context, RuntimeDirectEnrollment) (RuntimeRegistrationCredential, error)
+}
+
+// RuntimeRegistrations adds approval and credential claim to invitation redemption.
+type RuntimeRegistrations interface {
+	RuntimeEnrollments
 	BeginRuntimeRegistration(context.Context, RuntimeRegistrationSubmission) (RegistrationReference, error)
 	ListRuntimeRegistrations(context.Context, ProjectKey, string) ([]RuntimeRegistration, error)
 	DecideRuntimeRegistration(context.Context, ProjectKey, string, RegistrationDecisionCommand) (RuntimeRegistration, error)

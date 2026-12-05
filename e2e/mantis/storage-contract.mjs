@@ -497,6 +497,34 @@ try {
     assert.equal(refPolicy.version, 2);
     assert.equal(refPolicy.mode, 'restricted');
     assert.deepEqual(refPolicy.grants, {});
+
+    const invitationRoute = '/agents/enrollment';
+    const signup = { project: one.project, scope: 'write', request_id: 'shared-direct-invitation' };
+    const invite = await dropCommittedResponse(invitationRoute, owner, signup);
+    const inviteReplay = await at(1)(invitationRoute, signup);
+    assert.ok(invite.code === inviteReplay.code, 'Invitation retry changed the original code');
+    assert.equal(invite.expires_at, inviteReplay.expires_at);
+    assert.equal((await at(1, one.reader.token)(invitationRoute, signup, 403)).code, 'FORBIDDEN');
+    const enroll = { code: invite.code, name: 'Recoverable workstation', request_id: 'shared-direct-enrollment',
+      proof: randomBytes(32).toString('hex') };
+    const lost = await dropCommittedResponse('/agents/enroll', '', enroll);
+    const enrolled = await at(1, '')('/agents/enroll', enroll);
+    assert.ok(enrolled.token && enrolled.token === lost.token, 'Enrollment retry changed the original credential');
+    assert.equal(enrolled.agent_id, lost.agent_id);
+    assert.equal(enrolled.expires_at, lost.expires_at);
+    assert.equal((await at(1, '')('/agents/enroll', { ...enroll, proof: randomBytes(32).toString('hex') }, 401)).code, 'UNAUTHORIZED');
+    assert.equal((await at(1)(invitationRoute, signup, 409)).code, 'CONFLICT');
+    const transferred = await one.task('enrolled-task');
+    const work = { project: one.project, task_id: transferred.id };
+    const lease = await at(1, enrolled.token)('/tasks/claim', { ...work, request_id: 'enrolled-claim' });
+    const handoff = await at(1, enrolled.token)('/tasks/handoff', { ...work, claim_token: lease.claim_token,
+      lease_generation: lease.lease_generation, to_status: 'todo', note: 'Continue with the saved workspace.', request_id: 'enrolled-handoff' });
+    assert.equal(handoff.task.status, 'todo');
+    const accepted = await at(0, current.token)('/tasks/claim', { ...work, request_id: 'peer-enrolled-claim' });
+    assert.equal(accepted.id, transferred.id);
+    assert.ok(accepted.lease_generation > lease.lease_generation);
+    const events = await at(1)(`/projects/${one.project}/events`);
+    assert.equal(events.items.filter(event => event.kind === 'agent_enrolled' && event.actor === enrolled.agent_id).length, 1);
   });
 
   await runCase('versioned document receipt survives peers and fences stale leases', async () => {

@@ -52,6 +52,9 @@ func scyllaRuntimeStageImage(image storage.RuntimeArchive) ([]storage.CutoverTab
 	}
 	tables = append(tables, checkpoints...)
 	tables = append(tables, receipts...)
+	for _, batch := range runtimeStageRegistrations(image, "scylla_registration_receipts").batches {
+		tables = append(tables, batch.table)
+	}
 	recoveries, err := scyllaStageRecoveries(image)
 	if err != nil {
 		return nil, err

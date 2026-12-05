@@ -12,7 +12,8 @@ type credentialReceipts struct{ tx *runtimeMutation }
 // credentialReceiptKey preserves the legacy key layout for Owner-only commands.
 func credentialReceiptKey(key storage.CommandKey) string {
 	prefix := key.Kind + "/" + key.Project + "/"
-	if key.Kind == storage.RuleOverrideWriteKind {
+	switch key.Kind {
+	case storage.RuleOverrideWriteKind, storage.DirectEnrollmentKind:
 		prefix += key.Principal + "/"
 	}
 	return prefix + key.RequestID

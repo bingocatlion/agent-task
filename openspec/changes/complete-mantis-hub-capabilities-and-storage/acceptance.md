@@ -5689,3 +5689,15 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 - 四库原生回归合同各 7 通过、0 失败、0 跳过。直接入驻专项覆盖 SQLite、PostgreSQL 和 MongoDB。ScyllaDB 待接入原生注册接口及回执。
 
 复现入口为 `TestDirectEnrollmentRecoversOnlyTheOriginalActiveCredential`、`TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections`、`e2e/mantis/hub-independent-credentials.mjs` 和 `e2e/mantis/mongodb-tls-fault.mjs`。
+
+## ScyllaDB 原生直接入驻
+
+2026-12-05（北京时间）。ScyllaDB CQL 4 支持 `POST /agents/enrollment`、`POST /agents/enroll` 和 Owner 的 MCP `admin_create_enrollment`。入驻沿用原请求 ID 与独立客户端证明。申请审批和单独领证仍待接入。
+
+- 条件写入前，另一 Hub 看不到邀请码消费、Agent 凭证、事件或回执。注入已发布后条件写入应答丢失，返回 `COMMIT_UNKNOWN`。另一实例使用原请求取回首枚凭证，入驻事件只有一条。
+- REST 签发的未消费邀请由 MCP 取回原代码及期限。原邀请消费后无法再次从签发回执取回。错证明、邀请码已经消费的无键请求及已换代的首枚凭证均被拒绝。
+- 四库双 Hub 真库合同在直接入驻路径丢弃应答。另一个 Hub 取回原凭证，Agent 领单后交回队列，另一 Agent 续领。ScyllaDB 使用同机单节点。MongoDB 使用同机三成员 TLS，切主后运行合同。
+- ScyllaDB 冻结归档后暂存并激活 PostgreSQL TLS 目标。迁移保留两条邀请码、两个签发回执及一个入驻回执。目标能重放未消费邀请和已消费邀请的入驻结果。目标拒绝错误证明，并保留旧邀请只能使用一次的约束。
+- 四库合同共 28 通过、0 失败、0 跳过。沿用 CQL 4 的租户根和内容树，无新增 CQL 迁移。团队跨主机和容量门禁仍待验收。
+
+复现入口为 `TestScyllaDirectEnrollmentRecoversTheOriginalActiveCredential`、`TestScyllaEnrollmentPublishesInvitationCredentialEventAndReceiptTogether`、`e2e/mantis/storage-contract.mjs` 和 `TestLiveScyllaPostgresTransfersProtectedKnowledge`。

@@ -50,11 +50,16 @@ func readPrimaryCredential(ctx context.Context, view Snapshot, in storage.Runtim
 	if in.Project != "" && in.Project != agent.Home {
 		return out, runtimeFault("VALIDATION", "A primary credential belongs to its home project.")
 	}
+	return findPrimaryCredential(ctx, view, in.AgentID, agent)
+}
+
+func findPrimaryCredential(ctx context.Context, view Snapshot, agentID string, agent runtimeAgent) (primaryCredential, error) {
+	var out primaryCredential
 	project, err := projectRecord(ctx, view, agent.Home)
 	if err != nil {
 		return out, err
 	}
-	grant, found, err := record[runtimeGrant](ctx, view, grantKey(agent.Home, in.AgentID))
+	grant, found, err := record[runtimeGrant](ctx, view, grantKey(agent.Home, agentID))
 	if err != nil {
 		return out, err
 	}
@@ -62,7 +67,7 @@ func readPrimaryCredential(ctx context.Context, view Snapshot, in storage.Runtim
 		return out, runtimeFault("CONFLICT", "This Agent has no enabled home project grant.")
 	}
 	for generation := agent.Generation; generation > 0; generation-- {
-		key, token, err := credentialGeneration(ctx, view, in.AgentID, generation)
+		key, token, err := credentialGeneration(ctx, view, agentID, generation)
 		if err != nil {
 			return out, err
 		}

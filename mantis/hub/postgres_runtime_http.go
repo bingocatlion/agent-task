@@ -46,6 +46,9 @@ func (s *PostgresRuntime) ManagedRunnerHandler(platform string, process RunnerDi
 		s.registerTeamTools(registry)
 	} else {
 		registerAgentCoreTools(registry, s.createAgent, s.revokeAgent, s.pollEvents)
+		if s.enrollments() != nil {
+			registerDirectEnrollmentAdminTool(registry, s)
+		}
 		if s.independentCredentials() != nil {
 			registerIndependentCredentialTools(registry, s)
 		}
@@ -105,6 +108,8 @@ func (s *PostgresRuntime) ManagedRunnerHandler(platform string, process RunnerDi
 	}
 	if s.features != nil {
 		registerEnrollmentRoutes(root, rest, s)
+	} else if s.enrollments() != nil {
+		registerDirectEnrollmentRoutes(root, rest, s)
 	}
 	if s.planBundles() != nil {
 		s.registerPlanBundleRoutes(rest)

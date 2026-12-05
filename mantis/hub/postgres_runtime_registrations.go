@@ -7,6 +7,11 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
+func (s *PostgresRuntime) enrollments() storage.RuntimeEnrollments {
+	backend, _ := s.schema.(storage.RuntimeEnrollments)
+	return backend
+}
+
 // CreateEnrollment issues a direct invitation for an authorized team project.
 func (s *PostgresRuntime) CreateEnrollment(ctx context.Context, actor Actor, in AgentInput) (EnrollCode, error) {
 	return s.createEnrollment(ctx, actor, in, false)
@@ -28,7 +33,7 @@ func (s *PostgresRuntime) createEnrollment(ctx context.Context, actor Actor, in 
 	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
 		return EnrollCode{}, err
 	}
-	return s.features.CreateRuntimeEnrollmentWithReceipt(ctx, storage.RuntimeEnrollmentIssuance{RuntimeEnrollmentDraft: storage.RuntimeEnrollmentDraft{
+	return s.enrollments().CreateRuntimeEnrollmentWithReceipt(ctx, storage.RuntimeEnrollmentIssuance{RuntimeEnrollmentDraft: storage.RuntimeEnrollmentDraft{
 		ProjectKey: s.projectKey(in.Project), OwnerCredential: actor.runtimeCredential, Scope: scope, Code: randomID("enroll_"), Approval: approval,
 	}, RequestID: in.RequestID})
 }
@@ -47,13 +52,13 @@ func (s *PostgresRuntime) Enroll(ctx context.Context, in EnrollInput) (IssuedAge
 		if err := validateDirectEnrollmentRecovery(in); err != nil {
 			return IssuedAgent{}, err
 		}
-		out, err := s.features.EnrollRuntimeAgentWithReceipt(ctx, storage.RuntimeDirectEnrollment{RuntimeEnrollmentUse: use, RequestID: in.RequestID})
+		out, err := s.enrollments().EnrollRuntimeAgentWithReceipt(ctx, storage.RuntimeDirectEnrollment{RuntimeEnrollmentUse: use, RequestID: in.RequestID})
 		if err != nil {
 			return IssuedAgent{}, err
 		}
 		return IssuedAgent{Actor: runtimeActor(out.Actor, ""), Token: out.Token, Expires: out.Expires}, nil
 	}
-	actor, expires, err := s.features.EnrollRuntimeAgent(ctx, use)
+	actor, expires, err := s.enrollments().EnrollRuntimeAgent(ctx, use)
 	if err != nil {
 		return IssuedAgent{}, err
 	}

@@ -74,6 +74,7 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 		StorageEpoch: archive.StorageEpoch, Unmapped: make(map[string]int)}
 	unusedTaskHistory := make(map[string]bool)
 	authorityRecords := make(map[string][]byte)
+	registrationRecords := make(map[string][]byte)
 	executionRecords := make(map[string][]byte)
 	historyRecords := make(map[string][]byte)
 	activityRecords := make(map[string][]byte)
@@ -114,7 +115,7 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 				Project: project, Principal: "@owner", Kind: family, RequestID: request}, Receipt: receipt})
 			continue
 		}
-		if family == storage.ProjectCreationKind {
+		if family == storage.ProjectCreationKind || family == storage.EnrollmentIssuanceKind {
 			project, request, _ := strings.Cut(coordinate, "/")
 			key := storage.CommandKey{Project: project, Principal: "@owner", Kind: family, RequestID: request}
 			receipt, err := decodeArchiveValue[storage.Receipt](body)
@@ -198,6 +199,8 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 			unusedTaskHistory[key] = true
 		case "agent", "grant", "credential", "credential-generation":
 			authorityRecords[key] = body
+		case runtimeEnrollmentFamily, storage.DirectEnrollmentKind:
+			registrationRecords[key] = body
 		case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
 			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.AgentDeactivationKind:
 			project, request, _ := strings.Cut(coordinate, "/")
@@ -323,6 +326,10 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 		return empty, ErrNodeIntegrity
 	}
 	out.Authority, err = projectArchiveAuthority(ctx, authorityRecords, projects, out.CommittedAt)
+	if err != nil {
+		return empty, err
+	}
+	out.Registrations, err = projectArchiveEnrollments(ctx, registrationRecords, authorityRecords, projects)
 	if err != nil {
 		return empty, err
 	}

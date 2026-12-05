@@ -257,7 +257,11 @@ func (s *TenantStore) CreateRuntimeAgentWithReceipt(ctx context.Context, in stor
 			func(prior storage.RuntimeIssuedCredential) (bool, error) {
 				return createdPrimaryCredentialActive(ctx, tx.snapshot, in, prior)
 			}, func() (storage.RuntimeIssuedCredential, error) {
-				expires, err := tx.createRuntimeAgent(ctx, project, in)
+				kind := ""
+				if in.RequestID != "" {
+					kind = "agent_created"
+				}
+				expires, err := tx.createRuntimeAgent(ctx, project, in.RuntimeAgentDraft, kind)
 				actor := storage.RuntimeActor{ID: in.ID, Project: in.Project, Name: in.Name, Scope: in.Scope, Reviewer: in.Reviewer}
 				return storage.InitialAgentCredential(actor, in.Credential, expires), err
 			})
@@ -280,7 +284,7 @@ func createdPrimaryCredentialActive(ctx context.Context, view Snapshot, in stora
 		current.grant.Scope == prior.Actor.Scope && current.grant.Reviewer == prior.Actor.Reviewer, err
 }
 
-func (tx *runtimeMutation) createRuntimeAgent(ctx context.Context, project runtimeProject, in storage.RuntimeAgentCreation) (time.Time, error) {
+func (tx *runtimeMutation) createRuntimeAgent(ctx context.Context, project runtimeProject, in storage.RuntimeAgentDraft, eventKind string) (time.Time, error) {
 	for _, key := range []string{"agent/" + in.ID, credentialKey(in.Credential)} {
 		if _, exists, err := tx.snapshot.Get(ctx, key); err != nil {
 			return time.Time{}, err
@@ -297,8 +301,8 @@ func (tx *runtimeMutation) createRuntimeAgent(ctx context.Context, project runti
 	if err := addProjectAgent(ctx, tx.snapshot, &project, in.ID); err != nil {
 		return time.Time{}, err
 	}
-	if in.RequestID != "" {
-		if err := tx.event(&project, storage.RuntimeProjectEvent{Kind: "agent_created", Status: "active",
+	if eventKind != "" {
+		if err := tx.event(&project, storage.RuntimeProjectEvent{Kind: eventKind, Status: "active",
 			Actor: in.ID, At: tx.snapshot.observedTime()}); err != nil {
 			return time.Time{}, err
 		}

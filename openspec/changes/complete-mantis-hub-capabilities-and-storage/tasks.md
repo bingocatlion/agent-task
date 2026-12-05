@@ -58,6 +58,7 @@
   - Agent 领证已接入加密回执。覆盖提交后断连、登记到期和轮换宽限拒绝、PostgreSQL 回滚、回执双向切换及撤销后拒绝。见 [Agent 注册领证回执](acceptance.md#agent-注册领证回执)。
   - Agent 直接入驻通过一次性邀请码、独立客户端证明和稳定请求 ID 恢复首枚凭证。SQLite、PostgreSQL、MongoDB 和 ScyllaDB 均接通直接入驻回执。见 [直接入驻回执与跨库验收](acceptance.md#直接入驻回执与跨库验收) 和 [ScyllaDB 原生直接入驻](acceptance.md#scylladb-原生直接入驻)。
   - ScyllaDB 的注册申请、Owner 决策和领取凭证支持原请求重放。冻结迁移到 PostgreSQL 后可取回原结果并继续办理待审批申请。见 [ScyllaDB 原生注册审批](acceptance.md#scylladb-原生注册审批)。
+  - ScyllaDB 注册申请、审批、领证与直接入驻在 CQL 提交应答丢失且根已推进时返回原回执。保留原证明、当前主凭证状态和同键异参校验。见 [注册与入驻断连复验](acceptance.md#scylladb-注册与入驻断连复验)。
   - Agent 凭证续期接入统一回执。验证断连重试、改参冲突、Owner 鉴权、回执写入失败回滚及双向切换。见 [Agent 凭证续期回执](acceptance.md#agent-凭证续期回执)。
   - Agent 主凭证轮换接入加密回执。验证断连恢复、参数冲突、Owner 凭证变更、已失效凭证拒绝取回、写入回滚及跨库重放。见 [Agent 凭证轮换回执](acceptance.md#agent-凭证轮换回执)。
   - 主凭证兼容轮换入口和显式入口复用同一加密回执。按原请求恢复仅产生一次换代。REST、MCP、CLI 和 TypeScript SDK 核对原凭证。见 [主凭证兼容轮换入口](acceptance.md#主凭证兼容轮换入口)。
@@ -117,6 +118,7 @@
   - 启用回执的直接入驻将邀请码消费、身份与首枚凭证、加密回执和入驻事件一起提交。见 [直接入驻回执与跨库验收](acceptance.md#直接入驻回执与跨库验收)。
   - ScyllaDB 直接入驻通过一次租户根条件提交同步发布邀请码消费、新身份与凭证、加密回执和审计事件。 [ScyllaDB 原生直接入驻](acceptance.md#scylladb-原生直接入驻)
   - ScyllaDB 将申请状态、审批收件箱、适用凭证、原回执和项目审计一并发布。注入条件写入应答丢失后，另一 Hub 恢复原结果。见 [ScyllaDB 原生注册审批](acceptance.md#scylladb-原生注册审批)。
+  - 三成员真库验证注册提交前断连未写入收件箱，领证前断连未签发凭证，提交后取消可从另一会话取回原凭证。提交和重放后共六条预期事件。见 [注册与入驻断连复验](acceptance.md#scylladb-注册与入驻断连复验)。
   - 文件清理将删除、适用项目事件及批次回执一并提交。SQLite 验证提交后断连，PostgreSQL 注入回执失败验证删除与事件回滚。见 [工作区文件备份与清理回执](acceptance.md#工作区文件备份与清理回执)。
   - 工作区文件固定状态、项目事件和回执同事务提交。SQLite 注入已提交后响应丢失。PostgreSQL 注入回执拒绝时原固定状态与事件保持对应。见 [工作区文件固定回执](acceptance.md#工作区文件固定回执)。
   - 恢复票据摘要、加密回执与项目事件同事务提交。SQLite 实测提交后结果丢失。PostgreSQL 实测回执写入失败后票据和事件均回滚。见 [恢复票据签发回执](acceptance.md#恢复票据签发回执)。

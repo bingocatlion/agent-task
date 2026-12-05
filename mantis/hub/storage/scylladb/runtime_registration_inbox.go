@@ -58,14 +58,13 @@ func (s *TenantStore) DecideRuntimeRegistration(ctx context.Context, key storage
 		(in.State != registrationApproved && in.State != registrationRejected) {
 		return empty, runtimeFault("VALIDATION", "Supply a valid project, registration, decision and request ID.")
 	}
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.RuntimeRegistration, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuntimeRegistration, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, bearer)
 		if err != nil {
 			return empty, err
 		}
 		receiptKey := in.ReceiptKey(key.Project)
 		fingerprint := contentRef(in.ReceiptPayload())
-		receipts := credentialReceipts{tx}
 		if in.RequestID != "" {
 			prior, found, err := receipts.Find(ctx, receiptKey)
 			if err != nil {
@@ -91,7 +90,8 @@ func (s *TenantStore) DecideRuntimeRegistration(ctx context.Context, key storage
 			return empty, err
 		}
 		return decision, receipts.Save(ctx, receiptKey, storage.Receipt{Fingerprint: fingerprint, Body: body})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, key.Tenant, in.RequestID, credentialReceiptKey, plan)
 	if err != nil {
 		return empty, enrollmentCommitError(in.RequestID, err)
 	}

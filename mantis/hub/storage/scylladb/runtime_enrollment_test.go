@@ -40,15 +40,14 @@ func TestScyllaEnrollmentPublishesInvitationCredentialEventAndReceiptTogether(t 
 		}
 	}
 	db.loseCASReply = true
-	got, err := writer.EnrollRuntimeAgentWithReceipt(ctx, in)
-	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
-	if got.Token != "" {
-		t.Fatal("the uncertain operation returned a credential")
+	committed, err := writer.EnrollRuntimeAgentWithReceipt(ctx, in)
+	if err != nil || committed.Actor.ID != in.ID || committed.Token != in.Credential {
+		t.Fatalf("direct enrollment did not recover the committed credential: %v", err)
 	}
 	retry := in
 	retry.ID, retry.Credential = "retry-worker", "new-unused-retry-credential"
-	got, err = peer.EnrollRuntimeAgentWithReceipt(ctx, retry)
-	if err != nil || got.Actor.ID != in.ID || got.Token != in.Credential {
+	got, err := peer.EnrollRuntimeAgentWithReceipt(ctx, retry)
+	if err != nil || got.Actor != committed.Actor || got.Token != committed.Token || !got.Expires.Equal(committed.Expires) {
 		t.Fatalf("peer did not recover the original enrollment: %v", err)
 	}
 	page, err := peer.ReadRuntimeProjectEvents(ctx, key, testOwnerBearer, 0, true)

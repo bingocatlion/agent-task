@@ -17,7 +17,7 @@ func (s *TenantStore) ClaimRuntimeRegistration(ctx context.Context, in storage.R
 		return empty, runtimeFault("VALIDATION", "Supply a valid request ID and Agent credential.")
 	}
 	proofDigest := contentRef([]byte(in.Proof))
-	out, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.RuntimeRegistrationCredential, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuntimeRegistrationCredential, error) {
 		row, found, err := readRegistration(ctx, tx.snapshot, in.ID)
 		if err != nil {
 			return empty, err
@@ -25,8 +25,9 @@ func (s *TenantStore) ClaimRuntimeRegistration(ctx context.Context, in storage.R
 		if !found || subtle.ConstantTimeCompare([]byte(row.ProofDigest), []byte(proofDigest)) != 1 {
 			return empty, runtimeFault("UNAUTHORIZED", "Registration proof is invalid.")
 		}
-		return tx.claimRegistration(ctx, row, in)
-	})
+		return tx.claimRegistration(ctx, row, in, receipts)
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, in.Tenant, in.RequestID, credentialReceiptKey, plan)
 	if err != nil {
 		return empty, enrollmentCommitError(in.RequestID, err)
 	}
@@ -37,11 +38,14 @@ func (s *TenantStore) ClaimRuntimeRegistration(ctx context.Context, in storage.R
 }
 
 func (tx *runtimeMutation) claimRegistration(ctx context.Context, row runtimeRegistration,
-	in storage.RuntimeRegistrationClaim) (storage.RuntimeRegistrationCredential, error) {
+	in storage.RuntimeRegistrationClaim, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuntimeRegistrationCredential, error) {
 	var empty storage.RuntimeRegistrationCredential
 	now := tx.snapshot.observedTime()
 	if row.State == registrationClaimed && in.RequestID != "" && row.Expires.After(now) {
-		return tx.replayRegistrationClaim(ctx, row, in)
+		return tx.replayRegistrationClaim(ctx, row, in, receipts)
+	}
+	if receipts.replayOnly {
+		return empty, ErrCommitUnknown
 	}
 	if expirableRegistration(row.State) && !row.Expires.After(now) {
 		project, err := projectRecord(ctx, tx.snapshot, row.Project)
@@ -81,14 +85,14 @@ func (tx *runtimeMutation) claimRegistration(ctx context.Context, row runtimeReg
 	if err != nil {
 		return empty, err
 	}
-	return out, (credentialReceipts{tx}).Save(ctx, key, receipt)
+	return out, receipts.Save(ctx, key, receipt)
 }
 
 func (tx *runtimeMutation) replayRegistrationClaim(ctx context.Context, row runtimeRegistration,
-	in storage.RuntimeRegistrationClaim) (storage.RuntimeRegistrationCredential, error) {
+	in storage.RuntimeRegistrationClaim, receipts storage.ReceiptWriter) (storage.RuntimeRegistrationCredential, error) {
 	var empty storage.RuntimeRegistrationCredential
 	key := storage.RegistrationClaimReceiptKey(row.Project, row.ID, in.RequestID)
-	prior, found, err := (credentialReceipts{tx}).Find(ctx, key)
+	prior, found, err := receipts.Find(ctx, key)
 	if err != nil {
 		return empty, err
 	}

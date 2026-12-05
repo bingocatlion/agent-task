@@ -112,13 +112,13 @@ func (s *TenantStore) enrollRuntimeAgent(ctx context.Context, in storage.Runtime
 		strings.TrimSpace(in.Name) == "" || len(in.Name) > 128 || !storage.ValidTaskText(in.Name) || len(in.Credential) < 16 {
 		return empty, runtimeFault("VALIDATION", "Supply a valid Agent and credential.")
 	}
-	out, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.RuntimeRegistrationCredential, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuntimeRegistrationCredential, error) {
 		key := enrollmentKey(in.Code)
 		invite, err := enrollmentForUse(ctx, tx.snapshot, key, false)
 		if err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, invite.Project, invite.Scope, credentialReceipts{tx}, func(issued storage.RuntimeRegistrationCredential, digest string) (bool, error) {
+		return in.Record(ctx, invite.Project, invite.Scope, receipts, func(issued storage.RuntimeRegistrationCredential, digest string) (bool, error) {
 			if invite.Used == nil {
 				return false, nil
 			}
@@ -126,7 +126,8 @@ func (s *TenantStore) enrollRuntimeAgent(ctx context.Context, in storage.Runtime
 		}, func() (storage.RuntimeRegistrationCredential, error) {
 			return tx.redeemDirectEnrollment(ctx, key, invite, in)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, in.Tenant, in.RequestID, credentialReceiptKey, plan)
 	return out, enrollmentCommitError(in.RequestID, err)
 }
 

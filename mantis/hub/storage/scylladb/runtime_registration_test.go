@@ -14,21 +14,31 @@ func TestScyllaApprovalPublishesClaimAndRecoversUnknownCAS(t *testing.T) {
 	peer := &TenantStore{db: db}
 	ctx := t.Context()
 	submission := testScyllaRegistration(t, writer, key, "cas-workstation")
-	db.loseCASReply = true
+	db.failBeforeCAS = true
 	_, err := writer.BeginRuntimeRegistration(ctx, submission)
 	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+	if inbox, err := peer.ListRuntimeRegistrations(ctx, key, testOwnerBearer); err != nil || len(inbox) != 0 {
+		t.Fatalf("prepublication failure created an entry in the inbox: %v", err)
+	}
+	db.loseCASReply = true
+	committed, err := writer.BeginRuntimeRegistration(ctx, submission)
+	if err != nil || committed.ID != submission.ID {
+		t.Fatalf("submission did not recover the committed reference: %v", err)
+	}
 	retry := submission
 	retry.ID = "retry-reservation"
 	ref, err := peer.BeginRuntimeRegistration(ctx, retry)
-	if err != nil || ref.ID != submission.ID {
+	if err != nil || ref != committed {
 		t.Fatalf("peer did not recover the submitted registration: %v", err)
 	}
 	decision := storage.RegistrationDecisionCommand{ID: ref.ID, State: registrationApproved, RequestID: "approve-workstation"}
 	db.loseCASReply = true
-	_, err = writer.DecideRuntimeRegistration(ctx, key, testOwnerBearer, decision)
-	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+	decided, err := writer.DecideRuntimeRegistration(ctx, key, testOwnerBearer, decision)
+	if err != nil || decided.State != registrationApproved {
+		t.Fatalf("decision did not recover the committed approval: %v", err)
+	}
 	approved, err := peer.DecideRuntimeRegistration(ctx, key, testOwnerBearer, decision)
-	if err != nil || approved.State != registrationApproved {
+	if err != nil || approved.ID != decided.ID || approved.State != decided.State || !approved.Updated.Equal(decided.Updated) {
 		t.Fatalf("peer did not recover the approved decision: %v", err)
 	}
 	in := storage.RuntimeRegistrationClaim{Tenant: key.Tenant, ID: ref.ID, Proof: submission.Proof,
@@ -51,14 +61,13 @@ func TestScyllaApprovalPublishesClaimAndRecoversUnknownCAS(t *testing.T) {
 		}
 	}
 	db.loseCASReply = true
-	got, err := writer.ClaimRuntimeRegistration(ctx, in)
-	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
-	if got.Token != "" {
-		t.Fatal("credential was returned for an uncertain claim")
+	claimed, err := writer.ClaimRuntimeRegistration(ctx, in)
+	if err != nil || claimed.Token != in.Credential || claimed.Actor.ID != ref.ID {
+		t.Fatalf("claim did not recover the committed credential: %v", err)
 	}
 	in.Credential = "fixture-replacement-on-claim-replay"
-	got, err = peer.ClaimRuntimeRegistration(ctx, in)
-	if err != nil || got.Actor.ID != ref.ID || got.Token != "fixture-original-registration-primary" {
+	got, err := peer.ClaimRuntimeRegistration(ctx, in)
+	if err != nil || got.Actor != claimed.Actor || got.Token != claimed.Token || !got.Expires.Equal(claimed.Expires) {
 		t.Fatalf("peer did not recover the original credential: %v", err)
 	}
 	page, err := peer.ReadRuntimeProjectEvents(ctx, key, testOwnerBearer, 0, true)

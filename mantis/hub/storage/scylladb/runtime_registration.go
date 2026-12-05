@@ -73,14 +73,13 @@ func (s *TenantStore) BeginRuntimeRegistration(ctx context.Context, in storage.R
 		!validRegistrationName(in.Name) || !validNodeRef(in.Proof) || !validRegistrationRequest(in.RequestID) {
 		return empty, runtimeFault("VALIDATION", "Supply a valid Agent name, registration proof and request ID.")
 	}
-	out, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.RegistrationReference, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RegistrationReference, error) {
 		invite, err := readRuntimeEnrollment(ctx, tx.snapshot, enrollmentKey(in.Code), true)
 		if err != nil {
 			return empty, err
 		}
 		proofDigest, nameDigest := contentRef([]byte(in.Proof)), contentRef([]byte(in.Name))
 		key := storage.RegistrationSubmissionKey(invite.Project, contentRef([]byte(in.Code)), in.RequestID)
-		receipts := credentialReceipts{tx}
 		if in.RequestID != "" {
 			prior, found, err := receipts.Find(ctx, key)
 			if err != nil {
@@ -99,7 +98,8 @@ func (s *TenantStore) BeginRuntimeRegistration(ctx context.Context, in storage.R
 			return empty, err
 		}
 		return ref, receipts.Save(ctx, key, storage.Receipt{Fingerprint: nameDigest, CredentialFingerprint: proofDigest, Body: body})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, in.Tenant, in.RequestID, credentialReceiptKey, plan)
 	return out, enrollmentCommitError(in.RequestID, err)
 }
 

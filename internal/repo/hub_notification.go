@@ -39,7 +39,46 @@ func (r *NotificationsRepo) lockHubNoticeTarget(tx *gorm.DB, item domain.Notific
 	if !bot.Enabled || bot.Target == nil || bot.Target.ID != item.TargetID || bot.Target.Type != item.TargetType {
 		return ErrHubNoticeTarget
 	}
+	if bot.ChannelKind() != domain.BotChannelWeCom {
+		return r.lockHubPushRecipient(tx, bot, item.TargetID)
+	}
 	return nil
+}
+
+// Use locking reads so an already committed unbind or permission removal
+// cannot be missed by the transaction that records the send intent.
+func (r *NotificationsRepo) lockHubPushRecipient(tx *gorm.DB, bot domain.NotificationBot, sender string) error {
+	if bot.TenantState != domain.BotTenantLocked {
+		return ErrHubNoticeTarget
+	}
+	binding, err := r.users.botBindingRow(tx, botIdentityID(bot.IdentityScope(), sender))
+	if err != nil {
+		return hubRecipientLookupError(err)
+	}
+	if binding.ConfigID != bot.ID || binding.UserID <= 0 || binding.TargetVerifiedAt == nil {
+		return ErrHubNoticeTarget
+	}
+	var user userRow
+	if err := r.locking(tx).Select("id", "login_name", "platform_role").Take(&user, "id = ?", binding.UserID).Error; err != nil {
+		return hubRecipientLookupError(err)
+	}
+	var project projectRow
+	if err := r.locking(tx).Select("id", "owner_user_id").Take(&project, "id = ?", bot.ProjectID).Error; err != nil {
+		return hubRecipientLookupError(err)
+	}
+	if (project.OwnerUserID != nil && *project.OwnerUserID == user.ID) || IsAllowlistedPlatformAdmin(user.LoginName) ||
+		domain.IsPlatformAdmin(domain.User{PlatformRole: user.PlatformRole}) {
+		return nil
+	}
+	var member projectMemberRow
+	return hubRecipientLookupError(r.locking(tx).Take(&member, "project_id = ? AND user_id = ?", project.ID, user.ID).Error)
+}
+
+func hubRecipientLookupError(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrHubNoticeTarget
+	}
+	return err
 }
 
 // QueueHubEventNotice saves one delivery per destination and Hub event cursor.

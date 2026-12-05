@@ -30,25 +30,38 @@ func TestMySQLStageGPushAndDrafts(t *testing.T) {
 	s.SetCredentialKeyring(testCredentialKeyring)
 	suffix := fmt.Sprint(time.Now().UnixNano())
 	bot := domain.NotificationBot{ID: "g-" + suffix, Channel: domain.BotChannelDingTalk, BotID: "ding-" + suffix, ProjectID: "p-" + suffix, OwnerID: 1, Enabled: true, InteractionEnabled: true, TenantKey: "corp", TenantState: domain.BotTenantLocked}
+	if err := s.PutUser(domain.User{ID: 1, LoginName: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutUser(domain.User{ID: 2, LoginName: "review-recipient"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutProject(domain.Project{ID: bot.ProjectID, OwnerID: 1, Members: []domain.ProjectMember{{UserID: 2, Role: "member"}}}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.SaveNotificationBotChecked(bot, "secret", nil); err != nil {
 		t.Fatal(err)
 	}
 	bot, _ = s.NotificationBot(bot.ID)
 	now := time.Now().UTC()
-	token, err := s.NewBotBindingChallenge(bot, "staff", now, true)
-	if err != nil {
-		t.Fatal(err)
+	bindTarget := func(sender string, userID int64) {
+		t.Helper()
+		token, err := s.NewBotBindingChallenge(bot, sender, now, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, err := s.ClaimBotBindingChallenge(token, userID, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ConfirmBotUserBinding(bot, sender, code, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkBotPushTargetVerified(bot, sender, userID, now); err != nil {
+			t.Fatal(err)
+		}
 	}
-	code, err := s.ClaimBotBindingChallenge(token, 1, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ConfirmBotUserBinding(bot, "staff", code, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MarkBotPushTargetVerified(bot, "staff", 1, now); err != nil {
-		t.Fatal(err)
-	}
+	bindTarget("staff", 1)
 	if err := s.MarkBotPushTargetVerified(bot, "staff", 2, now); !errors.Is(err, ErrNotificationTargetUnverified) {
 		t.Fatalf("wrong user verified: %v", err)
 	}
@@ -105,9 +118,27 @@ func TestMySQLStageGPushAndDrafts(t *testing.T) {
 	if err != nil || claim == nil || claim.ID != startedNotice.ID {
 		t.Fatalf("claim for the Hub notice failed: %v", err)
 	}
+	if _, _, _, err := s.BeginNotificationPush(*claim); !errors.Is(err, ErrHubNoticeTarget) {
+		t.Fatalf("Hub send intent accepted an unbound sender: %v", err)
+	}
+	if got, err := s.NotificationDelivery(claim.ID); err != nil || got.SendStartedAtUS != 0 || got.SendKey != "" {
+		t.Fatalf("rejected intent changed the delivery: %v", err)
+	}
+	bindTarget("other", 2)
 	startedHub, _, _, err := s.BeginNotificationPush(*claim)
 	if err != nil {
 		t.Fatal(err)
+	}
+	project, ok := s.Project(bot.ProjectID)
+	if !ok {
+		t.Fatal("project is missing")
+	}
+	project.Members = []domain.ProjectMember{}
+	if err := s.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.BeginNotificationPush(*claim); !errors.Is(err, ErrHubNoticeTarget) {
+		t.Fatalf("Hub retry accepted a removed member: %v", err)
 	}
 	if err := s.FinishNotificationPush(*claim, NotificationPushResult{Status: "pending", KeepStarted: true, Next: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)

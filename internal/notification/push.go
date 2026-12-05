@@ -148,12 +148,12 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 	if item.SourceType == domain.NotificationSourceHub && !hasHubNotificationTarget(bot, *item) {
 		return stop("target_unavailable", errHubNotificationTargetChanged.Error())
 	}
-	if _, err := s.checkDeliveryTarget(bot, *item); err != nil {
-		var readErr *pushTargetReadError
-		if item.SourceType == domain.NotificationSourceHub && errors.As(err, &readErr) {
-			return true, err
+	// Hub deliveries check the verified binding and current project access in
+	// the same transaction as the durable send intent.
+	if item.SourceType != domain.NotificationSourceHub {
+		if _, err := s.checkDeliveryTarget(bot, *item); err != nil {
+			return stop("target_unavailable", err.Error())
 		}
-		return stop("target_unavailable", err.Error())
 	}
 	if beforeSend != nil {
 		if err := beforeSend(); err != nil {

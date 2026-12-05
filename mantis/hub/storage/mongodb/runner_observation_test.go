@@ -45,6 +45,14 @@ func TestMongoRunnerVerifiedSuccessPublishesOnlyTheMatchingAttempt(t *testing.T)
 	if (*commands)[6].CommandName != "abortTransaction" {
 		t.Fatal("a different upstream execution could publish a result")
 	}
+	other = in
+	other.Evidence = "Another output for the same run"
+	store, commands = mockTaskStore(t, append(runnerAuthorizedReplies(settled), ok)...)
+	_, err = store.ObserveRunnerDispatch(t.Context(), ref, claim, other)
+	assertClaimFault(t, err, "CONFLICT")
+	if (*commands)[6].CommandName != "abortTransaction" {
+		t.Fatal("changed terminal evidence did not abort")
+	}
 }
 
 func TestMongoRunnerLateResultKeepsOccupationUntilVerifiedOwnerRelease(t *testing.T) {

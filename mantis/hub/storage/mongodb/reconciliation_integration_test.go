@@ -67,6 +67,10 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		verifyLiveKnowledgeRetentionReplay(t, writer, reader)
 	})
 
+	t.Run("Runner terminal commit loss reconciles exact evidence", func(t *testing.T) {
+		verifyRunnerTerminalReconciliation(t, writer, reader)
+	})
+
 	t.Run("snapshot stays fixed while another client commits", func(t *testing.T) {
 		ctx := t.Context()
 		key := reconciliationProject(t, writer, "snapshot")
@@ -443,6 +447,86 @@ func TestMongoLiveReconciliation(t *testing.T) {
 			t.Fatalf("rebuilding the projection changed the business event stream: %+v (%v)", tail, err)
 		}
 	})
+}
+
+func verifyRunnerTerminalReconciliation(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	// given
+	ctx := t.Context()
+	project := reconciliationProject(t, writer, "runner-terminal")
+	credential := createReconciliationAgent(t, writer, project, "runner")
+	batch := reconciliationBatch(project, "runner-task", reconciliationOwner, "Verify Runner reconciliation")
+	fingerprintReconciliationBatch(t, &batch)
+	tasks, err := writer.CreateRuntimeTasks(ctx, batch)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("create Runner task: %+v (%v)", tasks, err)
+	}
+	binding, err := writer.PutRunnerBinding(ctx, project, reconciliationOwner, storage.DispatchBinding{
+		Project: project.Project, BaseURL: "http://127.0.0.1:7412", PlatformProject: "workflows", WorkflowID: "build",
+		RunnerID: "runner-one", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := storage.RunnerDispatchRef{ProjectKey: project, RequestID: "original-attempt"}
+	reserved, err := writer.ReserveRunnerDispatch(ctx, storage.RunnerDispatchReservation{
+		TaskClaimCommand: storage.TaskClaimCommand{ProjectKey: project, RequestID: ref.RequestID, TaskID: tasks[0].ID, Credential: credential},
+		BaseURL:          binding.BaseURL, PlatformProject: binding.PlatformProject, WorkflowID: binding.WorkflowID,
+		BindingID: binding.ID, BindingVersion: binding.Version,
+	})
+	if err != nil || reserved == nil {
+		t.Fatalf("reserve Runner work: %v", err)
+	}
+	work, err := writer.ClaimRunnerDispatch(ctx, binding.BaseURL, ref)
+	if err != nil || work.ClaimID == "" || !work.CanAdvance {
+		t.Fatalf("claim Runner work: %+v (%v)", work, err)
+	}
+	initial, err := peer.SnapshotRuntimeProject(ctx, project, reconciliationOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observe := storage.RunnerObservation{RunID: "run-a", Status: "succeeded", Evidence: "Original artifact"}
+
+	// when the commit is rejected before publication
+	stop := enableReconciliationFault(t, writer, "commitTransaction", bson.D{
+		{Key: "errorCode", Value: 50}, {Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
+	})
+	_, err = writer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observe)
+	stop()
+	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	pending, err := peer.SnapshotRuntimeProject(ctx, project, reconciliationOwner)
+	if err != nil || pending.Cursor != initial.Cursor || len(pending.Tasks) != 1 || pending.Tasks[0].Status != "doing" {
+		t.Fatalf("the rejected commit changed the task or cursor: %+v (%v)", pending, err)
+	}
+
+	// when the server commits but returns a write concern error
+	stop = enableReconciliationFault(t, writer, "commitTransaction", bson.D{
+		{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the Runner commit result"}}},
+		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
+	})
+	settled, err := writer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observe)
+	stop()
+	if err != nil || settled.RunID != observe.RunID || settled.Status != observe.Status || settled.Key != reserved.Key {
+		t.Fatalf("Runner terminal reply was not recovered: %+v (%v)", settled, err)
+	}
+
+	// then
+	changed := observe
+	changed.Evidence = "Different artifact for the same run"
+	_, err = peer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, changed)
+	assertClaimFault(t, err, "CONFLICT")
+	replay, err := peer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observe)
+	if err != nil || !reflect.DeepEqual(replay, settled) {
+		t.Fatalf("peer did not recover the original Runner outcome: %+v (%v)", replay, err)
+	}
+	current, err := peer.SnapshotRuntimeProject(ctx, project, reconciliationOwner)
+	if err != nil || current.Cursor != initial.Cursor+1 || len(current.Tasks) != 1 || current.Tasks[0].Status != "review" {
+		t.Fatalf("expected one published review event on the original task: %+v (%v)", current, err)
+	}
+	row, err := peer.readRunnerDispatch(ctx, runnerRefID(ref))
+	if err != nil || row.Work != nil || row.Evidence != observe.Evidence {
+		t.Fatalf("the original evidence and outbox settlement were not visible: %+v (%v)", row.Work, err)
+	}
 }
 
 func createReconciliationAgent(t *testing.T, store *Store, key storage.ProjectKey, id string) string {

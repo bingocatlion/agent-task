@@ -46,6 +46,7 @@
   - 四库已有已结算知识清理回执遇到图谱维护故障的复验。SQLite 维护锁库不可用、PostgreSQL 图谱咨询锁被占用、MongoDB 与 ScyllaDB 图谱目录离线时，Owner 可按原参数读取原结果。见 [跨后端维护故障与知识清理回执](acceptance.md#跨后端维护故障与知识清理回执)。
   - ScyllaDB 的 Runner 终态回传在提交前断连时返回 `COMMIT_UNKNOWN`。提交后断连且租户根已推进时，按派发键、运行 ID、终态和证据确认原结果。同键改变证据返回冲突。见 [Runner 终态回传对账](acceptance.md#scylladb-runner-终态回传断连对账)。
   - PostgreSQL SQL 056 将 Runner 终态的证据摘要绑定到原派发。提交应答丢失后，另一数据库事务核对运行 ID、状态和摘要。改换证据返回 `CONFLICT`。见 [PostgreSQL Runner 终态断连复验](acceptance.md#postgresql-runner-终态断连复验)。
+  - SQLite 与 MongoDB 按原派发、运行 ID、终态和证据摘要恢复已提交的 Runner 结果。真库复验提交前未知、提交后应答丢失及同一运行异参拒绝。见 [SQLite 与 MongoDB Runner 终态断连复验](acceptance.md#sqlite-与-mongodb-runner-终态断连复验)。
   - ScyllaDB Runner 出站认领和释放在提交应答丢失后只读确认原租约。取消、到期和被接手的场景验证旧认领无法启动执行或提交结果。见 [Runner 出站租约断连复验](acceptance.md#scylladb-runner-出站租约断连复验)。
   - ScyllaDB Runner 的待确认和运行中状态按本次轮询标记对账。已提交时从当前根确认同一运行。另一轮结果覆盖原标记时保留 `COMMIT_UNKNOWN`。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - OpenSpec 分段上传与预览在 SQLite 提交断连时返回 `COMMIT_UNKNOWN`。真实 CLI 以相同参数跨 Hub 重试暂存创建、单文件上传、预览和发布，恢复一个计划版本。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。
@@ -125,6 +126,7 @@
   - Hub 渠道成功应答后的数据库写入和未知提交可按原发送意图对账。短暂故障只重试平台回执。已进入待核对的原代次可补记确凿回执，迟到回执拒绝覆盖人工重发的新代次。见 [通知成功回执恢复](acceptance.md#hub-通知成功回执恢复)。
   - ScyllaDB 真库核对 Runner 终态、原任务待审、同一份结果证据、项目交接事件和 outbox 移除在同一次发布中生效。丢失提交应答时另一 CQL 会话可验证原结果，且只有一条交接事件。见 [Runner 终态回传对账](acceptance.md#scylladb-runner-终态回传断连对账)。
   - PostgreSQL 将 Runner 终态、证据摘要、原任务审核状态、事件和出站任务结算写入同一事务。拒绝摘要写入时整批回滚。见 [PostgreSQL Runner 终态断连复验](acceptance.md#postgresql-runner-终态断连复验)。
+  - SQLite 核对回执写入失败后终态、事件及出站队列整体回滚。MongoDB 核对新终态与证据、任务审核、事件和出站结算一起提交，重放只读回原结果。见 [SQLite 与 MongoDB Runner 终态断连复验](acceptance.md#sqlite-与-mongodb-runner-终态断连复验)。
   - Runner 的非终态进度与适用的原任务续租使用同一 ScyllaDB 租户根发布。进度对账只读取原状态标记。终态结算继续原任务送审并产生一条交接事件。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - CLI 断链复验核对预览建立与暂存文件清理同事务。正式发布包含任务、文档、项目事件和原发布结果，断连重放只保留一个计划版本和一条发布事件。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。
   - ScyllaDB 双会话复验暂存、上传、预览、两版发布和冲突审核。重放保留任务身份、文档历史和再次出现的冲突，项目只产生六条预期事件。见 [ScyllaDB 分段导入与回执恢复验收](acceptance.md#scylladb-分段导入与回执恢复验收)。

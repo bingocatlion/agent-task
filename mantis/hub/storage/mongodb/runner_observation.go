@@ -20,16 +20,13 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 	default:
 		return empty, fault("VALIDATION", "Unrecognized Runner status.")
 	}
-	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, func(ctx context.Context) (storage.Dispatch, error) {
+	result, err := runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, func(ctx context.Context) (storage.Dispatch, error) {
 		row, project, authorized, err := s.lockRunnerDispatch(ctx, ref)
 		if err != nil {
 			return empty, err
 		}
 		if row.Value.Terminal() {
-			if row.Value.Status == in.Status && row.Value.RunID == in.RunID {
-				return row.Value, nil
-			}
-			return empty, fault("CONFLICT", "This dispatch is already closed.")
+			return replayRunnerTerminalObservation(row, in)
 		}
 		if !ownsRunnerWork(row.Work, claim, project.LeaseClock) {
 			return empty, fault("LEASE_LOST", "Another worker owns the Runner outbox entry.")
@@ -50,6 +47,7 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 		if row.Value.Terminal() {
 			row.Value.ReleasePending = current && !active
 			row.Work, row.Evidence = nil, in.Evidence
+			row.ResultDigest = digestCredential(in.Evidence)
 			if err := s.finishRunnerObservation(ctx, &project, &task, row, active); err != nil {
 				return empty, err
 			}
@@ -61,6 +59,31 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 		}
 		return row.Value, s.saveRunnerDispatch(ctx, row)
 	})
+	var uncertain *storage.TaskClaimError
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil ||
+		!(storage.Dispatch{Status: in.Status}).Terminal() {
+		return result, err
+	}
+	result, readErr := runTransaction(ctx, s.db.Client(), "", func(tx context.Context) (storage.Dispatch, error) {
+		row, err := s.readRunnerDispatch(tx, runnerRefID(ref))
+		if err != nil || !row.Value.Terminal() || row.ResultDigest == "" {
+			return empty, uncertain
+		}
+		return replayRunnerTerminalObservation(row, in)
+	})
+	var conflict *storage.TaskClaimError
+	if readErr != nil && (!errors.As(readErr, &conflict) || conflict.Code != "CONFLICT") {
+		return empty, uncertain
+	}
+	return result, readErr
+}
+
+func replayRunnerTerminalObservation(row runnerDispatch, in storage.RunnerObservation) (storage.Dispatch, error) {
+	if row.Value.Status != in.Status || row.Value.RunID != in.RunID ||
+		(row.ResultDigest != "" && row.ResultDigest != digestCredential(in.Evidence)) {
+		return storage.Dispatch{}, fault("CONFLICT", "This Runner dispatch is closed with a different result.")
+	}
+	return row.Value, nil
 }
 
 func verifyObservationRun(current storage.Dispatch, in storage.RunnerObservation) error {

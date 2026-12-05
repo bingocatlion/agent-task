@@ -4,9 +4,11 @@ package hub
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
+	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/hub/storage/sqlite"
 )
 
@@ -79,10 +81,14 @@ func (s *Store) ReleaseRunnerDispatch(ctx context.Context, ref RunnerDispatchRef
 
 // ObserveRunnerDispatch records verified reconciliation under the worker's exact outbox claim.
 func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref RunnerDispatchRef, claim string, observed DispatchUpdate) (Dispatch, error) {
-	return inTx(ctx, s.db, func(tx *sql.Tx) (Dispatch, error) {
+	result, err := commandTx(ctx, s.db, ref.RequestID, func(tx *sql.Tx) (Dispatch, error) {
 		d, err := controlDispatch(ctx, tx, ref.Project, ref.RequestID)
-		if err != nil || d.Terminal() {
+		if err != nil {
 			return d.Dispatch, err
+		}
+		if d.Terminal() {
+			replay, _, err := readRunnerTerminalReceipt(ctx, tx, ref, d, observed)
+			return replay, err
 		}
 		now := s.now().UnixMilli()
 		current, err := sqlite.RunnerOutboxClaimCurrent(ctx, tx, sqlite.RunnerOutboxRef(ref), claim, now)
@@ -96,4 +102,54 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref RunnerDispatchRef
 		err = recordDispatchObservation(ctx, tx, Actor{ID: "system"}, &d, in, observed, now, false)
 		return d.Dispatch, err
 	})
+	var uncertain *Fault
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil ||
+		!(Dispatch{Status: observed.Status}).Terminal() {
+		return result, err
+	}
+	result, readErr := inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (Dispatch, error) {
+		d, readErr := controlDispatch(ctx, tx, ref.Project, ref.RequestID)
+		if readErr != nil || !d.Terminal() {
+			return Dispatch{}, uncertain
+		}
+		replay, found, readErr := readRunnerTerminalReceipt(ctx, tx, ref, d, observed)
+		if !found {
+			return Dispatch{}, uncertain
+		}
+		return replay, readErr
+	})
+	if readErr != nil && PublicFault(readErr).Code != "CONFLICT" {
+		return Dispatch{}, uncertain
+	}
+	return result, readErr
+}
+
+func runnerTerminalReceiptKey(ref RunnerDispatchRef) storage.CommandKey {
+	return storage.CommandKey{Project: ref.Project, Principal: "@project", Kind: "runner-terminal", RequestID: ref.RequestID}
+}
+
+func saveRunnerTerminalReceipt(ctx context.Context, tx *sql.Tx, ref RunnerDispatchRef, d Dispatch, observed DispatchUpdate) error {
+	body, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return sqlite.Receipts(tx).Save(ctx, runnerTerminalReceiptKey(ref), storage.Receipt{
+		Fingerprint: hash(dispatchEvidence(observed)), Body: body,
+	})
+}
+
+func readRunnerTerminalReceipt(ctx context.Context, tx *sql.Tx, ref RunnerDispatchRef, d storedDispatch, observed DispatchUpdate) (Dispatch, bool, error) {
+	prior, found, err := sqlite.Receipts(tx).Find(ctx, runnerTerminalReceiptKey(ref))
+	if err != nil {
+		return Dispatch{}, false, err
+	}
+	if d.Status != observed.Status || d.RunID != observed.RunID || (found && prior.Fingerprint != hash(dispatchEvidence(observed))) {
+		return Dispatch{}, found, fault("CONFLICT", "This Runner dispatch is closed with a different result.")
+	}
+	if !found {
+		return d.Dispatch, false, nil
+	}
+	var original Dispatch
+	err = json.Unmarshal(prior.Body, &original)
+	return original, true, err
 }

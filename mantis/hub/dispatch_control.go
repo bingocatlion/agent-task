@@ -243,6 +243,9 @@ func recordDispatchObservation(ctx context.Context, tx *sql.Tx, actor Actor, d *
 	err := sqlite.UpdateRunnerObservation(ctx, tx, in.Project, in.RequestID, d.Dispatch)
 	if err == nil && d.Terminal() {
 		err = sqlite.CompleteRunnerOutbox(ctx, tx, in.Project, in.RequestID)
+		if err == nil {
+			err = saveRunnerTerminalReceipt(ctx, tx, RunnerDispatchRef{Project: in.Project, RequestID: in.RequestID}, d.Dispatch, observed)
+		}
 	}
 	return err
 }

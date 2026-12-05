@@ -49,6 +49,7 @@ type runnerDispatch struct {
 	Generation        int64            `bson:"generation"`
 	Work              *runnerWork      `bson:"work,omitempty"`
 	Evidence          string           `bson:"evidence,omitempty"`
+	ResultDigest      string           `bson:"result_evidence_sha256,omitempty"`
 	AutoPolicyVersion int64            `bson:"auto_policy_version,omitempty"`
 }
 

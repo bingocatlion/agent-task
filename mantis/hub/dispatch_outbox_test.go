@@ -3,7 +3,9 @@ package hub
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -155,8 +157,42 @@ func TestRunnerOutbox_PreservesPendingKeyAndFencesStaleWorker_WhenUpgradingSQL21
 	if _, err := store.ObserveRunnerDispatch(ctx, ref, first.ClaimID, observation); PublicFault(err).Code != "LEASE_LOST" {
 		t.Fatalf("the expired worker mutated execution state: %v", err)
 	}
-	if completed, err := peer.ObserveRunnerDispatch(ctx, ref, second.ClaimID, observation); err != nil || completed.Status != "succeeded" || !completed.ReleasePending {
+	// Receipt rejection must roll back the event, terminal state and outbox.
+	seed(`CREATE TRIGGER reject_runner_receipt BEFORE INSERT ON command_receipts
+		WHEN NEW.kind='runner-terminal' BEGIN SELECT RAISE(ABORT, 'fixture rejected Runner receipt'); END`)
+	if _, err := peer.ObserveRunnerDispatch(ctx, ref, second.ClaimID, observation); err == nil || !strings.Contains(err.Error(), "fixture rejected Runner receipt") {
+		t.Fatalf("the Runner outcome did not fail with its receipt: %v", err)
+	}
+	seed(`DROP TRIGGER reject_runner_receipt`)
+	// Commit on a third connection and hide the driver's reply.
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_pragma=foreign_keys(1)&_txlock=immediate"}
+	connector := &commitFaultConnector{dsn: dsn.String(), cancel: func() {}}
+	faultDB := sql.OpenDB(connector)
+	t.Cleanup(func() {
+		if err := faultDB.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	broken := *peer
+	broken.db = faultDB
+	if _, err := broken.ObserveRunnerDispatch(ctx, ref, second.ClaimID, observation); PublicFault(err).Code != "COMMIT_UNKNOWN" {
+		t.Errorf("expected COMMIT_UNKNOWN before publication, got %v", err)
+	}
+	var staleEvents int
+	if err := peer.db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE kind='dispatch_stale_result'`).Scan(&staleEvents); err != nil || staleEvents != 0 {
+		t.Fatalf("a failed receipt or commit published an event: %d, %v", staleEvents, err)
+	}
+	connector.commitData, connector.cancel = true, func() {}
+	if completed, err := broken.ObserveRunnerDispatch(ctx, ref, second.ClaimID, observation); err != nil || completed.Status != "succeeded" || !completed.ReleasePending {
 		t.Fatalf("the current worker could not close the dispatch: %+v, %v", completed, err)
+	}
+	if replay, err := store.ObserveRunnerDispatch(ctx, ref, second.ClaimID, observation); err != nil || replay.RunID != observation.RunID || replay.Status != observation.Status {
+		t.Fatalf("peer did not recover the original outcome: %+v, %v", replay, err)
+	}
+	changed := observation
+	changed.Result = "Another output for the same run"
+	if _, err := store.ObserveRunnerDispatch(ctx, ref, second.ClaimID, changed); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("expected CONFLICT for changed terminal evidence, got %v", err)
 	}
 	var status string
 	if err := peer.db.QueryRowContext(ctx, `SELECT status FROM tasks WHERE id=?`, first.Dispatch.TaskID).Scan(&status); err != nil || status != "doing" {
@@ -165,5 +201,8 @@ func TestRunnerOutbox_PreservesPendingKeyAndFencesStaleWorker_WhenUpgradingSQL21
 	var remaining int
 	if err := peer.db.QueryRowContext(ctx, `SELECT count(*) FROM runner_dispatch_outbox`).Scan(&remaining); err != nil || remaining != 0 {
 		t.Fatalf("terminal dispatch left a pending outbox row: %d, %v", remaining, err)
+	}
+	if err := peer.db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE kind='dispatch_stale_result'`).Scan(&staleEvents); err != nil || staleEvents != 1 {
+		t.Fatalf("expected exactly one terminal event after replay: %d, %v", staleEvents, err)
 	}
 }

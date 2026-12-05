@@ -6506,3 +6506,22 @@ DMG SHA-256 为 `2e89dfc1313237a93a6c80f4a4bbb686f8dea09bd3792e75f68f2a452c2033e
 `TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority` 通过。该用例复用了同一套原生数据库，继续核对实际审核、取消和失效授权的迟到结果。断连故障注入位于驱动提交边界。
 
 完整 PostgreSQL 真库脚本通过迁移、低权限角色、隔离备份恢复及 SQLite 往返。双 Hub 共享存储合同通过 7 项，0 失败，0 跳过。切换后原命令重放通过 Go 竞态检测。Go 全量测试、构建、静态检查和 OpenSpec 严格校验通过。2.2 和 2.3 的其他写入与通知验收继续跟踪。
+
+## SQLite 与 MongoDB Runner 终态断连复验
+
+2026-12-06（北京时间）。SQLite 3.51.2 使用真实 WAL 数据库和独立连接。MongoDB 8.0.32 使用三个同机 TLS 副本及两个独立客户端。SQLite 使用既有命令回执，MongoDB 将 SHA-256 存在原派发文档。SQLite SQL 056 和 MongoDB 目录 030 继续适用。
+
+| 场景 | 结果 |
+| --- | --- |
+| SQLite 提交前断连 | 返回 `COMMIT_UNKNOWN`。终态事件数为零，原认领仍可处理。 |
+| SQLite 回执写入受阻 | 触发器拒绝写回执。随后仍可用原认领提交，并且只出现一条终态事件。 |
+| SQLite 真实提交后应答丢失 | 恢复首份终态响应。接手方取回同一结果，变更证据被拒。过期任务保持原占用，出站记录已移除。 |
+| MongoDB 真实提交前失败 | 返回 `COMMIT_UNKNOWN`。独立客户端读到原任务仍执行中，项目事件游标保持原值。 |
+| MongoDB 已提交但应答不明 | 恢复同一 Runner 结果。独立客户端确认原任务进入审核、游标只增加一次、证据原样保存、出站租约已移除。 |
+| MongoDB 跨客户端重放 | 同一运行和证据返回同一结果。同一运行带不同证据返回 `CONFLICT`。 |
+
+故障注入位于 SQLite 驱动提交边界和 MongoDB 服务端 `commitTransaction`。缺少原生摘要或回执的历史终态保留状态与运行 ID 的显式重放。跨引擎保存本次新增的原生证据指纹继续验收。
+
+SQLite 与 MongoDB 双 Hub 共享存储合同各通过 7 项，0 失败，0 跳过。SQLite 另通过接写切换、入口和独立凭证回归。MongoDB 复验三成员 TLS 主节点丢失后重新接写。跨主机故障域与容量仍由 6.1 和 6.5 验收。
+
+Go 全量测试与竞态检测、构建、静态检查和 OpenSpec 严格校验均通过。

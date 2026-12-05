@@ -600,9 +600,9 @@ func TestPostgresCutoverReplaysOriginalCommands(t *testing.T) {
 			equalCutoverJSON(t, request(t, http.MethodGet, conflict.ReceiptPath, check.Owner, nil, http.StatusOK), conflict.Record)
 		})
 		t.Run("replay_migrated_memory_commands", func(t *testing.T) {
-			want := 10
+			want := 11
 			if os.Getenv("MANTIS_CUTOVER_PREVIOUS_BINARY") != "" {
-				want = 5 // The historical source lacks receipts for memory writes, file pins and knowledge retention.
+				want = 5 // The historical source lacks newer memory and retention receipts.
 			}
 			if len(fixture.MemoryReceipts) != want {
 				t.Fatalf("expected %d memory command receipts, got %d", want, len(fixture.MemoryReceipts))
@@ -618,6 +618,12 @@ func TestPostgresCutoverReplaysOriginalCommands(t *testing.T) {
 					request(t, http.MethodPost, receipt.Path, fixture.Reviewer, bytes.NewReader(receipt.Input), http.StatusForbidden)
 					raw := request(t, http.MethodPost, receipt.Path, bearer, bytes.NewReader(receipt.Input), http.StatusOK)
 					equalCutoverJSON(t, raw, receipt.Response)
+					if receipt.Path == "/memory/search/rebuild" {
+						if len(receipt.Changed) != 0 {
+							t.Fatal("rebuild has no changeable parameters within a project")
+						}
+						return
+					}
 					request(t, http.MethodPost, receipt.Path, bearer, bytes.NewReader(receipt.Changed), http.StatusConflict)
 				})
 			}

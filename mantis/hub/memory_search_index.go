@@ -9,9 +9,7 @@ import (
 	"mantis.local/mantis/hub/storage/sqlite"
 )
 
-type MemorySearchRebuild struct {
-	Project string `json:"project"`
-}
+type MemorySearchRebuild = storage.MemorySearchRebuild
 
 type MemorySearchIndexReport = storage.MemorySearchIndexReport
 
@@ -22,14 +20,23 @@ func (s *Store) RebuildMemorySearch(ctx context.Context, actor Actor, in MemoryS
 	if err := projectAccess(actor, in.Project); err != nil {
 		return MemorySearchIndexReport{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (MemorySearchIndexReport, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return MemorySearchIndexReport{}, err
+	}
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (MemorySearchIndexReport, error) {
 		if err := s.authorizeReadProjectTx(ctx, tx, actor, in.Project); err != nil {
 			return MemorySearchIndexReport{}, err
 		}
-		p, err := s.readContentProtection(ctx, tx)
-		if err != nil {
-			return MemorySearchIndexReport{}, err
-		}
-		return sqlite.RebuildMemorySearch(ctx, tx, in.Project, p.openMemoryBody)
+		return in.Record(ctx, sqlite.Receipts(tx), func() (MemorySearchIndexReport, error) {
+			p, err := s.readContentProtection(ctx, tx)
+			if err != nil {
+				return MemorySearchIndexReport{}, err
+			}
+			out, err := sqlite.RebuildMemorySearch(ctx, tx, in.Project, p.openMemoryBody)
+			if err == nil && in.RequestID != "" {
+				err = event(ctx, tx, in.Project, "", actor.ID, storage.MemorySearchRebuiltEvent, "", s.now().UnixMilli())
+			}
+			return out, err
+		})
 	})
 }

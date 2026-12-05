@@ -20,7 +20,12 @@ func (s *Store) stageMongoReturnMemoryReceipts(ctx context.Context, tenant strin
 			return fault("SOURCE_MISMATCH", "The PostgreSQL return memory receipt does not match its revision or retirement boundary.")
 		}
 		seen[key] = true
-		if !(key.Kind == storage.MemoryWriteKind && key.Principal == "@owner") {
+		switch {
+		case key.Kind == storage.MemorySearchRebuildKind:
+			if err := s.checkMongoReturnMemoryReference(ctx, projectCollection, project); err != nil {
+				return err
+			}
+		case key.Principal != "@owner":
 			if err := s.checkMongoReturnMemoryAgent(ctx, tenant, key.Principal, rows); err != nil {
 				return err
 			}
@@ -29,11 +34,14 @@ func (s *Store) stageMongoReturnMemoryReceipts(ctx context.Context, tenant strin
 			return err
 		}
 	}
-	filter := bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{storage.MemoryWriteKind, memoryDeleteKind}}}}}
+	filter := bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{storage.MemoryWriteKind, memoryDeleteKind, storage.MemorySearchRebuildKind}}}}}
 	return s.checkMongoReturnRowCount(ctx, receiptCollection, filter, int64(len(receipts)))
 }
 
 func matchesMongoReturnMemoryReceipt(key receiptID, receipt storage.Receipt, rows *mongoReturnMemoryRows) bool {
+	if key.Kind == storage.MemorySearchRebuildKind {
+		return storage.ValidateMemorySearchRebuildReceipt(fileReceiptKey(key), receipt) == nil
+	}
 	if !rows.projects[key.Scope] || !identifier.MatchString(key.Request) || !storage.ValidSHA256(receipt.Fingerprint) ||
 		receipt.CredentialFingerprint != "" {
 		return false

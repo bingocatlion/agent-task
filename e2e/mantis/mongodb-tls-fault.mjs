@@ -3676,6 +3676,16 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const mongoGraphBuilds = previous ? null : await seedGraphBuildReceipts(source, 'mongo-source')
     const mongoPlanControls = previous ? null : await seedPlanControlReceipts(source, 'mongo-source')
     const mongoFilePin = previous ? null : await seedFilePin(source, 'mongo-source')
+    const searchProject = 'return-search-index';
+    const searchRoute = '/memory/search/rebuild';
+    const fromMongo = {project: searchProject, request_id: 'mongo-rebuild-before-cutover'};
+    const fromPostgres = {project: searchProject, request_id: 'postgres-rebuild-before-return'};
+    let emptyIndex;
+    if (!previous) {
+      await api(source, '/projects', owner, {id: searchProject});
+      emptyIndex = await api(source, searchRoute, owner, fromMongo);
+      assert.equal(emptyIndex.indexed, 0);
+    }
     const taskInput = {project, title: 'Preserve one task across both transfers', request_id: 'return-seal-task'}
     const originalTask = await api(source, '/tasks/create', owner, taskInput)
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'begin', '-operation', operation, '-epoch', '1'], sourceConfig, previous)
@@ -3684,9 +3694,17 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     call(['init', '-driver', 'postgres'], config, previous)
     const forward = ['-tenant', tenant, '-operation', operation, '-backup', databaseBackup, '-backup-key-file', backupKey]
     const staged = run(['db-mongo-stage', ...forward], sourceConfig, previous)
+    if (!previous) assert.ok(Object.keys(staged.deferred ?? {}).length === 0, JSON.stringify(staged.deferred));
     const sealForward = run(['db-mongo-seal', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     run(['db-mongo-activate', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     const postgres = await boot('audit', tenant, 'postgres', config, previous)
+    let pgIndex;
+    if (!previous) {
+      assert.deepEqual(await api(postgres, searchRoute, owner, fromMongo), emptyIndex);
+      pgIndex = await api(postgres, searchRoute, owner, fromPostgres);
+      assert.equal(pgIndex.indexed, 0);
+      assert.ok(pgIndex.generation > emptyIndex.generation);
+    }
     const previousPostgresVersion = previous ? run(['db-status', '-driver', 'postgres'], config, previous).version : null
     const priorCatalogInput = previousPostgresVersion >= 54 ?
       {slug: 'catalog-with-frozen-receipt', name: 'Catalog with frozen receipt', request_id: 'catalog-before-legacy-upgrade'} : null
@@ -3843,6 +3861,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (priorCatalog) assert.deepEqual(await api(hub, '/rule-sets', owner, priorCatalogInput), priorCatalog)
     if (priorLiteral) assert.deepEqual(await api(hub, '/rules', owner, priorLiteralInput), priorLiteral)
     await verifyPostgresReturnCommands(hub, owner, project, seededCommands)
+    if (pgIndex) {
+      const beforeIndexReplay = await api(hub, `/projects/${searchProject}/snapshot`, owner);
+      assert.deepEqual(await api(hub, searchRoute, owner, fromMongo), emptyIndex);
+      assert.deepEqual(await api(hub, searchRoute, owner, fromPostgres), pgIndex);
+      assert.equal((await api(hub, `/projects/${searchProject}/snapshot`, owner)).event_cursor, beforeIndexReplay.event_cursor);
+      console.log('MongoDB and PostgreSQL preserved both empty rebuild receipts after activated return');
+    }
     if (pgDirect) {
       await verifyDirectEnrollment(hub, mongoDirect)
       await verifyDirectEnrollment(hub, pgDirect)

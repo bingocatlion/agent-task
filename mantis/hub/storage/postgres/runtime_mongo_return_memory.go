@@ -25,7 +25,7 @@ func (s *Schema) WithVerifiedMongoReturnMemory(ctx context.Context, expected sto
 		if err != nil {
 			return err
 		}
-		receipts, err := readMongoReturnReceipts(ctx, tx, tenant, `kind IN ('memory-delete','`+storage.MemoryWriteKind+`')`)
+		receipts, err := readMongoReturnReceipts(ctx, tx, tenant, `kind IN ('memory-delete','`+storage.MemoryWriteKind+`','`+storage.MemorySearchRebuildKind+`')`)
 		if err != nil {
 			return err
 		}

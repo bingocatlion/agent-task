@@ -36,7 +36,7 @@ func TestMongoMemorySearchRebuildProtectsTermsAndKeepsStaleFallback(t *testing.T
 	const text = "visible fallback"
 	head, row := makeEntry("notes/b", "A visible fallback body")
 	ok := mongoWriteAccepted()
-	owner := append(ownerReviewFence(), findTasksReply(planContentKeyCollection), reflectMongoValue(bson.M{"tag": tag}))
+	owner := append(ownerReviewFence(), findTasksReply(planContentKeyCollection))
 	rebuild := append(slices.Clone(owner), findTasksReply(memoryHeadCollection, head), findTasksReply(memoryRevisionCollection, row),
 		findTasksReply(planContentKeyCollection, bson.M{"tag": tag}), ok, ok)
 	store, seen := mockTaskStore(t, rebuild...)
@@ -47,13 +47,13 @@ func TestMongoMemorySearchRebuildProtectsTermsAndKeepsStaleFallback(t *testing.T
 
 	// then
 	if err != nil || report.Project != p.Project || report.Generation != 7 || report.Indexed != 1 ||
-		len(*seen) != 10 || (*seen)[9].CommandName != "commitTransaction" {
+		len(*seen) != 9 || (*seen)[8].CommandName != "commitTransaction" {
 		t.Fatalf("projection did not rebuild in the Owner transaction: %+v (%v)", report, err)
 	}
-	projection := mongoUpdateFields(t, (*seen)[8].Command).Lookup("$set", "search").Document()
+	projection := mongoUpdateFields(t, (*seen)[7].Command).Lookup("$set", "search").Document()
 	if projection.Lookup("version").AsInt64() != 3 || !projection.Lookup("complete").Boolean() ||
 		projection.Lookup("key_id").StringValue() != ring.ActiveID() ||
-		projection.Lookup("terms").Type != bson.TypeArray || bytes.Contains((*seen)[8].Command, []byte(text)) {
+		projection.Lookup("terms").Type != bson.TypeArray || bytes.Contains((*seen)[7].Command, []byte(text)) {
 		t.Fatal("projection did not store only scoped, keyed terms for the current revision")
 	}
 
@@ -61,8 +61,13 @@ func TestMongoMemorySearchRebuildProtectsTermsAndKeepsStaleFallback(t *testing.T
 		peer, commands := mockTaskStore(t, append(slices.Clone(owner), findTasksReply(memoryHeadCollection), ok)...)
 		peer.contentKeys = ring
 		report, err := peer.RebuildRuntimeMemorySearch(t.Context(), claimProject, "fixture-owner")
-		if err != nil || report.Indexed != 0 || report.Generation != 7 || (*commands)[6].CommandName != "commitTransaction" {
+		if err != nil || report.Indexed != 0 || report.Generation != 7 || len(*commands) != 6 || (*commands)[5].CommandName != "commitTransaction" {
 			t.Fatalf("empty index rebuild did not complete: %+v (%v)", report, err)
+		}
+		for _, command := range *commands {
+			if command.CommandName == "findAndModify" && command.Command.Lookup("findAndModify").StringValue() == planContentKeyCollection {
+				t.Fatal("rebuilding an empty search index registered a content key")
+			}
 		}
 	})
 
@@ -72,17 +77,17 @@ func TestMongoMemorySearchRebuildProtectsTermsAndKeepsStaleFallback(t *testing.T
 		peer, commands := mockTaskStore(t, append(slices.Clone(owner), findTasksReply(memoryHeadCollection, private), ok)...)
 		peer.contentKeys = ring
 		report, err := peer.RebuildRuntimeMemorySearch(t.Context(), claimProject, "fixture-owner")
-		if err == nil || report.Indexed != 0 || len(*commands) != 7 || (*commands)[6].CommandName != "abortTransaction" {
+		if err == nil || report.Indexed != 0 || len(*commands) != 6 || (*commands)[5].CommandName != "abortTransaction" {
 			t.Fatal("private head was used for indexing")
 		}
 	})
 
 	t.Run("failed head update cannot publish a rebuild report", func(t *testing.T) {
 		missing := bson.D{{Key: "ok", Value: 1}, {Key: "n", Value: 0}}
-		peer, commands := mockTaskStore(t, append(slices.Clone(rebuild[:8]), missing, ok)...)
+		peer, commands := mockTaskStore(t, append(slices.Clone(rebuild[:7]), missing, ok)...)
 		peer.contentKeys = ring
 		report, err := peer.RebuildRuntimeMemorySearch(t.Context(), claimProject, "fixture-owner")
-		if err == nil || report.Project != "" || len(*commands) != 10 || (*commands)[9].CommandName != "abortTransaction" {
+		if err == nil || report.Project != "" || len(*commands) != 9 || (*commands)[8].CommandName != "abortTransaction" {
 			t.Fatal("failed projection write appeared committed")
 		}
 	})

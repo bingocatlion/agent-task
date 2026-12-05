@@ -176,7 +176,7 @@ func (s *PostgresRuntime) registerKnowledgeOperations(rest *http.ServeMux, regis
 	}
 	if s.memorySearchIndex() != nil {
 		rest.HandleFunc("POST "+APIPrefix+"/memory/search/rebuild", action(s.rebuildMemorySearch))
-		tool(registry, ownerTool, "rebuild_memory_search", "Rebuild the persistent memory search projection from authorized project revisions.", s.rebuildMemorySearch)
+		tool(registry, ownerTool, "rebuild_memory_search", "Rebuild the persistent memory search projection from authorized project revisions. Reuse request_id to recover the completed rebuild report.", s.rebuildMemorySearch)
 	}
 }
 

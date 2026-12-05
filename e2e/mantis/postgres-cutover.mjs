@@ -457,7 +457,7 @@ try {
   const memoryCommand = async (path, input, changed, role = 'owner') => {
     const bearer = role === 'agent' ? agent.token : env.MANTIS_OWNER_TOKEN;
     const response = await api(path, input, bearer);
-    memoryReceipts.push({ path, input, changed: { ...input, ...changed }, response, role });
+    memoryReceipts.push({ path, input, ...(changed && { changed: { ...input, ...changed } }), response, role });
     return response;
   };
   const originalMemory = { ...activeMemory, body: 'Original memory version' };
@@ -471,6 +471,9 @@ try {
   await memoryCommand('/memory/delete', { ...deletedMemory, expected_version: 1, request_id: 'cutover-delete-memory' },
     { expected_version: 2 }, 'agent');
   await api('/memory', { ...privateMemory, body: 'Cutover memory beacon private' }, agent.token);
+  if (!previousBinary) {
+    await memoryCommand('/memory/search/rebuild', { project: 'demo', request_id: 'source-memory-index-rebuild' });
+  }
   const deletedOwnerMemory = { ...privateMemory, key: 'cutover-owner-deleted' };
   await api('/memory', { ...deletedOwnerMemory, body: 'Retired Owner notes' });
   await memoryCommand('/memory/delete', { ...deletedOwnerMemory, expected_version: 1, request_id: 'cutover-delete-owner-memory' },
@@ -1212,7 +1215,7 @@ try {
       for (const { draft, meta } of sourceDocumentWrites) {
         assert.deepEqual(await request('/documents', draft), meta);
       }
-      for (const check of memoryReceipts.filter(({ path }) => path === '/memory' || path === '/knowledge/retention')) {
+      for (const check of memoryReceipts.filter(({ path }) => ['/memory', '/memory/search/rebuild', '/knowledge/retention'].includes(path))) {
         assert.deepEqual(await request(check.path, check.input), check.response);
         if (check.path === '/knowledge/retention') {
           assert.equal((await request(check.path, check.changed, undefined, 409)).code, 'CONFLICT');
@@ -1456,7 +1459,24 @@ try {
       const retentionReceipt = await request('/knowledge/retention', retention);
       assert.deepEqual(retentionReceipt, { project: evidenceProject, applied: true, file_versions: 0, graph_objects: 0 });
       nativeFileConflict = { project: evidenceProject, conflict_id: syncReceipt.conflict_id };
+      const rebuildInput = { project: evidenceProject, request_id: 'native-memory-search-rebuild' };
+      const searchEffects = () => sql(`SELECT
+        (SELECT count(*) FROM mantis.memory_search_projection WHERE project_id='${evidenceProject}'),
+        (SELECT count(*) FROM mantis.memory_search_outbox WHERE project_id='${evidenceProject}'),
+        (SELECT count(*) FROM mantis.project_events WHERE project_id='${evidenceProject}' AND kind='memory_search_rebuilt')`);
+      await sql(`DELETE FROM mantis.memory_search_projection WHERE project_id='${evidenceProject}'`);
+      const beforeRebuild = await searchEffects();
+      await sql(`ALTER TABLE mantis.command_receipts ADD CONSTRAINT fixture_reject_search_rebuild CHECK (request_id <> 'native-memory-search-rebuild') NOT VALID`);
+      try {
+        await request('/memory/search/rebuild', rebuildInput, undefined, 500);
+        assert.equal(await searchEffects(), beforeRebuild, 'an unrecorded rebuild must roll back projection, outbox and audit together');
+      } finally {
+        await sql('ALTER TABLE mantis.command_receipts DROP CONSTRAINT fixture_reject_search_rebuild');
+      }
+      const rebuildReceipt = await request('/memory/search/rebuild', rebuildInput);
+      assert.ok(rebuildReceipt.indexed > 0);
       nativeMemoryReceipts = [
+        { path: '/memory/search/rebuild', input: rebuildInput, saved: rebuildReceipt },
         { path: '/memory', input: initialMemory, saved: initialMemoryReceipt, changed: { body: 'Changed PostgreSQL memory' } },
         { path: '/memory/delete', input: deletion, token: evidenceAgent.token, saved: deletionReceipt, changed: { expected_version: 2 } },
         { path: '/memory/files', input: nativeBackup, saved: nativeBackupReceipt, changed: { content: 'Different native instructions' } },
@@ -1993,11 +2013,15 @@ try {
       await request('/memory/search', { project: evidenceProject, text: 'native return beacon' }, scopedMemoryReader.token, 403);
       for (const check of memoryReceipts) {
         assert.deepEqual(await request(check.path, check.input, memoryToken(check.role)), check.response);
-        assert.equal((await request(check.path, check.changed, memoryToken(check.role), 409)).code, 'CONFLICT');
+        if (check.changed) {
+          assert.equal((await request(check.path, check.changed, memoryToken(check.role), 409)).code, 'CONFLICT');
+        }
       }
       for (const check of nativeMemoryReceipts) {
         assert.deepEqual(await request(check.path, check.input, check.token), check.saved);
-        assert.equal((await request(check.path, { ...check.input, ...check.changed }, check.token, 409)).code, 'CONFLICT');
+        if (check.changed) {
+          assert.equal((await request(check.path, { ...check.input, ...check.changed }, check.token, 409)).code, 'CONFLICT');
+        }
       }
       if (!previousBinary) {
         assert.deepEqual(await request(branchEndpoint, originalObservation), originalBranchReceipt);
@@ -2397,6 +2421,7 @@ try {
     console.log(`PostgreSQL TLS return staged ${returnStage.copied.tasks} tasks, ${returnStage.copied.writeback_receipts} writeback receipts and ${returnStage.copied.events} task events in fenced SQLite. PostgreSQL resumed at the next epoch.`);
     console.log(`SQLite verified ${returnStage.copied.documents} document revisions, ${returnStage.copied.bundle_imports} plan candidates, ${returnStage.copied.bundle_stages} stages and ${returnStage.copied.bundle_stage_files} segmented files.`);
     console.log(`SQLite checked ${returnStage.copied.repository_graph_snapshots} graph snapshots and ${returnStage.copied.repository_graph_targets} branch pointers after return staging.`);
+    console.log('PostgreSQL rolled back the index rebuild with its receipt and activated SQLite replayed the original report.');
     console.log(`SQLite verified ${returnStage.copied.memories} memory revisions, ${returnStage.copied.memory_tombstones} tombstones, ${returnStage.copied.memory_file_sync_conflicts} file conflicts, ${returnStage.copied.memory_file_retention_pins} pins and ${returnStage.copied.memory_command_receipts} memory receipts.`);
     console.log(`SQLite verified ${returnStage.copied.rule_sets} rule sets with ${returnStage.copied.rule_set_releases} releases and ${returnStage.copied.dispatches} settled Runner attempts.`);
     console.log(`SQLite replayed ${returnStage.copied.task_detail_command_receipts} original task detail command receipts without appending events.`);

@@ -75,26 +75,37 @@ func (s *Store) withMemorySearchCandidates(query bson.D, p projectID, f storage.
 
 // RebuildRuntimeMemorySearch restores all current shared projections under the Owner's project fence.
 func (s *Store) RebuildRuntimeMemorySearch(ctx context.Context, key storage.ProjectKey, token string) (storage.MemorySearchIndexReport, error) {
+	return s.RebuildRuntimeMemorySearchWithReceipt(ctx, key, token, "")
+}
+
+func (s *Store) RebuildRuntimeMemorySearchWithReceipt(ctx context.Context, key storage.ProjectKey, token, request string) (storage.MemorySearchIndexReport, error) {
 	var zero storage.MemorySearchIndexReport
 	if !validProjectKey(key) {
 		return zero, fault("VALIDATION", "A valid project is required.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(key), "", func(ctx context.Context) (storage.MemorySearchIndexReport, error) {
+	in := storage.MemorySearchRebuild{Project: key.Project, RequestID: request}
+	return runTenantMutation(ctx, s, keyForProject(key), request, func(ctx context.Context) (storage.MemorySearchIndexReport, error) {
 		actor, p, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
 			return zero, err
 		}
-		if err := s.usePlanContentKey(ctx, p.ID); err != nil {
-			return zero, err
-		}
-		secret, err := s.memorySearchKey(p.ID)
-		if err != nil {
-			return zero, err
-		}
-		defer clear(secret.Secret)
-		indexed, err := s.rebuildMemoryHeads(ctx, p.ID, actor, secret)
-		return storage.MemorySearchIndexReport{Project: key.Project, Generation: p.EventCursor, Indexed: indexed}, err
+		return in.Record(ctx, credentialReceipts{s, key.Tenant}, func() (storage.MemorySearchIndexReport, error) {
+			secret, err := s.memorySearchKey(p.ID)
+			if err != nil {
+				return zero, err
+			}
+			defer clear(secret.Secret)
+			if err := s.verifyRegisteredContentKeys(ctx, planContentKeyCollection, planContentNamespace(p.ID), p.ID); err != nil {
+				return zero, err
+			}
+			indexed, err := s.rebuildMemoryHeads(ctx, p.ID, actor, secret)
+			report := storage.MemorySearchIndexReport{Project: key.Project, Generation: p.EventCursor, Indexed: indexed}
+			if err == nil && request != "" {
+				err = s.appendLeaseEvent(ctx, &p, "", actor.ID, storage.MemorySearchRebuiltEvent, "")
+			}
+			return report, err
+		})
 	})
 }
 

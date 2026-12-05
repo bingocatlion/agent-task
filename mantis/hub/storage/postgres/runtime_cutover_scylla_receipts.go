@@ -75,6 +75,11 @@ func scyllaStageReceipts(image storage.RuntimeArchive) ([]storage.CutoverTable, 
 		return nil, err
 	}
 	for _, prior := range image.KnowledgeReceipts {
+		if prior.Kind == storage.MemorySearchRebuildKind {
+			if err := storage.ValidateMemorySearchRebuildReceipt(prior.CommandKey, prior.Receipt); err != nil {
+				return nil, err
+			}
+		}
 		knowledge = append(knowledge, scyllaReceiptRow(image.Tenant, prior.CommandKey, prior.Receipt))
 	}
 	tables := []storage.CutoverTable{

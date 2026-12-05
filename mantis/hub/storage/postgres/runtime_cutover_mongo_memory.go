@@ -28,6 +28,11 @@ func mongoStageMemoryReceipts(image storage.RuntimeArchive) (mongoStageProjectio
 		switch receipt.Kind {
 		case storage.DocumentWriteKind, "memory-file-sync", "memory-file-resolve", storage.MemoryFilePinKind, storage.MemoryFileRetentionKind, storage.KnowledgeRetentionKind:
 			continue
+		case storage.MemorySearchRebuildKind:
+			if err := storage.ValidateMemorySearchRebuildReceipt(receipt.CommandKey, receipt.Receipt); err != nil {
+				return mongoStageProjection{}, err
+			}
+			rows = append(rows, scyllaReceiptRow(image.Tenant, receipt.CommandKey, receipt.Receipt))
 		case storage.MemoryWriteKind, "memory-delete":
 			if len(image.MemoryTables) == 0 || receipt.Receipt.CredentialFingerprint != "" {
 				return mongoStageProjection{}, errors.New("invalid MongoDB memory receipt projection")

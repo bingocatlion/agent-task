@@ -128,15 +128,21 @@ func (rows *mongoArchiveRows) projectMemoryReceipts(ctx context.Context, image *
 		prior := rows.memoryReceipts[id]
 		_, project := rows.projects[id.Scope]
 		_, principal := rows.agents[agentID{Tenant: rows.tenant, Actor: id.Principal}]
-		if !project || !(principal || id.Principal == "@owner" && id.Kind == storage.MemoryWriteKind) ||
-			!identifier.MatchString(id.Request) || !archiveDigest(prior.Fingerprint) || prior.Count != 1 || prior.CredentialFingerprint != "" {
+		ownerReceipt := id.Principal == "@owner" && (id.Kind == storage.MemoryWriteKind || id.Kind == storage.MemorySearchRebuildKind)
+		if !project || !(principal || ownerReceipt) || !identifier.MatchString(id.Request) ||
+			!archiveDigest(prior.Fingerprint) || prior.Count != 1 || prior.CredentialFingerprint != "" {
 			return errors.New("MongoDB archive memory receipt has invalid coordinates")
 		}
-		if id.Kind == memoryDeleteKind {
+		switch id.Kind {
+		case storage.MemorySearchRebuildKind:
+			if err := storage.ValidateMemorySearchRebuildReceipt(fileReceiptKey(id), storage.Receipt{Fingerprint: prior.Fingerprint, Body: prior.Body}); err != nil {
+				return err
+			}
+		case memoryDeleteKind:
 			if !rows.validMemoryDeleteReceipt(id, prior.Body) {
 				return errors.New("MongoDB archive memory deletion receipt does not match its retirement boundary")
 			}
-		} else {
+		case storage.MemoryWriteKind:
 			if !writes.matches(id, prior.Body) {
 				return errors.New("MongoDB archive memory write receipt has invalid revision metadata")
 			}

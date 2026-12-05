@@ -222,7 +222,7 @@ func registerHubTools(s *Store) *mcpRegistry {
 	tool(srv, ownerTool, "memory_file_pin", "Set whether an exact file revision is protected from retention cleanup.", s.PinMemoryFile)
 	tool(srv, ownerTool, "prune_memory_files", "Preview or prune expired workspace file revisions.", s.RetainMemoryFiles)
 	tool(srv, ownerTool, "prune_project_knowledge", "Preview retention cleanup or explicitly apply it to an authorized project.", s.RetainKnowledge)
-	tool(srv, ownerTool, "rebuild_memory_search", "Rebuild the local memory search projection from authorized project revisions.", s.RebuildMemorySearch)
+	tool(srv, ownerTool, "rebuild_memory_search", "Rebuild the local memory search projection from authorized project revisions. Reuse request_id to recover the completed rebuild report.", s.RebuildMemorySearch)
 	tool(srv, ownerTool, "memory_file_head", "Read the current memory file version, digest and deletion state.", s.GetMemoryFileHead)
 	tool(srv, ownerTool, "memory_file_sync", "Publish a memory file against its observed version or stage it for conflict review.", s.SyncMemoryFile)
 	tool(srv, ownerTool, "memory_file_conflicts", "List pending memory file conflicts for Owner review.", s.ListMemoryFileConflicts)

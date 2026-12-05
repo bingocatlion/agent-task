@@ -606,6 +606,19 @@ try {
     assert.deepEqual(duplicate, first);
     assert.equal((await at(1, a.token)('/memory', { ...body, body: 'Changed guidance' }, 409)).code, 'CONFLICT');
     assert.equal((await at(1, reader.token)('/memory', body, 403)).code, 'FORBIDDEN');
+    const rebuild = { project, request_id: 'memory-search-rebuild-1' };
+    const indexRoute = '/memory/search/rebuild';
+    const rebuilt = await dropCommittedResponse(indexRoute, owner, rebuild);
+    assert.equal(rebuilt.project, project);
+    assert.equal(rebuilt.indexed, 1);
+    assert.equal((await at(1, a.token)(indexRoute, rebuild, 403)).code, 'FORBIDDEN');
+    await at(1, a.token)('/memory', { ...body, key: 'bugfix/another', request_id: 'distinct-key' });
+    const recoveredIndex = await at(1)(indexRoute, rebuild);
+    assert.deepEqual(recoveredIndex, rebuilt, 'a rebuild retry must return the completed original report');
+    const nextIndex = await at(1)(indexRoute, { ...rebuild, request_id: 'memory-search-rebuild-2' });
+    assert.equal(nextIndex.indexed, 2, 'a fresh rebuild must observe the new memory');
+    const rebuildEvents = await at(1)(`/projects/${project}/events`);
+    assert.equal(rebuildEvents.items.filter(event => event.kind === 'memory_search_rebuilt').length, 2);
     const newer = { ...body, expected_version: 1, body: 'Updated repair guidance', request_id: 'memory-2' };
     assert.equal((await at(1, a.token)('/memory', newer)).version, 2);
     assert.deepEqual(await at(0, a.token)('/memory', body), first);
@@ -628,7 +641,7 @@ try {
     await at(0, a.token)('/tasks/resume', { project, task_id: target.id, recovery_token: ticket.recovery_token });
     assert.equal((await at(1, a.token)('/memory', taskMemory, 409)).code, 'LEASE_LOST');
     const events = await at(1)('/projects/' + project + '/events?after=0');
-    assert.equal(events.items.filter(event => event.kind === 'memory_saved').length, 4);
+    assert.equal(events.items.filter(event => event.kind === 'memory_saved').length, 5);
     await at(0)('/agents/' + a.agent_id, undefined, 200, 'DELETE');
     assert.equal((await at(1, a.token)('/memory', newer, 401)).code, 'UNAUTHORIZED');
 

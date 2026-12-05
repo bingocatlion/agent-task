@@ -536,6 +536,8 @@ SQLite 与 PostgreSQL SQL 024 共用 `POST /memory/files/retention`、MCP `prune
 
 团队版可用 `prune-knowledge` 预览文件和图谱清理，加 `-apply` 才执行。图谱清理只处理项目绑定目录中超过保护期且无快照引用的对象。实际清理遇到活跃图谱读取、发布或备份时返回 409。参与操作的 Hub 与 PostgreSQL 备份程序需使用支持同一维护锁的版本。 [图谱清理验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-图谱清理与备份协调)
 
+四库的重建入口接受可选的 `request_id`。CLI 用 `-index-request-id`。响应断连时，Owner 复用原 ID 取回首次报告。要按当前记忆重建，使用新请求 ID。 [搜索重建回执](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#记忆搜索索引重建回执)
+
 PostgreSQL SQL 025 会为项目及任务记忆保存持久摘要索引。常规搜索会按批追赶已提交变更。Owner 可通过 `memory-index-rebuild`、REST `POST /memory/search/rebuild` 或 MCP `rebuild_memory_search` 重建项目投影。私有记忆继续按 Agent 作用域读取，缺失或不兼容的索引会回退到授权正文匹配。 [持久检索验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-025-持久记忆检索与重建)
 
 PostgreSQL SQL 026 支持 Owner 保存规则集草稿、发布冻结修订，并为项目或仓库配置固定或跟随版本。Agent 通过 `POST /rules/resolve`、MCP `get_rules`、项目规则资源或 `mantis-hub rules-get` 读取授权规则。领单、续租与 `hub-resume` 可比较同一任务及客户端以前的规则摘要。 [团队规则验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-026-团队规则发布与生效)
@@ -649,7 +651,7 @@ mantis-hub memory-sync -project demo -machine shared-dev -dir /path/to/workspace
 SQLite 中，项目与任务记忆可用进程内 FTS5 检索。提交新正文或软删除后，各 Hub 在下次相关查询追上提交代次。Owner 可用 CLI 或 MCP `rebuild_memory_search` 重建当前 Hub 的项目投影。
 
 ```sh
-mantis-hub memory-index-rebuild -project demo
+mantis-hub memory-index-rebuild -project demo -index-request-id rebuild-001
 mantis-hub prune-knowledge -project demo
 mantis-hub prune-knowledge -project demo -apply
 ```

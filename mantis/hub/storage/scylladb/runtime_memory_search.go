@@ -89,49 +89,73 @@ func (query memorySearchQuery) candidate(ctx context.Context, view Snapshot, ref
 
 // RebuildRuntimeMemorySearch derives the directory and shared search entries from one verified root.
 func (s *TenantStore) RebuildRuntimeMemorySearch(ctx context.Context, key storage.ProjectKey, bearer string) (storage.MemorySearchIndexReport, error) {
+	return s.RebuildRuntimeMemorySearchWithReceipt(ctx, key, bearer, "")
+}
+
+func (s *TenantStore) RebuildRuntimeMemorySearchWithReceipt(ctx context.Context, key storage.ProjectKey, bearer, request string) (storage.MemorySearchIndexReport, error) {
 	var empty storage.MemorySearchIndexReport
 	if !validProject(key) {
 		return empty, runtimeFault("VALIDATION", "A valid project is required.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.MemorySearchIndexReport, error) {
+	in := storage.MemorySearchRebuild{Project: key.Project, RequestID: request}
+	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.MemorySearchIndexReport, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, bearer)
 		if err != nil {
 			return empty, err
 		}
-		if err := s.requireKnowledgeKeys(); err != nil {
-			return empty, err
-		}
-		entries, err := readLegacyMemoryCatalog(ctx, tx.snapshot, key.Project)
-		if err != nil {
-			return empty, err
-		}
-		secret, err := s.contentKeys.MemorySearchKey(key.Tenant, key.Project)
-		if err != nil {
-			return empty, err
-		}
-		defer clear(secret)
-		active, tag := s.contentKeys.ActiveID(), contentRef(secret)
-		report := storage.MemorySearchIndexReport{Project: project.ID, Generation: project.Cursor}
-		for _, entry := range entries {
-			if !searchableMemory(entry.Ref.Scope) {
-				continue
+		return in.Record(ctx, knowledgeReceipts{tx}, func() (storage.MemorySearchIndexReport, error) {
+			report, err := s.rebuildRuntimeMemorySearch(ctx, tx, &project)
+			if err == nil && request != "" {
+				err = tx.event(&project, storage.RuntimeProjectEvent{Actor: runtimeOwner,
+					Kind: storage.MemorySearchRebuiltEvent, At: tx.snapshot.observedTime()})
 			}
-			row, err := s.readCatalogMemory(ctx, tx.snapshot, entry)
 			if err != nil {
 				return empty, err
 			}
-			projection := memorySearchProjectionFor(secret, active, tag, row.Body, row.Version)
-			if err := tx.put(memorySearchKey(entry.Ref), projection); err != nil {
-				return empty, err
-			}
-			if projection.Complete {
-				report.Indexed++
-			}
+			return report, tx.put("project/"+project.ID, project)
+		})
+	})
+	if request != "" {
+		err = reconcileRequestMutation(request, err, "")
+	}
+	return out, err
+}
+
+func (s *TenantStore) rebuildRuntimeMemorySearch(ctx context.Context, tx *runtimeMutation, project *runtimeProject) (storage.MemorySearchIndexReport, error) {
+	var empty storage.MemorySearchIndexReport
+	if err := s.requireKnowledgeKeys(); err != nil {
+		return empty, err
+	}
+	entries, err := readLegacyMemoryCatalog(ctx, tx.snapshot, project.ID)
+	if err != nil {
+		return empty, err
+	}
+	secret, err := s.contentKeys.MemorySearchKey(tx.snapshot.tenant, project.ID)
+	if err != nil {
+		return empty, err
+	}
+	defer clear(secret)
+	active, tag := s.contentKeys.ActiveID(), contentRef(secret)
+	report := storage.MemorySearchIndexReport{Project: project.ID, Generation: project.Cursor}
+	for _, entry := range entries {
+		if !searchableMemory(entry.Ref.Scope) {
+			continue
 		}
-		if err := tx.replaceMemoryCatalog(ctx, &project, entries); err != nil {
+		row, err := s.readCatalogMemory(ctx, tx.snapshot, entry)
+		if err != nil {
 			return empty, err
 		}
-		return report, tx.put("project/"+project.ID, project)
-	})
+		projection := memorySearchProjectionFor(secret, active, tag, row.Body, row.Version)
+		if err := tx.put(memorySearchKey(entry.Ref), projection); err != nil {
+			return empty, err
+		}
+		if projection.Complete {
+			report.Indexed++
+		}
+	}
+	if err := tx.replaceMemoryCatalog(ctx, project, entries); err != nil {
+		return empty, err
+	}
+	return report, nil
 }

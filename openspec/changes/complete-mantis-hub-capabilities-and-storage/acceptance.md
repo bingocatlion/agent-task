@@ -5714,3 +5714,15 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 - 四库合同合计 28 通过、0 失败、0 跳过。SQLite 和 PostgreSQL 使用同机双 Hub。MongoDB 使用同机三成员 TLS 副本集，切主后运行。ScyllaDB 使用同机单节点。ScyllaDB 继续沿用 CQL 4，无新增数据库迁移版本。
 
 复现入口为 `e2e/mantis/storage-contract.mjs`、`TestScyllaApprovalRequiresOwnerAndOriginalProofAcrossHubHandlers`、`TestScyllaApprovalPublishesClaimAndRecoversUnknownCAS`、`TestScyllaRegistrationExpiryClosesOnlyUnclaimedApplications` 和 `TestLiveScyllaPostgresTransfersProtectedKnowledge`。2.2、2.3 的其他写命令和通知验收继续跟踪。
+
+## 记忆搜索索引重建回执
+
+2026-12-05（北京时间）。SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的 Owner 可在 REST 和 MCP 请求传入 `request_id`。CLI 使用 `memory-index-rebuild -index-request-id`。项目、命令类型和请求 ID 构成回执坐标。首次重建提交后，同一请求返回原代次和索引计数。新请求重建当前投影。
+
+- 双 Hub 合同在重建提交后丢弃响应，再写入一条新记忆。另一 Hub 取回原报告并拒绝成员执行重建。新请求返回新计数。项目事件只记录两次实际重建。
+- SQLite 用 CLI 提交，REST 和 MCP 取回原报告。使用新的 ID 后，报告计入后来添加的记忆。非法请求 ID 返回 `VALIDATION`。
+- PostgreSQL 在回执写入时注入约束失败。查询确认投影、待处理搜索队列和审计事件与失败前一致。解除故障后重新提交成功。
+- SQLite 与 PostgreSQL 往返保存原报告。ScyllaDB 冻结到 PostgreSQL 后，旧键取回原报告，新键重建目标索引。MongoDB 与 PostgreSQL 往返保存空项目的两份原报告，重试不再增加项目游标。
+- SQLite 维护每个连接的 FTS 投影。其他引擎维护项目投影。迁移保留报告，目标继续按本库规则维护检索数据。四库沿用现有迁移版本。
+
+复现入口为 `e2e/mantis/storage-contract.mjs`、`e2e/mantis/postgres-cutover.mjs`、`e2e/mantis/mongodb-tls-fault.mjs` 和 `TestLiveScyllaPostgresTransfersProtectedKnowledge`。OpenSpec 2.2 和 2.3 继续跟踪其余命令和实际企业通知。

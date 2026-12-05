@@ -60,7 +60,11 @@ func (k *archivedKnowledge) addKnowledgeReceipt(coordinate string, body []byte) 
 		if err := storage.ValidateMemoryFileRetentionReceipt(command, receipt); err != nil {
 			return ErrNodeIntegrity
 		}
-	case "knowledge-retention":
+	case storage.MemorySearchRebuildKind:
+		if err := storage.ValidateMemorySearchRebuildReceipt(command, receipt); err != nil {
+			return ErrNodeIntegrity
+		}
+	case storage.KnowledgeRetentionKind:
 		if command.Principal != "@owner" {
 			return ErrNodeIntegrity
 		}

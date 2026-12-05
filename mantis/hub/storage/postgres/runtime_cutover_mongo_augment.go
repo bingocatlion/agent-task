@@ -66,9 +66,9 @@ func (s *Schema) augmentMongoStage(ctx context.Context, tx pgx.Tx, version int, 
 	previousMarkers := prior.Copied["memory_tombstones"]
 	previousMemoryReceipts := prior.Copied[mongoMemoryReceiptBatch]
 	_, hasSearch := prior.Copied["memory_search_projection"]
-	if previousMemory != 0 && (previousMemory != plan.memory.versions || previousMarkers != plan.memory.tombstones ||
-		previousMemoryReceipts != plan.memory.receipts || !hasSearch) ||
-		previousMemory == 0 && (previousMarkers != 0 || previousMemoryReceipts != 0 || hasSearch) {
+	if previousMemory != 0 && (previousMemory != plan.memory.versions || previousMarkers != plan.memory.tombstones || !hasSearch) ||
+		previousMemory == 0 && (previousMarkers != 0 || hasSearch) ||
+		previousMemoryReceipts != 0 && previousMemoryReceipts != plan.memory.receipts {
 		return storage.CutoverStage{}, coverageError
 	}
 	addMemory := plan.memory.versions > 0 && previousMemory == 0

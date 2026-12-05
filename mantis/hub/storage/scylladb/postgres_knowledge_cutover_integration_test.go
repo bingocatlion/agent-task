@@ -20,6 +20,11 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	_, keys := testGraphStorage(t)
 	source.contentKeys, peer.contentKeys = keys, keys
 	f := seedArchiveKnowledge(t, source)
+	const rebuildRequest = "move-memory-search-rebuild"
+	originalIndex, err := source.RebuildRuntimeMemorySearchWithReceipt(ctx, f.key, testOwnerBearer, rebuildRequest)
+	if err != nil || originalIndex.Indexed == 0 {
+		t.Fatalf("source rebuild did not create an index receipt: %v", err)
+	}
 	unpinned := false
 	historicalUnpin := storage.MemoryFilePin{MemoryFileRef: f.file, Pinned: &unpinned, RequestID: "move-file-unpin"}
 	historicalUnpin.Version = 2
@@ -298,7 +303,7 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	}
 	for table, expected := range map[string]int64{
 		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
-		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 11, "agent_token_activity": 1, "provisioning_receipts": 4,
+		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 12, "agent_token_activity": 1, "provisioning_receipts": 4,
 		"agent_enrollments": 4, "agent_registrations": 2, "scylla_registration_receipts": 4,
 		"rule_project_edit_receipts": 5, "rule_catalog_receipts": 2, "legacy_rule_publish_receipts": 1,
 	} {
@@ -537,6 +542,13 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	changedPin.Pinned = &pinned
 	_, err = target.PinRuntimeMemoryFileWithReceipt(ctx, f.key, testOwnerBearer, changedPin)
 	assertRuntimeFault(t, err, "CONFLICT")
+	recoveredIndex, err := target.RebuildRuntimeMemorySearchWithReceipt(ctx, f.key, testOwnerBearer, rebuildRequest)
+	assertSourceReplay(t, "memory search rebuild", recoveredIndex, originalIndex, err)
+	freshIndex, err := target.RebuildRuntimeMemorySearchWithReceipt(ctx, f.key, testOwnerBearer, "rebuild-search-after-activation")
+	if err != nil || freshIndex.Generation <= originalIndex.Generation {
+		t.Fatalf("fresh rebuild did not observe the activated project: %v", err)
+	}
+	t.Log("ScyllaDB memory search rebuild receipt survived PostgreSQL activation")
 	replayedCleanup, err := target.RetainRuntimeMemoryFiles(ctx, f.key, testOwnerBearer, fileCleanup)
 	assertSourceReplay(t, "original file-only cleanup", replayedCleanup, originalCleanup, err)
 	fileCleanup.Limit++

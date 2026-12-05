@@ -114,6 +114,7 @@ func command(ctx context.Context, name string, args []string) error {
 	keepFileVersions := flags.Int("file-keep-versions", 0, "Minimum retained file revisions per key (default 50)")
 	fileMaxAgeHours := flags.Int("file-max-age-hours", 0, "Maximum file revision age in hours (default 4320)")
 	blobMinAgeHours := flags.Int("blob-min-age-hours", 0, "Minimum age for an unreferenced graph object in hours (default 24)")
+	indexRequest := flags.String("index-request-id", "", "Stable request ID for retrying a memory search rebuild")
 	retentionRequest := flags.String("retention-request-id", "", "Stable cleanup request ID")
 	scope := flags.String("scope", "write", "Agent credential scope")
 	code := flags.String("code", "", "Single-use enrollment code; prefer MANTIS_ENROLL_CODE")
@@ -293,7 +294,7 @@ func command(ctx context.Context, name string, args []string) error {
 	case "memory-sync":
 		return syncWorkspaceMemory(ctx, c, *project, *machine, *dir, *stateDir, *watch)
 	case "memory-index-rebuild":
-		err = c.call(ctx, http.MethodPost, "/memory/search/rebuild", hub.MemorySearchRebuild{Project: *project}, &result)
+		err = c.call(ctx, http.MethodPost, "/memory/search/rebuild", hub.MemorySearchRebuild{Project: *project, RequestID: *indexRequest}, &result)
 	case "prune-memory-files":
 		err = c.call(ctx, http.MethodPost, "/memory/files/retention", hub.MemoryFileRetentionInput{Project: *project,
 			FileKeepVersions: *keepFileVersions, FileMaxAgeHours: *fileMaxAgeHours, Apply: *applyRetention, RequestID: *retentionRequest}, &result)

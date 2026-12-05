@@ -104,36 +104,59 @@ func projectMemorySearchBatch(ctx context.Context, tx pgx.Tx, key storage.Projec
 }
 
 func (s *Schema) RebuildRuntimeMemorySearch(ctx context.Context, key storage.ProjectKey, credential string) (storage.MemorySearchIndexReport, error) {
+	return s.RebuildRuntimeMemorySearchWithReceipt(ctx, key, credential, "")
+}
+
+func (s *Schema) RebuildRuntimeMemorySearchWithReceipt(ctx context.Context, key storage.ProjectKey, credential, request string) (storage.MemorySearchIndexReport, error) {
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	out := storage.MemorySearchIndexReport{Project: key.Project}
+	in := storage.MemorySearchRebuild{Project: key.Project, RequestID: request}
+	var out storage.MemorySearchIndexReport
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, _, err := lockReviewActor(ctx, tx, key, credential, true); err != nil {
-			return err
-		}
-		keys, err := s.runtimePlanKeys(ctx, tx, key, false)
+		actor, now, err := lockReviewActor(ctx, tx, key, credential, true)
 		if err != nil {
 			return err
 		}
-		secret, err := keys.keyring.MemorySearchKey(keys.scope, keys.project)
-		if err != nil {
-			return err
-		}
-		if err := resetMemorySearchQueue(ctx, tx, key); err != nil {
-			return err
-		}
-		for {
-			count, err := projectMemorySearchBatch(ctx, tx, key, keys, secret)
-			if err != nil {
-				return err
+		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, func() (storage.MemorySearchIndexReport, error) {
+			report, err := s.rebuildRuntimeMemorySearch(ctx, tx, key)
+			if err == nil && request != "" {
+				_, err = appendTaskEvent(ctx, tx, key, "", actor.id, storage.MemorySearchRebuiltEvent, "", now)
 			}
-			if count < memorySearchBatchSize {
-				break
-			}
-		}
-		return tx.QueryRow(ctx, `SELECT event_cursor,
-			(SELECT count(*) FROM mantis.memory_search_projection WHERE tenant_id=$1 AND project_id=$2 AND complete)
-			FROM mantis.projects WHERE tenant_id=$1 AND id=$2`, key.Tenant, key.Project).Scan(&out.Generation, &out.Indexed)
+			return report, err
+		})
+		return err
 	})
+	if err != nil {
+		return storage.MemorySearchIndexReport{}, keyedCommandError(request, err)
+	}
+	return out, nil
+}
+
+func (s *Schema) rebuildRuntimeMemorySearch(ctx context.Context, tx pgx.Tx, key storage.ProjectKey) (storage.MemorySearchIndexReport, error) {
+	out := storage.MemorySearchIndexReport{Project: key.Project}
+	keys, err := s.runtimePlanKeys(ctx, tx, key, false)
+	if err != nil {
+		return out, err
+	}
+	secret, err := keys.keyring.MemorySearchKey(keys.scope, keys.project)
+	if err != nil {
+		return out, err
+	}
+	defer clear(secret)
+	if err := resetMemorySearchQueue(ctx, tx, key); err != nil {
+		return out, err
+	}
+	for {
+		count, err := projectMemorySearchBatch(ctx, tx, key, keys, secret)
+		if err != nil {
+			return out, err
+		}
+		if count < memorySearchBatchSize {
+			break
+		}
+	}
+	err = tx.QueryRow(ctx, `SELECT event_cursor,
+		(SELECT count(*) FROM mantis.memory_search_projection WHERE tenant_id=$1 AND project_id=$2 AND complete)
+		FROM mantis.projects WHERE tenant_id=$1 AND id=$2`, key.Tenant, key.Project).Scan(&out.Generation, &out.Indexed)
 	return out, err
 }
 

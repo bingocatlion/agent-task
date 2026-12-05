@@ -122,5 +122,16 @@ func (s *PostgresRuntime) rebuildMemorySearch(ctx context.Context, actor Actor, 
 	if err := projectAccess(actor, in.Project); err != nil {
 		return MemorySearchIndexReport{}, err
 	}
-	return s.memorySearchIndex().RebuildRuntimeMemorySearch(ctx, s.projectKey(in.Project), actor.runtimeCredential)
+	key := s.projectKey(in.Project)
+	if in.RequestID == "" {
+		return s.memorySearchIndex().RebuildRuntimeMemorySearch(ctx, key, actor.runtimeCredential)
+	}
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return MemorySearchIndexReport{}, err
+	}
+	backend, ok := s.schema.(storage.RuntimeMemorySearchRebuildReceipts)
+	if !ok {
+		return MemorySearchIndexReport{}, fault("VALIDATION", "This storage adapter requires an unkeyed search index rebuild.")
+	}
+	return backend.RebuildRuntimeMemorySearchWithReceipt(ctx, key, actor.runtimeCredential, in.RequestID)
 }

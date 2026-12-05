@@ -120,11 +120,13 @@ func (s *Service) Sessions(ctx context.Context, bot domain.NotificationBot) ([]d
 
 var errNotificationExpired = errors.New("节点已无需人工处理")
 
+const notificationSendTimeout = 90 * time.Second
+
 func (s *Service) Send(ctx context.Context, bot domain.NotificationBot, targetID, content string) error {
 	return s.send(ctx, bot, targetID, content, nil)
 }
 func (s *Service) send(ctx context.Context, bot domain.NotificationBot, targetID, content string, beforeSend func() error, delivery ...domain.NotificationDelivery) error {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, notificationSendTimeout)
 	defer cancel()
 	if !bot.Enabled {
 		return errors.New("机器人已停用")
@@ -150,6 +152,9 @@ func (s *Service) send(ctx context.Context, bot domain.NotificationBot, targetID
 		if err := beforeSend(); err != nil {
 			return err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if len(delivery) > 0 && s.Interactions != nil {
 		if question := s.Interactions.NodeQuestion(delivery[0]); question != "" {
@@ -249,7 +254,7 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	now := time.Now().UTC()
-	item, err := s.Store.ClaimNotification(now, hex.EncodeToString(token))
+	item, err := s.Store.ClaimNotification(hex.EncodeToString(token))
 	if err != nil || item == nil {
 		return false, err
 	}

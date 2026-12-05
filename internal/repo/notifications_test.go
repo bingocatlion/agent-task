@@ -75,17 +75,17 @@ func TestNotificationOutboxAtomicAndIdempotent(t *testing.T) {
 		t.Fatal("cross-project enqueue")
 	}
 	// A stale lease owner cannot complete a reclaimed job.
-	first, err := s.ClaimNotification(time.Now().UTC(), "owner-1")
+	first, err := s.ClaimNotification("owner-1")
 	if err != nil || first == nil {
 		t.Fatal(err)
 	}
-	if row, err := s.ClaimNotification(time.Now().UTC(), "owner-2"); err != nil || row != nil {
+	if row, err := s.ClaimNotification("owner-2"); err != nil || row != nil {
 		t.Fatalf("concurrent claimant got row: %v", err)
 	}
 	if err = s.DB.Model(first).Update("lease_until", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.ClaimNotification(time.Now().UTC(), "owner-2")
+	second, err := s.ClaimNotification("owner-2")
 	if err != nil || second == nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestMySQLNotificationConcurrentClaims(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			row, err := s.ClaimNotification(time.Now().UTC(), fmt.Sprint(i))
+			row, err := s.ClaimNotification(fmt.Sprint(i))
 			if err != nil {
 				t.Errorf("claim: %v", err)
 			}
@@ -278,5 +278,38 @@ func TestRunHasNodeFailureEvent(t *testing.T) {
 		if got := runHasNodeFailureEvent(tc.events); got != tc.want {
 			t.Errorf("%s: runHasNodeFailureEvent = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestClaimNotificationUsesDatabaseTime(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	base := time.Date(2030, time.January, 2, 3, 4, 5, 0, time.UTC)
+	advance := pinDBClock(t, base.UnixMicro())
+	item := domain.NotificationDelivery{ID: "db-clock-delivery", Status: "pending", SourceType: domain.NotificationSourceHub,
+		CreatedAt: base, NextAttemptAt: base.Add(time.Second)}
+	if err := store.CreateNotificationDelivery(item); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := store.ClaimNotification("too-early"); err != nil || claimed != nil {
+		t.Fatalf("claim before database due time: %v (%v)", claimed, err)
+	}
+	advance(time.Second.Microseconds())
+	first, err := store.ClaimNotification("first")
+	if err != nil || first == nil || first.ID != item.ID || first.LeaseUntil == nil ||
+		!first.LeaseUntil.Equal(item.NextAttemptAt.Add(notificationClaimDuration)) {
+		t.Fatalf("lease did not start at database due time: %v (%v)", first, err)
+	}
+	advance((notificationClaimDuration - time.Microsecond).Microseconds())
+	if claimed, err := store.ClaimNotification("too-early-again"); err != nil || claimed != nil {
+		t.Fatalf("claimed a lease before database expiry: %v (%v)", claimed, err)
+	}
+	advance(1)
+	second, err := store.ClaimNotification("second")
+	if err != nil || second == nil || second.ID != item.ID || second.Attempts != 2 || second.LeaseToken == first.LeaseToken {
+		t.Fatalf("lease not reclaimed at database expiry: %v (%v)", second, err)
 	}
 }

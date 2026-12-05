@@ -92,6 +92,18 @@ func (r *NotificationsRepo) BeginNotificationPush(item domain.NotificationDelive
 			return err
 		}
 		updates := map[string]any{}
+		if row.SourceType == domain.NotificationSourceHub {
+			if row.LeaseUntil == nil || row.LeaseUntil.UnixMicro() <= now {
+				return ErrHubNoticeLease
+			}
+			// Reserve enough time for the provider call. Only the current,
+			// unexpired claim can extend its lease while stamping the intent.
+			until := time.UnixMicro(now).UTC().Add(notificationClaimDuration)
+			if row.LeaseUntil.Before(until) {
+				row.LeaseUntil = &until
+				updates["lease_until"] = until
+			}
+		}
 		if row.SendKey == "" {
 			row.SendKey = randomHex(16)
 			updates["send_key"] = row.SendKey

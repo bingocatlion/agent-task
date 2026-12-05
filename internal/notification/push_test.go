@@ -310,7 +310,7 @@ func TestPushOutcomesFollowChannelIdempotency(t *testing.T) {
 			bot = verifyTarget(t, svc, bot)
 			putPushRun(t, svc, bot, "run.succeeded")
 			// Claim and begin, then "crash" before the outcome is saved.
-			item, err := svc.Store.ClaimNotification(time.Now().UTC(), "crashed")
+			item, err := svc.Store.ClaimNotification("crashed")
 			if err != nil || item == nil {
 				t.Fatal(item, err)
 			}

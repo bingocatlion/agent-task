@@ -19,6 +19,7 @@ var (
 	ErrHubNoticeEvent    = errors.New("unsupported Hub notification event")
 	ErrHubNoticeTarget   = errors.New("Hub notification target is unavailable")
 	ErrHubNoticeConflict = errors.New("Hub notification event has different data for the same source cursor")
+	ErrHubNoticeLease    = errors.New("Hub notification lease expired before send")
 	hubNoticeCoordinate  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 )
 
@@ -132,7 +133,11 @@ func (r *NotificationsRepo) QueueHubEventNotice(ctx context.Context, platformPro
 		if !bot.Enabled || !bot.SecretConfigured || bot.Target == nil || bot.Target.ID == "" {
 			return ErrHubNoticeTarget
 		}
-		now := time.Now().UTC()
+		nowUS, err := r.dbNowUS(tx)
+		if err != nil {
+			return err
+		}
+		now := time.UnixMicro(nowUS).UTC()
 		delivery = domain.NotificationDelivery{
 			ID: deliveryID, ProjectID: platformProject, BotID: botID,
 			SourceType: domain.NotificationSourceHub, SourceID: notice.Source, SourceName: notice.Project,

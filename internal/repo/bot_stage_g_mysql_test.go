@@ -114,7 +114,7 @@ func TestMySQLStageGPushAndDrafts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim, err := s.ClaimNotification(time.Now().UTC().Add(time.Second), "mysql-target-change")
+	claim, err := s.ClaimNotification("mysql-target-change")
 	if err != nil || claim == nil || claim.ID != startedNotice.ID {
 		t.Fatalf("claim for the Hub notice failed: %v", err)
 	}
@@ -125,6 +125,17 @@ func TestMySQLStageGPushAndDrafts(t *testing.T) {
 		t.Fatalf("rejected intent changed the delivery: %v", err)
 	}
 	bindTarget("other", 2)
+	if err := s.DB.Model(&domain.NotificationDelivery{}).Where("id = ?", claim.ID).
+		Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.BeginNotificationPush(*claim); !errors.Is(err, ErrHubNoticeLease) {
+		t.Fatalf("an expired worker recorded Hub send intent: %v", err)
+	}
+	claim, err = s.ClaimNotification("mysql-notification-takeover")
+	if err != nil || claim == nil || claim.ID != startedNotice.ID || claim.Attempts != 2 {
+		t.Fatalf("replacement worker did not claim the same Hub notice: %v", err)
+	}
 	startedHub, _, _, err := s.BeginNotificationPush(*claim)
 	if err != nil {
 		t.Fatal(err)

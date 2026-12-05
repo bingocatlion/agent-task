@@ -66,7 +66,7 @@ func (f *nodeQuestionFixture) ask(runID, question string) {
 func (f *nodeQuestionFixture) question(runID string) domain.NotificationDelivery {
 	f.t.Helper()
 	for {
-		claimed, err := f.s.ClaimNotification(time.Now().UTC().Add(time.Second), "lease-"+runID)
+		claimed, err := f.s.ClaimNotification("lease-" + runID)
 		if err != nil || claimed == nil {
 			break
 		}

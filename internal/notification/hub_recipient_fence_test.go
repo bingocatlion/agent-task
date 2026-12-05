@@ -50,7 +50,7 @@ func TestHubDingTalkSendIntentRechecksRecipient(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			service, provider, bot, queued := queueHubDingTalkReview(t)
 			store := service.Store
-			claimed, err := store.ClaimNotification(time.Now().UTC(), "original-worker")
+			claimed, err := store.ClaimNotification("original-worker")
 			if err != nil || claimed == nil || claimed.ID != queued.ID {
 				t.Fatalf("claim review notification: %v", err)
 			}

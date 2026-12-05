@@ -36,6 +36,9 @@ func (s *Service) Push(ctx context.Context, bot domain.NotificationBot, msg Outb
 	}
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
+	if ctx.Err() != nil {
+		return SendResult{Outcome: NotDelivered, Code: "send_deadline", SafeDetail: "发送前已超时"}
+	}
 	return sender.Push(ctx, bot, Credential{Secret: secret}, msg)
 }
 

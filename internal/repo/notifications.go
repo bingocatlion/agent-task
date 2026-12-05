@@ -489,17 +489,25 @@ func (r *NotificationsRepo) NotificationDeliveries(projectID string) ([]domain.N
 	err := r.DB.Where("project_id = ?", projectID).Order("created_at desc").Limit(100).Find(&rows).Error
 	return rows, err
 }
-func (r *NotificationsRepo) ClaimNotification(now time.Time, token string) (*domain.NotificationDelivery, error) {
+
+const notificationClaimDuration = 2 * time.Minute
+
+func (r *NotificationsRepo) ClaimNotification(token string) (*domain.NotificationDelivery, error) {
 	var row domain.NotificationDelivery
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		q := tx.Where("(status = ? AND next_attempt_at <= ?) OR (status = ? AND lease_until < ?)", "pending", now, "sending", now).Order("created_at").Limit(1)
+		nowUS, err := r.dbNowUS(tx)
+		if err != nil {
+			return err
+		}
+		now := time.UnixMicro(nowUS).UTC()
+		q := tx.Where("(status = ? AND next_attempt_at <= ?) OR (status = ? AND lease_until <= ?)", "pending", now, "sending", now).Order("created_at").Limit(1)
 		if r.isMySQL() {
 			q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
 		}
 		if err := q.First(&row).Error; err != nil {
 			return err
 		}
-		until := now.Add(2 * time.Minute)
+		until := now.Add(notificationClaimDuration)
 		if row.ReportState == "pending" {
 			until = now.Add(5 * time.Minute)
 		}

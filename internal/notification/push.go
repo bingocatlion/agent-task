@@ -160,6 +160,12 @@ func (s *Service) processPush(ctx context.Context, item *domain.NotificationDeli
 			return stop("expired", err.Error())
 		}
 	}
+	if item.SourceType == domain.NotificationSourceHub {
+		// Start the provider budget before extending the lease in storage.
+		sendContext, cancel := context.WithTimeout(ctx, notificationSendTimeout)
+		defer cancel()
+		ctx = sendContext
+	}
 	begun, elapsed, resumed, err := s.Store.BeginNotificationPush(*item)
 	if errors.Is(err, repo.ErrHubNoticeTarget) {
 		return stop("target_unavailable", errHubNotificationTargetChanged.Error())

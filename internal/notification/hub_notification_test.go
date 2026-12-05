@@ -224,7 +224,7 @@ func TestHubEventNotice_StopsWithoutResending_WhenSendResultWasLost(t *testing.T
 		t.Fatal(err)
 	}
 	// Recover a worker whose lease expired after it stamped the send intent.
-	claimed, err := store.ClaimNotification(time.Now().UTC().Add(time.Second), "stopped-worker")
+	claimed, err := store.ClaimNotification("stopped-worker")
 	if err != nil || claimed == nil {
 		t.Fatalf("claim: %v (%v)", claimed, err)
 	}
@@ -277,7 +277,7 @@ func TestHubEventNotice_CannotBeginSendingAfterTargetSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := store.ClaimNotification(time.Now().UTC().Add(time.Second), "recipient-switch-worker")
+	claimed, err := store.ClaimNotification("recipient-switch-worker")
 	if err != nil || claimed == nil || claimed.ID != queued.ID {
 		t.Fatalf("claim did not return the queued notice: %v", err)
 	}
@@ -300,7 +300,7 @@ func TestHubEventNotice_ExpiredLeaseKeepsAnUnconfirmedReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := store.ClaimNotification(time.Now().UTC().Add(time.Second), "interrupted-old-worker")
+	claimed, err := store.ClaimNotification("interrupted-old-worker")
 	if err != nil || claimed == nil {
 		t.Fatalf("claim failed: %v", err)
 	}

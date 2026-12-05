@@ -111,13 +111,24 @@ func TestScyllaCredentialActivityRecoversLostObservationReply(t *testing.T) {
 	db, source, key, _ := runtimeFixture(t)
 	ctx := t.Context()
 	peer := &TenantStore{db: db}
-	db.loseCASReply = true
-	if _, err := source.ReportRuntimeIdentity(ctx, key.Tenant, testAgentBearer, storage.RuntimePresence{}); !errors.Is(err, ErrCommitUnknown) {
-		t.Fatalf("lost reply returned %v", err)
-	}
-	committed, err := db.readHead(ctx, key.Tenant)
+	before, err := db.readHead(ctx, key.Tenant)
 	if err != nil {
 		t.Fatal(err)
+	}
+	db.failBeforeCAS = true
+	if report, err := source.ReportRuntimeIdentity(ctx, key.Tenant, testAgentBearer, storage.RuntimePresence{}); err != nil || report.Actor.ID != "agent" {
+		t.Fatalf("unconfirmed optional observation blocked identity: %v", err)
+	}
+	if head, err := db.readHead(ctx, key.Tenant); err != nil || head != before {
+		t.Fatalf("identity fallback published an optional observation: %v", err)
+	}
+	db.loseCASReply = true
+	if report, err := source.ReportRuntimeIdentity(ctx, key.Tenant, testAgentBearer, storage.RuntimePresence{}); err != nil || report.Actor.ID != "agent" {
+		t.Fatalf("lost observation reply blocked identity: %v", err)
+	}
+	committed, err := db.readHead(ctx, key.Tenant)
+	if err != nil || committed.revision != before.revision+1 {
+		t.Fatalf("expected a single committed observation: %v", err)
 	}
 	if _, err := peer.ReportRuntimeIdentity(ctx, key.Tenant, testAgentBearer, storage.RuntimePresence{}); err != nil {
 		t.Fatal(err)
@@ -125,6 +136,25 @@ func TestScyllaCredentialActivityRecoversLostObservationReply(t *testing.T) {
 	replayed, err := db.readHead(ctx, key.Tenant)
 	if err != nil || replayed != committed {
 		t.Fatalf("identity retry replaced an already recorded observation: %v", err)
+	}
+}
+
+func TestScyllaIdentityRecoversOnlyConfirmedMetadata(t *testing.T) {
+	db, source, key, _ := runtimeFixture(t)
+	peer := &TenantStore{db: db}
+	ctx := t.Context()
+	presence := storage.RuntimePresence{Machine: "integration-machine", Model: "integration-model"}
+	db.failBeforeCAS = true
+	if report, err := source.ReportRuntimeIdentity(ctx, key.Tenant, testAgentBearer, presence); !errors.Is(err, ErrCommitUnknown) || report.Actor.ID != "" {
+		t.Fatalf("uncommitted metadata was acknowledged: %v", err)
+	}
+	db.loseCASReply = true
+	if report, err := source.ReportRuntimeIdentity(ctx, key.Tenant, testAgentBearer, presence); err != nil || report.Actor.ID != "agent" {
+		t.Fatalf("committed metadata reply could not be recovered: %v", err)
+	}
+	rows, err := peer.ListRuntimeAgents(ctx, key, testOwnerBearer)
+	if err != nil || len(rows) != 1 || rows[0].Machine != presence.Machine || rows[0].Model != presence.Model {
+		t.Fatalf("peer could not find the confirmed metadata: %+v (%v)", rows, err)
 	}
 }
 

@@ -31,8 +31,9 @@ func (s *TenantStore) ReportRuntimeIdentity(ctx context.Context, tenant, bearer 
 	}
 	out, err = s.commitRuntimeIdentity(ctx, tenant, key, presence)
 	var fault *storage.TaskClaimError
-	if errors.Is(err, ErrTenantWriteFrozen) || (errors.As(err, &fault) && fault.Code == "LEASE_LOST") {
-		// A failed optional write cannot shorten the credential's read lifetime.
+	if ctx.Err() == nil && (errors.Is(err, ErrCommitUnknown) || errors.Is(err, ErrTenantWriteFrozen) ||
+		(errors.As(err, &fault) && fault.Code == "LEASE_LOST")) {
+		// Recheck current authority without retrying the optional activity write.
 		out, _, err = s.readRuntimeIdentity(ctx, tenant, key, false)
 	}
 	return out, err
@@ -72,15 +73,28 @@ func (s *TenantStore) readRuntimeIdentity(ctx context.Context, tenant, key strin
 
 // commitRuntimeIdentity rechecks authority and the observation window after taking the write path.
 func (s *TenantStore) commitRuntimeIdentity(ctx context.Context, tenant, key string, presence storage.RuntimePresence) (storage.RuntimeIdentityReport, error) {
-	return runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (storage.RuntimeIdentityReport, error) {
+	updatesPresence := presence != (storage.RuntimePresence{})
+	return runRuntimeReconciledCommand(ctx, s, tenant, updatesPresence, func(tx *runtimeMutation, replayOnly bool) (storage.RuntimeIdentityReport, error) {
 		var empty storage.RuntimeIdentityReport
 		observation, err := readIdentityObservation(ctx, tx.snapshot, key)
 		if err != nil {
 			return empty, err
 		}
-		if presence != (storage.RuntimePresence{}) && !observation.actor.Owner {
+		if updatesPresence && !observation.actor.Owner {
 			if observation.actor.CredentialPolicy != "" {
 				return empty, runtimeFault("FORBIDDEN", "Updating machine details requires a project-wide credential.")
+			}
+			if replayOnly {
+				// The assignment is satisfied only while all supplied fields still match.
+				current, found, err := record[runtimePresence](ctx, tx.snapshot, "presence/"+observation.actor.ID)
+				if err != nil {
+					return empty, err
+				}
+				if !found || (presence.Machine != "" && presence.Machine != current.Machine) ||
+					(presence.Model != "" && presence.Model != current.Model) {
+					return empty, ErrCommitUnknown
+				}
+				return observation.report(ctx, tx.snapshot)
 			}
 			if !observation.token.Expires.After(observation.at.Add(leaseClockMargin)) {
 				return empty, runtimeFault("UNAUTHORIZED", "The Agent credential is expiring.")
@@ -89,7 +103,7 @@ func (s *TenantStore) commitRuntimeIdentity(ctx context.Context, tenant, key str
 				return empty, err
 			}
 		}
-		if observation.activityDue() {
+		if !replayOnly && observation.activityDue() {
 			observation.token.LastUsedAt = &observation.at
 			if err := tx.put(key, observation.token); err != nil {
 				return empty, err

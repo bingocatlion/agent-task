@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
+import { verifyMongoChecklist } from './mongo-checklist.mjs'
 import {seedRunnerCutover, startRunnerCutoverPlatform, verifyRunnerCutover} from './mongo-runner-cutover.mjs'
 
 assert.equal(process.argv.length, 4, 'Usage: node e2e/mantis/mongodb-tls-fault.mjs <mongod> <mantis-hub>')
@@ -3678,8 +3679,27 @@ try {
   for (const endpoint of [first, second]) {
     assert.ok((await read(endpoint, '/projects')).some(project => project.id === 'before-primary-change'))
   }
-  await verifyMongoWriteFreeze(first, second, boot, env, owner, (action, overrides = {}) =>
-    execFileSync(mongoInit, [action, ...addresses], {env: {...env, ...overrides}, encoding: 'utf8', timeout: 15_000}))
+  const fixtureAdmin = (action, overrides = {}) =>
+    execFileSync(mongoInit, [action, ...addresses], {env: {...env, ...overrides}, encoding: 'utf8', timeout: 15_000})
+  if (process.env.MANTIS_MONGO_RETURN_SEAL_ONLY !== '1') {
+    const checklistEnv = {...env, MANTIS_MONGODB_DATABASE: 'mantis_checklist_fixture'}
+    const checklistWriter = await boot('auto', 'mongo-checklist', 'mongodb', checklistEnv)
+    const checklistPeer = await boot('audit', 'mongo-checklist', 'mongodb', checklistEnv)
+    await verifyMongoChecklist(checklistWriter, checklistPeer, binary, work, checklistEnv, owner,
+      action => fixtureAdmin(action, {MANTIS_MONGODB_DATABASE: checklistEnv.MANTIS_MONGODB_DATABASE}))
+  }
+  if (process.env.MANTIS_MONGODB_VERIFY_REAL_RUNNER === '1') {
+    execFileSync('go', ['test', '-p', '1', '-count=1', '-timeout', '6m', '-run', '^TestMantisMongoDBDispatch$', '-v', './internal/runner'], {
+      cwd: root,
+      env: {...env, GIN_MODE: 'release', MANTIS_HUB_BIN: binary, MANTIS_MONGODB_DATABASE: 'mantis_runner_fixture',
+        MANTIS_MONGODB_VERIFY_REAL_RUNNER: '1'},
+      timeout: 390_000,
+      stdio: 'inherit',
+    })
+  }
+  if (process.env.MANTIS_MONGO_CHECKLIST_ONLY !== '1') {
+    await verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAdmin)
+  }
   execFileSync(process.execPath, ['e2e/mantis/storage-contract.mjs', '--endpoints', first, second], {
     env: {
       ...env,
@@ -3693,7 +3713,7 @@ try {
     timeout: 150_000,
     stdio: 'inherit',
   })
-  if (process.env.MANTIS_MONGO_RETURN_SEAL_ONLY !== '1') {
+  if (process.env.MANTIS_MONGO_RETURN_SEAL_ONLY !== '1' && process.env.MANTIS_MONGO_CHECKLIST_ONLY !== '1') {
     const backup = join(work, 'preflight-backup')
     const backupKey = join(work, 'preflight-key.json')
     writeFileSync(backupKey, JSON.stringify({active: 'preflight', keys: {preflight: randomBytes(32).toString('base64')}}), {mode: 0o600})

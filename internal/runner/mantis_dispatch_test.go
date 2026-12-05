@@ -401,6 +401,15 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		if err != nil {
 			t.Fatal(err)
 		}
+		if res.StatusCode != want {
+			var detail struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			}
+			_ = json.NewDecoder(res.Body).Decode(&detail)
+			_ = res.Body.Close()
+			t.Fatalf("unexpected Hub response for %s: HTTP %d (want %d), %s %s", endpoint, res.StatusCode, want, detail.Code, detail.Message)
+		}
 		var decodeErr error
 		if result != nil {
 			decodeErr = json.NewDecoder(res.Body).Decode(result)
@@ -408,8 +417,8 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		if err := res.Body.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if decodeErr != nil || res.StatusCode != want {
-			t.Fatalf("unexpected Hub response for %s: HTTP %d, %+v, %v", endpoint, res.StatusCode, result, decodeErr)
+		if decodeErr != nil {
+			t.Fatalf("decode Hub response for %s: %v", endpoint, decodeErr)
 		}
 	}
 	callHub := func(method, endpoint, token string, payload any, result any) {
@@ -751,6 +760,13 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 			t.Fatalf("manual task edit bypassed Runner control: %+v", rejected)
 		}
 	}
+	waitForRunnerCleanup := func() {
+		t.Helper()
+		waitFor(t, 10*time.Second, "Runner to acknowledge workspace cleanup for the settled run", func() bool {
+			cleanup, found := store.RunnerTask("rt-cleanup-" + receipt.RunID)
+			return found && cleanup.Action == domain.RunnerTaskActionCleanupRun && cleanup.Status == domain.RunnerTaskSuccess
+		})
+	}
 	if managed && late {
 		control := map[string]string{"project": "demo", "request_id": "physical-runner", "action": "release"}
 		var released struct {
@@ -759,6 +775,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		allowLateObservation.Store(false)
 		callHubStatus(http.StatusConflict, http.MethodPost, "/dispatches/reconcile", ownerKey, control, nil)
 		allowLateObservation.Store(true)
+		waitForRunnerCleanup()
 		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, control, &released)
 		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, control, &released)
 		var task struct {
@@ -772,6 +789,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		callHubStatus(http.StatusConflict, http.MethodPost, "/dispatches/reconcile", ownerKey, control, nil)
 	}
 	if restartCancel {
+		waitForRunnerCleanup()
 		retry := map[string]string{"project": "demo", "request_id": "physical-runner", "action": "retry"}
 		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, retry, &receipt)
 		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, retry, &receipt)

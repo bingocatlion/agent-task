@@ -65,6 +65,12 @@ func main() {
 		fmt.Println(awaitPrimary(ctx, replica, ""))
 	case "after-loss":
 		fmt.Println(awaitPrimary(ctx, replica, os.Getenv("MANTIS_FIXTURE_OLD_PRIMARY")))
+	case "start-claim-profile":
+		setClaimProfile(ctx, replica, 2)
+	case "stop-claim-profile":
+		setClaimProfile(ctx, replica, 0)
+	case "explain-profiled-claim":
+		explainProfiledClaim(ctx, replica)
 	case "change-fixture-receipt":
 		changeFixtureReceipt(ctx, replica, 1)
 	case "reset-fixture-receipt":
@@ -176,6 +182,99 @@ func main() {
 		changeReturnFixtureGrant(ctx, replica, os.Args[1] == "reset-fixture-mongo-return-grant")
 	default:
 		panic("unknown fixture action")
+	}
+}
+
+func setClaimProfile(ctx context.Context, client *mongo.Client, level int) {
+	db := checklistFixtureDatabase(client)
+	if err := db.RunCommand(ctx, bson.D{{Key: "profile", Value: level}}).Err(); err != nil {
+		panic(err)
+	}
+}
+
+func checklistFixtureDatabase(client *mongo.Client) *mongo.Database {
+	if os.Getenv("MANTIS_MONGODB_DATABASE") != "mantis_checklist_fixture" {
+		panic("claim profiling requires the isolated MongoDB checklist database")
+	}
+	return client.Database("mantis_checklist_fixture")
+}
+
+func explainProfiledClaim(ctx context.Context, client *mongo.Client) {
+	db := checklistFixtureDatabase(client)
+	filter := bson.D{{Key: "command.aggregate", Value: "tasks"}, {Key: "command.pipeline", Value: bson.D{{Key: "$exists", Value: true}}}}
+	var sample struct {
+		Command bson.Raw `bson:"command"`
+	}
+	if err := db.Collection("system.profile").FindOne(ctx, filter, options.FindOne().SetSort(bson.D{{Key: "ts", Value: -1}})).Decode(&sample); err != nil {
+		panic(err)
+	}
+	pipeline := sample.Command.Lookup("pipeline").Array()
+	queryStages, err := pipeline.Values()
+	if err != nil || len(queryStages) == 0 ||
+		queryStages[0].Document().Lookup("$match", "_id.project").StringValue() != "mongo-checklist" {
+		panic("profiled aggregate did not query the isolated checklist project")
+	}
+	stages := make(bson.A, 0, len(queryStages))
+	for _, stage := range queryStages {
+		stages = append(stages, stage.Document())
+	}
+	command := bson.D{{Key: "aggregate", Value: "tasks"}, {Key: "pipeline", Value: stages}, {Key: "cursor", Value: bson.D{}}}
+	var result bson.Raw
+	if err := db.RunCommand(ctx, bson.D{{Key: "explain", Value: command}, {Key: "verbosity", Value: "executionStats"}}).Decode(&result); err != nil {
+		panic(err)
+	}
+	query := result
+	if stages, ok := result.Lookup("stages").ArrayOK(); ok {
+		entries, err := stages.Values()
+		if err != nil {
+			panic(err)
+		}
+		for _, entry := range entries {
+			if cursor, ok := entry.Document().Lookup("$cursor").DocumentOK(); ok {
+				query = cursor
+				break
+			}
+		}
+	}
+	winning := query.Lookup("queryPlanner", "winningPlan").Document()
+	stats := query.Lookup("executionStats").Document()
+	report := struct {
+		Indexes           []string `json:"indexes"`
+		CollectionScan    bool     `json:"collection_scan"`
+		DocumentsExamined int64    `json:"documents_examined"`
+		KeysExamined      int64    `json:"keys_examined"`
+	}{Indexes: []string{}, DocumentsExamined: stats.Lookup("totalDocsExamined").AsInt64(), KeysExamined: stats.Lookup("totalKeysExamined").AsInt64()}
+	recordWinningPlan(bson.RawValue{Type: bson.TypeEmbeddedDocument, Value: winning}, &report.Indexes, &report.CollectionScan)
+	if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
+		panic(err)
+	}
+}
+
+func recordWinningPlan(value bson.RawValue, indexes *[]string, scan *bool) {
+	switch value.Type {
+	case bson.TypeEmbeddedDocument:
+		document := value.Document()
+		if stage, ok := document.Lookup("stage").StringValueOK(); ok && stage == "COLLSCAN" {
+			*scan = true
+		}
+		if name, ok := document.Lookup("indexName").StringValueOK(); ok {
+			*indexes = append(*indexes, name)
+		}
+		elements, err := document.Elements()
+		if err != nil {
+			panic(err)
+		}
+		for _, element := range elements {
+			recordWinningPlan(element.Value(), indexes, scan)
+		}
+	case bson.TypeArray:
+		children, err := value.Array().Values()
+		if err != nil {
+			panic(err)
+		}
+		for _, child := range children {
+			recordWinningPlan(child, indexes, scan)
+		}
 	}
 }
 

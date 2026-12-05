@@ -240,22 +240,23 @@
   - `db-probe` 已接入只读快照事务，离线复验 BSON 拓扑、连接参数、TLS 策略、脱敏和取消。仓库提供单成员及三成员选举夹具。见 [MongoDB 探测与夹具](acceptance.md#mongodb-拓扑探测与开发夹具)。
   - 真实 MongoDB 8.0.32 的单成员及同主机三成员副本集已验证拓扑、快照读取和写入。生产故障域及远程 TLS 继续验收。见 [MongoDB 规则管理与 Hub 启动接入](acceptance.md#mongodb-规则管理与-hub-启动接入)。
   - 原生 MongoDB 8.0.32 同机三成员启用强制 TLS 后，探测验证证书和快照事务，并拒绝明文、未受信 CA 和跳过校验。强制结束主节点后双 Hub 复验 7 项通过。见 [MongoDB TLS 主节点故障复验](acceptance.md#mongodb-tls-主节点故障复验)。
-- [ ] 6.2 实现集合、唯一索引、分页与提交模型。多文档事务维护相同业务事件、Token 栅栏和跨任务依赖。
+- [x] 6.2 实现集合、唯一索引、分页与提交模型。多文档事务维护相同业务事件、Token 栅栏和跨任务依赖。BSON 030 启动审计核对集合及唯一索引。切主后的双 Hub 合同核对 200 条分页上限、多项目游标、拒绝变更的事务边界和凭证栅栏。见 [MongoDB 领单索引与清单回写实测](acceptance.md#mongodb-领单索引与清单回写实测)。
+  - 同机三成员 TLS 副本集切主后，复验真实领单查询、未批准的依赖和真实 CLI 回写。候选查询仅检查 1 个索引键和 1 条文档，回写确认断连后按原请求重试，只写入获批复选框，项目事件未重复。见 [MongoDB 领单索引与清单回写实测](acceptance.md#mongodb-领单索引与清单回写实测)。
   - 原生适配器已有任务集合、项目游标索引、分条回执、Owner/Agent 授权与 Agent 停用，以及批量建单和有界事件分页。离线核对事务、请求重放、撤权写入边界及复合键。其余业务与真库合同继续推进。见 [MongoDB 任务提交](acceptance.md#mongodb-任务提交与项目事件)。
-  - 原生适配器接通指定领单、队列领单和有界租约回收。驱动模拟验证依赖、接力代次、重试上限、任务事件和加密回执。候选索引的真库执行计划待验收。见 [MongoDB 领单与租约回收](acceptance.md#mongodb-领单与租约回收)。
+  - 原生适配器接通指定领单、队列领单和有界租约回收。驱动模拟验证依赖、接力代次、重试上限、任务事件和加密回执。见 [MongoDB 领单与租约回收](acceptance.md#mongodb-领单与租约回收)。
   - 原生适配器接通续租与同 Agent 票据恢复。模拟验证进度节流、活动更新、旧代次拒绝、票据有效期、授权代次和凭证轮换。见 [MongoDB 续租与恢复票据](acceptance.md#mongodb-续租与恢复票据)。
   - 原生适配器接通检查点保存、最新版本读取及历史分页。驱动模拟核对租约、版本、事件、活动和回执同事务，以及项目读取隔离。见 [MongoDB 检查点与目录升级](acceptance.md#mongodb-检查点与目录升级)。
   - 原生适配器实现 `TaskLeases` 的交接与续领。驱动模拟核对待审修订、提交凭证来源、检查点、备注、事件、租约释放和资源权限。见 [MongoDB 交接与续领](acceptance.md#mongodb-交接与续领)。
   - 原生适配器接通单项与批量审核。模拟验证修订校验、自审拒绝、待回写登记、打回后返工优先权及下游提示。见 [MongoDB 审核与回写登记](acceptance.md#mongodb-审核与回写登记)。
-  - 原生适配器新增仓库绑定、清单导入、待回写查询、确认和冲突回报。真实本地文件配合驱动模拟验证只修改获批条目的勾选标记。真库回写闭环待验收。见 [MongoDB 清单导入与回写确认](acceptance.md#mongodb-清单导入与回写确认)。
+  - 原生适配器新增仓库绑定、清单导入、待回写查询、确认和冲突回报。驱动模拟覆盖回写构造和冲突回报。见 [MongoDB 清单导入与回写确认](acceptance.md#mongodb-清单导入与回写确认)。
   - 原生适配器新增凭证认证、可见项目、任务详情与恢复上下文、项目快照以及 Agent 状态。见 [MongoDB 运行时身份与任务查询](acceptance.md#mongodb-运行时身份与任务查询)。
   - 原生适配器新增独立凭证签发、主凭证轮换与续期、凭证查询与撤回，以及带版本的项目授权。见 [MongoDB 凭证生命周期与项目撤权](acceptance.md#mongodb-凭证生命周期与项目撤权)。
   - 原生适配器新增释放、备注、版本化元数据编辑、依赖变更及重排。见 [MongoDB 任务操作与依赖覆盖](acceptance.md#mongodb-任务操作与依赖覆盖)。
   - 原生适配器新增手动 Runner 绑定、占用、outbox、结果对账和 Owner 控制。见 [MongoDB Runner 派发与占用保护](acceptance.md#mongodb-runner-派发与占用保护)。
-  - 原生适配器接通自动派发策略、按项目游标发现候选和同事务预占。真库与 Runner 回传待验收。见 [MongoDB Runner 自动派发与策略核对](acceptance.md#mongodb-runner-自动派发与策略核对)。
+  - 原生适配器接通自动派发策略、按项目游标发现候选和同事务预占。MongoDB TLS 切主后以真实终端 Runner 通过成功、断回执、失败、取消、撤权、创建前封存和双 Hub 自动派发共七项。见 [MongoDB 真实 Runner 回传与撤权](acceptance.md#mongodb-真实-runner-回传与撤权)。
   - 原生适配器接通仓库分支清单和分支权限。按预期版本提交完整观测，并按当前授权过滤分支和默认分支。见 [MongoDB 仓库分支清单与权限](acceptance.md#mongodb-仓库分支清单与权限)。
   - 跨项目撤权同时吊销该项目凭证和仓库分支授权。重新授予项目后须显式重新授权分支。同机三成员 TLS 主节点故障后的双 Hub 通过共享合同。见 [项目授权与分支撤权](acceptance.md#项目授权与分支撤权)。
-  - 原生适配器接通图谱构建、快照发布、默认与指定分支状态及历史提交查询。真实副本集与共享卷待验收。见 [MongoDB 图谱发布与读取授权](acceptance.md#mongodb-图谱发布与读取授权)。
+  - 原生适配器接通图谱构建、快照发布、默认与指定分支状态及历史提交查询。真实副本集完成图谱往返及恢复。跨主机共享卷随 6.5 继续验收。见 [MongoDB 图谱迁移](acceptance.md#mongodb-代码图谱迁移)和[图谱回迁](acceptance.md#mongodb-回迁仓库图谱)。
   - 原生适配器接通直接邀请、待审注册、Owner 审批、凭证领取和批量过期。见 [MongoDB Agent 邀请与注册审批](acceptance.md#mongodb-agent-邀请与注册审批)。
   - 原生适配器接通分段暂存、文件验证、内联及分段预览和导入历史。见 [MongoDB OpenSpec 分段暂存与预览](acceptance.md#mongodb-openspec-分段暂存与预览)。
   - 原生适配器接通 Owner 显式应用、计划文档发布、版本查询与 Agent 持租约写入。见 [MongoDB OpenSpec 显式应用与文档版本](acceptance.md#mongodb-openspec-显式应用与文档版本)。
@@ -274,6 +275,7 @@
   - 原生适配器接通工作区规则确认、原请求重放、单工作区状态与项目总览。见 [MongoDB 工作区规则回执](acceptance.md#mongodb-工作区规则回执)。
   - 原生适配器接通权限过滤的规则管理视图。MongoDB 已接入团队 Hub 的 REST、MCP、租约回收、注册过期和 Runner 出站队列入口。HTTP 处理链使用驱动模拟验收，完整的真库合同由 6.5 跟踪。见 [MongoDB 规则管理与 Hub 启动接入](acceptance.md#mongodb-规则管理与-hub-启动接入)。
 - [ ] 6.3 实现 snapshot/majority、事务重试、未知提交对账及投影追赶。验证并发撤权和依赖变更。
+  - 真实 Runner 复验撤权后的迟到结果继续保存证据，平台尚有清理工作时保持占用，Owner 在平台确认后释放。清单回写夹具验证双 Hub 的依赖门禁和确认提交后断连重放。驱动层未知提交和投影追赶继续验收。见 [MongoDB 真实 Runner 回传与撤权](acceptance.md#mongodb-真实-runner-回传与撤权)。
   - 批量建单复用驱动事务重试，提交结果不明返回 `COMMIT_UNKNOWN`，原请求重试读取权威回执。离线复验回执写入失败触发中止及未知结果不返回未确认任务。真实并发与投影仍待验证。见 [MongoDB 任务提交](acceptance.md#mongodb-任务提交与项目事件)。
   - 领单沿用 `snapshot` 和 `majority`。驱动模拟验证提交应答未知、原租约及原空结果重放、异参冲突、旧代次拒绝，以及项目写入栅栏后再次核对凭证期限。见 [MongoDB 领单与租约回收](acceptance.md#mongodb-领单与租约回收)。
   - 带键心跳及票据消费可在模拟未知提交后按原输入重放。回执写入失败时心跳事务中止，已失去授权的身份无法读取原回执。真实副本集仍待验收。见 [MongoDB 续租与恢复票据](acceptance.md#mongodb-续租与恢复票据)。

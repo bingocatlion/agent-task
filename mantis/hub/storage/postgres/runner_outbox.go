@@ -4,6 +4,7 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -133,17 +134,21 @@ func (s *Schema) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDi
 	return s.observeRunnerDispatch(ctx, s.pool, ref, claim, in)
 }
 
-// observeRunnerDispatch commits the Runner result and reconciles an uncertain terminal commit by its digest.
+// observeRunnerDispatch reconciles an uncertain commit by its terminal evidence
+// digest or the marker for this individual progress observation.
 func (s *Schema) observeRunnerDispatch(ctx context.Context, writer transactionStarter, ref storage.RunnerDispatchRef,
 	claim string, in storage.RunnerObservation,
 ) (storage.Dispatch, error) {
 	if len(in.Evidence) > maxRunnerEvidence || !validTaskText(in.Evidence) {
 		return storage.Dispatch{}, claimFault("VALIDATION", "Invalid Runner evidence.")
 	}
-	var digest []byte
+	var digest, progressMarker []byte
 	if (storage.Dispatch{Status: in.Status}).Terminal() {
 		value := sha256.Sum256([]byte(in.Evidence))
 		digest = value[:]
+	} else {
+		value := sha256.Sum256([]byte(rand.Text()))
+		progressMarker = value[:]
 	}
 	var out storage.Dispatch
 	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
@@ -167,15 +172,53 @@ func (s *Schema) observeRunnerDispatch(ctx context.Context, writer transactionSt
 			return err
 		}
 		out, err = persistRunnerObservation(ctx, tx, ref, d, in, digest, authorized, now)
+		if err == nil && progressMarker != nil && out.Status == in.Status && out.RunID == in.RunID {
+			_, err = tx.Exec(ctx, `UPDATE mantis.runner_dispatch_outbox SET progress_observation_id=$4
+				WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND claim_id=$5`,
+				ref.Tenant, ref.Project, ref.RequestID, progressMarker, held)
+		}
 		return err
 	})
 	if errors.Is(err, errUnknownTaskCommit) {
-		if digest != nil && ctx.Err() == nil {
-			return s.reconcileRunnerTerminalEvidence(ctx, ref, in, digest)
+		if ctx.Err() == nil {
+			if digest != nil {
+				return s.reconcileRunnerTerminalEvidence(ctx, ref, in, digest)
+			}
+			return s.reconcileRunnerProgress(ctx, ref, in, progressMarker)
 		}
 		return storage.Dispatch{}, keyedCommandError(ref.RequestID, err)
 	}
 	return out, keyedCommandError(ref.RequestID, err)
+}
+
+func (s *Schema) reconcileRunnerProgress(ctx context.Context, ref storage.RunnerDispatchRef, in storage.RunnerObservation,
+	marker []byte,
+) (storage.Dispatch, error) {
+	var result storage.Dispatch
+	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	err := pgx.BeginTxFunc(ctx, s.pool, options, func(tx pgx.Tx) error {
+		var published []byte
+		if err := tx.QueryRow(ctx, `SELECT progress_observation_id FROM mantis.runner_dispatch_outbox
+			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID).Scan(&published); err != nil {
+			return err
+		}
+		if !bytes.Equal(published, marker) {
+			return errUnknownTaskCommit
+		}
+		d, err := loadRunnerDispatch(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		if d.Terminal() || d.Status != in.Status || d.RunID != in.RunID {
+			return errUnknownTaskCommit
+		}
+		result = d.Dispatch
+		return nil
+	})
+	if err != nil {
+		return storage.Dispatch{}, keyedCommandError(ref.RequestID, errUnknownTaskCommit)
+	}
+	return result, nil
 }
 
 // matchRunnerTerminalEvidence preserves status-only replay for historical terminal rows.

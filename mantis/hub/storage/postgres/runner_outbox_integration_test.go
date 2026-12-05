@@ -141,12 +141,19 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	previous.scripts = a.scripts[:legacyRuleReceiptVersion]
 	prior, err := previous.Migrate(ctx)
 	check(err)
+	previous.scripts = a.scripts[:runnerTerminalEvidenceVersion]
+	terminalSchema, err := previous.Migrate(ctx)
+	check(err)
+	if terminalSchema.Version != runnerTerminalEvidenceVersion || len(terminalSchema.Recorded) != 1 ||
+		!slices.Equal(automatic.History, prior.History[:runnerAutomaticVersion]) ||
+		!slices.Equal(prior.History, terminalSchema.History[:legacyRuleReceiptVersion]) {
+		t.Fatal("The terminal evidence migration changed the history through SQL 055")
+	}
 	current, err := a.Migrate(ctx)
 	check(err)
-	if current.Version != runnerTerminalEvidenceVersion || len(current.Recorded) != 1 ||
-		!slices.Equal(automatic.History, prior.History[:runnerAutomaticVersion]) ||
-		!slices.Equal(prior.History, current.History[:legacyRuleReceiptVersion]) {
-		t.Fatal("The terminal evidence migration changed the history through SQL 055")
+	if current.Version != runnerProgressObservationVersion || len(current.Recorded) != 1 ||
+		!slices.Equal(terminalSchema.History, current.History[:runnerTerminalEvidenceVersion]) {
+		t.Fatal("The progress observation migration changed the history through SQL 056")
 	}
 	_, err = a.pool.Exec(ctx, `ALTER TABLE mantis.runner_dispatches DROP CONSTRAINT runner_terminal_evidence_digest,
 		ADD CONSTRAINT runner_terminal_evidence_digest CHECK (true)`)
@@ -156,6 +163,15 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	}
 	_, err = a.pool.Exec(ctx, `ALTER TABLE mantis.runner_dispatches DROP CONSTRAINT runner_terminal_evidence_digest,
 		ADD CONSTRAINT runner_terminal_evidence_digest CHECK (octet_length(result_evidence_sha256) = 32)`)
+	check(err)
+	_, err = a.pool.Exec(ctx, `ALTER TABLE mantis.runner_dispatch_outbox DROP CONSTRAINT runner_progress_observation_size,
+		ADD CONSTRAINT runner_progress_observation_size CHECK (true)`)
+	check(err)
+	if _, err := b.Audit(ctx); err == nil || !strings.Contains(err.Error(), "Runner progress observation differs from the migration catalog") {
+		t.Fatalf("audit accepted drift in the Runner progress observation constraint: %v", err)
+	}
+	_, err = a.pool.Exec(ctx, `ALTER TABLE mantis.runner_dispatch_outbox DROP CONSTRAINT runner_progress_observation_size,
+		ADD CONSTRAINT runner_progress_observation_size CHECK (octet_length(progress_observation_id) = 32)`)
 	check(err)
 	audited, err := b.Audit(ctx)
 	check(err)
@@ -242,8 +258,23 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	}
 	_, err = a.TaskLeases().PrepareResume(ctx, storage.TaskAccess{ProjectKey: key, TaskID: first, Credential: worker}, 1)
 	want(err, "LEASE_LOST")
-	_, err = a.ObserveRunnerDispatch(ctx, ref, leaseA.ClaimID, storage.RunnerObservation{Status: "unresolved"})
-	check(err)
+	unresolved := storage.RunnerObservation{Status: "unresolved"}
+	unconfirmedProgress, err := a.observeRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: a.pool}, ref, leaseA.ClaimID, unresolved)
+	want(err, "COMMIT_UNKNOWN")
+	if unconfirmedProgress.TaskID != "" {
+		t.Fatal("an uncommitted poll reported progress")
+	}
+	recoveredProgress, err := a.observeRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: a.pool, afterCommit: func() {
+		var state string
+		check(b.pool.QueryRow(ctx, `SELECT status FROM mantis.runner_dispatches WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`,
+			ref.Tenant, ref.Project, ref.RequestID).Scan(&state))
+		if state != unresolved.Status {
+			t.Fatalf("peer did not observe the committed Runner progress: %q", state)
+		}
+	}}, ref, leaseA.ClaimID, unresolved)
+	if err != nil || recoveredProgress.Status != unresolved.Status || recoveredProgress.Key != leaseA.Dispatch.Key {
+		t.Fatalf("did not recover the published Runner progress after reply loss: %+v (%v)", recoveredProgress, err)
+	}
 	exec(`UPDATE mantis.runner_dispatch_outbox SET claim_until=clock_timestamp()-interval '1 second' WHERE tenant_id='team' AND request_id='one'`)
 	leaseB, err = b.ClaimRunnerDispatch(ctx, put.BaseURL, ref)
 	check(err)
@@ -260,8 +291,23 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	_, err = a.ObserveRunnerDispatch(ctx, ref, leaseA.ClaimID, storage.RunnerObservation{RunID: "run-a", Status: "running"})
 	want(err, "LEASE_LOST")
 	check(a.ReleaseRunnerDispatch(ctx, ref, leaseA.ClaimID))
-	_, err = b.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, storage.RunnerObservation{RunID: "run-a", Status: "running"})
-	check(err)
+	running := storage.RunnerObservation{RunID: "run-a", Status: "running"}
+	recoveredProgress, err = b.observeRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: b.pool, afterCommit: func() {}}, ref, leaseB.ClaimID, running)
+	if err != nil || recoveredProgress.Status != running.Status || recoveredProgress.RunID != running.RunID {
+		t.Fatalf("did not recover the published running poll after reply loss: %+v (%v)", recoveredProgress, err)
+	}
+	unconfirmedProgress, err = b.observeRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: b.pool, afterCommit: func() {
+		newProgress, err := a.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, running)
+		check(err)
+		if newProgress.Status != running.Status || newProgress.RunID != running.RunID {
+			t.Fatal("a later poll did not publish the same Runner status")
+		}
+	}}, ref, leaseB.ClaimID, running)
+	want(err, "COMMIT_UNKNOWN")
+	if unconfirmedProgress.TaskID != "" {
+		t.Fatal("a newer identical poll was mistaken for the original publication")
+	}
+	t.Log("PostgreSQL reconciled committed Runner progress and kept a superseded identical poll unknown")
 	_, err = b.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, storage.RunnerObservation{RunID: "wrong-run", Status: "succeeded", Evidence: "wrong"})
 	want(err, "CONFLICT")
 	result := storage.RunnerObservation{RunID: "run-a", Status: "succeeded", Evidence: "Verified execution result"}

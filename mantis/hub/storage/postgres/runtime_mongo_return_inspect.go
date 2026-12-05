@@ -167,7 +167,7 @@ func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.M
 		}
 	}
 	result, err := calculateMongoReturnFingerprint(ctx, tx, report, omitRunnerEvidence, false)
-	if err != nil || report.SchemaVersion != runnerTerminalEvidenceVersion || expectedDigest == "" || result.SourceSHA256 == expectedDigest {
+	if err != nil || report.SchemaVersion < runnerTerminalEvidenceVersion || expectedDigest == "" || result.SourceSHA256 == expectedDigest {
 		return result, err
 	}
 	// Accept a pinned fingerprint produced before SQL 056 normalized its
@@ -233,10 +233,14 @@ func calculateMongoReturnFingerprint(ctx context.Context, tx pgx.Tx, report stor
 	return report, nil
 }
 
-// SQL 053 only adds transfer metadata. Business data frozen under SQL 052 keeps its original digest.
+// Transfer metadata and optional fields on drained relations keep the original
+// frozen business digest when the schema advances.
 func mongoReturnFingerprintMetadata(report storage.MongoReturnSource) storage.MongoReturnSource {
-	if report.SchemaVersion == mongoReturnSealVersion {
+	switch report.SchemaVersion {
+	case mongoReturnSealVersion:
 		report.SchemaVersion = mongoReturnFreezeVersion
+	case runnerProgressObservationVersion:
+		report.SchemaVersion = runnerTerminalEvidenceVersion
 	}
 	return report
 }

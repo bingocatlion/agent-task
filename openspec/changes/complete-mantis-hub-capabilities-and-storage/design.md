@@ -498,6 +498,8 @@ SQL 005 为明确授权的 Owner 和 Reviewer 提供审核入口。审核提交�
 
 Owner 读取待回写清单后，由工作区工具核对并写入实际文件。确认时校验仓库、清单路径、导入指纹、任务指纹和审核代次。文件冲突保留待办。确认事件、删除待办和回执一起提交，由同一项目和 change 的确认 ID 对账。
 
+SQL 057 在 Runner outbox 保存每次非终态轮询的独立 32 字节标记。标记、派发状态与适用的任务续租同事务提交。提交应答丢失时，新建主库可重复读快照，核对原标记、运行 ID 与状态。后续同状态轮询覆盖标记时返回 `COMMIT_UNKNOWN`。终态结算与移除 outbox 同时删除标记。MongoDB 回迁从已排空的有效冻结来源读取业务指纹，SQL 057 升级沿用其原指纹。
+
 [PostgreSQL SELECT 与 SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html) · [PostgreSQL 事务隔离](https://www.postgresql.org/docs/current/transaction-iso.html)
 
 ### 6.3 MongoDB

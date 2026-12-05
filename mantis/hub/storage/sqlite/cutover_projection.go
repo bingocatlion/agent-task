@@ -20,7 +20,7 @@ type cutoverProjection struct {
 const settledCutoverDispatch = `status IN ('succeeded','failed','cancelled') AND release_pending=0`
 const cutoverTaskReceiptKinds = `'create-tasks','edit-task','reorder-task','dependency_added','dependency_removed','release-task','add-task-note','save-checkpoint','heartbeat-task'`
 const cutoverClaimReceiptKinds = `'claim-task','claim-next','handoff-next'`
-const cutoverMemoryReceiptKinds = `'memory-delete','memory-file-sync','memory-file-resolve','` + storage.MemoryFilePinKind + `','` + storage.KnowledgeRetentionKind + `','` + storage.MemoryWriteKind + `'`
+const cutoverMemoryReceiptKinds = `'memory-delete','memory-file-sync','memory-file-resolve','` + storage.MemoryFilePinKind + `','` + storage.MemoryFileRetentionKind + `','` + storage.KnowledgeRetentionKind + `','` + storage.MemoryWriteKind + `'`
 const cutoverDocumentReceiptKinds = "'" + storage.DocumentWriteKind + "'"
 const cutoverRepositoryReceiptKinds = "'" + storage.BranchInventoryKind + "'"
 const cutoverRepositoryLinkReceiptKinds = "'" + storage.RepositoryLinkKind + "'"

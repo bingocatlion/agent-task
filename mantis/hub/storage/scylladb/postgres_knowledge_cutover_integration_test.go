@@ -30,6 +30,12 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	if err := source.PinRuntimeMemoryFile(ctx, f.key, testOwnerBearer, historicalUnpin.MemoryFileRef, true); err != nil {
 		t.Fatal(err)
 	}
+	fileCleanup := storage.MemoryFileRetentionInput{Project: f.key.Project, FileKeepVersions: 50, FileMaxAgeHours: 1,
+		Limit: 1, Apply: true, RequestID: "move-file-cleanup"}
+	originalCleanup, err := source.RetainRuntimeMemoryFiles(ctx, f.key, testOwnerBearer, fileCleanup)
+	if err != nil || originalCleanup.FileVersions != 0 {
+		t.Fatalf("source file cleanup fixture must save an empty result: %+v (%v)", originalCleanup, err)
+	}
 	provisioned := storage.ProjectKey{Tenant: f.key.Tenant, Project: "provisioned-at-source"}
 	provision := storage.ProjectCreationCommand{
 		Project: storage.RuntimeProject{ID: provisioned.Project, UnblockOn: "review"}, RequestID: "move-project-receipt",
@@ -239,7 +245,7 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	}
 	for table, expected := range map[string]int64{
 		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
-		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 10, "agent_token_activity": 1, "provisioning_receipts": 1,
+		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 11, "agent_token_activity": 1, "provisioning_receipts": 1,
 		"rule_project_edit_receipts": 5, "rule_catalog_receipts": 2, "legacy_rule_publish_receipts": 1,
 	} {
 		if got := stage.Copied[table]; got != expected {
@@ -435,6 +441,11 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	pinned := true
 	changedPin.Pinned = &pinned
 	_, err = target.PinRuntimeMemoryFileWithReceipt(ctx, f.key, testOwnerBearer, changedPin)
+	assertRuntimeFault(t, err, "CONFLICT")
+	replayedCleanup, err := target.RetainRuntimeMemoryFiles(ctx, f.key, testOwnerBearer, fileCleanup)
+	assertSourceReplay(t, "original file-only cleanup", replayedCleanup, originalCleanup, err)
+	fileCleanup.Limit++
+	_, err = target.RetainRuntimeMemoryFiles(ctx, f.key, testOwnerBearer, fileCleanup)
 	assertRuntimeFault(t, err, "CONFLICT")
 	var pins, receipts int
 	if err := query.QueryRow(ctx, `SELECT

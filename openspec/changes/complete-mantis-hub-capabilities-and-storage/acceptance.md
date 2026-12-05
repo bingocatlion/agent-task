@@ -5653,3 +5653,15 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 - 四库合同共 28 通过、0 失败、0 跳过。四库沿用现有回执表和存储版本。回执保留项目、机器、路径及版本。
 
 复现入口为 `TestMemoryFilePin_ReplaysUnpinWithoutRemovingANewerPin`、`e2e/mantis/storage-contract.mjs` 的记忆合同、`e2e/mantis/hub-independent-credentials.mjs` 的 PostgreSQL 文件保留检查，以及 `TestLiveScyllaPostgresTransfersProtectedKnowledge`。
+
+## 工作区文件备份与清理回执
+
+2026-12-05（北京时间）。直接备份和文件单独清理允许传入 `request_id`。备份经 REST 或 MCP 提交。文件清理支持 REST、MCP 和 CLI `-retention-request-id`。Owner 权限及项目范围保持校验。
+
+- SQLite 在服务端提交后注入连接中断。另一 Hub 重放原备份，返回相同版本及创建时间。新备份仍保留。清理首次返回零后，后续变得可清理的版本继续存在。预览依据当前状态计算。
+- PostgreSQL 用约束拒绝写入首次清理回执，确认文件修订和项目事件均未变化。解除约束后重试只清理原批次，MCP 重放 REST 的结果，CLI 重放已有零批次。不同清理策略返回 `CONFLICT`。
+- SQLite → PostgreSQL → SQLite 复验两侧提交的备份及文件清理回执。ScyllaDB → PostgreSQL 封存并激活后，同一文件清理请求仍返回首次零结果。
+- MongoDB 使用同机三成员 TLS 副本集。MongoDB → PostgreSQL → MongoDB 返回激活后，两侧备份和清理回执可重放。对 PostgreSQL 已物理清理的备份，MongoDB 保留请求绑定和较新文件版本。相同参数返回 `NOT_FOUND`，异参返回 `CONFLICT`。再次冻结 MongoDB 并导出归档后，通过源库在线核对。
+- 四库合同各 7 通过、0 失败、0 跳过。SQLite SQL 56、PostgreSQL SQL 55、MongoDB BSON 30、ScyllaDB CQL 4。存储版本保持原值。
+
+复现入口为 `TestPutMemoryFile_ReplaysOriginalVersionAfterCommitResponseLoss`、`TestRetainMemoryFiles_ReplaysTheOriginalBatchAndEmptyResult`、`TestMongoReturnKeepsReceiptForPrunedWorkspaceBackup`、`TestLiveScyllaPostgresTransfersProtectedKnowledge` 和 `e2e/mantis/storage-contract.mjs` 的记忆合同。其余写命令和企业通知仍由 2.2 及 2.3 跟踪。

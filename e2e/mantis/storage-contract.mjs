@@ -568,6 +568,23 @@ try {
     const pinEvents = await at(0)(`/projects/${project}/events?after=${events.next_cursor}`);
     assert.deepEqual(pinEvents.items.filter(event => event.kind === 'memory_file_pin_changed').map(event => event.status),
       ['unpinned', 'pinned']);
+
+    const backupPath = '/memory/files';
+    const backup = { ...file, content: 'Workspace receipt version', expected_version: 1, request_id: 'backup-lost' };
+    const originalBackup = await dropCommittedResponse(backupPath, owner, backup);
+    assert.equal(originalBackup.version, 2);
+    assert.equal((await at(0)(backupPath, { ...file, content: 'Later workspace backup' })).version, 3);
+    assert.deepEqual(await at(1)(backupPath, backup), originalBackup);
+    assert.equal((await at(1)(backupPath, { ...backup, content: 'Changed workspace content' }, 409)).code, 'CONFLICT');
+    assert.equal((await at(0, reader.token)(backupPath, backup, 403)).code, 'FORBIDDEN');
+
+    const cleanupPath = '/memory/files/retention';
+    const cleanup = { project, apply: true, request_id: 'cleanup-lost' };
+    const originalCleanup = await dropCommittedResponse(cleanupPath, owner, cleanup);
+    assert.deepEqual(originalCleanup, { project, applied: true, file_versions: 0 });
+    assert.deepEqual(await at(1)(cleanupPath, { ...cleanup, file_keep_versions: 50, file_max_age_hours: 4320, limit: 100 }), originalCleanup);
+    assert.equal((await at(0)(cleanupPath, { ...cleanup, limit: 1 }, 409)).code, 'CONFLICT');
+    assert.equal((await at(0, reader.token)(cleanupPath, cleanup, 403)).code, 'FORBIDDEN');
   });
 
   await runCase('project-scoped cursor and rejected mutations publish no partial effects', async () => {

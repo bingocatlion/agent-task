@@ -36,33 +36,43 @@ func authorizeMemoryFileRetention(actor Actor, in *MemoryFileRetentionInput) err
 	if err := projectAccess(actor, in.Project); err != nil {
 		return err
 	}
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return err
+	}
 	return normalizeMemoryFileRetention(in)
 }
 
+// RetainMemoryFiles previews a fresh batch or executes an idempotent cleanup.
 func (s *Store) RetainMemoryFiles(ctx context.Context, actor Actor, in MemoryFileRetentionInput) (MemoryFileRetentionReport, error) {
 	if err := authorizeMemoryFileRetention(actor, &in); err != nil {
 		return MemoryFileRetentionReport{}, err
 	}
-	return inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: !in.Apply}, func(tx *sql.Tx) (MemoryFileRetentionReport, error) {
-		out := MemoryFileRetentionReport{Project: in.Project, Applied: in.Apply}
+	run := func(tx *sql.Tx) (MemoryFileRetentionReport, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
-			return out, err
+			return MemoryFileRetentionReport{}, err
 		}
-		now := s.now()
-		cutoff := now.Add(-time.Duration(in.FileMaxAgeHours) * time.Hour)
-		versions, err := sqlite.ListExpiredMemoryFileVersions(ctx, tx, in, cutoff.UnixMilli())
-		if err != nil {
-			return out, err
-		}
-		out.FileVersions = len(versions)
-		if !in.Apply || len(versions) == 0 {
-			return out, nil
-		}
-		if err := sqlite.DeleteMemoryFileVersions(ctx, tx, in.Project, versions); err != nil {
-			return out, err
-		}
-		return out, event(ctx, tx, in.Project, "", actor.ID, "knowledge_retention_applied", "", now.UnixMilli())
-	})
+		return in.Record(ctx, sqlite.Receipts(tx), func() (MemoryFileRetentionReport, error) {
+			out := MemoryFileRetentionReport{Project: in.Project, Applied: in.Apply}
+			now := s.now()
+			cutoff := now.Add(-time.Duration(in.FileMaxAgeHours) * time.Hour)
+			versions, err := sqlite.ListExpiredMemoryFileVersions(ctx, tx, in, cutoff.UnixMilli())
+			if err != nil {
+				return out, err
+			}
+			out.FileVersions = len(versions)
+			if !in.Apply || len(versions) == 0 {
+				return out, nil
+			}
+			if err := sqlite.DeleteMemoryFileVersions(ctx, tx, in.Project, versions); err != nil {
+				return out, err
+			}
+			return out, event(ctx, tx, in.Project, "", actor.ID, "knowledge_retention_applied", "", now.UnixMilli())
+		})
+	}
+	if !in.Apply {
+		return inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, run)
+	}
+	return commandTx(ctx, s.db, in.RequestID, run)
 }
 
 func (s *PostgresRuntime) memoryFileRetention() storage.RuntimeMemoryFileRetention {

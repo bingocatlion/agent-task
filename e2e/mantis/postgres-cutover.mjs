@@ -476,7 +476,13 @@ try {
   await memoryCommand('/memory/delete', { ...deletedOwnerMemory, expected_version: 1, request_id: 'cutover-delete-owner-memory' },
     { expected_version: 2 });
   const file = { project: 'demo', machine: 'fixture-workstation', logical_path: 'AGENTS.md' };
-  await api('/memory/files', { ...file, content: 'Original portable instructions', expected_version: 0 });
+  const portableBackup = { ...file, content: 'Original portable instructions', expected_version: 0 };
+  if (previousBinary) {
+    await api('/memory/files', portableBackup);
+  } else {
+    await memoryCommand('/memory/files', { ...portableBackup, request_id: 'source-file-backup' }, { content: 'Changed portable instructions' });
+    await memoryCommand('/memory/files/retention', { project: file.project, apply: true, limit: 1, request_id: 'source-file-cleanup' }, { limit: 2 });
+  }
   await api('/memory/files', { ...file, content: 'Current portable instructions', expected_version: 1 });
   if (!previousBinary) {
     await memoryCommand('/memory/files/pin', { ...file, version: 1, pinned: false, request_id: 'source-file-unpin' }, { pinned: true });
@@ -1423,7 +1429,11 @@ try {
       await request('/memory', { ...nativeRetired, body: 'Native return beacon retired' }, evidenceAgent.token);
       const deletion = { ...nativeRetired, expected_version: 1, request_id: 'native-memory-delete' };
       const deletionReceipt = await request('/memory/delete', deletion, evidenceAgent.token);
-      await request('/memory/files', { ...nativeFile, content: 'Original native instructions', expected_version: 0 });
+      const nativeBackup = { ...nativeFile, content: 'Original native instructions', expected_version: 0, request_id: 'native-file-backup' };
+      const nativeBackupReceipt = await request('/memory/files', nativeBackup);
+      const nativeCleanup = { project: evidenceProject, apply: true, limit: 1, request_id: 'native-file-cleanup' };
+      const nativeCleanupReceipt = await request('/memory/files/retention', nativeCleanup);
+      assert.equal(nativeCleanupReceipt.file_versions, 0);
       await request('/memory/files', { ...nativeFile, content: 'Current native instructions', expected_version: 1 });
       await request('/memory/files', { ...emptyNativeFile, content: '', expected_version: 0 });
       const nativePin = { ...nativeFile, version: 1, pinned: true, request_id: 'native-file-pin' };
@@ -1449,6 +1459,8 @@ try {
       nativeMemoryReceipts = [
         { path: '/memory', input: initialMemory, saved: initialMemoryReceipt, changed: { body: 'Changed PostgreSQL memory' } },
         { path: '/memory/delete', input: deletion, token: evidenceAgent.token, saved: deletionReceipt, changed: { expected_version: 2 } },
+        { path: '/memory/files', input: nativeBackup, saved: nativeBackupReceipt, changed: { content: 'Different native instructions' } },
+        { path: '/memory/files/retention', input: nativeCleanup, saved: nativeCleanupReceipt, changed: { limit: 2 } },
         { path: '/memory/files/pin', input: nativePin, saved: originalPin, changed: { version: 2 } },
         { path: '/memory/files/sync', input: sync, saved: syncReceipt, changed: { content: 'Different offline content' } },
         { path: '/knowledge/retention', input: retention, saved: retentionReceipt, changed: { limit: 3 } },

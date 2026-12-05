@@ -27,15 +27,15 @@ type mongoReturnMemoryStamp struct {
 }
 
 type mongoReturnMemoryRows struct {
-	tombstones map[memoryID]storage.MongoReturnMemoryTombstone
-	boundaries map[memoryID]bool
-	versions   map[memoryID]int
-	stamps     map[mongoReturnMemoryStamp]bool
-	projects   map[projectID]bool
-	agents     map[agentID]bool
-	tasks      map[taskID]bool
-	heads      []any
-	copied     map[string]int64
+	tombstones    map[memoryID]storage.MongoReturnMemoryTombstone
+	boundaries    map[memoryID]bool
+	versions      map[memoryID]int
+	writeEvidence memoryWriteArchiveEvidence
+	projects      map[projectID]bool
+	agents        map[agentID]bool
+	tasks         map[taskID]bool
+	heads         []any
+	copied        map[string]int64
 }
 
 // StagePostgresReturnMemory re-encrypts revisions and rebuilds visibility and search behind the target fence.
@@ -104,7 +104,7 @@ func (s *Store) stageMongoReturnMemory(ctx context.Context, wanted storage.Mongo
 
 func newMongoReturnMemoryRows(tenant string, tombstones []storage.MongoReturnMemoryTombstone) (mongoReturnMemoryRows, error) {
 	rows := mongoReturnMemoryRows{tombstones: make(map[memoryID]storage.MongoReturnMemoryTombstone, len(tombstones)),
-		boundaries: make(map[memoryID]bool), versions: make(map[memoryID]int), stamps: make(map[mongoReturnMemoryStamp]bool),
+		boundaries: make(map[memoryID]bool), versions: make(map[memoryID]int), writeEvidence: newMemoryWriteArchiveEvidence(),
 		projects: make(map[projectID]bool), agents: make(map[agentID]bool), tasks: make(map[taskID]bool),
 		copied: map[string]int64{"memory_revisions": 0, "memory_heads": 0, "memory_tombstones": 0, "memory_search_projection": 0}}
 	for _, deletion := range tombstones {
@@ -163,7 +163,7 @@ func (s *Store) stageMongoReturnMemoryRevision(ctx context.Context, tenant strin
 		return err
 	}
 	rows.versions[id] = record.Version
-	rows.stamps[mongoReturnMemoryStamp{id.Project, record.Version, record.Author, record.Created.UTC()}] = true
+	rows.writeEvidence.add(memoryRevisionID{Memory: id, Version: record.Version}, record.Author, record.Created)
 	if tombstone.ThroughVersion == record.Version {
 		rows.boundaries[id] = true
 	}

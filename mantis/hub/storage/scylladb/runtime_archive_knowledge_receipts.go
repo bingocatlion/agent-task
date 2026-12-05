@@ -3,7 +3,6 @@ package scylladb
 
 import (
 	"strings"
-	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
@@ -29,14 +28,9 @@ func (k *archivedKnowledge) addKnowledgeReceipt(coordinate string, body []byte) 
 			return ErrNodeIntegrity
 		}
 	case storage.MemoryWriteKind:
-		// This receipt contains only the original version, author and time. The write replay
-		// checks its input fingerprint and then reads the authorized destination revision.
-		meta, err := decodeArchiveValue[struct {
-			Version int
-			Author  string
-			Created time.Time `json:"created_at"`
-		}](receipt.Body)
-		if err != nil || meta.Version <= 0 || !k.validActor(meta.Author) || meta.Created.IsZero() {
+		// Replay checks the input fingerprint before reading the authorized revision.
+		meta, err := storage.DecodeMemoryWriteReceipt(receipt.Body)
+		if err != nil || !k.validActor(meta.Author) || (meta.FileKey != "" && command.Principal != "@owner") {
 			return ErrNodeIntegrity
 		}
 	case "memory-delete":
@@ -60,6 +54,10 @@ func (k *archivedKnowledge) addKnowledgeReceipt(coordinate string, body []byte) 
 		}
 	case storage.MemoryFilePinKind:
 		if err := storage.ValidateMemoryFilePinReceipt(command, receipt); err != nil {
+			return ErrNodeIntegrity
+		}
+	case storage.MemoryFileRetentionKind:
+		if err := storage.ValidateMemoryFileRetentionReceipt(command, receipt); err != nil {
 			return ErrNodeIntegrity
 		}
 	case "knowledge-retention":

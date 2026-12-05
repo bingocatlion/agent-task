@@ -91,16 +91,18 @@ func (s *Store) RetainRuntimeMemoryFiles(ctx context.Context, key storage.Projec
 		if err != nil {
 			return zero, err
 		}
-		count, err := s.retainMemoryFileRevisions(ctx, p, in)
-		if err == nil && in.Apply && count > 0 {
-			err = s.appendLeaseEvent(ctx, &p, "", actor.ID, "knowledge_retention_applied", "")
-		}
-		return storage.MemoryFileRetentionReport{Project: key.Project, Applied: in.Apply, FileVersions: count}, err
+		return in.Record(ctx, credentialReceipts{s, key.Tenant}, func() (storage.MemoryFileRetentionReport, error) {
+			count, err := s.retainMemoryFileRevisions(ctx, p, in)
+			if err == nil && in.Apply && count > 0 {
+				err = s.appendLeaseEvent(ctx, &p, "", actor.ID, "knowledge_retention_applied", "")
+			}
+			return storage.MemoryFileRetentionReport{Project: key.Project, Applied: in.Apply, FileVersions: count}, err
+		})
 	}
 	if !in.Apply {
 		return runTransaction(ctx, s.db.Client(), "", retain)
 	}
-	return runTenantMutation(ctx, s, keyForProject(key), "", retain)
+	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, retain)
 }
 
 // validMemoryFileRetention enforces the portable batch and age limits.

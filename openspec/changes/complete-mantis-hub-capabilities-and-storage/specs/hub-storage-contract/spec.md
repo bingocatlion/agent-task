@@ -37,6 +37,22 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** a replaced, consumed, expired or invalidated ticket returns `LEASE_LOST` when the Agent still has request access
 - **AND** supported transfers preserve the original request binding and enforce the destination lease state
 
+#### Scenario: Recover a workspace backup after a lost response
+
+- **WHEN** the Owner retries a workspace backup with the original project, machine, path, content, expected version and request ID
+- **THEN** Hub returns the original backup version while that revision remains readable
+- **AND** the backup, applicable project event and receipt commit together and survive supported transfers
+- **AND** changed command parameters return `CONFLICT` and a pruned or retired revision returns `NOT_FOUND`
+- **AND** after physical pruning, a supported transfer preserves the request binding and the later file head
+
+#### Scenario: Replay a file-only retention batch after more revisions become eligible
+
+- **WHEN** the Owner retries an applied workspace file cleanup with the original request ID and normalized policy
+- **THEN** Hub returns the first batch result, including an empty result, and preserves revisions that became eligible later
+- **AND** changing a policy parameter under the same project and request ID returns `CONFLICT`
+- **AND** a preview reads current eligibility and leaves the identifier available for execution
+- **AND** the deletions, applicable audit event and receipt commit together and survive supported transfers
+
 #### Scenario: Replay a workspace file protection change after a later update
 
 - **WHEN** an Owner retries pinning or unpinning a workspace file with the original request ID and exact revision coordinates

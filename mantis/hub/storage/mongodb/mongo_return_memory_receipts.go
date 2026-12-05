@@ -40,14 +40,7 @@ func matchesMongoReturnMemoryReceipt(key receiptID, receipt storage.Receipt, row
 	}
 	switch key.Kind {
 	case storage.MemoryWriteKind:
-		var meta struct {
-			Version int       `json:"version"`
-			Author  string    `json:"author"`
-			Created time.Time `json:"created_at"`
-		}
-		return (identifier.MatchString(key.Principal) || key.Principal == "@owner") &&
-			json.Unmarshal(receipt.Body, &meta) == nil && !meta.Created.IsZero() &&
-			hasMemoryReceiptTime(rows.stamps, mongoReturnMemoryStamp{key.Scope, meta.Version, meta.Author, meta.Created.UTC()})
+		return rows.writeEvidence.matches(key, receipt.Body)
 	case memoryDeleteKind:
 		var deletion storage.MemoryDeletion
 		if !identifier.MatchString(key.Principal) || json.Unmarshal(receipt.Body, &deletion) != nil ||
@@ -61,6 +54,45 @@ func matchesMongoReturnMemoryReceipt(key receiptID, receipt storage.Receipt, row
 	default:
 		return false
 	}
+}
+
+type memoryWriteArchiveEvidence struct {
+	stamps    map[mongoReturnMemoryStamp]bool
+	files     map[memoryRevisionID]mongoReturnMemoryStamp
+	fileHeads map[memoryID]int
+}
+
+func newMemoryWriteArchiveEvidence() memoryWriteArchiveEvidence {
+	return memoryWriteArchiveEvidence{stamps: make(map[mongoReturnMemoryStamp]bool),
+		files: make(map[memoryRevisionID]mongoReturnMemoryStamp), fileHeads: make(map[memoryID]int)}
+}
+
+func (e memoryWriteArchiveEvidence) add(id memoryRevisionID, author string, created time.Time) {
+	stamp := mongoReturnMemoryStamp{id.Memory.Project, id.Version, author, created.UTC()}
+	e.stamps[stamp] = true
+	if id.Memory.Scope == "file" {
+		e.files[id] = stamp
+		e.fileHeads[id.Memory] = max(e.fileHeads[id.Memory], id.Version)
+	}
+}
+
+func (e memoryWriteArchiveEvidence) matches(key receiptID, body []byte) bool {
+	meta, err := storage.DecodeMemoryWriteReceipt(body)
+	if err != nil || (key.Principal != "@owner" && !identifier.MatchString(key.Principal)) {
+		return false
+	}
+	if meta.FileKey == "" {
+		return hasMemoryReceiptTime(e.stamps, mongoReturnMemoryStamp{key.Scope, meta.Version, meta.Author, meta.Created.UTC()})
+	}
+	if key.Principal != "@owner" {
+		return false
+	}
+	file := memoryKey(key.Scope, storage.MemoryRef{Project: key.Scope.Project, Scope: "file", Key: meta.FileKey})
+	if stamp, found := e.files[memoryRevisionID{Memory: file, Version: meta.Version}]; found {
+		return stamp.Author == meta.Author && knowledgeReceiptTimeMatches(stamp.Created, meta.Created)
+	}
+	// Retention can remove older versions while leaving their keyed writes reserved.
+	return e.fileHeads[file] > meta.Version
 }
 
 // A previously imported revision can lack the precision of its original receipt.

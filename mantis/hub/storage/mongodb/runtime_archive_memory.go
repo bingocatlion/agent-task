@@ -117,9 +117,9 @@ func compareArchiveMemory(a, b memoryID) int {
 }
 
 func (rows *mongoArchiveRows) projectMemoryReceipts(ctx context.Context, image *RuntimeArchive) error {
-	versions := make(map[mongoReturnMemoryStamp]bool, len(rows.memoryRevisions))
+	writes := newMemoryWriteArchiveEvidence()
 	for id, row := range rows.memoryRevisions {
-		versions[mongoReturnMemoryStamp{id.Memory.Project, id.Version, row.Author, row.Created.UTC()}] = true
+		writes.add(id, row.Author, row.Created)
 	}
 	for _, id := range slices.SortedFunc(maps.Keys(rows.memoryReceipts), compareArchiveReceiptIDs) {
 		if err := ctx.Err(); err != nil {
@@ -137,13 +137,7 @@ func (rows *mongoArchiveRows) projectMemoryReceipts(ctx context.Context, image *
 				return errors.New("MongoDB archive memory deletion receipt does not match its retirement boundary")
 			}
 		} else {
-			var meta struct {
-				Version int       `json:"version"`
-				Author  string    `json:"author"`
-				Created time.Time `json:"created_at"`
-			}
-			if err := json.Unmarshal(prior.Body, &meta); err != nil || meta.Created.IsZero() ||
-				!hasMemoryReceiptTime(versions, mongoReturnMemoryStamp{id.Scope, meta.Version, meta.Author, meta.Created.UTC()}) {
+			if !writes.matches(id, prior.Body) {
 				return errors.New("MongoDB archive memory write receipt has invalid revision metadata")
 			}
 		}

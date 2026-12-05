@@ -898,14 +898,35 @@ async function verifyWorkspaceFileRetention(first, second) {
   assert.deepEqual(protectedVersion, { ...expectedUnpin, pinned: true });
   assert.deepEqual(await call(second, '/memory/files/pin', 'POST', delayedUnpin), expectedUnpin);
   assert.equal((await call(first, '/memory/files/pin', 'POST', { ...delayedUnpin, pinned: true }, owner, 409)).code, 'CONFLICT');
-  const firstBatch = await prune(first, { ...keep, limit: 1, apply: true });
+  const cleanup = { ...keep, limit: 1, apply: true, request_id: 'first-file-cleanup-batch' };
+  const cleanupEvents = () => psql(`SELECT count(*) FROM mantis.project_events
+    WHERE project_id='file-retention' AND kind='knowledge_retention_applied'`);
+  const beforeCleanup = await cleanupEvents();
+  await psql(`ALTER TABLE mantis.command_receipts ADD CONSTRAINT fixture_reject_file_cleanup
+    CHECK (request_id <> 'first-file-cleanup-batch') NOT VALID`);
+  try {
+    assert.equal((await prune(first, cleanup, owner, 500)).code, 'INTERNAL');
+  } finally {
+    await psql('ALTER TABLE mantis.command_receipts DROP CONSTRAINT fixture_reject_file_cleanup');
+  }
+  assert.equal((await read(second, file, 3)).version, 3);
+  assert.equal(await cleanupEvents(), beforeCleanup);
+  const firstBatch = await prune(first, cleanup);
   assert.equal(firstBatch.file_versions, 1);
+  const { result: replayedCleanup } = await mcpRequest(second, owner, 'tools/call', { name: 'prune_memory_files', arguments: cleanup });
+  assert.deepEqual(replayedCleanup.structuredContent.data, firstBatch);
+  assert.equal((await prune(second, { ...cleanup, limit: 2 }, owner, 409)).code, 'CONFLICT');
   await read(second, file, 3, 404);
   for (const version of [1, 2, 4, 5, 6, 7, 8]) assert.equal((await read(second, file, version)).version, version);
   await pin(second, file, 7, false);
   const concurrent = await Promise.all([prune(first, { ...keep, apply: true }), prune(second, { ...keep, apply: true })]);
   assert.deepEqual(concurrent.map(report => report.file_versions).sort(), [0, 2]);
   await read(first, file, 7, 404);
+  const cliCleanup = ['prune-memory-files', '-project', project, '-apply', '-retention-request-id', 'cli-empty-cleanup',
+    '-file-keep-versions', '1', '-file-max-age-hours', '1'];
+  const cliReceipt = await cli(first, cliCleanup);
+  assert.deepEqual(cliReceipt, { project, applied: true, file_versions: 0 });
+  assert.deepEqual(await cli(second, cliCleanup), cliReceipt);
   assert.deepEqual(await call(first, '/memory/files/pin', 'POST', protect), protectedVersion);
   await read(second, file, 7, 404);
   await pin(second, file, 3, true, owner, 404);
@@ -931,7 +952,7 @@ async function verifyWorkspaceFileRetention(first, second) {
   assert.equal((await read(second, file, 9)).body, offline.content);
   const { result } = await mcpRequest(first, owner, 'tools/call', { name: 'prune_memory_files', arguments: { project } });
   assert.equal(result.structuredContent.data.applied, false);
-  console.log('PostgreSQL file retention protected pins, recent versions, tombstones and conflict references. REST replayed the original MCP unpin and the receipt for a pruned version.');
+  console.log('PostgreSQL file retention protected pins, recent versions, tombstones and conflict references. REST and MCP replayed the original file commands, including the cleanup retried after receipt rollback.');
 }
 
 async function verifyTeamRuleSets(first, second) {

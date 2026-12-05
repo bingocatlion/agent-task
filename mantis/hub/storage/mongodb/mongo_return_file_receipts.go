@@ -31,7 +31,7 @@ func (s *Store) stageMongoReturnFileReceipts(ctx context.Context, tenant string,
 			knowledgeReceipts++
 		}
 	}
-	filter := bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{memoryFileSyncKind, memoryFileResolveKind, storage.MemoryFilePinKind, storage.KnowledgeRetentionKind}}}}}
+	filter := bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{memoryFileSyncKind, memoryFileResolveKind, storage.MemoryFilePinKind, storage.MemoryFileRetentionKind, storage.KnowledgeRetentionKind}}}}}
 	return knowledgeReceipts, s.checkMongoReturnRowCount(ctx, receiptCollection, filter, int64(len(receipts)))
 }
 
@@ -49,6 +49,8 @@ func validMongoReturnFileReceipt(key receiptID, receipt storage.Receipt, conflic
 		return key.Principal == archiveOwner && validFileReceipt(key, receipt.Body, conflicts)
 	case storage.MemoryFilePinKind:
 		return storage.ValidateMemoryFilePinReceipt(fileReceiptKey(key), receipt) == nil
+	case storage.MemoryFileRetentionKind:
+		return storage.ValidateMemoryFileRetentionReceipt(fileReceiptKey(key), receipt) == nil
 	case storage.KnowledgeRetentionKind:
 		expected := projectCommandReceiptID(key.Scope, storage.KnowledgeRetentionReceiptKey(key.Scope.Project, key.Request))
 		var counts map[string]*int

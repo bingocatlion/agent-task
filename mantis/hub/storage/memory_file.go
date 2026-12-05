@@ -101,6 +101,7 @@ type MemoryFileRetentionInput struct {
 	FileMaxAgeHours  int    `json:"file_max_age_hours,omitempty"`
 	Limit            int    `json:"limit,omitempty"`
 	Apply            bool   `json:"apply,omitempty"`
+	RequestID        string `json:"request_id,omitempty"`
 }
 
 type MemoryFileRetentionReport struct {
@@ -118,6 +119,7 @@ type RuntimeKnowledgeRetention struct {
 // Fingerprint identifies a normalized retention policy independently of its request ID.
 func (in RuntimeKnowledgeRetention) Fingerprint() (string, error) {
 	in.RequestID = ""
+	in.MemoryFileRetentionInput.RequestID = ""
 	body, err := json.Marshal(in)
 	if err != nil {
 		return "", err

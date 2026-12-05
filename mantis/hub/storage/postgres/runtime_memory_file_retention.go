@@ -89,28 +89,34 @@ WITH ranked AS (
 )
 `
 
+// RetainRuntimeMemoryFiles previews a fresh batch or returns one committed batch result.
 func (s *Schema) RetainRuntimeMemoryFiles(ctx context.Context, key storage.ProjectKey, token string, in storage.MemoryFileRetentionInput) (storage.MemoryFileRetentionReport, error) {
 	var out storage.MemoryFileRetentionReport
 	if err := validateMemoryFileRetention(key, in); err != nil {
 		return out, err
 	}
-	out = storage.MemoryFileRetentionReport{Project: in.Project, Applied: in.Apply}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, now, err := lockRuntimeMemoryWrite(ctx, tx, key, token, storage.MemoryRef{Scope: "file"})
 		if err != nil {
 			return err
 		}
-		out.FileVersions, err = retainRuntimeFileVersions(ctx, tx, key, in, now)
-		if err != nil || !in.Apply {
-			return err
-		}
-		if out.FileVersions != 0 {
-			_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "knowledge_retention_applied", "", now)
-		}
+		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, func() (storage.MemoryFileRetentionReport, error) {
+			count, err := retainRuntimeFileVersions(ctx, tx, key, in, now)
+			if err == nil && in.Apply && count > 0 {
+				_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "knowledge_retention_applied", "", now)
+			}
+			return storage.MemoryFileRetentionReport{Project: in.Project, Applied: in.Apply, FileVersions: count}, err
+		})
 		return err
 	})
-	return out, err
+	if err != nil {
+		if in.Apply {
+			err = keyedCommandError(in.RequestID, err)
+		}
+		return storage.MemoryFileRetentionReport{}, err
+	}
+	return out, nil
 }
 
 func validateMemoryFileRetention(key storage.ProjectKey, in storage.MemoryFileRetentionInput) error {

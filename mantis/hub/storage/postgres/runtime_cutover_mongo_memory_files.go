@@ -25,6 +25,10 @@ func mongoStageMemoryFileReceipts(image storage.RuntimeArchive) (mongoStageProje
 			if err := storage.ValidateMemoryFilePinReceipt(receipt.CommandKey, receipt.Receipt); err != nil {
 				return mongoStageProjection{}, err
 			}
+		case storage.MemoryFileRetentionKind:
+			if err := storage.ValidateMemoryFileRetentionReceipt(receipt.CommandKey, receipt.Receipt); err != nil {
+				return mongoStageProjection{}, err
+			}
 		case "memory-file-sync", "memory-file-resolve":
 			if len(image.MemoryTables) == 0 || receipt.Principal != "owner" || receipt.Receipt.CredentialFingerprint != "" {
 				return mongoStageProjection{}, errors.New("invalid MongoDB file sync receipt projection")

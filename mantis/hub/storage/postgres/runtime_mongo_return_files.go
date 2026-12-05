@@ -20,7 +20,7 @@ func (s *Schema) WithVerifiedMongoReturnFiles(ctx context.Context, expected stor
 		if err != nil {
 			return err
 		}
-		receipts, err := readMongoReturnReceipts(ctx, tx, tenant, `kind IN ('memory-file-sync','memory-file-resolve','`+storage.MemoryFilePinKind+`','`+storage.KnowledgeRetentionKind+`')`)
+		receipts, err := readMongoReturnReceipts(ctx, tx, tenant, `kind IN ('memory-file-sync','memory-file-resolve','`+storage.MemoryFilePinKind+`','`+storage.MemoryFileRetentionKind+`','`+storage.KnowledgeRetentionKind+`')`)
 		if err != nil {
 			return err
 		}

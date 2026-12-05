@@ -114,7 +114,7 @@ func command(ctx context.Context, name string, args []string) error {
 	keepFileVersions := flags.Int("file-keep-versions", 0, "Minimum retained file revisions per key (default 50)")
 	fileMaxAgeHours := flags.Int("file-max-age-hours", 0, "Maximum file revision age in hours (default 4320)")
 	blobMinAgeHours := flags.Int("blob-min-age-hours", 0, "Minimum age for an unreferenced graph object in hours (default 24)")
-	retentionRequest := flags.String("retention-request-id", "", "Stable knowledge retention request ID")
+	retentionRequest := flags.String("retention-request-id", "", "Stable cleanup request ID")
 	scope := flags.String("scope", "write", "Agent credential scope")
 	code := flags.String("code", "", "Single-use enrollment code; prefer MANTIS_ENROLL_CODE")
 	requireApproval := flags.Bool("require-approval", false, "Issue an enrollment code that requires Owner approval")
@@ -291,7 +291,7 @@ func command(ctx context.Context, name string, args []string) error {
 		err = c.call(ctx, http.MethodPost, "/memory/search/rebuild", hub.MemorySearchRebuild{Project: *project}, &result)
 	case "prune-memory-files":
 		err = c.call(ctx, http.MethodPost, "/memory/files/retention", hub.MemoryFileRetentionInput{Project: *project,
-			FileKeepVersions: *keepFileVersions, FileMaxAgeHours: *fileMaxAgeHours, Apply: *applyRetention}, &result)
+			FileKeepVersions: *keepFileVersions, FileMaxAgeHours: *fileMaxAgeHours, Apply: *applyRetention, RequestID: *retentionRequest}, &result)
 	case "prune-knowledge":
 		err = c.call(ctx, http.MethodPost, "/knowledge/retention", hub.KnowledgeRetentionInput{Project: *project,
 			FileKeepVersions: *keepFileVersions, FileMaxAgeHours: *fileMaxAgeHours, BlobMinAgeHours: *blobMinAgeHours, Apply: *applyRetention, RequestID: *retentionRequest}, &result)

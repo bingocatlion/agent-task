@@ -30,6 +30,7 @@ function load({ workflows = [], projectId = 'p1', elements = {}, groups = [], ag
   const ctx = {
     console, JSON, Math, Date, Set, Map, setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0,
     document,
+    window: { lfT: chinese => chinese },
     localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
     CSS: { escape: s => s },
     state: { workflow: null, data: { workflows, agents: [], executors: [], projects: [], sandboxes: [] }, projectFilter: projectId },

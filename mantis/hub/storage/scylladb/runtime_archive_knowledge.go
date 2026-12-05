@@ -17,7 +17,7 @@ func archiveKnowledgeFamily(family, coordinate string) bool {
 	case "receipt":
 		kind, _, _ := strings.Cut(coordinate, "/")
 		switch kind {
-		case storage.DocumentWriteKind, storage.MemoryWriteKind, "memory-delete", "memory-file-sync", "memory-file-resolve", storage.MemoryFilePinKind, "knowledge-retention":
+		case storage.DocumentWriteKind, storage.MemoryWriteKind, "memory-delete", "memory-file-sync", "memory-file-resolve", storage.MemoryFilePinKind, storage.MemoryFileRetentionKind, "knowledge-retention":
 			return true
 		}
 	}

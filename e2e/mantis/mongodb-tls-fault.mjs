@@ -3427,22 +3427,39 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const filePinPath = '/memory/files/pin'
     const seedFilePin = async (root, machine) => {
       const file = {project, machine, logical_path: 'AGENTS.md'}
-      await api(root, '/memory/files', owner, {...file, expected_version: 0, content: 'Preserve this pinned workspace revision.'})
-      await api(root, '/memory/files', owner, {...file, expected_version: 1, content: 'Current workspace revision.'})
+      const backup = {...file, expected_version: 0, content: 'Preserve this pinned workspace revision.', request_id: `${machine}-backup`}
+      const backupReceipt = await api(root, '/memory/files', owner, backup)
+      await api(root, '/memory/files', owner, {...file, expected_version: 1, content: 'Later workspace revision.'})
+      await api(root, '/memory/files', owner, {...file, expected_version: 2, content: 'Current workspace revision.'})
+      const cleanup = {project, file_keep_versions: 1, file_max_age_hours: 1, apply: true, request_id: `${machine}-cleanup`}
+      const cleanupReceipt = await api(root, '/memory/files/retention', owner, cleanup)
+      assert.equal(cleanupReceipt.file_versions, 0)
       const request = {...file, version: 1, pinned: false, request_id: `${machine}-unpin`}
       const saved = await api(root, filePinPath, owner, request)
       await api(root, filePinPath, owner, {...request, pinned: true, request_id: undefined})
-      return {request, saved}
+      return {request, saved, backup, backupReceipt, cleanup, cleanupReceipt}
     }
     const verifyFilePins = async (root, fixtures) => {
       const events = `/projects/${project}/events?after=0`
       const prior = await api(root, events, owner)
-      for (const {request, saved} of fixtures) {
+      for (const {request, saved, backup, backupReceipt, cleanup, cleanupReceipt} of fixtures) {
         assert.deepEqual(await api(root, filePinPath, owner, request), saved)
         assert.equal((await api(root, filePinPath, owner, {...request, pinned: true}, 409)).code, 'CONFLICT')
+        assert.deepEqual(await api(root, '/memory/files', owner, backup), backupReceipt)
+        assert.equal((await api(root, '/memory/files', owner, {...backup, content: 'Changed migrated backup'}, 409)).code, 'CONFLICT')
+        assert.deepEqual(await api(root, '/memory/files/retention', owner, cleanup), cleanupReceipt)
+        assert.equal((await api(root, '/memory/files/retention', owner, {...cleanup, limit: 1}, 409)).code, 'CONFLICT')
       }
       assert.deepEqual(await api(root, events, owner), prior)
-      assert.equal((await api(root, '/memory/files/retention', owner, {project, file_keep_versions: 1, file_max_age_hours: 1})).file_versions, 0)
+      assert.equal((await api(root, '/memory/files/retention', owner, {project, file_keep_versions: 1, file_max_age_hours: 1})).file_versions, 2)
+    }
+    const verifyPrunedBackup = async (root, input) => {
+      assert.equal((await api(root, '/memory/files', owner, input, 404)).code, 'NOT_FOUND')
+      assert.equal((await api(root, '/memory/files', owner, {...input, content: 'Different backup'}, 409)).code, 'CONFLICT')
+      const file = {project: input.project, machine: input.machine, logical_path: input.logical_path}
+      const latest = await api(root, '/memory/files/get', owner, file)
+      assert.equal(latest.version, 2)
+      assert.equal(latest.body, 'Current revision after cleanup.')
     }
     const seedDeactivation = async (root, label) => {
       const agent = await api(root, '/agents', owner, {project, name: `${label} deactivation fixture`})
@@ -3674,9 +3691,20 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (mongoPlanControls) await verifyPlanControlReceipts(postgres, mongoPlanControls)
     const pgPlanControls = previous ? null : await seedPlanControlReceipts(postgres, 'postgres-native')
     const pgFilePin = previous ? null : await seedFilePin(postgres, 'postgres-native')
+    const retiredBackup = previous ? null : {project, machine: 'postgres-native', logical_path: 'memory/retired.md',
+      expected_version: 0, content: 'An older revision eligible for retention.', request_id: 'postgres-retired-file-backup'}
     if (pgFilePin) {
+      assert.equal((await api(postgres, '/memory/files', owner, retiredBackup)).version, 1)
+      await api(postgres, '/memory/files', owner, {...retiredBackup, expected_version: 1, content: 'Current revision after cleanup.', request_id: undefined})
       sql(`UPDATE mantis.memory_entries SET created_at=statement_timestamp()-interval '2 hours' WHERE project_id='return-seal-project'
-        AND scope='file' AND version=1 AND memory_key IN ('mongo-source/AGENTS.md','postgres-native/AGENTS.md')`)
+        AND scope='file' AND version=1 AND memory_key='postgres-native/memory/retired.md'`)
+      const removed = await api(postgres, '/memory/files/retention', owner,
+        {project, file_keep_versions: 1, file_max_age_hours: 1, apply: true, request_id: 'postgres-retired-file-cleanup'})
+      assert.equal(removed.file_versions, 1)
+      await verifyPrunedBackup(postgres, retiredBackup)
+      // Version one has a backup receipt that records its original creation time.
+      sql(`UPDATE mantis.memory_entries SET created_at=statement_timestamp()-interval '2 hours' WHERE project_id='return-seal-project'
+        AND scope='file' AND version=2 AND memory_key IN ('mongo-source/AGENTS.md','postgres-native/AGENTS.md')`)
       await verifyFilePins(postgres, [mongoFilePin, pgFilePin])
     }
     const seededCommands = await seedPostgresReturnCommands(postgres, owner, project, originalTask)
@@ -3799,7 +3827,9 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     await verifyPostgresReturnCommands(hub, owner, project, seededCommands)
     if (pgFilePin) {
       await verifyFilePins(hub, [mongoFilePin, pgFilePin])
-      console.log('MongoDB and PostgreSQL preserved file protection across historical unpin replay and the activated return')
+      await verifyPrunedBackup(hub, retiredBackup)
+      console.log('MongoDB and PostgreSQL replayed backups, pins and cleanup results after activated return while preserving newly eligible revisions')
+      console.log('Activated MongoDB reserved the original backup request ID after PostgreSQL pruned its revision')
     }
     if (pgDeactivation) {
       await verifyDeactivation(hub, mongoDeactivation)

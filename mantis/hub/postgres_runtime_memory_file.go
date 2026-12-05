@@ -4,7 +4,6 @@ package hub
 import (
 	"context"
 	"encoding/json"
-	"unicode/utf8"
 
 	"mantis.local/mantis/hub/storage"
 )
@@ -14,16 +13,13 @@ func (s *PostgresRuntime) memoryFiles() storage.RuntimeMemoryFiles {
 	return backend
 }
 
+// putMemoryFile forwards workspace backups to the shared keyed memory writer.
 func (s *PostgresRuntime) putMemoryFile(ctx context.Context, actor Actor, in MemoryFileInput) (Memory, error) {
-	ref, err := memoryFileReference(actor, in.MemoryFileRef)
+	draft, err := in.memoryInput(actor)
 	if err != nil {
 		return Memory{}, err
 	}
-	if in.Version != 0 || !utf8.ValidString(in.Content) {
-		return Memory{}, fault("VALIDATION", "Use valid UTF-8 text and an optional expected version for a backup.")
-	}
-	return s.putMemory(ctx, actor, MemoryInput{MemoryQuery: MemoryQuery{Project: ref.Project, Scope: ref.Scope, Key: ref.Key},
-		Body: in.Content, ExpectedVersion: in.ExpectedVersion})
+	return s.putMemory(ctx, actor, draft)
 }
 
 func (s *PostgresRuntime) getMemoryFile(ctx context.Context, actor Actor, in MemoryFileRef) (Memory, error) {

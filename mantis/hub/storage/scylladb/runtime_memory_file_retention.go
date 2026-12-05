@@ -96,6 +96,7 @@ func (s *TenantStore) authorizeFileMaintenance(ctx context.Context, tx *runtimeM
 	return held, s.requireKnowledgeKeys()
 }
 
+// RetainRuntimeMemoryFiles publishes a cleanup and its original result at the same root.
 func (s *TenantStore) RetainRuntimeMemoryFiles(ctx context.Context, key storage.ProjectKey, bearer string,
 	in storage.MemoryFileRetentionInput,
 ) (storage.MemoryFileRetentionReport, error) {
@@ -103,25 +104,30 @@ func (s *TenantStore) RetainRuntimeMemoryFiles(ctx context.Context, key storage.
 		return storage.MemoryFileRetentionReport{}, err
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.MemoryFileRetentionReport, error) {
-		var out storage.MemoryFileRetentionReport
+	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.MemoryFileRetentionReport, error) {
 		held, err := s.authorizeFileMaintenance(ctx, tx, key, bearer)
 		if err != nil {
-			return out, err
+			return storage.MemoryFileRetentionReport{}, err
 		}
-		state, expired, err := planMemoryFileRetention(ctx, tx.snapshot, key, in, held.at)
-		if err != nil {
-			return out, err
-		}
-		out = storage.MemoryFileRetentionReport{Project: key.Project, Applied: in.Apply, FileVersions: len(expired)}
-		if !in.Apply || len(expired) == 0 {
-			return out, nil
-		}
-		if err := tx.pruneMemoryFiles(state.heads, expired); err != nil {
-			return out, err
-		}
-		return out, tx.publishKnowledgeEvent(&held, "knowledge_retention_applied")
+		return in.Record(ctx, knowledgeReceipts{tx}, func() (storage.MemoryFileRetentionReport, error) {
+			state, expired, err := planMemoryFileRetention(ctx, tx.snapshot, key, in, held.at)
+			if err != nil {
+				return storage.MemoryFileRetentionReport{}, err
+			}
+			out := storage.MemoryFileRetentionReport{Project: key.Project, Applied: in.Apply, FileVersions: len(expired)}
+			if !in.Apply || len(expired) == 0 {
+				return out, nil
+			}
+			if err := tx.pruneMemoryFiles(state.heads, expired); err != nil {
+				return out, err
+			}
+			return out, tx.publishKnowledgeEvent(&held, "knowledge_retention_applied")
+		})
 	})
+	if in.Apply && in.RequestID != "" {
+		err = reconcileRequestMutation(in.RequestID, err, "")
+	}
+	return out, err
 }
 
 func validateFileRetention(key storage.ProjectKey, in storage.MemoryFileRetentionInput) error {

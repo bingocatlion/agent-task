@@ -241,7 +241,7 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 				ruleSyncRecords[key] = body
 			} else if family == "receipt" && archiveRepositoryReceipt(coordinate) {
 				repositoryRefRecords[key] = body
-			} else if family == "receipt" && strings.HasPrefix(coordinate, storage.GraphPublicationKind+"/") {
+			} else if family == "receipt" && archiveGraphReceipt(coordinate) {
 				graphReceipts[key] = body
 			} else if archiveKnowledgeFamily(family, coordinate) {
 				if keys == nil {

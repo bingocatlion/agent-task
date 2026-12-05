@@ -3505,6 +3505,40 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.deepEqual((await api(root, dispatch, saved.worker.token)).targets.find(item => item.id === saved.current.id), saved.current)
       assert.equal((await api(root, snapshot, owner)).event_cursor, cursor)
     }
+    const seedGraphBuildReceipts = async (root, label) => {
+      const binding = await api(root, '/repositories', owner, {project, remote: `https://fixture.invalid/team/${label}-graph.git`})
+      const ref = {project, repository_id: binding.id}
+      const commit = 'a'.repeat(40), next = 'b'.repeat(40)
+      const observe = (expected_version, commit) => api(root, '/repositories/branches/sync', owner,
+        {...ref, expected_version, default_branch: 'main', branches: [{name: 'main', commit}]})
+      await observe(0, commit)
+      const input = {...ref, expected_commit: commit, indexer_version: 'fixture', index_config_sha256: 'c'.repeat(64),
+        request_id: label + '-prepare-graph'}
+      const original = await api(root, '/graphs/builds', owner, input)
+      const base = `/projects/${project}/repositories/${binding.id}/graphs`
+      const route = `${base}/builds/${original.id}/fail`
+      const failure = {code: 'indexer_failed', request_id: label + '-fail-graph'}
+      const failed = await api(root, route, owner, failure)
+      assert.equal(failed.state, 'failed')
+      await observe(1, next)
+      const replacement = {...input, expected_commit: next, request_id: undefined}
+      const later = await api(root, '/graphs/builds', owner, replacement)
+      assert.notEqual(later.id, original.id)
+      return {input, original, route, failure, failed, replacement, later, base}
+    }
+    const verifyGraphBuildReceipts = async (root, graph) => {
+      const snapshot = `/projects/${project}/snapshot`
+      const cursor = (await api(root, snapshot, owner)).event_cursor
+      assert.deepEqual(await api(root, '/graphs/builds', owner, graph.input), graph.original)
+      assert.deepEqual(await api(root, graph.route, owner, graph.failure), graph.failed)
+      assert.equal((await api(root, '/graphs/builds', owner, {...graph.input, expected_commit: graph.later.commit}, 409)).code, 'CONFLICT')
+      assert.equal((await api(root, graph.route, owner, {...graph.failure, code: 'invalid_artifact'}, 409)).code, 'CONFLICT')
+      const status = await api(root, `${graph.base}/status`, owner)
+      assert.equal(status.remote_head, graph.later.commit)
+      assert.equal(status.state, 'building')
+      assert.deepEqual(await api(root, '/graphs/builds', owner, graph.replacement), graph.later)
+      assert.equal((await api(root, snapshot, owner)).event_cursor, cursor)
+    }
     const backupKey = join(work, 'return-seal-backup-key.json')
     writeFileSync(backupKey, JSON.stringify({active: 'archive', keys: {archive: randomBytes(32).toString('base64')}}), {mode: 0o600})
     const sourceConfig = previous ? {...config, MANTIS_MONGODB_DATABASE: 'mantis_return_source_bson_029',
@@ -3515,6 +3549,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const mongoDeactivation = previous ? null : await seedDeactivation(source, 'mongo-source')
     const mongoRuleEdits = previous ? null : await seedRuleEdits(source, 'mongo-source')
     const mongoRunnerSettings = previous ? null : await seedRunnerSettings(source, 'mongo-source')
+    const mongoGraphBuilds = previous ? null : await seedGraphBuildReceipts(source, 'mongo-source')
     const taskInput = {project, title: 'Preserve one task across both transfers', request_id: 'return-seal-task'}
     const originalTask = await api(source, '/tasks/create', owner, taskInput)
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'begin', '-operation', operation, '-epoch', '1'], sourceConfig, previous)
@@ -3541,6 +3576,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const pgRuleEdits = previous ? null : await seedRuleEdits(postgres, 'postgres-native')
     if (mongoRunnerSettings) await verifyRunnerSettings(postgres, originalTask, mongoRunnerSettings)
     const pgRunnerSettings = previous ? null : await seedRunnerSettings(postgres, 'postgres-native')
+    if (mongoGraphBuilds) await verifyGraphBuildReceipts(postgres, mongoGraphBuilds)
+    const pgGraphBuilds = previous ? null : await seedGraphBuildReceipts(postgres, 'postgres-native')
     const seededCommands = await seedPostgresReturnCommands(postgres, owner, project, originalTask)
     const returnFlags = ['-id', 'seal-return-to-mongo', '-target-id', staged.target_id]
     const expected = epoch => [...returnFlags, '-expected-epoch', String(epoch)]
@@ -3678,6 +3715,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       await verifyRunnerSettings(hub, originalTask, mongoRunnerSettings)
       await verifyRunnerSettings(hub, originalTask, pgRunnerSettings)
       console.log('MongoDB and PostgreSQL preserved historical Runner settings receipts without re-enabling the current disabled policy')
+    }
+    if (pgGraphBuilds) {
+      await verifyGraphBuildReceipts(hub, mongoGraphBuilds)
+      await verifyGraphBuildReceipts(hub, pgGraphBuilds)
+      console.log('MongoDB and PostgreSQL preserved original graph preparation and failure receipts after the graph target advanced')
     }
     if (nativeInvite) {
       const before = await api(hub, `/projects/${project}/snapshot`, owner)

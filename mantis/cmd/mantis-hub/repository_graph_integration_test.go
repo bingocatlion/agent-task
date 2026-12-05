@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -99,26 +100,53 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var attempts atomic.Int32
+	var publishAttempts, prepareAttempts atomic.Int32
+	var prepareInput atomic.Value
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/publish") || attempts.Add(1) != 1 {
+		var first bool
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == hub.APIPrefix+"/graphs/builds":
+			attempt := prepareAttempts.Add(1)
+			if attempt <= 2 {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read graph preparation request: %v", err)
+					return
+				}
+				_ = r.Body.Close()
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				var input hub.GraphBuildInput
+				if err := json.Unmarshal(body, &input); err != nil || input.RequestID == "" {
+					t.Errorf("graph preparation requires a stable request ID: %v", err)
+				}
+				if attempt == 1 {
+					prepareInput.Store(string(body))
+				} else if prepareInput.Load() != string(body) {
+					t.Error("CLI changed the graph preparation request on retry")
+				}
+			}
+			first = attempt == 1
+		case strings.HasSuffix(r.URL.Path, "/publish"):
+			first = publishAttempts.Add(1) == 1
+		}
+		if !first {
 			handler.ServeHTTP(w, r)
 			return
 		}
 		committed := httptest.NewRecorder()
 		handler.ServeHTTP(committed, r)
 		if committed.Code != http.StatusOK {
-			t.Errorf("the initial graph publication did not commit: %d %s", committed.Code, committed.Body.String())
+			t.Errorf("the initial graph write did not commit: %d %s", committed.Code, committed.Body.String())
 			w.WriteHeader(committed.Code)
 			return
 		}
 		conn, _, err := http.NewResponseController(w).Hijack()
 		if err != nil {
-			t.Errorf("disconnect graph publication after commit: %v", err)
+			t.Errorf("disconnect graph request after commit: %v", err)
 			return
 		}
 		if err := conn.Close(); err != nil {
-			t.Errorf("close graph publication connection: %v", err)
+			t.Errorf("close graph write connection: %v", err)
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -160,8 +188,8 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 		t.Fatalf("expected Refund -> %s in actual CodeGraph artifact, got %+v", target, graph)
 	}
 	main := run("")
-	if attempts.Load() != 2 {
-		t.Fatalf("expected one retry of the first graph publication, got %d attempts", attempts.Load())
+	if prepareAttempts.Load() != 2 || publishAttempts.Load() != 2 {
+		t.Fatalf("expected one retry per graph write, prepare=%d publish=%d", prepareAttempts.Load(), publishAttempts.Load())
 	}
 	expectCall(main, "CheckLedger")
 	if main.Snapshot.Commit != commit || main.Snapshot.Coverage.Files != 1 {

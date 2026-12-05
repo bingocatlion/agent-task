@@ -12,7 +12,13 @@ type GraphBuildInput struct {
 	RepositoryRef
 	Branch         string `json:"branch,omitempty"`
 	ExpectedCommit string `json:"expected_commit,omitempty"`
+	RequestID      string `json:"request_id,omitempty" db:"-" bson:"-"`
 	codeindex.Profile
+}
+
+type GraphBuildFailure struct {
+	Code      string `json:"code"`
+	RequestID string `json:"request_id,omitempty"`
 }
 
 type GraphBuild struct {
@@ -66,7 +72,7 @@ type RuntimeGraphArtifact struct {
 type RuntimeGraphBuilds interface {
 	PrepareRuntimeGraph(ctx context.Context, ref RuntimeRepositoryRef, credential string, in GraphBuildInput) (GraphBuild, error)
 	ReadRuntimeGraphBuild(ctx context.Context, ref RuntimeRepositoryRef, credential, id string) (GraphBuild, error)
-	FailRuntimeGraph(ctx context.Context, ref RuntimeRepositoryRef, credential, id, code string) (GraphBuild, error)
+	FailRuntimeGraph(ctx context.Context, ref RuntimeRepositoryRef, credential, id string, in GraphBuildFailure) (GraphBuild, error)
 }
 
 type RuntimeGraphCatalog interface {

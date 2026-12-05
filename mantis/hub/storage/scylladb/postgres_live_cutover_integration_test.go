@@ -6,17 +6,21 @@ package scylladb
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/postgres"
 )
 
 func TestLiveScyllaPostgresTransfersFrozenTenant(t *testing.T) {
 	ctx := t.Context()
 	backend, source, peer := liveRuntimeRaceStores(t)
-	query, target := postgresStageFixture(t, "MANTIS_POSTGRES_SCYLLA_LIVE_TEST_DSN", "scylla-live-cutover")
+	query, target := postgresStageFixtureWithOptions(t, "MANTIS_POSTGRES_SCYLLA_LIVE_TEST_DSN", postgres.Options{
+		InstanceID: "scylla-live-cutover", GraphBlobDir: filepath.Join(t.TempDir(), "graphs"),
+	})
 	project, neighbour := setupRuntimeFixture(t, source)
 	repository := linkTestRepository(t, source, project)
 	workBranch := storage.RepositoryBranch{Name: "feature/verify", Commit: strings.Repeat("b", 40)}
@@ -35,12 +39,14 @@ func TestLiveScyllaPostgresTransfersFrozenTenant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	graphInput.Branch = workBranch.Name
+	graphInput.Branch, graphInput.RequestID = workBranch.Name, "scylla-graph-prepare"
 	featureBuild, err := source.PrepareRuntimeGraph(ctx, repository, testOwnerBearer, graphInput)
 	if err != nil {
 		t.Fatal(err)
 	}
-	featureBuild, err = source.FailRuntimeGraph(ctx, repository, testOwnerBearer, featureBuild.ID, "indexer_failed")
+	originalFeatureBuild := featureBuild
+	failure := storage.GraphBuildFailure{Code: "indexer_failed", RequestID: "scylla-graph-failure"}
+	featureBuild, err = source.FailRuntimeGraph(ctx, repository, testOwnerBearer, featureBuild.ID, failure)
 	if err != nil || featureBuild.State != "failed" {
 		t.Fatalf("record failed feature graph build: %v", err)
 	}
@@ -135,7 +141,7 @@ func TestLiveScyllaPostgresTransfersFrozenTenant(t *testing.T) {
 		t.Fatal(err)
 	}
 	stage, err := target.StageScyllaCutover(ctx, fence.ID, image)
-	if err != nil || stage.Phase != "staged" || len(stage.Deferred) != 0 {
+	if err != nil || stage.Phase != "staged" || len(stage.Deferred) != 0 || stage.Copied["graph_build_receipts"] != 2 {
 		t.Fatalf("the true PostgreSQL target did not stage all native records: %v", err)
 	}
 	if _, err := target.CreateRuntimeTasks(ctx, write); err == nil {
@@ -170,6 +176,14 @@ func TestLiveScyllaPostgresTransfersFrozenTenant(t *testing.T) {
 	assertSourceReplay(t, "live cutover pending graph build", build, defaultBuild, err)
 	build, err = target.ReadRuntimeGraphBuild(ctx, repository, testOwnerBearer, featureBuild.ID)
 	assertSourceReplay(t, "live cutover failed graph build", build, featureBuild, err)
+	prepared, err := target.PrepareRuntimeGraph(ctx, repository, testOwnerBearer, graphInput)
+	assertSourceReplay(t, "historical graph preparation", prepared, originalFeatureBuild, err)
+	failed, err := target.FailRuntimeGraph(ctx, repository, testOwnerBearer, featureBuild.ID, failure)
+	assertSourceReplay(t, "historical graph failure", failed, featureBuild, err)
+	changedFailure := failure
+	changedFailure.Code = "invalid_artifact"
+	_, err = target.FailRuntimeGraph(ctx, repository, testOwnerBearer, featureBuild.ID, changedFailure)
+	assertRuntimeFault(t, err, "CONFLICT")
 	defaultStatus, err := target.RuntimeGraphStatus(ctx, repository, testOwnerBearer, "", "")
 	if err != nil || defaultStatus.Branch != "main" || defaultStatus.State != "building" || defaultStatus.RemoteHead != defaultBuild.Commit {
 		t.Fatalf("destination default branch did not retain its pending graph target: %v", err)

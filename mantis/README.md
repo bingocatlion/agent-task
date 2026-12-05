@@ -745,6 +745,8 @@ mantis-hub sync-branches -project demo -repository "$REPOSITORY_ID" -git-remote 
 mantis-hub index-graph -project demo -repository "$REPOSITORY_ID" -dir /path/to/repository -branch feature/refund
 ```
 
+图谱准备和失败上报接受 `request_id`。原参数重试返回对应构建在首次写入时的确认，保留后续分支目标。`index-graph` 会在单次执行中用原请求 ID 重试不确定应答。
+
 轮询先同步远端，再为默认分支的当前提交构建图谱。一次执行可省略 `-watch`。CLI 使用临时 Git 检出和 CodeGraph 索引目录。新提交可从绑定远端抓到临时检出，索引结束后清理。采用相同提交和索引配置的分支共用快照。
 
 要让团队持续读取主分支图谱，把轮询指向 Hub 已绑定的远端。可用 `git ls-remote --symref <remote> HEAD 'refs/heads/*'` 核对该连接可见的分支清单和默认分支。Mantis 自身绑定 `man` 时使用 `-git-remote man`。各开发工作区只需要 Hub 的查询权限即可读取已发布基线。

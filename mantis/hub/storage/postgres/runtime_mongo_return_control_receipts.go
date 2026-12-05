@@ -15,7 +15,7 @@ func (s *Schema) WithVerifiedMongoReturnControlReceipts(ctx context.Context, exp
 		predicate := `(` + returnCredentialRenewalReceiptPredicate + ` OR ` + returnCredentialRevocationReceiptPredicate + ` OR ` + returnCredentialRotationReceiptPredicate + ` OR ` +
 			returnCredentialIssuanceReceiptPredicate + ` OR ` + returnAgentCreationReceiptPredicate + ` OR ` + returnProjectGrantReceiptPredicate + ` OR ` +
 			returnAgentDeactivationReceiptPredicate + ` OR ` + returnChecklistImportReceiptPredicate + ` OR ` + returnProvisioningReceiptPredicate + ` OR ` +
-			returnRuleProjectEditReceiptPredicate + ` OR ` + returnRunnerSettingsReceiptPredicate + ` OR kind LIKE 'writeback:%')`
+			returnRuleProjectEditReceiptPredicate + ` OR ` + returnRunnerSettingsReceiptPredicate + ` OR ` + returnGraphBuildReceiptPredicate + ` OR kind LIKE 'writeback:%')`
 		receipts, err := readMongoReturnReceipts(ctx, tx, source.PostgresReturn.Tenant, predicate)
 		if err != nil {
 			return err

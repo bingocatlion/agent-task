@@ -22,9 +22,7 @@ type GraphArtifactInput struct {
 
 type GraphPublication = storage.GraphPublication
 
-type GraphBuildFailure struct {
-	Code string `json:"code"`
-}
+type GraphBuildFailure = storage.GraphBuildFailure
 
 func (s *Store) ReportGraphBuildFailure(ctx context.Context, actor Actor, ref RepositoryRef, id string, in GraphBuildFailure) (GraphBuild, error) {
 	if err := ownerOnly(actor); err != nil {
@@ -36,19 +34,26 @@ func (s *Store) ReportGraphBuildFailure(ctx context.Context, actor Actor, ref Re
 	if err := validateGraphFailure(in); err != nil {
 		return GraphBuild{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (GraphBuild, error) {
-		err := sqlite.FailGraphBuild(ctx, tx, ref.RepositoryID, id, in.Code)
-		if err != nil {
-			return GraphBuild{}, err
-		}
-		return readGraphBuild(ctx, tx, ref, id)
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (GraphBuild, error) {
+		return in.Record(ctx, sqlite.Receipts(tx), ref, id, func() (GraphBuild, error) {
+			changed, err := sqlite.FailGraphBuild(ctx, tx, ref.RepositoryID, id, in.Code)
+			if err != nil {
+				return GraphBuild{}, err
+			}
+			if changed && in.RequestID != "" {
+				if err := event(ctx, tx, ref.Project, "", actor.ID, storage.GraphBuildFailedEvent, "failed", s.now().UnixMilli()); err != nil {
+					return GraphBuild{}, err
+				}
+			}
+			return readGraphBuild(ctx, tx, ref, id)
+		})
 	})
 }
 
 func validateGraphFailure(in GraphBuildFailure) error {
 	switch in.Code {
 	case "indexer_failed", "invalid_artifact":
-		return nil
+		return validateOptionalCommandRequestID(in.RequestID)
 	default:
 		return fault("VALIDATION", "Unknown graph build failure code.")
 	}

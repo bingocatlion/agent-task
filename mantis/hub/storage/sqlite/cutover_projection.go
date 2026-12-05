@@ -42,6 +42,8 @@ const cutoverProvisioningReceiptKinds = "'" + storage.ProjectCreationKind + "','
 const cutoverRuleProjectEditKinds = "'" + storage.RuleBindingWriteKind + "','" + storage.RuleVariablesWriteKind +
 	"','" + storage.RuleGrantWriteKind + "','" + storage.RuleOverrideWriteKind + "','" + storage.LegacyRuleBindingKind + "'"
 
+const cutoverGraphBuildKinds = "'" + storage.GraphPrepareKind + "','" + storage.GraphFailureKind + "'"
+
 const cutoverRunnerSettingsKinds = "'" + storage.RunnerBindingWriteKind + "','" + storage.RunnerAutoPolicyWriteKind + "'"
 
 var cutoverProjections = []cutoverProjection{
@@ -201,6 +203,13 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 	if hasRunnerSettingsReceipts {
 		image.Tables = append(image.Tables, cutoverCommandReceipts(db, tenant, "runner_settings_receipts", cutoverRunnerSettingsKinds))
 	}
+	var hasGraphBuildReceipts bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM command_receipts WHERE kind IN (`+cutoverGraphBuildKinds+`))`).Scan(&hasGraphBuildReceipts); err != nil {
+		return storage.CutoverImage{}, err
+	}
+	if hasGraphBuildReceipts {
+		image.Tables = append(image.Tables, cutoverCommandReceipts(db, tenant, "graph_build_receipts", cutoverGraphBuildKinds))
+	}
 	var err error
 	image.Deferred, err = deferredCutoverTables(ctx, db)
 	if err != nil {
@@ -311,7 +320,7 @@ func deferredCutoverTables(ctx context.Context, db *sql.DB) (map[string]int64, e
 				cutoverRefPolicyReceiptKinds + `,` + cutoverGraphPublicationReceiptKinds + `,` + cutoverRuleReceiptKinds + `,` + cutoverRegistrationReceiptKinds + `,` +
 				cutoverRegistrationClaimKinds + `,` + cutoverCredentialRenewalKinds + `,` + cutoverCredentialRevocationKinds + `,` +
 				cutoverProjectGrantReceiptKinds + `,` + cutoverCredentialRotationKinds + `,` + cutoverCredentialIssuanceKinds + `,` + cutoverAgentCreationKinds + `,` +
-				cutoverAgentDeactivationKinds + `,` + cutoverProvisioningReceiptKinds + `,` + cutoverRuleProjectEditKinds + `,` + cutoverRunnerSettingsKinds + `)` +
+				cutoverAgentDeactivationKinds + `,` + cutoverProvisioningReceiptKinds + `,` + cutoverRuleProjectEditKinds + `,` + cutoverRunnerSettingsKinds + `,` + cutoverGraphBuildKinds + `)` +
 				` AND NOT (` + cutoverChecklistReceiptPredicate + `)`
 		}
 		if object.name == "dispatches" {

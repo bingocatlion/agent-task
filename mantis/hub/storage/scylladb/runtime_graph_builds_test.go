@@ -47,7 +47,7 @@ func TestScyllaGraphBuildPinsObservedCommitAndFencesRetiredTargets(t *testing.T)
 	if err != nil || next.ID == first.ID || next.Branch != dev.Name || next.Commit != dev.Commit {
 		t.Fatalf("new default did not get its own build: %+v, %v", next, err)
 	}
-	late, err := store.FailRuntimeGraph(ctx, ref, testOwnerBearer, first.ID, "indexer_failed")
+	late, err := store.FailRuntimeGraph(ctx, ref, testOwnerBearer, first.ID, storage.GraphBuildFailure{Code: "indexer_failed"})
 	if err != nil || late.State != "failed" || late.FailureCode != "indexer_failed" || late.Commit != first.Commit {
 		t.Fatalf("late failure did not stay bound to its original build: %+v, %v", late, err)
 	}
@@ -69,7 +69,7 @@ func TestScyllaGraphBuildPinsObservedCommitAndFencesRetiredTargets(t *testing.T)
 	if err != nil || historical != next {
 		t.Fatalf("deleting a branch removed its historical build: %+v, %v", historical, err)
 	}
-	failed, err := peer.FailRuntimeGraph(ctx, ref, testOwnerBearer, restored.ID, "invalid_artifact")
+	failed, err := peer.FailRuntimeGraph(ctx, ref, testOwnerBearer, restored.ID, storage.GraphBuildFailure{Code: "invalid_artifact"})
 	if err != nil || failed.State != "failed" {
 		t.Fatalf("could not fail the current attempt: %+v, %v", failed, err)
 	}

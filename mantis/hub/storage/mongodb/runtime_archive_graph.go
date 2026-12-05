@@ -118,7 +118,7 @@ func (rows *mongoArchiveRows) projectGraphs(ctx context.Context, image *RuntimeA
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		receipt, err := graphs.publicationReceipt(id)
+		receipt, err := graphs.commandReceipt(id)
 		if err != nil {
 			return err
 		}
@@ -127,9 +127,26 @@ func (rows *mongoArchiveRows) projectGraphs(ctx context.Context, image *RuntimeA
 	return nil
 }
 
-func (graphs mongoArchiveGraphs) publicationReceipt(id receiptID) (storage.RuntimeArchiveReceipt, error) {
+func (graphs mongoArchiveGraphs) commandReceipt(id receiptID) (storage.RuntimeArchiveReceipt, error) {
 	var empty storage.RuntimeArchiveReceipt
 	row := graphs.receipts[id]
+	if storage.IsGraphBuildReceipt(id.Kind) {
+		if row.Count != 1 {
+			return empty, errors.New("invalid archived MongoDB graph build receipt count")
+		}
+		command := storage.CommandKey{Project: id.Scope.Project, Principal: id.Principal, Kind: id.Kind, RequestID: id.Request}
+		receipt := storage.Receipt{Fingerprint: row.Fingerprint, CredentialFingerprint: row.CredentialFingerprint, Body: row.Body}
+		build, err := storage.DecodeGraphBuildReceipt(command, receipt)
+		if err != nil {
+			return empty, err
+		}
+		repo := repositoryID{Scope: id.Scope, Repo: build.RepositoryID}
+		current, exists := graphs.builds[graphBuildID{Repository: repo, Build: build.ID}]
+		if !exists || !current.runtimeBuild().SameBuildCoordinates(build) {
+			return empty, errors.New("MongoDB graph build receipt does not match its original build")
+		}
+		return storage.RuntimeArchiveReceipt{CommandKey: command, Receipt: receipt}, nil
+	}
 	var saved storage.GraphPublicationReceipt
 	if row.Count != 1 || row.CredentialFingerprint != "" || json.Unmarshal(row.Body, &saved) != nil {
 		return empty, errors.New("MongoDB archive graph publication receipt has invalid response")

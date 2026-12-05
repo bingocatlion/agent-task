@@ -74,10 +74,14 @@ func ReadGraphBuild(ctx context.Context, q rowReader, ref storage.RepositoryRef,
 	return build, err
 }
 
-func FailGraphBuild(ctx context.Context, tx *sql.Tx, repository, id, code string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE repository_graph_builds SET state='failed',failure_code=?
+func FailGraphBuild(ctx context.Context, tx *sql.Tx, repository, id, code string) (bool, error) {
+	result, err := tx.ExecContext(ctx, `UPDATE repository_graph_builds SET state='failed',failure_code=?
 		WHERE id=? AND repository_id=? AND state='building'`, code, id, repository)
-	return err
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed != 0, err
 }
 
 func InsertGraphSnapshot(ctx context.Context, tx *sql.Tx, repository string, snapshot storage.GraphSnapshot) error {

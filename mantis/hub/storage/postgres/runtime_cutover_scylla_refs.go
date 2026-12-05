@@ -44,7 +44,7 @@ func runtimeStageRepositoryRefs(image storage.RuntimeArchive) ([]storage.Cutover
 	}
 	counts := map[string]int64{"repository_branch_inventories": int64(len(inventories)),
 		"repository_ref_policies": int64(len(policies)), "repository_ref_grants": int64(len(grants))}
-	var branchReceipts, linkReceipts, policyReceipts, graphReceipts [][]any
+	var branchReceipts, linkReceipts, policyReceipts, graphReceipts, graphBuildReceipts [][]any
 	for _, receipt := range image.RepositoryReceipts {
 		row := []any{image.Tenant, receipt.Project, receipt.Principal, receipt.Kind, receipt.RequestID,
 			receipt.Receipt.Fingerprint, receipt.Receipt.CredentialFingerprint, receipt.Receipt.Body}
@@ -55,6 +55,11 @@ func runtimeStageRepositoryRefs(image storage.RuntimeArchive) ([]storage.Cutover
 			linkReceipts = append(linkReceipts, row)
 		case storage.GraphPublicationKind:
 			graphReceipts = append(graphReceipts, row)
+		case storage.GraphPrepareKind, storage.GraphFailureKind:
+			if err := storage.ValidateGraphBuildReceipt(receipt.CommandKey, receipt.Receipt); err != nil {
+				return nil, nil, err
+			}
+			graphBuildReceipts = append(graphBuildReceipts, row)
 		default:
 			branchReceipts = append(branchReceipts, row)
 		}
@@ -68,6 +73,7 @@ func runtimeStageRepositoryRefs(image storage.RuntimeArchive) ([]storage.Cutover
 		{"repository_link_receipts", linkReceipts},
 		{"repository_ref_policy_receipts", policyReceipts},
 		{"graph_publication_receipts", graphReceipts},
+		{"graph_build_receipts", graphBuildReceipts},
 	} {
 		if len(batch.rows) == 0 {
 			continue

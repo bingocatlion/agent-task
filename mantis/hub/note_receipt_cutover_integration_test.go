@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"mantis.local/mantis/codeindex"
 	"mantis.local/mantis/hub/storage"
 	pg "mantis.local/mantis/hub/storage/postgres"
 	"mantis.local/mantis/hub/storage/sqlite"
@@ -45,6 +46,24 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	sourceLink := RepositoryInput{Project: "demo", Remote: "https://fixture.invalid/team/source.git", RequestID: "source-repository-link"}
 	sourceBinding, err := live.LinkRepository(ctx, owner, sourceLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphRepo := RepositoryRef{Project: sourceBinding.Project, RepositoryID: sourceBinding.ID}
+	initialInventory := int64(0)
+	observedCommit := strings.Repeat("a", 40)
+	if _, err := live.SyncRepositoryBranches(ctx, owner, BranchObservation{RepositoryRef: graphRepo, ExpectedVersion: &initialInventory,
+		DefaultBranch: "main", Branches: []RepositoryBranch{{Name: "main", Commit: observedCommit}}}); err != nil {
+		t.Fatal(err)
+	}
+	sourceGraph := GraphBuildInput{RepositoryRef: graphRepo, ExpectedCommit: observedCommit,
+		Profile: codeindex.Profile{IndexerVersion: "fixture", IndexConfigSHA256: strings.Repeat("b", 64)}, RequestID: "sqlite-graph-build"}
+	sourceBuild, err := live.PrepareGraphBuild(ctx, owner, sourceGraph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceFailure := GraphBuildFailure{Code: "indexer_failed", RequestID: "sqlite-graph-failure"}
+	sourceFailedBuild, err := live.ReportGraphBuildFailure(ctx, owner, graphRepo, sourceBuild.ID, sourceFailure)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +250,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 
-	schema, err := pg.Open(ctx, dsn, pg.Options{})
+	schema, err := pg.Open(ctx, dsn, pg.Options{GraphBlobDir: filepath.Join(directory, "graphs")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,6 +308,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	if stage.Copied["runner_settings_receipts"] != 2 {
 		t.Fatalf("expected both SQLite Runner settings receipts, got %d", stage.Copied["runner_settings_receipts"])
+	}
+	if stage.Copied["graph_build_receipts"] != 2 {
+		t.Fatalf("expected the original SQLite graph build and failure receipts, got %d", stage.Copied["graph_build_receipts"])
 	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
@@ -488,6 +510,13 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT fixture_reject_runner_settings CHECK (kind NOT IN ('runner-binding-write','runner-auto-policy-write')) NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
+	if prior, err := runtime.PrepareGraphBuild(ctx, pgOwner, sourceGraph); err != nil || prior != sourceBuild {
+		t.Fatalf("PostgreSQL changed the SQLite preparation receipt: %+v (%v)", prior, err)
+	}
+	if prior, err := runtime.ReportGraphBuildFailure(ctx, pgOwner, graphRepo, sourceBuild.ID, sourceFailure); err != nil || prior != sourceFailedBuild {
+		t.Fatalf("PostgreSQL changed the SQLite failure receipt: %+v (%v)", prior, err)
+	}
+	pgGraph, pgBuild, pgFailure, pgFailedBuild, pgReplacement := nativeGraphBuildReceipts(t, db, runtime, pgOwner, sourceGraph)
 	var runnerEventsBefore, runnerEventsAfter int
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id='demo' AND kind LIKE 'dispatch_%'`, tenant).Scan(&runnerEventsBefore); err != nil {
 		t.Fatal(err)
@@ -1002,6 +1031,24 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, pair := range []struct {
+		input    GraphBuildInput
+		original GraphBuild
+		failure  GraphBuildFailure
+		failed   GraphBuild
+	}{{sourceGraph, sourceBuild, sourceFailure, sourceFailedBuild}, {pgGraph, pgBuild, pgFailure, pgFailedBuild}} {
+		if prior, err := restored.PrepareGraphBuild(ctx, restoredOwner, pair.input); err != nil || prior != pair.original {
+			t.Fatalf("returned SQLite changed the graph build receipt: %+v (%v)", prior, err)
+		}
+		if prior, err := restored.ReportGraphBuildFailure(ctx, restoredOwner, graphRepo, pair.original.ID, pair.failure); err != nil || prior != pair.failed {
+			t.Fatalf("returned SQLite changed the graph failure receipt: %+v (%v)", prior, err)
+		}
+	}
+	latest := pgGraph
+	latest.RequestID = ""
+	if current, err := restored.PrepareGraphBuild(ctx, restoredOwner, latest); err != nil || current != pgReplacement {
+		t.Fatalf("historical graph receipts replaced the current graph target: %+v (%v)", current, err)
+	}
 	for _, pair := range []struct{ input, expected DispatchBinding }{{sourceRunner, sourceRunnerResult}, {nativeRunner, nativeRunnerResult}} {
 		if prior, err := restored.PutDispatchBinding(ctx, restoredOwner, pair.input); err != nil || prior != pair.expected {
 			t.Fatalf("returned SQLite changed the Runner binding receipt: %+v (%v)", prior, err)
@@ -1425,4 +1472,63 @@ func assertChecklistReceipt(t *testing.T, got, want []Task, err error) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("cutover changed the original checklist import response: %+v (%v)", got, err)
 	}
+}
+
+func nativeGraphBuildReceipts(t *testing.T, db *pgxpool.Pool, runtime *PostgresRuntime, owner Actor, source GraphBuildInput) (GraphBuildInput, GraphBuild, GraphBuildFailure, GraphBuild, GraphBuild) {
+	t.Helper()
+	ctx := t.Context()
+	input := source
+	input.RequestID, input.IndexConfigSHA256 = "postgres-graph-build", strings.Repeat("c", 64)
+	failure := GraphBuildFailure{Code: "invalid_artifact", RequestID: "postgres-graph-failure"}
+	exec := func(statement string) {
+		t.Helper()
+		if _, err := db.Exec(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counts := func() (int, int) {
+		t.Helper()
+		var builds, events int
+		if err := db.QueryRow(ctx, `SELECT (SELECT count(*) FROM mantis.repository_graph_builds WHERE project_id=$1 AND repository_id=$2),
+			(SELECT count(*) FROM mantis.project_events WHERE project_id=$1 AND kind IN ('repository_graph_prepared','repository_graph_failed'))`,
+			input.Project, input.RepositoryID).Scan(&builds, &events); err != nil {
+			t.Fatal(err)
+		}
+		return builds, events
+	}
+	beforeBuilds, beforeEvents := counts()
+	exec(`ALTER TABLE mantis.command_receipts ADD CONSTRAINT deny_preparation_receipt CHECK (kind<>'prepare-graph-build') NOT VALID`)
+	if _, err := runtime.PrepareGraphBuild(ctx, owner, input); err == nil {
+		t.Fatal("rejected preparation receipt still committed")
+	}
+	exec(`ALTER TABLE mantis.command_receipts DROP CONSTRAINT deny_preparation_receipt`)
+	if builds, events := counts(); builds != beforeBuilds || events != beforeEvents {
+		t.Fatalf("rejected graph preparation changed builds or events: %d/%d", builds, events)
+	}
+	build, err := runtime.PrepareGraphBuild(ctx, owner, input)
+	if err != nil || build.State != "building" {
+		t.Fatalf("prepare a native PostgreSQL graph: %+v (%v)", build, err)
+	}
+	exec(`ALTER TABLE mantis.command_receipts ADD CONSTRAINT deny_failure_receipt CHECK (kind<>'fail-graph-build') NOT VALID`)
+	if _, err := runtime.ReportGraphBuildFailure(ctx, owner, input.RepositoryRef, build.ID, failure); err == nil {
+		t.Fatal("rejected failure receipt still committed")
+	}
+	exec(`ALTER TABLE mantis.command_receipts DROP CONSTRAINT deny_failure_receipt`)
+	if builds, events := counts(); builds != beforeBuilds+1 || events != beforeEvents+1 {
+		t.Fatalf("rejected graph failure changed builds or events: %d/%d", builds, events)
+	}
+	if prior, err := runtime.schema.ReadRuntimeGraphBuild(ctx, storage.RuntimeRepositoryRef{ProjectKey: runtime.projectKey(input.Project), RepositoryID: input.RepositoryID}, owner.runtimeCredential, build.ID); err != nil || prior != build {
+		t.Fatalf("receipt failure changed the original build: %+v (%v)", prior, err)
+	}
+	failed, err := runtime.ReportGraphBuildFailure(ctx, owner, input.RepositoryRef, build.ID, failure)
+	if err != nil || failed.State != "failed" {
+		t.Fatalf("record a native PostgreSQL graph failure: %+v (%v)", failed, err)
+	}
+	latest := input
+	latest.RequestID = ""
+	replacement, err := runtime.PrepareGraphBuild(ctx, owner, latest)
+	if err != nil || replacement.ID == build.ID || replacement.State != "building" {
+		t.Fatalf("prepare a replacement PostgreSQL graph: %+v (%v)", replacement, err)
+	}
+	return input, build, failure, failed, replacement
 }

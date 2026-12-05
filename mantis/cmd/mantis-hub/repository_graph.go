@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -64,8 +65,8 @@ func indexRepositoryGraph(ctx context.Context, client apiClient, ref hub.Reposit
 	if err != nil {
 		return build, err
 	}
-	input := hub.GraphBuildInput{RepositoryRef: ref, Branch: status.Branch, ExpectedCommit: status.RemoteHead, Profile: profile}
-	if err := client.call(ctx, http.MethodPost, "/graphs/builds", input, &build); err != nil {
+	input := hub.GraphBuildInput{RepositoryRef: ref, Branch: status.Branch, ExpectedCommit: status.RemoteHead, Profile: profile, RequestID: "prepare-" + rand.Text()}
+	if err := client.postWithReceipt(ctx, "/graphs/builds", input, &build); err != nil {
 		return build, err
 	}
 	if build.State == "ready" {
@@ -74,7 +75,7 @@ func indexRepositoryGraph(ctx context.Context, client apiClient, ref hub.Reposit
 	buildPath := path + "/graphs/builds/" + url.PathEscape(build.ID)
 	artifact, err := indexer.Build(indexContext, root, build.Commit, profile)
 	if err != nil {
-		return build, errors.Join(err, reportGraphFailure(ctx, client, buildPath, "indexer_failed"))
+		return build, errors.Join(err, reportGraphFailure(ctx, client, buildPath, build.ID, "indexer_failed"))
 	}
 	raw, err := json.Marshal(artifact)
 	if err != nil {
@@ -82,7 +83,7 @@ func indexRepositoryGraph(ctx context.Context, client apiClient, ref hub.Reposit
 	}
 	if len(raw) > codeindex.MaxArtifactBytes {
 		return build, errors.Join(errors.New("normalized code graph exceeds the Hub artifact limit"),
-			reportGraphFailure(ctx, client, buildPath, "invalid_artifact"))
+			reportGraphFailure(ctx, client, buildPath, build.ID, "invalid_artifact"))
 	}
 	digest := sha256.Sum256(raw)
 	proof := hub.GraphArtifactInput{ContentSHA256: hex.EncodeToString(digest[:]), Artifact: raw, RequestID: "publish-" + build.ID}
@@ -94,11 +95,11 @@ func indexRepositoryGraph(ctx context.Context, client apiClient, ref hub.Reposit
 	return build, nil
 }
 
-func reportGraphFailure(ctx context.Context, client apiClient, buildPath, code string) error {
+func reportGraphFailure(ctx context.Context, client apiClient, buildPath, id, code string) error {
 	reportContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	var build hub.GraphBuild
-	return client.call(reportContext, http.MethodPost, buildPath+"/fail", hub.GraphBuildFailure{Code: code}, &build)
+	return client.postWithReceipt(reportContext, buildPath+"/fail", hub.GraphBuildFailure{Code: code, RequestID: "fail-" + id}, &build)
 }
 
 // graphCheckout uses a scratch clone with an alternate object store. No refs,

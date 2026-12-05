@@ -29,6 +29,7 @@ const returnDocumentReceiptPredicate = "kind='" + storage.DocumentWriteKind + "'
 const returnRepositoryReceiptPredicate = "kind='" + storage.BranchInventoryKind + "'"
 const returnRepositoryLinkReceiptPredicate = "kind='" + storage.RepositoryLinkKind + "'"
 const returnRefPolicyReceiptPredicate = "kind='" + storage.RefPolicyKind + "'"
+const returnGraphBuildReceiptPredicate = "kind IN ('" + storage.GraphPrepareKind + "','" + storage.GraphFailureKind + "')"
 const returnGraphPublicationReceiptPredicate = "kind='" + storage.GraphPublicationKind + "'"
 
 type returnProjection struct {
@@ -174,6 +175,13 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 	if hasRunnerSettingsReceipts {
 		image.Tables = append(image.Tables, returnRawCommandReceipts(tx, tenant, "runner_settings_receipts", returnRunnerSettingsReceiptPredicate))
 	}
+	var hasGraphBuildReceipts bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.command_receipts WHERE tenant_id=$1 AND `+returnGraphBuildReceiptPredicate+`)`, tenant).Scan(&hasGraphBuildReceipts); err != nil {
+		return err
+	}
+	if hasGraphBuildReceipts {
+		image.Tables = append(image.Tables, returnRawCommandReceipts(tx, tenant, "graph_build_receipts", returnGraphBuildReceiptPredicate))
+	}
 	image.Tables = append(image.Tables, returnPostgresCommandReceipts(tx, tenant, "return_postgres_review_receipts", "review-task"),
 		returnPostgresCommandReceipts(tx, tenant, "return_postgres_creation_receipts", "create-task"))
 	image.Tables = append(image.Tables, returnClaimReceipts(tx, tenant)...)
@@ -298,7 +306,7 @@ func returnDeferred(ctx context.Context, tx pgx.Tx, tenant string) (map[string]i
 		query := "SELECT count(*) FROM " + pgx.Identifier{"mantis", name}.Sanitize()
 		if name == "command_receipts" {
 			query += " WHERE NOT (" + returnWritebackPredicate + " OR " + returnMemoryReceiptPredicate + " OR " + returnDocumentReceiptPredicate + " OR " + returnRepositoryReceiptPredicate + " OR " +
-				returnRepositoryLinkReceiptPredicate + " OR " + returnRefPolicyReceiptPredicate + " OR " + returnGraphPublicationReceiptPredicate + " OR " + returnRuleReceiptPredicate + " OR " +
+				returnRepositoryLinkReceiptPredicate + " OR " + returnRefPolicyReceiptPredicate + " OR " + returnGraphPublicationReceiptPredicate + " OR " + returnGraphBuildReceiptPredicate + " OR " + returnRuleReceiptPredicate + " OR " +
 				returnTaskDetailPredicate + " OR " + returnRegistrationReceiptPredicate + " OR " + returnRegistrationClaimReceiptPredicate + " OR " +
 				returnCredentialRenewalReceiptPredicate + " OR " + returnCredentialRevocationReceiptPredicate + " OR " + returnProjectGrantReceiptPredicate + " OR " +
 				returnCredentialRotationReceiptPredicate + " OR " + returnCredentialIssuanceReceiptPredicate + " OR " + returnAgentCreationReceiptPredicate + " OR " +

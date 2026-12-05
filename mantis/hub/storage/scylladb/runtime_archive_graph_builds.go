@@ -128,17 +128,35 @@ func projectArchiveGraphs(ctx context.Context, image *storage.RuntimeArchive, re
 	return nil
 }
 
+func archiveGraphReceipt(coordinate string) bool {
+	kind, _, _ := strings.Cut(coordinate, "/")
+	return kind == storage.GraphPublicationKind || storage.IsGraphBuildReceipt(kind)
+}
+
 func decodeArchiveGraphReceipt(tenant, key string, raw []byte, records map[string][]byte,
 	snapshots map[string]runtimeGraphSnapshot) (storage.RuntimeArchiveReceipt, error) {
 	var empty storage.RuntimeArchiveReceipt
 	parts := strings.Split(key, "/")
-	if len(parts) != 5 || parts[0] != "receipt" || parts[1] != storage.GraphPublicationKind ||
+	if len(parts) != 5 || parts[0] != "receipt" || !archiveGraphReceipt(parts[1]) ||
 		!storage.ValidRuntimeIdentifier(parts[2]) || parts[3] != "@owner" || !storage.ValidRuntimeIdentifier(parts[4]) {
 		return empty, ErrNodeIntegrity
 	}
 	saved, err := decodeArchiveValue[storage.Receipt](raw)
 	if err != nil || saved.CredentialFingerprint != "" {
 		return empty, ErrNodeIntegrity
+	}
+	if storage.IsGraphBuildReceipt(parts[1]) {
+		command := storage.CommandKey{Project: parts[2], Principal: parts[3], Kind: parts[1], RequestID: parts[4]}
+		build, err := storage.DecodeGraphBuildReceipt(command, saved)
+		if err != nil {
+			return empty, ErrNodeIntegrity
+		}
+		ref := storage.RuntimeRepositoryRef{ProjectKey: storage.ProjectKey{Tenant: tenant, Project: build.Project}, RepositoryID: build.RepositoryID}
+		row, err := decodeArchiveValue[runtimeGraphBuildRecord](records[graphBuildKey(ref, build.ID)])
+		if err != nil || !row.SameBuildCoordinates(build) {
+			return empty, ErrNodeIntegrity
+		}
+		return storage.RuntimeArchiveReceipt{CommandKey: command, Receipt: saved}, nil
 	}
 	receipt, err := decodeArchiveValue[storage.GraphPublicationReceipt](saved.Body)
 	if err != nil {

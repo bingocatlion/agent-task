@@ -18,9 +18,12 @@ func (s *Schema) PrepareRuntimeGraph(ctx context.Context, ref storage.RuntimeRep
 	if err := s.requireGraphBlobs(); err != nil {
 		return storage.GraphBuild{}, err
 	}
+	if in.RequestID != "" && in.RepositoryRef != graphRepositoryRef(ref) {
+		return storage.GraphBuild{}, claimFault("VALIDATION", "Supply the project and repository for this build.")
+	}
 	var out storage.GraphBuild
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		_, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
+		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
 		if err != nil {
 			return err
 		}
@@ -28,36 +31,42 @@ func (s *Schema) PrepareRuntimeGraph(ctx context.Context, ref storage.RuntimeRep
 		if err != nil {
 			return err
 		}
-		input := in
-		if input.Branch == "" {
-			input.Branch = inventory.DefaultBranch
-		}
-		commit := graphBranchHead(inventory, input.Branch)
-		if commit == "" {
-			return claimFault("NOT_FOUND", "The branch has no observed Git commit.")
-		}
-		if input.ExpectedCommit != "" && input.ExpectedCommit != commit {
-			return claimFault("VERSION_CONFLICT", "The branch head changed. Inspect the new commit before indexing.")
-		}
-		current, snapshotID, err := runtimeGraphTarget(ctx, tx, ref, input.Branch)
-		if err != nil {
-			return err
-		}
-		if current != nil && current.Commit == commit && current.Profile == input.Profile && current.State != "failed" {
-			out = *current
-			if current.State == "ready" && snapshotID != current.SnapshotID {
+		out, err = in.Record(ctx, commandReceipts{tx, ref.Tenant}, func(input storage.GraphBuildInput) (storage.GraphBuild, error) {
+			if input.Branch == "" {
+				input.Branch = inventory.DefaultBranch
+			}
+			commit := graphBranchHead(inventory, input.Branch)
+			if commit == "" {
+				return storage.GraphBuild{}, claimFault("NOT_FOUND", "The branch has no observed Git commit.")
+			}
+			if input.ExpectedCommit != "" && input.ExpectedCommit != commit {
+				return storage.GraphBuild{}, claimFault("VERSION_CONFLICT", "The branch head changed. Inspect the new commit before indexing.")
+			}
+			current, snapshotID, err := runtimeGraphTarget(ctx, tx, ref, input.Branch)
+			if err != nil {
+				return storage.GraphBuild{}, err
+			}
+			var prepared storage.GraphBuild
+			if current != nil && current.Commit == commit && current.Profile == input.Profile && current.State != "failed" {
+				if current.State != "ready" || current.SnapshotID == snapshotID {
+					return *current, nil
+				}
+				prepared = *current
 				_, err = tx.Exec(ctx, `UPDATE mantis.repository_graph_targets SET current_snapshot_id=$5
 					WHERE tenant_id=$1 AND project_id=$2 AND repository_id=$3 AND branch=$4`,
 					ref.Tenant, ref.Project, ref.RepositoryID, input.Branch, current.SnapshotID)
-				return err
+			} else {
+				input.ExpectedCommit = ""
+				prepared, err = startRuntimeGraphBuild(ctx, tx, ref, input, commit, now)
 			}
-			return nil
-		}
-		input.ExpectedCommit = ""
-		out, err = startRuntimeGraphBuild(ctx, tx, ref, input, commit, now)
+			if err == nil && in.RequestID != "" {
+				_, err = appendTaskEvent(ctx, tx, ref.ProjectKey, "", owner.id, storage.GraphBuildPreparedEvent, prepared.State, now)
+			}
+			return prepared, err
+		})
 		return err
 	})
-	return out, err
+	return out, keyedCommandError(in.RequestID, err)
 }
 
 func startRuntimeGraphBuild(ctx context.Context, tx pgx.Tx, ref storage.RuntimeRepositoryRef, input storage.GraphBuildInput, commit string, now time.Time) (storage.GraphBuild, error) {
@@ -123,22 +132,30 @@ func readRuntimeGraphBuild(ctx context.Context, tx pgx.Tx, ref storage.RuntimeRe
 	return out, err
 }
 
-func (s *Schema) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeRepositoryRef, credential, id, code string) (storage.GraphBuild, error) {
+func (s *Schema) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeRepositoryRef, credential, id string, in storage.GraphBuildFailure) (storage.GraphBuild, error) {
 	var out storage.GraphBuild
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, _, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true); err != nil {
+		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE mantis.repository_graph_builds SET state='failed',failure_code=$5
-			WHERE tenant_id=$1 AND project_id=$2 AND repository_id=$3 AND id=$4 AND state='building'`,
-			ref.Tenant, ref.Project, ref.RepositoryID, id, code); err != nil {
-			return err
-		}
-		var err error
-		out, err = readRuntimeGraphBuild(ctx, tx, ref, id)
+		out, err = in.Record(ctx, commandReceipts{tx, ref.Tenant}, graphRepositoryRef(ref), id, func() (storage.GraphBuild, error) {
+			changed, err := tx.Exec(ctx, `UPDATE mantis.repository_graph_builds SET state='failed',failure_code=$5
+				WHERE tenant_id=$1 AND project_id=$2 AND repository_id=$3 AND id=$4 AND state='building'`,
+				ref.Tenant, ref.Project, ref.RepositoryID, id, in.Code)
+			if err != nil {
+				return storage.GraphBuild{}, err
+			}
+			if changed.RowsAffected() == 1 && in.RequestID != "" {
+				if _, err := appendTaskEvent(ctx, tx, ref.ProjectKey, "", owner.id, storage.GraphBuildFailedEvent, "failed", now); err != nil {
+					return storage.GraphBuild{}, err
+				}
+			}
+			return readRuntimeGraphBuild(ctx, tx, ref, id)
+		})
 		return err
 	})
-	return out, err
+	return out, keyedCommandError(in.RequestID, err)
 }
 
 func graphRepositoryRef(ref storage.RuntimeRepositoryRef) storage.RepositoryRef {

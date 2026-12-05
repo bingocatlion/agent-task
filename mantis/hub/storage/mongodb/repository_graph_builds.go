@@ -26,32 +26,39 @@ func (s *Store) PrepareRuntimeGraph(ctx context.Context, ref storage.RuntimeRepo
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	buildID := graphBuildID{Repository: repo, Build: "graphjob_" + rand.Text()}
-	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), "", func(ctx context.Context) (storage.GraphBuild, error) {
-		_, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
+	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), in.RequestID, func(ctx context.Context) (storage.GraphBuild, error) {
+		owner, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
 		}
 		if err := s.requireRuntimeRepository(ctx, repo); err != nil {
 			return empty, err
 		}
-		inventory, err := s.readRepositoryBranchInventory(ctx, repo)
-		if err != nil {
-			return empty, err
-		}
-		branch := in.Branch
-		if branch == "" {
-			branch = inventory.DefaultBranch
-		}
-		commit := graphBranchHead(inventory, branch)
-		if commit == "" {
-			return empty, fault("NOT_FOUND", "The branch has no observed Git commit.")
-		}
-		if in.ExpectedCommit != "" && in.ExpectedCommit != commit {
-			return empty, fault("VERSION_CONFLICT", "The branch head changed. Inspect the new commit before indexing.")
-		}
-		build := graphBuildDocument{ID: buildID, Branch: branch, Commit: commit, Profile: in.Profile,
-			State: "building", Created: project.LeaseClock.UTC().Truncate(time.Millisecond)}
-		return s.prepareGraphTarget(ctx, build)
+		keyed := in.RequestID != ""
+		return in.Record(ctx, credentialReceipts{store: s, tenant: ref.Tenant}, func(in storage.GraphBuildInput) (storage.GraphBuild, error) {
+			inventory, err := s.readRepositoryBranchInventory(ctx, repo)
+			if err != nil {
+				return empty, err
+			}
+			branch := in.Branch
+			if branch == "" {
+				branch = inventory.DefaultBranch
+			}
+			commit := graphBranchHead(inventory, branch)
+			if commit == "" {
+				return empty, fault("NOT_FOUND", "The branch has no observed Git commit.")
+			}
+			if in.ExpectedCommit != "" && in.ExpectedCommit != commit {
+				return empty, fault("VERSION_CONFLICT", "The branch head changed. Inspect the new commit before indexing.")
+			}
+			build := graphBuildDocument{ID: buildID, Branch: branch, Commit: commit, Profile: in.Profile,
+				State: "building", Created: project.LeaseClock.UTC().Truncate(time.Millisecond)}
+			prepared, err := s.prepareGraphTarget(ctx, build)
+			if err == nil && keyed && prepared.ID == buildID.Build {
+				err = s.appendLeaseEvent(ctx, &project, "", owner.ID, storage.GraphBuildPreparedEvent, prepared.State)
+			}
+			return prepared, err
+		})
 	})
 }
 
@@ -116,26 +123,35 @@ func (s *Store) readOwnedGraphBuild(ctx context.Context, key storage.ProjectKey,
 }
 
 // FailRuntimeGraph records a failure only while the prepared build is active.
-func (s *Store) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeRepositoryRef, credential, id, code string) (storage.GraphBuild, error) {
+func (s *Store) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeRepositoryRef, credential, id string, in storage.GraphBuildFailure) (storage.GraphBuild, error) {
 	var empty storage.GraphBuild
 	buildID, err := checkedGraphBuildID(ref, id)
 	if err != nil {
 		return empty, err
 	}
-	if !validGraphFailure(code) {
+	if !validGraphFailure(in.Code) {
 		return empty, fault("VALIDATION", "Unknown graph build failure code.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), "", func(ctx context.Context) (storage.GraphBuild, error) {
-		if _, _, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential); err != nil {
+	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), in.RequestID, func(ctx context.Context) (storage.GraphBuild, error) {
+		owner, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
+		if err != nil {
 			return empty, err
 		}
-		row, err := s.readGraphBuild(ctx, buildID)
-		if err != nil || row.State != "building" {
+		return in.Record(ctx, credentialReceipts{store: s, tenant: ref.Tenant}, publicRepositoryRef(buildID.Repository), id, func() (storage.GraphBuild, error) {
+			row, err := s.readGraphBuild(ctx, buildID)
+			if err != nil || row.State != "building" {
+				return row.runtimeBuild(), err
+			}
+			row.State, row.FailureCode = "failed", in.Code
+			if err := s.saveGraphBuildState(ctx, row); err != nil {
+				return empty, err
+			}
+			if in.RequestID != "" {
+				err = s.appendLeaseEvent(ctx, &project, "", owner.ID, storage.GraphBuildFailedEvent, "failed")
+			}
 			return row.runtimeBuild(), err
-		}
-		row.State, row.FailureCode = "failed", code
-		return row.runtimeBuild(), s.saveGraphBuildState(ctx, row)
+		})
 	})
 }
 

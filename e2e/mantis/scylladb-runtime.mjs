@@ -193,6 +193,37 @@ async function verifyAgentCreation(writer, peer) {
   console.log('Two ScyllaDB Hubs recovered original Agent and Reviewer credentials and refused a rotated primary during grace');
 }
 
+async function verifyGraphBuildReceipts(first, second) {
+  const project = 'graph-build-receipts';
+  await request(first, '/projects', { id: project });
+  const repo = await request(first, '/repositories', { project, remote: 'https://fixture.invalid/team/graph-replay.git' });
+  const ref = { project, repository_id: repo.id };
+  const originalCommit = 'a'.repeat(40), newCommit = 'b'.repeat(40);
+  const observe = (expected_version, commit) => request(first, '/repositories/branches/sync',
+    { ...ref, expected_version, default_branch: 'main', branches: [{ name: 'main', commit }] });
+  await observe(0, originalCommit);
+  const input = { ...ref, expected_commit: originalCommit, indexer_version: 'fixture',
+    index_config_sha256: 'd'.repeat(64), request_id: 'original-graph-prepare' };
+  const prepared = await loseResponse(first, '/graphs/builds', input, result => result.state === 'building');
+  const failure = { code: 'indexer_failed', request_id: 'original-graph-failure' };
+  const graphPath = `/projects/${project}/repositories/${repo.id}/graphs`;
+  const route = `${graphPath}/builds/${prepared.id}/fail`;
+  const failed = await loseResponse(first, route, failure, result => result.state === 'failed');
+  await observe(1, newCommit);
+  const replacement = { ...input, expected_commit: newCommit, request_id: undefined };
+  const current = await request(first, '/graphs/builds', replacement);
+  assert.notEqual(current.id, prepared.id);
+  const snapshot = `/projects/${project}/snapshot`;
+  const cursor = (await request(second, snapshot)).event_cursor;
+  assert.deepEqual(await request(second, '/graphs/builds', input), prepared);
+  assert.deepEqual(await request(second, route, failure), failed);
+  assert.equal((await request(second, '/graphs/builds', { ...input, expected_commit: newCommit }, owner, 409)).code, 'CONFLICT');
+  assert.equal((await request(second, route, { ...failure, code: 'invalid_artifact' }, owner, 409)).code, 'CONFLICT');
+  assert.deepEqual(await request(second, '/graphs/builds', replacement), current);
+  assert.equal((await request(second, snapshot)).event_cursor, cursor);
+  console.log('Two ScyllaDB Hubs replayed graph preparation and failure after REST response loss without changing the replacement build');
+}
+
 async function verifyRunnerSettingReceipts(first, second) {
   const settingsProject = 'runner-settings-receipts';
   await request(first, '/projects', { id: settingsProject });
@@ -788,6 +819,7 @@ async function verifyRulePublishing(first, second, agent, repositoryID, taskID) 
   assert.equal(followingLegacy.rules[0].version, 2);
   console.log('Two ScyllaDB Hubs recovered legacy publications and pins after REST response loss without replacing the current binding');
   await verifyRunnerSettingReceipts(first, second);
+  await verifyGraphBuildReceipts(first, second);
   const [stale] = await request(second, '/projects/' + project + '/rule-sync-statuses');
   assert.deepEqual(stale, { receipt: initialSync, state: 'out_of_date' });
   const next = { ...sync, expected_revision: 1, request_id: 'reconfirmed-workspace' };

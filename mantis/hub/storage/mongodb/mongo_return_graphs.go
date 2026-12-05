@@ -173,7 +173,7 @@ func (s *Store) stageMongoReturnGraphReceipts(ctx context.Context, tenant string
 		}
 		archive.receipts[id] = taskResultReceipt{ID: id, Fingerprint: receipt.Receipt.Fingerprint,
 			CredentialFingerprint: receipt.Receipt.CredentialFingerprint, Count: 1, Body: receipt.Receipt.Body}
-		if _, err := archive.publicationReceipt(id); err != nil {
+		if _, err := archive.commandReceipt(id); err != nil {
 			return fault("SOURCE_MISMATCH", "The PostgreSQL return graph publication receipt has an invalid original build or snapshot.")
 		}
 		if err := s.storeMongoReturnResultReceipt(ctx, id, receipt.Receipt, write); err != nil {

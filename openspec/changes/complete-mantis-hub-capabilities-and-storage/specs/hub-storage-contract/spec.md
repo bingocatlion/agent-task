@@ -129,6 +129,14 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** different parameters under the same project and command key are rejected
 - **AND** the receipt, configuration change and applicable project audit event commit together and survive supported storage transfers
 
+#### Scenario: Replay graph build preparation or failure after the branch target changes
+
+- **WHEN** a current Owner retries graph preparation or failure reporting with the original request ID and input
+- **THEN** Hub returns the original build and response state, including the observed commit and failure code when applicable
+- **AND** the replay preserves the current branch target and any later build, and appends no new audit event
+- **AND** changing the repository, build or other parameters under the same project and command key is rejected
+- **AND** the graph mutation, applicable project audit event and receipt commit together and survive supported storage transfers
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

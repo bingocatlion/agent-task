@@ -25,31 +25,39 @@ func (s *Store) PrepareGraphBuild(ctx context.Context, actor Actor, in GraphBuil
 	if err := validateGraphBuildInput(in); err != nil {
 		return GraphBuild{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (GraphBuild, error) {
-		inventory, err := readBranchInventory(ctx, tx, in.RepositoryRef)
-		if err != nil {
-			return GraphBuild{}, err
-		}
-		if in.Branch == "" {
-			in.Branch = inventory.DefaultBranch
-		}
-		commit := observedBranchHead(inventory, in.Branch)
-		if commit == "" {
-			return GraphBuild{}, fault("NOT_FOUND", "The branch has no observed Git commit.")
-		}
-		if in.ExpectedCommit != "" && in.ExpectedCommit != commit {
-			return GraphBuild{}, fault("VERSION_CONFLICT", "The branch head changed. Inspect the new commit before indexing.")
-		}
-		in.ExpectedCommit = ""
-		current, _, err := sqlite.ReadGraphTarget(ctx, tx, in.RepositoryRef, in.Branch)
-		if err != nil {
-			return GraphBuild{}, err
-		}
-		if current != nil && current.Commit == commit && current.Profile == in.Profile && current.State != "failed" {
-			return *current, nil
-		}
-		build := GraphBuild{GraphBuildInput: in, ID: randomID("graphjob_"), Commit: commit, State: "building"}
-		return sqlite.StartGraphBuild(ctx, tx, build, s.now().UnixMilli())
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (GraphBuild, error) {
+		keyed := in.RequestID != ""
+		return in.Record(ctx, sqlite.Receipts(tx), func(in GraphBuildInput) (GraphBuild, error) {
+			inventory, err := readBranchInventory(ctx, tx, in.RepositoryRef)
+			if err != nil {
+				return GraphBuild{}, err
+			}
+			if in.Branch == "" {
+				in.Branch = inventory.DefaultBranch
+			}
+			commit := observedBranchHead(inventory, in.Branch)
+			if commit == "" {
+				return GraphBuild{}, fault("NOT_FOUND", "The branch has no observed Git commit.")
+			}
+			if in.ExpectedCommit != "" && in.ExpectedCommit != commit {
+				return GraphBuild{}, fault("VERSION_CONFLICT", "The branch head changed. Inspect the new commit before indexing.")
+			}
+			in.ExpectedCommit = ""
+			current, _, err := sqlite.ReadGraphTarget(ctx, tx, in.RepositoryRef, in.Branch)
+			if err != nil {
+				return GraphBuild{}, err
+			}
+			if current != nil && current.Commit == commit && current.Profile == in.Profile && current.State != "failed" {
+				return *current, nil
+			}
+			build := GraphBuild{GraphBuildInput: in, ID: randomID("graphjob_"), Commit: commit, State: "building"}
+			now := s.now().UnixMilli()
+			out, err := sqlite.StartGraphBuild(ctx, tx, build, now)
+			if err == nil && keyed {
+				err = event(ctx, tx, in.Project, "", actor.ID, storage.GraphBuildPreparedEvent, out.State, now)
+			}
+			return out, err
+		})
 	})
 }
 
@@ -58,7 +66,7 @@ func validateGraphBuildInput(in GraphBuildInput) error {
 		in.IndexConfigSHA256 != strings.ToLower(in.IndexConfigSHA256) || (in.Branch != "" && !validBranchName(in.Branch)) {
 		return fault("VALIDATION", "An indexer version, lowercase configuration SHA-256 and valid branch are required.")
 	}
-	return nil
+	return validateOptionalCommandRequestID(in.RequestID)
 }
 
 func observedBranchHead(inventory BranchInventory, name string) string {

@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"errors"
 	"slices"
 	"time"
 
@@ -67,35 +66,41 @@ func (s *TenantStore) PrepareRuntimeGraph(ctx context.Context, ref storage.Runti
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	id := "graphjob_" + rand.Text()
 	out, err := runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.GraphBuild, error) {
-		if err := requireOwnerGraphRepository(ctx, tx.snapshot, ref, credential); err != nil {
-			return empty, err
-		}
-		inventory, err := readRuntimeBranchInventory(ctx, tx.snapshot, ref)
+		project, err := ownerProject(ctx, tx.snapshot, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
 		}
-		branch := in.Branch
-		if branch == "" {
-			branch = inventory.DefaultBranch
+		if err := requireRuntimeRepository(ctx, tx.snapshot, ref); err != nil {
+			return empty, err
 		}
-		commit := graphBranchHead(inventory, branch)
-		if commit == "" {
-			return empty, runtimeFault("NOT_FOUND", "The branch has no observed Git commit.")
-		}
-		if in.ExpectedCommit != "" && in.ExpectedCommit != commit {
-			return empty, runtimeFault("VERSION_CONFLICT", "The branch head changed. Inspect the new commit before indexing.")
-		}
-		input := in
-		input.Branch, input.ExpectedCommit = branch, ""
-		return tx.prepareGraphTarget(ctx, ref, storage.GraphBuild{GraphBuildInput: input, ID: id, Commit: commit, State: "building"})
+		return in.Record(ctx, knowledgeReceipts{tx}, func(input storage.GraphBuildInput) (storage.GraphBuild, error) {
+			inventory, err := readRuntimeBranchInventory(ctx, tx.snapshot, ref)
+			if err != nil {
+				return empty, err
+			}
+			if input.Branch == "" {
+				input.Branch = inventory.DefaultBranch
+			}
+			commit := graphBranchHead(inventory, input.Branch)
+			if commit == "" {
+				return empty, runtimeFault("NOT_FOUND", "The branch has no observed Git commit.")
+			}
+			if input.ExpectedCommit != "" && input.ExpectedCommit != commit {
+				return empty, runtimeFault("VERSION_CONFLICT", "The branch head changed. Inspect the new commit before indexing.")
+			}
+			input.ExpectedCommit = ""
+			return tx.prepareGraphTarget(ctx, ref, storage.GraphBuild{GraphBuildInput: input, ID: id, Commit: commit, State: "building"}, func(state string) error {
+				if in.RequestID == "" {
+					return nil
+				}
+				return tx.graphBuildEvent(&project, storage.GraphBuildPreparedEvent, state)
+			})
+		})
 	})
-	if errors.Is(err, ErrCommitUnknown) {
-		return empty, runtimeFault("COMMIT_UNKNOWN", "Inspect the current branch head and retry preparing its build.")
-	}
-	return out, err
+	return out, reconcileRequestMutation(in.RequestID, err, "Inspect the current branch head and retry preparing its build.")
 }
 
-func (tx *runtimeMutation) prepareGraphTarget(ctx context.Context, ref storage.RuntimeRepositoryRef, build storage.GraphBuild) (storage.GraphBuild, error) {
+func (tx *runtimeMutation) prepareGraphTarget(ctx context.Context, ref storage.RuntimeRepositoryRef, build storage.GraphBuild, audit func(string) error) (storage.GraphBuild, error) {
 	target, err := readGraphTargetRecord(ctx, tx.snapshot, ref, build.Branch)
 	if err != nil {
 		return storage.GraphBuild{}, err
@@ -114,7 +119,10 @@ func (tx *runtimeMutation) prepareGraphTarget(ctx context.Context, ref storage.R
 				return storage.GraphBuild{}, ErrNodeIntegrity
 			}
 			target.Current = current.SnapshotID
-			return *current, tx.put(graphTargetKey(ref, build.Branch), target)
+			if err := tx.put(graphTargetKey(ref, build.Branch), target); err != nil {
+				return storage.GraphBuild{}, err
+			}
+			return *current, audit(current.State)
 		}
 		return *current, nil
 	}
@@ -143,7 +151,10 @@ func (tx *runtimeMutation) prepareGraphTarget(ctx context.Context, ref storage.R
 		return storage.GraphBuild{}, err
 	}
 	target.Branch, target.Desired = build.Branch, build.ID
-	return build, tx.put(graphTargetKey(ref, build.Branch), target)
+	if err := tx.put(graphTargetKey(ref, build.Branch), target); err != nil {
+		return storage.GraphBuild{}, err
+	}
+	return build, audit(build.State)
 }
 
 func requireOwnerGraphRepository(ctx context.Context, snap Snapshot, ref storage.RuntimeRepositoryRef, credential string) error {
@@ -174,27 +185,43 @@ func (s *TenantStore) ReadRuntimeGraphBuild(ctx context.Context, ref storage.Run
 }
 
 // FailRuntimeGraph records a failure against the inspected build, preserving any newer desired build.
-func (s *TenantStore) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeRepositoryRef, credential, id, code string) (storage.GraphBuild, error) {
+func (s *TenantStore) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeRepositoryRef, credential, id string, in storage.GraphBuildFailure) (storage.GraphBuild, error) {
 	var empty storage.GraphBuild
-	if !validRuntimeRepositoryRef(ref) || !storage.ValidRuntimeIdentifier(id) || !validGraphFailure(code) {
+	if !validRuntimeRepositoryRef(ref) || !storage.ValidRuntimeIdentifier(id) || !validGraphFailure(in.Code) {
 		return empty, runtimeFault("VALIDATION", "Supply a valid repository, graph build identifier and failure code.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	out, err := runRuntimeMutation(ctx, s, ref.Tenant, func(tx *runtimeMutation) (storage.GraphBuild, error) {
-		if err := requireOwnerGraphRepository(ctx, tx.snapshot, ref, credential); err != nil {
+		project, err := ownerProject(ctx, tx.snapshot, ref.ProjectKey, credential)
+		if err != nil {
 			return empty, err
 		}
-		row, err := readRuntimeGraphBuild(ctx, tx.snapshot, ref, id)
-		if err != nil || row.State != "building" {
-			return row.GraphBuild, err
+		if err := requireRuntimeRepository(ctx, tx.snapshot, ref); err != nil {
+			return empty, err
 		}
-		row.State, row.FailureCode = "failed", code
-		return row.GraphBuild, tx.put(graphBuildKey(ref, id), row)
+		return in.Record(ctx, knowledgeReceipts{tx}, graphRepositoryRef(ref), id, func() (storage.GraphBuild, error) {
+			row, err := readRuntimeGraphBuild(ctx, tx.snapshot, ref, id)
+			if err != nil || row.State != "building" {
+				return row.GraphBuild, err
+			}
+			row.State, row.FailureCode = "failed", in.Code
+			if err := tx.put(graphBuildKey(ref, id), row); err != nil {
+				return empty, err
+			}
+			if in.RequestID != "" {
+				err = tx.graphBuildEvent(&project, storage.GraphBuildFailedEvent, "failed")
+			}
+			return row.GraphBuild, err
+		})
 	})
-	if errors.Is(err, ErrCommitUnknown) {
-		return empty, runtimeFault("COMMIT_UNKNOWN", "Read the identified graph build before reporting failure again.")
+	return out, reconcileRequestMutation(in.RequestID, err, "Read the identified graph build before reporting failure again.")
+}
+
+func (tx *runtimeMutation) graphBuildEvent(project *runtimeProject, kind, state string) error {
+	if err := tx.event(project, storage.RuntimeProjectEvent{Actor: runtimeOwner, Kind: kind, Status: state, At: tx.snapshot.observedTime()}); err != nil {
+		return err
 	}
-	return out, err
+	return tx.put("project/"+project.ID, *project)
 }
 
 func readRuntimeGraphBuild(ctx context.Context, snap Snapshot, ref storage.RuntimeRepositoryRef, id string) (runtimeGraphBuildRecord, error) {

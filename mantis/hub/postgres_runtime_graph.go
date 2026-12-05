@@ -34,7 +34,7 @@ func (s *PostgresRuntime) ReportGraphBuildFailure(ctx context.Context, actor Act
 	if err := validateGraphFailure(in); err != nil {
 		return GraphBuild{}, err
 	}
-	return s.schema.FailRuntimeGraph(ctx, ref, actor.runtimeCredential, id, in.Code)
+	return s.schema.FailRuntimeGraph(ctx, ref, actor.runtimeCredential, id, in)
 }
 
 func (s *PostgresRuntime) PublishRepositoryGraph(ctx context.Context, actor Actor, repo RepositoryRef, id string, input GraphArtifactInput) (GraphPublication, error) {

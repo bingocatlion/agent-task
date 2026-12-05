@@ -325,6 +325,17 @@ mantis-hub db-mongo-return-ready -id team-return -target-id "$target_id" \
 
 命令重新读取冻结的 PostgreSQL 数据和 MongoDB 原预约目标。任一暂存阶段缺失、仍有待转换数据、内容漂移或出现额外回执都阻止核验。成功报告包含目标摘要和各集合条数。读取报告期间及之后，两端继续停写。
 
+核验后，将报告的 `target_sha256` 传给封存命令。命令用原冻结 PostgreSQL 库及原预约 MongoDB 库重新核对数据，然后写入不可取消的源库封存回执。
+
+```sh
+mantis-hub db-mongo-return-seal -id team-return -target-id "$target_id" \
+  -expected-epoch "$frozen_epoch" -expected-sha256 "$source_sha256" \
+  -mongo-target-id "$reserved_mongo_id" -expected-target-sha256 "$target_sha256" \
+  -mongo-content-key-file "$mongo_content_keys" -mongo-graph-blob-dir "$mongo_target_graph_dir"
+```
+
+封存需要 PostgreSQL SQL 053。已在 SQL 052 冻结的来源升级后保留原摘要。相同参数返回原回执，其他目标被拒绝。恢复的 PostgreSQL 副本保留记录和停写状态。目标继续停写，等待接写。
+
 ### PostgreSQL 备份和恢复
 
 使用与数据库兼容的 `pg_dump`、`pg_restore` 和 `psql`。备份覆盖源数据库的整个 `mantis` schema 及其加密图谱。源 Hub 有图谱时，从同一共享目录提供 `MANTIS_GRAPH_BLOB_DIR`。恢复时选择独立且没有 `mantis` schema 的目标数据库，并提供匹配的 `MANTIS_CONTENT_KEY_FILE`。密钥配置独立保存。备份包记录密钥校验标签。

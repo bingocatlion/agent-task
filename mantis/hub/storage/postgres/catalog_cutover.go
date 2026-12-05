@@ -185,6 +185,27 @@ func checkMongoReturnFreezeCatalog(ctx context.Context, db catalog) error {
 	return err
 }
 
+func checkMongoReturnSealCatalog(ctx context.Context, db catalog) error {
+	if err := checkMongoCutoverCoordinates(ctx, db, true, true); err != nil {
+		return err
+	}
+	var valid bool
+	err := db.QueryRow(ctx, `SELECT (SELECT count(*)=2 FROM pg_constraint
+		WHERE conrelid='mantis.cutover_target_stage'::regclass AND contype='c' AND convalidated
+		AND ((conname='cutover_return_seal_complete' AND pg_get_constraintdef(oid)
+			LIKE '%target_id%^(sqlite|mongodb)-[0-9a-f]{32}$%')
+		OR (conname='cutover_mongo_source_coordinates' AND pg_get_constraintdef(oid)
+			LIKE '%return_seal IS NULL%target_id%^sqlite-%return_seal IS NULL%target_id%^mongodb-%target_id%<>%mongodb-%mongo_source_id%')))`).Scan(&valid)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return errors.New("PostgreSQL MongoDB return seal does not match the migration catalog")
+	}
+	_, err = readCutoverTarget(ctx, db, mongoReturnSealVersion)
+	return err
+}
+
 func checkMongoCutoverCoordinates(ctx context.Context, db catalog, activation, mongoReturn bool) error {
 	var columns, constraint bool
 	err := db.QueryRow(ctx, `SELECT

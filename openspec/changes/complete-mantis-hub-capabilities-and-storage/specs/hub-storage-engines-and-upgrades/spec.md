@@ -247,6 +247,15 @@ Hub SHALL preserve domain identifiers, versions, authorization, idempotency, ext
 - **AND** the report returns the original reservation, catalog version, managed row totals and a reproducible target digest
 - **AND** both databases retain their write fences after verification, and a native restore cannot use the original destination identity
 
+#### Scenario: Seal the original PostgreSQL writer for exactly one MongoDB return destination
+
+- **WHEN** the original Owner submits the frozen epoch, source digest, reserved MongoDB UUID and approved target digest
+- **THEN** PostgreSQL serializes the transfer against abort and competing seals, rechecks the frozen source and the original MongoDB destination, and records one irreversible seal
+- **AND** the seal binds both database identities, the return operation and epoch, and both verified digests
+- **AND** an exact replay returns the committed receipt, a competing destination or abort is rejected, and a failed target check or PostgreSQL commit leaves the source frozen without a seal
+- **AND** a native PostgreSQL restore preserves the receipt and write fences but has a different physical authority identity
+- **AND** MongoDB remains fenced until activation verifies the live PostgreSQL seal
+
 #### Scenario: Preserve the last MongoDB lease observation when moving a project
 
 - **WHEN** a frozen MongoDB project has a recorded lease clock observation

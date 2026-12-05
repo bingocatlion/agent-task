@@ -28,20 +28,20 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
   async function api(url, route, token, body, status = 200, method = body === undefined ? 'GET' : 'POST') {
     const response = await fetch(url + '/api/hub/v1' + route, {
       method,
-      headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+      headers: {Authorization: 'Bearer ' + token, Connection: 'close', 'Content-Type': 'application/json'},
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(10_000),
-    })
+    }).catch(cause => { throw new Error(`Fixture HTTP ${method} ${route} failed`, {cause}) })
     const result = await response.json()
     assert.equal(response.status, status, route + ': ' + (result?.code ?? ''))
     return result
   }
   async function mcpTool(url, token, name, args) {
     const response = await fetch(url + '/mcp', {method: 'POST',
-      headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream'},
+      headers: {Authorization: 'Bearer ' + token, Connection: 'close', 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream'},
       body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}}),
       signal: AbortSignal.timeout(10_000),
-    })
+    }).catch(cause => { throw new Error(`Fixture MCP tool ${name} failed`, {cause}) })
     assert.equal(response.status, 200, name)
     const reply = await response.json()
     assert.equal(reply.error, undefined, name)
@@ -56,6 +56,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(outcome.status, 1)
     assert.match(outcome.stderr, code)
     assert.equal(outcome.stdout, '')
+  }
+
+  if (process.env.MANTIS_MONGO_RETURN_SEAL_ONLY === '1') {
+    assert.ok(process.env.MANTIS_MONGO_RETURN_SEAL_DSN)
+    assert.ok(process.env.MANTIS_MONGO_RETURN_SEAL_COPY_DSN)
+    return verifyPostgresReturnSeal()
   }
 
   await api(first, '/projects', owner, {id: project, deps_unblock_on: 'done'})
@@ -503,6 +509,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     console.log('MongoDB credential receipts verified Owner replay, project scope, superseded and revoked tokens, and staged write protection')
     if (process.env.MANTIS_MONGO_READY_POSTGRES_DSN) await verifyReadyTarget()
     if (process.env.MANTIS_MONGO_CLOCK_SKEW_DSN) await verifyClockSkew()
+    if (process.env.MANTIS_MONGO_RETURN_SEAL_DSN) await verifyPostgresReturnSeal()
   }
 
   async function seedRepositoryRefCutover(source, owner, worker, ref) {
@@ -820,16 +827,28 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     return await api(target, inbox, owner)
   }
 
+  function graphStore(name) {
+    const directory = join(work, name)
+    mkdirSync(directory, {mode: 0o700})
+    return directory
+  }
+
+  function runTransfer(args, env) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(binary, args, {env, stdio: ['ignore', 'pipe', 'pipe'], signal: AbortSignal.timeout(30_000)})
+      let stdout = '', stderr = ''
+      child.stdout.on('data', chunk => stdout += chunk)
+      child.stderr.on('data', chunk => stderr += chunk)
+      child.once('error', reject)
+      child.once('close', status => resolve({status, stdout, stderr}))
+    })
+  }
+
   async function verifyReadyTarget() {
     const readyTenant = 'ready-check-team', readyProject = 'ready-project', readyOperation = 'ready-operation'
     const owner = randomBytes(24).toString('hex')
     const targetKey = join(work, 'ready-postgres-content-keys.json')
     writeFileSync(targetKey, JSON.stringify({active: 'destination', keys: {destination: randomBytes(32).toString('base64')}}), {mode: 0o600})
-    function graphStore(name) {
-      const directory = join(work, name)
-      mkdirSync(directory, {mode: 0o700})
-      return directory
-    }
     runnerPlatform = await startRunnerCutoverPlatform()
     const sourceEnv = {...env, MANTIS_TENANT_ID: readyTenant, MANTIS_OWNER_TOKEN: owner,
       MANTIS_LOOPFORGE_URL: runnerPlatform.url, MANTIS_LOOPFORGE_TOKEN: randomBytes(32).toString('hex')}
@@ -1291,7 +1310,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const stage = run(['db-mongo-stage', ...base])
     if (priorVersion) {
       const upgraded = run(['db-status', '-driver', 'postgres'])
-      assert.equal(upgraded.version, 52)
+      assert.equal(upgraded.version, 53)
       assert.deepEqual(upgraded.history.slice(0, priorVersion.version), priorVersion.history)
       assert.equal(stage.target_id, priorStage.target_id)
       assert.equal(stage.source_sha256, priorStage.source_sha256)
@@ -1531,14 +1550,6 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const peerStage = JSON.parse(execFileSync(binary, ['db-mongo-stage', ...base], peerOptions))
     assert.notEqual(stage.target_id, peerStage.target_id)
     const competeArgs = sealArgs.map(v => v === stage.target_id ? peerStage.target_id : v)
-    const runTransfer = (args, env) => new Promise((resolve, reject) => {
-      const child = spawn(binary, args, {env, stdio: ['ignore', 'pipe', 'pipe'], signal: AbortSignal.timeout(30_000)})
-      let stdout = '', stderr = ''
-      child.stdout.on('data', chunk => stdout += chunk)
-      child.stderr.on('data', chunk => stderr += chunk)
-      child.once('error', reject)
-      child.once('close', status => resolve({status, stdout, stderr}))
-    })
     const outcomes = await Promise.all([runTransfer(sealArgs, readyEnv), runTransfer(competeArgs, peerEnv)])
     const success = outcomes.findIndex(outcome => outcome.status === 0)
     assert.notEqual(success, -1)
@@ -2124,7 +2135,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const inspect = (flags = inspectReturn, options = winnerOptions) => JSON.parse(execFileSync(binary, flags, options))
     const returnSource = inspect()
     assert.equal(returnSource.format, 'mantis-mongo-return-source/v1')
-    assert.equal(returnSource.schema_version, 52)
+    assert.equal(returnSource.schema_version, 53)
     assert.deepEqual(returnSource.postgres_return, returnFrozen.postgres_return)
     assert.deepEqual(returnSource.mongo_seal, seal)
     assert.ok(returnSource.rows.tasks > 0)
@@ -2986,6 +2997,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual(probeReturnCatalog(returnTarget), expectedCatalog)
     const verifyReadyReturn = () => JSON.parse(execFileSync(binary, readyReturn, returnTargetOptions))
     const returnReady = verifyReadyReturn()
+    const sealReturn = ['db-mongo-return-seal', ...readyReturn.slice(1), '-expected-target-sha256', returnReady.target_sha256]
     assert.equal(returnReady.format, 'mantis-mongo-return-ready/v1')
     assert.deepEqual(returnReady.reservation, reservation)
     assert.equal(returnReady.schema_version, 29)
@@ -3002,6 +3014,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     fixtureAdmin('flip-fixture-mongo-return-control-receipt', controlDrift)
     try {
       denied(readyReturn, /TARGET_MISMATCH.*command_receipts/, returnTarget)
+      denied(sealReturn, /TARGET_MISMATCH.*command_receipts/, returnTarget)
     } finally {
       fixtureAdmin('flip-fixture-mongo-return-control-receipt', controlDrift)
     }
@@ -3177,6 +3190,112 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     console.log('MongoDB return target reservation verified compatible catalog, exact replay, original source and target identity, durable startup fence and isolated backup copy')
     console.log('MongoDB return inspection verified original PostgreSQL identity, Owner, stable whole-source digest, row drift, graph objects and aborted epoch rejection')
     console.log('MongoDB-derived PostgreSQL return source verified original Owner, drained writes, monotonic epochs, frozen native restore and safe abort')
+  }
+
+  async function verifyPostgresReturnSeal() {
+    const tenant = 'postgres-return-seal', project = 'return-seal-project', operation = 'freeze-for-postgres'
+    const config = {...env, MANTIS_TENANT_ID: tenant, MANTIS_POSTGRES_DSN: process.env.MANTIS_MONGO_RETURN_SEAL_DSN}
+    const options = {encoding: 'utf8', timeout: 30_000}
+    const call = (args, settings = config, hub = binary) => execFileSync(hub, args, {...options, env: settings})
+    const run = (...args) => JSON.parse(call(...args))
+    const deny = (args, code, settings = config) => {
+      const result = spawnSync(binary, args, {...options, env: settings})
+      assert.equal(result.status, 1, result.stderr)
+      assert.match(result.stderr, code)
+      assert.equal(result.stdout, '')
+    }
+    const previous = process.env.MANTIS_MONGO_RETURN_SEAL_PREVIOUS_HUB
+    const backupKey = join(work, 'return-seal-backup-key.json')
+    writeFileSync(backupKey, JSON.stringify({active: 'archive', keys: {archive: randomBytes(32).toString('base64')}}), {mode: 0o600})
+    const source = await boot('audit', tenant, 'mongodb', config)
+    await api(source, '/projects', owner, {id: project, deps_unblock_on: 'done'})
+    const taskInput = {project, title: 'Preserve one task across both transfers', request_id: 'return-seal-task'}
+    await api(source, '/tasks/create', owner, taskInput)
+    run(['db-mongo-freeze', '-tenant', tenant, '-action', 'begin', '-operation', operation, '-epoch', '1'])
+    const databaseBackup = join(work, 'postgres-return-seal-forward-backup')
+    run(['db-backup', '-driver', 'mongodb', '-out', databaseBackup, '-backup-key-file', backupKey])
+    call(['init', '-driver', 'postgres'], config, previous)
+    const forward = ['-tenant', tenant, '-operation', operation, '-backup', databaseBackup, '-backup-key-file', backupKey]
+    const staged = run(['db-mongo-stage', ...forward], config, previous)
+    const sealForward = run(['db-mongo-seal', ...forward, '-target-id', staged.target_id], config, previous)
+    run(['db-mongo-activate', ...forward, '-target-id', staged.target_id], config, previous)
+    const returnFlags = ['-id', 'seal-return-to-mongo', '-target-id', staged.target_id]
+    const expected = epoch => [...returnFlags, '-expected-epoch', String(epoch)]
+    const frozen = run(['db-cutover', 'freeze-return', '-return-driver', 'mongodb', ...expected(sealForward.sealed_epoch)], config, previous)
+    const version = frozen.postgres_return.epoch
+    const inspect = ['db-mongo-return-inspect', ...expected(version)]
+    const original = run(inspect, config, previous)
+    const reserve = ['db-mongo-return-reserve', ...expected(version), '-expected-sha256', original.source_sha256]
+    const targets = ['a', 'b'].map(suffix => ({...config, MANTIS_MONGODB_DATABASE: 'mantis_return_seal_' + suffix,
+      MANTIS_GRAPH_BLOB_DIR: graphStore('return-seal-mongo-graphs-' + suffix)}))
+    for (const target of targets) call(['init', '-driver', 'mongodb'], target)
+    const reservations = targets.map(target => run(reserve, target, previous))
+    if (previous) {
+      const oldStatus = run(['db-status', '-driver', 'postgres'], config, previous)
+      assert.equal(oldStatus.version, 52)
+      call(['init', '-driver', 'postgres'])
+      const upgraded = run(['db-status', '-driver', 'postgres'])
+      assert.equal(upgraded.version, 53)
+      assert.deepEqual(upgraded.history.slice(0, 52), oldStatus.history)
+      assert.deepEqual(run(inspect), {...original, schema_version: 53})
+    }
+    const stageCommands = ['stage', 'authority', 'reviews', 'history', 'documents', 'memory', 'files', 'refs', 'graphs',
+      'plans', 'legacy-rules', 'rules', 'registrations', 'runner', 'control-receipts', 'task-receipts', 'catalog']
+    const protectedStages = ['documents', 'memory', 'files', 'graphs', 'plans', 'catalog', 'ready']
+    const seals = targets.map((target, index) => {
+      const stage = phase => ['db-mongo-return-' + phase, ...reserve.slice(1), '-mongo-target-id', reservations[index].target_id,
+        ...(protectedStages.includes(phase) ? ['-mongo-content-key-file', target.MANTIS_CONTENT_KEY_FILE] : []),
+        ...(['graphs', 'ready'].includes(phase) ? ['-mongo-graph-blob-dir', target.MANTIS_GRAPH_BLOB_DIR] : [])]
+      for (const phase of stageCommands) assert.deepEqual(run(stage(phase), target).reservation, reservations[index])
+      const ready = run(stage('ready'), target)
+      return ['db-mongo-return-seal', ...stage('ready').slice(1), '-expected-target-sha256', ready.target_sha256]
+    })
+    const sql = text => {
+      const dsn = new URL(config.MANTIS_POSTGRES_DSN)
+      dsn.searchParams.delete('pool_max_conns')
+      return execFileSync('psql', [dsn.href, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', text], options).trim()
+    }
+    deny(seals[0].map((value, index, all) => all[index-1] === '-expected-target-sha256' ? '1'.repeat(64) : value),
+      /TARGET_MISMATCH/, targets[0])
+    sql(`CREATE FUNCTION mantis.reject_fixture_return_seal() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION USING ERRCODE='P0631', MESSAGE='fixture prevented return seal'; END $$;
+      CREATE TRIGGER fixture_reject_return_seal BEFORE UPDATE OF return_seal ON mantis.cutover_target_stage
+        FOR EACH ROW EXECUTE FUNCTION mantis.reject_fixture_return_seal()`)
+    try {
+      deny(seals[0], /SQLSTATE P0631/, targets[0])
+      assert.deepEqual(run(['db-cutover', 'target-status']), frozen)
+    } finally {
+      sql('DROP TRIGGER fixture_reject_return_seal ON mantis.cutover_target_stage; DROP FUNCTION mantis.reject_fixture_return_seal()')
+    }
+    const outcomes = await Promise.all(seals.map((args, index) => runTransfer(args, targets[index])))
+    const winner = outcomes.findIndex(outcome => outcome.status === 0)
+    assert.notEqual(winner, -1, JSON.stringify(outcomes))
+    assert.equal(outcomes[1-winner].status, 1)
+    assert.match(outcomes[1-winner].stderr, /SOURCE_SEALED/)
+    const sealed = JSON.parse(outcomes[winner].stdout)
+    assert.equal(sealed.phase, 'return-sealed')
+    assert.equal(sealed.return_seal.target_id, 'mongodb-' + reservations[winner].target_id)
+    assert.deepEqual(sealed.postgres_return, frozen.postgres_return)
+    assert.deepEqual(run(seals[winner], targets[winner]), sealed)
+    deny(['db-cutover', 'abort-return', '-return-driver', 'mongodb', ...expected(version)], /epoch is sealed/)
+    assert.throws(() => sql('UPDATE mantis.projects SET event_cursor=event_cursor+1'), /PostgreSQL source is frozen/)
+    for (const target of targets) {
+      deny(['serve', '-driver', 'mongodb', '-listen', '127.0.0.1:0'], /STORAGE_FROZEN.*return/i, target)
+    }
+
+    const backup = join(work, 'sealed-mongo-derived-postgres')
+    const restore = join(work, 'sealed-postgres-copy')
+    run(['db-backup', '-driver', 'postgres', '-out', backup])
+    const copy = {...targets[winner], MANTIS_POSTGRES_DSN: process.env.MANTIS_MONGO_RETURN_SEAL_COPY_DSN}
+    call(['db-restore', '-driver', 'postgres', '-backup', backup, '-out', restore], copy)
+    const copyStatus = run(['db-cutover', 'target-status'], copy)
+    assert.equal(copyStatus.phase, 'copy-frozen')
+    assert.deepEqual(copyStatus.return_seal, sealed.return_seal)
+    assert.notEqual(copyStatus.target_id, staged.target_id)
+    deny(seals[winner], /SOURCE_MISMATCH/, copy)
+    console.log('PostgreSQL MongoDB return seal verified one original destination, rollback, exact replay and fenced restore',
+      JSON.stringify({competing_targets: 2, sealed: 1, source_schema: 53, preserved_pre_upgrade_digest: Boolean(previous),
+        target_sha256: sealed.return_seal.target_sha256}))
   }
 
   async function verifyClockSkew() {
@@ -3384,27 +3503,29 @@ try {
     timeout: 150_000,
     stdio: 'inherit',
   })
-  const backup = join(work, 'preflight-backup')
-  const backupKey = join(work, 'preflight-key.json')
-  writeFileSync(backupKey, JSON.stringify({active: 'preflight', keys: {preflight: randomBytes(32).toString('base64')}}), {mode: 0o600})
-  execFileSync(binary, ['db-backup', '-driver', 'mongodb', '-out', backup, '-backup-key-file', backupKey], {
-    env, encoding: 'utf8', timeout: 30_000,
-  })
-  const offlineEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('MANTIS_')))
-  const rawReport = execFileSync(binary, ['db-mongo-inspect', '-tenant', env.MANTIS_TENANT_ID,
-    '-backup', backup, '-backup-key-file', backupKey], {env: offlineEnv, encoding: 'utf8', timeout: 30_000})
-  const preflight = JSON.parse(rawReport)
-  assert.equal(preflight.phase, 'preflight')
-  assert.equal(preflight.tenant, env.MANTIS_TENANT_ID)
-  assert.match(preflight.manifest_sha256, /^[a-f0-9]{64}$/)
-  assert.ok(preflight.projects >= 2 && preflight.tasks >= 1 && preflight.events >= 1)
-  assert.ok(preflight.credentials >= 2 && preflight.plan_previews >= 1)
-  assert.ok(preflight.agent_presence >= 1)
-  assert.equal(preflight.legacy_rule_versions, 1)
-  assert.equal(preflight.rule_sets, 1)
-  assert.equal(preflight.knowledge_retention_receipts, 1)
-  assert.ok(!rawReport.includes(owner) && !rawReport.includes(createHash('sha256').update(owner).digest('hex')))
-  console.log('Offline MongoDB cutover preflight verified the authenticated snapshot, tenant and unmapped records')
+  if (process.env.MANTIS_MONGO_RETURN_SEAL_ONLY !== '1') {
+    const backup = join(work, 'preflight-backup')
+    const backupKey = join(work, 'preflight-key.json')
+    writeFileSync(backupKey, JSON.stringify({active: 'preflight', keys: {preflight: randomBytes(32).toString('base64')}}), {mode: 0o600})
+    execFileSync(binary, ['db-backup', '-driver', 'mongodb', '-out', backup, '-backup-key-file', backupKey], {
+      env, encoding: 'utf8', timeout: 30_000,
+    })
+    const offlineEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('MANTIS_')))
+    const rawReport = execFileSync(binary, ['db-mongo-inspect', '-tenant', env.MANTIS_TENANT_ID,
+      '-backup', backup, '-backup-key-file', backupKey], {env: offlineEnv, encoding: 'utf8', timeout: 30_000})
+    const preflight = JSON.parse(rawReport)
+    assert.equal(preflight.phase, 'preflight')
+    assert.equal(preflight.tenant, env.MANTIS_TENANT_ID)
+    assert.match(preflight.manifest_sha256, /^[a-f0-9]{64}$/)
+    assert.ok(preflight.projects >= 2 && preflight.tasks >= 1 && preflight.events >= 1)
+    assert.ok(preflight.credentials >= 2 && preflight.plan_previews >= 1)
+    assert.ok(preflight.agent_presence >= 1)
+    assert.equal(preflight.legacy_rule_versions, 1)
+    assert.equal(preflight.rule_sets, 1)
+    assert.equal(preflight.knowledge_retention_receipts, 1)
+    assert.ok(!rawReport.includes(owner) && !rawReport.includes(createHash('sha256').update(owner).digest('hex')))
+    console.log('Offline MongoDB cutover preflight verified the authenticated snapshot, tenant and unmapped records')
+  }
   passed = true
 } catch (error) {
   console.error('Test fixture logs retained at', work)

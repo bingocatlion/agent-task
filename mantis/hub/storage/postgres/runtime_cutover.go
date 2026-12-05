@@ -114,7 +114,7 @@ func readCutoverTarget(ctx context.Context, q catalog, version int) (storage.Cut
 			return out, err
 		}
 		out.MongoSeal = &seal
-		if returnEpoch != nil && (*returnEpoch <= seal.SealedEpoch || len(returnSeal) != 0) {
+		if returnEpoch != nil && (*returnEpoch <= seal.SealedEpoch || (len(returnSeal) != 0 && version < mongoReturnSealVersion)) {
 			return out, errors.New("PostgreSQL MongoDB return has a stale epoch or conflicting target seal")
 		}
 		if out.TargetID != out.Activation.TargetID {
@@ -132,11 +132,14 @@ func readCutoverTarget(ctx context.Context, q catalog, version int) (storage.Cut
 		}
 	}
 	if len(returnSeal) != 0 {
-		if out.Phase != "return-frozen" || json.Unmarshal(returnSeal, &out.ReturnSeal) != nil || out.ReturnSeal == nil ||
+		if out.PostgresReturn == nil || out.PostgresReturn.Phase != "frozen" ||
+			json.Unmarshal(returnSeal, &out.ReturnSeal) != nil || out.ReturnSeal == nil ||
 			out.ReturnSeal.SealedAt.IsZero() || out.ReturnSeal.SealedAt.Before(out.PostgresReturn.ChangedAt) {
 			return out, errors.New("PostgreSQL return seal has an invalid receipt")
 		}
-		out.Phase = "return-sealed"
+		if out.Phase == "return-frozen" {
+			out.Phase = "return-sealed"
+		}
 	}
 	return out, errors.Join(json.Unmarshal(copied, &out.Copied), json.Unmarshal(deferred, &out.Deferred))
 }

@@ -5260,3 +5260,23 @@ Hub SHA-256 为 `77dc4c51cbc48e9af40f2cef0df117eba994d0d823f9f423e66b2b551036aa4
 目标摘要为 `27355b2fadba75cf849dd484741988ba059903ba6dd801cdcff0606f30993f0f`。Hub SHA-256 为 `cf31cb227bf730539e3e9a35738006259308bf13a063712e11ad0756da3c0b38`，MongoDB 合同报告为 `f460ae991ca16e8dfc95c8086ee7d20582bafba027968f895cdb79fbd94bf8ca`，演练日志为 `5a2ed4bbf366888c1eeb97d0d3d3f3d4c78dca7a4e7d8ab18bd3cdeda4857a6d`。
 
 源库封存、目标独占接写、接写后回执重放及跨主机负载仍由 6.5 跟踪。
+
+## MongoDB 回迁源库唯一封存
+
+2026-12-05（北京时间）。在 PostgreSQL 16.15 TLS、SQL 053 与 MongoDB 8.0.32 同机三成员 TLS、BSON 029 复验 `db-mongo-return-seal`。两个不同 MongoDB 目标都按同一份冻结数据完成暂存，并通过综合核验。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 来源升级 | 用 SQL 052 构建冻结来源并预约两个目标。升级至 SQL 053 后，52 条旧账本记录和原来源摘要一致，两份原预约可继续暂存。 |
+| 重新核验 | 目标摘要不匹配或原回执正文变化时拒绝封存。PostgreSQL 回执仍为空。 |
+| 事务失败 | PostgreSQL 测试触发器返回 SQLSTATE P0631。封存回滚，源库保持原冻结状态，可用相同参数重新请求。 |
+| 独占封存 | 两个合格目标并发，只返回一个源库封存回执。另一个返回 `SOURCE_SEALED`。获准目标精确重试返回原回执，原库取消请求被拒绝。MongoDB 两个目标继续停写。 |
+| 原生恢复 | PostgreSQL 备份恢复后保留原封存回执和栅栏。目标身份变更，恢复副本不能代表原库授权。 |
+
+未实现桩触发原 MongoDB 库拒绝场景的预期失败。新构建通过封存定向试验、PostgreSQL 全套真库回归、Go 两库存储及 CLI 竞态、vet 和 lint。两库共享合同各 7 项通过、0 项失败、0 项跳过。
+
+目标摘要为 `f07edcc7336114f5b3122371810c053efdf2a4419afc68badee3d0efc3b2e1bf`。待验收项仍包括 MongoDB 独占接写、接写后回执重放和跨主机负载。
+
+Hub SHA-256 为 `6ce5dbad0e9c4ac291eb02cd6054dc7fb76525057155305355a5a5c24c36afcb`，MongoDB 合同报告为 `f7335f625f207ddbad0a2bc4a0e307639c9eb1c1c3571cc95a4b72da9294e677`，演练日志为 `b7879f571b3bf8fbaff83474e6c6ed83b8d8eca91f8bfe9d45930c02a0a9164d`。
+
+完整双库夹具复跑退出码 0。升级、既有回迁暂存、综合核验和唯一封存均通过。改用独立 HTTP 连接后的夹具通过原先发生连接重置的步骤。全量合同报告为 `2c67fdbac855dd2e8ac506b5ac16c94d28e2b94b24e8a8e80bc4b17c9abcab9f`，日志为 `b4be5f5d497a4b3310c2feb027e65da4f3a12bc3786cde7dad8084822716c9f3`。

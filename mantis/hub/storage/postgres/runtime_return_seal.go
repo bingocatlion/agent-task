@@ -55,16 +55,25 @@ func (s *Schema) SealReturn(ctx context.Context, stage storage.ReturnStage, witn
 		}); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE mantis.cutover_target_stage SET return_seal=jsonb_build_object(
-			'target_id',$1::text,'source_sha256',$2::text,'target_sha256',$3::text,'witness_sha256',$4::text,
-			'sealed_at', to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'sealed_by',session_user) WHERE id=1`,
-			stage.TargetID, stage.SourceSHA256, stage.TargetSHA256, witness); err != nil {
+		seal := storage.ReturnSeal{TargetID: stage.TargetID, SourceSHA256: stage.SourceSHA256, TargetSHA256: stage.TargetSHA256, WitnessSHA256: witness}
+		if err := recordReturnSeal(ctx, tx, seal); err != nil {
 			return err
 		}
 		out, err = readCutoverTarget(ctx, tx, version)
 		return err
 	})
 	return out, cutoverDatabaseError(keyedCommandError(stage.PostgresReturn.CutoverID, err))
+}
+
+func recordReturnSeal(ctx context.Context, tx pgx.Tx, seal storage.ReturnSeal) error {
+	result, err := tx.Exec(ctx, `UPDATE mantis.cutover_target_stage SET return_seal=jsonb_build_object(
+		'target_id',$1::text,'source_sha256',$2::text,'target_sha256',$3::text,'witness_sha256',$4::text,
+		'sealed_at', to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'sealed_by',session_user)
+		WHERE id=1 AND return_seal IS NULL`, seal.TargetID, seal.SourceSHA256, seal.TargetSHA256, seal.WitnessSHA256)
+	if err == nil && result.RowsAffected() != 1 {
+		return claimFault("CONFLICT", "The PostgreSQL return source changed before sealing.")
+	}
+	return err
 }
 
 // ReadReturnSeal trusts only the original PostgreSQL database, even if a
@@ -97,7 +106,7 @@ func (s *Schema) originalReturn(ctx context.Context, tx pgx.Tx, expected storage
 	if err != nil {
 		return stage, 0, err
 	}
-	if stage.Activation == nil || stage.TargetID != expected.TargetID || stage.Activation.TargetID != expected.TargetID ||
+	if stage.Source == nil || stage.Activation == nil || stage.TargetID != expected.TargetID || stage.Activation.TargetID != expected.TargetID ||
 		stage.PostgresReturn == nil || *stage.PostgresReturn != expected || expected.Phase != "frozen" {
 		return stage, 0, errors.New("the return seal requires the original frozen PostgreSQL database, tenant and epoch")
 	}

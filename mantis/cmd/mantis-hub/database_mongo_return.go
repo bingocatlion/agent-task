@@ -23,6 +23,7 @@ func databaseMongoReturn(ctx context.Context, command string, args []string, out
 	epoch := flags.Int64("expected-epoch", 0, "Expected frozen PostgreSQL return epoch")
 	digest := flags.String("expected-sha256", "", "Verify a previously observed source digest")
 	mongoTarget := flags.String("mongo-target-id", "", "Original reserved MongoDB destination identity")
+	targetDigest := flags.String("expected-target-sha256", "", "Approved digest from db-mongo-return-ready")
 	mongoKeyFile := flags.String("mongo-content-key-file", "", "Content keyring for the reserved MongoDB destination")
 	mongoGraphDir := flags.String("mongo-graph-blob-dir", "", "Graph object directory for the reserved MongoDB destination")
 	if err := flags.Parse(args); err != nil {
@@ -33,8 +34,12 @@ func databaseMongoReturn(ctx context.Context, command string, args []string, out
 	}
 	reserve := command == "db-mongo-return-reserve"
 	ready := command == "db-mongo-return-ready"
-	stage := ready || slices.Contains(mongoReturnStages, command)
+	seal := command == "db-mongo-return-seal"
+	stage := ready || seal || slices.Contains(mongoReturnStages, command)
 	protected, graph := mongoReturnStageKeys(command)
+	if seal != (*targetDigest != "") {
+		return errors.New("Use -expected-target-sha256 from the readiness report for MongoDB return sealing")
+	}
 	if (reserve || stage) && (*digest == "" || os.Getenv("MANTIS_MONGODB_DATABASE") == "") {
 		return errors.New(command + " requires -expected-sha256 and an explicit MANTIS_MONGODB_DATABASE")
 	}
@@ -54,8 +59,24 @@ func databaseMongoReturn(ctx context.Context, command string, args []string, out
 	defer func() { _ = schema.Close() }()
 	coordinates := storage.CutoverReturn{Tenant: *tenant, TargetID: *target, CutoverID: *operation, Epoch: *epoch}
 	owner := os.Getenv("MANTIS_OWNER_TOKEN")
+	config := mongodb.Options{ContentKeyFile: *mongoKeyFile, GraphBlobDir: *mongoGraphDir}
+	if seal {
+		receipt, err := schema.SealMongoReturn(ctx, coordinates, owner, *digest, *mongoTarget, *targetDigest,
+			func(ctx context.Context, source storage.MongoReturnSource) (storage.MongoReturnReady, error) {
+				destination, err := openMongoSchema(ctx, flags, config)
+				if err != nil {
+					return storage.MongoReturnReady{}, err
+				}
+				defer func() { _ = (mongoDatabaseCloser{destination}).Close() }()
+				return verifyMongoReturnDestination(ctx, schema, destination, coordinates, owner, *mongoTarget, source)
+			})
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(receipt)
+	}
 	if stage {
-		destination, err := openMongoSchema(ctx, flags, mongodb.Options{ContentKeyFile: *mongoKeyFile, GraphBlobDir: *mongoGraphDir})
+		destination, err := openMongoSchema(ctx, flags, config)
 		if err != nil {
 			return err
 		}
@@ -63,14 +84,7 @@ func databaseMongoReturn(ctx context.Context, command string, args []string, out
 		if ready {
 			var receipt storage.MongoReturnReady
 			err = schema.WithVerifiedMongoReturnSource(ctx, coordinates, owner, *digest, func(ctx context.Context, source storage.MongoReturnSource) error {
-				receipt, err = destination.VerifyPostgresReturnTarget(ctx, *mongoTarget, source, func(ctx context.Context) error {
-					for _, step := range mongoReturnStages {
-						if _, err := stageMongoReturn(ctx, step, schema, destination, coordinates, owner, *digest, *mongoTarget); err != nil {
-							return err
-						}
-					}
-					return nil
-				})
+				receipt, err = verifyMongoReturnDestination(ctx, schema, destination, coordinates, owner, *mongoTarget, source)
 				return err
 			})
 			if err != nil {
@@ -117,13 +131,25 @@ var mongoReturnStages = []string{
 
 func mongoReturnStageKeys(command string) (protected, graph bool) {
 	switch command {
-	case "db-mongo-return-ready", "db-mongo-return-graphs":
+	case "db-mongo-return-ready", "db-mongo-return-seal", "db-mongo-return-graphs":
 		return true, true
 	case "db-mongo-return-documents", "db-mongo-return-memory", "db-mongo-return-files", "db-mongo-return-plans", "db-mongo-return-catalog":
 		return true, false
 	default:
 		return false, false
 	}
+}
+
+func verifyMongoReturnDestination(ctx context.Context, schema *postgres.Schema, destination *mongodb.Store,
+	coordinates storage.CutoverReturn, owner, targetID string, source storage.MongoReturnSource) (storage.MongoReturnReady, error) {
+	return destination.VerifyPostgresReturnTarget(ctx, targetID, source, func(ctx context.Context) error {
+		for _, step := range mongoReturnStages {
+			if _, err := stageMongoReturn(ctx, step, schema, destination, coordinates, owner, source.SourceSHA256, targetID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func stageMongoReturn(ctx context.Context, command string, schema *postgres.Schema, destination *mongodb.Store,

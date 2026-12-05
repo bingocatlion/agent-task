@@ -41,9 +41,14 @@ type mongoReturnSnapshot struct {
 func (s *Schema) WithVerifiedMongoReturnSource(ctx context.Context, expected storage.CutoverReturn, owner, expectedDigest string,
 	consume func(context.Context, storage.MongoReturnSource) error) error {
 	return s.withMongoReturnSnapshot(ctx, expected, owner, expectedDigest, func(ctx context.Context, tx pgx.Tx, source storage.MongoReturnSource) error {
-		scope := mongoReturnSnapshot{schema: s, tx: tx, expected: expected, owner: owner, source: source}
-		return consume(context.WithValue(ctx, mongoReturnSnapshotKey{}, scope), source)
+		return consume(s.mongoReturnSnapshotContext(ctx, tx, expected, owner, source), source)
 	})
+}
+
+func (s *Schema) mongoReturnSnapshotContext(ctx context.Context, tx pgx.Tx, expected storage.CutoverReturn,
+	owner string, source storage.MongoReturnSource) context.Context {
+	scope := mongoReturnSnapshot{schema: s, tx: tx, expected: expected, owner: owner, source: source}
+	return context.WithValue(ctx, mongoReturnSnapshotKey{}, scope)
 }
 
 func (s *Schema) withMongoReturnSnapshot(ctx context.Context, expected storage.CutoverReturn, owner, expectedDigest string,
@@ -138,7 +143,7 @@ func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.M
 	}
 	whole := sha256.New()
 	encoder := json.NewEncoder(whole)
-	if err := encoder.Encode(report); err != nil {
+	if err := encoder.Encode(mongoReturnFingerprintMetadata(report)); err != nil {
 		return report, err
 	}
 	report.Rows = make(map[string]int64, len(names))
@@ -154,6 +159,14 @@ func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.M
 	}
 	report.SourceSHA256 = hex.EncodeToString(whole.Sum(nil))
 	return report, nil
+}
+
+// SQL 053 only adds transfer metadata. Business data frozen under SQL 052 keeps its original digest.
+func mongoReturnFingerprintMetadata(report storage.MongoReturnSource) storage.MongoReturnSource {
+	if report.SchemaVersion == mongoReturnSealVersion {
+		report.SchemaVersion = mongoReturnFreezeVersion
+	}
+	return report
 }
 
 func fingerprintMongoReturnRelation(ctx context.Context, tx pgx.Tx, name string) (mongoReturnRelationDigest, error) {

@@ -149,7 +149,7 @@ type ReturnStage struct {
 	Reconciled     map[string]int64 `json:"reconciled,omitempty"`
 }
 
-// ReturnSeal grants exactly one audited SQLite destination permission to accept writes.
+// ReturnSeal records the only audited destination eligible to take write authority.
 type ReturnSeal struct {
 	TargetID      string    `json:"target_id"`
 	SourceSHA256  string    `json:"source_sha256"`

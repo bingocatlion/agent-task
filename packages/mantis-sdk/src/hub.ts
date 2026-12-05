@@ -632,8 +632,9 @@ export function createHubApi(http: HttpClient) {
         { method: "POST", json: { decision, request_id: requestId } }),
     createReviewer: (project: string, name: string, requestId?: string) =>
       http.json<HubIssuedAgent>(`${api}/reviewers`, { method: "POST", json: { project, name, request_id: requestId } }),
-    rotateAgent: (id: string) =>
-      http.json<HubIssuedAgent>(`${api}/agents/${encodePathSegment(id)}/rotate`, { method: "POST" }),
+    rotateAgent: (id: string, requestId?: string) =>
+      http.json<HubIssuedAgent>(`${api}/agents/${encodePathSegment(id)}/rotate`,
+        { method: "POST", query: { request_id: requestId } }),
     rotateAgentCredentials: (id: string, input: { grace_seconds?: number; lifetime_seconds?: number; request_id?: string }) =>
       http.json<HubIssuedAgent & HubCredentialMetadata>(`${api}/agents/${encodePathSegment(id)}/credentials/rotate`,
         { method: "POST", json: input }),

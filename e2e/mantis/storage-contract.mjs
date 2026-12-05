@@ -447,6 +447,19 @@ try {
     assert.ok(Date.parse(renewed.expires_at) > Date.parse(primary.expires_at));
     assert.deepEqual(await at(1)(`${credentials}/renew`, renewal), renewed);
 
+    const legacyRoot = `/agents/${one.b.agent_id}`;
+    const legacyRequest = 'shared-legacy-primary-rotation';
+    const legacyRoute = `${legacyRoot}/rotate?request_id=${legacyRequest}`;
+    const legacy = await dropCommittedResponse(legacyRoute, owner, {});
+    assert.ok(legacy.token, 'Legacy rotation did not issue the replacement');
+    const current = await at(1)(`${legacyRoot}/credentials/rotate`, { request_id: legacyRequest });
+    assert.ok(legacy.token === current.token, 'The explicit route did not recover the legacy rotation');
+    assert.equal(legacy.expires_at, current.expires_at);
+    assert.equal(current.generation, 2);
+    assert.equal((await at(1, one.b.token)('/whoami', undefined, 401)).code, 'UNAUTHORIZED');
+    assert.equal((await at(1, one.reader.token)(legacyRoute, {}, 403)).code, 'FORBIDDEN');
+    assert.equal((await at(1)(`${legacyRoot}/credentials/rotate`, { request_id: legacyRequest, grace_seconds: 1 }, 409)).code, 'CONFLICT');
+
     const projectGrants = `/agents/${one.a.agent_id}/project-grants`;
     const secondaryGrant = `${projectGrants}/${other.project}`;
     const otherEvents = `/projects/${other.project}/events`;

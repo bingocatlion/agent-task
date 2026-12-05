@@ -5665,3 +5665,15 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 - 四库合同各 7 通过、0 失败、0 跳过。SQLite SQL 56、PostgreSQL SQL 55、MongoDB BSON 30、ScyllaDB CQL 4。存储版本保持原值。
 
 复现入口为 `TestPutMemoryFile_ReplaysOriginalVersionAfterCommitResponseLoss`、`TestRetainMemoryFiles_ReplaysTheOriginalBatchAndEmptyResult`、`TestMongoReturnKeepsReceiptForPrunedWorkspaceBackup`、`TestLiveScyllaPostgresTransfersProtectedKnowledge` 和 `e2e/mantis/storage-contract.mjs` 的记忆合同。其余写命令和企业通知仍由 2.2 及 2.3 跟踪。
+
+## 主凭证兼容轮换入口
+
+2026-12-05（北京时间）。`POST /agents/{id}/rotate?request_id=…` 和 MCP `admin_rotate_agent` 支持用原请求 ID 对账。显式轮换使用默认有效期及零宽限时读取同一份加密回执。CLI 通过 `-credential-request-id` 复用显式入口。TypeScript SDK 支持 `rotateAgent(id, requestId)`。
+
+- SQLite 注入事务已提交后的响应中断。修正前返回 HTTP 500，修正后返回 `COMMIT_UNKNOWN`。另一 Hub 使用原请求恢复准确的凭证和期限。轮换记录只有一条，代次为 2。
+- 原主凭证立即失效。非 Owner 读取回执返回 `FORBIDDEN`。同键更改宽限返回 `CONFLICT`。再次轮换后，原请求无法取回已替换的凭证。
+- SQLite 和 PostgreSQL 真库通过 REST 签发、stdio MCP 重放及 CLI 跨实例重放。审计事件不含凭证。独立的真 SQLite 服务验证 TypeScript SDK 的双入口重试和旧回执拒绝。
+- SQLite、PostgreSQL、MongoDB 和 ScyllaDB 双 Hub 合同各 7 通过、0 失败、0 跳过。合同对旧 REST 入口注入响应丢失，经显式入口重放并核对代次、期限、异参及权限。MongoDB 使用同机三成员 TLS 副本集切主，ScyllaDB 使用单节点。
+- 继续沿用主凭证回执的存储和加密格式。PostgreSQL 完整验收覆盖现有主凭证回执的写入失败回滚，以及 SQLite 与 PostgreSQL 的迁移往返。
+
+复现入口为 `TestLegacyRotationRecoversCommittedCredentialWithoutAnotherRotation`、`e2e/mantis/storage-contract.mjs` 的跨项目授权合同、`e2e/mantis/hub-independent-credentials.mjs` 和 TypeScript SDK 的立即轮换测试。其余写命令与企业通知由 2.2 和 2.3 跟踪。

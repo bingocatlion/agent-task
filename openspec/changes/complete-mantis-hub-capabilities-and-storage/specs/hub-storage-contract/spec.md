@@ -74,6 +74,13 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** using the same request ID for a different token in the same home project returns a conflict and leaves that token unchanged
 - **AND** the acknowledgment and credential fence remain effective after a supported storage transfer
 
+#### Scenario: Recover immediate primary credential rotation across API entry points
+
+- **WHEN** the Owner retries a committed immediate rotation with the same Agent, default lifetime, zero grace and request ID through a compatible or explicit entry point
+- **THEN** Hub returns the original replacement and expiry while it remains the current active credential
+- **AND** rotation, immediate revocation of the prior primary, the audit event and the encrypted receipt commit together
+- **AND** changing the command parameters or replacing, revoking or expiring the credential prevents recovery of the saved bearer
+
 #### Scenario: Replay a project grant after a newer revision
 
 - **WHEN** an Owner retries an update or revocation with the same target project, Agent, expected version, parameters and request ID

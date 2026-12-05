@@ -47,6 +47,7 @@
   - Agent 领证已接入加密回执。覆盖提交后断连、登记到期和轮换宽限拒绝、PostgreSQL 回滚、回执双向切换及撤销后拒绝。见 [Agent 注册领证回执](acceptance.md#agent-注册领证回执)。
   - Agent 凭证续期接入统一回执。验证断连重试、改参冲突、Owner 鉴权、回执写入失败回滚及双向切换。见 [Agent 凭证续期回执](acceptance.md#agent-凭证续期回执)。
   - Agent 主凭证轮换接入加密回执。验证断连恢复、参数冲突、Owner 凭证变更、已失效凭证拒绝取回、写入回滚及跨库重放。见 [Agent 凭证轮换回执](acceptance.md#agent-凭证轮换回执)。
+  - 主凭证兼容轮换入口和显式入口复用同一加密回执。按原请求恢复仅产生一次换代。REST、MCP、CLI 和 TypeScript SDK 核对原凭证。见 [主凭证兼容轮换入口](acceptance.md#主凭证兼容轮换入口)。
   - 独立 Agent 凭证签发在 REST、MCP、CLI、管理台及两个 SDK 接入稳定请求 ID。真实 SQLite 与 PostgreSQL 验证签发去重、越权和撤销拒绝、审计与回执的原子提交和双向迁移。见 [独立 Agent 凭证签发回执](acceptance.md#独立-agent-凭证签发回执)。
   - 单枚 Agent 凭证撤销接入 REST、MCP、CLI、管理台及两个 SDK 的稳定 `request_id`。已核对提交确认丢失、同键异参拒绝、越权拒绝及迁移后重放。见 [单枚 Agent 凭证撤销回执](acceptance.md#单枚-agent-凭证撤销回执)。
   - ScyllaDB 接入独立凭证签发、分页和撤销。REST 提交后断开连接，另一 Hub 通过 MCP 恢复原凭证。改参或重放已撤销凭证时返回冲突。见 [ScyllaDB 独立凭证](acceptance.md#scylladb-独立凭证)。

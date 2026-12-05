@@ -1210,6 +1210,8 @@ MANTIS_VERIFY_POSTGRES_WEB_DIR="$WEB_DIR" bash e2e/mantis/postgres-schema.sh
 
 PostgreSQL 16.15 通过 TLS 1.3、`verify-full` 验收。强制回执写入失败时，原期限不变，新增代次和审计事件回滚。SQLite 和 PostgreSQL 生成的 AES-GCM 回执都能在双向切换后恢复。撤销迁回 SQLite 的 Agent 后，原请求无法再取回它。
 
+主凭证兼容 REST `POST /agents/{id}/rotate?request_id=…` 与 MCP `admin_rotate_agent` 复用同一回执。提交后断连可到另一 Hub 取回原权限凭证与期限。显式入口和 CLI 可以接续原请求。TypeScript SDK 支持 `rotateAgent(id, requestId)`。 [兼容轮换验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#主凭证兼容轮换入口)
+
 SQLite 与 PostgreSQL 的真实 Chromium 页面均注入提交后丢失响应。第二次确认使用同一请求 ID。CLI 返回同一 Token、标识、代次及到期时间，之后再次轮换会使旧回执失效。Go 全量测试、构建、静态检查、Web 构建及含竞态检查的 PostgreSQL 完整迁移回归通过。TypeScript SDK 常规测试通过，真实浏览器联调覆盖本次修改的 SDK 调用。
 
 ```sh

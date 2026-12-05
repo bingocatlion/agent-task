@@ -34,8 +34,11 @@ func registerAgentAdministrationTools(r *mcpRegistry, service mcpAgentAdministra
 	tool(r, ownerTool, "admin_create_enrollment", "Issue a one-time enrollment code. Reuse request_id to recover its original unused code.", func(ctx context.Context, a Actor, in mcpEnrollmentInput) (EnrollCode, error) {
 		return service.CreateEnrollment(ctx, a, AgentInput{Project: in.Project, Scope: in.Scope, RequestID: in.RequestID})
 	})
-	tool(r, ownerTool, "admin_rotate_agent", "Replace one Agent's credential and invalidate the old credential.", func(ctx context.Context, a Actor, in agentRef) (IssuedAgent, error) {
-		out, err := service.rotate(ctx, a, in.AgentID, RotateCredentialInput{})
+	tool(r, ownerTool, "admin_rotate_agent", "Replace the primary credential immediately. Reuse request_id after a lost response.", func(ctx context.Context, a Actor, in struct {
+		agentRef
+		RequestID string `json:"request_id,omitempty"`
+	}) (IssuedAgent, error) {
+		out, err := service.rotate(ctx, a, in.AgentID, RotateCredentialInput{RequestID: in.RequestID})
 		return IssuedAgent{Actor: out.Actor, Token: out.Token, Expires: out.Expires}, err
 	})
 	registerEnrollmentAdminTools(r, service.enrollmentService)

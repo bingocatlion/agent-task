@@ -472,7 +472,7 @@ mantis-hub credential-renew -id AGENT_ID -lifetime-seconds 5184000 -credential-r
 mantis-hub revoke -id AGENT_ID
 ```
 
-`POST /agents/{id}/rotate` 保留无宽限轮换入口。需要指定时间时用 `POST /agents/{id}/credentials/rotate`，参数单位为秒。续期使用 `POST /agents/{id}/credentials/renew` 并提供 `lifetime_seconds`。SQLite 使用本机服务时钟，PostgreSQL 使用数据库时钟。SQLite 的项目规则委托在主凭证轮换时迁移。 [SQLite 验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-sql-038-agent-凭证轮换与续期) · [PostgreSQL 验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-agent-凭证轮换与续期)
+`POST /agents/{id}/rotate` 保留无宽限轮换入口。可在查询参数提供 `request_id`。MCP `admin_rotate_agent` 和 TypeScript SDK `rotateAgent(id, requestId)` 支持同一请求 ID。旧入口和显式入口共用同一份加密回执。重试时保持默认有效期和零宽限即可取回原凭证。凭证已经失效时返回 `CONFLICT`。需要指定时间时用 `POST /agents/{id}/credentials/rotate`，参数单位为秒。续期使用 `POST /agents/{id}/credentials/renew` 并提供 `lifetime_seconds`。SQLite 使用本机服务时钟，PostgreSQL 使用数据库时钟。SQLite 的项目规则委托在主凭证轮换时迁移。 [兼容入口验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#主凭证兼容轮换入口) · [SQLite 验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-sql-038-agent-凭证轮换与续期) · [PostgreSQL 验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-agent-凭证轮换与续期)
 
 轮换时可传入稳定的 `ROTATION_REQUEST_ID`，REST 使用 `request_id`。响应丢失后，使用原 Owner 凭证、Agent ID、有效期、宽限期和请求 ID 重试，可取回原 Token、代次和到期时间。只有当前有效的主凭证能取回。管理页在同一对话框内按相同参数重试时复用请求 ID。 [轮换回执验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#agent-凭证轮换回执)
 

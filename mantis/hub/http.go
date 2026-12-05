@@ -127,7 +127,7 @@ func (a *httpAPI) restRoutes() *http.ServeMux {
 	}))
 	m.HandleFunc("POST "+APIPrefix+"/whoami", action(s.ReportIdentity))
 	m.HandleFunc("POST "+APIPrefix+"/agents/{id}/rotate", read(func(ctx context.Context, a Actor, r *http.Request) (IssuedAgent, error) {
-		return s.RotateAgent(ctx, a, r.PathValue("id"))
+		return s.rotateAgent(ctx, a, r.PathValue("id"), r.URL.Query().Get("request_id"))
 	}))
 	registerAgentCredentialRoutes(m, s.RotateCredentials, s.RenewCredentials)
 	registerIndependentCredentials(m, s)

@@ -11,7 +11,7 @@ import (
 // registerCredentialRoutes preserves immediate rotation and adds explicit lifetime controls.
 func (s *PostgresRuntime) registerCredentialRoutes(rest *http.ServeMux) {
 	rest.HandleFunc("POST "+APIPrefix+"/agents/{id}/rotate", read(func(ctx context.Context, actor Actor, r *http.Request) (AgentCredentialStatus, error) {
-		return s.rotateRuntimeCredential(ctx, actor, r.PathValue("id"), RotateCredentialInput{})
+		return s.rotateRuntimeCredential(ctx, actor, r.PathValue("id"), RotateCredentialInput{RequestID: r.URL.Query().Get("request_id")})
 	}))
 	registerAgentCredentialRoutes(rest, s.rotateRuntimeCredential, s.renewRuntimeCredential)
 }

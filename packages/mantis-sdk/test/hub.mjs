@@ -2,6 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMantisClient, MantisSdkError } from "../dist/index.js";
 
+test("passes a stable request ID to immediate Agent rotation without changing unkeyed calls", async () => {
+  const requests = [];
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      assert.equal(options.method, "POST");
+      const endpoint = new URL(url);
+      requests.push([endpoint.pathname, endpoint.searchParams.get("request_id")]);
+      return Response.json({ agent_id: "worker" });
+    },
+  });
+  const path = "/api/hub/v1/agents/worker/rotate";
+  await hub.rotateAgent("worker");
+  await hub.rotateAgent("worker", "first-rotation");
+  await hub.rotateAgent("worker", "first-rotation");
+  assert.deepEqual(requests, [[path, null], [path, "first-rotation"], [path, "first-rotation"]]);
+});
+
 test("uses the original request ID when issuing independent and scoped credentials", async () => {
   const drafts = [];
   const client = createMantisClient({

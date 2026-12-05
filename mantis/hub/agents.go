@@ -110,7 +110,11 @@ func (s *Store) issueAgentInTx(ctx context.Context, tx *sql.Tx, in AgentInput, r
 }
 
 func (s *Store) RotateAgent(ctx context.Context, actor Actor, id string) (IssuedAgent, error) {
-	result, err := s.RotateCredentials(ctx, actor, id, RotateCredentialInput{})
+	return s.rotateAgent(ctx, actor, id, "")
+}
+
+func (s *Store) rotateAgent(ctx context.Context, actor Actor, id, requestID string) (IssuedAgent, error) {
+	result, err := s.RotateCredentials(ctx, actor, id, RotateCredentialInput{RequestID: requestID})
 	if err != nil {
 		return IssuedAgent{}, err
 	}

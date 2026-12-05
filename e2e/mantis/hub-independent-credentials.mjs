@@ -266,7 +266,16 @@ async function verifyAdminTools(first, second, writer, reader) {
     const renewed = await invoke(rpc, 'admin_renew_credential', { agent_id, lifetime_seconds: 7200, request_id: 'mcp-renew' });
     assert.equal(renewed.generation, rotated.generation);
     assert.equal(renewed.token, undefined);
-    await invoke(ownerHTTP, 'admin_rotate_agent', { agent_id });
+    const legacyID = 'mcp-legacy-rotate';
+    const legacyPath = `/agents/${agent_id}/rotate?request_id=${legacyID}`;
+    const legacy = await call(first, legacyPath, 'POST', undefined);
+    const legacyReplay = await invoke(rpc, 'admin_rotate_agent', { agent_id, request_id: legacyID });
+    assert.ok(legacy.token && legacyReplay.token === legacy.token, 'Legacy MCP did not recover the REST credential');
+    assert.equal(legacyReplay.expires_at, legacy.expires_at);
+    const reported = await cli(second, ['rotate', '-id', agent_id, '-credential-request-id', legacyID]);
+    assert.ok(reported.token === legacy.token, 'CLI did not recover the legacy REST credential');
+    assert.equal(reported.generation, rotated.generation + 1);
+    assert.equal((await call(second, '/whoami', 'GET', undefined, rotated.token, 401)).code, 'UNAUTHORIZED');
     await invoke(rpc, 'admin_rotate_credential', input, 'CONFLICT');
     await invoke(rpc, 'admin_revoke_agent', { agent_id });
     await mcpTools(first, rotated.token, 401);
@@ -274,7 +283,7 @@ async function verifyAdminTools(first, second, writer, reader) {
     assert.ok(agents.some(item => item.agent_id === agent_id));
     const events = await invoke(rpc, 'admin_audit_query', { project });
     assert.ok(events.items.some(event => event.kind === 'agent_credential_renewed'));
-    assert.ok(!JSON.stringify(events).includes(rotated.token), 'audit exposed a credential secret');
+    assert.ok(!JSON.stringify(events).includes(rotated.token) && !JSON.stringify(events).includes(legacy.token), 'audit exposed a credential secret');
   });
   const claimed = await call(first, '/agents/registrations/claim', 'POST', { registration_id: pending.registration_id, proof });
   assert.equal(claimed.agent_id, pending.registration_id);

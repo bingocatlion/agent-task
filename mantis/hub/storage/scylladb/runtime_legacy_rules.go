@@ -69,11 +69,11 @@ func (s *TenantStore) PublishRuntimeLegacyRule(ctx context.Context, tenant, cred
 		len(in.Body) > 64<<10 || strings.TrimSpace(in.Body) == "" {
 		return empty, runtimeFault("VALIDATION", "Supply a tenant, rule slug and a body up to 64 KiB.")
 	}
-	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (storage.Rule, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.RuleCatalogReceiptKey]) (storage.Rule, error) {
 		if err := requireRuntimeOwner(ctx, tx.snapshot, credential); err != nil {
 			return empty, err
 		}
-		return in.RecordPublication(ctx, ruleCatalogReceipts{tx}, func(in storage.RuleInput) (storage.Rule, error) {
+		return in.RecordPublication(ctx, receipts, func(in storage.RuleInput) (storage.Rule, error) {
 			prior, err := readLegacyRuleHead(ctx, tx.snapshot, in.Slug)
 			if err != nil {
 				return empty, err
@@ -89,7 +89,8 @@ func (s *TenantStore) PublishRuntimeLegacyRule(ctx context.Context, tenant, cred
 			}
 			return row.public(), tx.put(legacyRuleHeadKey(in.Slug), ref.Version)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, tenant, in.RequestID, ruleCatalogReceiptCoordinate, plan)
 	return out, reconcileRequestMutation(in.RequestID, err, "Read the latest rule revision before retrying publication.")
 }
 
@@ -99,11 +100,11 @@ func (s *TenantStore) BindRuntimeLegacyRule(ctx context.Context, key storage.Pro
 	if !validProject(key) || !validLegacyRuleBinding(key.Project, in) {
 		return empty, runtimeFault("VALIDATION", "Supply a project, rule slug and optional positive revision.")
 	}
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.RuleBinding, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuleBinding, error) {
 		if _, err := ownerProject(ctx, tx.snapshot, key, credential); err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, credentialReceipts{tx}, func(in storage.RuleBinding) (storage.RuleBinding, error) {
+		return in.Record(ctx, receipts, func(in storage.RuleBinding) (storage.RuleBinding, error) {
 			head, err := readLegacyRuleHead(ctx, tx.snapshot, in.Slug)
 			if err != nil {
 				return empty, err
@@ -134,7 +135,8 @@ func (s *TenantStore) BindRuntimeLegacyRule(ctx context.Context, key storage.Pro
 			}
 			return in, tx.put(legacyRuleBindingsKey(key.Project), bindings)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, key.Tenant, in.RequestID, credentialReceiptKey, plan)
 	return out, reconcileRequestMutation(in.RequestID, err, "Read the current legacy rule binding before retrying this edit.")
 }
 

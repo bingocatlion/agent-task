@@ -60,7 +60,7 @@ func (s *TenantStore) SetRuntimeRuleBinding(ctx context.Context, tenant, credent
 		(in.PinnedRelease != nil && *in.PinnedRelease < 1) {
 		return empty, runtimeFault("VALIDATION", "Supply a rule set, project, optional repository and positive pinned release.")
 	}
-	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (storage.RuleSetBinding, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuleSetBinding, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, credential)
 		if err != nil {
 			return empty, err
@@ -74,10 +74,11 @@ func (s *TenantStore) SetRuntimeRuleBinding(ctx context.Context, tenant, credent
 				return empty, err
 			}
 		}
-		return in.Record(ctx, credentialReceipts{tx}, remove, func() (storage.RuleSetBinding, error) {
+		return in.Record(ctx, receipts, remove, func() (storage.RuleSetBinding, error) {
 			return in.BindingValue(), tx.changeRuntimeRuleBinding(ctx, project, set, in, remove)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, tenant, in.RequestID, credentialReceiptKey, plan)
 	if in.RequestID != "" {
 		return out, reconcileRuleMutation(err, "Replay the original binding request with the same identifier and parameters to reconcile the result.")
 	}

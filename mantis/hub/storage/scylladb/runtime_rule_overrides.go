@@ -146,7 +146,7 @@ func (s *TenantStore) WriteRuntimeRuleOverride(ctx context.Context, key storage.
 		*in.ExpectedVersion < 0 || *in.ExpectedVersion >= math.MaxInt32 || !validRuleOverrideContent(in) {
 		return empty, runtimeFault("VALIDATION", "Supply a rule override, expected version and valid body.")
 	}
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.RuleOverride, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuleOverride, error) {
 		access, err := authorizeRuntimeRuleEdit(ctx, tx.snapshot, key.Project, credential, storage.ProjectRuleResource, key.Project, storage.EditRuleOverride)
 		if err != nil {
 			return empty, err
@@ -159,10 +159,11 @@ func (s *TenantStore) WriteRuntimeRuleOverride(ctx context.Context, key storage.
 		if err := requireRuleOverrideRepository(ctx, tx.snapshot, key, in.RepositoryID); err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, credentialReceipts{tx}, access.actor, contentRef([]byte(credential)), template, func(in storage.RuleOverrideInput) (storage.RuleOverride, error) {
+		return in.Record(ctx, receipts, access.actor, contentRef([]byte(credential)), template, func(in storage.RuleOverrideInput) (storage.RuleOverride, error) {
 			return tx.writeRuleOverride(ctx, &project, ref, in, template, access.actor.ID)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, key.Tenant, in.RequestID, credentialReceiptKey, plan)
 	return out, reconcileRequestMutation(in.RequestID, err, "Read the current rule override before retrying this edit.")
 }
 

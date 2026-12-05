@@ -72,12 +72,12 @@ func (s *TenantStore) WriteRuntimeRuleVariables(ctx context.Context, key storage
 	if err != nil {
 		return empty, err
 	}
-	out, err := runRuntimeMutation(ctx, s, key.Tenant, func(tx *runtimeMutation) (storage.ProjectRuleVariables, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.ProjectRuleVariables, error) {
 		project, err := ownerProject(ctx, tx.snapshot, key, credential)
 		if err != nil {
 			return empty, err
 		}
-		return in.Record(ctx, credentialReceipts{tx}, raw, func() (storage.ProjectRuleVariables, error) {
+		return in.Record(ctx, receipts, raw, func() (storage.ProjectRuleVariables, error) {
 			prior, err := projectRuleVariables(project)
 			if err != nil {
 				return empty, err
@@ -92,7 +92,8 @@ func (s *TenantStore) WriteRuntimeRuleVariables(ctx context.Context, key storage
 			}
 			return out, tx.recordProjectRulesChanged(&project, runtimeOwner, "variables")
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, key.Tenant, in.RequestID, credentialReceiptKey, plan)
 	if in.RequestID != "" {
 		return out, reconcileRuleMutation(err, "Replay the original variables request with the same identifier and parameters to reconcile the result.")
 	}

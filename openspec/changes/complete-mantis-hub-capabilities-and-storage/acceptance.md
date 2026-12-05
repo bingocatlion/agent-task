@@ -6053,3 +6053,17 @@ DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c1
 | 项目事件 | 五次应答丢失均恢复原回执，第二会话重放逐值一致。项目仅有八条预期事件，包括后续授权撤销、分支观察和新图谱发布。 |
 
 复验入口为 `TestLiveScyllaTenantReconcilesGraphCommandsAfterHeadAdvances`。同轮另外三项原生真库用例通过，覆盖授权并发、构建之前的分支变更，以及加密发布和历史查询。`e2e/mantis/scylladb-team-atomicity.sh --storage-contract` 在同机三成员运行双 Hub HTTP 合同，7 通过、0 失败、0 跳过。Go 全量测试、构建、vet、存储竞态和带集成标签的变更 lint 通过。2.2 和 2.3 继续跟踪其余命令及企业通知送达。
+
+## ScyllaDB 规则命令断连验收
+
+2026-12-06（北京时间）。ScyllaDB 2025.1.17，CQL 004，同机三成员 TLS、RF3，两个独立 CQL 会话。修复前，规则集已提交，第二会话推进租户根后，丢失应答的原调用仍返回 `COMMIT_UNKNOWN`。修复后，八种规则命令从新根按原坐标只读查找回执，兼容此前的规则目录键与项目命令键。
+
+| 验收场景 | 实测结果 |
+| --- | --- |
+| 创建规则集 | 条件写入前断连返回 `COMMIT_UNKNOWN`，目录未创建该规则集；提交后断连返回原创建时间和变量。同 ID 修改名称返回 `CONFLICT`。 |
+| 规则委托与草稿 | 恢复原授权结果和原草稿身份。后续草稿版本保留。REST 无权重放 MCP 委托。草稿提交后，另一会话撤销权限，原调用与跨会话重放均返回 `FORBIDDEN`，Owner 仍可读取已提交的版本。 |
+| 变量、覆盖和规则集绑定 | 返回原变量修订、覆盖版本和模板标记，保留后续变量。原绑定仍可读取，当前项目保持解绑。 |
+| 旧式发布和绑定 | 返回旧规则原版本和旧固定确认，当前规则继续跟随后续发布。 |
+| 项目事件 | 八种写入各恢复原响应，并与第二会话重放结果逐值一致。项目只产生九条预期事件。 |
+
+复验入口为 `TestLiveScyllaTenantReconcilesRuleCommandsAfterHeadAdvances`。同轮三个真库回归覆盖图谱对账、知识命令对账及提交前不重发。`e2e/mantis/scylladb-team-atomicity.sh --storage-contract` 在同机三成员运行双 Hub HTTP 合同，7 通过、0 失败、0 跳过。Go 全量测试、构建、vet、存储竞态和带集成标签的变更 lint 通过。2.2 和 2.3 继续跟踪其他写入及企业通知送达。

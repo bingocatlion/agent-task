@@ -47,7 +47,7 @@ func TestLiveScyllaTenantReconcilesGraphCommandsAfterHeadAdvances(t *testing.T) 
 		}
 	}
 	faults.interruptResult = advance("after-observe")
-	first := requireGraphCommandReceipt(t, writer, peer, "branch observation", observe)
+	first := requireRuntimeCommandReceipt(t, writer, peer, "branch observation", observe)
 	if first.Version != 1 || first.DefaultBranch != main.Name || first.ObservedAt == nil {
 		t.Fatalf("receipt lost initial observation coordinates: %+v", first)
 	}
@@ -70,7 +70,7 @@ func TestLiveScyllaTenantReconcilesGraphCommandsAfterHeadAdvances(t *testing.T) 
 		}
 		return context.DeadlineExceeded
 	}
-	granted := requireGraphCommandReceipt(t, writer, peer, "branch grant", replacePolicy)
+	granted := requireRuntimeCommandReceipt(t, writer, peer, "branch grant", replacePolicy)
 	visible, err := peer.ReadRuntimeBranchInventory(ctx, ref, testAgentBearer)
 	if err != nil || len(visible.Branches) != 0 || granted.Version != 1 || len(granted.Grants["agent"]) != 1 {
 		t.Fatalf("original grant receipt did not preserve the current revocation: %+v (%v)", visible, err)
@@ -82,7 +82,7 @@ func TestLiveScyllaTenantReconcilesGraphCommandsAfterHeadAdvances(t *testing.T) 
 		return store.PrepareRuntimeGraph(ctx, ref, testOwnerBearer, input)
 	}
 	faults.interruptResult = advance("after-prepare")
-	build := requireGraphCommandReceipt(t, writer, peer, "graph preparation", prepare)
+	build := requireRuntimeCommandReceipt(t, writer, peer, "graph preparation", prepare)
 	if build.State != "building" || build.Commit != feature.Commit {
 		t.Fatalf("receipt lost the prepared branch commit: %+v", build)
 	}
@@ -91,7 +91,7 @@ func TestLiveScyllaTenantReconcilesGraphCommandsAfterHeadAdvances(t *testing.T) 
 		return store.FailRuntimeGraph(ctx, ref, testOwnerBearer, build.ID, failure)
 	}
 	faults.interruptResult = advance("after-fail")
-	failed := requireGraphCommandReceipt(t, writer, peer, "graph failure", fail)
+	failed := requireRuntimeCommandReceipt(t, writer, peer, "graph failure", fail)
 	if failed.State != "failed" || failed.FailureCode != failure.Code {
 		t.Fatalf("receipt lost the recorded build failure: %+v", failed)
 	}
@@ -129,7 +129,7 @@ func TestLiveScyllaTenantReconcilesGraphCommandsAfterHeadAdvances(t *testing.T) 
 		}
 		return context.DeadlineExceeded
 	}
-	published := requireGraphCommandReceipt(t, writer, peer, "graph publication", publish)
+	published := requireRuntimeCommandReceipt(t, writer, peer, "graph publication", publish)
 	if !published.Current || published.Snapshot.Commit != main.Commit || published.Snapshot.ID == latest.Snapshot.ID {
 		t.Fatalf("original response lost its publication decision: %+v", published)
 	}
@@ -158,7 +158,7 @@ func TestLiveScyllaTenantReconcilesGraphCommandsAfterHeadAdvances(t *testing.T) 
 	t.Log("Five original responses recovered after native CQL reply loss, eight expected project events, newer grants and default graph preserved")
 }
 
-func requireGraphCommandReceipt[T any](t *testing.T, writer, peer *TenantStore, operation string,
+func requireRuntimeCommandReceipt[T any](t *testing.T, writer, peer *TenantStore, operation string,
 	request func(*TenantStore) (T, error),
 ) T {
 	t.Helper()

@@ -75,14 +75,14 @@ func (s *TenantStore) WriteRuntimeRuleGrant(ctx context.Context, tenant, credent
 		return empty, runtimeFault("VALIDATION", "Supply a valid Agent, rule resource, channel, enabled flag and expected grant version.")
 	}
 	row.Enabled = *in.Enabled
-	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (storage.RuleGrant, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.CommandKey]) (storage.RuleGrant, error) {
 		if in.RequestID != "" {
 			key := storage.ProjectKey{Tenant: tenant, Project: in.Project}
 			if _, err := ownerProject(ctx, tx.snapshot, key, credential); err != nil {
 				return empty, err
 			}
 		}
-		return in.Record(ctx, credentialReceipts{tx}, func() (storage.RuleGrant, error) {
+		return in.Record(ctx, receipts, func() (storage.RuleGrant, error) {
 			target := storage.RuntimeCredentialChange{Tenant: tenant, AgentID: in.AgentID, OwnerCredential: credential}
 			current, err := readPrimaryCredential(ctx, tx.snapshot, target)
 			if err != nil {
@@ -104,7 +104,8 @@ func (s *TenantStore) WriteRuntimeRuleGrant(ctx context.Context, tenant, credent
 			}
 			return tx.writeRuntimeRuleGrant(ctx, current, row, *in.ExpectedVersion)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, tenant, in.RequestID, credentialReceiptKey, plan)
 	return out, reconcileRequestMutation(in.RequestID, err, "Read the current rule grant before retrying this edit.")
 }
 

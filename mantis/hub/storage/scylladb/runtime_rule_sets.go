@@ -111,11 +111,11 @@ func (s *TenantStore) CreateRuntimeRuleSet(ctx context.Context, tenant, credenti
 	if in.RequestID != "" {
 		in.DefaultVars = values
 	}
-	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (storage.RuleSet, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.RuleCatalogReceiptKey]) (storage.RuleSet, error) {
 		if err := requireRuntimeOwner(ctx, tx.snapshot, credential); err != nil {
 			return storage.RuleSet{}, err
 		}
-		return in.RecordCreation(ctx, ruleCatalogReceipts{tx}, defaults, func(in storage.RuleSetInput) (storage.RuleSet, error) {
+		return in.RecordCreation(ctx, receipts, defaults, func(in storage.RuleSetInput) (storage.RuleSet, error) {
 			slugs, err := readRuntimeRuleDirectory(ctx, tx.snapshot)
 			if err != nil {
 				return storage.RuleSet{}, err
@@ -132,7 +132,8 @@ func (s *TenantStore) CreateRuntimeRuleSet(ctx context.Context, tenant, credenti
 			out.DefaultVars = values
 			return out, tx.put(ruleSetDirectoryKey, slices.Insert(slugs, position, in.Slug))
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, tenant, in.RequestID, ruleCatalogReceiptCoordinate, plan)
 	return out, reconcileRequestMutation(in.RequestID, err, "Read the rule set before retrying creation.")
 }
 
@@ -167,13 +168,13 @@ func (s *TenantStore) WriteRuntimeRuleFile(ctx context.Context, tenant, credenti
 		return storage.RuleFileVersion{}, runtimeFault("VALIDATION", "Supply a rule draft, selector and expected version.")
 	}
 	ref := runtimeRuleFileRef{Path: in.LogicalPath, Target: in.Target, Selector: selector, Version: *in.ExpectedVersion + 1}
-	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (storage.RuleFileVersion, error) {
+	plan := func(tx *runtimeMutation, receipts runtimeKeyedReceipts[storage.RuleCatalogReceiptKey]) (storage.RuleFileVersion, error) {
 		access, err := authorizeRuntimeRuleEdit(ctx, tx.snapshot, "", credential, storage.RuleSetResource, in.RuleSet, storage.EditRuleDraft)
 		if err != nil {
 			return storage.RuleFileVersion{}, err
 		}
 		tx.deadline = access.expires
-		return in.RecordDraft(ctx, ruleCatalogReceipts{tx}, access.actor, contentRef([]byte(credential)), selector, template, func() (storage.RuleFileVersion, error) {
+		return in.RecordDraft(ctx, receipts, access.actor, contentRef([]byte(credential)), selector, template, func() (storage.RuleFileVersion, error) {
 			set, err := loadRuntimeRuleSet(ctx, tx.snapshot, in.RuleSet)
 			if err != nil {
 				return storage.RuleFileVersion{}, err
@@ -210,7 +211,8 @@ func (s *TenantStore) WriteRuntimeRuleFile(ctx context.Context, tenant, credenti
 			}
 			return out, tx.put("project/"+project.ID, project)
 		})
-	})
+	}
+	out, err := runRuntimeKeyedCommand(ctx, s, tenant, in.RequestID, ruleCatalogReceiptCoordinate, plan)
 	return out, reconcileRequestMutation(in.RequestID, err, "Read the current draft before retrying this edit.")
 }
 

@@ -86,7 +86,7 @@ func (s *TenantStore) PutRuntimeDocument(ctx context.Context, key storage.Projec
 		return empty, runtimeFault("VALIDATION", "Supply a valid document address and content up to 1 MiB.")
 	}
 	ctx = storage.WithDocumentCredentialOperation(ctx, in.DocumentRef, storage.CredentialDocumentWrite)
-	return runKnowledgeCommand(ctx, s, key.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.DocumentMeta, error) {
+	return runRuntimeReceiptCommand(ctx, s, key.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.DocumentMeta, error) {
 		held, err := tx.authorizeKnowledgeWrite(ctx, key, bearer)
 		if err != nil {
 			return empty, err

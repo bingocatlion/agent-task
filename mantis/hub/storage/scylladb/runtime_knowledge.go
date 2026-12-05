@@ -40,9 +40,9 @@ func (r knowledgeReceipts) Save(_ context.Context, key storage.CommandKey, recei
 
 // A reconciliation can only consume a receipt from the observed root. A
 // missing receipt stops the command before its apply callback can run.
-type replayKnowledgeReceipts struct{ knowledgeReceipts }
+type replayRuntimeReceipts struct{ knowledgeReceipts }
 
-func (r replayKnowledgeReceipts) Find(ctx context.Context, key storage.CommandKey) (storage.Receipt, bool, error) {
+func (r replayRuntimeReceipts) Find(ctx context.Context, key storage.CommandKey) (storage.Receipt, bool, error) {
 	prior, found, err := r.knowledgeReceipts.Find(ctx, key)
 	if !found && err == nil {
 		err = ErrCommitUnknown
@@ -50,13 +50,13 @@ func (r replayKnowledgeReceipts) Find(ctx context.Context, key storage.CommandKe
 	return prior, found, err
 }
 
-func (replayKnowledgeReceipts) Save(context.Context, storage.CommandKey, storage.Receipt) error {
+func (replayRuntimeReceipts) Save(context.Context, storage.CommandKey, storage.Receipt) error {
 	return ErrCommitUnknown
 }
 
-// runKnowledgeCommand shares authorization and response decoding between a
+// runRuntimeReceiptCommand shares authorization and response decoding between a
 // normal keyed write and reconciliation against a fresh pinned snapshot.
-func runKnowledgeCommand[T any](ctx context.Context, s *TenantStore, tenant, request string,
+func runRuntimeReceiptCommand[T any](ctx context.Context, s *TenantStore, tenant, request string,
 	plan func(*runtimeMutation, storage.ReceiptWriter) (T, error),
 ) (T, error) {
 	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (T, error) {
@@ -71,7 +71,7 @@ func runKnowledgeCommand[T any](ctx context.Context, s *TenantStore, tenant, req
 		return empty, err
 	}
 	tx := &runtimeMutation{snapshot: view}
-	replay, readErr := plan(tx, replayKnowledgeReceipts{knowledgeReceipts{tx: tx}})
+	replay, readErr := plan(tx, replayRuntimeReceipts{knowledgeReceipts{tx: tx}})
 	view.finishSnapshotRead(ctx, &readErr)
 	if readErr == nil {
 		return replay, nil

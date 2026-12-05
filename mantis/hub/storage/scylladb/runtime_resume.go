@@ -34,12 +34,12 @@ func (s *TenantStore) PrepareResumeWithReceipt(ctx context.Context, in storage.T
 	}
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskResume)
 	bearer := storage.TaskRecoveryPrefix + rand.Text()
-	out, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (storage.TaskRecoveryTicket, error) {
+	out, err := runRuntimeReceiptCommand(ctx, s, in.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.TaskRecoveryTicket, error) {
 		actor, expiry, err := worker(ctx, tx.snapshot, in.Project, in.Credential)
 		if err != nil {
 			return storage.TaskRecoveryTicket{}, err
 		}
-		return in.Record(ctx, knowledgeReceipts{tx}, actor.ID, contentRef([]byte(in.Credential)), storage.ClaimReceiptKey(in.Credential),
+		return in.Record(ctx, receipts, actor.ID, contentRef([]byte(in.Credential)), storage.ClaimReceiptKey(in.Credential),
 			func(prior storage.TaskRecoveryTicket) (bool, error) {
 				held, ticket, err := readRuntimeRecovery(ctx, tx.snapshot, in.TaskAccess, prior.Token)
 				var domain *storage.TaskClaimError

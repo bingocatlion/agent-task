@@ -159,7 +159,7 @@ func (s *TenantStore) PutRuntimeMemory(ctx context.Context, key storage.ProjectK
 		return empty, runtimeFault("VALIDATION", "Supply a valid memory address and content up to 256 KiB.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryWrite)
-	return runKnowledgeCommand(ctx, s, key.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.RuntimeMemoryRecord, error) {
+	return runRuntimeReceiptCommand(ctx, s, key.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.RuntimeMemoryRecord, error) {
 		held, err := tx.authorizeKnowledgeWrite(ctx, key, bearer)
 		if err != nil {
 			return empty, err
@@ -308,7 +308,7 @@ func (s *TenantStore) DeleteRuntimeMemory(ctx context.Context, key storage.Proje
 		return empty, runtimeFault("VALIDATION", "Supply the current version and a valid request ID.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryDelete)
-	return runKnowledgeCommand(ctx, s, key.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.MemoryDeletion, error) {
+	return runRuntimeReceiptCommand(ctx, s, key.Tenant, in.RequestID, func(tx *runtimeMutation, receipts storage.ReceiptWriter) (storage.MemoryDeletion, error) {
 		held, err := tx.authorizeKnowledgeWrite(ctx, key, bearer)
 		if err != nil {
 			return empty, err

@@ -10,7 +10,7 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
-func (rows *mongoArchiveRows) projectOwnerReceiptRows(ctx context.Context, records map[receiptID]taskResultReceipt) ([]storage.RuntimeArchiveReceipt, error) {
+func (rows *mongoArchiveRows) projectControlReceiptRows(ctx context.Context, records map[receiptID]taskResultReceipt) ([]storage.RuntimeArchiveReceipt, error) {
 	keys := slices.SortedFunc(maps.Keys(records), compareArchiveReceiptIDs)
 	out := make([]storage.RuntimeArchiveReceipt, 0, len(keys))
 	for _, key := range keys {
@@ -18,8 +18,10 @@ func (rows *mongoArchiveRows) projectOwnerReceiptRows(ctx context.Context, recor
 			return nil, err
 		}
 		row := records[key]
-		if _, found := rows.projects[key.Scope]; !found || row.Count != 1 || key.Principal != "@owner" {
-			return nil, errors.New("MongoDB archive Owner receipt has invalid coordinates")
+		_, agentKnown := rows.agents[agentID{Tenant: rows.tenant, Actor: key.Principal}]
+		delegatedOverride := key.Kind == storage.RuleOverrideWriteKind && agentKnown
+		if _, found := rows.projects[key.Scope]; !found || row.Count != 1 || (key.Principal != "@owner" && !delegatedOverride) {
+			return nil, errors.New("MongoDB archive control receipt has invalid coordinates")
 		}
 		out = append(out, storage.RuntimeArchiveReceipt{CommandKey: storage.CommandKey{Project: key.Scope.Project,
 			Principal: key.Principal, Kind: key.Kind, RequestID: key.Request},

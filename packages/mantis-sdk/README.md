@@ -12,6 +12,8 @@
 
 使用 `hub.bindRuleSet`、`hub.unbindRuleSet` 或 `hub.updateRuleVariables` 时，可在输入中提供 `request_id`。响应中断后用原参数重试。重放返回原确认，并保留后来保存的配置。
 
+`hub.putRuleGrant` 和 `hub.saveRuleOverride` 也支持 `request_id`。Agent 重试覆盖时需要原凭证和当前通道的有效委托。
+
 ## 接入浏览器
 
 ```ts

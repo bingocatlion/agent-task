@@ -63,6 +63,9 @@ func (s *PostgresRuntime) getProjectRuleOverride(ctx context.Context, actor Acto
 }
 
 func (s *PostgresRuntime) putProjectRuleOverride(ctx context.Context, actor Actor, in RuleOverrideInput) (RuleOverride, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return RuleOverride{}, err
+	}
 	if err := projectAccess(actor, in.Project); err != nil {
 		return RuleOverride{}, err
 	}
@@ -89,7 +92,7 @@ func (s *PostgresRuntime) registerProjectRuleEditTools(registry *mcpRegistry) {
 	if s.ruleGrants() != nil {
 		overrideAccess = ruleOverrideTool
 	}
-	tool(registry, overrideAccess, "put_project_rule_override", "Append, replace, or remove a rule by its expected override version.", s.putProjectRuleOverride)
+	tool(registry, overrideAccess, "put_project_rule_override", "Append, replace, or remove a rule by its expected override version. Supply request_id to recover the original result if the response is lost.", s.putProjectRuleOverride)
 	tool(registry, overrideAccess, "get_project_rule_override", "Read an authorized project rule override.", s.getProjectRuleOverride)
 	tool(registry, ownerTool, "get_project_rule_variables", "Read the project rule template variables and revision.", s.getProjectRuleVariables)
 	tool(registry, ownerTool, "set_project_rule_variables", "Replace the project template variables using the expected revision. Reuse request_id after a lost response.", s.setProjectRuleVariables)
@@ -110,7 +113,7 @@ func (s *PostgresRuntime) ruleGrants() storage.RuntimeRuleGrants {
 }
 
 func (s *PostgresRuntime) registerRuleGrantTools(registry *mcpRegistry) {
-	tool(registry, ownerTool, "admin_put_rule_grant", "Grant or revoke rule editing for one credential, object and channel.", s.putRuleGrant)
+	tool(registry, ownerTool, "admin_put_rule_grant", "Grant or revoke rule editing for one credential, object and channel. Supply request_id to recover the original result if the response is lost.", s.putRuleGrant)
 	tool(registry, ownerTool, "admin_list_rule_grants", "Read an Agent's current rule grants.", s.listRuleGrants)
 }
 

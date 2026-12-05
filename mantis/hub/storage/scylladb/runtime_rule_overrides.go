@@ -75,7 +75,8 @@ func (row runtimeRuleOverride) matches(project string, ref storage.RuleOverrideK
 	value := row.Value
 	return value.Project == project && value.RepositoryID == ref.RepositoryID && value.LogicalPath == ref.LogicalPath &&
 		value.Target == ref.Target && value.Version == ref.Version && value.Template != nil &&
-		value.ExpectedVersion == nil && storage.ValidRuntimeIdentifier(row.Author) && !row.ModifiedAt.IsZero() && validRuleOverrideContent(value.RuleOverrideInput)
+		value.ExpectedVersion == nil && value.RequestID == "" && storage.ValidRuntimeIdentifier(row.Author) &&
+		!row.ModifiedAt.IsZero() && validRuleOverrideContent(value.RuleOverrideInput)
 }
 
 func readRuleOverrideRefs(ctx context.Context, snap Snapshot, project, repo string) ([]storage.RuleOverrideKey, error) {
@@ -158,9 +159,11 @@ func (s *TenantStore) WriteRuntimeRuleOverride(ctx context.Context, key storage.
 		if err := requireRuleOverrideRepository(ctx, tx.snapshot, key, in.RepositoryID); err != nil {
 			return empty, err
 		}
-		return tx.writeRuleOverride(ctx, &project, ref, in, template, access.actor.ID)
+		return in.Record(ctx, credentialReceipts{tx}, access.actor, contentRef([]byte(credential)), template, func(in storage.RuleOverrideInput) (storage.RuleOverride, error) {
+			return tx.writeRuleOverride(ctx, &project, ref, in, template, access.actor.ID)
+		})
 	})
-	return out, reconcileRuleMutation(err, "Read the current rule override before retrying this edit.")
+	return out, reconcileRuleEdit(in.RequestID, err, "Read the current rule override before retrying this edit.")
 }
 
 func (tx *runtimeMutation) writeRuleOverride(ctx context.Context, project *runtimeProject, ref storage.RuleOverrideKey,

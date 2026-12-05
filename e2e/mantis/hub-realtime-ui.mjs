@@ -185,7 +185,7 @@ async function verifyRuleManagement(browser, readerPage, read, write) {
     await page.getByLabel("规则路径").fill("quality/checklist.md");
     await page.getByLabel("启用模板变量").check();
     await page.getByLabel("Markdown 正文").fill("Ask {{ owner_team }} to approve.");
-    await page.getByRole("button", { name: "保存覆盖", exact: true }).click();
+    await retrySetting(page, "/rule-overrides", "PUT", "新建规则覆盖", "保存覆盖");
     await page.getByRole("button", { name: "编辑覆盖 quality/checklist.md all", exact: true }).waitFor();
     const resolved = await api(write, "/rules/resolve", "POST", { project: "demo", target: "codex" });
     assert.match(resolved.content, /Ask Release Engineering to approve\./u);
@@ -249,7 +249,7 @@ async function verifyRuleManagement(browser, readerPage, read, write) {
     assert.match(scoped.content, /Repository-specific rule\./u);
     assert.doesNotMatch(global.content, /Repository-specific rule\./u);
     console.log("MUI rule management verified draft editing, publication, project pinning and following, repository overrides, version comparison, Reader access and live Planner revocation.");
-    console.log("MUI recovered project rule variable, binding and removal requests with their original request IDs.");
+    console.log("MUI recovered project rule variable, binding, removal and override requests with their original request IDs.");
   } finally {
     await plannerBrowser.close();
     await admin.close();

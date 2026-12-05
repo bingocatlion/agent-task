@@ -399,6 +399,16 @@ export interface HubRuleBinding {
   priority?: number;
   pinned_release?: number;
 }
+export interface HubRuleGrant {
+  project: string;
+  agent_id: string;
+  resource: "rule_set" | "project_rules";
+  resource_id: string;
+  action: "edit_draft" | "edit_override";
+  channel: "mcp" | "rest";
+  enabled: boolean;
+  version: number;
+}
 export interface HubRuleVariables {
   name: string;
   variables: Record<string, unknown>;
@@ -716,8 +726,10 @@ export function createHubApi(http: HttpClient) {
       http.json<Record<string, never>>(`${api}/rule-sets/bindings`, { method: "DELETE", json: input }),
     projectRuleOverride: (input: HubRuleBlockKey & { project: string; repository_id?: string }, options?: CallOptions) =>
       http.json<HubRuleBlock & { version: number }>(`${api}/rule-overrides/get`, { ...options, method: "POST", json: input }),
-    saveRuleOverride: (input: HubRuleBlock & { project: string; repository_id?: string; expected_version: number }) =>
+    saveRuleOverride: (input: HubRuleBlock & { project: string; repository_id?: string; expected_version: number; request_id?: string }) =>
       http.json<HubRuleBlock & { version: number }>(`${api}/rule-overrides`, { method: "PUT", json: input }),
+    putRuleGrant: (input: Omit<HubRuleGrant, "version"> & { expected_version: number; request_id?: string }) =>
+      http.json<HubRuleGrant>(`${api}/rule-grants`, { method: "PUT", json: input }),
     updateRuleVariables: (input: Omit<HubRuleVariables, "revision"> & { project: string; expected_revision: number; request_id?: string }) =>
       http.json<HubRuleVariables>(`${api}/rule-variables`, { method: "PUT", json: input }),
     documents: (scope: HubDocumentScope, options?: CallOptions) =>

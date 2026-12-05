@@ -99,14 +99,14 @@ async function tool(root, token, name, args) {
   return output.structuredContent.data;
 }
 
-async function loseOwnerResponse(writer, path, body, committedResponse, method = 'POST') {
+async function loseResponse(writer, path, body, committedResponse, method = 'POST', bearer = owner) {
   let committed;
   let upstreamError;
   const relay = createServer(async (req, res) => {
     try {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
-      committed = await request(writer, path, JSON.parse(Buffer.concat(chunks)), owner, 200, method);
+      committed = await request(writer, path, JSON.parse(Buffer.concat(chunks)), bearer, 200, method);
     } catch (error) {
       upstreamError = error;
     } finally {
@@ -115,7 +115,7 @@ async function loseOwnerResponse(writer, path, body, committedResponse, method =
   });
   try {
     await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve));
-    await assert.rejects(raw('http://127.0.0.1:' + relay.address().port, path, body, owner, method));
+    await assert.rejects(raw('http://127.0.0.1:' + relay.address().port, path, body, bearer, method));
     if (upstreamError) throw upstreamError;
     assert.ok(committedResponse(committed), 'The upstream must commit before the relay drops the response');
     return committed;
@@ -127,7 +127,7 @@ async function loseOwnerResponse(writer, path, body, committedResponse, method =
 async function verifyIndependentCredentials(writer, peer, worker) {
   const path = `/agents/${worker.agent_id}/credentials`;
   const body = { label: 'REST fixture', channel: 'rest', lifetime_seconds: 3600, request_id: 'issued-rest-worker' };
-  const issued = await loseOwnerResponse(writer, path, body, result => result?.token_id);
+  const issued = await loseResponse(writer, path, body, result => result?.token_id);
   const replay = await tool(peer, owner, 'admin_issue_credential', { agent_id: worker.agent_id, ...body, project });
   assert.ok(issued.token === replay.token && issued.token_id === replay.token_id, 'Peer did not recover the original issuance receipt');
   assert.equal((await request(peer, path, { ...body, label: 'Different input' }, owner, 409)).code, 'CONFLICT');
@@ -178,7 +178,7 @@ async function verifyAgentCreation(writer, peer) {
   const project = 'keyed-agent';
   await request(writer, '/projects', {id: project});
   const input = {project, name: 'Recoverable Agent', request_id: 'agent-original'};
-  const created = await loseOwnerResponse(writer, '/agents', input, result => Boolean(result.agent_id && result.token));
+  const created = await loseResponse(writer, '/agents', input, result => Boolean(result.agent_id && result.token));
   assert.deepEqual(await tool(peer, owner, 'admin_create_agent', {...input, scope: 'write'}), created);
   assert.equal((await request(peer, '/agents', {...input, name: 'Other Agent'}, owner, 409)).code, 'CONFLICT');
   assert.equal((await request(peer, '/reviewers', input, owner, 409)).code, 'CONFLICT');
@@ -195,7 +195,7 @@ async function verifyAgentCreation(writer, peer) {
 
 async function verifyProjectCreation(writer, peer) {
   const input = {id: 'keyed-project', request_id: 'project-original'};
-  const original = await loseOwnerResponse(writer, '/projects', input, result => result?.id === input.id);
+  const original = await loseResponse(writer, '/projects', input, result => result?.id === input.id);
   assert.deepEqual(await tool(peer, owner, 'create_project', {...input, deps_unblock_on: 'review'}), original);
   assert.equal((await request(peer, '/projects', {...input, deps_unblock_on: 'done'}, owner, 409)).code, 'CONFLICT');
   const events = await request(writer, `/projects/${input.id}/events?after=0`);
@@ -209,7 +209,7 @@ async function verifyAgentDeactivation(writer, peer) {
   const first = await request(writer, '/agents', {project, name: 'Deactivation target'});
   const second = await request(writer, '/agents', {project, name: 'Other Agent'});
   const path = agent => `/agents/${agent.agent_id}?request_id=original-deactivation`;
-  const original = await loseOwnerResponse(writer, path(first), {}, result => Object.keys(result).length === 0, 'DELETE');
+  const original = await loseResponse(writer, path(first), {}, result => Object.keys(result).length === 0, 'DELETE');
   assert.deepEqual(await tool(peer, owner, 'admin_revoke_agent', {agent_id: first.agent_id, request_id: 'original-deactivation'}), original);
   assert.equal((await request(peer, path(second), undefined, owner, 409, 'DELETE')).code, 'CONFLICT');
   assert.equal((await request(peer, '/whoami', undefined, second.token)).agent_id, second.agent_id);
@@ -230,7 +230,7 @@ async function verifyChecklistImportReceipts(writer, peer) {
     return {key: `1.${index + 1}`, title, fingerprint: createHash('sha256').update(title).digest('hex'), done: false};
   });
   const input = {project, change: 'large-checklist', request_id: 'large-original', entries};
-  const result = await loseOwnerResponse(writer, '/openspec/import', input, rows => rows.length === entries.length);
+  const result = await loseResponse(writer, '/openspec/import', input, rows => rows.length === entries.length);
   assert.ok(Buffer.byteLength(JSON.stringify(result)) > 256 * 1024);
   const agent = await request(peer, '/agents', {project, name: 'Checklist agent', scope: 'write'});
   const current = await request(peer, '/tasks/claim', {project, task_id: result[0].id, request_id: 'after-import'}, agent.token);
@@ -249,7 +249,7 @@ async function verifyPrimaryCredentials(writer, peer) {
   const path = `/agents/${agent.agent_id}/credentials`;
   const sibling = await request(writer, path, { label: 'Separate Agent token', channel: 'both', lifetime_seconds: 3600 });
   const rotate = { request_id: 'rotate-with-grace', lifetime_seconds: 3600, grace_seconds: 5 };
-  const first = await loseOwnerResponse(writer, `${path}/rotate`, rotate, result => result?.token_id);
+  const first = await loseResponse(writer, `${path}/rotate`, rotate, result => result?.token_id);
   assert.equal((await request(peer, '/whoami', undefined, agent.token)).agent_id, agent.agent_id);
   const replay = await tool(peer, owner, 'admin_rotate_credential', { agent_id: agent.agent_id, ...rotate });
   assert.ok(replay.token === first.token && replay.token_id === first.token_id, 'Rotation replay changed the primary credential');
@@ -356,7 +356,7 @@ async function verifyProjectGrants(writer, peer) {
     agent_id: agent.agent_id, project: target, scope: 'read', expected_version, request_id,
   });
   const addInput = {scope: 'read', expected_version: 0, request_id: 'add-target-grant'};
-  const committed = await loseOwnerResponse(writer, grantPath, addInput, result => result.version === 1, 'PUT');
+  const committed = await loseResponse(writer, grantPath, addInput, result => result.version === 1, 'PUT');
   const added = await putViaMCP(0, addInput.request_id);
   assert.deepEqual(added, committed);
   assert.equal(added.version, 1);
@@ -496,7 +496,7 @@ try {
   await request(a.url, '/projects', { id: project });
   await request(a.url, '/projects', { id: 'other' });
   const linkRequest = { project, remote: 'https://fixture.invalid/mantis/workspace.git', request_id: 'initial-repository-link' };
-  const binding = await loseOwnerResponse(a.url, '/repositories', linkRequest, result => result?.id);
+  const binding = await loseResponse(a.url, '/repositories', linkRequest, result => result?.id);
   assert.deepEqual(await tool(b.url, owner, 'link_repo', { ...linkRequest, remote: 'git@fixture.invalid:mantis/workspace.git' }), binding);
   assert.deepEqual(cli('link-repo', b.url, '-remote', linkRequest.remote, '-repository-request-id', linkRequest.request_id), binding);
   assert.equal((await request(b.url, '/repositories', { ...linkRequest, openspec_root: 'alt' }, owner, 409)).code, 'CONFLICT');
@@ -615,7 +615,7 @@ async function verifyRulePublishing(first, second, agent, repositoryID, taskID) 
   await request(first, '/rule-sets/files', firstFile, owner, 200, 'PUT');
   const draft = await request(second, detail + '?draft=true');
   const input = { rule_set: slug, expected_release: 0, expected_draft_digest: draft.draft_digest, request_id: 'release-workflow-policy' };
-  const published = await loseOwnerResponse(first, '/rule-sets/releases', input, result => result?.release === 1);
+  const published = await loseResponse(first, '/rule-sets/releases', input, result => result?.release === 1);
   assert.equal(published.release, 1);
   await request(second, '/rule-sets/files', { ...firstFile, body: 'Check evidence and contract tests.', expected_version: 1 }, owner, 200, 'PUT');
   assert.deepEqual(await tool(second, owner, 'release_rule_set', input), published);
@@ -628,7 +628,7 @@ async function verifyRulePublishing(first, second, agent, repositoryID, taskID) 
   const follow = { project, repository_id: repositoryID, rule_set: slug, priority: 9 };
   await request(first, '/rule-sets/bindings', pin, agent, 403, 'PUT');
   const keyedPin = {...pin, request_id: 'original-workflow-pin'};
-  const originalPin = await loseOwnerResponse(first, '/rule-sets/bindings', keyedPin, result => result.pinned_release === 1, 'PUT');
+  const originalPin = await loseResponse(first, '/rule-sets/bindings', keyedPin, result => result.pinned_release === 1, 'PUT');
   assert.deepEqual(await tool(second, owner, 'bind_rule_set', keyedPin), originalPin);
   assert.equal((await request(second, '/rule-sets/bindings', pin, owner, 409, 'PUT')).code, 'VERSION_CONFLICT');
   await request(second, '/rule-sets/bindings', follow, owner, 200, 'PUT');
@@ -647,7 +647,7 @@ async function verifyRulePublishing(first, second, agent, repositoryID, taskID) 
   await request(second, '/rules/resolve', { ...ruleQuery, repository_id: 'wrong-repo' }, agent, 400);
   await request(second, '/rules/resolve', { ...ruleQuery, project: 'other' }, agent, 403);
   const removeFollow = {...follow, request_id: 'original-workflow-unbind'};
-  const removed = await loseOwnerResponse(second, '/rule-sets/bindings', removeFollow, result => Object.keys(result).length === 0, 'DELETE');
+  const removed = await loseResponse(second, '/rule-sets/bindings', removeFollow, result => Object.keys(result).length === 0, 'DELETE');
   assert.deepEqual(await tool(first, owner, 'unbind_rule_set', removeFollow), removed);
   const restored = await tool(first, agent, 'get_rule_set', { project, repository_id: repositoryID, rule_set: slug });
   assert.equal(restored.release, 1);
@@ -660,7 +660,7 @@ async function verifyRulePublishing(first, second, agent, repositoryID, taskID) 
   const variables = { project, name: 'Workflow Desk', variables: { suite: 'contract' }, expected_revision: 0 };
   await request(first, '/rule-variables', variables, agent, 403, 'PUT');
   const keyedVars = {...variables, request_id: 'original-workflow-variables'};
-  const originalVars = await loseOwnerResponse(first, '/rule-variables', keyedVars, result => result.revision === 1, 'PUT');
+  const originalVars = await loseResponse(first, '/rule-variables', keyedVars, result => result.revision === 1, 'PUT');
   assert.deepEqual(await tool(second, owner, 'set_project_rule_variables', keyedVars), originalVars);
   assert.equal((await request(second, '/rule-variables', variables, owner, 409, 'PUT')).code, 'VERSION_CONFLICT');
   const override = { project, logical_path: 'checklist.md', target: 'all', merge_mode: 'replace',
@@ -674,6 +674,35 @@ async function verifyRulePublishing(first, second, agent, repositoryID, taskID) 
   const repoRules = await request(first, '/rules/resolve', { project, repository_id: repositoryID, target: 'codex' }, agent);
   assert.doesNotMatch(repoRules.content, /Run the contract suite/);
   console.log('Two ScyllaDB Hubs recovered project rule variables, binding and removal via MCP after REST response loss');
+
+  const editor = await request(first, '/agents', { project, name: 'Rule override editor', scope: 'write' });
+  const permission = { project, agent_id: editor.agent_id, resource: 'project_rules', resource_id: project,
+    action: 'edit_override', channel: 'rest', enabled: true, expected_version: 0, request_id: 'override-rest-grant' };
+  const originalGrant = await loseResponse(first, '/rule-grants', permission, result => result.version === 1, 'PUT');
+  assert.deepEqual(await tool(second, owner, 'admin_put_rule_grant', permission), originalGrant);
+  await tool(first, owner, 'admin_put_rule_grant', { ...permission, channel: 'mcp', request_id: 'override-mcp-grant' });
+  const delegated = { project, repository_id: repositoryID, logical_path: 'receipt-verification.md',
+    body: 'Original delegated rule.', expected_version: 0, request_id: 'original-delegated-override' };
+  const originalOverride = await loseResponse(first, '/rule-overrides', delegated, result => result.version === 1, 'PUT', editor.token);
+  assert.deepEqual(await tool(second, editor.token, 'put_project_rule_override', delegated), originalOverride);
+  const currentOverride = { ...delegated, body: 'Current Owner rule.', expected_version: 1, request_id: delegated.request_id };
+  assert.equal((await tool(second, owner, 'put_project_rule_override', currentOverride)).version, 2);
+  assert.deepEqual(await tool(first, editor.token, 'put_project_rule_override', delegated), originalOverride);
+  assert.equal((await request(second, '/rule-overrides', currentOverride, editor.token, 409, 'PUT')).code, 'CONFLICT');
+  const revoke = { ...permission, enabled: false, expected_version: 1, request_id: 'revoke-override-rest-grant' };
+  await tool(first, owner, 'admin_put_rule_grant', revoke);
+  assert.deepEqual(await tool(second, owner, 'admin_put_rule_grant', permission), originalGrant);
+  assert.equal((await request(second, '/rule-overrides', delegated, editor.token, 403, 'PUT')).code, 'FORBIDDEN');
+  assert.deepEqual(await tool(second, editor.token, 'put_project_rule_override', delegated), originalOverride);
+  const rotated = await request(first, '/agents/' + editor.agent_id + '/credentials/rotate', { lifetime_seconds: 3600 });
+  const deniedReplay = await mcp(second, rotated.token, 'tools/call', { name: 'put_project_rule_override', arguments: delegated });
+  assert.equal(deniedReplay.isError, true);
+  assert.match(deniedReplay.content[0].text, /CONFLICT/);
+  const current = await tool(second, rotated.token, 'get_project_rule_override', {
+    project, repository_id: repositoryID, logical_path: delegated.logical_path,
+  });
+  assert.equal(current.body, currentOverride.body);
+  console.log('Two ScyllaDB Hubs recovered rule grants and delegated overrides and rejected revoked channels and replacement credentials');
 
   const identity = await tool(first, agent, 'whoami', {});
   const grant = { project, agent_id: identity.agent_id, resource: 'rule_set', resource_id: slug,

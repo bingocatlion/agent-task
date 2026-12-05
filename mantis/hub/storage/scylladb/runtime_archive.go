@@ -117,7 +117,11 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 		}
 		if storage.IsRuleProjectEditReceipt(family) {
 			project, request, _ := strings.Cut(coordinate, "/")
-			key := storage.CommandKey{Project: project, Principal: "@owner", Kind: family, RequestID: request}
+			principal := "@owner"
+			if family == storage.RuleOverrideWriteKind {
+				principal, request, _ = strings.Cut(request, "/")
+			}
+			key := storage.CommandKey{Project: project, Principal: principal, Kind: family, RequestID: request}
 			receipt, err := decodeArchiveValue[storage.Receipt](body)
 			if err != nil || projects[project] == nil || storage.ValidateRuleProjectEditReceipt(key, receipt) != nil {
 				return empty, ErrNodeIntegrity
@@ -263,8 +267,14 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 		return cmp.Or(cmp.Compare(a.Project, b.Project), cmp.Compare(a.RequestID, b.RequestID))
 	})
 	slices.SortFunc(out.RuleEditReceipts, func(a, b storage.RuntimeArchiveReceipt) int {
-		return cmp.Or(cmp.Compare(a.Project, b.Project), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.RequestID, b.RequestID))
+		return cmp.Or(cmp.Compare(a.Project, b.Project), cmp.Compare(a.Principal, b.Principal),
+			cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.RequestID, b.RequestID))
 	})
+	for _, prior := range out.RuleEditReceipts {
+		if prior.Principal != "@owner" && authorityRecords["agent/"+prior.Principal] == nil {
+			return empty, ErrNodeIntegrity
+		}
+	}
 	for _, id := range slices.Sorted(maps.Keys(projects)) {
 		project, err := projects[id].projectRuntime(ctx, records, unusedTaskHistory)
 		if err != nil {

@@ -76,7 +76,7 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.ChecklistImportKind,
 			storage.ProjectCreationKind, storage.EnrollmentIssuanceKind,
 			storage.AgentDeactivationKind,
-			storage.RuleBindingWriteKind, storage.RuleVariablesWriteKind,
+			storage.RuleBindingWriteKind, storage.RuleVariablesWriteKind, storage.RuleGrantWriteKind, storage.RuleOverrideWriteKind,
 		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^" + storage.ChecklistImportPartPrefix}}},
@@ -129,6 +129,16 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 			case storage.IsRuleProjectEditReceipt(id.Kind):
 				if err := storage.ValidateRuleProjectEditReceipt(item.CommandKey, item.Receipt); err != nil {
 					return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL rule edit receipt is inconsistent: "+err.Error())
+				}
+				if id.Principal != "@owner" {
+					key := agentID{Tenant: tenant, Actor: id.Principal}
+					if _, found := rows.agents[key]; !found {
+						var agent archivedMongoAgent
+						if err := s.findMongoReturnReceiptReference(ctx, agentCollection, key, &agent); err != nil {
+							return mongoReturnDataReceipt{}, err
+						}
+						rows.agents[key] = agent
+					}
 				}
 				counts["rule_project_edit_receipts"]++
 			default:

@@ -31,6 +31,9 @@ func validateRuleGrant(actor Actor, in RuleGrantInput) error {
 	if err := projectAccess(actor, in.Project); err != nil {
 		return err
 	}
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return err
+	}
 	if !validID(in.AgentID) || !validID(in.ResourceID) || (in.Channel != accessMCP && in.Channel != accessREST) ||
 		in.Enabled == nil || in.ExpectedVersion == nil || *in.ExpectedVersion < 0 {
 		return fault("VALIDATION", "Supply Agent, resource, channel, enabled and expected grant version.")
@@ -46,35 +49,40 @@ func (s *Store) PutRuleGrant(ctx context.Context, actor Actor, in RuleGrantInput
 	if err := validateRuleGrant(actor, in); err != nil {
 		return RuleGrant{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (RuleGrant, error) {
-		now := s.now().UnixMilli()
-		credential, active, err := sqlite.ReadRuleGrantSubject(ctx, tx, in.RuleGrantActor, now)
-		if errors.Is(err, sql.ErrNoRows) {
-			return RuleGrant{}, fault("NOT_FOUND", "Agent not found in the grant project.")
-		}
-		if err != nil {
-			return RuleGrant{}, err
-		}
-		if *in.Enabled && !active {
-			return RuleGrant{}, fault("CONFLICT", "Only an active credential can receive a rule grant.")
-		}
-		if in.Resource == ruleSetResource {
-			if _, err := latestRuleSetRelease(ctx, tx, in.ResourceID); err != nil {
-				return RuleGrant{}, err
-			}
-		}
-		out := RuleGrant{RuleGrantActor: in.RuleGrantActor, Resource: in.Resource, ResourceID: in.ResourceID,
-			Action: in.Action, Channel: in.Channel, Enabled: *in.Enabled}
-		out.Version, err = sqlite.PutRuleGrant(ctx, tx, credential, out, *in.ExpectedVersion)
-		if errors.Is(err, sql.ErrNoRows) {
-			return RuleGrant{}, fault("VERSION_CONFLICT", "Rule grant changed. Read its current version before editing.")
-		}
-		if err != nil {
-			return RuleGrant{}, err
-		}
-		detail := fmt.Sprintf("%s/%s/%s/%s/%t", out.AgentID, out.ResourceID, out.Action, out.Channel, out.Enabled)
-		return out, event(ctx, tx, in.Project, "", actor.ID, "rule.grant_changed", detail, now)
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleGrant, error) {
+		return in.Record(ctx, sqlite.Receipts(tx), func() (RuleGrant, error) {
+			return putRuleGrant(ctx, tx, actor, in, s.now().UnixMilli())
+		})
 	})
+}
+
+func putRuleGrant(ctx context.Context, tx *sql.Tx, actor Actor, in RuleGrantInput, now int64) (RuleGrant, error) {
+	credential, active, err := sqlite.ReadRuleGrantSubject(ctx, tx, in.RuleGrantActor, now)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RuleGrant{}, fault("NOT_FOUND", "Agent not found in the grant project.")
+	}
+	if err != nil {
+		return RuleGrant{}, err
+	}
+	if *in.Enabled && !active {
+		return RuleGrant{}, fault("CONFLICT", "Only an active credential can receive a rule grant.")
+	}
+	if in.Resource == ruleSetResource {
+		if _, err := latestRuleSetRelease(ctx, tx, in.ResourceID); err != nil {
+			return RuleGrant{}, err
+		}
+	}
+	out := RuleGrant{RuleGrantActor: in.RuleGrantActor, Resource: in.Resource, ResourceID: in.ResourceID,
+		Action: in.Action, Channel: in.Channel, Enabled: *in.Enabled}
+	out.Version, err = sqlite.PutRuleGrant(ctx, tx, credential, out, *in.ExpectedVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RuleGrant{}, fault("VERSION_CONFLICT", "Rule grant changed. Read its current version before editing.")
+	}
+	if err != nil {
+		return RuleGrant{}, err
+	}
+	detail := fmt.Sprintf("%s/%s/%s/%s/%t", out.AgentID, out.ResourceID, out.Action, out.Channel, out.Enabled)
+	return out, event(ctx, tx, in.Project, "", actor.ID, "rule.grant_changed", detail, now)
 }
 
 func (s *Store) ListRuleGrants(ctx context.Context, actor Actor, in RuleGrantActor) ([]RuleGrant, error) {

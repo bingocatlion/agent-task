@@ -5502,3 +5502,19 @@ SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的共享合同均为 7 项通过、0
 | MongoDB 8.0.32 三成员 TLS | MongoDB 迁入 PostgreSQL 后恢复变量、绑定和移除回执。回迁接写后，两端原始响应可重放，项目规则配置和事件游标保持原值。 |
 | ScyllaDB 2025.1.17 | 两个 Hub 在 REST 提交后中止响应，经 MCP 恢复三类请求。重放旧移除保留后来重新建立的仓库级引用。真实 ScyllaDB 切换到 PostgreSQL 后，模板变量和绑定继续按原请求重放。 |
 | MUI 与 SDK | Chromium 在 SQLite 和 PostgreSQL 上复验保存变量、保存引用和移除引用的原 ID 重试。TypeScript 构建通过。Rust SDK 复验三种请求的路由和 ID，WASM 目标编译通过。 |
+
+## 规则委托和覆盖回执
+
+2026-12-05（北京时间）。Owner 可用原始 `request_id` 恢复授权或撤权确认。Owner 和获委托的 Agent 可恢复项目、仓库覆盖的原版本。重放保留后续规则和权限。同键异参返回冲突。
+
+Agent 必须使用原凭证，并持有当前通道的有效委托。覆盖回执仅保存版本、模板状态和请求指纹。恢复时由请求携带规则正文。原授权回执仅确认历史操作，当前授权由授权查询返回。
+
+| 夹具 | 结果 |
+| --- | --- |
+| SQLite 3.51.2 | REST 在真实提交后返回 `COMMIT_UNKNOWN`。另一实例恢复授权及 Owner 和 Agent 覆盖。撤权挡住历史覆盖。轮换后，获得新委托的凭证仍无法重放原覆盖。 |
+| PostgreSQL 16.15 TLS | 拒绝回执写入后，授权、覆盖版本和项目事件保持原值。注入一次序列化错误，重试仅提交一次授权，并保留原参数。SQLite 双向迁移保留两端的原回执和当前覆盖。 |
+| MongoDB 8.0.32 三成员 TLS | 双向迁移后，MongoDB 与 PostgreSQL 的原授权和委托覆盖均可重放。较新的 Owner 覆盖和事件游标保持原值。 |
+| ScyllaDB 2025.1.17 | 两个 Hub 通过 MCP 恢复 REST 丢失的授权及仓库覆盖响应。撤销 REST 委托后只允许仍获委托的 MCP 通道。新主凭证拒绝重放。真实切换到 PostgreSQL 后，原 Agent 可恢复历史覆盖。 |
+| MUI 与 SDK | Chromium 在 SQLite 和 PostgreSQL 上复验同一对话框原 ID 重试。TypeScript 和 Rust SDK 保留请求坐标和版本，Rust WASM 目标可编译。两种 SDK 的现有 HTTP 合同也通过真实 Hub、执行平台和 Runner 复验。 |
+
+四库各通过 7 项共享合同，无失败或跳过。此次复用既有回执存储。仍由 2.2 和 2.3 跟踪规则集创建、草稿写入的回执，以及真实企业通知送达。

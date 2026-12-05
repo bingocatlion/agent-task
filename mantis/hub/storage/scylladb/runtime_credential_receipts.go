@@ -9,9 +9,13 @@ import (
 
 type credentialReceipts struct{ tx *runtimeMutation }
 
-// credentialReceiptKey preserves the command family, immutable home and request ID.
+// credentialReceiptKey preserves the legacy key layout for Owner-only commands.
 func credentialReceiptKey(key storage.CommandKey) string {
-	return key.Kind + "/" + key.Project + "/" + key.RequestID
+	prefix := key.Kind + "/" + key.Project + "/"
+	if key.Kind == storage.RuleOverrideWriteKind {
+		prefix += key.Principal + "/"
+	}
+	return prefix + key.RequestID
 }
 
 // Find reads the receipt visible at the transaction's original tenant root.

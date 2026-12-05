@@ -3428,7 +3428,17 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       const originalVars = await api(root, '/rule-variables', owner, vars, 200, 'PUT')
       await api(root, '/rule-variables', owner, {project, variables: {suite: label + '-current'},
         expected_revision: originalVars.revision}, 200, 'PUT')
-      return {binding, originalBinding, removal, originalRemoval, vars, originalVars}
+      const editor = await api(root, '/agents', owner, {project, name: label + ' rule editor', scope: 'write'})
+      const permission = {project, agent_id: editor.agent_id, resource: 'project_rules', resource_id: project,
+        action: 'edit_override', channel: 'rest', enabled: true, expected_version: 0, request_id: label + '-grant'}
+      const originalGrant = await api(root, '/rule-grants', owner, permission, 200, 'PUT')
+      const override = {project, logical_path: label + '.md', body: 'Original override for ' + label,
+        expected_version: 0, request_id: label + '-override'}
+      const originalOverride = await api(root, '/rule-overrides', editor.token, override, 200, 'PUT')
+      const currentOverride = await api(root, '/rule-overrides', owner, {...override, body: 'Current override for ' + label,
+        expected_version: originalOverride.version, request_id: undefined}, 200, 'PUT')
+      return {binding, originalBinding, removal, originalRemoval, vars, originalVars, editor, permission,
+        originalGrant, override, originalOverride, currentOverride}
     }
     const verifyRuleEdits = async (root, saved) => {
       const path = `/projects/${project}/rule-management`
@@ -3438,6 +3448,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.deepEqual(await api(root, '/rule-sets/bindings', owner, saved.binding, 200, 'PUT'), saved.originalBinding)
       assert.deepEqual(await api(root, '/rule-sets/bindings', owner, saved.removal, 200, 'DELETE'), saved.originalRemoval)
       assert.deepEqual(await api(root, '/rule-variables', owner, saved.vars, 200, 'PUT'), saved.originalVars)
+      assert.deepEqual(await api(root, '/rule-grants', owner, saved.permission, 200, 'PUT'), saved.originalGrant)
+      assert.deepEqual(await api(root, '/rule-overrides', saved.editor.token, saved.override, 200, 'PUT'), saved.originalOverride)
+      const current = await api(root, '/rule-overrides/get', saved.editor.token, {project, logical_path: saved.override.logical_path})
+      assert.equal(current.version, saved.currentOverride.version)
+      assert.equal(current.body, saved.currentOverride.body)
+      assert.equal((await api(root, '/rule-overrides', saved.editor.token,
+        {...saved.override, body: 'Changed original command'}, 409, 'PUT')).code, 'CONFLICT')
       assert.deepEqual(await api(root, path, owner), before)
       assert.equal((await api(root, snapshot, owner)).event_cursor, cursor)
     }
@@ -3593,7 +3610,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (pgRuleEdits) {
       await verifyRuleEdits(hub, mongoRuleEdits)
       await verifyRuleEdits(hub, pgRuleEdits)
-      console.log('MongoDB and PostgreSQL preserved project rule variable, binding and removal receipts across cutover and return')
+      console.log('MongoDB and PostgreSQL preserved variables, bindings, grants and delegated override receipts across cutover and return')
     }
     if (nativeInvite) {
       const before = await api(hub, `/projects/${project}/snapshot`, owner)

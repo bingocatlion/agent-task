@@ -76,28 +76,36 @@ func (s *TenantStore) WriteRuntimeRuleGrant(ctx context.Context, tenant, credent
 	}
 	row.Enabled = *in.Enabled
 	out, err := runRuntimeMutation(ctx, s, tenant, func(tx *runtimeMutation) (storage.RuleGrant, error) {
-		target := storage.RuntimeCredentialChange{Tenant: tenant, AgentID: in.AgentID, OwnerCredential: credential}
-		current, err := readPrimaryCredential(ctx, tx.snapshot, target)
-		if err != nil {
-			return empty, err
-		}
-		if current.project.ID != in.Project {
-			return empty, runtimeFault("NOT_FOUND", "Agent not found in the grant project.")
-		}
-		if row.Enabled {
-			if !current.active() {
-				return empty, runtimeFault("CONFLICT", "Only an active credential can receive a rule grant.")
-			}
-			tx.deadline = current.token.Expires
-		}
-		if row.Resource == storage.RuleSetResource {
-			if _, err := loadRuntimeRuleSet(ctx, tx.snapshot, row.ResourceID); err != nil {
+		if in.RequestID != "" {
+			key := storage.ProjectKey{Tenant: tenant, Project: in.Project}
+			if _, err := ownerProject(ctx, tx.snapshot, key, credential); err != nil {
 				return empty, err
 			}
 		}
-		return tx.writeRuntimeRuleGrant(ctx, current, row, *in.ExpectedVersion)
+		return in.Record(ctx, credentialReceipts{tx}, func() (storage.RuleGrant, error) {
+			target := storage.RuntimeCredentialChange{Tenant: tenant, AgentID: in.AgentID, OwnerCredential: credential}
+			current, err := readPrimaryCredential(ctx, tx.snapshot, target)
+			if err != nil {
+				return empty, err
+			}
+			if current.project.ID != in.Project {
+				return empty, runtimeFault("NOT_FOUND", "Agent not found in the grant project.")
+			}
+			if row.Enabled {
+				if !current.active() {
+					return empty, runtimeFault("CONFLICT", "Only an active credential can receive a rule grant.")
+				}
+				tx.deadline = current.token.Expires
+			}
+			if row.Resource == storage.RuleSetResource {
+				if _, err := loadRuntimeRuleSet(ctx, tx.snapshot, row.ResourceID); err != nil {
+					return empty, err
+				}
+			}
+			return tx.writeRuntimeRuleGrant(ctx, current, row, *in.ExpectedVersion)
+		})
 	})
-	return out, reconcileRuleMutation(err, "Read the current rule grant before retrying this edit.")
+	return out, reconcileRuleEdit(in.RequestID, err, "Read the current rule grant before retrying this edit.")
 }
 
 func (tx *runtimeMutation) writeRuntimeRuleGrant(ctx context.Context, current primaryCredential, row storage.RuleGrant, expected int64) (storage.RuleGrant, error) {

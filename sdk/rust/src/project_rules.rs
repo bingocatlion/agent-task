@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Project rule settings and their retryable Owner commands.
+//! Project rule settings and retryable Owner and delegated writes.
 
 use super::{Error, HubClient};
 use reqwest::Method;
@@ -54,6 +54,71 @@ pub struct RuleVariablesEdit<'a> {
     pub request_id: Option<&'a str>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleOverrideBlock {
+    pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_id: Option<String>,
+    pub logical_path: String,
+    pub target: String,
+    pub merge_mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apply_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub globs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct RuleOverride {
+    #[serde(flatten)]
+    pub block: RuleOverrideBlock,
+    pub expected_version: u64,
+    pub version: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RuleOverrideEdit<'a> {
+    #[serde(flatten)]
+    pub block: &'a RuleOverrideBlock,
+    pub expected_version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RuleGrantSubject {
+    pub project: String,
+    pub agent_id: String,
+    pub resource: String,
+    pub resource_id: String,
+    pub action: String,
+    pub channel: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct RuleGrant {
+    #[serde(flatten)]
+    pub subject: RuleGrantSubject,
+    pub enabled: bool,
+    pub version: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RuleGrantEdit<'a> {
+    #[serde(flatten)]
+    pub subject: &'a RuleGrantSubject,
+    pub enabled: bool,
+    pub expected_version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<&'a str>,
+}
+
 impl HubClient {
     pub async fn bind_rule_set(
         &self,
@@ -95,6 +160,19 @@ impl HubClient {
         edit: &RuleVariablesEdit<'_>,
     ) -> Result<RuleVariables, Error> {
         let endpoint = self.endpoint(&["rule-variables"])?;
+        self.transport.json(Method::PUT, endpoint, Some(edit)).await
+    }
+
+    pub async fn put_rule_grant(&self, edit: &RuleGrantEdit<'_>) -> Result<RuleGrant, Error> {
+        let endpoint = self.endpoint(&["rule-grants"])?;
+        self.transport.json(Method::PUT, endpoint, Some(edit)).await
+    }
+
+    pub async fn put_project_rule_override(
+        &self,
+        edit: &RuleOverrideEdit<'_>,
+    ) -> Result<RuleOverride, Error> {
+        let endpoint = self.endpoint(&["rule-overrides"])?;
         self.transport.json(Method::PUT, endpoint, Some(edit)).await
     }
 }
@@ -179,5 +257,80 @@ mod tests {
         server.join().unwrap();
         assert_eq!(result.revision, 2);
         assert_eq!(result.variables, variables);
+    }
+
+    #[tokio::test]
+    async fn delegated_rule_writes_keep_the_client_request_id() {
+        let (base, server) = serve_once(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                r#"{"project":"demo","agent_id":"agent","resource":"project_rules","resource_id":"demo","action":"edit_override","channel":"rest","enabled":true,"version":1}"#
+            ),
+            |line, _, body| {
+                assert_eq!(line, "PUT /api/hub/v1/rule-grants HTTP/1.1");
+                let input: Value = serde_json::from_slice(body).unwrap();
+                assert_eq!(input["request_id"], "fixture-grant");
+                assert_eq!(input["expected_version"], 0);
+                assert_eq!(input["agent_id"], "agent");
+            },
+        );
+        let grant = HubClient::new(&base, "fixture-owner")
+            .unwrap()
+            .put_rule_grant(&RuleGrantEdit {
+                subject: &RuleGrantSubject {
+                    project: "demo".into(),
+                    agent_id: "agent".into(),
+                    resource: "project_rules".into(),
+                    resource_id: "demo".into(),
+                    action: "edit_override".into(),
+                    channel: "rest".into(),
+                },
+                enabled: true,
+                expected_version: 0,
+                request_id: Some("fixture-grant"),
+            })
+            .await
+            .unwrap();
+        server.join().unwrap();
+        assert!(grant.enabled);
+        assert_eq!(grant.version, 1);
+
+        let (base, server) = serve_once(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                r#"{"project":"demo","repository_id":"repo","logical_path":"AGENTS.md","target":"all","merge_mode":"replace","body":"Review the change.","expected_version":1,"version":2}"#
+            ),
+            |line, _, body| {
+                assert_eq!(line, "PUT /api/hub/v1/rule-overrides HTTP/1.1");
+                let input: Value = serde_json::from_slice(body).unwrap();
+                assert_eq!(input["request_id"], "fixture-override");
+                assert_eq!(input["expected_version"], 1);
+                assert_eq!(input["repository_id"], "repo");
+            },
+        );
+        let block = RuleOverrideBlock {
+            project: "demo".into(),
+            repository_id: Some("repo".into()),
+            logical_path: "AGENTS.md".into(),
+            target: "all".into(),
+            merge_mode: "replace".into(),
+            body: Some("Review the change.".into()),
+            template: None,
+            apply_mode: None,
+            globs: Vec::new(),
+            description: None,
+        };
+        let saved = HubClient::new(&base, "fixture-agent")
+            .unwrap()
+            .put_project_rule_override(&RuleOverrideEdit {
+                block: &block,
+                expected_version: 1,
+                request_id: Some("fixture-override"),
+            })
+            .await
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(saved.version, 2);
+        assert_eq!(saved.block, block);
     }
 }

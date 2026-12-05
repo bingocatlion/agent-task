@@ -22,7 +22,8 @@ const returnAgentCreationReceiptPredicate = "kind='" + storage.AgentCreationKind
 const returnAgentDeactivationReceiptPredicate = "kind='" + storage.AgentDeactivationKind + "'"
 const returnChecklistImportReceiptPredicate = "(kind='" + storage.ChecklistImportKind + "' OR kind LIKE '" + storage.ChecklistImportPartPrefix + "%')"
 const returnProvisioningReceiptPredicate = "kind IN ('" + storage.ProjectCreationKind + "','" + storage.EnrollmentIssuanceKind + "')"
-const returnRuleProjectEditReceiptPredicate = "kind IN ('" + storage.RuleBindingWriteKind + "','" + storage.RuleVariablesWriteKind + "')"
+const returnRuleProjectEditReceiptPredicate = "kind IN ('" + storage.RuleBindingWriteKind + "','" + storage.RuleVariablesWriteKind +
+	"','" + storage.RuleGrantWriteKind + "','" + storage.RuleOverrideWriteKind + "')"
 const returnDocumentReceiptPredicate = "kind='" + storage.DocumentWriteKind + "'"
 const returnRepositoryReceiptPredicate = "kind='" + storage.BranchInventoryKind + "'"
 const returnRepositoryLinkReceiptPredicate = "kind='" + storage.RepositoryLinkKind + "'"

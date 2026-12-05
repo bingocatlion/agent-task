@@ -76,6 +76,30 @@ test("preserves the request ID and expected revision for project grant changes",
   assert.deepEqual(calls, [["PUT", put], ["DELETE", revoke], ["DELETE", revoke]]);
 });
 
+test("preserves keyed rule grants and repository override requests across retries", async () => {
+  const calls = [];
+  const grant = { project: "demo", agent_id: "worker", resource: "project_rules", resource_id: "demo",
+    action: "edit_override", channel: "rest", enabled: true, expected_version: 1, request_id: "grant-worker" };
+  const override = { project: "demo", repository_id: "repo", logical_path: "AGENTS.md", target: "all",
+    merge_mode: "replace", body: "Verify the original rule.", expected_version: 2, request_id: "replace-rule" };
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      assert.equal(options.method, "PUT");
+      const path = new URL(url).pathname;
+      calls.push([path, JSON.parse(options.body)]);
+      return Response.json({ version: path.endsWith("rule-grants") ? 2 : 3 });
+    },
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal((await hub.putRuleGrant(grant)).version, 2);
+    assert.equal((await hub.saveRuleOverride(override)).version, 3);
+  }
+  const grantCall = ["/api/hub/v1/rule-grants", grant];
+  const overrideCall = ["/api/hub/v1/rule-overrides", override];
+  assert.deepEqual(calls, [grantCall, overrideCall, grantCall, overrideCall]);
+});
+
 test("sends a stable request ID when creating an Agent or Reviewer", async () => {
   const requests = [];
   const { hub } = createMantisClient({

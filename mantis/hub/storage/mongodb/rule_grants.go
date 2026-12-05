@@ -56,29 +56,40 @@ func (s *Store) WriteRuntimeRuleGrant(ctx context.Context, tenant, token string,
 		return empty, fault("VALIDATION", "Supply an Agent, rule resource, channel, enabled flag and expected grant version.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, tenantWriteScope(tenant), "", func(ctx context.Context) (storage.RuleGrant, error) {
-		key := storage.RuntimeCredentialChange{Tenant: tenant, OwnerCredential: token, AgentID: in.AgentID, Project: in.Project}
-		target, err := s.fencePrimaryCredential(ctx, key)
-		if err != nil {
-			return empty, err
-		}
-		if target.project.ID != (projectID{Tenant: tenant, Project: in.Project}) {
-			return empty, errors.New("MongoDB rule grant project does not match its authority")
-		}
-		if target.token.TokenID == "" || (*in.Enabled && !target.active()) {
-			return empty, fault("CONFLICT", "Only an active credential can receive a rule grant.")
-		}
-		if id.Resource == storage.RuleSetResource {
-			if _, err := s.readRuleSet(ctx, ruleSetID{Tenant: tenant, Slug: id.Target}); err != nil {
+	return runTenantMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.RuleGrant, error) {
+		if in.RequestID != "" {
+			actor, err := s.fenceActor(ctx, tenant, "", token)
+			if err != nil {
 				return empty, err
 			}
+			if !actor.Owner {
+				return empty, fault("FORBIDDEN", "Owner access is required.")
+			}
 		}
-		row := ruleGrantDocument{ID: id, Credential: target.token.ID.Digest, Enabled: *in.Enabled, Version: *in.ExpectedVersion + 1}
-		if err := s.saveRuleGrant(ctx, row, *in.ExpectedVersion); err != nil {
-			return empty, err
-		}
-		detail := fmt.Sprintf("%s/%s/%s/%s/%t", in.AgentID, id.Target, id.Action, id.Channel, row.Enabled)
-		return row.public(), s.appendLeaseEvent(ctx, &target.project, "", "owner", "rule.grant_changed", detail)
+		return in.Record(ctx, credentialReceipts{store: s, tenant: tenant}, func() (storage.RuleGrant, error) {
+			key := storage.RuntimeCredentialChange{Tenant: tenant, OwnerCredential: token, AgentID: in.AgentID, Project: in.Project}
+			target, err := s.fencePrimaryCredential(ctx, key)
+			if err != nil {
+				return empty, err
+			}
+			if target.project.ID != (projectID{Tenant: tenant, Project: in.Project}) {
+				return empty, errors.New("MongoDB rule grant project does not match its authority")
+			}
+			if target.token.TokenID == "" || (*in.Enabled && !target.active()) {
+				return empty, fault("CONFLICT", "Only an active credential can receive a rule grant.")
+			}
+			if id.Resource == storage.RuleSetResource {
+				if _, err := s.readRuleSet(ctx, ruleSetID{Tenant: tenant, Slug: id.Target}); err != nil {
+					return empty, err
+				}
+			}
+			row := ruleGrantDocument{ID: id, Credential: target.token.ID.Digest, Enabled: *in.Enabled, Version: *in.ExpectedVersion + 1}
+			if err := s.saveRuleGrant(ctx, row, *in.ExpectedVersion); err != nil {
+				return empty, err
+			}
+			detail := fmt.Sprintf("%s/%s/%s/%s/%t", in.AgentID, id.Target, id.Action, id.Channel, row.Enabled)
+			return row.public(), s.appendLeaseEvent(ctx, &target.project, "", "owner", "rule.grant_changed", detail)
+		})
 	})
 }
 

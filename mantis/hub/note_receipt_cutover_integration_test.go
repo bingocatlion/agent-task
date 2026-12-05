@@ -133,6 +133,26 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	ruleEditor, err := live.CreateAgent(ctx, owner, AgentInput{Project: secondaryProject, Name: "Rule override editor", Scope: "write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled, ruleGrantVersion := true, int64(0)
+	sourceRuleGrant := RuleGrantInput{RuleGrantActor: RuleGrantActor{Project: secondaryProject, AgentID: ruleEditor.ID},
+		Resource: projectRuleResource, ResourceID: secondaryProject, Action: editRuleOverride, Channel: accessREST,
+		Enabled: &enabled, ExpectedVersion: &ruleGrantVersion, RequestID: "source-rule-grant"}
+	originalRuleGrant, err := live.PutRuleGrant(ctx, owner, sourceRuleGrant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editor := ruleEditor.Actor
+	editor.accessChannel = accessREST
+	sourceOverride := RuleOverrideInput{Project: secondaryProject, LogicalPath: "overrides/checklist.md",
+		ExpectedVersion: &initialRevision, Body: "SQLite delegated override.", RequestID: "source-rule-override"}
+	originalOverride, err := live.PutProjectRuleOverride(ctx, editor, sourceOverride)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sourceChecklist := ImportInput{Project: secondaryProject, Change: "source-checklist", RequestID: "source-checklist-original",
 		Entries: []ImportEntry{{Key: "1.1", Title: "Source checklist", Fingerprint: hash("Source checklist")}}}
 	sourceChecklistTasks, err := live.Import(ctx, owner, sourceChecklist)
@@ -231,8 +251,8 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["agent_deactivation_receipts"] != 1 {
 		t.Fatalf("expected the SQLite Agent deactivation receipt, got %d", stage.Copied["agent_deactivation_receipts"])
 	}
-	if stage.Copied["rule_project_edit_receipts"] != 2 {
-		t.Fatalf("expected two SQLite project rule edit receipts, got %d", stage.Copied["rule_project_edit_receipts"])
+	if stage.Copied["rule_project_edit_receipts"] != 4 {
+		t.Fatalf("expected four SQLite project rule edit receipts, got %d", stage.Copied["rule_project_edit_receipts"])
 	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
@@ -272,6 +292,17 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	if replay, err := runtime.bindRuleSet(ctx, pgOwner, sourceBindingEdit); err != nil || !reflect.DeepEqual(replay, sourceBindingResult) {
 		t.Fatalf("PostgreSQL changed the SQLite binding receipt: %+v (%v)", replay, err)
+	}
+	restContext := storage.WithCredentialRequestChannel(ctx, accessREST)
+	pgEditor, err := runtime.authenticate(restContext, ruleEditor.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := runtime.putRuleGrant(ctx, pgOwner, sourceRuleGrant); err != nil || replay != originalRuleGrant {
+		t.Fatalf("PostgreSQL changed the SQLite rule grant receipt: %+v (%v)", replay, err)
+	}
+	if replay, err := runtime.putProjectRuleOverride(restContext, pgEditor, sourceOverride); err != nil || !reflect.DeepEqual(replay, originalOverride) {
+		t.Fatalf("PostgreSQL changed the SQLite delegated override receipt: %+v (%v)", replay, err)
 	}
 	if replayed, err := runtime.putProjectGrant(ctx, pgOwner, sourceGrant); err != nil || replayed != granted {
 		t.Fatalf("PostgreSQL did not recover the SQLite grant: %+v (%v)", replayed, err)
@@ -394,6 +425,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	t.Cleanup(db.Close)
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (
 		request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation','faulted-repository-link','faulted-project-grant','faulted-agent-creation','faulted-project-creation','faulted-enrollment-issuance','faulted-agent-deactivation','faulted-rule-variables','faulted-rule-binding')
+		AND request_id NOT IN ('faulted-rule-override','faulted-rule-grant')
 		AND NOT (request_id='faulted-checklist-import' AND kind='checklist-import'))`); err != nil {
 		t.Fatal(err)
 	}
@@ -663,14 +695,34 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if _, err := runtime.bindRuleSet(ctx, pgOwner, nativeBindingEdit); err == nil {
 		t.Fatal("a failed receipt committed the changed project binding")
 	}
+	nativeRuleGrant := sourceRuleGrant
+	nativeRuleGrant.ExpectedVersion, nativeRuleGrant.RequestID = &originalRuleGrant.Version, "faulted-rule-grant"
+	if _, err := runtime.putRuleGrant(ctx, pgOwner, nativeRuleGrant); err == nil {
+		t.Fatal("a failed receipt committed the rule grant")
+	}
+	nativeOverride := sourceOverride
+	nativeOverride.ExpectedVersion, nativeOverride.RequestID = &originalOverride.Version, "faulted-rule-override"
+	nativeOverride.Body = "PostgreSQL delegated override."
+	if _, err := runtime.putProjectRuleOverride(restContext, pgEditor, nativeOverride); err == nil {
+		t.Fatal("a failed receipt committed the rule override")
+	}
+	currentGrants, err := runtime.listRuleGrants(ctx, pgOwner, sourceRuleGrant.RuleGrantActor)
+	if err != nil || len(currentGrants) != 1 || currentGrants[0] != originalRuleGrant {
+		t.Fatalf("a failed receipt changed the rule grant: %+v (%v)", currentGrants, err)
+	}
 	var revision, priority, ruleEvents int
+	var ruleGrantEvents, overrideVersion int
 	if err := db.QueryRow(ctx, `SELECT
 		(SELECT rule_variables_revision FROM mantis.projects WHERE tenant_id=$1 AND id=$2),
 		(SELECT priority FROM mantis.project_rule_sets WHERE tenant_id=$1 AND project_id=$2 AND slug=$3),
-		(SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$2 AND kind='project.rules_changed')`,
-		tenant, secondaryProject, ruleSlug).Scan(&revision, &priority, &ruleEvents); err != nil ||
-		revision != sourceVarsResult.Revision || priority != sourceBindingResult.Priority || ruleEvents != 2 {
-		t.Fatalf("failed rule writes changed configuration or audit: revision=%d priority=%d events=%d (%v)", revision, priority, ruleEvents, err)
+		(SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$2 AND kind='project.rules_changed'),
+		(SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$2 AND kind='rule.grant_changed'),
+		(SELECT version FROM mantis.project_rule_overrides WHERE tenant_id=$1 AND project_id=$2 AND logical_path=$4)`,
+		tenant, secondaryProject, ruleSlug, sourceOverride.LogicalPath).Scan(&revision, &priority, &ruleEvents, &ruleGrantEvents, &overrideVersion); err != nil ||
+		revision != sourceVarsResult.Revision || priority != sourceBindingResult.Priority || ruleEvents != 3 ||
+		ruleGrantEvents != 1 || overrideVersion != originalOverride.Version {
+		t.Fatalf("failed rule writes changed configuration or audit: revision=%d priority=%d events=%d grants=%d override=%d (%v)",
+			revision, priority, ruleEvents, ruleGrantEvents, overrideVersion, err)
 	}
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT test_fail_note_receipt`); err != nil {
 		t.Fatal(err)
@@ -689,6 +741,35 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	nativeBindingResult, err := runtime.bindRuleSet(ctx, pgOwner, nativeBindingEdit)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `CREATE SEQUENCE mantis.fixture_rule_grant_receipt_attempt;
+		CREATE FUNCTION mantis.fixture_retry_rule_grant_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.request_id='faulted-rule-grant' AND nextval('mantis.fixture_rule_grant_receipt_attempt')=1 THEN
+				RAISE EXCEPTION 'Retry the first rule grant transaction' USING ERRCODE='40001';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER fixture_retry_rule_grant BEFORE INSERT ON mantis.command_receipts
+		FOR EACH ROW EXECUTE FUNCTION mantis.fixture_retry_rule_grant_receipt()`); err != nil {
+		t.Fatal(err)
+	}
+	nativeRuleGrantResult, err := runtime.putRuleGrant(ctx, pgOwner, nativeRuleGrant)
+	if err != nil || !nativeRuleGrantResult.Enabled || nativeRuleGrantResult.Version != originalRuleGrant.Version+1 {
+		t.Fatalf("PostgreSQL rule grant did not recover the faulted write: %v", err)
+	}
+	var grantAttempts int
+	if err := db.QueryRow(ctx, `SELECT last_value FROM mantis.fixture_rule_grant_receipt_attempt`).Scan(&grantAttempts); err != nil || grantAttempts != 2 {
+		t.Fatalf("expected a rejected attempt and one retry: %d (%v)", grantAttempts, err)
+	}
+	if _, err := db.Exec(ctx, `DROP TRIGGER fixture_retry_rule_grant ON mantis.command_receipts;
+		DROP FUNCTION mantis.fixture_retry_rule_grant_receipt();
+		DROP SEQUENCE mantis.fixture_rule_grant_receipt_attempt`); err != nil {
+		t.Fatal(err)
+	}
+	nativeOverrideResult, err := runtime.putProjectRuleOverride(restContext, pgEditor, nativeOverride)
+	if err != nil || nativeOverrideResult.Version != originalOverride.Version+1 {
+		t.Fatalf("PostgreSQL rule override did not recover the faulted write: %v", err)
 	}
 	nativeProjectResult, err := runtime.createProject(ctx, pgOwner, nativeProject)
 	if err != nil {
@@ -781,6 +862,32 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		if err != nil || !reflect.DeepEqual(got, pair.want) {
 			t.Fatalf("returned SQLite changed a binding receipt: %+v, %v", got, err)
 		}
+	}
+	restoredEditor, err := restored.Authenticate(ctx, ruleEditor.Token, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredEditor.accessChannel = accessREST
+	for _, pair := range []struct {
+		input RuleGrantInput
+		want  RuleGrant
+	}{{sourceRuleGrant, originalRuleGrant}, {nativeRuleGrant, nativeRuleGrantResult}} {
+		if replay, err := restored.PutRuleGrant(ctx, restoredOwner, pair.input); err != nil || replay != pair.want {
+			t.Fatalf("returned SQLite changed a rule grant receipt: %+v (%v)", replay, err)
+		}
+	}
+	for _, pair := range []struct {
+		input RuleOverrideInput
+		want  RuleOverride
+	}{{sourceOverride, originalOverride}, {nativeOverride, nativeOverrideResult}} {
+		if replay, err := restored.PutProjectRuleOverride(ctx, restoredEditor, pair.input); err != nil || !reflect.DeepEqual(replay, pair.want) {
+			t.Fatalf("returned SQLite changed a rule override receipt: %+v (%v)", replay, err)
+		}
+	}
+	currentOverride, err := restored.GetProjectRuleOverride(ctx, restoredEditor,
+		RuleOverrideQuery{Project: secondaryProject, LogicalPath: sourceOverride.LogicalPath})
+	if err != nil || currentOverride.Version != nativeOverrideResult.Version || currentOverride.Body != nativeOverride.Body {
+		t.Fatalf("returned receipt changed the current delegated rule: %+v (%v)", currentOverride, err)
 	}
 	settings, err := restored.ReadRuleManagement(ctx, restoredOwner, RuleSetScope{Project: secondaryProject})
 	if err != nil || len(settings.Bindings) != 1 || settings.Bindings[0].Priority != nativeBindingResult.Priority ||

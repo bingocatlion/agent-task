@@ -96,6 +96,15 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **AND** the settings, applicable project event and receipt belong to one commit
 - **AND** supported transfers preserve the original response and the newer settings
 
+#### Scenario: Recover a rule grant or override after a lost response
+
+- **WHEN** the Owner retries a rule grant change or an authorized editor retries a project or repository override with the original request ID and input
+- **THEN** Hub returns the original acknowledgment without applying the mutation or adding an event again
+- **AND** a conflicting input under the same request ID is rejected
+- **AND** delegated replay requires the original credential and a current rule grant on the requesting channel
+- **AND** the rule mutation, its project event and the receipt commit together
+- **AND** supported transfers preserve the original response and the current rule policy
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

@@ -48,6 +48,9 @@ func (s *Store) GetProjectRuleOverride(ctx context.Context, actor Actor, in Rule
 }
 
 func (s *Store) PutProjectRuleOverride(ctx context.Context, actor Actor, in RuleOverrideInput) (RuleOverride, error) {
+	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
+		return RuleOverride{}, err
+	}
 	if err := normalizeRuleBlock(&in.Target, &in.MergeMode, in.LogicalPath, in.Body, in.ExpectedVersion, true); err != nil {
 		return RuleOverride{}, err
 	}
@@ -58,7 +61,7 @@ func (s *Store) PutProjectRuleOverride(ctx context.Context, actor Actor, in Rule
 	if err != nil {
 		return RuleOverride{}, err
 	}
-	return inTx(ctx, s.db, func(tx *sql.Tx) (RuleOverride, error) {
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleOverride, error) {
 		if err := s.authorizeRuleGrant(ctx, tx, actor, in.Project, projectRuleResource, in.Project, editRuleOverride); err != nil {
 			return RuleOverride{}, err
 		}
@@ -72,15 +75,18 @@ func (s *Store) PutProjectRuleOverride(ctx context.Context, actor Actor, in Rule
 		if err != nil {
 			return RuleOverride{}, err
 		}
-		now := s.now().UnixMilli()
-		version, err := sqlite.SaveProjectRuleOverride(ctx, tx, in, actor.ID, now, template, delivery)
-		if errors.Is(err, sql.ErrNoRows) {
-			return RuleOverride{}, fault("VERSION_CONFLICT", "The rule override changed. Read its current version before editing it.")
-		}
-		if err != nil {
-			return RuleOverride{}, err
-		}
-		out := RuleOverride{RuleOverrideInput: in, Version: version}
-		return out, event(ctx, tx, in.Project, "", actor.ID, "project.rules_changed", in.LogicalPath, now)
+		principal := storage.RuntimeActor{ID: actor.ID, Owner: actor.Owner}
+		return in.Record(ctx, sqlite.Receipts(tx), principal, actor.credentialHash, template, func(clean RuleOverrideInput) (RuleOverride, error) {
+			now := s.now().UnixMilli()
+			version, err := sqlite.SaveProjectRuleOverride(ctx, tx, clean, actor.ID, now, template, delivery)
+			if errors.Is(err, sql.ErrNoRows) {
+				return RuleOverride{}, fault("VERSION_CONFLICT", "The rule override changed. Read its current version before editing it.")
+			}
+			if err != nil {
+				return RuleOverride{}, err
+			}
+			out := RuleOverride{RuleOverrideInput: clean, Version: version}
+			return out, event(ctx, tx, clean.Project, "", actor.ID, "project.rules_changed", clean.LogicalPath, now)
+		})
 	})
 }

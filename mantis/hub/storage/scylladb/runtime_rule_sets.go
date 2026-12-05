@@ -240,3 +240,10 @@ func reconcileRuleMutation(err error, message string) error {
 	}
 	return err
 }
+
+func reconcileRuleEdit(requestID string, err error, message string) error {
+	if requestID != "" {
+		message = "Replay the original request with the same identifier and parameters to reconcile the result."
+	}
+	return reconcileRuleMutation(err, message)
+}

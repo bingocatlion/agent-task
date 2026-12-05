@@ -36,9 +36,10 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 	if storage.IsChecklistImportReceiptKind(kind) {
 		return collectArchiveRow(raw, rows.checklistReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	}
-	switch kind {
-	case storage.RuleBindingWriteKind, storage.RuleVariablesWriteKind:
+	if storage.IsRuleProjectEditReceipt(kind) {
 		return collectArchiveRow(raw, rows.ruleEditReceipts, func(row taskResultReceipt) receiptID { return row.ID })
+	}
+	switch kind {
 	case storage.ProjectCreationKind, storage.EnrollmentIssuanceKind:
 		return collectArchiveRow(raw, rows.provisionReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.DocumentWriteKind:

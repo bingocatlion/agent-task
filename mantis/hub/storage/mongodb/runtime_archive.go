@@ -237,14 +237,14 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 	if err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
 	}
-	checklistReceipts, err := rows.projectOwnerReceiptRows(ctx, rows.checklistReceipts)
+	checklistReceipts, err := rows.projectControlReceiptRows(ctx, rows.checklistReceipts)
 	if err == nil {
 		err = storage.ValidateChecklistImportReceiptSet(checklistReceipts)
 	}
 	if err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
 	}
-	provisioningReceipts, err := rows.projectOwnerReceiptRows(ctx, rows.provisionReceipts)
+	provisioningReceipts, err := rows.projectControlReceiptRows(ctx, rows.provisionReceipts)
 	if err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
 	}
@@ -253,7 +253,7 @@ func ProjectCatalogRuntime(ctx context.Context, src io.ReaderAt, size int64, ten
 			return empty, storage.MigrationStatus{}, nil, err
 		}
 	}
-	ruleEditReceipts, err := rows.projectOwnerReceiptRows(ctx, rows.ruleEditReceipts)
+	ruleEditReceipts, err := rows.projectControlReceiptRows(ctx, rows.ruleEditReceipts)
 	if err != nil {
 		return empty, storage.MigrationStatus{}, nil, err
 	}

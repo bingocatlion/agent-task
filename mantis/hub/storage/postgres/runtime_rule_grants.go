@@ -55,46 +55,63 @@ func (s *Schema) ReadRuntimeRuleGrantsForDiscovery(ctx context.Context, tenant, 
 	return actor, draft, override, err
 }
 
+const ruleGrantReceiptLockNamespace = 0x4d524752
+
 func (s *Schema) WriteRuntimeRuleGrant(ctx context.Context, tenant, token string, in storage.RuleGrantInput) (storage.RuleGrant, error) {
-	out := storage.RuleGrant{RuleGrantActor: in.RuleGrantActor, Resource: in.Resource, ResourceID: in.ResourceID, Action: in.Action, Channel: in.Channel}
+	wanted := storage.RuleGrant{RuleGrantActor: in.RuleGrantActor, Resource: in.Resource, ResourceID: in.ResourceID, Action: in.Action, Channel: in.Channel}
 	if in.Enabled == nil || in.ExpectedVersion == nil {
-		return out, claimFault("VALIDATION", "Supply enabled and expected grant version.")
+		return wanted, claimFault("VALIDATION", "Supply enabled and expected grant version.")
 	}
-	out.Enabled = *in.Enabled
+	wanted.Enabled = *in.Enabled
+	var out storage.RuleGrant
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		request := storage.RuntimeCredentialChange{Tenant: tenant, OwnerCredential: token, AgentID: in.AgentID, Project: in.Project}
-		target, err := lockCredentialTarget(ctx, tx, request)
-		if err != nil {
-			return err
-		}
-		if target.home != in.Project {
-			return claimFault("NOT_FOUND", "Agent not found in the grant project.")
-		}
-		current, err := latestRuntimeToken(ctx, tx, request)
-		if err != nil {
-			return err
-		}
-		if out.Enabled && (target.disabled || target.actor.Scope == "" || current.revoked || !current.expires.After(target.at)) {
-			return claimFault("CONFLICT", "Only an active credential can receive a rule grant.")
-		}
-		if in.Resource == storage.RuleSetResource {
-			var exists bool
-			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.rule_sets WHERE tenant_id=$1 AND slug=$2)`, tenant, in.ResourceID).Scan(&exists)
-			if err != nil {
+		if in.RequestID != "" {
+			if _, err := requireRuntimeOwner(ctx, tx, tenant, token); err != nil {
 				return err
 			}
-			if !exists {
-				return claimFault("NOT_FOUND", "Rule set not found.")
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2 || chr(31) || $3 || chr(31) || $4))`,
+				ruleGrantReceiptLockNamespace, tenant, in.Project, in.RequestID); err != nil {
+				return err
 			}
 		}
-		if err := saveRuntimeRuleGrant(ctx, tx, tenant, current.id, in, &out); err != nil {
-			return err
-		}
-		detail := fmt.Sprintf("%s/%s/%s/%s/%t", in.AgentID, in.ResourceID, in.Action, in.Channel, out.Enabled)
-		_, err = appendTaskEvent(ctx, tx, target.key, "", target.ownerID, "rule.grant_changed", detail, target.at)
+		var err error
+		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: tenant}, func() (storage.RuleGrant, error) {
+			result := wanted
+			request := storage.RuntimeCredentialChange{Tenant: tenant, OwnerCredential: token, AgentID: in.AgentID, Project: in.Project}
+			target, err := lockCredentialTarget(ctx, tx, request)
+			if err != nil {
+				return storage.RuleGrant{}, err
+			}
+			if target.home != in.Project {
+				return storage.RuleGrant{}, claimFault("NOT_FOUND", "Agent not found in the grant project.")
+			}
+			current, err := latestRuntimeToken(ctx, tx, request)
+			if err != nil {
+				return storage.RuleGrant{}, err
+			}
+			if result.Enabled && (target.disabled || target.actor.Scope == "" || current.revoked || !current.expires.After(target.at)) {
+				return storage.RuleGrant{}, claimFault("CONFLICT", "Only an active credential can receive a rule grant.")
+			}
+			if in.Resource == storage.RuleSetResource {
+				var exists bool
+				err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.rule_sets WHERE tenant_id=$1 AND slug=$2)`, tenant, in.ResourceID).Scan(&exists)
+				if err != nil {
+					return storage.RuleGrant{}, err
+				}
+				if !exists {
+					return storage.RuleGrant{}, claimFault("NOT_FOUND", "Rule set not found.")
+				}
+			}
+			if err := saveRuntimeRuleGrant(ctx, tx, tenant, current.id, in, &result); err != nil {
+				return storage.RuleGrant{}, err
+			}
+			detail := fmt.Sprintf("%s/%s/%s/%s/%t", in.AgentID, in.ResourceID, in.Action, in.Channel, result.Enabled)
+			_, err = appendTaskEvent(ctx, tx, target.key, "", target.ownerID, "rule.grant_changed", detail, target.at)
+			return result, err
+		})
 		return err
 	})
-	return out, err
+	return out, keyedCommandError(in.RequestID, err)
 }
 
 func saveRuntimeRuleGrant(ctx context.Context, tx pgx.Tx, tenant, tokenID string, in storage.RuleGrantInput, out *storage.RuleGrant) error {

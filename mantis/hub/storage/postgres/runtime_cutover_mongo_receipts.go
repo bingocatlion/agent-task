@@ -110,18 +110,18 @@ func mongoStageChecklistImportReceipts(image storage.RuntimeArchive) (mongoStage
 }
 
 func mongoStageProvisioningReceipts(image storage.RuntimeArchive) (mongoStageProjection, error) {
-	return mongoStageOwnerReceipts(image.Tenant, "provisioning_receipts", image.ProvisionReceipts, storage.ValidateProvisioningReceipt)
+	return mongoStageControlReceipts(image.Tenant, "provisioning_receipts", image.ProvisionReceipts, storage.ValidateProvisioningReceipt)
 }
 
 func mongoStageRuleProjectEditReceipts(image storage.RuntimeArchive) (mongoStageProjection, error) {
-	return mongoStageOwnerReceipts(image.Tenant, "rule_project_edit_receipts", image.RuleEditReceipts, storage.ValidateRuleProjectEditReceipt)
+	return mongoStageControlReceipts(image.Tenant, "rule_project_edit_receipts", image.RuleEditReceipts, storage.ValidateRuleProjectEditReceipt)
 }
 
-func mongoStageOwnerReceipts(tenant, batch string, rows []storage.RuntimeArchiveReceipt, validate func(storage.CommandKey, storage.Receipt) error) (mongoStageProjection, error) {
+func mongoStageControlReceipts(tenant, batch string, rows []storage.RuntimeArchiveReceipt, validate func(storage.CommandKey, storage.Receipt) error) (mongoStageProjection, error) {
 	if len(rows) == 0 {
 		return mongoStageProjection{}, nil
 	}
-	table, err := ownerStageReceipts(tenant, batch, rows, validate)
+	table, err := controlStageReceipts(tenant, batch, rows, validate)
 	if err != nil {
 		return mongoStageProjection{}, err
 	}

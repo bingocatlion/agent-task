@@ -169,7 +169,7 @@ func (s *Store) WriteRuntimeRuleOverride(ctx context.Context, key storage.Projec
 		return empty, fault("VALIDATION", "Supply a rule override, expected version and valid body.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(key), "", func(ctx context.Context) (storage.RuleOverride, error) {
+	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.RuleOverride, error) {
 		actor, err := s.authorizeRuleDelegate(ctx, key, token, storage.ProjectRuleResource, key.Project, storage.EditRuleOverride)
 		if err != nil {
 			return empty, err
@@ -184,14 +184,16 @@ func (s *Store) WriteRuntimeRuleOverride(ctx context.Context, key storage.Projec
 		if err := s.requireRuleOverrideRepository(ctx, id); err != nil {
 			return empty, err
 		}
-		out := storage.RuleOverride{RuleOverrideInput: in, Version: *in.ExpectedVersion + 1}
-		out.Template = &template
-		row := ruleOverrideDocument{ID: id, Version: out.Version, Author: actor.ID, ModifiedAt: p.LeaseClock, Value: out}
-		row.Value.ExpectedVersion = nil
-		if err := s.saveRuleOverride(ctx, row, *in.ExpectedVersion); err != nil {
-			return empty, err
-		}
-		return out, s.appendLeaseEvent(ctx, &p, "", actor.ID, "project.rules_changed", id.Path)
+		return in.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, actor, digestCredential(token), template, func(in storage.RuleOverrideInput) (storage.RuleOverride, error) {
+			out := storage.RuleOverride{RuleOverrideInput: in, Version: *in.ExpectedVersion + 1}
+			out.Template = &template
+			row := ruleOverrideDocument{ID: id, Version: out.Version, Author: actor.ID, ModifiedAt: p.LeaseClock, Value: out}
+			row.Value.ExpectedVersion = nil
+			if err := s.saveRuleOverride(ctx, row, *in.ExpectedVersion); err != nil {
+				return empty, err
+			}
+			return out, s.appendLeaseEvent(ctx, &p, "", actor.ID, "project.rules_changed", id.Path)
+		})
 	})
 }
 
@@ -218,7 +220,7 @@ func validRuleOverrideBody(mode, body string) bool {
 func (row ruleOverrideDocument) valid() bool {
 	in := row.Value
 	return row.Version >= 1 && row.Version == in.Version && in.Project == row.ID.Scope.Project && in.RepositoryID == row.ID.Repository &&
-		in.LogicalPath == row.ID.Path && in.Target == row.ID.Target && in.ExpectedVersion == nil && in.Template != nil &&
+		in.LogicalPath == row.ID.Path && in.Target == row.ID.Target && in.ExpectedVersion == nil && in.RequestID == "" && in.Template != nil &&
 		row.Author != "" && !row.ModifiedAt.IsZero() && validRuleSubmillis(row.ModifiedSubmillis) && validRuleOverrideBody(in.MergeMode, in.Body)
 }
 

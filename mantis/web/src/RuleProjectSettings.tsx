@@ -80,12 +80,21 @@ export function RuleProjectSettings({ api, project, repository, management, owne
     </>}
     {binding && owner && <RuleBindingForm api={api} coords={coords} source={binding === "new" ? undefined : binding}
       choices={management.editable_rule_sets.filter((item) => item.release > 0)} reload={reload} close={() => setBinding(undefined)} />}
-    {override && management.can_edit_overrides && <RuleBlockForm override source={override === "new" ? undefined : override}
-      close={() => setOverride(undefined)} save={async (block, expected_version) => {
-        await api.saveRuleOverride({ ...block, ...coords, expected_version }); reload();
-      }} />}
+    {override && management.can_edit_overrides && <RuleOverrideForm api={api} coords={coords}
+      source={override === "new" ? undefined : override} reload={reload} close={() => setOverride(undefined)} />}
     {variables && owner && <RuleVariablesForm api={api} project={project} source={variables} close={() => setVariables(undefined)} reload={reload} />}
   </Stack>;
+}
+
+function RuleOverrideForm({ api, coords, source, reload, close }: {
+  api: HubApi; coords: Pick<HubRuleBinding, "project" | "repository_id">; source?: HubRuleFile; reload(): void; close(): void;
+}) {
+  const requestID = useRuleEditRequestIDs();
+  return <RuleBlockForm override source={source} close={close} save={async (block, expected_version) => {
+    const input = { ...block, ...coords, expected_version };
+    await api.saveRuleOverride({ ...input, request_id: requestID("override", input) });
+    reload();
+  }} />;
 }
 
 function RuleBindingForm({ api, coords, source, choices, reload, close }: {

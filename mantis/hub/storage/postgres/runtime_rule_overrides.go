@@ -110,18 +110,12 @@ func (s *Schema) ReadRuntimeRuleOverride(ctx context.Context, key storage.Projec
 }
 
 func (s *Schema) WriteRuntimeRuleOverride(ctx context.Context, key storage.ProjectKey, token string, in storage.RuleOverrideInput, template bool) (storage.RuleOverride, error) {
-	out := storage.RuleOverride{RuleOverrideInput: in}
-	if in.ExpectedVersion == nil {
-		return out, claimFault("VALIDATION", "Supply an expected override version.")
+	var out storage.RuleOverride
+	if in.ExpectedVersion == nil || (in.RequestID != "" && in.Project != key.Project) {
+		return out, claimFault("VALIDATION", "Supply the project and an expected override version.")
 	}
-	out.Project, out.Version = key.Project, *in.ExpectedVersion+1
-	body := out
-	body.ExpectedVersion, body.Template = nil, &template
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return out, err
-	}
-	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	in.Project = key.Project
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, err := authorizeRuntimeRuleGrant(ctx, tx, key, token, storage.ProjectRuleResource, key.Project, storage.EditRuleOverride)
 		if err != nil {
 			return err
@@ -133,24 +127,35 @@ func (s *Schema) WriteRuntimeRuleOverride(ctx context.Context, key storage.Proje
 		if err := requireRuntimeRuleRepository(ctx, tx, key, in.RepositoryID); err != nil {
 			return err
 		}
-		args := []any{key.Tenant, key.Project, in.RepositoryID, in.LogicalPath, in.Target, out.Version, actor.ID, now, string(payload)}
-		query := `INSERT INTO mantis.project_rule_overrides(tenant_id,project_id,repository_id,logical_path,target,version,author,modified_at,payload)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`
-		if *in.ExpectedVersion > 0 {
-			query = `UPDATE mantis.project_rule_overrides SET version=$6,author=$7,modified_at=$8,payload=$9
-				WHERE tenant_id=$1 AND project_id=$2 AND repository_id=$3 AND logical_path=$4 AND target=$5 AND version=$6-1`
-		}
-		changed, err := tx.Exec(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		if changed.RowsAffected() != 1 {
-			return claimFault("VERSION_CONFLICT", "The rule override changed. Read its current version before editing.")
-		}
-		_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "project.rules_changed", in.LogicalPath, now)
+		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor, credentialDigest(token), template,
+			func(in storage.RuleOverrideInput) (storage.RuleOverride, error) {
+				result := storage.RuleOverride{RuleOverrideInput: in, Version: *in.ExpectedVersion + 1}
+				body := result
+				body.ExpectedVersion, body.Template = nil, &template
+				payload, err := json.Marshal(body)
+				if err != nil {
+					return storage.RuleOverride{}, err
+				}
+				args := []any{key.Tenant, key.Project, in.RepositoryID, in.LogicalPath, in.Target, result.Version, actor.ID, now, string(payload)}
+				query := `INSERT INTO mantis.project_rule_overrides(tenant_id,project_id,repository_id,logical_path,target,version,author,modified_at,payload)
+					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`
+				if *in.ExpectedVersion > 0 {
+					query = `UPDATE mantis.project_rule_overrides SET version=$6,author=$7,modified_at=$8,payload=$9
+						WHERE tenant_id=$1 AND project_id=$2 AND repository_id=$3 AND logical_path=$4 AND target=$5 AND version=$6-1`
+				}
+				changed, err := tx.Exec(ctx, query, args...)
+				if err != nil {
+					return storage.RuleOverride{}, err
+				}
+				if changed.RowsAffected() != 1 {
+					return storage.RuleOverride{}, claimFault("VERSION_CONFLICT", "The rule override changed. Read its current version before editing.")
+				}
+				_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "project.rules_changed", in.LogicalPath, now)
+				return result, err
+			})
 		return err
 	})
-	return out, err
+	return out, keyedCommandError(in.RequestID, err)
 }
 
 func readRuntimeRuleOverrides(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, repo, target string) ([]storage.RuntimeRuleBlock, error) {

@@ -133,14 +133,14 @@ func scyllaStageReceipts(image storage.RuntimeArchive) ([]storage.CutoverTable, 
 		tables = append(tables, table)
 	}
 	if len(image.ProvisionReceipts) != 0 {
-		table, err := ownerStageReceipts(image.Tenant, "provisioning_receipts", image.ProvisionReceipts, storage.ValidateProvisioningReceipt)
+		table, err := controlStageReceipts(image.Tenant, "provisioning_receipts", image.ProvisionReceipts, storage.ValidateProvisioningReceipt)
 		if err != nil {
 			return nil, err
 		}
 		tables = append(tables, table)
 	}
 	if len(image.RuleEditReceipts) != 0 {
-		table, err := ownerStageReceipts(image.Tenant, "rule_project_edit_receipts", image.RuleEditReceipts, storage.ValidateRuleProjectEditReceipt)
+		table, err := controlStageReceipts(image.Tenant, "rule_project_edit_receipts", image.RuleEditReceipts, storage.ValidateRuleProjectEditReceipt)
 		if err != nil {
 			return nil, err
 		}
@@ -160,7 +160,7 @@ func checklistStageReceipts(tenant string, records []storage.RuntimeArchiveRecei
 	return scyllaReceiptTable("checklist_import_receipts", rows), nil
 }
 
-func ownerStageReceipts(tenant, batch string, records []storage.RuntimeArchiveReceipt, validate func(storage.CommandKey, storage.Receipt) error) (storage.CutoverTable, error) {
+func controlStageReceipts(tenant, batch string, records []storage.RuntimeArchiveReceipt, validate func(storage.CommandKey, storage.Receipt) error) (storage.CutoverTable, error) {
 	rows := make([][]any, 0, len(records))
 	for _, record := range records {
 		if err := validate(record.CommandKey, record.Receipt); err != nil {

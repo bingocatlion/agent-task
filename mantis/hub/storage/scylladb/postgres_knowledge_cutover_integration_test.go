@@ -58,6 +58,31 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const ruleEditor, editorBearer = "cutover-rule-editor", "fixture-bearer-for-cutover-rule-editor"
+	if _, _, err := source.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{ProjectKey: provisioned, ID: ruleEditor,
+		OwnerCredential: testOwnerBearer, Credential: editorBearer, Name: "Rule override editor", Scope: "write"}); err != nil {
+		t.Fatal(err)
+	}
+	enabled, initialGrantVersion := true, int64(0)
+	ruleGrant := storage.RuleGrantInput{RuleGrantActor: storage.RuleGrantActor{Project: provisioned.Project, AgentID: ruleEditor},
+		Resource: storage.ProjectRuleResource, ResourceID: provisioned.Project, Action: storage.EditRuleOverride,
+		Channel: storage.CredentialChannelMCP, Enabled: &enabled, ExpectedVersion: &initialGrantVersion, RequestID: "move-rule-grant"}
+	originalGrant, err := source.WriteRuntimeRuleGrant(ctx, f.key.Tenant, testOwnerBearer, ruleGrant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpContext := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelMCP)
+	override := storage.RuleOverrideInput{Project: provisioned.Project, LogicalPath: "overrides/receipt.md", Target: "all", MergeMode: "replace",
+		Body: "Original delegated override.", ExpectedVersion: &zero, RequestID: "move-delegated-override"}
+	originalOverride, err := source.WriteRuntimeRuleOverride(mcpContext, provisioned, editorBearer, override, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentOverride := override
+	currentOverride.Body, currentOverride.ExpectedVersion, currentOverride.RequestID = "Current Owner override.", &originalOverride.Version, ""
+	if _, err := source.WriteRuntimeRuleOverride(ctx, provisioned, testOwnerBearer, currentOverride, false); err != nil {
+		t.Fatal(err)
+	}
 	const disabledAgent = "revoked-before-cutover"
 	const retiredBearer = "fixture-bearer-revoked-before-cutover"
 	if _, _, err := source.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{ProjectKey: provisioned, ID: disabledAgent,
@@ -171,7 +196,7 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	for table, expected := range map[string]int64{
 		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
 		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 9, "agent_token_activity": 1, "provisioning_receipts": 1,
-		"rule_project_edit_receipts": 2,
+		"rule_project_edit_receipts": 4,
 	} {
 		if got := stage.Copied[table]; got != expected {
 			t.Fatalf("staged %s = %d, want %d", table, got, expected)
@@ -210,6 +235,15 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	assertSourceReplay(t, "project rule binding", gotBinding, originalBinding, err)
 	gotVars, err := target.WriteRuntimeRuleVariables(ctx, provisioned, testOwnerBearer, editVars, rawVars)
 	assertSourceReplay(t, "project rule variables", gotVars, originalVars, err)
+	gotRuleGrant, err := target.WriteRuntimeRuleGrant(ctx, f.key.Tenant, testOwnerBearer, ruleGrant)
+	assertSourceReplay(t, "rule grant", gotRuleGrant, originalGrant, err)
+	gotOverride, err := target.WriteRuntimeRuleOverride(mcpContext, provisioned, editorBearer, override, false)
+	assertSourceReplay(t, "delegated rule override", gotOverride, originalOverride, err)
+	gotOverride, err = target.ReadRuntimeRuleOverride(mcpContext, provisioned, editorBearer,
+		storage.RuleOverrideQuery{Project: provisioned.Project, LogicalPath: override.LogicalPath, Target: override.Target})
+	if err != nil || gotOverride.Version != 2 || gotOverride.Body != currentOverride.Body {
+		t.Fatalf("historical delegated override replaced the current rule: %+v (%v)", gotOverride, err)
+	}
 	changed := provision
 	changed.Project.UnblockOn = "done"
 	_, err = target.CreateRuntimeProjectWithReceipt(ctx, provisioned, testOwnerBearer, changed)

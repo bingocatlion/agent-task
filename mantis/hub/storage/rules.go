@@ -186,6 +186,7 @@ type RuleGrant struct {
 
 type RuleGrantInput struct {
 	RuleGrantActor
+	RequestID       string `json:"request_id,omitempty"`
 	Resource        string `json:"resource"`
 	ResourceID      string `json:"resource_id"`
 	Action          string `json:"action"`
@@ -196,6 +197,7 @@ type RuleGrantInput struct {
 
 type RuleOverrideInput struct {
 	RuleDelivery
+	RequestID       string `json:"request_id,omitempty"`
 	Project         string `json:"project"`
 	RepositoryID    string `json:"repository_id,omitempty"`
 	LogicalPath     string `json:"logical_path"`

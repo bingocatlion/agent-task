@@ -6525,3 +6525,18 @@ DMG SHA-256 为 `2e89dfc1313237a93a6c80f4a4bbb686f8dea09bd3792e75f68f2a452c2033e
 SQLite 与 MongoDB 双 Hub 共享存储合同各通过 7 项，0 失败，0 跳过。SQLite 另通过接写切换、入口和独立凭证回归。MongoDB 复验三成员 TLS 主节点丢失后重新接写。跨主机故障域与容量仍由 6.1 和 6.5 验收。
 
 Go 全量测试与竞态检测、构建、静态检查和 OpenSpec 严格校验均通过。
+
+## MongoDB 与 PostgreSQL Runner 终态证据往返验收
+
+2026-12-06（北京时间）。测试使用 MongoDB 8.0.32 同机三成员 TLS 副本集与 PostgreSQL 16.15 TLS。归档传输按原派发坐标保存终态证据 SHA-256。归档遇到摘要与正文不一致时拒绝迁移。没有摘要的历史终态仍可以迁移。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| MongoDB → PostgreSQL | 激活后按原派发键、运行 ID 和证据重放。改动证据返回 `CONFLICT`，只读核对项目快照一致。 |
+| PostgreSQL → MongoDB | 回迁目标激活后重复相同断言。原控制回执、取消回执和再冻结归档通过复验。 |
+| SQL 055 冻结来源升级到 056 | 保留既有迁移账本和来源校验值，沿用原目标就绪回执并完成封存、激活。 |
+| 早期 SQL 056 登记的来源校验值 | 用原值核对来源，沿用已就绪目标并成功激活。 |
+
+当前版本及两次历史来源演练的双 Hub 存储合同各通过 7 项，0 失败，0 跳过。SQLite 回执跨库保留以及 MongoDB 跨主机故障域和容量继续跟踪。
+
+完整复验从 `e2e/mantis/postgres-schema.sh --mongodb-stage` 启动。历史来源通过 `MANTIS_MONGO_RETURN_SEAL_PREVIOUS_HUB` 选择对应构建。Go 全量测试、竞态检测、构建、静态检查和 OpenSpec 严格校验通过。

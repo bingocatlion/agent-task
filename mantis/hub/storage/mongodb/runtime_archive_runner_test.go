@@ -28,8 +28,9 @@ func TestMongoRuntimeArchiveProjectsSettledRunnerState(t *testing.T) {
 		Target: &binding, RunID: "original-run"}
 	dispatch.Input = storage.RunnerDispatchInput(ref, dispatch.TaskID, dispatch.Attempt, dispatch.Title)
 	dispatch.InputDigest = digestCredential(dispatch.Input)
-	fixture[runnerDispatchCollection] = []any{runnerDispatch{ID: runnerRefID(ref), Value: dispatch, Agent: "builder", CredentialDigest: strings.Repeat("a", 64),
-		Fingerprint: strings.Repeat("b", 64), Generation: 1, Evidence: "Fixture failed"}}
+	original := runnerDispatch{ID: runnerRefID(ref), Value: dispatch, Agent: "builder", CredentialDigest: strings.Repeat("a", 64),
+		Fingerprint: strings.Repeat("b", 64), Generation: 1, Evidence: "Fixture failed", ResultDigest: digestCredential("Fixture failed")}
+	fixture[runnerDispatchCollection] = []any{original}
 	data := encodeRuntimeArchive(t, fixture)
 	image, _, _, err := ProjectCatalogRuntime(t.Context(), bytes.NewReader(data), int64(len(data)), tenant)
 	if err != nil {
@@ -46,6 +47,33 @@ func TestMongoRuntimeArchiveProjectsSettledRunnerState(t *testing.T) {
 		runner.Dispatches[0].RunID != dispatch.RunID || runner.Dispatches[0].LeaseGeneration != 1 {
 		t.Fatal("projection must carry the original disabled policy, request, run, immutable input and retry state")
 	}
+	if runner.Dispatches[0].ResultEvidenceSHA256 != original.ResultDigest {
+		t.Fatalf("projection dropped Runner evidence digest: got %q", runner.Dispatches[0].ResultEvidenceSHA256)
+	}
+
+	t.Run("reject an evidence digest inconsistent with the verified result", func(t *testing.T) {
+		changed := original
+		changed.ResultDigest = digestCredential("Different evidence")
+		fixture[runnerDispatchCollection][0] = changed
+		defer func() { fixture[runnerDispatchCollection][0] = original }()
+		data := encodeRuntimeArchive(t, fixture)
+		_, _, _, err := ProjectCatalogRuntime(t.Context(), bytes.NewReader(data), int64(len(data)), tenant)
+		if err == nil || !strings.Contains(err.Error(), "invalid Runner dispatch or immutable input") {
+			t.Fatalf("preflight must reject an inconsistent result digest, got %v", err)
+		}
+	})
+
+	t.Run("legacy Runner history carries no fabricated digest", func(t *testing.T) {
+		legacy := original
+		legacy.ResultDigest = ""
+		fixture[runnerDispatchCollection][0] = legacy
+		defer func() { fixture[runnerDispatchCollection][0] = original }()
+		data := encodeRuntimeArchive(t, fixture)
+		image, _, _, err := ProjectCatalogRuntime(t.Context(), bytes.NewReader(data), int64(len(data)), tenant)
+		if err != nil || len(image.Runner.Dispatches) != 1 || image.Runner.Dispatches[0].ResultEvidenceSHA256 != "" {
+			t.Fatalf("legacy result unexpectedly changed during projection: %v", err)
+		}
+	})
 
 	t.Run("reject changed pinned input", func(t *testing.T) {
 		changed := fixture[runnerDispatchCollection][0].(runnerDispatch)
@@ -57,8 +85,7 @@ func TestMongoRuntimeArchiveProjectsSettledRunnerState(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "invalid Runner dispatch or immutable input") {
 			t.Fatalf("preflight must reject a changed execution input with a matching digest, got %v", err)
 		}
-		fixture[runnerDispatchCollection][0] = runnerDispatch{ID: runnerRefID(ref), Value: dispatch, Agent: "builder",
-			CredentialDigest: strings.Repeat("a", 64), Fingerprint: strings.Repeat("b", 64), Generation: 1, Evidence: "Fixture failed"}
+		fixture[runnerDispatchCollection][0] = original
 	})
 
 	t.Run("report a manually reblocked task without the native retry marker", func(t *testing.T) {

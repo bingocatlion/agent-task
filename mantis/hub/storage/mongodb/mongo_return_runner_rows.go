@@ -107,7 +107,8 @@ func groupMongoReturnRunnerDispatches(archive *mongoArchiveRows, source []storag
 		}
 		seen[id] = true
 		grouped[task] = append(grouped[task], runnerDispatch{ID: id, Value: item.Dispatch, Agent: item.AgentID,
-			CredentialDigest: item.CredentialDigest, Fingerprint: item.Fingerprint, Generation: item.LeaseGeneration, AutoPolicyVersion: item.PolicyVersion})
+			CredentialDigest: item.CredentialDigest, Fingerprint: item.Fingerprint, Generation: item.LeaseGeneration,
+			AutoPolicyVersion: item.PolicyVersion, ResultDigest: item.ResultEvidenceSHA256})
 	}
 	return grouped, nil
 }
@@ -129,6 +130,9 @@ func projectMongoReturnRunnerTask(documents map[string][]any, archive *mongoArch
 			return task, fault("SOURCE_MISMATCH", "The PostgreSQL return Runner result does not match its attempt and author.")
 		}
 		row.Evidence = notes[i].Body
+		if row.ResultDigest != "" && row.ResultDigest != digestCredential(row.Evidence) {
+			return task, fault("SOURCE_MISMATCH", "The PostgreSQL return Runner evidence does not match its original digest.")
+		}
 		archive.runnerDispatches[row.ID] = row
 		documents[runnerDispatchCollection] = append(documents[runnerDispatchCollection], row)
 	}

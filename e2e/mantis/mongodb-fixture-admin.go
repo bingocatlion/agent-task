@@ -22,6 +22,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
 	"mantis.local/mantis/hub/storage"
 	storageMongo "mantis.local/mantis/hub/storage/mongodb"
+	storagePostgres "mantis.local/mantis/hub/storage/postgres"
 )
 
 func connection(uri string) *mongo.Client {
@@ -152,6 +153,8 @@ func main() {
 		flipReturnRegistration(ctx, replica)
 	case "verify-fixture-mongo-return-runner":
 		verifyReturnRunner(ctx, replica)
+	case "verify-fixture-runner-terminal-replay":
+		verifyRunnerTerminalReplay(ctx)
 	case "flip-fixture-mongo-return-runner":
 		flipReturnRunner(ctx, replica)
 	case "fail-fixture-mongo-activation-insert", "clear-fixture-mongo-activation-insert":
@@ -608,6 +611,49 @@ func flipReturnReceiptBody(ctx context.Context, db *mongo.Database, tenant strin
 }
 
 const returnRunnerFixtureProject = "postgres-native-runner"
+
+func verifyRunnerTerminalReplay(ctx context.Context) {
+	var observer storage.RunnerExecutions
+	if dsn := os.Getenv("MANTIS_FIXTURE_RUNNER_POSTGRES_DSN"); dsn != "" {
+		target, err := url.Parse(dsn)
+		if err != nil || target.Hostname() != "127.0.0.1" || target.Path != "/mantis_test_mongo_return_seal" ||
+			target.Query().Get("sslmode") != "verify-full" {
+			panic("terminal replay requires the isolated PostgreSQL TLS fixture")
+		}
+		store, err := storagePostgres.Open(ctx, dsn, storagePostgres.Options{})
+		if err != nil {
+			panic(err)
+		}
+		defer func() { _ = store.Close() }()
+		observer = store
+	} else {
+		database := os.Getenv("MANTIS_FIXTURE_RETURN_DB")
+		if database != "mantis_return_seal_a" && database != "mantis_return_seal_b" {
+			panic("terminal replay requires an isolated activated MongoDB fixture")
+		}
+		store, err := storageMongo.Open(ctx, os.Getenv("MANTIS_MONGODB_URI"), database)
+		if err != nil {
+			panic(err)
+		}
+		defer func() { _ = store.Close(context.Background()) }()
+		observer = store
+	}
+	ref := storage.RunnerDispatchRef{ProjectKey: storage.ProjectKey{Tenant: "postgres-return-seal", Project: "return-settled-runner"},
+		RequestID: "runner-success"}
+	input := storage.RunnerObservation{Status: "succeeded", RunID: os.Getenv("MANTIS_FIXTURE_RUNNER_RESULT_ID"),
+		Evidence: os.Getenv("MANTIS_FIXTURE_RUNNER_RESULT_EVIDENCE")}
+	replay, err := observer.ObserveRunnerDispatch(ctx, ref, "fixture_replay", input)
+	if err != nil || replay.Status != input.Status || replay.RunID != input.RunID || replay.Key != os.Getenv("MANTIS_FIXTURE_RUNNER_RESULT_KEY") {
+		panic(fmt.Errorf("terminal replay did not return the original dispatch: %w", err))
+	}
+	input.Evidence += "\nChanged fixture evidence"
+	_, err = observer.ObserveRunnerDispatch(ctx, ref, "fixture_replay", input)
+	var conflict *storage.TaskClaimError
+	if !errors.As(err, &conflict) || conflict.Code != "CONFLICT" {
+		panic(fmt.Errorf("changed terminal evidence did not conflict: %w", err))
+	}
+	fmt.Println("original terminal replay accepted and changed evidence rejected")
+}
 
 func verifyReturnRunner(ctx context.Context, client *mongo.Client) {
 	database := os.Getenv("MANTIS_FIXTURE_RETURN_DB")

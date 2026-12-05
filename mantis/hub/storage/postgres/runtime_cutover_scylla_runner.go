@@ -2,6 +2,8 @@
 package postgres
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 
@@ -13,6 +15,7 @@ func runtimeStageRunner(image storage.RuntimeArchive) ([]storage.CutoverTable, e
 		return nil, nil
 	}
 	var bindings, policies, dispatches [][]any
+	var hasResultEvidence bool
 	for _, row := range image.Runner.Bindings {
 		bindings = append(bindings, []any{image.Tenant, row.Project, row.ID, row.BaseURL, row.PlatformProject,
 			row.WorkflowID, row.RunnerID, row.Enabled, row.Version})
@@ -29,13 +32,30 @@ func runtimeStageRunner(image storage.RuntimeArchive) ([]storage.CutoverTable, e
 		if err != nil {
 			return nil, err
 		}
+		var digest []byte
+		if row.ResultEvidenceSHA256 != "" {
+			digest, err = hex.DecodeString(row.ResultEvidenceSHA256)
+			if err != nil || len(digest) != sha256.Size {
+				return nil, errors.New("Runner transfer requires a valid terminal evidence digest")
+			}
+			hasResultEvidence = true
+		}
 		dispatches = append(dispatches, []any{image.Tenant, row.Project, row.RequestID, row.TaskID, row.Attempt, row.LeaseGeneration,
 			row.AgentID, row.CredentialDigest, row.Fingerprint, row.Key, target, row.Input, row.InputDigest, row.RunID, row.Status,
-			row.CancelRequested, row.Automatic, row.PolicyVersion})
+			row.CancelRequested, row.Automatic, row.PolicyVersion, digest})
+	}
+	columns := "project_id request_id task_id attempt lease_generation agent_id credential_digest fingerprint dispatch_key target execution_input input_digest run_id status cancel_requested automatic auto_policy_version"
+	// Keep the original signed projection for archives without result digests.
+	if hasResultEvidence {
+		columns += " result_evidence_sha256"
+	} else {
+		for i := range dispatches {
+			dispatches[i] = dispatches[i][:len(dispatches[i])-1]
+		}
 	}
 	return []storage.CutoverTable{
 		scyllaStageTable("runner_bindings", "project_id id base_url platform_project workflow_id runner_id enabled version", bindings),
 		scyllaStageTable("runner_auto_policies", "project_id binding_id binding_version agent_id enabled version", policies),
-		scyllaStageTable("runner_dispatches", "project_id request_id task_id attempt lease_generation agent_id credential_digest fingerprint dispatch_key target execution_input input_digest run_id status cancel_requested automatic auto_policy_version", dispatches),
+		scyllaStageTable("runner_dispatches", columns, dispatches),
 	}, nil
 }

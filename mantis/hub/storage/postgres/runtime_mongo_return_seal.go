@@ -40,7 +40,7 @@ func (s *Schema) SealMongoReturn(ctx context.Context, expected storage.CutoverRe
 		if err := lockReturnBusinessWrites(ctx, tx, true); err != nil {
 			return err
 		}
-		source, err := s.inspectMongoReturnSource(ctx, tx, expected, owner)
+		source, err := s.inspectMongoReturnSnapshot(ctx, tx, expected, owner, sourceDigest, nil)
 		if err != nil {
 			return err
 		}

@@ -84,7 +84,7 @@ func (s *Schema) readMongoReturnSnapshot(ctx context.Context, expected storage.C
 	}
 	err := s.withGraphMaintenanceConnection(ctx, false, func(conn *pgx.Conn) error {
 		return pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-			report, err := s.inspectMongoReturnSnapshot(ctx, tx, expected, owner, seal)
+			report, err := s.inspectMongoReturnSnapshot(ctx, tx, expected, owner, expectedDigest, seal)
 			if err != nil {
 				return err
 			}
@@ -97,11 +97,7 @@ func (s *Schema) readMongoReturnSnapshot(ctx context.Context, expected storage.C
 	return cutoverDatabaseError(err)
 }
 
-func (s *Schema) inspectMongoReturnSource(ctx context.Context, tx pgx.Tx, expected storage.CutoverReturn, owner string) (storage.MongoReturnSource, error) {
-	return s.inspectMongoReturnSnapshot(ctx, tx, expected, owner, nil)
-}
-
-func (s *Schema) inspectMongoReturnSnapshot(ctx context.Context, tx pgx.Tx, expected storage.CutoverReturn, owner string,
+func (s *Schema) inspectMongoReturnSnapshot(ctx context.Context, tx pgx.Tx, expected storage.CutoverReturn, owner, expectedDigest string,
 	seal *storage.ReturnSeal) (storage.MongoReturnSource, error) {
 	var report storage.MongoReturnSource
 	status, err := s.inspect(ctx, tx)
@@ -147,7 +143,7 @@ func (s *Schema) inspectMongoReturnSnapshot(ctx context.Context, tx pgx.Tx, expe
 	}
 	report = storage.MongoReturnSource{Format: storage.MongoReturnSourceFormat, SchemaVersion: status.Version,
 		PostgresReturn: *frozen, MongoSeal: *stage.MongoSeal, GraphObjects: len(graphs)}
-	return fingerprintMongoReturnRows(ctx, tx, report)
+	return fingerprintMongoReturnRows(ctx, tx, report, expectedDigest)
 }
 
 type mongoReturnRelationDigest struct {
@@ -156,13 +152,34 @@ type mongoReturnRelationDigest struct {
 	SHA256 string `json:"sha256"`
 }
 
-func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.MongoReturnSource) (storage.MongoReturnSource, error) {
+func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.MongoReturnSource, expectedDigest string) (storage.MongoReturnSource, error) {
 	// Normalization is scoped to this read-only transaction. Byte order, rather
 	// than the source's collation or heap order, defines the row sequence.
 	if _, err := tx.Exec(ctx, `SELECT set_config('TimeZone','UTC',true), set_config('DateStyle','ISO, YMD',true),
 		set_config('IntervalStyle','iso_8601',true), set_config('bytea_output','hex',true), set_config('extra_float_digits','3',true)`); err != nil {
 		return report, err
 	}
+	var omitRunnerEvidence bool
+	if report.SchemaVersion >= runnerTerminalEvidenceVersion {
+		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM mantis.runner_dispatches WHERE result_evidence_sha256 IS NOT NULL)`).
+			Scan(&omitRunnerEvidence); err != nil {
+			return report, err
+		}
+	}
+	result, err := calculateMongoReturnFingerprint(ctx, tx, report, omitRunnerEvidence, false)
+	if err != nil || report.SchemaVersion != runnerTerminalEvidenceVersion || expectedDigest == "" || result.SourceSHA256 == expectedDigest {
+		return result, err
+	}
+	// Accept a pinned fingerprint produced before SQL 056 normalized its
+	// schema metadata and absent Runner evidence.
+	legacy, err := calculateMongoReturnFingerprint(ctx, tx, report, false, true)
+	if err != nil || legacy.SourceSHA256 == expectedDigest {
+		return legacy, err
+	}
+	return result, nil
+}
+
+func calculateMongoReturnFingerprint(ctx context.Context, tx pgx.Tx, report storage.MongoReturnSource, omitRunnerEvidence, legacyMetadata bool) (storage.MongoReturnSource, error) {
 	names, err := cutoverRelationNames(ctx, tx)
 	if err != nil {
 		return report, err
@@ -170,6 +187,9 @@ func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.M
 	whole := sha256.New()
 	encoder := json.NewEncoder(whole)
 	metadata := mongoReturnFingerprintMetadata(report)
+	if omitRunnerEvidence {
+		metadata.SchemaVersion = legacyRuleReceiptVersion
+	}
 	if report.SchemaVersion >= legacyRuleReceiptVersion {
 		var hasReceipts bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.legacy_rule_publish_receipts)`).Scan(&hasReceipts); err != nil {
@@ -177,7 +197,9 @@ func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.M
 		}
 		if !hasReceipts {
 			names = slices.DeleteFunc(names, func(name string) bool { return name == "legacy_rule_publish_receipts" })
-			metadata.SchemaVersion = ruleCatalogReceiptVersion
+			if metadata.SchemaVersion == legacyRuleReceiptVersion || legacyMetadata {
+				metadata.SchemaVersion = ruleCatalogReceiptVersion
+			}
 		}
 	}
 	if report.SchemaVersion >= ruleCatalogReceiptVersion {
@@ -198,7 +220,7 @@ func fingerprintMongoReturnRows(ctx context.Context, tx pgx.Tx, report storage.M
 	}
 	report.Rows = make(map[string]int64, len(names))
 	for _, name := range names {
-		relation, err := fingerprintMongoReturnRelation(ctx, tx, name)
+		relation, err := fingerprintMongoReturnRelation(ctx, tx, name, omitRunnerEvidence && name == "runner_dispatches")
 		if err != nil {
 			return report, err
 		}
@@ -219,10 +241,14 @@ func mongoReturnFingerprintMetadata(report storage.MongoReturnSource) storage.Mo
 	return report
 }
 
-func fingerprintMongoReturnRelation(ctx context.Context, tx pgx.Tx, name string) (mongoReturnRelationDigest, error) {
+func fingerprintMongoReturnRelation(ctx context.Context, tx pgx.Tx, name string, omitRunnerEvidence bool) (mongoReturnRelationDigest, error) {
 	summary := mongoReturnRelationDigest{Name: name}
 	relation := pgx.Identifier{"mantis", name}.Sanitize()
-	rows, err := tx.Query(ctx, `SELECT to_jsonb(source_row)::text COLLATE "C" FROM `+relation+` AS source_row ORDER BY 1`)
+	record := `to_jsonb(source_row)`
+	if omitRunnerEvidence {
+		record = `(to_jsonb(source_row) - 'result_evidence_sha256')`
+	}
+	rows, err := tx.Query(ctx, `SELECT `+record+`::text COLLATE "C" FROM `+relation+` AS source_row ORDER BY 1`)
 	if err != nil {
 		return summary, err
 	}

@@ -16,6 +16,7 @@ import {seedRunnerCutover, startRunnerCutoverPlatform, verifyRunnerCutover} from
 assert.equal(process.argv.length, 4, 'Usage: node e2e/mantis/mongodb-tls-fault.mjs <mongod> <mantis-hub>')
 const [embedded, binary] = process.argv.slice(2).map(path => resolve(path))
 const root = fileURLToPath(new URL('../../', import.meta.url))
+const expectedPostgresVersion = readdirSync(join(root, 'mantis/hub/storage/postgres/migrations')).filter(name => /^\d{3}_.+\.sql$/.test(name)).length
 const childProcesses = []
 const work = mkdtempSync(join(tmpdir(), 'mantis-mongodb-tls-'))
 const onlyChecklist = process.env.MANTIS_MONGO_CHECKLIST_ONLY === '1'
@@ -1348,7 +1349,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const stage = run(['db-mongo-stage', ...base])
     if (priorVersion) {
       const upgraded = run(['db-status', '-driver', 'postgres'])
-      assert.equal(upgraded.version, 55)
+      assert.equal(upgraded.version, expectedPostgresVersion)
       assert.deepEqual(upgraded.history.slice(0, priorVersion.version), priorVersion.history)
       assert.equal(stage.target_id, priorStage.target_id)
       assert.equal(stage.source_sha256, priorStage.source_sha256)
@@ -2197,7 +2198,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const inspect = (flags = inspectReturn, options = winnerOptions) => JSON.parse(execFileSync(binary, flags, options))
     const returnSource = inspect()
     assert.equal(returnSource.format, 'mantis-mongo-return-source/v1')
-    assert.equal(returnSource.schema_version, 55)
+    assert.equal(returnSource.schema_version, expectedPostgresVersion)
     assert.deepEqual(returnSource.postgres_return, returnFrozen.postgres_return)
     assert.deepEqual(returnSource.mongo_seal, seal)
     assert.ok(returnSource.rows.tasks > 0)
@@ -3681,6 +3682,15 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const mongoFilePin = previous ? null : await seedFilePin(source, 'mongo-source')
     const controlProject = 'return-settled-runner'
     let sourceControl, sourceCancellation, sourceCancellationReceipt
+    const replayRunnerTerminal = backend => {
+      const originalDispatch = sourceControl.succeeded
+      const replay = fixtureAdmin('verify-fixture-runner-terminal-replay', {
+        ...backend, MANTIS_FIXTURE_RUNNER_RESULT_ID: originalDispatch.result.run_id,
+        MANTIS_FIXTURE_RUNNER_RESULT_KEY: originalDispatch.result.dispatch_key,
+        MANTIS_FIXTURE_RUNNER_RESULT_EVIDENCE: sourceControl.succeededView.dispatch.evidence,
+      })
+      assert.equal(replay.trim(), 'original terminal replay accepted and changed evidence rejected')
+    }
     if (transferPlatform) {
       await api(source, '/projects', owner, {id: controlProject})
       sourceControl = await seedRunnerCutover(api, source, owner, controlProject, transferPlatform, true)
@@ -3712,6 +3722,9 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const postgres = await boot('audit', tenant, 'postgres', config, previous)
     let pgControl, pgControlReceipt, pgCancellation, pgCancellationReceipt
     if (sourceControl) {
+      const before = await api(postgres, `/projects/${controlProject}/snapshot`, owner)
+      replayRunnerTerminal({MANTIS_FIXTURE_RUNNER_POSTGRES_DSN: config.MANTIS_POSTGRES_DSN})
+      assert.deepEqual(await api(postgres, `/projects/${controlProject}/snapshot`, owner), before)
       assert.deepEqual(await api(postgres, '/dispatches/reconcile', owner, sourceControl.control), sourceControl.originalRetry)
       pgControl = {project: controlProject, request_id: sourceControl.failed.input.request_id, action: 'retry',
         control_request_id: 'confirmed-retry-on-postgres'}
@@ -3731,7 +3744,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const priorCatalogInput = previousPostgresVersion >= 54 ?
       {slug: 'catalog-with-frozen-receipt', name: 'Catalog with frozen receipt', request_id: 'catalog-before-legacy-upgrade'} : null
     const priorCatalog = priorCatalogInput ? await api(postgres, '/rule-sets', owner, priorCatalogInput) : null
-    const priorLiteralInput = previousPostgresVersion === 55 ?
+    const priorLiteralInput = previousPostgresVersion >= 55 ?
       {slug: 'legacy-with-frozen-receipt', body: 'Keep an existing literal receipt.', request_id: 'legacy-before-runner-receipts'} : null
     const priorLiteral = priorLiteralInput ? await api(postgres, '/rules', owner, priorLiteralInput) : null
     const nativeInviteInput = {project, scope: 'read', request_id: 'return-seal-native-enrollment'}
@@ -3791,13 +3804,14 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     })
     if (previous) {
       const oldStatus = run(['db-status', '-driver', 'postgres'], config, previous)
-      assert.ok([52, 53, 54, 55].includes(oldStatus.version))
+      assert.ok([52, 53, 54, 55, 56].includes(oldStatus.version))
       assert.equal(oldStatus.version, original.schema_version)
       call(['init', '-driver', 'postgres'])
       const upgraded = run(['db-status', '-driver', 'postgres'])
-      assert.equal(upgraded.version, 55)
+      assert.equal(upgraded.version, expectedPostgresVersion)
       assert.deepEqual(upgraded.history.slice(0, oldStatus.version), oldStatus.history)
-      assert.deepEqual(run(inspect), {...original, schema_version: 55})
+      const verifySource = oldStatus.version === 56 ? [...inspect, '-expected-sha256', original.source_sha256] : inspect
+      assert.deepEqual(run(verifySource), {...original, schema_version: expectedPostgresVersion})
       for (const [index, target] of targets.entries()) {
         assert.equal(readyReports[index].schema_version, oldStatus.version === 52 ? 29 : 30)
         call(['init', '-driver', 'mongodb'], target)
@@ -3886,6 +3900,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (sourceControl) {
       const snapshot = `/projects/${controlProject}/snapshot`
       const before = await api(hub, snapshot, owner)
+      replayRunnerTerminal({MANTIS_FIXTURE_RETURN_DB: target.MANTIS_MONGODB_DATABASE})
       assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, sourceControl.control), sourceControl.originalRetry)
       assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, pgControl), pgControlReceipt)
       assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, sourceCancellation), sourceCancellationReceipt)
@@ -3893,6 +3908,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal((await api(hub, '/dispatches/reconcile', owner, {...pgControl, action: 'release'}, 409)).code, 'CONFLICT')
       assert.deepEqual(await api(hub, snapshot, owner), before)
       transferPlatform.close()
+      console.log('MongoDB and PostgreSQL preserved the Runner terminal evidence digest through both activated transfers')
       console.log('MongoDB and PostgreSQL replayed both settled Runner retry receipts after activated return')
       console.log('MongoDB and PostgreSQL replayed both Runner cancellation receipts after activated return')
     }
@@ -3978,7 +3994,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       JSON.stringify({write_epoch: active.write_epoch, open_lanes: 9, restored_fenced_lanes: 9, original_create_replayed: true, receipt_rollback_verified: true, next_archive_verified: true,
         source_digest_preserved: Boolean(previous), target_digest_preserved: Boolean(previous)}))
     console.log('PostgreSQL MongoDB return seal verified one original destination, rollback, exact replay and fenced restore',
-      JSON.stringify({competing_targets: 2, sealed: 1, source_schema: 55, preserved_pre_upgrade_digest: Boolean(previous),
+      JSON.stringify({competing_targets: 2, sealed: 1, source_schema: run(['db-status', '-driver', 'postgres']).version, preserved_pre_upgrade_digest: Boolean(previous),
         target_sha256: sealed.return_seal.target_sha256}))
   }
 

@@ -47,6 +47,7 @@
   - ScyllaDB 的 Runner 终态回传在提交前断连时返回 `COMMIT_UNKNOWN`。提交后断连且租户根已推进时，按派发键、运行 ID、终态和证据确认原结果。同键改变证据返回冲突。见 [Runner 终态回传对账](acceptance.md#scylladb-runner-终态回传断连对账)。
   - PostgreSQL SQL 056 将 Runner 终态的证据摘要绑定到原派发。提交应答丢失后，另一数据库事务核对运行 ID、状态和摘要。改换证据返回 `CONFLICT`。见 [PostgreSQL Runner 终态断连复验](acceptance.md#postgresql-runner-终态断连复验)。
   - SQLite 与 MongoDB 按原派发、运行 ID、终态和证据摘要恢复已提交的 Runner 结果。真库复验提交前未知、提交后应答丢失及同一运行异参拒绝。见 [SQLite 与 MongoDB Runner 终态断连复验](acceptance.md#sqlite-与-mongodb-runner-终态断连复验)。
+  - MongoDB 与 PostgreSQL 往返归档按原派发携带已验证的证据摘要。两个目标激活后可重放原证据，变更证据返回 `CONFLICT`。见 [Runner 终态证据往返验收](acceptance.md#mongodb-与-postgresql-runner-终态证据往返验收)。
   - ScyllaDB Runner 出站认领和释放在提交应答丢失后只读确认原租约。取消、到期和被接手的场景验证旧认领无法启动执行或提交结果。见 [Runner 出站租约断连复验](acceptance.md#scylladb-runner-出站租约断连复验)。
   - ScyllaDB Runner 的待确认和运行中状态按本次轮询标记对账。已提交时从当前根确认同一运行。另一轮结果覆盖原标记时保留 `COMMIT_UNKNOWN`。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - OpenSpec 分段上传与预览在 SQLite 提交断连时返回 `COMMIT_UNKNOWN`。真实 CLI 以相同参数跨 Hub 重试暂存创建、单文件上传、预览和发布，恢复一个计划版本。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。
@@ -452,6 +453,7 @@
   - BSON 024 增加精确授权坐标、版本和当前凭证索引。模拟从 023 已确认、024 已准备状态续跑，保留原校验和及重复只读审计。见 [MongoDB Planner 规则委托](acceptance.md#mongodb-planner-规则委托)。
   - BSON 025 增加工作区规则回执及项目与主体目录索引，从 024 已确认、025 已准备状态模拟续跑。见 [MongoDB 工作区规则回执](acceptance.md#mongodb-工作区规则回执)。
 - [ ] 6.5 跑真库合同与迁移往返。通过单独标记的多成员拓扑和负载后再声明支持。
+  - MongoDB 三成员 TLS 与 PostgreSQL TLS 复验 Runner 证据双向接写。SQL 055 冻结来源升级与早期 SQL 056 固定来源指纹也完成封存、激活复验。跨主机故障域与容量继续验收。见 [Runner 终态证据往返验收](acceptance.md#mongodb-与-postgresql-runner-终态证据往返验收)。
   - MongoDB 8.0.32 同机三成员 TLS 与 PostgreSQL SQL 055 复验往返，回迁恢复 11 项原生 PostgreSQL 任务响应。失去主节点后双 Hub 合同 7 项通过。团队跨主机拓扑与目标负载继续验收。见 [送审交接批次复验](acceptance.md#postgresql-送审交接批次复验)。
   - MongoDB 8.0.32 同机三成员 TLS 真库复验组合知识清理的中断、跨实例结算及离线回执。跨主机共享存储与容量继续验收。见 [MongoDB 图谱存储离线时的原回执](acceptance.md#mongodb-图谱存储离线时的原回执)。
   - PostgreSQL 原生命令在 BSON 030 可写目标重放，17 条响应一致，18 条异参请求被拒绝。旧租约和已删除记忆保持失效。核对项目游标、任务快照、待回写队列和再次导出的任务数。其余接写用例和跨主机负载仍需验收。见 [MongoDB 接写后命令重放](acceptance.md#mongodb-接写后命令重放)。

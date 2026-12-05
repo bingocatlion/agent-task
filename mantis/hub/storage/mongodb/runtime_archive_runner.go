@@ -144,9 +144,10 @@ func (rows *mongoArchiveRows) validArchivedRunnerDispatch(row runnerDispatch, ta
 		}
 	}
 	if d.Terminal() {
-		return row.Work == nil && (identifier.MatchString(d.RunID) || (d.RunID == "" && d.Status == "cancelled" && d.CancelRequested))
+		return row.Work == nil && (row.ResultDigest == "" || row.ResultDigest == digestCredential(row.Evidence)) &&
+			(identifier.MatchString(d.RunID) || (d.RunID == "" && d.Status == "cancelled" && d.CancelRequested))
 	}
-	return !d.ReleasePending && row.Evidence == "" && row.Work != nil && !row.Work.Until.IsZero() &&
+	return !d.ReleasePending && row.Evidence == "" && row.ResultDigest == "" && row.Work != nil && !row.Work.Until.IsZero() &&
 		(row.Work.ClaimDigest == "" || storage.ValidSHA256(row.Work.ClaimDigest)) &&
 		((d.Status == "running" && identifier.MatchString(d.RunID)) || ((d.Status == "submitting" || d.Status == "unresolved") && d.RunID == ""))
 }
@@ -203,7 +204,8 @@ func (rows *mongoArchiveRows) projectRunnerTask(image *storage.RuntimeArchiveRun
 			continue
 		}
 		image.Dispatches = append(image.Dispatches, storage.RuntimeArchiveRunnerDispatch{RunnerDispatchRef: archiveRunnerRef(run.ID), Dispatch: d,
-			AgentID: run.Agent, Fingerprint: run.Fingerprint, CredentialDigest: run.CredentialDigest, LeaseGeneration: run.Generation, PolicyVersion: run.AutoPolicyVersion})
+			AgentID: run.Agent, Fingerprint: run.Fingerprint, CredentialDigest: run.CredentialDigest, LeaseGeneration: run.Generation,
+			PolicyVersion: run.AutoPolicyVersion, ResultEvidenceSHA256: run.ResultDigest})
 	}
 	if observed != len(notes) {
 		return errors.New("MongoDB archive Runner timeline is missing its original dispatch")

@@ -302,6 +302,7 @@ type RuntimeArchiveRunnerDispatch struct {
 	AgentID, Fingerprint           string
 	CredentialDigest               string `json:"-"`
 	LeaseGeneration, PolicyVersion int64
+	ResultEvidenceSHA256           string `json:"-"`
 }
 
 // RuntimeArchiveCommandReceipt contains the original response for a native command.

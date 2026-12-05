@@ -24,7 +24,8 @@ func readMongoReturnRunner(ctx context.Context, tx pgx.Tx, tenant string) (stora
 		return out, err
 	}
 	out.Dispatches, err = collectMongoReturnRows(ctx, tx, tenant, `SELECT project_id,request_id,task_id,attempt,lease_generation,agent_id,credential_digest,
-		fingerprint,COALESCE(dispatch_key,''),target,execution_input,input_digest,run_id,status,release_pending,cancel_requested,automatic,auto_policy_version
+		fingerprint,COALESCE(dispatch_key,''),target,execution_input,input_digest,run_id,status,release_pending,cancel_requested,automatic,auto_policy_version,
+		COALESCE(encode(result_evidence_sha256,'hex'),'')
 		FROM mantis.runner_dispatches WHERE tenant_id=$1 ORDER BY project_id COLLATE "C",request_id COLLATE "C"`,
 		func(row pgx.CollectableRow) (storage.RuntimeArchiveRunnerDispatch, error) {
 			return decodeMongoReturnRunnerDispatch(row, tenant)
@@ -38,7 +39,7 @@ func decodeMongoReturnRunnerDispatch(row pgx.CollectableRow, tenant string) (sto
 	var target []byte
 	err := row.Scan(&out.Project, &out.RequestID, &out.TaskID, &out.Attempt, &out.LeaseGeneration, &out.AgentID, &out.CredentialDigest,
 		&out.Fingerprint, &out.Key, &target, &out.Input, &out.InputDigest, &out.RunID, &out.Status, &out.ReleasePending,
-		&out.CancelRequested, &out.Automatic, &out.PolicyVersion)
+		&out.CancelRequested, &out.Automatic, &out.PolicyVersion, &out.ResultEvidenceSHA256)
 	if err != nil {
 		return out, err
 	}

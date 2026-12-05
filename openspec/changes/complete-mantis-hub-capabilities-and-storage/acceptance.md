@@ -6124,3 +6124,18 @@ DMG SHA-256 为 `3a10261cc70a372294253853bcde9bfbefee8affbaf6d8a05e25944d656f0c1
 四轮各由 20 个 Agent 经两个独立 Hub 提交 80 笔。各轮直接确认、持久任务及对端重放均为 80，七项共享 HTTP 合同通过、0 失败、0 跳过。计数来自三个协调器的采样窗口。配对 CAS 写入分别减少 698 和 954 次，约 17% 和 22%。采用合批以减少协调器写入。两轮 p95 一降一升，仍高于 50 ms。生产跨主机拓扑与热点容量门禁继续跟踪。
 
 复验入口为 `TestLiveScyllaTenantConditionalNodeBatchRetainsExistingIncarnations` 和 `e2e/mantis/scylladb-team-atomicity.sh --compare-hotspot <基线构建> <报告目录>`。基线二进制 SHA-256 为 `6a73cde6cadec28be867349704f42d87ee4110212353e404a09d674a29fc093e`，候选为 `71602ee27fb3db1a0c1e1abb691da53bdfc8c2d5facb8d46f1c8375ac93b1522`。
+
+## 浏览器登录重叠与万任务看板复验
+
+2026-12-06（北京时间）。Chromium 回归主动挂起身份响应。基线在项目列表到达后仍等待身份响应，回归断言失败。候选由项目列表触发首份看板快照请求，页面等待登录成功后才显示卡片，首份快照只请求一次。双 Hub 浏览器回归通过实时刷新、权限撤销、离线恢复、看板筛选、排序和审计。使用同一提交重新编译 SDK 后，前端类型检查和生产构建通过。
+
+两组分别使用同机三成员 ScyllaDB 2025.1.17、CQL 004、TLS、RF3，Hub 二进制 SHA-256 同为 `ef5dcfb1aa92f85880afbd22f313f6f72f9c3518cdbb9308c25bfb5b77a93e5b`。每组真库包含 8,000 个已完成任务和 2,000 个待办任务。分别用五个新 Chromium 会话记录点击连接到首批卡片出现的时间。
+
+| 组别 | 五次首屏（ms） | p50（ms） | p95（ms） |
+| --- | --- | ---: | ---: |
+| 基线 | 498、411、412、379、395 | 411 | 498 |
+| 登录和快照重叠 | 422、394、528、446、413 | 422 | 528 |
+
+两组均通过完成列翻页、检索第 8,000 个已完成任务和记录浏览器凭证活动。候选最慢样本的快照为 432 ms，身份和项目列表分别为 39 ms、35 ms。候选留在实验工作树，`man/main` 发布本轮验收记录。500 ms 首屏的稳定性和 50 ms 热点写入门槛继续跟踪。
+
+复验入口为 `e2e/mantis/hub-realtime-ui.mjs` 与 `e2e/mantis/scylladb-team-atomicity.sh --browser-board`。

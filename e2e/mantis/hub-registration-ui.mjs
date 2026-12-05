@@ -258,9 +258,30 @@ try {
   await expect(workplace.getByText('有效', { exact: true })).toBeVisible();
   await expect(workplace.getByText('仅 REST', { exact: true })).toBeVisible();
   assert.ok(!(await inventory.innerText()).includes(independent));
+  const revocationRequests = [];
+  await admin.route(`**/api/hub/v1/agents/${id}/credentials/*?request_id=*`, async route => {
+    const url = new URL(route.request().url());
+    revocationRequests.push(url.searchParams.get('request_id'));
+    if (revocationRequests.length === 1) {
+      const committed = await route.fetch();
+      assert.equal(committed.status(), 200);
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
   await workplace.getByRole('button', { name: '撤销此 Token', exact: true }).click();
-  await inventory.getByRole('button', { name: '确认撤销此 Token', exact: true }).click();
+  const confirmRevocation = inventory.getByRole('button', { name: '确认撤销此 Token', exact: true });
+  await confirmRevocation.click();
+  await expect(confirmRevocation).toBeEnabled();
+  assert.equal((await identify(independent)).status, 401);
+  if (process.env.MANTIS_HUB_CREDENTIAL_RETRY_SCREENSHOT) {
+    await inventory.screenshot({ path: process.env.MANTIS_HUB_CREDENTIAL_RETRY_SCREENSHOT });
+  }
+  await confirmRevocation.click();
   await expect(workplace.getByText('已撤销', { exact: true })).toBeVisible();
+  assert.match(revocationRequests[0], /^[a-f0-9-]{36}$/);
+  assert.deepEqual(revocationRequests, [revocationRequests[0], revocationRequests[0]]);
   assert.equal((await identify(independent)).status, 401);
   assert.equal((await identify(immediate.token)).status, 200);
   const createTask = async (title, key) => {

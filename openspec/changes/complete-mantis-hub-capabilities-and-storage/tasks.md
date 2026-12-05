@@ -48,6 +48,7 @@
   - Agent 凭证续期接入统一回执。验证断连重试、改参冲突、Owner 鉴权、回执写入失败回滚及双向切换。见 [Agent 凭证续期回执](acceptance.md#agent-凭证续期回执)。
   - Agent 主凭证轮换接入加密回执。验证断连恢复、参数冲突、Owner 凭证变更、已失效凭证拒绝取回、写入回滚及跨库重放。见 [Agent 凭证轮换回执](acceptance.md#agent-凭证轮换回执)。
   - 独立 Agent 凭证签发在 REST、MCP、CLI、管理台及两个 SDK 接入稳定请求 ID。真实 SQLite 与 PostgreSQL 验证签发去重、越权和撤销拒绝、审计与回执的原子提交和双向迁移。见 [独立 Agent 凭证签发回执](acceptance.md#独立-agent-凭证签发回执)。
+  - 单枚 Agent 凭证撤销接入 REST、MCP、CLI、管理台及两个 SDK 的稳定 `request_id`。已核对提交确认丢失、同键异参拒绝、越权拒绝及迁移后重放。见 [单枚 Agent 凭证撤销回执](acceptance.md#单枚-agent-凭证撤销回执)。
   - ScyllaDB 接入独立凭证签发、分页和撤销。REST 提交后断开连接，另一 Hub 通过 MCP 恢复原凭证。改参或重放已撤销凭证时返回冲突。见 [ScyllaDB 独立凭证](acceptance.md#scylladb-独立凭证)。
   - ScyllaDB 主凭证轮换与续期使用统一 `request_id`。REST 断线后可经另一 Hub 的 MCP 恢复原轮换结果。真实 ScyllaDB 到 PostgreSQL 切换保留原凭证分类及两类回执。见 [ScyllaDB 主凭证生命周期](acceptance.md#scylladb-主凭证生命周期)。
   - ScyllaDB 自动 Runner 预留在提交结果不确定时按原请求 ID 读取已发布的派发记录。核对原 Agent、策略版本、目标绑定和请求摘要。故障注入复验暂存登记清理争用与提交前无回执两种结果。见 [ScyllaDB 自动派发预留对账](acceptance.md#scylladb-自动派发预留对账)。
@@ -68,6 +69,7 @@
   - 普通文档上传将密文版本、项目事件、适用的租约更新与元数据回执一起提交。PostgreSQL 注入失败后这次上传的文档、事件和回执均为零。见 [文档上传回执](acceptance.md#文档上传回执)。
   - 普通记忆写入将密文版本、事件、检索变更、适用续租与回执一起提交。PostgreSQL 回执写入故障回滚记忆、事件和检索变更。见 [记忆写入回执](acceptance.md#记忆写入回执)。
   - 独立凭证行、项目审计事件和加密签发回执一起提交。PostgreSQL 注入回执约束失败后，凭证及事件回滚。见 [独立 Agent 凭证签发回执](acceptance.md#独立-agent-凭证签发回执)。
+  - 单枚凭证撤销、项目审计和回执一起提交。PostgreSQL 注入回执写入失败后，凭证保持有效且项目事件未增加。见 [单枚 Agent 凭证撤销回执](acceptance.md#单枚-agent-凭证撤销回执)。
   - ScyllaDB 单枚撤销的凭证状态和事件经同一根发布。已暂存的任务命令在根变化后重新核对凭证，拒绝写入。跨库转移保留原撤销时间。见 [ScyllaDB 独立凭证](acceptance.md#scylladb-独立凭证)。
   - ScyllaDB 将主凭证代次、旧代次截止时间、回执及项目审计写入同一根。续期在旧期限前完成提交，重新启用已禁用的身份时阻止旧凭证恢复。见 [ScyllaDB 主凭证生命周期](acceptance.md#scylladb-主凭证生命周期)。
   - SQLite 规则集发布在同一事务冻结可发布的草稿文件、保存请求回执并通知跟随发布的项目。项目事件写入失败时，发布及冻结版本一起回滚。见 [SQLite 规则发布与授权适配](acceptance.md#sqlite-规则发布与授权适配)。

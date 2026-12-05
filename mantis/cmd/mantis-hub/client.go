@@ -146,7 +146,7 @@ func command(ctx context.Context, name string, args []string) error {
 	reviewRevision := flags.Int("expected-submission-revision", 0, "Review the inspected submission revision")
 	reviewRequest := flags.String("review-request-id", "", "Stable request ID for retrying a review")
 	registrationRequest := flags.String("registration-request-id", "", "Stable request ID for retrying a registration submission, decision or claim")
-	credentialRequest := flags.String("credential-request-id", "", "Stable request ID for retrying credential issuance, rotation or renewal")
+	credentialRequest := flags.String("credential-request-id", "", "Stable request ID for retrying credential issuance, rotation, renewal or revocation")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -230,7 +230,11 @@ func command(ctx context.Context, name string, args []string) error {
 		if *credentialID == "" {
 			return errors.New("credential-revoke requires -credential-id")
 		}
-		err = c.call(ctx, http.MethodDelete, "/agents/"+url.PathEscape(*id)+"/credentials/"+url.PathEscape(*credentialID), nil, &result)
+		path := "/agents/" + url.PathEscape(*id) + "/credentials/" + url.PathEscape(*credentialID)
+		if *credentialRequest != "" {
+			path += "?request_id=" + url.QueryEscape(*credentialRequest)
+		}
+		err = c.call(ctx, http.MethodDelete, path, nil, &result)
 	case "project-grant-list":
 		if *id == "" {
 			return errors.New("project-grant-list requires -id")

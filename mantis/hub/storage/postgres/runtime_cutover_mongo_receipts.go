@@ -55,11 +55,18 @@ func mongoStageCredentialReceipts(image storage.RuntimeArchive) (mongoStageProje
 		for _, record := range group {
 			key, receipt := record.CommandKey, record.Receipt
 			if !identifier.MatchString(key.Project) || key.Principal != "@owner" || !identifier.MatchString(key.RequestID) ||
-				!storage.ValidSHA256(receipt.Fingerprint) || receipt.CredentialFingerprint != "" || len(receipt.Body) < 32 {
+				!storage.ValidSHA256(receipt.Fingerprint) || receipt.CredentialFingerprint != "" {
 				return mongoStageProjection{}, errors.New("invalid MongoDB credential receipt in the PostgreSQL staging projection")
 			}
 			switch key.Kind {
 			case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind:
+				if len(receipt.Body) < 32 {
+					return mongoStageProjection{}, errors.New("invalid MongoDB credential receipt body")
+				}
+			case storage.CredentialRevocationKind:
+				if err := storage.ValidateCredentialRevocationReceipt(receipt); err != nil {
+					return mongoStageProjection{}, err
+				}
 			default:
 				return mongoStageProjection{}, errors.New("unsupported MongoDB credential receipt in the PostgreSQL staging projection")
 			}

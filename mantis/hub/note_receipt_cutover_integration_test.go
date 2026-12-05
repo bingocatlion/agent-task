@@ -88,6 +88,14 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil || sourceIssued.Token == "" {
 		t.Fatalf("SQLite credential issuance failed: %v", err)
 	}
+	sourceRevoked, err := live.IssueCredential(ctx, owner, sourceRotationAgent.ID, IssueCredentialInput{Label: "Source obsolete token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sourceRevoke = "source-credential-revocation"
+	if err := live.revokeCredential(ctx, owner, sourceRotationAgent.ID, sourceRevoked.TokenID, sourceRevoke); err != nil {
+		t.Fatal(err)
+	}
 	checkpoint, firstCheckpoint, sourceHeartbeat, firstHeartbeat, workerToken := seedCutoverLeaseCommands(t, live, owner, ownerToken)
 	sourceSchema := sqlite.NewSchema(live.db, nil)
 	phase, err := sourceSchema.Cutover(ctx)
@@ -130,6 +138,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["credential_issuance_receipts"] != 1 {
 		t.Fatalf("missing imported credential issuance receipt: %v", stage.Copied["credential_issuance_receipts"])
 	}
+	if stage.Copied["credential_revocation_receipts"] != 1 {
+		t.Fatalf("missing imported credential revocation receipt: %v", stage.Copied["credential_revocation_receipts"])
+	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +175,12 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	assertCutoverRotation(t, replayedRotation, sourceRotated, err)
 	replayedIssue, err := runtime.IssueCredential(ctx, pgOwner, sourceRotationAgent.ID, sourceIssue)
 	assertCutoverIssuance(t, replayedIssue, sourceIssued, err)
+	if err := runtime.revokeCredential(ctx, pgOwner, sourceRotationAgent.ID, sourceRevoked.TokenID, sourceRevoke); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.revokeCredential(ctx, pgOwner, sourceRotationAgent.ID, sourceIssued.TokenID, sourceRevoke); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("PostgreSQL did not preserve the SQLite request binding: %v", err)
+	}
 	changedRenewal := sourceRenew
 	changedRenewal.LifetimeSeconds++
 	if _, err := runtime.renewRuntimeCredential(ctx, pgOwner, sourceRegistration.ID, changedRenewal); PublicFault(err).Code != "CONFLICT" {
@@ -245,7 +262,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance'))`); err != nil {
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT test_fail_note_receipt CHECK (request_id NOT IN ('faulted-note','faulted-checkpoint','faulted-heartbeat','faulted-registration','faulted-submission','faulted-claim','faulted-renewal','faulted-rotation','faulted-issuance','faulted-revocation'))`); err != nil {
 		t.Fatal(err)
 	}
 	changed.RequestID = "faulted-note"
@@ -403,7 +420,26 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	replayedIssue, err = runtime.IssueCredential(ctx, pgOwner, nativeRotationAgent.ID, nativeIssue)
 	assertCutoverIssuance(t, replayedIssue, nativeIssued, err)
+	nativeRevoked, err := runtime.IssueCredential(ctx, pgOwner, nativeRotationAgent.ID, IssueCredentialInput{Label: "Target obsolete token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const nativeRevoke = "faulted-revocation"
+	if err := runtime.revokeCredential(ctx, pgOwner, nativeRotationAgent.ID, nativeRevoked.TokenID, nativeRevoke); err == nil {
+		t.Fatal("faulted PostgreSQL receipt did not roll back revocation")
+	}
+	if _, err := runtime.authenticate(ctx, nativeRevoked.Token); err != nil {
+		t.Fatalf("faulted PostgreSQL revocation disabled the credential: %v", err)
+	}
+	var revokedEvents int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND kind='agent_credential_revoked' AND actor=$2`,
+		tenant, nativeRotationAgent.ID).Scan(&revokedEvents); err != nil || revokedEvents != 0 {
+		t.Fatalf("faulted PostgreSQL revocation published %d events: %v", revokedEvents, err)
+	}
 	if _, err := db.Exec(ctx, `ALTER TABLE mantis.command_receipts DROP CONSTRAINT test_fail_note_receipt`); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.revokeCredential(ctx, pgOwner, nativeRotationAgent.ID, nativeRevoked.TokenID, nativeRevoke); err != nil {
 		t.Fatal(err)
 	}
 	nativeDecision := RegistrationDecision{Decision: "reject", RequestID: "target-registration"}
@@ -473,6 +509,15 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	assertCutoverRotation(t, replayedRotation, nativeRotated, err)
 	replayedIssue, err = restored.IssueCredential(ctx, restoredOwner, sourceRotationAgent.ID, sourceIssue)
 	assertCutoverIssuance(t, replayedIssue, sourceIssued, err)
+	if err := restored.revokeCredential(ctx, restoredOwner, nativeRotationAgent.ID, nativeRevoked.TokenID, nativeRevoke); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.revokeCredential(ctx, restoredOwner, nativeRotationAgent.ID, nativeRotated.TokenID, nativeRevoke); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("returned SQLite receipt accepted a different credential: %v", err)
+	}
+	if _, err := restored.Authenticate(ctx, nativeRotated.Token, ownerToken); err != nil {
+		t.Fatalf("returned revocation disabled another token: %v", err)
+	}
 	replayedIssue, err = restored.IssueCredential(ctx, restoredOwner, nativeRotationAgent.ID, nativeIssue)
 	assertCutoverIssuance(t, replayedIssue, nativeIssued, err)
 	if err := restored.RevokeCredential(ctx, restoredOwner, nativeRotationAgent.ID, nativeIssued.TokenID); err != nil {

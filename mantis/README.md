@@ -481,7 +481,7 @@ Owner 可在 Agent 卡片打开「管理 Token」，分别为工作站签发和�
 ```sh
 mantis-hub credential-issue -id AGENT_ID -label '工作站' -lifetime-seconds 86400
 mantis-hub credential-list -id AGENT_ID
-mantis-hub credential-revoke -id AGENT_ID -credential-id TOKEN_ID
+mantis-hub credential-revoke -id AGENT_ID -credential-id TOKEN_ID -credential-request-id revoke-old-workstation
 ```
 
 查看较早记录时，给 `credential-list` 传入返回的 `-before-generation` 游标。使用 REST 时从 `/agents/{id}/credentials` 列表或签发，按 `/agents/{id}/credentials/{token_id}` 撤销。 [独立凭证验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#agent-独立凭证验收)
@@ -586,7 +586,9 @@ Agent B 在自己的主机使用 `MANTIS_ENROLL_CODE` 环境变量运行 `mantis
 
 SQLite 和 PostgreSQL 使用同一套 MCP 管理工具。Owner 可通过 `admin_list_agents`、`admin_create_agent`、`admin_revoke_agent` 管理 Agent，通过 `admin_create_approval_enrollment`、`admin_list_registrations`、`admin_decide_registration` 审批注册。`admin_create_enrollment` 继续签发可直接兑换的注册码。
 
-`admin_list_credentials` 返回凭证元数据。`admin_issue_credential` 支持项目、资源和通道限制。`admin_revoke_credential` 只撤销指定的 Token。签发、轮换和续期均接受 `request_id`。`admin_list_project_grants`、`admin_put_project_grant`、`admin_revoke_project_grant` 沿用版本检查。`admin_audit_query` 按项目游标读取审计。 [双库 MCP 管理验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#双库-mcp-管理与会话契约)
+`admin_list_credentials` 返回凭证元数据。`admin_issue_credential` 支持项目、资源和通道限制。签发、轮换、续期和单枚凭证撤销均接受 `request_id`。撤销时，MCP 的 `admin_revoke_credential` 接收 `agent_id`、`token_id` 和可选的 `request_id`。REST 的 `DELETE /api/hub/v1/agents/{id}/credentials/{token}` 在查询参数中接收 `request_id`。断线或收到 `COMMIT_UNKNOWN` 后，用相同的 Agent、Token ID 和请求 ID 重试。改用另一枚 Token 时，旧请求 ID 返回 `CONFLICT`。
+
+`admin_list_project_grants`、`admin_put_project_grant`、`admin_revoke_project_grant` 沿用版本检查。`admin_audit_query` 按项目游标读取审计。 [双库 MCP 管理验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#双库-mcp-管理与会话契约)
 
 创建独立凭证时，可向 `POST /api/hub/v1/agents/{id}/credentials` 或 MCP `admin_issue_credential` 提供稳定的 `request_id`。应答丢失后用同一 Owner 凭证、请求 ID 和参数对账，可取回原凭证。该凭证到期、撤销或对应项目授权失效时，系统拒绝恢复。命令行也可保留相同的 `-credential-request-id` 重试。
 

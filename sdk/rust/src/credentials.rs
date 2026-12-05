@@ -64,6 +64,27 @@ mod tests {
             server.join().unwrap();
         }
     }
+
+    #[tokio::test]
+    async fn sends_the_same_revocation_request_id_on_each_attempt() {
+        for _ in 0..2 {
+            let (base, server) = serve_once(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{}",
+                |line, _, body| {
+                    assert_eq!(
+                        line,
+                        "DELETE /api/hub/v1/agents/worker/credentials/token-a?request_id=fixture-revoke HTTP/1.1"
+                    );
+                    assert!(body.is_empty());
+                },
+            );
+            let hub = HubClient::new(&base, "fixture-owner").unwrap();
+            hub.revoke_agent_credential_with_request_id("worker", "token-a", "fixture-revoke")
+                .await
+                .unwrap();
+            server.join().unwrap();
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -300,7 +321,32 @@ impl HubClient {
 
     /// Revokes one credential by its catalog ID.
     pub async fn revoke_agent_credential(&self, agent: &str, token_id: &str) -> Result<(), Error> {
-        let endpoint = self.endpoint(&["agents", agent, "credentials", token_id])?;
+        self.revoke_credential(agent, token_id, None).await
+    }
+
+    /// Revokes one credential. Reuse the same request ID and arguments after a lost response.
+    pub async fn revoke_agent_credential_with_request_id(
+        &self,
+        agent: &str,
+        token_id: &str,
+        request_id: &str,
+    ) -> Result<(), Error> {
+        self.revoke_credential(agent, token_id, Some(request_id))
+            .await
+    }
+
+    async fn revoke_credential(
+        &self,
+        agent: &str,
+        token_id: &str,
+        request_id: Option<&str>,
+    ) -> Result<(), Error> {
+        let mut endpoint = self.endpoint(&["agents", agent, "credentials", token_id])?;
+        if let Some(request_id) = request_id {
+            endpoint
+                .query_pairs_mut()
+                .append_pair("request_id", request_id);
+        }
         let _: serde_json::Value = self
             .transport
             .json(Method::DELETE, endpoint, None::<&()>)

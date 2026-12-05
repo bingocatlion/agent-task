@@ -250,6 +250,7 @@ function CredentialInventory({ api, agent, tasks, channels, projectGrants, exact
 }) {
   const [page, setPage] = useState<HubCredentialPage>();
   const pendingIssuances = useRef(new Map<string, string>());
+  const pendingRevocations = useRef(new Map<string, string>());
   const [label, setLabel] = useState("");
   const [days, setDays] = useState("30");
   const [channel, setChannel] = useState<HubCredentialChannel>("both");
@@ -396,7 +397,11 @@ function CredentialInventory({ api, agent, tasks, channels, projectGrants, exact
             <Stack direction="row" spacing={1}>
               <Button disabled={busy} onClick={() => setRevoking(undefined)}>取消撤销</Button>
               <Button color="error" disabled={busy} onClick={() => void apply(async () => {
-                await api.revokeAgentCredential(id, revoking.token_id);
+                const target = `${id}/${revoking.token_id}`;
+                const requestId = pendingRevocations.current.get(target) ?? crypto.randomUUID();
+                pendingRevocations.current.set(target, requestId);
+                await api.revokeAgentCredential(id, revoking.token_id, requestId);
+                pendingRevocations.current.delete(target);
                 setRevoking(undefined);
                 setPage(await api.agentCredentials(id));
                 onChanged();

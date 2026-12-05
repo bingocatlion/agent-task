@@ -33,7 +33,7 @@ type AgentCredentialPage struct {
 type independentCredentials interface {
 	IssueCredential(context.Context, Actor, string, IssueCredentialInput) (AgentCredentialStatus, error)
 	ListCredentials(context.Context, Actor, string, int64) (AgentCredentialPage, error)
-	RevokeCredential(context.Context, Actor, string, string) error
+	revokeCredential(context.Context, Actor, string, string, string) error
 }
 
 func registerIndependentCredentials(rest *http.ServeMux, service independentCredentials) {
@@ -57,7 +57,7 @@ func registerIndependentCredentials(rest *http.ServeMux, service independentCred
 		return service.ListCredentials(ctx, actor, r.PathValue("id"), before)
 	}))
 	rest.HandleFunc("DELETE "+route+"/{token}", read(func(ctx context.Context, actor Actor, r *http.Request) (empty, error) {
-		return empty{}, service.RevokeCredential(ctx, actor, r.PathValue("id"), r.PathValue("token"))
+		return empty{}, service.revokeCredential(ctx, actor, r.PathValue("id"), r.PathValue("token"), r.URL.Query().Get("request_id"))
 	}))
 }
 
@@ -196,29 +196,42 @@ func (s *Store) ListCredentials(ctx context.Context, actor Actor, id string, bef
 }
 
 func (s *Store) RevokeCredential(ctx context.Context, actor Actor, id, tokenID string) error {
+	return s.revokeCredential(ctx, actor, id, tokenID, "")
+}
+
+func (s *Store) revokeCredential(ctx context.Context, actor Actor, id, tokenID, requestID string) error {
 	if err := ownerOnly(actor); err != nil {
 		return err
 	}
 	if !validID(id) || !validID(tokenID) {
 		return fault("VALIDATION", "Supply a valid Agent and credential ID.")
 	}
-	_, err := inTx(ctx, s.db, func(tx *sql.Tx) (empty, error) {
+	if err := validateOptionalCommandRequestID(requestID); err != nil {
+		return err
+	}
+	change := storage.RuntimeCredentialChange{AgentID: id, TokenID: tokenID, RequestID: requestID}
+	_, err := commandTx(ctx, s.db, requestID, func(tx *sql.Tx) (empty, error) {
 		target, err := currentAgentCredential(ctx, tx, id)
 		if err != nil {
 			return empty{}, err
 		}
-		project, revoked, err := sqlite.ReadCredentialRevocation(ctx, tx, id, tokenID, target.Actor.Project)
-		if errors.Is(err, sql.ErrNoRows) {
-			return empty{}, fault("NOT_FOUND", "Credential not found for this Agent.")
-		}
-		if err != nil || revoked {
-			return empty{}, err
-		}
-		now := s.now().UnixMilli()
-		if err := sqlite.RevokeAgentCredential(ctx, tx, id, tokenID, now); err != nil {
-			return empty{}, err
-		}
-		return empty{}, event(ctx, tx, project, "", id, "agent_credential_revoked", "disabled", now)
+		return empty{}, change.RecordRevocation(ctx, target.Actor.Project, sqlite.Receipts(tx), func() error {
+			return revokeLocalCredential(ctx, tx, id, tokenID, target.Actor.Project, s.now().UnixMilli())
+		})
 	})
 	return err
+}
+
+func revokeLocalCredential(ctx context.Context, tx *sql.Tx, id, tokenID, home string, now int64) error {
+	project, revoked, err := sqlite.ReadCredentialRevocation(ctx, tx, id, tokenID, home)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fault("NOT_FOUND", "Credential not found for this Agent.")
+	}
+	if err != nil || revoked {
+		return err
+	}
+	if err := sqlite.RevokeAgentCredential(ctx, tx, id, tokenID, now); err != nil {
+		return err
+	}
+	return event(ctx, tx, project, "", id, "agent_credential_revoked", "disabled", now)
 }

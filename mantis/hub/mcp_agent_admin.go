@@ -100,11 +100,12 @@ func registerIndependentCredentialTools(r *mcpRegistry, service independentCrede
 	}) (AgentCredentialStatus, error) {
 		return service.IssueCredential(ctx, a, in.AgentID, in.IssueCredentialInput)
 	})
-	tool(r, ownerTool, "admin_revoke_credential", "Revoke one credential without deactivating other credentials for the Agent.", func(ctx context.Context, a Actor, in struct {
+	tool(r, ownerTool, "admin_revoke_credential", "Revoke one credential and reuse request_id after a lost response.", func(ctx context.Context, a Actor, in struct {
 		agentRef
-		TokenID string `json:"token_id"`
+		TokenID   string `json:"token_id"`
+		RequestID string `json:"request_id,omitempty"`
 	}) (empty, error) {
-		return empty{}, service.RevokeCredential(ctx, a, in.AgentID, in.TokenID)
+		return empty{}, service.revokeCredential(ctx, a, in.AgentID, in.TokenID, in.RequestID)
 	})
 }
 

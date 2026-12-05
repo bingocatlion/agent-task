@@ -24,6 +24,24 @@ test("uses the original request ID when issuing independent and scoped credentia
   ]);
 });
 
+test("retries credential revocation with the original query request ID", async () => {
+  const requests = [];
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    credentials: { mode: "bearer", getToken: () => "fixture-owner" },
+    fetch: async (url, options) => {
+      assert.equal(options.method, "DELETE");
+      assert.equal(options.body, undefined);
+      requests.push(url);
+      return Response.json({});
+    },
+  });
+  await hub.revokeAgentCredential("worker", "token-a", "revoke-worker-a");
+  await hub.revokeAgentCredential("worker", "token-a", "revoke-worker-a");
+  const route = "https://example.test/api/hub/v1/agents/worker/credentials/token-a?request_id=revoke-worker-a";
+  assert.deepEqual(requests, [route, route]);
+});
+
 test("uses isolated credentials and a resumable Hub event cursor", async () => {
   const requests = [];
   const fetch = async (url, options) => {

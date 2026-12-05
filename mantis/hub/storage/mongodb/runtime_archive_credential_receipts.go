@@ -21,8 +21,16 @@ func (rows *mongoArchiveRows) projectCredentialReceipts(ctx context.Context) ([]
 		prior := rows.credentialReceipts[key]
 		_, projectKnown := rows.projects[key.Scope]
 		if !projectKnown || key.Principal != "@owner" || !identifier.MatchString(key.Request) ||
-			!storage.ValidSHA256(prior.Fingerprint) || prior.CredentialFingerprint != "" || prior.Count != 1 || len(prior.Body) < 32 {
+			!storage.ValidSHA256(prior.Fingerprint) || prior.CredentialFingerprint != "" || prior.Count != 1 {
 			return nil, errors.New("MongoDB archive credential receipt has invalid coordinates or body")
+		}
+		receipt := storage.Receipt{Fingerprint: prior.Fingerprint, Body: prior.Body}
+		if key.Kind == storage.CredentialRevocationKind {
+			if err := storage.ValidateCredentialRevocationReceipt(receipt); err != nil {
+				return nil, err
+			}
+		} else if len(prior.Body) < 32 {
+			return nil, errors.New("MongoDB archive credential receipt has invalid body")
 		}
 		if key.Kind == storage.CredentialRenewalKind {
 			var metadata storage.RuntimeCredentialMetadata
@@ -32,7 +40,7 @@ func (rows *mongoArchiveRows) projectCredentialReceipts(ctx context.Context) ([]
 		}
 		out = append(out, storage.RuntimeArchiveReceipt{CommandKey: storage.CommandKey{Project: key.Scope.Project,
 			Principal: key.Principal, Kind: key.Kind, RequestID: key.Request},
-			Receipt: storage.Receipt{Fingerprint: prior.Fingerprint, Body: prior.Body}})
+			Receipt: receipt})
 	}
 	return out, nil
 }

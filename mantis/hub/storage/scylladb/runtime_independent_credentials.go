@@ -96,26 +96,33 @@ func (s *TenantStore) ListRuntimeCredentials(ctx context.Context, in storage.Run
 
 // RevokeRuntimeCredential publishes the token fence and its audit event together.
 func (s *TenantStore) RevokeRuntimeCredential(ctx context.Context, in storage.RuntimeCredentialChange) error {
-	if !validCredentialIdentity(in) || !storage.ValidRuntimeIdentifier(in.TokenID) {
+	if !validCredentialIdentity(in) || !storage.ValidRuntimeIdentifier(in.TokenID) ||
+		(in.RequestID != "" && !storage.ValidRuntimeIdentifier(in.RequestID)) {
 		return runtimeFault("VALIDATION", "Supply a valid Agent and credential ID.")
 	}
-	_, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (bool, error) {
+	_, err := runRuntimeMutation(ctx, s, in.Tenant, func(tx *runtimeMutation) (struct{}, error) {
 		agent, err := credentialIdentity(ctx, tx.snapshot, in)
 		if err != nil {
-			return false, err
+			return struct{}{}, err
 		}
-		for generation := agent.Generation; generation > 0; generation-- {
-			key, token, err := credentialGeneration(ctx, tx.snapshot, in.AgentID, generation)
-			if err != nil {
-				return false, err
-			}
-			if key != "" && token.ID == in.TokenID {
-				return true, tx.revokeCredential(ctx, key, token)
-			}
-		}
-		return false, runtimeFault("NOT_FOUND", "Credential not found for this Agent.")
+		return struct{}{}, in.RecordRevocation(ctx, agent.Home, credentialReceipts{tx}, func() error {
+			return tx.revokeRuntimeCredential(ctx, in, agent.Generation)
+		})
 	})
 	return err
+}
+
+func (tx *runtimeMutation) revokeRuntimeCredential(ctx context.Context, in storage.RuntimeCredentialChange, generation int64) error {
+	for ; generation > 0; generation-- {
+		key, token, err := credentialGeneration(ctx, tx.snapshot, in.AgentID, generation)
+		if err != nil {
+			return err
+		}
+		if key != "" && token.ID == in.TokenID {
+			return tx.revokeCredential(ctx, key, token)
+		}
+	}
+	return runtimeFault("NOT_FOUND", "Credential not found for this Agent.")
 }
 
 func (tx *runtimeMutation) revokeCredential(ctx context.Context, key string, token runtimeCredential) error {

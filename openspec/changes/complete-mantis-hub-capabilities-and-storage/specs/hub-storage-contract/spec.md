@@ -28,6 +28,13 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **WHEN** an Agent replays a receipt key after its original lease has expired, been released, or been replaced
 - **THEN** Hub returns the identifiable lease failure without claiming more work or returning an obsolete lease credential
 
+#### Scenario: Replay a selective credential revocation
+
+- **WHEN** the Owner retries a committed revocation using the same Agent, token ID and request ID
+- **THEN** Hub returns the original acknowledgment without a second audit event
+- **AND** using the same request ID for a different token in the same home project returns a conflict and leaves that token unchanged
+- **AND** the acknowledgment and credential fence remain effective after a supported storage transfer
+
 #### Scenario: Retry a memory write after its original revision was deleted
 
 - **WHEN** an authorized client replays a committed memory write with the original request key and payload, after the revision was retired

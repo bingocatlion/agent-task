@@ -148,8 +148,10 @@ async function verifyIndependentCredentials(writer, peer, worker) {
   const previous = await request(peer, `${path}?before_generation=${issued.generation}`);
   assert.deepEqual(previous.items.map(item => item.generation), [1]);
 
-  await tool(peer, owner, 'admin_revoke_credential', { agent_id: worker.agent_id, token_id: issued.token_id });
-  await request(writer, `${path}/${issued.token_id}`, undefined, owner, 200, 'DELETE');
+  const revocationRequest = 'revoke-workstation-credential';
+  await tool(peer, owner, 'admin_revoke_credential', { agent_id: worker.agent_id, token_id: issued.token_id, request_id: revocationRequest });
+  assert.equal((await request(writer, `${path}/${other.token_id}?request_id=${revocationRequest}`, undefined, owner, 409, 'DELETE')).code, 'CONFLICT');
+  await request(writer, `${path}/${issued.token_id}?request_id=${revocationRequest}`, undefined, owner, 200, 'DELETE');
   assert.equal((await request(peer, '/whoami', undefined, issued.token, 401)).code, 'UNAUTHORIZED');
   assert.equal((await request(writer, path, body, owner, 409)).code, 'CONFLICT');
   assert.equal((await request(writer, '/whoami', undefined, worker.token)).agent_id, worker.agent_id);

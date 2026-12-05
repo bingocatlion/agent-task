@@ -116,25 +116,37 @@ func TestMongoCredentialCatalogReadsLegacyGenerationAndRevokesExactToken(t *test
 	if (*seen)[5].Command.Lookup("limit").AsInt64() != storage.AgentCredentialPageSize+1 {
 		t.Fatal("credential list did not pin its page bound")
 	}
-	in.TokenID, in.Project = current.TokenID, ""
-	before := append(managedAgentReplies(agent), findTasksReply(credentialCollection, current), reflectMongoValue(project))
-	store, seen = mockTaskStore(t, append(before[:5:5], ok, ok, ok, ok)...)
+	in.TokenID, in.Project, in.RequestID = current.TokenID, "", "revoke-1"
+	before := append(managedAgentReplies(agent), findTasksReply(receiptCollection),
+		findTasksReply(credentialCollection, current), reflectMongoValue(project))
+	store, seen = mockTaskStore(t, append(before, ok, ok, ok, ok, ok)...)
 	if err := store.RevokeRuntimeCredential(t.Context(), in); err != nil {
 		t.Fatal(err)
 	}
-	change := mongoUpdateFields(t, (*seen)[5].Command)
-	event := handoffReceiptFromInsert[eventDocument](t, (*seen)[7].Command)
-	updates, _ := (*seen)[5].Command.Lookup("updates").Array().Values()
+	change := mongoUpdateFields(t, (*seen)[6].Command)
+	event := handoffReceiptFromInsert[eventDocument](t, (*seen)[8].Command)
+	updates, _ := (*seen)[6].Command.Lookup("updates").Array().Values()
 	if change.Lookup("$set", "active").Boolean() || !change.Lookup("$set", "revoked_at").Time().Equal(claimTime) ||
 		updates[0].Document().Lookup("q", "_id", "digest").StringValue() != current.ID.Digest ||
 		event.Value.Kind != "agent_credential_revoked" || event.ID.Scope != project.ID {
 		t.Fatal("individual revocation touched the wrong credential or event scope")
 	}
-	current.Active, current.Revoked = false, &claimTime
-	store, seen = mockTaskStore(t, append(managedAgentReplies(agent), findTasksReply(credentialCollection, current), ok)...)
+	receipt := handoffReceiptFromInsert[taskResultReceipt](t, (*seen)[9].Command)
+	if receipt.ID.Scope.Project != agent.Home || receipt.ID.Principal != "@owner" ||
+		receipt.ID.Kind != storage.CredentialRevocationKind || receipt.ID.Request != in.RequestID || string(receipt.Body) != "{}" {
+		t.Fatalf("unexpected revocation acknowledgment: %+v", receipt.ID)
+	}
+	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "injected lost commit"},
+		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
+	store, _ = mockTaskStore(t, append(before, ok, ok, ok, ok, unknown)...)
+	assertClaimFault(t, store.RevokeRuntimeCredential(t.Context(), in), "COMMIT_UNKNOWN")
+	store, seen = mockTaskStore(t, append(managedAgentReplies(agent), findTasksReply(receiptCollection, receipt), ok)...)
 	if err := store.RevokeRuntimeCredential(t.Context(), in); err != nil || (*seen)[4].CommandName != "commitTransaction" {
 		t.Fatalf("repeated revoke created further side effects: %v", err)
 	}
+	store, _ = mockTaskStore(t, append(managedAgentReplies(agent), findTasksReply(receiptCollection, receipt), ok)...)
+	in.TokenID = in.AgentID
+	assertClaimFault(t, store.RevokeRuntimeCredential(t.Context(), in), "CONFLICT")
 }
 
 func TestMongoGrantRevokedTokensRemainStaleAfterRegrant(t *testing.T) {

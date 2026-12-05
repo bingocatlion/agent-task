@@ -1258,8 +1258,10 @@ try {
     stream(second, one.token, snapshot.event_cursor),
     stream(second, two.token, snapshot.event_cursor),
   ]);
+  const revokeRequestId = 'revoke-workstation-token';
   try {
-    await cli(first, ['credential-revoke', '-id', primary.agent_id, '-credential-id', id]);
+    await cli(first, ['credential-revoke', '-id', primary.agent_id, '-credential-id', id,
+      '-credential-request-id', revokeRequestId]);
     assert.equal((await closing.read()).done, true, 'revoked token retained its stream');
     const next = await surviving.read();
     assert.equal(next.done, false, 'selective revocation closed the sibling stream');
@@ -1267,6 +1269,8 @@ try {
   } finally {
     await Promise.all([closing.cancel(), surviving.cancel()]);
   }
+  await call(second, path + '/' + two.token_id + '?request_id=' + revokeRequestId, 'DELETE', undefined, owner, 409);
+  await call(second, path + '/' + id + '?request_id=' + revokeRequestId, 'DELETE');
   await call(second, path + '/' + id, 'DELETE');
   await call(second, '/whoami', 'GET', undefined, one.token, 401);
   assert.equal((await call(second, '/whoami', 'GET', undefined, two.token)).agent_id, primary.agent_id);

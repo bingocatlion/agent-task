@@ -99,7 +99,13 @@ func scyllaStageReceipts(image storage.RuntimeArchive) ([]storage.CutoverTable, 
 	if len(image.CredentialLifecycle) != 0 {
 		var rows [][]any
 		for _, prior := range image.CredentialLifecycle {
-			if prior.Kind != storage.CredentialRotationKind && prior.Kind != storage.CredentialRenewalKind {
+			switch prior.Kind {
+			case storage.CredentialRotationKind, storage.CredentialRenewalKind:
+			case storage.CredentialRevocationKind:
+				if err := storage.ValidateCredentialRevocationReceipt(prior.Receipt); err != nil {
+					return nil, err
+				}
+			default:
 				return nil, errors.New("unsupported ScyllaDB credential lifecycle receipt")
 			}
 			rows = append(rows, scyllaReceiptRow(image.Tenant, prior.CommandKey, prior.Receipt))

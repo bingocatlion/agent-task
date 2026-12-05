@@ -608,9 +608,9 @@ export function createHubApi(http: HttpClient) {
     revokeAgentProjectGrant: (id: string, project: string, expectedVersion: number) =>
       http.json<HubAgentProjectGrant>(`${api}/agents/${encodePathSegment(id)}/project-grants/${encodePathSegment(project)}`,
         { method: "DELETE", json: { expected_version: expectedVersion } }),
-    revokeAgentCredential: (id: string, tokenID: string) =>
+    revokeAgentCredential: (id: string, tokenID: string, requestId?: string) =>
       http.json<Record<string, never>>(`${api}/agents/${encodePathSegment(id)}/credentials/${encodePathSegment(tokenID)}`,
-        { method: "DELETE" }),
+        { method: "DELETE", query: { request_id: requestId } }),
     revokeAgent: (id: string) =>
       http.json<Record<string, never>>(`${api}/agents/${encodePathSegment(id)}`, { method: "DELETE" }),
     plans: (project: string, options?: CallOptions) =>

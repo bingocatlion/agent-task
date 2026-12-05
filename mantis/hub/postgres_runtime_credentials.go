@@ -68,6 +68,10 @@ func (s *PostgresRuntime) ListCredentials(ctx context.Context, actor Actor, id s
 }
 
 func (s *PostgresRuntime) RevokeCredential(ctx context.Context, actor Actor, id, tokenID string) error {
+	return s.revokeCredential(ctx, actor, id, tokenID, "")
+}
+
+func (s *PostgresRuntime) revokeCredential(ctx context.Context, actor Actor, id, tokenID, requestID string) error {
 	change, err := s.credentialChange(actor, id, 0)
 	if err != nil {
 		return err
@@ -75,7 +79,10 @@ func (s *PostgresRuntime) RevokeCredential(ctx context.Context, actor Actor, id,
 	if !validID(tokenID) {
 		return fault("VALIDATION", "Supply a valid credential ID.")
 	}
-	change.TokenID = tokenID
+	if err := validateOptionalCommandRequestID(requestID); err != nil {
+		return err
+	}
+	change.TokenID, change.RequestID = tokenID, requestID
 	return s.independentCredentials().RevokeRuntimeCredential(ctx, change)
 }
 

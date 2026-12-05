@@ -64,36 +64,47 @@ func (s *Store) ListRuntimeCredentials(ctx context.Context, in storage.RuntimeCr
 
 // RevokeRuntimeCredential closes exactly one credential while preserving other grants.
 func (s *Store) RevokeRuntimeCredential(ctx context.Context, in storage.RuntimeCredentialChange) error {
-	if !validCredentialTarget(in) || !identifier.MatchString(in.TokenID) || (in.Project != "" && !identifier.MatchString(in.Project)) {
+	if !validCredentialTarget(in) || !identifier.MatchString(in.TokenID) || (in.Project != "" && !identifier.MatchString(in.Project)) ||
+		(in.RequestID != "" && !identifier.MatchString(in.RequestID)) {
 		return fault("VALIDATION", "Supply a valid Agent and credential ID.")
 	}
-	_, err := runTenantMutation(ctx, s, tenantWriteScope(in.Tenant), in.TokenID, func(ctx context.Context) (bool, error) {
+	transactionKey := in.RequestID
+	if transactionKey == "" {
+		transactionKey = in.TokenID
+	}
+	_, err := runTenantMutation(ctx, s, tenantWriteScope(in.Tenant), transactionKey, func(ctx context.Context) (struct{}, error) {
 		agent, err := s.fenceManagedAgent(ctx, in)
 		if err != nil {
-			return false, err
+			return struct{}{}, err
 		}
-		token, err := s.readAgentCredential(ctx, agent.ID, in.TokenID)
-		if errors.Is(err, mongo.ErrNoDocuments) || (err == nil && in.Project != "" && token.Authority.Project != in.Project) {
-			return false, fault("NOT_FOUND", "Credential not found for this Agent.")
-		}
-		if err != nil || !token.Active {
-			return false, err
-		}
-		project, err := s.fenceLeaseProject(ctx, storage.ProjectKey{Tenant: in.Tenant, Project: token.Authority.Project})
-		if err != nil {
-			return false, err
-		}
-		filter := bson.D{{Key: "_id", Value: token.ID}, {Key: "active", Value: true}}
-		out, err := s.db.Collection(credentialCollection).UpdateOne(ctx, filter, credentialRevocation(project))
-		if err != nil {
-			return false, err
-		}
-		if out.MatchedCount != 1 {
-			return false, errors.New("MongoDB credential changed while being revoked")
-		}
-		return true, s.appendLeaseEvent(ctx, &project, "", agent.ID.Actor, "agent_credential_revoked", "disabled")
+		return struct{}{}, in.RecordRevocation(ctx, agent.Home, credentialReceipts{store: s, tenant: in.Tenant}, func() error {
+			return s.revokeRuntimeCredential(ctx, in, agent.ID)
+		})
 	})
 	return err
+}
+
+func (s *Store) revokeRuntimeCredential(ctx context.Context, in storage.RuntimeCredentialChange, agent agentID) error {
+	token, err := s.readAgentCredential(ctx, agent, in.TokenID)
+	if errors.Is(err, mongo.ErrNoDocuments) || (err == nil && in.Project != "" && token.Authority.Project != in.Project) {
+		return fault("NOT_FOUND", "Credential not found for this Agent.")
+	}
+	if err != nil || !token.Active {
+		return err
+	}
+	project, err := s.fenceLeaseProject(ctx, storage.ProjectKey{Tenant: in.Tenant, Project: token.Authority.Project})
+	if err != nil {
+		return err
+	}
+	filter := bson.D{{Key: "_id", Value: token.ID}, {Key: "active", Value: true}}
+	out, err := s.db.Collection(credentialCollection).UpdateOne(ctx, filter, credentialRevocation(project))
+	if err != nil {
+		return err
+	}
+	if out.MatchedCount != 1 {
+		return errors.New("MongoDB credential changed while being revoked")
+	}
+	return s.appendLeaseEvent(ctx, &project, "", agent.Actor, "agent_credential_revoked", "disabled")
 }
 
 func credentialRevocation(project projectState) bson.D {

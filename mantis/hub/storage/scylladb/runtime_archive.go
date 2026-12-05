@@ -141,11 +141,18 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 			unusedTaskHistory[key] = true
 		case "agent", "grant", "credential", "credential-generation":
 			authorityRecords[key] = body
-		case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind:
+		case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind, storage.CredentialRevocationKind:
 			project, request, _ := strings.Cut(coordinate, "/")
 			receipt, err := decodeArchiveValue[storage.Receipt](body)
 			if err != nil || projects[project] == nil || !storage.ValidRuntimeIdentifier(request) ||
-				!validNodeRef(receipt.Fingerprint) || receipt.CredentialFingerprint != "" || len(receipt.Body) < 32 {
+				!validNodeRef(receipt.Fingerprint) || receipt.CredentialFingerprint != "" {
+				return empty, ErrNodeIntegrity
+			}
+			if family == storage.CredentialRevocationKind {
+				if storage.ValidateCredentialRevocationReceipt(receipt) != nil {
+					return empty, ErrNodeIntegrity
+				}
+			} else if len(receipt.Body) < 32 {
 				return empty, ErrNodeIntegrity
 			}
 			if family == storage.CredentialRenewalKind {

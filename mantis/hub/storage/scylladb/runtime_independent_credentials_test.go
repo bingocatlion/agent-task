@@ -49,6 +49,9 @@ func TestScyllaIndependentCredentialRecoversIssuanceAndRevocation(t *testing.T) 
 	if err := peer.RevokeRuntimeCredential(ctx, in); err != nil {
 		t.Fatal(err)
 	}
+	changed = in
+	changed.TokenID = in.AgentID
+	assertRuntimeFault(t, writer.RevokeRuntimeCredential(ctx, changed), "CONFLICT")
 	_, err = peer.AuthenticateRuntime(ctx, key.Tenant, issued.Token)
 	assertRuntimeFault(t, err, "UNAUTHORIZED")
 	if _, err := peer.AuthenticateRuntime(ctx, key.Tenant, testAgentBearer); err != nil {

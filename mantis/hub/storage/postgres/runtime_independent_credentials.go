@@ -119,25 +119,39 @@ func (s *Schema) ListRuntimeCredentials(ctx context.Context, in storage.RuntimeC
 }
 
 func (s *Schema) RevokeRuntimeCredential(ctx context.Context, in storage.RuntimeCredentialChange) error {
-	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
+		return claimFault("VALIDATION", "Supply a valid request ID.")
+	}
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
 			return err
 		}
-		updated, err := tx.Exec(ctx, `UPDATE mantis.agent_tokens SET revoked_at=$4
-			WHERE tenant_id=$1 AND agent_id=$2 AND token_id=$3 AND revoked_at IS NULL`, in.Tenant, in.AgentID, in.TokenID, target.at)
-		if err != nil {
-			return err
-		}
-		if updated.RowsAffected() != 0 {
-			return writeCredentialEvent(ctx, tx, target, "agent_credential_revoked", "disabled")
-		}
-		var exists bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.agent_tokens WHERE tenant_id=$1 AND agent_id=$2 AND token_id=$3)`,
-			in.Tenant, in.AgentID, in.TokenID).Scan(&exists)
-		if err == nil && !exists {
-			return claimFault("NOT_FOUND", "Credential not found for this Agent.")
-		}
-		return err
+		return in.RecordRevocation(ctx, target.home, commandReceipts{tx: tx, tenant: in.Tenant}, func() error {
+			return revokeRuntimeCredential(ctx, tx, in, target)
+		})
 	})
+	var conflicting *pgconn.PgError
+	if errors.As(err, &conflicting) && conflicting.Code == "23505" && conflicting.ConstraintName == "command_receipts_pkey" {
+		return claimFault("CONFLICT", "Request ID was already used with different command parameters.")
+	}
+	return keyedCommandError(in.RequestID, err)
+}
+
+func revokeRuntimeCredential(ctx context.Context, tx pgx.Tx, in storage.RuntimeCredentialChange, target credentialTarget) error {
+	updated, err := tx.Exec(ctx, `UPDATE mantis.agent_tokens SET revoked_at=$4
+			WHERE tenant_id=$1 AND agent_id=$2 AND token_id=$3 AND revoked_at IS NULL`, in.Tenant, in.AgentID, in.TokenID, target.at)
+	if err != nil {
+		return err
+	}
+	if updated.RowsAffected() != 0 {
+		return writeCredentialEvent(ctx, tx, target, "agent_credential_revoked", "disabled")
+	}
+	var exists bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.agent_tokens WHERE tenant_id=$1 AND agent_id=$2 AND token_id=$3)`,
+		in.Tenant, in.AgentID, in.TokenID).Scan(&exists)
+	if err == nil && !exists {
+		return claimFault("NOT_FOUND", "Credential not found for this Agent.")
+	}
+	return err
 }

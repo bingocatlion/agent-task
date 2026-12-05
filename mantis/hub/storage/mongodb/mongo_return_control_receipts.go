@@ -14,9 +14,10 @@ import (
 )
 
 var mongoReturnCredentialReceiptNames = map[string]string{
-	storage.CredentialIssuanceKind: "credential_issuance_receipts",
-	storage.CredentialRotationKind: "credential_rotation_receipts",
-	storage.CredentialRenewalKind:  "credential_renewal_receipts",
+	storage.CredentialIssuanceKind:   "credential_issuance_receipts",
+	storage.CredentialRotationKind:   "credential_rotation_receipts",
+	storage.CredentialRenewalKind:    "credential_renewal_receipts",
+	storage.CredentialRevocationKind: "credential_revocation_receipts",
 }
 
 // StagePostgresReturnControlReceipts preserves credential and writeback idempotency behind the target fence.
@@ -67,7 +68,9 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 		}
 	}
 	filter := bson.D{{Key: "$or", Value: bson.A{
-		bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind}}}}},
+		bson.D{{Key: "_id.kind", Value: bson.D{{Key: "$in", Value: bson.A{
+			storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind, storage.CredentialRevocationKind,
+		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
 	}}}
 	if err := s.checkMongoReturnRowCount(ctx, receiptCollection, filter, int64(len(source.Receipts))); err != nil {

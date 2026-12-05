@@ -241,6 +241,16 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	revocation := storage.RuntimeCredentialChange{Tenant: key.Tenant, AgentID: editorID, OwnerCredential: testOwnerBearer,
+		NewCredential: "archive-obsolete-device-credential", Label: "Obsolete device", Channel: storage.CredentialChannelBoth, Lifetime: time.Hour}
+	obsolete, err := source.IssueRuntimeCredential(ctx, revocation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revocation.TokenID, revocation.RequestID = obsolete.TokenID, "archive-device-revocation"
+	if err := source.RevokeRuntimeCredential(ctx, revocation); err != nil {
+		t.Fatal(err)
+	}
 
 	freeze, err := source.BeginTenantWriteFreeze(ctx, key.Tenant, "archive")
 	if err != nil {
@@ -264,11 +274,20 @@ func TestScyllaRuntimeArchiveStagesInPostgres(t *testing.T) {
 		stage.Copied["rule_set_release_files"] != 1 || stage.Copied["project_rule_sets"] != 2 ||
 		stage.Copied["project_rule_overrides"] != 2 || stage.Copied["rule_grants"] != 2 ||
 		stage.Copied["rules"] != 2 || stage.Copied["rule_bindings"] != 2 ||
+		stage.Copied["credential_lifecycle_receipts"] != 1 ||
 		stage.Copied["rule_sync_states"] != 1 || stage.Copied["rule_sync_command_receipts"] != 2 ||
 		stage.Deferred["command-receipts"] != 0 || stage.Deferred["writeback-receipts"] != 0 {
 		t.Fatalf("native source stage missed a business record or its deferred protocol: %+v %v", stage, err)
 	}
 	verifyReceiptStageUpgrade(t, ctx, query, target, projection, freeze.ID, stage)
+	if err := target.RevokeRuntimeCredential(ctx, revocation); err != nil {
+		t.Fatalf("PostgreSQL did not reconcile the ScyllaDB revocation: %v", err)
+	}
+	changedRevocation := revocation
+	changedRevocation.TokenID = editor.TokenID
+	assertRuntimeFault(t, target.RevokeRuntimeCredential(ctx, changedRevocation), "CONFLICT")
+	_, err = target.AuthenticateRuntime(ctx, key.Tenant, obsolete.Token)
+	assertRuntimeFault(t, err, "UNAUTHORIZED")
 	stagedSync, err := target.ReadRuntimeRuleSync(ctx, key, testAgentBearer, latestSync.RuleSyncScope, testRuleSyncManifest)
 	if err != nil || stagedSync.Receipt == nil || *stagedSync.Receipt != savedSync || stagedSync.State != "current" {
 		t.Fatalf("PostgreSQL did not adopt the current workspace receipt: %+v %v", stagedSync, err)
@@ -465,7 +484,7 @@ func verifyReceiptStageUpgrade(t *testing.T, ctx context.Context, query *pgx.Con
 	_, err := query.Exec(ctx, `ALTER TABLE mantis.command_receipts DISABLE TRIGGER mantis_staged_write_fence;
 		TRUNCATE mantis.command_receipts;
 		ALTER TABLE mantis.command_receipts ENABLE TRIGGER mantis_staged_write_fence;
-		UPDATE mantis.cutover_target_stage SET copied=copied - ARRAY['scylla_claim_receipts','scylla_task_receipts','scylla_writeback_receipts','repository_ref_policy_receipts','rule_sync_command_receipts'],
+		UPDATE mantis.cutover_target_stage SET copied=copied - ARRAY['scylla_claim_receipts','scylla_task_receipts','scylla_writeback_receipts','repository_ref_policy_receipts','rule_sync_command_receipts','credential_lifecycle_receipts'],
 			deferred=deferred || '{"claim-receipts":3,"command-receipts":7,"writeback-receipts":1}'::jsonb WHERE id=1`)
 	if err != nil {
 		t.Fatal(err)

@@ -101,7 +101,9 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const issued = await api(first, credentials, owner, issue)
     const revoke = {...issue, label: 'Revoked fixture credential', request_id: 'issue-then-revoke'}
     const revoked = await api(first, credentials, owner, revoke)
-    await api(first, `${credentials}/${revoked.token_id}`, owner, undefined, 200, 'DELETE')
+    const revokeRequest = '?request_id=revoke-before-freeze'
+    await api(first, `${credentials}/${revoked.token_id}${revokeRequest}`, owner, undefined, 200, 'DELETE')
+    assert.equal((await api(second, `${credentials}/${issued.token_id}${revokeRequest}`, owner, undefined, 409, 'DELETE')).code, 'CONFLICT')
     const rotate = {lifetime_seconds: 3600, request_id: 'rotate-before-freeze'}
     const superseded = {...rotate, request_id: 'superseded-rotation'}
     const previousPrimary = await api(first, `${credentials}/rotate`, owner, superseded)
@@ -109,7 +111,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const renew = {lifetime_seconds: 7200, request_id: 'renew-before-freeze'}
     const renewed = await api(first, `${credentials}/renew`, owner, renew)
     assert.equal(renewed.token, undefined)
-    credentialFixture = {credentials, sibling, issue, issued, revoke, revoked, rotate, rotated, renew, renewed, superseded, previousPrimary}
+    credentialFixture = {credentials, sibling, issue, issued, revoke, revoked, revokeRequest, rotate, rotated, renew, renewed, superseded, previousPrimary}
     batchResult = await api(first, '/tasks/create-batch', agent.token, batch)
     const repo = await api(first, '/repositories', owner, {project, remote: 'https://fixture.invalid/example/mongo-cutover.git'})
     const digest = value => createHash('sha256').update(value).digest('hex')
@@ -362,7 +364,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (oldStage) assert.equal(oldStage.target_id, stage.target_id)
     assert.ok(preflight.task_receipts >= 8 && preflight.claim_receipts >= 4)
     assert.equal(stage.copied.mongo_task_receipts, preflight.task_receipts + preflight.claim_receipts)
-    assert.equal(preflight.credential_receipts, 5)
+    assert.equal(preflight.credential_receipts, 6)
     assert.equal(stage.copied.mongo_credential_receipts, preflight.credential_receipts)
     assert.equal(stage.copied.task_checkpoint_versions, 2)
     assert.equal(stage.copied.task_checkpoints, 1)
@@ -494,7 +496,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       [batchResult.tasks[0].task.id])
     const blocked = await api(target, '/tasks/create', agent.token, {...create, request_id: 'attempt-target-write'}, 409)
     assert.equal(blocked.code, 'STORAGE_FROZEN')
-    const {credentials, sibling, issue, issued, revoke, revoked, rotate, rotated, renew, renewed, superseded, previousPrimary} = credentialFixture
+    const {credentials, sibling, issue, issued, revoke, revoked, revokeRequest, rotate, rotated, renew, renewed, superseded, previousPrimary} = credentialFixture
     assert.deepEqual(await api(target, credentials, owner, issue), issued)
     assert.deepEqual(await api(target, `${credentials}/rotate`, owner, rotate), rotated)
     assert.deepEqual(await api(target, `${credentials}/renew`, owner, renew), renewed)
@@ -503,6 +505,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal((await api(target, `${credentials}/renew`, owner, {...renew, lifetime_seconds: 8000}, 409)).code, 'CONFLICT')
     assert.equal((await api(target, `${credentials}/rotate`, owner, superseded, 409)).code, 'CONFLICT')
     assert.equal((await api(target, credentials, owner, revoke, 409)).code, 'CONFLICT')
+    await api(target, `${credentials}/${revoked.token_id}${revokeRequest}`, owner, undefined, 200, 'DELETE')
+    assert.equal((await api(target, `${credentials}/${issued.token_id}${revokeRequest}`, owner, undefined, 409, 'DELETE')).code, 'CONFLICT')
     assert.equal((await api(target, '/whoami', revoked.token, undefined, 401)).code, 'UNAUTHORIZED')
     assert.equal((await api(target, '/whoami', previousPrimary.token, undefined, 401)).code, 'UNAUTHORIZED')
     assert.equal((await api(target, '/whoami', otherAgent.token, undefined, 401)).code, 'UNAUTHORIZED')
@@ -3264,7 +3268,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(retiredMemoryReplay.code, 'NOT_FOUND')
     const credential = {project, channel: 'rest', lifetime_seconds: 3600, label: 'Original return credential', request_id: 'native-return-credential'}
     const credentialPath = `/agents/${worker.agent_id}/credentials`
-    await record(credentialPath, owner, credential, {label: 'Changed credential'})
+    const kept = await record(credentialPath, owner, credential, {label: 'Changed credential'})
+    const retired = await api(postgres, credentialPath, owner, {...credential, label: 'Retired before transfer', request_id: 'native-return-issue-retired'})
+    const revokeRequest = '?request_id=native-return-revoke-credential'
+    const revokeRoute = `${credentialPath}/${retired.token_id}${revokeRequest}`
+    const changedRevokeRoute = `${credentialPath}/${kept.token_id}${revokeRequest}`
+    const revoked = await api(postgres, revokeRoute, owner, undefined, 200, 'DELETE')
     const change = 'native-return-checklist'
     const digest = value => createHash('sha256').update(value).digest('hex')
     const sourceRepo = await api(postgres, '/repositories', owner, {project, remote: 'https://fixture.invalid/mantis/replay.git'})
@@ -3284,7 +3293,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     await record('/openspec/ack', owner, {...writeback, confirmation_id: 'native-return-writeback-confirm',
       file_sha256: digest('- [x] 1.1 Verify writeback replay\n')}, {file_sha256: digest('Changed writeback')})
     assert.deepEqual(await api(postgres, pendingRoute, owner), [])
-    return {token: worker.token, receipts, claim, handoff, replayedHandoff, retiredMemory, retiredMemoryReplay, pendingRoute, taskReceiptCount}
+    return {token: worker.token, receipts, claim, handoff, replayedHandoff, retiredMemory, retiredMemoryReplay, pendingRoute, taskReceiptCount,
+      revocation: {route: revokeRoute, changedRoute: changedRevokeRoute, response: revoked, revokedToken: retired.token, keptToken: kept.token}}
   }
 
   async function verifyPostgresReturnCommands(hub, owner, project, seeded) {
@@ -3295,6 +3305,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.ok(isDeepStrictEqual(replayed, response), `${route}: replay response differs from the original`)
       assert.equal((await api(hub, route, token, {...input, ...changed}, 409)).code, 'CONFLICT', route)
     }
+    const revocation = seeded.revocation
+    assert.deepEqual(await api(hub, revocation.route, owner, undefined, 200, 'DELETE'), revocation.response)
+    assert.equal((await api(hub, revocation.changedRoute, owner, undefined, 409, 'DELETE')).code, 'CONFLICT')
+    assert.equal((await api(hub, '/whoami', revocation.revokedToken, undefined, 401)).code, 'UNAUTHORIZED')
+    await api(hub, '/whoami', revocation.keptToken)
     assert.deepEqual(await api(hub, '/memory', seeded.token, seeded.retiredMemory, 404), seeded.retiredMemoryReplay)
     const expired = await api(hub, '/tasks/claim', seeded.token, seeded.claim, 409)
     assert.equal(expired.code, 'LEASE_LOST')
@@ -3308,7 +3323,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual(after.tasks, before.tasks)
     assert.deepEqual(await api(hub, seeded.pendingRoute, owner), [])
     console.log('MongoDB return native PostgreSQL commands replayed on the writable target',
-      JSON.stringify({exact_task_responses: seeded.taskReceiptCount, exact_responses: seeded.receipts.length, rejected_changed_requests: seeded.receipts.length + 1,
+      JSON.stringify({exact_task_responses: seeded.taskReceiptCount, exact_responses: seeded.receipts.length + 1, rejected_changed_requests: seeded.receipts.length + 2,
         stale_claim_code: expired.code, stale_handoff_lease: true, event_cursor: after.event_cursor}))
   }
 

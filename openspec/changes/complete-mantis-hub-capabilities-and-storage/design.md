@@ -154,6 +154,8 @@ ScyllaDB 在已授权的身份报告中记录实际使用的凭证。最近使�
 
 旧轮换与续期针对主凭证链。按凭证 ID 撤销可关闭该凭证的订阅，保留同一 Agent 的其他凭证。停用 Agent 撤销全量凭证。SQLite 附着于主凭证摘要的规则委托沿用原轮换行为。
 
+单枚撤销以 Agent 主项目、Owner、命令种类和 `request_id` 查找回执。摘要包含 Agent ID、Token ID 和显式项目参数。首次提交将凭证撤销、适用项目审计及空 JSON 回执一并写入。重放先复核当前 Owner 权限，再比对摘要。SQLite、PostgreSQL、MongoDB 和 ScyllaDB 共用回执格式。受支持的迁移保留原回执及撤销时间。
+
 SQLite SQL 040 与 PostgreSQL SQL 018 给每个凭证保存 `both`、`rest` 或 `mcp`。现有凭证迁移为 `both`。新签发的独立凭证由 Owner 选通道。服务以接到请求的 REST 或 MCP 路由判定通道，并将该值传到事务鉴权。凭证在未允许的通道返回 403。SSE 归 REST，stdio 代理及其后台续租归 MCP。资源和动作授权仍叠加在通道判断之后。
 
 SQLite SQL 041 与 PostgreSQL SQL 019 支持同一 Agent 关联多个项目。Owner 管理版本化项目授权，可赋予只读、执行、项目管理或独立审核。每个 Token 固定到一个项目，使用该项目的当前角色。旧 Token 继续绑定原主项目。PostgreSQL 用租户和项目组成复合外键。迁移前存在多条项目授权且无法确定主项目时，旧 Token 继续拒绝认证，Owner 可从明确项目另签新 Token。

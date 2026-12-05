@@ -5381,3 +5381,17 @@ ScyllaDB 完整服务复跑在进入 Runner 用例前有一笔请求超时。另
 | ScyllaDB 原生备份与恢复 | 隔离 CQL 004 实例中写入一条任务。CLI 输出等于落盘清单，归档分项通过摘要检查。恢复到独立 keyspace 后，任务快照和事件游标 1 一致。 |
 
 Go 全量测试、vet、两项能力测试的竞态检测和 OpenSpec 严格校验通过。PostgreSQL 与 MongoDB 两份共享合同各为 7 项通过、0 项失败、0 项跳过，SHA-256 分别为 `e218519911a7f501c5bc228bd931494c9c5d22ab16303566804c041e3814d5c6` 与 `ba8baaa5fb54c844d1876f317045d8b1dcc6cf397792d21d68a283816ef7470c`。ScyllaDB 备份证据为 `d387bee3a622e0a3a8eeda48b61bd5bebbb8439042bbc8d728e593a9adc1e820`。逐命令的幂等对账和外部副作用仍由 2.2 与 2.3 跟踪。
+
+## 单枚 Agent 凭证撤销回执
+
+2026-12-05（北京时间）。在 SQLite SQL 054、PostgreSQL 16.15 TLS SQL 053、MongoDB 8.0.32 三成员 TLS BSON 030、ScyllaDB 2025.1.17 CQL 004 复验。
+
+| 场景 | 验收结果 |
+| --- | --- |
+| SQLite 已提交但应答失败 | 旧版返回 HTTP 500。现版返回 503 `COMMIT_UNKNOWN`，同键同参经另一连接返回原确认。改用另一枚凭证返回 409，普通 Agent 重放返回 403。最终只有一条审计和一条回执。 |
+| Chromium、CLI 和 SDK | CLI 写入请求 ID 后，另一 Hub 可沿用同一 ID 复核。Chromium 将首次撤销转发到真 Hub，提交成功后丢弃浏览器响应。再次确认沿用原 ID，界面显示已撤销，主凭证仍可使用。Rust 与 TypeScript 的请求测试复核原查询参数。 |
+| SQLite 与 PostgreSQL 双向迁移 | SQLite 原回执到 PostgreSQL 后，改参重放被拒。PostgreSQL 强制拒写回执时，凭证仍可认证，审计无新增。解除故障并用原键重试后，回迁 SQLite 仍能回放原确认并拒绝更换目标。 |
+| MongoDB 与 PostgreSQL 双向迁移 | 同机三成员完成实际切主。MongoDB 回执迁至 PostgreSQL 的停写目标后仍可重放，异参被拒。PostgreSQL 独占接写至 MongoDB 后，18 份响应一致，19 个改参请求被拒。撤销的凭证仍失效，另一枚凭证有效。 |
+| ScyllaDB 撤销与迁移 | 两个真 Hub 经 MCP 提交并经 REST 复核原回执，另一枚 Token 不受影响。根发布应答丢失的定向测试使用可控 CAS 故障。归档到真实 PostgreSQL 的测试复核回执、撤销状态与改参冲突，用内存根后端生成归档。 |
+
+Go 全量普通测试、全量竞态检测、`integration`、build、vet 与 golangci-lint 通过。`errcheck` 的全量结果与上一提交相同。两份真实数据库共享合同各 7 通过、0 失败、0 跳过，PostgreSQL SHA-256 `cb635d0b845c975e8d6b3724fd4f2e7daf76b58130da23f02c908600c343ac43`，MongoDB SHA-256 `90caf5edba9e16168ec3101092744d1cd297f0e072ac369125249aee06b73544`。其他写命令的幂等性及外部通知仍由 2.2 和 2.3 跟踪。

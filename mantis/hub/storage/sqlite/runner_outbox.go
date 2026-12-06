@@ -63,10 +63,19 @@ func ClaimRunnerOutbox(ctx context.Context, tx *sql.Tx, ref RunnerOutboxRef, pla
 	return count == 1, err
 }
 
-func ReleaseRunnerOutbox(ctx context.Context, db *sql.DB, ref RunnerOutboxRef, claim string) error {
-	_, err := db.ExecContext(ctx, `UPDATE runner_dispatch_outbox SET claim_id='',claim_until=0
+// ReleaseRunnerOutbox clears only the original lease in the caller's transaction.
+func ReleaseRunnerOutbox(ctx context.Context, tx *sql.Tx, ref RunnerOutboxRef, claim string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE runner_dispatch_outbox SET claim_id='',claim_until=0
 		WHERE project=? AND request_id=? AND claim_id=?`, ref.Project, ref.RequestID, claim)
 	return err
+}
+
+// HasRunnerOutboxClaim checks whether an ambiguous release still owns the outbox slot.
+func HasRunnerOutboxClaim(ctx context.Context, tx *sql.Tx, ref RunnerOutboxRef, claim string) (bool, error) {
+	var found bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runner_dispatch_outbox
+		WHERE project=? AND request_id=? AND claim_id=?)`, ref.Project, ref.RequestID, claim).Scan(&found)
+	return found, err
 }
 
 func RunnerOutboxClaimCurrent(ctx context.Context, tx *sql.Tx, ref RunnerOutboxRef, claim string, now int64) (bool, error) {

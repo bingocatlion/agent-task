@@ -43,13 +43,20 @@ func (s *Store) PendingRunnerDispatches(ctx context.Context, platform string) ([
 
 // ClaimRunnerDispatch serializes per-request work across all Hub instances.
 func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref RunnerDispatchRef) (RunnerDispatchWork, error) {
-	return inTx(ctx, s.db, func(tx *sql.Tx) (RunnerDispatchWork, error) {
+	claim := randomID("outbox_")
+	apply := func(tx *sql.Tx, recoverOnly bool) (RunnerDispatchWork, error) {
 		d, err := getDispatch(ctx, tx, ref.Project, ref.RequestID)
 		work := RunnerDispatchWork{Dispatch: d.Dispatch}
 		if err != nil || d.Terminal() || !d.KeyedCreation() || d.Target == nil || d.Target.BaseURL != platform {
 			return work, err
 		}
 		now := s.now()
+		if recoverOnly {
+			current, err := sqlite.RunnerOutboxClaimCurrent(ctx, tx, sqlite.RunnerOutboxRef(ref), claim, now.UnixMilli())
+			if err != nil || !current {
+				return RunnerDispatchWork{}, err
+			}
+		}
 		if !d.CancelRequested {
 			actor, digest, err := sqlite.ReadRunnerOutboxAuthority(ctx, tx, ref.Project, d.RunnerDispatchRecord, now.UnixMilli())
 			work.Actor = runtimeActor(actor, "")
@@ -59,7 +66,10 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref Ru
 			}
 			work.CanAdvance = err == nil
 		}
-		claim := randomID("outbox_")
+		if recoverOnly {
+			work.ClaimID = claim
+			return work, nil
+		}
 		changed, err := sqlite.ClaimRunnerOutbox(ctx, tx, sqlite.RunnerOutboxRef(ref), platform, claim,
 			now.UnixMilli(), now.Add(runnerOutboxLease).UnixMilli())
 		if err != nil {
@@ -71,7 +81,21 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref Ru
 			work.Dispatch.Reconciling = true
 		}
 		return work, nil
+	}
+	out, err := commandTx(ctx, s.db, ref.RequestID, func(tx *sql.Tx) (RunnerDispatchWork, error) {
+		return apply(tx, false)
 	})
+	var uncertain *Fault
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return out, err
+	}
+	recovered, readErr := inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (RunnerDispatchWork, error) {
+		return apply(tx, true)
+	})
+	if readErr != nil || recovered.ClaimID == "" {
+		return RunnerDispatchWork{}, uncertain
+	}
+	return recovered, nil
 }
 
 // MayStartRunnerDispatch rechecks the claimed reservation before requesting a new upstream run.
@@ -100,7 +124,21 @@ func (s *Store) MayStartRunnerDispatch(ctx context.Context, platform string, ref
 
 // ReleaseRunnerDispatch clears only the exact claim acquired by this worker.
 func (s *Store) ReleaseRunnerDispatch(ctx context.Context, ref RunnerDispatchRef, claim string) error {
-	return sqlite.ReleaseRunnerOutbox(ctx, s.db, sqlite.RunnerOutboxRef(ref), claim)
+	outbox := sqlite.RunnerOutboxRef(ref)
+	_, err := commandTx(ctx, s.db, ref.RequestID, func(tx *sql.Tx) (bool, error) {
+		return true, sqlite.ReleaseRunnerOutbox(ctx, tx, outbox, claim)
+	})
+	var uncertain *Fault
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return err
+	}
+	stillHeld, readErr := inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (bool, error) {
+		return sqlite.HasRunnerOutboxClaim(ctx, tx, outbox, claim)
+	})
+	if readErr != nil || stillHeld {
+		return uncertain
+	}
+	return nil
 }
 
 // ObserveRunnerDispatch records verified reconciliation under the worker's exact outbox claim.

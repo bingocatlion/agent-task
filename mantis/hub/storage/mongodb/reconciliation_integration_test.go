@@ -477,10 +477,7 @@ func verifyRunnerTerminalReconciliation(t *testing.T, writer, peer *Store) {
 	if err != nil || reserved == nil {
 		t.Fatalf("reserve Runner work: %v", err)
 	}
-	work, err := writer.ClaimRunnerDispatch(ctx, binding.BaseURL, ref)
-	if err != nil || work.ClaimID == "" || !work.CanAdvance {
-		t.Fatalf("claim Runner work: %+v (%v)", work, err)
-	}
+	work := verifyRunnerOutboxReconciliation(t, writer, peer, binding.BaseURL, ref)
 	initial, err := peer.SnapshotRuntimeProject(ctx, project, reconciliationOwner)
 	if err != nil {
 		t.Fatal(err)
@@ -528,6 +525,60 @@ func verifyRunnerTerminalReconciliation(t *testing.T, writer, peer *Store) {
 	if err != nil || row.Work != nil || row.Evidence != observe.Evidence {
 		t.Fatalf("the original evidence and outbox settlement were not visible: %+v (%v)", row.Work, err)
 	}
+}
+
+// verifyRunnerOutboxReconciliation uses the real primary to distinguish a rolled back lease change from a lost reply.
+func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platform string, ref storage.RunnerDispatchRef) storage.RunnerDispatchWork {
+	t.Helper()
+	ctx := t.Context()
+	rejected := bson.D{{Key: "errorCode", Value: 50}, {Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
+	lostReply := bson.D{
+		{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the Runner outbox result"}}},
+		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
+	}
+	stop := enableReconciliationFault(t, writer, "commitTransaction", rejected)
+	unknown, err := writer.ClaimRunnerDispatch(ctx, platform, ref)
+	stop()
+	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	if unknown.ClaimID != "" || unknown.CanAdvance {
+		t.Fatal("rejected commit returned an unconfirmed outbox claim")
+	}
+	stop = enableReconciliationFault(t, writer, "commitTransaction", lostReply)
+	work, err := writer.ClaimRunnerDispatch(ctx, platform, ref)
+	stop()
+	if err != nil || work.ClaimID == "" || !work.CanAdvance {
+		t.Fatalf("committed Runner outbox claim was not recovered: %+v (%v)", work, err)
+	}
+	busy, err := peer.ClaimRunnerDispatch(ctx, platform, ref)
+	if err != nil || busy.ClaimID != "" || !busy.Dispatch.Reconciling {
+		t.Fatalf("peer could claim the recovered lease: %+v (%v)", busy, err)
+	}
+	stop = enableReconciliationFault(t, writer, "commitTransaction", rejected)
+	err = writer.ReleaseRunnerDispatch(ctx, ref, work.ClaimID)
+	stop()
+	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	stop = enableReconciliationFault(t, writer, "commitTransaction", lostReply)
+	err = writer.ReleaseRunnerDispatch(ctx, ref, work.ClaimID)
+	stop()
+	if err != nil {
+		t.Fatalf("committed Runner outbox release was not recovered: %v", err)
+	}
+	replacement, err := peer.ClaimRunnerDispatch(ctx, platform, ref)
+	if err != nil || replacement.ClaimID == "" || replacement.ClaimID == work.ClaimID || replacement.Dispatch.Key != work.Dispatch.Key {
+		t.Fatalf("peer did not inherit the original dispatch after release: %+v (%v)", replacement, err)
+	}
+	stop = enableReconciliationFault(t, writer, "commitTransaction", lostReply)
+	err = writer.ReleaseRunnerDispatch(ctx, ref, work.ClaimID)
+	stop()
+	if err != nil {
+		t.Fatalf("releasing a superseded claim did not reconcile: %v", err)
+	}
+	allowed, err := peer.MayStartRunnerDispatch(ctx, platform, ref, replacement.ClaimID)
+	if err != nil || !allowed {
+		t.Fatalf("release reconciliation disturbed the newer claim: %v", err)
+	}
+	t.Log("MongoDB recovered a committed Runner outbox claim and confirmed release without replacing a peer's lease")
+	return replacement
 }
 
 func verifyRunnerProgressReconciliation(t *testing.T, writer, peer *Store, ref storage.RunnerDispatchRef,

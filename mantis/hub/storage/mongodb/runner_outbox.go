@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"mantis.local/mantis/hub/storage"
 )
@@ -76,7 +77,8 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref st
 	if !validRunnerRef(ref) || !validRunnerEndpoint(platform) {
 		return empty, fault("VALIDATION", "Supply a valid Runner dispatch and platform.")
 	}
-	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, func(ctx context.Context) (storage.RunnerDispatchWork, error) {
+	claim := "outbox_" + rand.Text()
+	apply := func(ctx context.Context, recoverOnly bool) (storage.RunnerDispatchWork, error) {
 		row, project, authorized, err := s.lockRunnerDispatch(ctx, ref)
 		out := storage.RunnerDispatchWork{Dispatch: row.Value}
 		if err != nil || row.Value.Terminal() || row.Value.Target.BaseURL != platform {
@@ -85,7 +87,12 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref st
 		if row.Work == nil {
 			return empty, errors.New("MongoDB open Runner dispatch is missing outbox work")
 		}
-		if row.Work.Until.After(project.LeaseClock) {
+		if recoverOnly {
+			// Recover only the original unexpired claim from the new primary snapshot.
+			if !ownsRunnerWork(row.Work, claim, project.LeaseClock) {
+				return empty, nil
+			}
+		} else if row.Work.Until.After(project.LeaseClock) {
 			out.Dispatch.Reconciling = true
 			return out, nil
 		}
@@ -94,11 +101,28 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref st
 			return empty, err
 		}
 		out.CanAdvance = authorized && row.ownsTask(task) && heldBy(task.Value, row.Agent, project.LeaseClock) && !row.Value.CancelRequested
-		out.ClaimID = "outbox_" + rand.Text()
-		row.Work.ClaimDigest = digestCredential(out.ClaimID)
+		out.ClaimID = claim
+		if recoverOnly {
+			return out, nil
+		}
+		row.Work.ClaimDigest = digestCredential(claim)
 		row.Work.Until = project.LeaseClock.Add(runnerOutboxLease)
 		return out, s.saveRunnerDispatch(ctx, row)
+	}
+	out, err := runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, func(ctx context.Context) (storage.RunnerDispatchWork, error) {
+		return apply(ctx, false)
 	})
+	var uncertain *storage.TaskClaimError
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return out, err
+	}
+	recovered, readErr := runTransaction(ctx, s.db.Client(), "", func(tx context.Context) (storage.RunnerDispatchWork, error) {
+		return apply(tx, true)
+	})
+	if readErr != nil || recovered.ClaimID == "" {
+		return empty, uncertain
+	}
+	return recovered, nil
 }
 
 func ownsRunnerWork(work *runnerWork, claim string, now time.Time) bool {
@@ -140,7 +164,21 @@ func (s *Store) ReleaseRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 		_, err := s.db.Collection(runnerDispatchCollection).UpdateOne(ctx, filter, update)
 		return err == nil, err
 	})
-	return err
+	var uncertain *storage.TaskClaimError
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return err
+	}
+	released, readErr := runTransaction(ctx, s.db.Client(), "", func(tx context.Context) (bool, error) {
+		err := s.db.Collection(runnerDispatchCollection).FindOne(tx, filter).Err()
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return true, nil
+		}
+		return false, err
+	})
+	if readErr != nil || !released {
+		return uncertain
+	}
+	return nil
 }
 
 func (s *Store) saveRunnerDispatch(ctx context.Context, row runnerDispatch) error {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -249,8 +250,33 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	if len(other) != 0 {
 		t.Fatal("other tenant received a Runner reservation")
 	}
-	leaseA, err := a.ClaimRunnerDispatch(ctx, put.BaseURL, ref)
+	unconfirmedClaim, err := a.claimRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: a.pool}, put.BaseURL, ref)
+	want(err, "COMMIT_UNKNOWN")
+	if unconfirmedClaim.ClaimID != "" || unconfirmedClaim.CanAdvance {
+		t.Fatal("an uncommitted outbox claim could start execution")
+	}
+	var newer storage.RunnerDispatchWork
+	unconfirmedClaim, err = a.claimRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: a.pool, afterCommit: func() {
+		_, err := b.pool.Exec(ctx, `UPDATE mantis.runner_dispatch_outbox SET claim_until=clock_timestamp()-interval '1 second'
+			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID)
+		check(err)
+		newer, err = b.ClaimRunnerDispatch(ctx, put.BaseURL, ref)
+		check(err)
+	}}, put.BaseURL, ref)
+	want(err, "COMMIT_UNKNOWN")
+	if unconfirmedClaim.ClaimID != "" || newer.ClaimID == "" || !newer.CanAdvance {
+		t.Fatal("the superseded claim could be confused with the replacement")
+	}
+	check(b.ReleaseRunnerDispatch(ctx, ref, newer.ClaimID))
+	var publishedClaim string
+	leaseA, err := a.claimRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: a.pool, afterCommit: func() {
+		check(b.pool.QueryRow(ctx, `SELECT claim_id FROM mantis.runner_dispatch_outbox
+			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID).Scan(&publishedClaim))
+	}}, put.BaseURL, ref)
 	check(err)
+	if leaseA.ClaimID == "" || leaseA.ClaimID != publishedClaim || !leaseA.CanAdvance {
+		t.Fatalf("could not recover the published outbox claim: %+v", leaseA)
+	}
 	leaseB, err := b.ClaimRunnerDispatch(ctx, put.BaseURL, ref)
 	check(err)
 	if leaseA.ClaimID == "" || !leaseA.CanAdvance || leaseB.ClaimID != "" || !leaseB.Dispatch.Reconciling {
@@ -291,6 +317,26 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	_, err = a.ObserveRunnerDispatch(ctx, ref, leaseA.ClaimID, storage.RunnerObservation{RunID: "run-a", Status: "running"})
 	want(err, "LEASE_LOST")
 	check(a.ReleaseRunnerDispatch(ctx, ref, leaseA.ClaimID))
+	err = b.releaseRunnerDispatch(ctx, func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+		return pgconn.CommandTag{}, io.ErrUnexpectedEOF
+	}, ref, leaseB.ClaimID)
+	want(err, "COMMIT_UNKNOWN")
+	var replacement storage.RunnerDispatchWork
+	err = b.releaseRunnerDispatch(ctx, func(ctx context.Context, statement string, args ...any) (pgconn.CommandTag, error) {
+		_, err := b.pool.Exec(ctx, statement, args...)
+		if err != nil {
+			return pgconn.CommandTag{}, err
+		}
+		replacement, err = a.ClaimRunnerDispatch(ctx, put.BaseURL, ref)
+		check(err)
+		return pgconn.CommandTag{}, io.ErrUnexpectedEOF
+	}, ref, leaseB.ClaimID)
+	check(err)
+	if replacement.ClaimID == "" || replacement.ClaimID == leaseB.ClaimID || replacement.Dispatch.Key != leaseB.Dispatch.Key {
+		t.Fatalf("the new worker did not inherit the released dispatch: %+v", replacement)
+	}
+	leaseB = replacement
+	t.Log("PostgreSQL recovered a committed Runner outbox claim and confirmed release without replacing a peer's lease")
 	running := storage.RunnerObservation{RunID: "run-a", Status: "running"}
 	recoveredProgress, err = b.observeRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: b.pool, afterCommit: func() {}}, ref, leaseB.ClaimID, running)
 	if err != nil || recoveredProgress.Status != running.Status || recoveredProgress.RunID != running.RunID {

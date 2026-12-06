@@ -137,7 +137,23 @@ func TestRunnerOutbox_PreservesPendingKeyAndFencesStaleWorker_WhenUpgradingSQL21
 		t.Fatalf("expected only the ongoing keyed dispatch after upgrade: %+v, %v", refs, err)
 	}
 	ref := refs[0]
-	first, err := store.ClaimRunnerDispatch(ctx, platform, ref)
+	// Execute and selectively hide write commits on a third database connection.
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_pragma=foreign_keys(1)&_txlock=immediate"}
+	connector := &commitFaultConnector{dsn: dsn.String(), cancel: func() {}}
+	faultDB := sql.OpenDB(connector)
+	t.Cleanup(func() {
+		if err := faultDB.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	broken := *peer
+	broken.db = faultDB
+	unknown, err := broken.ClaimRunnerDispatch(ctx, platform, ref)
+	if PublicFault(err).Code != "COMMIT_UNKNOWN" || unknown.ClaimID != "" || unknown.CanAdvance {
+		t.Fatalf("unconfirmed outbox claim returned a lease: %+v (%v)", unknown, err)
+	}
+	connector.commitData, connector.cancel = true, func() {}
+	first, err := broken.ClaimRunnerDispatch(ctx, platform, ref)
 	if err != nil || first.ClaimID == "" || first.Dispatch.Key != key+"-0" {
 		t.Fatalf("expected the original key in the first claim: %+v, %v", first.Dispatch, err)
 	}
@@ -152,6 +168,26 @@ func TestRunnerOutbox_PreservesPendingKeyAndFencesStaleWorker_WhenUpgradingSQL21
 	if err := store.ReleaseRunnerDispatch(ctx, ref, first.ClaimID); err != nil {
 		t.Fatal(err)
 	}
+	connector.commitData, connector.cancel = false, func() {}
+	if err := broken.ReleaseRunnerDispatch(ctx, ref, second.ClaimID); PublicFault(err).Code != "COMMIT_UNKNOWN" {
+		t.Fatalf("release before commit should be unknown: %v", err)
+	}
+	var replacement RunnerDispatchWork
+	connector.commitData, connector.cancel = true, func() {
+		var claimErr error
+		replacement, claimErr = store.ClaimRunnerDispatch(ctx, platform, ref)
+		if claimErr != nil {
+			t.Fatal(claimErr)
+		}
+	}
+	if err := broken.ReleaseRunnerDispatch(ctx, ref, second.ClaimID); err != nil {
+		t.Fatalf("could not confirm the original outbox release: %v", err)
+	}
+	if replacement.ClaimID == "" || replacement.ClaimID == second.ClaimID || replacement.Dispatch.Key != second.Dispatch.Key {
+		t.Fatalf("the next worker did not inherit the released dispatch: %+v", replacement)
+	}
+	second = replacement
+	t.Log("SQLite recovered a committed Runner outbox claim and confirmed release without replacing a peer's lease")
 	now = now.Add(2 * time.Second) // The task lease has expired, but the second outbox claim is still current.
 	observation := DispatchUpdate{RunID: "original-run", Status: "succeeded"}
 	if _, err := store.ObserveRunnerDispatch(ctx, ref, first.ClaimID, observation); PublicFault(err).Code != "LEASE_LOST" {
@@ -164,17 +200,7 @@ func TestRunnerOutbox_PreservesPendingKeyAndFencesStaleWorker_WhenUpgradingSQL21
 		t.Fatalf("the Runner outcome did not fail with its receipt: %v", err)
 	}
 	seed(`DROP TRIGGER reject_runner_receipt`)
-	// Commit on a third connection and hide the driver's reply.
-	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_pragma=foreign_keys(1)&_txlock=immediate"}
-	connector := &commitFaultConnector{dsn: dsn.String(), cancel: func() {}}
-	faultDB := sql.OpenDB(connector)
-	t.Cleanup(func() {
-		if err := faultDB.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	broken := *peer
-	broken.db = faultDB
+	connector.commitData, connector.cancel = false, func() {}
 	if _, err := broken.ObserveRunnerDispatch(ctx, ref, second.ClaimID, observation); PublicFault(err).Code != "COMMIT_UNKNOWN" {
 		t.Errorf("expected COMMIT_UNKNOWN before publication, got %v", err)
 	}

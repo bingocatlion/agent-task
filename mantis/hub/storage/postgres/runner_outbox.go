@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -68,19 +69,41 @@ func runnerTaskAuthority(ctx context.Context, tx pgx.Tx, key storage.ProjectKey,
 }
 
 func (s *Schema) ClaimRunnerDispatch(ctx context.Context, platform string, ref storage.RunnerDispatchRef) (storage.RunnerDispatchWork, error) {
+	return s.claimRunnerDispatch(ctx, s.pool, platform, ref)
+}
+
+// claimRunnerDispatch uses a single credential to prove a claim after losing the commit reply.
+func (s *Schema) claimRunnerDispatch(ctx context.Context, writer transactionStarter, platform string, ref storage.RunnerDispatchRef) (storage.RunnerDispatchWork, error) {
+	claim := generateTaskToken("outbox_")
 	var out storage.RunnerDispatchWork
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	apply := func(tx pgx.Tx, recoverOnly bool) error {
 		d, now, authorized, err := lockRunnerDispatch(ctx, tx, ref)
 		out = storage.RunnerDispatchWork{Dispatch: d.Dispatch}
-		if err != nil || d.Terminal() || d.Target == nil || d.Target.BaseURL != platform {
+		if err != nil {
 			return err
+		}
+		if d.Terminal() || d.Target == nil || d.Target.BaseURL != platform {
+			if recoverOnly {
+				return errUnknownTaskCommit
+			}
+			return nil
 		}
 		current, live, err := runnerTaskAuthority(ctx, tx, ref.ProjectKey, d, now)
 		if err != nil {
 			return err
 		}
 		out.CanAdvance = authorized && current && live && !d.CancelRequested
-		claim := generateTaskToken("outbox_")
+		if recoverOnly {
+			var held bool
+			err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.runner_dispatch_outbox
+				WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND platform_url=$4 AND claim_id=$5 AND claim_until>clock_timestamp())`,
+				ref.Tenant, ref.Project, ref.RequestID, platform, claim).Scan(&held)
+			if err != nil || !held {
+				return errUnknownTaskCommit
+			}
+			out.ClaimID = claim
+			return nil
+		}
 		leased, err := tx.Exec(ctx, `UPDATE mantis.runner_dispatch_outbox SET claim_id=$5,claim_until=$6
 			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND platform_url=$4 AND claim_until<=$7`,
 			ref.Tenant, ref.Project, ref.RequestID, platform, claim, now.Add(runnerOutboxLease), now)
@@ -93,14 +116,43 @@ func (s *Schema) ClaimRunnerDispatch(ctx context.Context, platform string, ref s
 			out.Dispatch.Reconciling = true
 		}
 		return nil
-	})
-	return out, err
+	}
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error { return apply(tx, false) })
+	if !errors.Is(err, errUnknownTaskCommit) {
+		return out, err
+	}
+	if ctx.Err() == nil {
+		if err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error { return apply(tx, true) }); err == nil {
+			return out, nil
+		}
+	}
+	return storage.RunnerDispatchWork{}, keyedCommandError(ref.RequestID, errUnknownTaskCommit)
 }
 
 func (s *Schema) ReleaseRunnerDispatch(ctx context.Context, ref storage.RunnerDispatchRef, claim string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE mantis.runner_dispatch_outbox SET claim_id=NULL,claim_until=clock_timestamp()
+	return s.releaseRunnerDispatch(ctx, s.pool.Exec, ref, claim)
+}
+
+// releaseRunnerDispatch confirms an ambiguous reply by checking whether the exact old claim remains.
+func (s *Schema) releaseRunnerDispatch(ctx context.Context, exec func(context.Context, string, ...any) (pgconn.CommandTag, error),
+	ref storage.RunnerDispatchRef, claim string,
+) error {
+	_, err := exec(ctx, `UPDATE mantis.runner_dispatch_outbox SET claim_id=NULL,claim_until=clock_timestamp()
 		WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND claim_id=$4`, ref.Tenant, ref.Project, ref.RequestID, claim)
-	return err
+	var database *pgconn.PgError
+	if err == nil || pgconn.SafeToRetry(err) || errors.As(err, &database) {
+		return err
+	}
+	if ctx.Err() == nil {
+		var stillHeld bool
+		readErr := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.runner_dispatch_outbox
+			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND claim_id=$4)`,
+			ref.Tenant, ref.Project, ref.RequestID, claim).Scan(&stillHeld)
+		if readErr == nil && !stillHeld {
+			return nil
+		}
+	}
+	return keyedCommandError(ref.RequestID, errUnknownTaskCommit)
 }
 
 // MayStartRunnerDispatch rechecks current authority immediately before an

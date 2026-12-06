@@ -50,6 +50,7 @@
   - MongoDB 与 PostgreSQL 往返归档按原派发携带已验证的证据摘要。两个目标激活后可重放原证据，变更证据返回 `CONFLICT`。见 [Runner 终态证据往返验收](acceptance.md#mongodb-与-postgresql-runner-终态证据往返验收)。
   - SQLite 原响应及终态摘要经 PostgreSQL 往返后均可重放。原生 PostgreSQL 摘要回迁 SQLite 后同样拒绝异参证据。见 [SQLite 与 PostgreSQL Runner 终态回执往返](acceptance.md#sqlite-与-postgresql-runner-终态回执往返)。
   - ScyllaDB 归档将已核对的终态证据摘要带入 PostgreSQL。目标激活后复验手工、自动和迟到结果，三类均接受原证据并拒绝变更。见 [ScyllaDB 到 PostgreSQL 的 Runner 终态证据](acceptance.md#scylladb-到-postgresql-的-runner-终态证据)。
+  - SQLite、PostgreSQL 和 MongoDB 的 Runner 出站认领可核对原租约凭证及期限。释放应答丢失后只确认原凭证已退出，保留后来工作者的租约。见 [三库 Runner 出站租约断连复验](acceptance.md#三库-runner-出站租约断连复验)。
   - ScyllaDB Runner 出站认领和释放在提交应答丢失后只读确认原租约。取消、到期和被接手的场景验证旧认领无法启动执行或提交结果。见 [Runner 出站租约断连复验](acceptance.md#scylladb-runner-出站租约断连复验)。
   - SQLite SQL 057 按本次轮询标记恢复待确认和运行中状态。真库验证提交前断连、已提交应答丢失、同状态覆盖及旧工作者过期后的接手。见 [SQLite Runner 进度断连复验](acceptance.md#sqlite-runner-进度断连复验)。
   - MongoDB 的待确认和运行中进度使用本次轮询标记恢复。真库故障注入验证已提交应答丢失、提交前拒绝和新一轮相同状态覆盖时的处理。见 [MongoDB Runner 进度断连复验](acceptance.md#mongodb-runner-进度断连复验)。
@@ -136,6 +137,7 @@
   - SQLite 的正常 Runner 调度与掉线对账共用出站租约校验。标记与进度、适用的任务续租同事务提交。实际 Runner 复验六种执行与恢复场景。见 [SQLite Runner 进度断连复验](acceptance.md#sqlite-runner-进度断连复验)。
   - MongoDB 将进度标记写入 Runner 工作项，与派发状态、适用的任务续租同事务提交。终态结算删除工作项和标记，项目只推进一次审核事件。见 [MongoDB Runner 进度断连复验](acceptance.md#mongodb-runner-进度断连复验)。
   - PostgreSQL 将 Runner 进度标记、派发状态和适用的任务续租放入同一事务。已提交的进度可从另一个只读快照确认，终态结算原子移除 outbox 和进度标记。见 [PostgreSQL Runner 进度断连复验](acceptance.md#postgresql-runner-进度断连复验)。
+  - SQLite、PostgreSQL 和 MongoDB 真库验证出站租约与原派发保持关联。对账校验原凭证的有效期、当前任务与 Agent 权限，确认原释放时保留后继租约和任务占用。见 [三库 Runner 出站租约断连复验](acceptance.md#三库-runner-出站租约断连复验)。
   - Runner 的非终态进度与适用的原任务续租使用同一 ScyllaDB 租户根发布。进度对账只读取原状态标记。终态结算继续原任务送审并产生一条交接事件。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - CLI 断链复验核对预览建立与暂存文件清理同事务。正式发布包含任务、文档、项目事件和原发布结果，断连重放只保留一个计划版本和一条发布事件。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。
   - ScyllaDB 双会话复验暂存、上传、预览、两版发布和冲突审核。重放保留任务身份、文档历史和再次出现的冲突，项目只产生六条预期事件。见 [ScyllaDB 分段导入与回执恢复验收](acceptance.md#scylladb-分段导入与回执恢复验收)。

@@ -53,7 +53,7 @@ func (s *Store) PublishRuntimeGraph(ctx context.Context, ref storage.RuntimeRepo
 			return empty, err
 		}
 	}
-	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), expected.ID, func(ctx context.Context) (storage.GraphPublication, error) {
+	return runCredentialMutation(ctx, s, buildID.Repository.Scope, artifact.RequestID, expected.ID, func(ctx context.Context) (storage.GraphPublication, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
@@ -70,6 +70,9 @@ func (s *Store) PublishRuntimeGraph(ctx context.Context, ref storage.RuntimeRepo
 				return empty, err
 			}
 			return *saved, nil
+		}
+		if readingMongoReceipt(ctx) {
+			return empty, errMutationReceiptUnconfirmed
 		}
 		snapshot, err := s.commitGraphSnapshot(ctx, build, artifact, prior, staged, project.LeaseClock)
 		if err != nil {

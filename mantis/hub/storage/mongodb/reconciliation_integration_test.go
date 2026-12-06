@@ -125,6 +125,10 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		verifyMongoKnowledgeReadback(t, writer, reader)
 	})
 
+	t.Run("graph writes survive commit reply loss", func(t *testing.T) {
+		verifyMongoGraphReadback(t, writer, reader)
+	})
+
 	t.Run("writeback recovers its committed proof", func(t *testing.T) {
 		verifyMongoWritebackReconciliation(t, writer, reader)
 	})

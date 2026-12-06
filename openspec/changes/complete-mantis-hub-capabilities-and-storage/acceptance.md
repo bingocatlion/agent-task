@@ -7091,3 +7091,17 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 旧实现的 10 个提交后应答丢失场景均返回 `COMMIT_UNKNOWN`。新实现通过 11 项真库故障用例。任务记忆单元测试继续检查原提交未确认时的只读命令。正文继续由原加密存储提供，删除后读取受当前墓碑保护。证据见 `TestMongoLiveReconciliation/knowledge_writes_survive_commit_reply_loss`。
 
 同一 Hub 二进制的四库本地存储合同共通过 28 项，0 失败、0 跳过。SHA-256 为 `b4ee06ea254c64678504a625063e4d94456be9324850c8326c86dbba83546ee7`。197 项 Hub Go 竞态用例通过。ScyllaDB 另复验知识命令断连、撤权、删除后可见性及未确认写入。
+
+## MongoDB 图谱构建与发布断连复验
+
+2026-12-06（北京时间）。MongoDB 8.0.32，同机三成员 TLS 副本集，BSON 030。两个独立客户端复验多数派提交后的应答丢失，并在对账前推进图谱状态。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| 准备提交后主分支推进 | 原调用恢复旧提交的构建 ID 和状态，默认分支继续指向新构建。提交前被拒绝的准备返回 `COMMIT_UNKNOWN`，保留待构建状态和项目事件游标。 |
+| 失败上报后启动新构建 | 原调用恢复原失败原因，新尝试仍在构建。同请求改变失败原因返回 `CONFLICT`。 |
+| 发布提交后对端发布更新图谱 | 原调用恢复原快照及当时的提升结果。默认查询读取新图谱，精确提交查询读取历史图谱。同键替换内容返回 `CONFLICT`。 |
+
+旧实现的三个提交后应答丢失场景均返回 `COMMIT_UNKNOWN`。新实现通过全部三项用例，并核对项目事件数量及两份加密图谱解封后的内容。证据见 `TestMongoLiveReconciliation/graph_writes_survive_commit_reply_loss`。
+
+同一 Hub 二进制的四库本地存储合同共通过 28 项，0 失败、0 跳过。SHA-256 为 `0c0be18ad10b56b66b26501958def35c18764a88fab789ebb6b83464f4642738`。197 项 Hub Go 竞态用例通过。ScyllaDB 另复验分支、构建和发布的 CQL 应答丢失恢复。

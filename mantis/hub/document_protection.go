@@ -88,14 +88,16 @@ func (p hubContentProtection) openDocument(ref DocumentRef, ciphertext []byte, s
 	return content, nil
 }
 
+var errContentProtectionPending = errors.New("the Hub requires content encryption migration before serving")
+
 func (s *Store) contentProtectionReady(ctx context.Context) error {
-	_, err := inTx(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
+	_, err := inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (struct{}, error) {
 		p, err := s.readContentProtection(ctx, tx)
 		if err != nil {
 			return struct{}{}, err
 		}
 		if p.needsDocumentCleanup || p.needsMemoryCleanup {
-			return struct{}{}, errors.New("the Hub requires content encryption migration before serving")
+			return struct{}{}, errContentProtectionPending
 		}
 		return struct{}{}, p.verifyKeys(ctx, tx)
 	})
@@ -103,6 +105,9 @@ func (s *Store) contentProtectionReady(ctx context.Context) error {
 }
 
 func (s *Store) migrateContentProtection(ctx context.Context) error {
+	if err := s.contentProtectionReady(ctx); !errors.Is(err, errContentProtectionPending) {
+		return err
+	}
 	type protectionProgress struct {
 		documentPending, memoryPending bool
 		rewritten                      int

@@ -19,10 +19,11 @@ import (
 )
 
 const (
-	// busyTimeout bounds the wait for both database startup and write locks.
+	// busyTimeout bounds the SQLite driver wait for ordinary write locks.
 	busyTimeout = 5 * time.Second
-	// walRetryDelay handles SQLITE_BUSY during the journal-mode transition.
-	walRetryDelay = 20 * time.Millisecond
+	// startupRetryDelay spaces lock acquisition attempts.
+	startupRetryDelay = 20 * time.Millisecond
+	startupWriteWait  = time.Minute
 )
 
 // Open configures a private SQLite file and immediate write transactions.
@@ -81,13 +82,10 @@ func enableWAL(ctx context.Context, db *sql.DB) error {
 			}
 			return nil
 		}
-		var sqliteError *sqlite.Error
-		// The low byte is the primary result code even when the driver
-		// includes an extended SQLITE_BUSY result code.
-		if !errors.As(err, &sqliteError) || sqliteError.Code()&0xff != sqlitecodes.SQLITE_BUSY {
+		if !isSQLiteBusy(err) {
 			return fmt.Errorf("enable Hub SQLite WAL: %w", err)
 		}
-		timer := time.NewTimer(walRetryDelay)
+		timer := time.NewTimer(startupRetryDelay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -95,6 +93,33 @@ func enableWAL(ctx context.Context, db *sql.DB) error {
 		case <-timer.C:
 		}
 	}
+}
+
+// beginStartupWrite lets an independent Hub finish a concurrent schema upgrade
+// before this process acquires the writer. An unsuccessful BEGIN has run no SQL.
+func beginStartupWrite(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
+	deadline := time.Now().Add(startupWriteWait)
+	for {
+		tx, err := db.BeginTx(ctx, nil)
+		if !isSQLiteBusy(err) {
+			return tx, err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return nil, fmt.Errorf("wait for SQLite startup writer: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(min(startupRetryDelay, remaining)):
+		}
+	}
+}
+
+func isSQLiteBusy(err error) bool {
+	var sqliteError *sqlite.Error
+	// The low byte is the primary SQLite result code.
+	return errors.As(err, &sqliteError) && sqliteError.Code()&0xff == sqlitecodes.SQLITE_BUSY
 }
 
 // Version reads the version of the SQLite library serving this connection.

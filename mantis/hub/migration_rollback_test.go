@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/hub/storage/sqlite"
@@ -196,12 +198,14 @@ func TestHubMigration_ConcurrentStartupRecordsHistoryOnce(t *testing.T) {
 					<-start
 					store, err := Open(path, Options{})
 					if err != nil {
-						results <- result{err: err}
+						results <- result{err: fmt.Errorf("open SQLite: %w", err)}
 						return
 					}
 					status, err := store.Migrate(t.Context())
-					if err == nil {
-						err = store.Ready(t.Context())
+					if err != nil {
+						err = fmt.Errorf("migrate SQLite: %w", err)
+					} else if err = store.Ready(t.Context()); err != nil {
+						err = fmt.Errorf("verify Hub readiness: %w", err)
 					}
 					results <- result{status, errors.Join(err, store.Close())}
 				}()
@@ -225,6 +229,120 @@ func TestHubMigration_ConcurrentStartupRecordsHistoryOnce(t *testing.T) {
 				t.Fatalf("recorded %d changes, want %d, target schema %d", receipts, want, target)
 			}
 		})
+	}
+}
+
+func TestHubMigration_WaitsForAnotherStartupWriter(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "hub.sqlite")
+	upgrader, err := Open(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = upgrader.Close() })
+	waiter, err := Open(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = waiter.Close() })
+	if _, err := waiter.db.ExecContext(ctx, "PRAGMA busy_timeout=5"); err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := upgrader.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback() }()
+	canceled, cancelWait := context.WithTimeout(ctx, 45*time.Millisecond)
+	_, err = waiter.Migrate(canceled)
+	cancelWait()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting for the startup writer lost the caller deadline: %v", err)
+	}
+	var pendingVersion int
+	if err := waiter.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&pendingVersion); err != nil || pendingVersion != 0 {
+		t.Fatalf("a canceled startup changed the schema marker: %d (%v)", pendingVersion, err)
+	}
+
+	type result struct {
+		status MigrationStatus
+		err    error
+	}
+	started := make(chan struct{})
+	completed := make(chan result, 1)
+	go func() {
+		close(started)
+		status, err := waiter.Migrate(ctx)
+		completed <- result{status, err}
+	}()
+	<-started
+	select {
+	case early := <-completed:
+		t.Fatalf("startup returned while the other writer still held its transaction: %v", early.err)
+	case <-time.After(120 * time.Millisecond):
+		// The held write outlives several attempts on the waiter's busy handler.
+	}
+	if err := held.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	finished := <-completed
+	if finished.err != nil {
+		t.Fatal(finished.err)
+	}
+	status := finished.status
+	if status.Version != status.TargetVersion || len(status.Recorded) != status.Version || len(status.History) != status.Version {
+		t.Fatalf("startup recorded an incomplete SQLite ledger: %+v", status)
+	}
+	if err := waiter.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var busy int
+	if err := waiter.db.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busy); err != nil || busy != 5 {
+		t.Fatalf("startup changed the ordinary SQLite busy handler: %d (%v)", busy, err)
+	}
+}
+
+func TestHubMigration_CurrentSchemaUsesReadSnapshotWhileWriterIsActive(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "hub.sqlite")
+	writer, err := Open(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+	if err := writer.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := Open(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reader.Close() })
+	if _, err := reader.db.ExecContext(ctx, "PRAGMA busy_timeout=5"); err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := writer.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback() }()
+	if _, err := held.ExecContext(ctx, "UPDATE hub_content_identity SET document_cleanup_required=1 WHERE singleton=1"); err != nil {
+		t.Fatal(err)
+	}
+
+	status, err := reader.Migrate(ctx)
+	if err != nil {
+		t.Fatalf("auditing a current database took the writer: %v", err)
+	}
+	if status.Version != status.TargetVersion || len(status.History) != status.TargetVersion || len(status.Recorded) != 0 {
+		t.Fatalf("startup changed the already current ledger: %+v", status)
+	}
+	if err := reader.Ready(ctx); err != nil {
+		t.Fatalf("readiness could not use the committed WAL state: %v", err)
 	}
 }
 

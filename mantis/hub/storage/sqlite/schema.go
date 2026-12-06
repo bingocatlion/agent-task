@@ -71,7 +71,13 @@ func (s Schema) Identity(ctx context.Context) (storage.Identity, error) {
 }
 
 func (s Schema) transact(ctx context.Context, opts *sql.TxOptions, run func(*sql.Tx) (storage.MigrationStatus, error)) (storage.MigrationStatus, error) {
-	tx, err := s.db.BeginTx(ctx, opts)
+	var tx *sql.Tx
+	var err error
+	if opts == nil {
+		tx, err = beginStartupWrite(ctx, s.db)
+	} else {
+		tx, err = s.db.BeginTx(ctx, opts)
+	}
 	if err != nil {
 		return storage.MigrationStatus{}, err
 	}

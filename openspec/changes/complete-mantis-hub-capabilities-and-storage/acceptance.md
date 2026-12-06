@@ -7219,3 +7219,28 @@ PostgreSQL 完整 TLS 迁移与双向切换脚本通过，含 6 项真实 Runner
 PostgreSQL 完整 TLS 迁移与双向切换脚本通过，含 6 项真实 Runner 回归。同一 Hub 二进制在四种本地真实数据库通过 28 项存储合同，0 失败、0 跳过。MongoDB 合同在同机三成员 TLS 副本集主节点切换后执行，ScyllaDB 基础合同采用单节点。二进制 SHA-256 为 `3dead6e860b46c8dd40895dd852f2e7bd55a120319bd8996b11c0f53a6dd3004`。
 
 Hub Go 竞态用例 197 项按同一测试二进制核对。首次并行运行达到套件时限，共确认 165 项通过。对未完成项和首次超时的事件流用例补跑，共确认 32 项通过，0 跳过。另有 13 个 Go 包完成相同竞态入口。
+
+## PostgreSQL 身份上报与知识清理断连复验
+
+2026-12-06（北京时间）。PostgreSQL 16.15，TLS `verify-full`，SQL 057。两组用例通过两个连接池和独立维护会话在 pgx 提交边界注入故障。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| 组合清理准备应答丢失 | 确认准备记录后在第二个维护会话处理原批次，删除原图谱对象及原文件版本。保留后来变得符合回收条件的图谱对象和文件版本。 |
+| 组合清理结算应答丢失 | 在另一会话持有图谱维护锁时仍能回读原统计，保留后来创建的对象。准备事件和完成事件各一条。 |
+| 准备或结算提交前中断 | 准备回滚时原文件与对象保持，准备事件为零。结算回滚时保留待处理批次，原请求可结算已删除对象，另一请求返回冲突。 |
+| 仅清理文件的准备提交 | 第一次提交即已结算时，可恢复原文件清理数量，不产生图谱待处理批次。 |
+| Agent 机器和模型上报 | 提交前中断保持原字段。提交后断连可读取原字段与确认时间，后续上报仍有效。同键异参冲突，轮换原凭证后返回 `UNAUTHORIZED`。 |
+
+旧逻辑分别复现结算、准备和 Agent 上报已提交后返回 `COMMIT_UNKNOWN`。新版 7 项真库子用例通过，入口为 `TestPostgresGraphMaintenance_ProtectsReadersPublishersAndBackupCopies` 的 `retention_commit_reply_loss` 和 `presence_commit_reply_loss`。
+
+PostgreSQL 完整 TLS 迁移与双向切换脚本通过，包含 6 项真实 Runner 回归。同一 Hub 二进制的四库本地合同共 28 项通过，0 失败、0 跳过。MongoDB 合同在同机三成员 TLS 副本集主节点切换后执行。ScyllaDB 基础合同采用单节点。二进制 SHA-256 为 `32f75ae5ddcd66d03c27c971c54c884acf4c28e628a94a46d3bd5f6f610c6567`。
+
+Hub Go 竞态用例 197 项中，196 项通过，1 项在 SQLite 启动测试返回 `SQLITE_BUSY`。另有 13 个 Go 包的竞态入口检查通过。
+
+
+## SQLite 并发启动回归
+
+2026-12-06（北京时间）。当前构建的 `TestHubMigration_ConcurrentStartupRecordsHistoryOnce` 使用八个独立连接打开同一份 SQLite 数据库。首轮在 SQL 008 旧库启动失败，独立复跑在空库启动失败。失败连接均返回 `SQLITE_BUSY`。
+
+用上一发布 `7610e435` 的同一竞态测试二进制独立复跑，SQL 008 旧库同样返回 `SQLITE_BUSY`。当前变更涉及 PostgreSQL。OpenSpec 2.5 恢复待验收，等待 SQLite 空库和旧库并发启动重新稳定通过。

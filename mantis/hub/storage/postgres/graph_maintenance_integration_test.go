@@ -261,6 +261,12 @@ func TestPostgresGraphMaintenance_ProtectsReadersPublishersAndBackupCopies(t *te
 	t.Run("knowledge_writes_survive_commit_reply_loss", func(t *testing.T) {
 		verifyPostgresKnowledgeCommandReadback(t, a, b, key.Tenant, owner)
 	})
+	t.Run("retention_commit_reply_loss", func(t *testing.T) {
+		verifyPostgresRetentionCommitReadback(t, a, b, key.Tenant, owner, root, yesterday)
+	})
+	t.Run("presence_commit_reply_loss", func(t *testing.T) {
+		verifyPostgresPresenceCommitReadback(t, a, b, key.Tenant, owner)
+	})
 }
 
 type interruptedRuntimeRetention struct {

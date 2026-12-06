@@ -18,22 +18,37 @@ type postgresRetentionBatch struct {
 	Objects      []graphblob.RetentionTarget
 }
 
-// applyRuntimeKnowledgeRetention keeps graph maintenance exclusive across both commits.
+type retentionTransactions func(context.Context, func(transactionStarter) error) error
+
+func (s *Schema) withGraphRetentionTransactions(ctx context.Context, consume func(transactionStarter) error) error {
+	return s.withGraphMaintenanceConnection(ctx, true, func(conn *pgx.Conn) error { return consume(conn) })
+}
+
+// applyRuntimeKnowledgeRetention holds the graph maintenance lock during each writable batch.
 func (s *Schema) applyRuntimeKnowledgeRetention(ctx context.Context, key storage.ProjectKey, token string, in storage.RuntimeKnowledgeRetention) (storage.RuntimeKnowledgeRetentionResult, error) {
+	return s.applyRuntimeKnowledgeRetentionOn(ctx, key, token, in, s.withGraphRetentionTransactions)
+}
+
+func (s *Schema) applyRuntimeKnowledgeRetentionOn(ctx context.Context, key storage.ProjectKey, token string,
+	in storage.RuntimeKnowledgeRetention, withTransactions retentionTransactions,
+) (storage.RuntimeKnowledgeRetentionResult, error) {
 	var result storage.RuntimeKnowledgeRetentionResult
 	fingerprint, err := in.Fingerprint()
 	if err != nil {
 		return result, err
 	}
 	command := storage.KnowledgeRetentionReceiptKey(key.Project, in.RequestID)
+	readReceipt := func(tx pgx.Tx) (*storage.RuntimeKnowledgeRetentionResult, error) {
+		if _, err := requireRuntimeOwner(ctx, tx, key.Tenant, token); err != nil {
+			return nil, err
+		}
+		return findRuntimeRetentionReceipt(ctx, commandReceipts{tx, key.Tenant}, command, fingerprint)
+	}
 	if command.RequestID != "" {
 		var prior *storage.RuntimeKnowledgeRetentionResult
 		err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-			if _, err := requireRuntimeOwner(ctx, tx, key.Tenant, token); err != nil {
-				return err
-			}
 			var err error
-			prior, err = findRuntimeRetentionReceipt(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, command, fingerprint)
+			prior, err = readReceipt(tx)
 			return err
 		})
 		if err != nil {
@@ -43,13 +58,16 @@ func (s *Schema) applyRuntimeKnowledgeRetention(ctx context.Context, key storage
 			return *prior, nil
 		}
 	}
-	err = s.withGraphMaintenanceConnection(ctx, true, func(conn *pgx.Conn) error {
+	var preparationUnknown bool
+	err = withTransactions(ctx, func(conn transactionStarter) error {
 		var batch *postgresRetentionBatch
-		if err := taskTransaction(ctx, conn, pgx.ReadCommitted, func(tx pgx.Tx) error {
+		err := taskTransaction(ctx, conn, pgx.ReadCommitted, func(tx pgx.Tx) error {
 			var err error
 			batch, result, err = s.prepareRuntimeRetention(ctx, tx, key, token, in, fingerprint)
 			return err
-		}); err != nil || batch == nil {
+		})
+		if err != nil || batch == nil {
+			preparationUnknown = errors.Is(err, errUnknownTaskCommit)
 			return err
 		}
 		return taskTransaction(ctx, conn, pgx.ReadCommitted, func(tx pgx.Tx) error {
@@ -58,7 +76,55 @@ func (s *Schema) applyRuntimeKnowledgeRetention(ctx context.Context, key storage
 			return err
 		})
 	})
-	return result, keyedCommandError(in.RequestID, err)
+	if preparationUnknown && command.RequestID != "" {
+		type preparation struct {
+			result storage.RuntimeKnowledgeRetentionResult
+			batch  *postgresRetentionBatch
+		}
+		readPreparation := func(tx pgx.Tx) (preparation, error) {
+			var saved preparation
+			prior, err := readReceipt(tx)
+			if err != nil {
+				return saved, err
+			}
+			if prior != nil {
+				saved.result = *prior
+				return saved, nil
+			}
+			saved.batch, err = findPendingRuntimeRetention(ctx, tx, key, in.RequestID, fingerprint)
+			if err == nil && saved.batch == nil {
+				return saved, errUnknownTaskCommit
+			}
+			return saved, err
+		}
+		saved, readErr := recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, preparation{}, err, readPreparation)
+		if readErr != nil || saved.batch == nil {
+			return saved.result, readErr
+		}
+		// The first session may have disconnected. Confirm the same journal again
+		// under a fresh maintenance lock before deleting any objects.
+		err = withTransactions(ctx, func(conn transactionStarter) error {
+			return taskTransaction(ctx, conn, pgx.ReadCommitted, func(tx pgx.Tx) error {
+				current, err := readPreparation(tx)
+				if err != nil || current.batch == nil {
+					result = current.result
+					return err
+				}
+				result, err = s.finishRuntimeRetention(ctx, tx, key, token, fingerprint, *current.batch)
+				return err
+			})
+		})
+	}
+	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, result, err, func(tx pgx.Tx) (storage.RuntimeKnowledgeRetentionResult, error) {
+		prior, err := readReceipt(tx)
+		if err != nil {
+			return storage.RuntimeKnowledgeRetentionResult{}, err
+		}
+		if prior == nil {
+			return storage.RuntimeKnowledgeRetentionResult{}, errUnknownTaskCommit
+		}
+		return *prior, nil
+	})
 }
 
 func findRuntimeRetentionReceipt(ctx context.Context, receipts commandReceipts, key storage.CommandKey,
@@ -101,22 +167,9 @@ func (s *Schema) prepareRuntimeRetention(ctx context.Context, tx pgx.Tx, key sto
 			return nil, *prior, nil
 		}
 	}
-	var pending postgresRetentionBatch
-	var pendingFingerprint string
-	var pendingBody []byte
-	err = tx.QueryRow(ctx, `SELECT request_id, fingerprint, body FROM mantis.knowledge_retention_batches
-		WHERE tenant_id=$1 AND project_id=$2`, key.Tenant, key.Project).Scan(&pending.RequestID, &pendingFingerprint, &pendingBody)
-	if err == nil {
-		if err := json.Unmarshal(pendingBody, &pending); err != nil {
-			return nil, result, err
-		}
-		if pendingFingerprint != fingerprint || pending.RequestID != in.RequestID {
-			return nil, result, claimFault("CONFLICT", "A knowledge retention batch is in progress. Retry the original request.")
-		}
-		return &pending, result, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, result, err
+	pending, err := findPendingRuntimeRetention(ctx, tx, key, in.RequestID, fingerprint)
+	if err != nil || pending != nil {
+		return pending, result, err
 	}
 
 	candidates, err := s.expiredRuntimeGraphObjects(ctx, tx, key, now.Add(-time.Duration(in.BlobMinAgeHours)*time.Hour), in.Limit)
@@ -146,6 +199,27 @@ func (s *Schema) prepareRuntimeRetention(ctx context.Context, tx pgx.Tx, key sto
 	}
 	_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "knowledge_retention_prepared", "", now)
 	return batch, result, err
+}
+
+func findPendingRuntimeRetention(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, request, fingerprint string) (*postgresRetentionBatch, error) {
+	var pending postgresRetentionBatch
+	var savedFingerprint string
+	var body []byte
+	err := tx.QueryRow(ctx, `SELECT request_id, fingerprint, body FROM mantis.knowledge_retention_batches
+		WHERE tenant_id=$1 AND project_id=$2`, key.Tenant, key.Project).Scan(&pending.RequestID, &savedFingerprint, &body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(body, &pending); err != nil {
+		return nil, err
+	}
+	if savedFingerprint != fingerprint || pending.RequestID != request {
+		return nil, claimFault("CONFLICT", "A knowledge retention batch is in progress. Retry the original request.")
+	}
+	return &pending, nil
 }
 
 // reserveRuntimeRetentionTargets verifies the configured adapter can durably reconcile the candidates.

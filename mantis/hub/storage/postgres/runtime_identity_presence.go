@@ -11,33 +11,45 @@ import (
 func (s *Schema) ReportRuntimeIdentityPresence(ctx context.Context, project storage.ProjectKey, credential string,
 	in storage.IdentityPresenceCommand,
 ) (storage.IdentityPresenceReceipt, error) {
+	return s.reportRuntimeIdentityPresenceOn(ctx, s.pool, project, credential, in)
+}
+
+func (s *Schema) reportRuntimeIdentityPresenceOn(ctx context.Context, writer transactionStarter, project storage.ProjectKey, credential string,
+	in storage.IdentityPresenceCommand,
+) (storage.IdentityPresenceReceipt, error) {
 	if err := in.Validate(); err != nil {
 		return storage.IdentityPresenceReceipt{}, err
 	}
-	var out storage.IdentityPresenceReceipt
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	record := func(tx pgx.Tx, update func(string) error) (storage.IdentityPresenceReceipt, error) {
 		actor, expires, err := lookupRuntimeActor(ctx, tx, project.Tenant, credential)
 		if err != nil {
-			return err
+			return storage.IdentityPresenceReceipt{}, err
 		}
 		if actor.Owner || actor.Project != project.Project || actor.CredentialPolicy != "" {
-			return claimFault("FORBIDDEN", "Updating presence requires a project-wide Agent credential.")
+			return storage.IdentityPresenceReceipt{}, claimFault("FORBIDDEN", "Updating presence requires a project-wide Agent credential.")
 		}
 		_, now, err := lockTaskProject(ctx, tx, project)
 		if err != nil {
-			return err
+			return storage.IdentityPresenceReceipt{}, err
 		}
 		if !expires.After(now) {
-			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+			return storage.IdentityPresenceReceipt{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 		}
 		receipt := in.Key(actor.Project, actor.ID)
-		out, err = in.Record(ctx, receipt, commandReceipts{tx: tx, tenant: project.Tenant}, now, func() error {
-			return setRuntimePresenceMetadata(ctx, tx, project.Tenant, actor.ID, in.RuntimePresence)
+		return in.Record(ctx, receipt, commandReceipts{tx, project.Tenant}, now, func() error { return update(actor.ID) })
+	}
+	var out storage.IdentityPresenceReceipt
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
+		var err error
+		out, err = record(tx, func(agent string) error {
+			return setRuntimePresenceMetadata(ctx, tx, project.Tenant, agent, in.RuntimePresence)
 		})
 		return err
 	})
 	if err != nil {
-		return storage.IdentityPresenceReceipt{}, keyedCommandError(in.RequestID, err)
+		out = storage.IdentityPresenceReceipt{}
 	}
-	return out, nil
+	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (storage.IdentityPresenceReceipt, error) {
+		return record(tx, func(string) error { return errUnknownTaskCommit })
+	})
 }

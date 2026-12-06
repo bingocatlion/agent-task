@@ -39,6 +39,13 @@ func InsertPlanStageFile(ctx context.Context, tx *sql.Tx, stageID, path string, 
 	return err
 }
 
+// ReadPlanStageFile gets the protected bytes of a single declared upload.
+func ReadPlanStageFile(ctx context.Context, tx *sql.Tx, stageID, path string) ([]byte, error) {
+	var content []byte
+	err := tx.QueryRowContext(ctx, `SELECT content FROM bundle_stage_files WHERE stage_id=? AND path=?`, stageID, path).Scan(&content)
+	return content, err
+}
+
 // FinishPlanStage links the shared preview and retires the staged copies together.
 func FinishPlanStage(ctx context.Context, tx *sql.Tx, stageID, previewID string) error {
 	if _, err := tx.ExecContext(ctx, "UPDATE bundle_stages SET preview_id=? WHERE id=?", previewID, stageID); err != nil {

@@ -2,6 +2,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,7 +30,11 @@ func runtimePlanVersion(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, 
 }
 
 func (s *Schema) planDraftCommand(ctx context.Context, key storage.ProjectKey, token string, apply func(pgx.Tx, runtimePlanKeys, string, time.Time) error) error {
-	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return s.planDraftCommandOn(ctx, s.pool, key, token, apply)
+}
+
+func (s *Schema) planDraftCommandOn(ctx context.Context, database transactionStarter, key storage.ProjectKey, token string, apply func(pgx.Tx, runtimePlanKeys, string, time.Time) error) error {
+	return taskCommand(ctx, database, func(tx pgx.Tx) error {
 		actor, now, err := lockReviewActor(ctx, tx, key, token, true)
 		if err != nil {
 			return err
@@ -40,6 +45,41 @@ func (s *Schema) planDraftCommand(ctx context.Context, key storage.ProjectKey, t
 		}
 		return apply(tx, keys, actor.id, now)
 	})
+}
+
+// runPlanStageCommand reads an existing stage result after an unknown commit.
+// The recovery transaction checks current authority and never records a key.
+func (s *Schema) runPlanStageCommand(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, stageID string,
+	apply func(pgx.Tx, runtimePlanKeys, string, time.Time, bool) error,
+) error {
+	err := s.planDraftCommandOn(ctx, database, key, token, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time) error {
+		return apply(tx, keys, actor, now, false)
+	})
+	if !errors.Is(err, errUnknownTaskCommit) || ctx.Err() != nil {
+		return keyedCommandError(stageID, err)
+	}
+	readErr := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		actor, now, err := lockReviewActor(ctx, tx, key, token, true)
+		if err != nil {
+			return err
+		}
+		keys, err := s.runtimePlanKeys(ctx, tx, key, false)
+		if err != nil {
+			return err
+		}
+		return apply(tx, keys, actor.id, now, true)
+	})
+	if readErr == nil {
+		return nil
+	}
+	var public *storage.TaskClaimError
+	if errors.As(readErr, &public) {
+		switch public.Code {
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+			return public
+		}
+	}
+	return keyedCommandError(stageID, err)
 }
 
 func (s *Schema) StartRuntimePlanStage(ctx context.Context, key storage.ProjectKey, token string, in storage.PlanStageInput) (storage.PlanStage, error) {
@@ -107,7 +147,13 @@ func getRuntimePlanStage(ctx context.Context, tx pgx.Tx, key storage.ProjectKey,
 }
 
 func (s *Schema) PutRuntimePlanStageFile(ctx context.Context, key storage.ProjectKey, token string, ref storage.PlanStageRef, path string, body []byte, proof storage.PlanStageFileProof) error {
-	err := s.planDraftCommand(ctx, key, token, func(tx pgx.Tx, keys runtimePlanKeys, _ string, _ time.Time) error {
+	return s.putRuntimePlanStageFileOn(ctx, s.pool, key, token, ref, path, body, proof)
+}
+
+func (s *Schema) putRuntimePlanStageFileOn(ctx context.Context, database transactionStarter, key storage.ProjectKey, token string,
+	ref storage.PlanStageRef, path string, body []byte, proof storage.PlanStageFileProof,
+) error {
+	return s.runPlanStageCommand(ctx, database, key, token, ref.StageID, func(tx pgx.Tx, keys runtimePlanKeys, _ string, _ time.Time, replayOnly bool) error {
 		stage, err := getRuntimePlanStage(ctx, tx, key, keys, ref)
 		if err != nil {
 			return err
@@ -119,6 +165,9 @@ func (s *Schema) PutRuntimePlanStageFile(ctx context.Context, key storage.Projec
 		if stage.previewID != "" {
 			return nil
 		}
+		if replayOnly {
+			return confirmRuntimePlanStageFile(ctx, tx, key, keys, ref, path, body)
+		}
 		ciphertext, err := keys.seal(body, "file", ref.Change, ref.StageID, path)
 		if err != nil {
 			return err
@@ -127,7 +176,26 @@ func (s *Schema) PutRuntimePlanStageFile(ctx context.Context, key storage.Projec
 			VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, key.Tenant, key.Project, ref.Change, ref.StageID, path, ciphertext)
 		return err
 	})
-	return keyedCommandError(ref.StageID, err)
+}
+
+func confirmRuntimePlanStageFile(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, keys runtimePlanKeys, ref storage.PlanStageRef,
+	path string, body []byte,
+) error {
+	var ciphertext []byte
+	err := tx.QueryRow(ctx, `SELECT content FROM mantis.plan_stage_files
+		WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3 AND stage_id=$4 AND path=$5`,
+		key.Tenant, key.Project, ref.Change, ref.StageID, path).Scan(&ciphertext)
+	if err != nil {
+		return err
+	}
+	saved, err := keys.open(ciphertext, "file", ref.Change, ref.StageID, path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(saved, body) {
+		return errors.New("stored PostgreSQL upload does not match its manifest")
+	}
+	return nil
 }
 
 func readRuntimeStagedFiles(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, keys runtimePlanKeys, ref storage.PlanStageRef, expected map[string]storage.PlanStageFileProof) (map[string]string, error) {

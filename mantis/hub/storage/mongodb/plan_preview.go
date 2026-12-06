@@ -43,7 +43,7 @@ func (s *Store) PreviewRuntimePlanStage(ctx context.Context, key storage.Project
 	if compile == nil {
 		return empty, fault("VALIDATION", "An OpenSpec compiler is required.")
 	}
-	return planDraftCommand(ctx, s, key, credential, ref.StageID, func(ctx context.Context, _ storage.RuntimeActor, project projectState) (storage.PlanImportPreview, error) {
+	return runPlanStageCommand(ctx, s, key, credential, ref.StageID, func(ctx context.Context, project projectState, replayOnly bool) (storage.PlanImportPreview, error) {
 		stage, manifest, err := s.readPlanStage(ctx, id)
 		if err != nil {
 			return empty, err
@@ -51,6 +51,9 @@ func (s *Store) PreviewRuntimePlanStage(ctx context.Context, key storage.Project
 		if stage.PreviewID != "" {
 			preview := planResourceID{Plan: id.Plan, Reference: stage.PreviewID}
 			return s.readPlanPreviewView(ctx, preview)
+		}
+		if replayOnly {
+			return empty, mongo.ErrNoDocuments
 		}
 		plan, err := s.readChecklistPlan(ctx, id.Plan)
 		if err != nil {

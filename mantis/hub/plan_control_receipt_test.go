@@ -84,11 +84,19 @@ func TestPlanStage_ReplaysCommittedUploadAndPreviewAfterDisconnect(t *testing.T)
 				input = ref
 			}
 			route := "/openspec/stages/" + operation
-			_, cancel := context.WithCancel(ctx)
+			requestCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
 
 			// when
-			postPlanControl(t, fail(cancel), route, input, http.StatusServiceUnavailable, "COMMIT_UNKNOWN")
+			broken := fail(cancel)
+			if operation == "files" {
+				_, err = broken.PutPlanStageFile(requestCtx, owner, file)
+			} else {
+				_, err = broken.PreviewPlanStage(requestCtx, owner, ref)
+			}
+			if requestCtx.Err() != context.Canceled || PublicFault(err).Code != "COMMIT_UNKNOWN" {
+				t.Fatalf("canceled request should retain an unknown commit outcome, got %v", err)
+			}
 
 			// then
 			expectedRows := 1
@@ -180,4 +188,62 @@ func postPlanControl(t *testing.T, store *Store, path string, input any, expecte
 		t.Fatalf("expected HTTP %d %s, got %d %s", expectedStatus, expected, response.Code, result)
 	}
 	return result
+}
+
+func TestPlanStage_RecoversLiveRequestFromOriginalCommittedState(t *testing.T) {
+	ctx := t.Context()
+	writer, peer, loseCommitReply, owner := openProjectEnrollmentReceiptFixture(t)
+	const project = "stage-commit-recovery"
+	if _, err := writer.CreateProject(ctx, owner, Project{ID: project}); err != nil {
+		t.Fatal(err)
+	}
+	const checklist = "- [ ] 1.1 Verify the committed plan\n"
+	digest := hash(checklist)
+	for _, step := range []string{"files", "preview"} {
+		t.Run(step, func(t *testing.T) {
+			// given
+			stage, err := writer.StartPlanStage(ctx, owner, PlanStageInput{Bundle: PlanBundleInput{Project: project, Change: step},
+				RequestID: "stage-" + step, FileProofs: map[string]PlanStageFileProof{"tasks.md": {SHA256: digest, Size: len(checklist)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := PlanStageRef{Project: project, Change: step, StageID: stage.StageID}
+			file := PutPlanStageFileInput{PlanStageRef: ref, Path: "tasks.md", ContentBase64: base64.StdEncoding.EncodeToString([]byte(checklist))}
+			var request any = file
+			if step == "preview" {
+				if _, err := writer.PutPlanStageFile(ctx, owner, file); err != nil {
+					t.Fatal(err)
+				}
+				request = ref
+			}
+			var original PlanImportPreview
+			faulted := loseCommitReply(func() {
+				// Complete the stage on a peer before the original call can read back.
+				// This retires the uploaded ciphertext and preserves the linked preview.
+				original, err = peer.PreviewPlanStage(ctx, owner, ref)
+				if err != nil || original.ImportID == "" {
+					t.Fatalf("peer could not read the committed stage: %+v (%v)", original, err)
+				}
+			})
+
+			// when
+			route := "/openspec/stages/" + step
+			recovered := postPlanControl(t, faulted, route, request, http.StatusOK, digest)
+
+			// then
+			if replay := postPlanControl(t, peer, route, request, http.StatusOK, digest); recovered != replay {
+				t.Fatal("immediate recovery and peer replay returned different results")
+			}
+			if step == "preview" && !strings.Contains(recovered, original.ImportID) {
+				t.Fatal("recovery returned a different preview")
+			}
+			var count int
+			if err := peer.db.QueryRowContext(ctx, `SELECT count(*) FROM bundle_stage_files WHERE stage_id=?`, stage.StageID).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("completed stage regained upload files: %d (%v)", count, err)
+			}
+		})
+	}
+	if !t.Failed() {
+		t.Log("SQLite recovered live upload and preview replies after peer completion without restoring upload files")
+	}
 }

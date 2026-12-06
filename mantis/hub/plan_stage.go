@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -99,7 +100,7 @@ func (s *Store) PutPlanStageFile(ctx context.Context, actor Actor, in PutPlanSta
 		return PlanStageFile{}, err
 	}
 	out := PlanStageFile{Path: in.Path, SHA256: hash(string(content))}
-	return commandTx(ctx, s.db, in.StageID, func(tx *sql.Tx) (PlanStageFile, error) {
+	return runPlanStageCommand(ctx, s, actor, in.StageID, func(tx *sql.Tx, replayOnly bool) (PlanStageFile, error) {
 		stage, err := getPlanStage(ctx, tx, in.PlanStageRef)
 		if err != nil {
 			return PlanStageFile{}, err
@@ -108,19 +109,63 @@ func (s *Store) PutPlanStageFile(ctx context.Context, actor Actor, in PutPlanSta
 		if !exists || expected.SHA256 != out.SHA256 || expected.Size != len(content) {
 			return PlanStageFile{}, fault("CONFLICT", "File content does not match the staged manifest.")
 		}
-		if stage.previewID == "" {
-			protection, err := s.planContentWriter(ctx, tx)
-			if err != nil {
-				return PlanStageFile{}, err
-			}
-			ciphertext, err := protection.sealPlanContent(in.Project, "stage", in.StageID, in.Path, content)
-			if err != nil {
-				return PlanStageFile{}, err
-			}
-			return out, sqlite.InsertPlanStageFile(ctx, tx, in.StageID, in.Path, ciphertext)
+		// Completion could have retired this upload before the recovery read.
+		if stage.previewID != "" {
+			return out, nil
 		}
-		return out, nil
+		if replayOnly {
+			if err := s.confirmPlanStageFile(ctx, tx, in, content); err != nil {
+				return PlanStageFile{}, err
+			}
+			return out, nil
+		}
+		protection, err := s.planContentWriter(ctx, tx)
+		if err != nil {
+			return PlanStageFile{}, err
+		}
+		ciphertext, err := protection.sealPlanContent(in.Project, "stage", in.StageID, in.Path, content)
+		if err != nil {
+			return PlanStageFile{}, err
+		}
+		return out, sqlite.InsertPlanStageFile(ctx, tx, in.StageID, in.Path, ciphertext)
 	})
+}
+
+func (s *Store) confirmPlanStageFile(ctx context.Context, tx *sql.Tx, in PutPlanStageFileInput, content []byte) error {
+	ciphertext, err := sqlite.ReadPlanStageFile(ctx, tx, in.StageID, in.Path)
+	if err != nil {
+		return err
+	}
+	protection, err := s.readContentProtection(ctx, tx)
+	if err != nil {
+		return err
+	}
+	saved, err := protection.openPlanContent(in.Project, "stage", in.StageID, in.Path, ciphertext)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(saved, content) {
+		return errors.New("stored SQLite upload does not match its manifest")
+	}
+	return nil
+}
+
+func runPlanStageCommand[T any](ctx context.Context, s *Store, actor Actor, stageID string,
+	apply func(*sql.Tx, bool) (T, error),
+) (T, error) {
+	out, err := commandTx(ctx, s.db, stageID, func(tx *sql.Tx) (T, error) { return apply(tx, false) })
+	if err == nil || PublicFault(err).Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return out, err
+	}
+	recovered, readErr := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (T, error) { return apply(tx, true) })
+	if readErr == nil {
+		return recovered, nil
+	}
+	switch PublicFault(readErr).Code {
+	case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+		return out, readErr
+	}
+	return out, err
 }
 
 func decodePlanStageFile(encoded string) ([]byte, error) {
@@ -142,7 +187,7 @@ func (s *Store) PreviewPlanStage(ctx context.Context, actor Actor, ref PlanStage
 		return PlanImportPreview{}, err
 	}
 	evaluated := false
-	preview, err := commandTx(ctx, s.db, ref.StageID, func(tx *sql.Tx) (PlanImportPreview, error) {
+	preview, err := runPlanStageCommand(ctx, s, actor, ref.StageID, func(tx *sql.Tx, replayOnly bool) (PlanImportPreview, error) {
 		stage, err := getPlanStage(ctx, tx, ref)
 		if err != nil {
 			return PlanImportPreview{}, err
@@ -155,6 +200,9 @@ func (s *Store) PreviewPlanStage(ctx context.Context, actor Actor, ref PlanStage
 			var preview PlanImportPreview
 			err = json.Unmarshal(stored, &preview)
 			return preview, err
+		}
+		if replayOnly {
+			return PlanImportPreview{}, sql.ErrNoRows
 		}
 		files, err := s.stagedPlanFiles(ctx, tx, ref, stage.header.FileProofs)
 		if err != nil {

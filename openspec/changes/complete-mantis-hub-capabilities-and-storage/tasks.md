@@ -56,7 +56,7 @@
   - MongoDB 的待确认和运行中进度使用本次轮询标记恢复。真库故障注入验证已提交应答丢失、提交前拒绝和新一轮相同状态覆盖时的处理。见 [MongoDB Runner 进度断连复验](acceptance.md#mongodb-runner-进度断连复验)。
   - PostgreSQL SQL 057 用本次轮询独立标记识别待确认和运行中状态。提交前断连、另一轮相同状态覆盖标记以及工作者租约失效继续使用各自错误语义。见 [PostgreSQL Runner 进度断连复验](acceptance.md#postgresql-runner-进度断连复验)。
   - ScyllaDB Runner 的待确认和运行中状态按本次轮询标记对账。已提交时从当前根确认同一运行。另一轮结果覆盖原标记时保留 `COMMIT_UNKNOWN`。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
-  - OpenSpec 分段上传与预览在 SQLite 提交断连时返回 `COMMIT_UNKNOWN`。真实 CLI 以相同参数跨 Hub 重试暂存创建、单文件上传、预览和发布，恢复一个计划版本。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。
+  - OpenSpec 分段文件与预览在 SQLite、PostgreSQL 和 MongoDB 提交后丢失应答时，从原暂存的文件证明或预览记录恢复。查不到原提交或请求已取消时，客户端按原参数重放。见 [OpenSpec 分段上传与预览提交对账](acceptance.md#openspec-分段上传与预览提交对账)。
   - ScyllaDB 通过上传内容、原暂存预览指针和清单请求回执，在 CQL 提交应答丢失后恢复原响应。查不到已发布记录时不重发写入。见 [ScyllaDB 分段导入与回执恢复验收](acceptance.md#scylladb-分段导入与回执恢复验收)。
   - ScyllaDB 的 OpenSpec 冲突出现记录也支持提交后只读对账。使用本次写入的加密信封区分前次或后来同内容的记录。见 [冲突记录断连复验](acceptance.md#scylladb-冲突记录断连复验)。
   - ScyllaDB 的 Agent 身份查询在活动时间写入结果未知时，从当前授权快照返回。显式上报机器或模型时，依据当前快照核对请求中提供的字段。字段有冲突时保留 `COMMIT_UNKNOWN`。见 [Agent 身份断连复验](acceptance.md#scylladb-agent-身份断连复验)。

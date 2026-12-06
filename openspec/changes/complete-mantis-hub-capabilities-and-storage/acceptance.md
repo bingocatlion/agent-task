@@ -6856,3 +6856,21 @@ PostgreSQL TLS 夹具在真实 `tasks.md` 中只勾选获批项。SQLite 的失�
 同一 Hub 构建的 SQLite、PostgreSQL、MongoDB 和 ScyllaDB 同机双 Hub 合同合计 28 项通过，0 失败，0 跳过。PostgreSQL 另从 SQL 050 的历史构建验证升级与双向切换。MongoDB CLI 在实际 `tasks.md` 上验证确认应答丢失后的同键重试，文件只改变一个复选框。
 
 Go Hub 189 项竞态用例与其余 Go 包通过。SQLite 并发启动用例在与多个真库测试同跑时返回 `SQLITE_BUSY`，同一竞态二进制隔离复验通过。构建、Go vet、带真库标签的变更 lint 和六份 OpenSpec 严格校验通过。
+
+## OpenSpec 分段上传与预览提交对账
+
+2026-12-06（北京时间）。使用 SQLite 3.51.2 WAL（SQL 059）、PostgreSQL 16.15 TLS（SQL 057）及 MongoDB 8.0.32 三成员 TLS 副本集（BSON 030）。两个独立连接或客户端分别写入和读取。三库在真实事务提交后注入应答丢失，复验从当前 Owner 快照恢复原上传与预览。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 上传已提交，预览尚未建立 | PostgreSQL 和 MongoDB 核对已保存的原文件内容，返回原确认。 |
+| 上传已提交，另一 Hub 随后完成预览 | SQLite 从原暂存的预览关联确认原文件；已清理的上传副本保持为空。 |
+| 预览已提交，应答丢失 | 三库均返回原预览 ID 和文件摘要。PostgreSQL 与 MongoDB 的编译计数核对原事务各执行一次编译。 |
+| 提交前拒绝上传或预览 | PostgreSQL 和 MongoDB 返回 `COMMIT_UNKNOWN`。上传与预览状态符合事务未提交的结果。 |
+| 请求取消后由另一 Hub 重放 | SQLite 保留不确定结果，另一实例按原坐标取回提交结果。同一暂存路径更改正文返回 `CONFLICT`。 |
+
+定向入口为 `TestPlanStage_RecoversLiveRequestFromOriginalCommittedState`、`TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback/staged_OpenSpec_commit_loss` 和 `TestMongoLiveReconciliation/staged_OpenSpec_recovers_committed_files_and_preview`。ScyllaDB 已有对应提交应答丢失的分段验收。 [ScyllaDB 分段导入与回执恢复](#scylladb-分段导入与回执恢复验收)
+
+同一 Hub 二进制的四库同机双 Hub 合同各通过 7 项。PostgreSQL 完整 TLS 迁移、SQL 050 历史构建升级和双向切换通过。实际 CLI 在超过 2 MiB 的包导入中重试已提交但断开的 HTTP 操作，最后发布一份包含全部文件的计划。SQLite 取消用例直接核对实际请求上下文，独立验证另一实例可重放提交结果。
+
+Go Hub 190 项竞态用例、其余 Go 包、构建、Go vet、带集成标签的变更 lint 及六份 OpenSpec 严格校验通过。SQLite 并发启动用例单独运行，其余用例分批验证。

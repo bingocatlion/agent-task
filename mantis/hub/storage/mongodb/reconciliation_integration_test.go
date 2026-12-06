@@ -69,6 +69,10 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		verifyLiveKnowledgeRetentionReplay(t, writer, reader)
 	})
 
+	t.Run("staged OpenSpec recovers committed files and preview", func(t *testing.T) {
+		verifyMongoStageCommitRecovery(t, writer, reader)
+	})
+
 	t.Run("writeback recovers its committed proof", func(t *testing.T) {
 		verifyMongoWritebackReconciliation(t, writer, reader)
 	})

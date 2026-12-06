@@ -361,4 +361,7 @@ func TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback(t *testing.T) {
 		t.Fatalf("expected three writeback events, got %d (%v)", syncEvents, err)
 	}
 	t.Log("PostgreSQL reconciled the original confirmation and conflict after commit reply loss and enforced current Owner authority")
+	t.Run("staged OpenSpec commit loss", func(t *testing.T) {
+		verifyPostgresStageCommitRecovery(t, a, b, key, owner)
+	})
 }

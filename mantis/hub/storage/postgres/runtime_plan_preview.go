@@ -13,15 +13,28 @@ import (
 )
 
 func (s *Schema) PreviewRuntimePlanStage(ctx context.Context, key storage.ProjectKey, token string, ref storage.PlanStageRef, compile storage.CompilePlanBundle) (storage.PlanImportPreview, error) {
+	return s.previewRuntimePlanStageOn(ctx, s.pool, key, token, ref, compile)
+}
+
+func (s *Schema) previewRuntimePlanStageOn(ctx context.Context, database transactionStarter, key storage.ProjectKey, token string,
+	ref storage.PlanStageRef, compile storage.CompilePlanBundle,
+) (storage.PlanImportPreview, error) {
 	var out storage.PlanImportPreview
-	err := s.planDraftCommand(ctx, key, token, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time) error {
+	err := s.runPlanStageCommand(ctx, database, key, token, ref.StageID, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time, replayOnly bool) error {
 		stage, err := getRuntimePlanStage(ctx, tx, key, keys, ref)
 		if err != nil {
 			return err
 		}
 		if stage.previewID != "" {
-			out, _, err = getRuntimePlanPreview(ctx, tx, key, keys, ref.Change, stage.previewID)
+			var found bool
+			out, found, err = getRuntimePlanPreview(ctx, tx, key, keys, ref.Change, stage.previewID)
+			if err == nil && !found {
+				return errors.New("linked PostgreSQL OpenSpec preview is missing")
+			}
 			return err
+		}
+		if replayOnly {
+			return errUnknownTaskCommit
 		}
 		version, err := runtimePlanVersion(ctx, tx, key, ref.Change)
 		if err != nil {
@@ -46,7 +59,10 @@ func (s *Schema) PreviewRuntimePlanStage(ctx context.Context, key storage.Projec
 			key.Tenant, key.Project, ref.Change, ref.StageID)
 		return err
 	})
-	return out, keyedCommandError(ref.StageID, err)
+	if err != nil {
+		return storage.PlanImportPreview{}, err
+	}
+	return out, nil
 }
 
 func (s *Schema) PreviewRuntimePlanBundle(ctx context.Context, key storage.ProjectKey, token string, in storage.PlanBundleInput, compile storage.CompilePlanBundle) (storage.PlanImportPreview, error) {

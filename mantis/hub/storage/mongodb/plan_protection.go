@@ -4,6 +4,7 @@ package mongodb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"mantis.local/mantis/hub/storage"
 )
@@ -22,6 +23,40 @@ func planDraftCommand[T any](ctx context.Context, store *Store, key storage.Proj
 		}
 		return apply(ctx, actor, project)
 	})
+}
+
+// runPlanStageCommand rechecks Owner authority and original stage evidence
+// after an unknown commit without entering the tenant write lane again.
+func runPlanStageCommand[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, stageID string,
+	apply func(context.Context, projectState, bool) (T, error),
+) (T, error) {
+	out, err := planDraftCommand(ctx, store, key, credential, stageID, func(ctx context.Context, _ storage.RuntimeActor, project projectState) (T, error) {
+		return apply(ctx, project, false)
+	})
+	var uncertain *storage.TaskClaimError
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return out, err
+	}
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	recovered, readErr := runTransaction(ctx, store.db.Client(), "", func(ctx context.Context) (T, error) {
+		_, project, err := store.fenceOwnerProject(ctx, key, credential)
+		if err != nil {
+			var empty T
+			return empty, err
+		}
+		return apply(ctx, project, true)
+	})
+	if readErr == nil {
+		return recovered, nil
+	}
+	var public *storage.TaskClaimError
+	if errors.As(readErr, &public) {
+		switch public.Code {
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+			return out, public
+		}
+	}
+	return out, err
 }
 
 func (s *Store) usePlanContentKey(ctx context.Context, project projectID) error {

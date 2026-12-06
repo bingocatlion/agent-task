@@ -2,6 +2,7 @@
 package mongodb
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -107,7 +108,7 @@ func (s *Store) PutRuntimePlanStageFile(ctx context.Context, key storage.Project
 	if storage.PlanBundleDocumentName(path) == "" || len(body) > storage.MaxPlanFileBytes {
 		return fault("VALIDATION", "Supply a supported OpenSpec file at most one MiB.")
 	}
-	_, err = planDraftCommand(ctx, s, key, credential, ref.StageID, func(ctx context.Context, _ storage.RuntimeActor, _ projectState) (bool, error) {
+	_, err = runPlanStageCommand(ctx, s, key, credential, ref.StageID, func(ctx context.Context, _ projectState, replayOnly bool) (bool, error) {
 		stage, manifest, err := s.readPlanStage(ctx, id)
 		if err != nil {
 			return false, err
@@ -119,6 +120,10 @@ func (s *Store) PutRuntimePlanStageFile(ctx context.Context, key storage.Project
 		if stage.PreviewID != "" {
 			return true, nil
 		}
+		if replayOnly {
+			err := s.confirmPlanStageFile(ctx, id, path, body)
+			return err == nil, err
+		}
 		part, err := s.newPlanFilePart(id, planPartStageFile, path, body)
 		if err != nil {
 			return false, err
@@ -129,6 +134,26 @@ func (s *Store) PutRuntimePlanStageFile(ctx context.Context, key storage.Project
 		return err == nil, err
 	})
 	return err
+}
+
+func (s *Store) confirmPlanStageFile(ctx context.Context, id planResourceID, path string, body []byte) error {
+	key := planBundlePartID{Resource: id, Kind: planPartStageFile, Part: digestCredential(path)}
+	var part planBundlePart
+	if err := s.db.Collection(planBundlePartCollection).FindOne(ctx, bson.D{{Key: "_id", Value: key}}).Decode(&part); err != nil {
+		return err
+	}
+	if part.ID != key || part.Path != path {
+		return errors.New("MongoDB staged upload has invalid coordinates")
+	}
+	saved, err := s.openPlanBytes(id, planPartStageFile, path, part.Content)
+	if err != nil {
+		return err
+	}
+	defer clear(saved)
+	if !bytes.Equal(saved, body) {
+		return errors.New("stored MongoDB upload does not match its manifest")
+	}
+	return nil
 }
 
 func checkedPlanStageID(key storage.ProjectKey, ref storage.PlanStageRef) (planResourceID, error) {

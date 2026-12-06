@@ -7484,3 +7484,11 @@ PostgreSQL 迁移与 SQLite 双向切换复验通过，真实 Runner 6 项通过
 场景随 `TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections` 执行。SQLite 独占接写仍由后续激活事务完成。OpenSpec 2.2 和 2.3 保持开放。
 
 完整 PostgreSQL TLS 和 SQLite 双向迁移通过。真实 Runner 6 项通过。Hub 竞态通过 201 项顶层用例，0 失败、0 跳过。其余 13 个 Go 包通过竞态入口。构建、vet、变更 lint 和六个 OpenSpec 严格校验通过。
+
+## 托管存储门禁复验
+
+2026-12-06（北京时间）。公开仓库后重跑 GitHub Actions `47662126070` 的第 2 次尝试。MongoDB 8.0.32 和认证多数派补充报告、PostgreSQL TLS 和 ScyllaDB 2025.1.17 报告均通过逐份核验。SQLite 在执行全量 Go 竞态时超过作业的 10 分钟，未生成合同报告。
+
+SQLite 合同作业继续执行真实 HTTP 共享合同、数据库切换、入口授权和独立凭证测试。完整 Go 竞态迁入独立作业，预算 25 分钟。存储门禁仍要求四库作业、全量竞态和五份同提交报告全部通过。整个平台门禁继续要求安装、浏览器、无浏览器测试和核心作业通过。发布步骤仍复核整个平台结果和证据。
+
+本地通过九项报告门禁用例。无浏览器测试中的 MCP 引导和中英文报告文件名断言改为 Mantis，两个测试文件共 14 项通过。托管首次安装和协作页用例仍需适配当前入口。

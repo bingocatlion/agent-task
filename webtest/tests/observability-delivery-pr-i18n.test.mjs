@@ -187,7 +187,7 @@ for (const lang of ['en', 'zh']) {
     const reportName = await app.evaluate(`(async()=>{let name='';URL.createObjectURL=()=>'blob:report';URL.revokeObjectURL=()=>{};
       const click=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){name=this.download};
       try{await exportObsReport()}finally{HTMLAnchorElement.prototype.click=click}return name})()`);
-    assert.ok(reportName.startsWith(en ? 'LoopForge-usage-report-' : 'LoopForge用量报告-'), `report file name ${reportName}`);
+    assert.ok(reportName.startsWith(en ? 'Mantis-usage-report-' : 'Mantis 用量报告-'), `report file name ${reportName}`);
     if (en) {
       let copy = doc.body.textContent;
       for (const name of [TITLE, LOOP, OWNER, PROJECT]) copy = copy.replaceAll(name, '');

@@ -29,6 +29,47 @@ func commandTx[T any](ctx context.Context, db *sql.DB, requestID string, run fun
 	return value, err
 }
 
+// runKeyedReceiptCommand reuses the write command's receipt checks in a
+// fresh authorized snapshot. Its receipt lookup must precede any mutation.
+func runKeyedReceiptCommand[T any](ctx context.Context, s *Store, actor Actor, requestID string,
+	record func(*sql.Tx, storage.ReceiptWriter) (T, error),
+) (T, error) {
+	result, err := commandTx(ctx, s.db, requestID, func(tx *sql.Tx) (T, error) {
+		return record(tx, sqlite.Receipts(tx))
+	})
+	if requestID == "" || err == nil || ctx.Err() != nil || PublicFault(err).Code != "COMMIT_UNKNOWN" {
+		return result, err
+	}
+	recovered, readErr := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (T, error) {
+		return record(tx, requiredCommandReceipt{receipts: sqlite.Receipts(tx), unknown: err})
+	})
+	if readErr == nil {
+		return recovered, nil
+	}
+	switch PublicFault(readErr).Code {
+	case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+		return result, readErr
+	}
+	return result, err
+}
+
+type requiredCommandReceipt struct {
+	receipts storage.ReceiptWriter
+	unknown  error
+}
+
+func (r requiredCommandReceipt) Find(ctx context.Context, key storage.CommandKey) (storage.Receipt, bool, error) {
+	value, found, err := r.receipts.Find(ctx, key)
+	if err == nil && !found {
+		return value, false, r.unknown
+	}
+	return value, found, err
+}
+
+func (r requiredCommandReceipt) Save(context.Context, storage.CommandKey, storage.Receipt) error {
+	return r.unknown
+}
+
 // executeTaskCommand runs commands whose replies contain no lease credentials.
 // The authenticated principal is fenced before either replay or mutation.
 func executeTaskCommand[T any](ctx context.Context, s *Store, actor Actor, key storage.CommandKey, payload []byte,

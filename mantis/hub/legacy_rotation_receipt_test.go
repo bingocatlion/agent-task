@@ -2,6 +2,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -24,7 +25,7 @@ func TestLegacyRotationRecoversCommittedCredentialWithoutAnotherRotation(t *test
 	base := "/agents/" + agent.ID
 	const key = "legacy-first-rotation"
 	path := base + "/rotate?request_id=" + key
-	post := func(store *Store, path, bearer, body string, status int, code string) []byte {
+	post := func(ctx context.Context, store *Store, path, bearer, body string, status int, code string) []byte {
 		t.Helper()
 		handler, err := NewHandler(store, ownerCommandReceiptFixtureKey)
 		if err != nil {
@@ -32,33 +33,33 @@ func TestLegacyRotationRecoversCommittedCredentialWithoutAnotherRotation(t *test
 		}
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, APIPrefix+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+bearer)
-		reply := httptest.NewRecorder()
+		reply := &httptest.ResponseRecorder{Body: new(bytes.Buffer)}
 		handler.ServeHTTP(reply, req)
-		if reply.Code != status || (code != "" && !strings.Contains(reply.Body.String(), code)) {
+		if reply.Code != status || (status == 0 && reply.Body.Len() != 0) || (code != "" && !strings.Contains(reply.Body.String(), code)) {
 			t.Fatalf("expected HTTP %d %s, received HTTP %d", status, code, reply.Code)
 		}
 		return reply.Body.Bytes()
 	}
 	interrupted, cancel := context.WithCancel(ctx)
 	defer cancel()
-	post(fail(cancel), path, ownerCommandReceiptFixtureKey, "", http.StatusServiceUnavailable, "COMMIT_UNKNOWN")
+	post(interrupted, fail(cancel), path, ownerCommandReceiptFixtureKey, "", 0, "")
 	if interrupted.Err() == nil {
 		t.Fatal("the fixture did not interrupt the response after the commit")
 	}
 	var legacy IssuedAgent
-	if err := json.Unmarshal(post(peer, path, ownerCommandReceiptFixtureKey, "", 200, ""), &legacy); err != nil {
+	if err := json.Unmarshal(post(ctx, peer, path, ownerCommandReceiptFixtureKey, "", 200, ""), &legacy); err != nil {
 		t.Fatal(err)
 	}
 	var full AgentCredentialStatus
-	if err := json.Unmarshal(post(writer, base+"/credentials/rotate", ownerCommandReceiptFixtureKey,
+	if err := json.Unmarshal(post(ctx, writer, base+"/credentials/rotate", ownerCommandReceiptFixtureKey,
 		`{"request_id":"`+key+`"}`, 200, ""), &full); err != nil {
 		t.Fatal(err)
 	}
 	if legacy.Token == "" || legacy.Token != full.Token || !legacy.Expires.Equal(full.Expires) || full.Generation != 2 {
 		t.Fatal("both routes must recover the same initial rotation and expiry")
 	}
-	post(peer, base+"/credentials/rotate", ownerCommandReceiptFixtureKey, `{"request_id":"`+key+`","grace_seconds":1}`, 409, "CONFLICT")
-	post(peer, path, legacy.Token, "", 403, "FORBIDDEN")
+	post(ctx, peer, base+"/credentials/rotate", ownerCommandReceiptFixtureKey, `{"request_id":"`+key+`","grace_seconds":1}`, 409, "CONFLICT")
+	post(ctx, peer, path, legacy.Token, "", 403, "FORBIDDEN")
 	if _, err := peer.Authenticate(ctx, agent.Token, ownerCommandReceiptFixtureKey); err == nil {
 		t.Fatal("the old credential survived immediate rotation")
 	}
@@ -75,6 +76,6 @@ func TestLegacyRotationRecoversCommittedCredentialWithoutAnotherRotation(t *test
 	if rotations != 1 {
 		t.Fatalf("expected one rotation event after the original commit and replays, got %d", rotations)
 	}
-	post(writer, base+"/rotate", ownerCommandReceiptFixtureKey, "", 200, "")
-	post(peer, path, ownerCommandReceiptFixtureKey, "", 409, "CONFLICT")
+	post(ctx, writer, base+"/rotate", ownerCommandReceiptFixtureKey, "", 200, "")
+	post(ctx, peer, path, ownerCommandReceiptFixtureKey, "", 409, "CONFLICT")
 }

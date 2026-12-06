@@ -115,7 +115,7 @@ func (s *Store) IssueCredential(ctx context.Context, actor Actor, id string, inp
 	}
 	change := storage.RuntimeCredentialChange{AgentID: id, Lifetime: lifetime, Label: label, Channel: channel,
 		Project: input.Project, PermissionPolicy: policy, RequestID: input.RequestID}
-	issued, err := commandTx(ctx, s.db, input.RequestID, func(tx *sql.Tx) (storage.RuntimeIssuedCredential, error) {
+	issued, err := runKeyedReceiptCommand(ctx, s, actor, input.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (storage.RuntimeIssuedCredential, error) {
 		var empty storage.RuntimeIssuedCredential
 		now := s.now().UTC().Truncate(time.Millisecond)
 		current, err := currentAgentCredential(ctx, tx, id)
@@ -137,7 +137,7 @@ func (s *Store) IssueCredential(ctx context.Context, actor Actor, id string, inp
 		if current.AgentDisabled {
 			return empty, fault("CONFLICT", "Reactivate this Agent before issuing another credential.")
 		}
-		return change.RecordIssuance(ctx, home, out.Actor.Project, sqlite.Receipts(tx), actor.rotationReceiptKey,
+		return change.RecordIssuance(ctx, home, out.Actor.Project, receipts, actor.rotationReceiptKey,
 			func(prior storage.RuntimeIssuedCredential) (bool, error) {
 				return sqlite.IndependentCredentialActive(ctx, tx, id, prior.TokenID, hash(prior.Token),
 					out.Actor.Project, prior.Generation, now.UnixMilli())
@@ -210,12 +210,12 @@ func (s *Store) revokeCredential(ctx context.Context, actor Actor, id, tokenID, 
 		return err
 	}
 	change := storage.RuntimeCredentialChange{AgentID: id, TokenID: tokenID, RequestID: requestID}
-	_, err := commandTx(ctx, s.db, requestID, func(tx *sql.Tx) (empty, error) {
+	_, err := runKeyedReceiptCommand(ctx, s, actor, requestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (empty, error) {
 		target, err := currentAgentCredential(ctx, tx, id)
 		if err != nil {
 			return empty{}, err
 		}
-		return empty{}, change.RecordRevocation(ctx, target.Actor.Project, sqlite.Receipts(tx), func() error {
+		return empty{}, change.RecordRevocation(ctx, target.Actor.Project, receipts, func() error {
 			return revokeLocalCredential(ctx, tx, id, tokenID, target.Actor.Project, s.now().UnixMilli())
 		})
 	})

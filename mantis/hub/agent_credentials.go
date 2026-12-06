@@ -96,7 +96,7 @@ func (s *Store) RotateCredentials(ctx context.Context, actor Actor, id string, i
 		return AgentCredentialStatus{}, err
 	}
 	change := storage.RuntimeCredentialChange{AgentID: id, Lifetime: lifetime, Grace: grace, RequestID: input.RequestID}
-	result, err := commandTx(ctx, s.db, input.RequestID, func(tx *sql.Tx) (storage.RuntimeCredentialRotation, error) {
+	result, err := runKeyedReceiptCommand(ctx, s, actor, input.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (storage.RuntimeCredentialRotation, error) {
 		now := s.now().UTC().Truncate(time.Millisecond)
 		out, err := currentAgentCredential(ctx, tx, id)
 		if err != nil {
@@ -106,7 +106,7 @@ func (s *Store) RotateCredentials(ctx context.Context, actor Actor, id string, i
 		if !out.AgentDisabled && !out.TokenRevoked && out.Expires.After(now) {
 			activeTokenID = out.TokenID
 		}
-		return change.RecordRotation(ctx, out.Actor.Project, sqlite.Receipts(tx), actor.rotationReceiptKey, activeTokenID, func() (storage.RuntimeCredentialRotation, error) {
+		return change.RecordRotation(ctx, out.Actor.Project, receipts, actor.rotationReceiptKey, activeTokenID, func() (storage.RuntimeCredentialRotation, error) {
 			return rotateSQLiteCredential(ctx, tx, out.RuntimeCredentialMetadata, activeTokenID, now, change)
 		})
 	})
@@ -154,13 +154,13 @@ func (s *Store) RenewCredentials(ctx context.Context, actor Actor, id string, in
 		return AgentCredentialStatus{}, err
 	}
 	change := storage.RuntimeCredentialChange{AgentID: id, Lifetime: lifetime, RequestID: input.RequestID}
-	result, err := commandTx(ctx, s.db, input.RequestID, func(tx *sql.Tx) (storage.RuntimeCredentialMetadata, error) {
+	result, err := runKeyedReceiptCommand(ctx, s, actor, input.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (storage.RuntimeCredentialMetadata, error) {
 		now := s.now().UTC().Truncate(time.Millisecond)
 		out, err := currentAgentCredential(ctx, tx, id)
 		if err != nil {
 			return storage.RuntimeCredentialMetadata{}, err
 		}
-		return change.RecordRenewal(ctx, out.Actor.Project, sqlite.Receipts(tx), func() (storage.RuntimeCredentialMetadata, error) {
+		return change.RecordRenewal(ctx, out.Actor.Project, receipts, func() (storage.RuntimeCredentialMetadata, error) {
 			if out.AgentDisabled || out.TokenRevoked || !out.Expires.After(now) {
 				return storage.RuntimeCredentialMetadata{}, fault("CONFLICT", "Rotate the disabled or expired credential before renewal.")
 			}

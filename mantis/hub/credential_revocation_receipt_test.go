@@ -2,13 +2,13 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -60,13 +60,12 @@ func TestRevokeCredentialRESTReconcilesUnknownCommitWithoutRevokingAnotherToken(
 		path := APIPrefix + "/agents/" + agent.ID + "/credentials/" + tokenID + "?request_id=revoke-retry"
 		req := httptest.NewRequestWithContext(ctx, http.MethodDelete, path, nil)
 		req.Header.Set("Authorization", "Bearer "+bearer)
-		out := httptest.NewRecorder()
+		out := &httptest.ResponseRecorder{Body: new(bytes.Buffer)}
 		handler.ServeHTTP(out, req)
 		return out
 	}
-	if got := request(ctx, &broken, ownerToken, first.TokenID); got.Code != http.StatusServiceUnavailable ||
-		!strings.Contains(got.Body.String(), `"COMMIT_UNKNOWN"`) {
-		t.Fatalf("expected a recoverable unknown commit, got HTTP %d %s", got.Code, got.Body)
+	if got := request(interrupted, &broken, ownerToken, first.TokenID); got.Code != 0 || got.Body.Len() != 0 {
+		t.Fatalf("a canceled request should not receive a reply, got HTTP %d", got.Code)
 	}
 	if interrupted.Err() == nil {
 		t.Fatal("the commit fault did not fire")

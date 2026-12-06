@@ -7474,3 +7474,13 @@ PostgreSQL 迁移与 SQLite 双向切换复验通过，真实 Runner 6 项通过
 五项故障用例随 `TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections` 运行。2.2 继续跟踪其他写入回执，2.3 继续跟踪真实业务事件送达。
 
 `e2e/mantis/postgres-schema.sh` 完成 SQLite 与 PostgreSQL TLS 双向切换、安装和迁移账本审计，以及 6 项真实 Runner 场景。Hub Go 竞态通过 201 项顶层用例，0 失败、0 跳过。其余 13 个 Go 包通过竞态检查。构建、vet、带集成标签的变更 lint 和 OpenSpec 严格校验通过。
+
+## 回迁封存本地写锁复验
+
+2026-12-06（北京时间）。在 PostgreSQL 16.15 TLS 回迁 SQLite SQL 059 的真库测试里，封存回调持有 SQLite 写事务。第二连接以零等待尝试取得写锁，收到 `database is locked`。回调在 PostgreSQL 核对源投影并提交封存。
+
+旧实现无条件提交本地事务。故障夹具让该提交返回 `unexpected EOF`，此时 PostgreSQL 原封存已经持久化。修复后本地事务在回调结束时回滚并释放锁。第二连接随后能取得写锁，业务写入仍由暂存栅栏阻止。SQLite 暂存回执与接写代次保持。公共封存命令重放读出同一份 PostgreSQL 封存。
+
+场景随 `TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections` 执行。SQLite 独占接写仍由后续激活事务完成。OpenSpec 2.2 和 2.3 保持开放。
+
+完整 PostgreSQL TLS 和 SQLite 双向迁移通过。真实 Runner 6 项通过。Hub 竞态通过 201 项顶层用例，0 失败、0 跳过。其余 13 个 Go 包通过竞态入口。构建、vet、变更 lint 和六个 OpenSpec 严格校验通过。

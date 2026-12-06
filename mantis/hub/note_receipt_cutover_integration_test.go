@@ -1300,6 +1300,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatalf("expected original and native presence receipts in the return: %v", returned.Copied["identity_presence_receipts"])
 	}
 	path := filepath.Join(destination, snapshotDatabase)
+	t.Run("SQLite return seal releases only the local lock", func(t *testing.T) {
+		verifySQLiteReturnSealLocalLock(t, schema, returned, path, ownerToken, keys)
+	})
 	if _, err := SealPostgresReturn(ctx, schema, returned.PostgresReturn, path, ownerToken, keys); err != nil {
 		t.Fatal(err)
 	}

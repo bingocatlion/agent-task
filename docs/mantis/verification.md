@@ -1345,3 +1345,7 @@ SQLite 与 PostgreSQL TLS 的 Hub 进程各提交一次任务送审。平台端�
 在 PostgreSQL TLS 到 SQLite WAL 的实际回迁中，向目标库注入暂存和激活的提交应答丢失。暂存验证目标 ID、源与目标摘要及受保护数据。激活验证原封存、当前接写代次和本机见证。已提交的激活可恢复并重放原回执。另一连接仅在激活后能写入，已封存的 PostgreSQL 始终拒绝写入。
 
 用 `bash e2e/mantis/postgres-schema.sh` 建立隔离 TLS 测试库，执行含五项故障注入的双向回迁测试。 [OpenSpec 回迁目标验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-回迁目标断连复验)
+
+## 回迁封存本地写锁
+
+真库故障注入在源封存已落盘后让 SQLite 本地提交返回 `unexpected EOF`。调整后，封存命令持有 SQLite 锁直至 PostgreSQL 完成封存，随后回滚仅用于持锁的事务。第二连接验证锁释放和暂存业务栅栏。公共封存命令重放仍返回原封存。 [OpenSpec 本地写锁验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#回迁封存本地写锁复验)

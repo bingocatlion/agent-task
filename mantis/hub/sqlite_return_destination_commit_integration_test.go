@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"mantis.local/mantis/hub/storage"
@@ -126,5 +127,57 @@ func verifySQLiteReturnActivationCommit(t *testing.T, source *pg.Schema, stage s
 				t.Fatalf("explicit replay did not preserve the original activation: %v", err)
 			}
 		})
+	}
+}
+
+func verifySQLiteReturnSealLocalLock(t *testing.T, source *pg.Schema, stage storage.ReturnStage, path, owner, keys string) {
+	t.Helper()
+	ctx := t.Context()
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_pragma=foreign_keys(1)&_txlock=immediate"}
+	fault := sql.OpenDB(&commitFaultConnector{dsn: dsn.String(), cancel: func() {}})
+	t.Cleanup(func() { _ = fault.Close() })
+	dsn.RawQuery = "_pragma=busy_timeout(0)&_txlock=immediate"
+	peer, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+
+	var sealed storage.CutoverStage
+	sealErr := sqlite.NewSchema(fault, nil).PrepareReturnSeal(ctx, owner, keys, path+".graphs", func(checkedStage storage.ReturnStage, witness string) error {
+		competing, err := peer.BeginTx(ctx, nil)
+		if err == nil || !strings.Contains(err.Error(), "database is locked") {
+			if competing != nil {
+				_ = competing.Rollback()
+			}
+			t.Fatalf("the seal callback did not hold the SQLite writer lock: %v", err)
+		}
+		sealed, err = source.SealReturn(ctx, checkedStage, witness, func(image storage.ReturnImage) (string, error) {
+			return auditLiveReturnProjection(ctx, image, keys)
+		})
+		return err
+	})
+	proof, err := source.ReadReturnSeal(ctx, stage.PostgresReturn)
+	if err != nil || sealed.ReturnSeal == nil || *sealed.ReturnSeal != proof {
+		t.Fatalf("PostgreSQL did not persist the seal returned by the callback: %v", err)
+	}
+	writer, err := peer.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("the SQLite writer lock was not released after sealing: %v", err)
+	}
+	if err := writer.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := sqlite.NewSchema(peer, nil).Cutover(ctx)
+	if err != nil || state.Phase != "return-staged" || !reflect.DeepEqual(state.ReturnStage, &stage) || state.ReturnActivation != nil {
+		t.Fatalf("sealing changed the local stage: %+v (%v)", state, err)
+	}
+	assertSQLiteSourceCutoverFence(t, peer, state.Phase)
+	if sealErr != nil {
+		t.Fatalf("the local lock transaction obscured a committed PostgreSQL seal: %v", sealErr)
+	}
+	replayed, err := SealPostgresReturn(ctx, source, stage.PostgresReturn, path, owner, keys)
+	if err != nil || replayed.ReturnSeal == nil || *replayed.ReturnSeal != proof {
+		t.Fatalf("replaying the public seal command did not return the original receipt: %v", err)
 	}
 }

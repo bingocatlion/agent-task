@@ -11,6 +11,7 @@
 - [x] 1.3 建共用黑盒合同，覆盖同单竞争、依赖、旧代次、授权、幂等、排序、项目游标和失败结果。见 [双实例合同](../../../docs/mantis/verification.md#sqlite-双实例合同与备份恢复)。
 - [x] 1.4 建故障注入和虚拟时钟夹具。十分钟内跑租约参数缩短的接力演练，另核对默认参数与 2 小时续租的原始条件。见 [当前构建的同机缩时和虚拟时钟记录](../../../docs/mantis/verification.md#mcp-能力发现与-sqlite-并发启动)。
 - [ ] 1.5 定义真库环境、版本和证据格式。CI 标记引擎、拓扑、完成数、失败数与跳过数。发布门禁拒绝缺库和全跳过。
+  - 仓库公开后在 GitHub 托管 Runner 重跑 `6803ce4a` 的平台工作流，四个真库作业均进入执行。ScyllaDB 已上传报告，按对应提交和运行 ID 复核为 7 项通过、0 失败、0 跳过。见 [公开仓库回归记录](https://github.com/bingocatlion/agent-task/actions/runs/47662126070/attempts/2)。
   - 发布门禁汇总四库基础报告和 MongoDB 认证与多数派恢复报告，核对实际副本集探测、主节点重选、少数派拒写及恢复后原请求只生效一次。两份 MongoDB 报告需来自同一构建和独立夹具。见 [认证与多数派恢复发布门禁](acceptance.md#mongodb-认证与多数派恢复发布门禁)。
   - SQLite、PostgreSQL TLS、MongoDB 8.0.32 三成员 TLS 和 ScyllaDB 2025.1.17 单节点已接入 `platform-required`。门禁要求同一运行的四份报告，校验逐库引擎、拓扑、版本和七项用例。本机四库各 7 通过、0 失败、0 跳过，缺库及异常报告被拒。GitHub 托管运行仍待验收。见 [四库真库合同](acceptance.md#四库真库合同与-scylladb-知识版本)。
   - 本地修复 PostgreSQL 缺迁移时的启动审计用例，以两库同构建重新通过报告门禁。见 [入口与合同复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
@@ -81,6 +82,7 @@
   - SQLite 转 PostgreSQL 暂存、PostgreSQL 回迁冻结和取消冻结在提交应答丢失后可确认仍有效的原回执。后续代次覆盖冻结时，旧调用保留结果未知。见 [SQLite 与 PostgreSQL 切换准备断连复验](acceptance.md#sqlite-与-postgresql-切换准备断连复验)。
   - SQLite 源库冻结、取消冻结与封存在提交应答丢失后从审计快照确认原操作。未提交、取消、被后续代次替换和不同目标的封存保留结果未知。见 [SQLite 源库写入权切换断连复验](acceptance.md#sqlite-源库写入权切换断连复验)。
   - PostgreSQL 回迁 SQLite 的目标暂存与激活在提交应答丢失后可确认原回执。分开核对暂存完整性和独占写入权。回滚或请求取消时保留结果未知。见 [SQLite 回迁目标断连复验](acceptance.md#sqlite-回迁目标断连复验)。
+  - 回迁封存在 PostgreSQL 提交，SQLite 事务持有并释放目标写锁。真库验证锁在源库封存期间有效，命令重放返回同一回执。见 [回迁封存本地写锁复验](acceptance.md#回迁封存本地写锁复验)。
   - MongoDB 真库验证批量建单、编辑、依赖、排序、笔记、检查点、心跳和释放在提交后丢失应答时读取原回执。对账检查当前 Agent 权限，并保留后续状态。见 [MongoDB 任务与租约写入断连恢复](acceptance.md#mongodb-任务与租约写入断连恢复)。
   - MongoDB 领单、交接发布、独立续领和单项或批量审核在应答丢失后读回原回执。对端释放原租约并再领单后，原调用返回 `LEASE_LOST`。见 [MongoDB 领单交接与审核断连恢复](acceptance.md#mongodb-领单交接与审核断连恢复)。
   - MongoDB 带键签发和票据兑换可在应答丢失后读取原结果。真库验证票据替换、Agent 撤权、提交前拒绝与显式重试。见 [MongoDB 恢复票据签发与兑换断连复验](acceptance.md#mongodb-恢复票据签发与兑换断连复验)。

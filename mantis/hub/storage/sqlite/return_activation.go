@@ -24,9 +24,18 @@ type returnDestination struct {
 // PrepareReturnSeal keeps the destination writer lock through source sealing.
 func (s Schema) PrepareReturnSeal(ctx context.Context, owner, keys, graphDir string,
 	seal func(storage.ReturnStage, string) error) error {
-	return s.withReturnDestination(ctx, owner, keys, graphDir, true, func(_ *sql.Tx, target returnDestination) error {
-		return seal(target.stage, target.witness)
-	})
+	tx, err := beginStartupWrite(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	// The local transaction only holds the lock. The witness is persisted to
+	// disk separately, and the authoritative seal commits in PostgreSQL.
+	defer func() { _ = tx.Rollback() }()
+	_, target, err := inspectReturnDestination(ctx, tx, owner, keys, graphDir, true)
+	if err != nil {
+		return err
+	}
+	return seal(target.stage, target.witness)
 }
 
 // ActivateReturn commits the activation marker and releases the local writer
@@ -34,23 +43,27 @@ func (s Schema) PrepareReturnSeal(ctx context.Context, owner, keys, graphDir str
 func (s Schema) ActivateReturn(ctx context.Context, owner, keys, graphDir string,
 	proof func(storage.CutoverReturn) (storage.ReturnSeal, error)) (storage.ReturnActivation, error) {
 	var out storage.ReturnActivation
-	err := s.withReturnDestination(ctx, owner, keys, graphDir, false, func(tx *sql.Tx, target returnDestination) error {
+	_, err := s.transact(ctx, nil, func(tx *sql.Tx) (storage.MigrationStatus, error) {
+		status, target, err := inspectReturnDestination(ctx, tx, owner, keys, graphDir, false)
+		if err != nil {
+			return status, err
+		}
 		seal, err := proof(target.stage.PostgresReturn)
 		if err != nil {
-			return err
+			return status, err
 		}
 		if !seal.Matches(target.stage, target.witness) {
-			return errors.New("the PostgreSQL seal is for a different SQLite destination, checksum or witness")
+			return status, errors.New("the PostgreSQL seal is for a different SQLite destination, checksum or witness")
 		}
 		if target.activation != nil {
 			out = *target.activation
 			if out.Seal != seal {
-				return errors.New("the SQLite activation receipt does not match the PostgreSQL source seal")
+				return status, errors.New("the SQLite activation receipt does not match the PostgreSQL source seal")
 			}
-			return nil
+			return status, nil
 		}
 		out = storage.ReturnActivation{Stage: target.stage, Seal: seal, ActivatedAt: s.now().UTC().Truncate(time.Millisecond)}
-		return activateReturnInTx(ctx, tx, out, target.ownerProof)
+		return status, activateReturnInTx(ctx, tx, out, target.ownerProof)
 	})
 	if err == nil {
 		return out, nil
@@ -80,36 +93,30 @@ func (s Schema) ActivateReturn(ctx context.Context, owner, keys, graphDir string
 	return *current.ReturnActivation, nil
 }
 
-func (s Schema) withReturnDestination(ctx context.Context, owner, keys, graphDir string, allowCreateWitness bool,
-	use func(*sql.Tx, returnDestination) error) error {
+func inspectReturnDestination(ctx context.Context, tx *sql.Tx, owner, keys, graphDir string,
+	allowCreateWitness bool) (storage.MigrationStatus, returnDestination, error) {
 	scripts, err := LoadMigrations()
 	if err != nil {
-		return err
+		return storage.MigrationStatus{}, returnDestination{}, err
 	}
-	_, err = s.transact(ctx, nil, func(tx *sql.Tx) (storage.MigrationStatus, error) {
-		status, err := inspectMigrations(ctx, tx, scripts)
-		if err != nil {
-			return status, err
+	status, err := inspectMigrations(ctx, tx, scripts)
+	if err != nil {
+		return status, returnDestination{}, err
+	}
+	if status.Version < cutoverReturnActivationVersion || status.Version != status.TargetVersion {
+		return status, returnDestination{}, errors.New("restage the PostgreSQL return with the current Hub before releasing write authority")
+	}
+	target, err := readReturnDestination(ctx, tx, owner)
+	if err != nil {
+		return status, returnDestination{}, err
+	}
+	if target.activation == nil {
+		if err := VerifyReturnContent(ctx, tx, keys, graphDir); err != nil {
+			return status, returnDestination{}, err
 		}
-		if status.Version < cutoverReturnActivationVersion || status.Version != status.TargetVersion {
-			return status, errors.New("restage the PostgreSQL return with the current Hub before releasing write authority")
-		}
-		target, err := readReturnDestination(ctx, tx, owner)
-		if err != nil {
-			return status, err
-		}
-		if target.activation == nil {
-			if err := VerifyReturnContent(ctx, tx, keys, graphDir); err != nil {
-				return status, err
-			}
-		}
-		target.witness, err = returnWitness(ctx, tx, target.stage.TargetID, allowCreateWitness && target.activation == nil)
-		if err != nil {
-			return status, err
-		}
-		return status, use(tx, target)
-	})
-	return err
+	}
+	target.witness, err = returnWitness(ctx, tx, target.stage.TargetID, allowCreateWitness && target.activation == nil)
+	return status, target, err
 }
 
 func readReturnDestination(ctx context.Context, tx *sql.Tx, owner string) (returnDestination, error) {

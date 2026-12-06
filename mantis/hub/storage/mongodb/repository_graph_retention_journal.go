@@ -27,14 +27,25 @@ type mongoRetentionStart struct {
 func (s *Store) applyRuntimeKnowledgeRetention(ctx context.Context, key storage.ProjectKey, token string,
 	in storage.RuntimeKnowledgeRetention, fingerprint string,
 ) (storage.RuntimeKnowledgeRetentionResult, error) {
-	start, err := runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (mongoRetentionStart, error) {
+	project := keyForProject(key)
+	start, err := runCredentialMutation(ctx, s, project, in.RequestID, "", func(ctx context.Context) (mongoRetentionStart, error) {
 		return s.prepareRuntimeRetention(ctx, key, token, in, fingerprint)
 	})
 	if err != nil || start.batch == nil {
 		return start.result, err
 	}
-	return runSingleTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.RuntimeKnowledgeRetentionResult, error) {
+	result, err := runSingleTenantMutation(ctx, s, project, in.RequestID, func(ctx context.Context) (storage.RuntimeKnowledgeRetentionResult, error) {
 		return s.finishRuntimeRetention(ctx, key, token, fingerprint, *start.batch)
+	})
+	return recoverTenantMutationReceipt(ctx, s, in.RequestID, result, err, func(ctx context.Context) (storage.RuntimeKnowledgeRetentionResult, error) {
+		prior, err := s.readAuthorizedGraphRetention(ctx, key, token, in, fingerprint)
+		if err != nil {
+			return storage.RuntimeKnowledgeRetentionResult{}, err
+		}
+		if prior.receipt == nil {
+			return storage.RuntimeKnowledgeRetentionResult{}, errMutationReceiptUnconfirmed
+		}
+		return *prior.receipt, nil
 	})
 }
 
@@ -71,6 +82,9 @@ func (s *Store) prepareRuntimeRetention(ctx context.Context, key storage.Project
 		}
 		start.batch = &batch
 		return start, nil
+	}
+	if readingMongoReceipt(ctx) {
+		return start, errMutationReceiptUnconfirmed
 	}
 	cutoff := project.LeaseClock.Add(-time.Duration(in.BlobMinAgeHours) * time.Hour)
 	candidates, err := s.expiredGraphObjects(ctx, p, cutoff, in.Limit)

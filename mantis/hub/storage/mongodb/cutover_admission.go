@@ -115,14 +115,21 @@ func runTenantMutationWithReceipt[T any](ctx context.Context, s *Store, scope pr
 	out, err := runTenantMutation(ctx, s, scope, requestID, func(ctx context.Context) (T, error) {
 		return apply(ctx, false)
 	})
+	return recoverTenantMutationReceipt(ctx, s, requestID, out, err, func(ctx context.Context) (T, error) {
+		return apply(ctx, true)
+	})
+}
+
+// recoverTenantMutationReceipt confirms the original write without repeating it.
+func recoverTenantMutationReceipt[T any](ctx context.Context, s *Store, requestID string, out T, err error,
+	readback func(context.Context) (T, error),
+) (T, error) {
 	var uncertain *storage.TaskClaimError
 	if requestID == "" || !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return out, err
 	}
 	snapshot := context.WithValue(ctx, mongoReceiptRecovery{}, true)
-	recovered, readErr := runTransaction(snapshot, s.db.Client(), "", func(ctx context.Context) (T, error) {
-		return apply(ctx, true)
-	})
+	recovered, readErr := runTransaction(snapshot, s.db.Client(), "", readback)
 	if readErr == nil {
 		return recovered, nil
 	}

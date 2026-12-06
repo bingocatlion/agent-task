@@ -7122,3 +7122,19 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 真实终端 Runner 的 `TestMantisMongoDBDispatch` 七项场景通过，覆盖成功、应答丢失、失败、取消、撤权、新建前封存和自动派发。ScyllaDB 同轮通过 `TestLiveScyllaTenantReconcilesRunnerCommandsAfterHeadAdvances`。
 
 同一 Hub 二进制的四库本地存储合同通过 28 项，0 失败、0 跳过。SHA-256 为 `f0f8dd6a2ede18bb384b8811d2188dd17e4526fb03f7b74e2683bfee6608f674`。197 项 Hub Go 竞态用例通过。MongoDB 包的竞态测试在补齐单测的只读查询应答后复跑通过。
+
+## MongoDB 身份上报与知识清理断连复验
+
+2026-12-06（北京时间）。MongoDB 8.0.32，同机三成员 TLS 副本集，BSON 030。两个独立客户端验证 Agent 机器和模型上报，以及图谱对象清理的准备与结算。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| Agent 上报应答丢失 | 恢复原上报字段和确认时间，保留后续字段。同键异参返回 `CONFLICT`。提交前被拒绝时保留 `COMMIT_UNKNOWN`。 |
+| Agent 凭证在恢复前被撤销 | 原调用返回 `UNAUTHORIZED`。Owner 可查看已提交的机器信息。 |
+| 清理准备事务应答丢失 | 读取原准备批次后继续执行，外部对象只删除一次。 |
+| 清理结算事务应答丢失 | 返回原结算计数。图谱对象列表和物理删除次数保持原值。 |
+| 清理结算提交前被拒绝 | 保留原批次与 `COMMIT_UNKNOWN`，同请求可恢复已删除对象的原结算，不同请求返回 `CONFLICT`。 |
+
+旧实现四个提交应答丢失场景返回 `COMMIT_UNKNOWN`。新实现按原请求读取回执或待结算批次。复现入口为 `TestMongoLiveReconciliation/Agent_presence_survives_commit_reply_loss` 和 `TestMongoLiveReconciliation/knowledge_retention_recovers_its_original_committed_batch`。
+
+五项 MongoDB 真库用例通过。ScyllaDB 同轮通过身份上报、撤权、提交前清理拒绝和结算应答丢失四项用例。同一 Hub 二进制的四库本地存储合同通过 28 项，0 失败、0 跳过。SHA-256 为 `7280ce87fb9668755ade96b625f696f9385d9d147c98b81af9014e740c077274`。197 项 Hub Go 竞态用例通过。

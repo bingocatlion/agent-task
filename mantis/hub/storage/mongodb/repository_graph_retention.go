@@ -43,7 +43,9 @@ func (s *Store) RetainRuntimeKnowledge(ctx context.Context, key storage.ProjectK
 		}
 	}
 	if s.graphBlobs != nil {
-		scope, err := s.authorizeGraphRetention(ctx, key, token, in, fingerprint)
+		scope, err := runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (authorizedGraphRetention, error) {
+			return s.readAuthorizedGraphRetention(ctx, key, token, in, fingerprint)
+		})
 		if err != nil {
 			return zero, err
 		}
@@ -76,24 +78,21 @@ func (s *Store) RetainRuntimeKnowledge(ctx context.Context, key storage.ProjectK
 	})
 }
 
-// authorizeGraphRetention reads completed results before accessing the graph volume.
-// An uncompleted request still rechecks its receipt under the maintenance lock.
-func (s *Store) authorizeGraphRetention(ctx context.Context, key storage.ProjectKey, token string,
+// readAuthorizedGraphRetention reads a completed receipt without accessing graph objects.
+func (s *Store) readAuthorizedGraphRetention(ctx context.Context, key storage.ProjectKey, token string,
 	in storage.RuntimeKnowledgeRetention, fingerprint string,
 ) (authorizedGraphRetention, error) {
-	return runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (authorizedGraphRetention, error) {
-		p, err := s.readMemoryFileProject(ctx, key, token)
-		scope := authorizedGraphRetention{project: p.ID}
-		if err != nil || !in.Apply || in.RequestID == "" {
-			return scope, err
-		}
-		receiptKey := projectCommandReceiptID(p.ID, storage.KnowledgeRetentionReceiptKey(p.ID.Project, in.RequestID))
-		result, found, err := readTaskResultReceipt[storage.RuntimeKnowledgeRetentionResult](ctx, s, receiptKey, fingerprint)
-		if found && err == nil {
-			scope.receipt = &result
-		}
+	p, err := s.readMemoryFileProject(ctx, key, token)
+	scope := authorizedGraphRetention{project: p.ID}
+	if err != nil || !in.Apply || in.RequestID == "" {
 		return scope, err
-	})
+	}
+	receiptKey := projectCommandReceiptID(p.ID, storage.KnowledgeRetentionReceiptKey(p.ID.Project, in.RequestID))
+	result, found, err := readTaskResultReceipt[storage.RuntimeKnowledgeRetentionResult](ctx, s, receiptKey, fingerprint)
+	if found && err == nil {
+		scope.receipt = &result
+	}
+	return scope, err
 }
 
 // expiredGraphObjects checks every old blob against all snapshots, including historical commits.

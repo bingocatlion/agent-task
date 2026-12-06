@@ -68,6 +68,12 @@ func TestMongoLiveReconciliation(t *testing.T) {
 	t.Run("settled knowledge retention replays with graph storage offline", func(t *testing.T) {
 		verifyLiveKnowledgeRetentionReplay(t, writer, reader)
 	})
+	t.Run("knowledge retention recovers its original committed batch", func(t *testing.T) {
+		verifyMongoRetentionCommitReadback(t, writer, reader)
+	})
+	t.Run("Agent presence survives commit reply loss", func(t *testing.T) {
+		verifyMongoPresenceReadback(t, writer, reader)
+	})
 
 	t.Run("staged OpenSpec recovers committed files and preview", func(t *testing.T) {
 		verifyMongoStageCommitRecovery(t, writer, reader)

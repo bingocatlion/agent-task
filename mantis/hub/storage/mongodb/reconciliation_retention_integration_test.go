@@ -4,6 +4,7 @@
 package mongodb
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,162 @@ import (
 	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/hub/storage/graphblob"
 )
+
+func verifyMongoRetentionCommitReadback(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	for _, scenario := range []struct {
+		name       string
+		commitSkip int
+		journaled  bool
+	}{
+		{name: "prepared journal", commitSkip: 1, journaled: true},
+		{name: "settled result", commitSkip: 2},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ctx := t.Context()
+			key, writer, peer, blobs, orphan := mongoRetentionCommitFixture(t, writer, peer, "retention-reply-"+fmt.Sprint(scenario.commitSkip))
+			in := mongoRetentionCommitInput(key)
+			before := mongoPlanControlCursor(t, peer, key)
+			monitored, stop := loseCommitReplyAfter(t, writer, scenario.commitSkip, func() {
+				if scenario.journaled {
+					if _, err := os.Stat(orphan); err != nil || blobs.removals != 0 || blobs.lists != 1 {
+						t.Fatalf("object was removed before journal commit: %v", err)
+					}
+				} else {
+					if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) || blobs.removals != 1 || blobs.lists != 2 {
+						t.Fatalf("settlement was attempted before retiring the object: %v", err)
+					}
+				}
+				waitForMongoRetentionCommit(t, peer, key, in, scenario.journaled)
+			})
+			got, err := monitored.RetainRuntimeKnowledge(ctx, key, reconciliationOwner, in)
+			stop()
+			if err != nil || got != (storage.RuntimeKnowledgeRetentionResult{GraphObjects: 1}) || blobs.removals != 1 || blobs.lists != 2 {
+				t.Fatalf("original cleanup result was not recovered once: %+v, lists=%d removals=%d (%v)", got, blobs.lists, blobs.removals, err)
+			}
+			if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("reserved object still exists: %v", err)
+			}
+			assertMongoRetentionJournal(t, peer, key, false)
+			assertMongoWorkerEventDelta(t, peer, key, before, 2)
+		})
+	}
+
+	t.Run("rejected settlement waits for the original request", func(t *testing.T) {
+		ctx := t.Context()
+		key, writer, peer, blobs, orphan := mongoRetentionCommitFixture(t, writer, peer, "retention-settle-rejected")
+		in := mongoRetentionCommitInput(key)
+		before := mongoPlanControlCursor(t, peer, key)
+		var stop func()
+		blobs.beforeRemove = func() { stop = rejectPlanControlCommit(t, writer) }
+		out, err := writer.RetainRuntimeKnowledge(ctx, key, reconciliationOwner, in)
+		if stop == nil {
+			t.Fatal("fixture never reached physical removal")
+		}
+		stop()
+		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		if out != (storage.RuntimeKnowledgeRetentionResult{}) || blobs.removals != 1 || blobs.lists != 2 {
+			t.Fatalf("uncertain settlement reissued external work: %+v", out)
+		}
+		if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the committed journal did not permit removal: %v", err)
+		}
+		assertMongoRetentionJournal(t, peer, key, true)
+		assertMongoWorkerEventDelta(t, peer, key, before, 1)
+		changed := in
+		changed.RequestID = "unrelated-retention"
+		_, err = peer.RetainRuntimeKnowledge(ctx, key, reconciliationOwner, changed)
+		assertClaimFault(t, err, "CONFLICT")
+		if got, err := peer.RetainRuntimeKnowledge(ctx, key, reconciliationOwner, in); err != nil || got.GraphObjects != 1 || blobs.removals != 1 {
+			t.Fatalf("the original request did not settle the absent object: %+v (%v)", got, err)
+		}
+		assertMongoRetentionJournal(t, peer, key, false)
+		assertMongoWorkerEventDelta(t, peer, key, before, 2)
+	})
+}
+
+func waitForMongoRetentionCommit(t *testing.T, peer *Store, key storage.ProjectKey, in storage.RuntimeKnowledgeRetention, journaled bool) {
+	t.Helper()
+	command := storage.KnowledgeRetentionReceiptKey(key.Project, in.RequestID)
+	if journaled {
+		command = storage.PendingKnowledgeRetentionKey(key.Project)
+	}
+	id := projectCommandReceiptID(keyForProject(key), command)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		found, err := runTransaction(ctx, peer.db.Client(), "", func(tx context.Context) (bool, error) {
+			_, present, err := peer.findTaskResultReceipt(tx, id)
+			return present, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("peer never saw majority commit of %s", command.Kind)
+		case <-ticker.C:
+		}
+	}
+}
+
+type mongoRetentionCommitBlobs struct {
+	graphblob.Local
+	lists, removals int
+	beforeRemove    func()
+}
+
+func (s *mongoRetentionCommitBlobs) List(ctx context.Context, repository string) ([]graphblob.Candidate, error) {
+	s.lists++
+	return s.Local.List(ctx, repository)
+}
+
+func (s *mongoRetentionCommitBlobs) RemoveCandidate(ctx context.Context, repository string, candidate graphblob.Candidate) (bool, error) {
+	s.removals++
+	if s.beforeRemove != nil {
+		s.beforeRemove()
+	}
+	return s.Local.RemoveCandidate(ctx, repository, candidate)
+}
+
+func mongoRetentionCommitFixture(t *testing.T, writer, peer *Store, label string) (storage.ProjectKey, *Store, *Store, *mongoRetentionCommitBlobs, string) {
+	t.Helper()
+	key := reconciliationProject(t, writer, label)
+	ref := mongoReconciliationLink(t, writer, key, mongoReconciliationBinding(key, "retention-repo"))
+	blobs := &mongoRetentionCommitBlobs{Local: graphblob.Local{Directory: filepath.Join(t.TempDir(), "graph-blobs")}}
+	namespace := graphBlobDirectory(runtimeRepositoryID(ref))
+	body := []byte("unreferenced graph content")
+	digest := bytesDigest(body)
+	if err := blobs.Put(t.Context(), namespace, digest, body); err != nil {
+		t.Fatal(err)
+	}
+	orphan := filepath.Join(blobs.Directory, namespace, digest+".json")
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(orphan, old, old); err != nil {
+		t.Fatal(err)
+	}
+	writerCopy, peerCopy := *writer, *peer
+	writerCopy.graphBlobs, peerCopy.graphBlobs = blobs, blobs
+	return key, &writerCopy, &peerCopy, blobs, orphan
+}
+
+func mongoRetentionCommitInput(key storage.ProjectKey) storage.RuntimeKnowledgeRetention {
+	return storage.RuntimeKnowledgeRetention{RequestID: "retain-once", BlobMinAgeHours: 24,
+		MemoryFileRetentionInput: storage.MemoryFileRetentionInput{Project: key.Project, Apply: true, FileKeepVersions: 1, FileMaxAgeHours: 24, Limit: 2}}
+}
+
+func assertMongoRetentionJournal(t *testing.T, store *Store, key storage.ProjectKey, pending bool) {
+	t.Helper()
+	id := projectCommandReceiptID(keyForProject(key), storage.PendingKnowledgeRetentionKey(key.Project))
+	if _, found, err := store.findTaskResultReceipt(t.Context(), id); err != nil || found != pending {
+		t.Fatalf("expected pending retention journal=%t, got %t (%v)", pending, found, err)
+	}
+}
 
 func verifyLiveKnowledgeRetentionReplay(t *testing.T, writer, reader *Store) {
 	t.Helper()

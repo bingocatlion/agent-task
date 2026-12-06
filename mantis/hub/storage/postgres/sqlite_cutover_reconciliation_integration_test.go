@@ -249,8 +249,12 @@ func openCutoverSQLiteDatabase(t *testing.T, path string) *sql.DB {
 
 func openPostgresCutoverReceiptFixture(t *testing.T) (*Schema, *Schema) {
 	t.Helper()
+	return openPostgresCutoverReceiptFixtureAt(t, os.Getenv("MANTIS_POSTGRES_CUTOVER_RECEIPTS_TEST_DSN"), "mantis_test_cutover_receipts")
+}
+
+func openPostgresCutoverReceiptFixtureAt(t *testing.T, dsn, expectedDatabase string) (*Schema, *Schema) {
+	t.Helper()
 	ctx := t.Context()
-	dsn := os.Getenv("MANTIS_POSTGRES_CUTOVER_RECEIPTS_TEST_DSN")
 	if dsn == "" {
 		t.Fatal("the cutover receipt test requires an isolated PostgreSQL TLS fixture")
 	}
@@ -268,7 +272,7 @@ func openPostgresCutoverReceiptFixture(t *testing.T) (*Schema, *Schema) {
 	var empty, tls bool
 	err := writer.pool.QueryRow(ctx, `SELECT current_database(), to_regnamespace('mantis') IS NULL,
 		(SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid())`).Scan(&database, &empty, &tls)
-	if err != nil || database != "mantis_test_cutover_receipts" || !empty || !tls {
+	if err != nil || database != expectedDatabase || !empty || !tls {
 		t.Fatalf("cutover receipt test needs a fresh dedicated PostgreSQL TLS fixture: %v", err)
 	}
 	if _, err := writer.Migrate(ctx); err != nil {

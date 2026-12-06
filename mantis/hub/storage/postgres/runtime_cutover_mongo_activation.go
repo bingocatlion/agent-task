@@ -14,6 +14,12 @@ import (
 // source. Replay must use the same seal and the original destination database.
 func (s *Schema) ActivateMongoCutover(ctx context.Context, proof storage.MongoCutoverSeal, owner string,
 	image storage.RuntimeArchive) (storage.CutoverStage, error) {
+	return s.activateMongoCutoverOn(ctx, s.pool, proof, owner, image)
+}
+
+func (s *Schema) activateMongoCutoverOn(ctx context.Context, writer transactionStarter, proof storage.MongoCutoverSeal,
+	owner string, image storage.RuntimeArchive,
+) (storage.CutoverStage, error) {
 	var out storage.CutoverStage
 	if !proof.Valid() || len(owner) < 16 || image.Tenant != proof.Tenant ||
 		!validMongoStageImage(image, proof.Operation, proof.ManifestSHA256, proof.Source) {
@@ -23,28 +29,15 @@ func (s *Schema) ActivateMongoCutover(ctx context.Context, proof storage.MongoCu
 	if err != nil {
 		return out, err
 	}
-	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLock); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `LOCK TABLE mantis.tenants IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 			return err
 		}
-		status, err := s.inspect(ctx, tx)
+		stage, version, err := s.readMongoActivationStage(ctx, tx, proof, owner)
 		if err != nil {
-			return err
-		}
-		if status.Version < mongoCutoverActivationVersion || status.Version != status.TargetVersion {
-			return claimFault("TARGET_MISMATCH", "Apply current PostgreSQL migrations before activating a MongoDB target.")
-		}
-		stage, err := readCutoverTarget(ctx, tx, status.Version)
-		if err != nil {
-			return err
-		}
-		if !mongoStageMatches(stage, proof.MongoCutoverTarget) {
-			return claimFault("TARGET_MISMATCH", "The connected PostgreSQL target does not match the MongoDB seal.")
-		}
-		if err := authenticateFrozenRuntimeOwner(ctx, tx, stage.Tenant, owner); err != nil {
 			return err
 		}
 		if stage.Phase == "active" && stage.MongoSeal != nil && sameMongoSeal(*stage.MongoSeal, proof) {
@@ -57,7 +50,7 @@ func (s *Schema) ActivateMongoCutover(ctx context.Context, proof storage.MongoCu
 		if err := lockReturnBusinessWrites(ctx, tx, true); err != nil {
 			return err
 		}
-		if err := s.verifyMongoStageContent(ctx, tx, status.Version, stage, plan); err != nil {
+		if err := s.verifyMongoStageContent(ctx, tx, version, stage, plan); err != nil {
 			return err
 		}
 		if err := removeCutoverTargetFences(ctx, tx); err != nil {
@@ -67,16 +60,50 @@ func (s *Schema) ActivateMongoCutover(ctx context.Context, proof storage.MongoCu
 			source_sealed_at=$1,activated_at=clock_timestamp(),activated_by=session_user,mongo_seal=$2 WHERE id=1`, proof.SealedAt.UTC(), proof); err != nil {
 			return err
 		}
-		out, err = readCutoverTarget(ctx, tx, status.Version)
+		out, err = readCutoverTarget(ctx, tx, version)
 		if err != nil {
 			return err
 		}
 		return checkCutoverTarget(ctx, tx)
 	})
+	out, err = recoverTaskCommandReceipt(ctx, s.pool, proof.Operation, out, err, func(tx pgx.Tx) (storage.CutoverStage, error) {
+		stage, _, err := s.readMongoActivationStage(ctx, tx, proof, owner)
+		if err != nil {
+			return storage.CutoverStage{}, err
+		}
+		if stage.Phase != "active" || stage.MongoSeal == nil || !sameMongoSeal(*stage.MongoSeal, proof) {
+			return storage.CutoverStage{}, errUnknownTaskCommit
+		}
+		return stage, checkCutoverTarget(ctx, tx)
+	})
 	if err != nil {
-		return storage.CutoverStage{}, cutoverDatabaseError(keyedCommandError(proof.Operation, err))
+		return storage.CutoverStage{}, cutoverDatabaseError(err)
 	}
 	return out, nil
+}
+
+func (s *Schema) readMongoActivationStage(ctx context.Context, tx pgx.Tx, proof storage.MongoCutoverSeal,
+	owner string,
+) (storage.CutoverStage, int, error) {
+	var empty storage.CutoverStage
+	status, err := s.inspect(ctx, tx)
+	if err != nil {
+		return empty, 0, err
+	}
+	if status.Version < mongoCutoverActivationVersion || status.Version != status.TargetVersion {
+		return empty, 0, claimFault("TARGET_MISMATCH", "Apply current PostgreSQL migrations before activating a MongoDB target.")
+	}
+	stage, err := readCutoverTarget(ctx, tx, status.Version)
+	if err != nil {
+		return empty, 0, err
+	}
+	if !mongoStageMatches(stage, proof.MongoCutoverTarget) {
+		return empty, 0, claimFault("TARGET_MISMATCH", "The connected PostgreSQL target does not match the MongoDB seal.")
+	}
+	if err := authenticateFrozenRuntimeOwner(ctx, tx, stage.Tenant, owner); err != nil {
+		return empty, 0, err
+	}
+	return stage, status.Version, nil
 }
 
 func sameMongoSeal(a, b storage.MongoCutoverSeal) bool {

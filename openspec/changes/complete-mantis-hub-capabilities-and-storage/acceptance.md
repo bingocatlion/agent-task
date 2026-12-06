@@ -7760,3 +7760,18 @@ HTTP 基线 Hub SHA-256 为 `2dbd51c8424fbb6bb005de9a95c7871898ff5140befb7eac13f
 定向竞态 6 组通过。三成员原生回归通过四项，覆盖任务及事件同根发布、撤权栅栏、知识清理断连恢复和运输鉴权。Mantis 全量 Go、构建、vet、集成标签 lint、格式检查及 OpenSpec 严格校验通过。
 
 此前提交 `ed7bd3cf` 的四库存储及整个平台发布门禁均通过。 [四库存储门禁](https://github.com/bingocatlion/agent-task/actions/runs/47694586871/job/146228039137) · [平台发布门禁](https://github.com/bingocatlion/agent-task/actions/runs/47694586871/job/146228126142)
+
+
+## PostgreSQL 正向激活断连复验
+
+2026-12-07（北京时间）。PostgreSQL 16.15、TLS 1.3、两个独立连接池。MongoDB 和 ScyllaDB 的源归档投影通过各自的公开暂存入口，两种激活在 PostgreSQL 提交后丢失应答时原来均返回 `COMMIT_UNKNOWN`。回归在真实目标提交边界注入故障。
+
+两种激活从新的一致性快照核对原目标 ID、原封存证明、Owner 和目标写入栅栏，再返回原激活回执。提交前断连时目标仍处于暂存，直接写业务表返回 SQLSTATE 55000。提交后断连时另一连接池已经能创建项目，原请求仍取回相同激活时间和源封存证明，后续项目保留。
+
+显式重试返回同一激活。修改封存时间或使用其他 Owner 凭证被拒。沿用原迁移账本、数据校验和切库路径。两个故障注入用例接入 PostgreSQL 托管真库夹具。
+
+真实 ScyllaDB 2025.1.17 → PostgreSQL 完成知识数据和 OpenSpec 工作区切换，保留原回执。真实 MongoDB 8.0.32 三成员 TLS → PostgreSQL 复验原封存证明、漂移拒绝、激活回滚、独占写入和原生恢复副本身份。故障注入使用受控源归档投影，并在真实 PostgreSQL 提交边界重现两个故障分支。
+
+PostgreSQL TLS Go 与 CLI 全套夹具通过。Mantis 全量 Go、构建、vet、带集成标签的变更 lint、ShellCheck 和 OpenSpec 严格校验通过。
+
+提交 `925b0cf0` 的托管校验、端到端及 Windows 安装通过。Windows 安装回执核对 SQL 059 首启、SQL 009 自动升级、原生 WebView、数据保留、重启与损坏账本拒绝。 [托管校验](https://github.com/bingocatlion/agent-task/actions/runs/47695977016) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47695977095) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47695977148)

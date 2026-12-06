@@ -40,26 +40,25 @@ func (s *Schema) SealableScyllaCutover(ctx context.Context, tenant, operation, t
 
 // ActivateScyllaCutover grants write authority with a seal read from the live source.
 func (s *Schema) ActivateScyllaCutover(ctx context.Context, proof storage.ScyllaCutoverSeal, owner string) (storage.CutoverStage, error) {
+	return s.activateScyllaCutoverOn(ctx, s.pool, proof, owner)
+}
+
+func (s *Schema) activateScyllaCutoverOn(ctx context.Context, writer transactionStarter, proof storage.ScyllaCutoverSeal,
+	owner string,
+) (storage.CutoverStage, error) {
 	var out storage.CutoverStage
 	if !validScyllaSeal(proof) {
 		return out, errors.New("a valid ScyllaDB source seal is required")
 	}
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLock); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `LOCK TABLE mantis.tenants IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 			return err
 		}
-		stage, version, err := s.inspectScyllaStage(ctx, tx)
+		stage, version, err := s.readScyllaActivationStage(ctx, tx, proof, owner)
 		if err != nil {
-			return err
-		}
-		coordinate := proof.Target
-		if !scyllaStageMatches(stage, coordinate.Tenant, proof.Operation, coordinate.TargetID) || *stage.ScyllaSource != coordinate {
-			return errors.New("the staged PostgreSQL destination does not match the ScyllaDB source seal")
-		}
-		if err := requireScyllaCutoverOwner(ctx, tx, stage.Tenant, owner); err != nil {
 			return err
 		}
 		if stage.Phase == "active" {
@@ -89,10 +88,38 @@ func (s *Schema) ActivateScyllaCutover(ctx context.Context, proof storage.Scylla
 		}
 		return checkCutoverTarget(ctx, tx)
 	})
+	out, err = recoverTaskCommandReceipt(ctx, s.pool, proof.Operation, out, err, func(tx pgx.Tx) (storage.CutoverStage, error) {
+		stage, _, err := s.readScyllaActivationStage(ctx, tx, proof, owner)
+		if err != nil {
+			return storage.CutoverStage{}, err
+		}
+		if stage.Phase != "active" || !sameScyllaSeal(stage.ScyllaSeal, proof) {
+			return storage.CutoverStage{}, errUnknownTaskCommit
+		}
+		return stage, checkCutoverTarget(ctx, tx)
+	})
 	if err != nil {
-		return storage.CutoverStage{}, cutoverDatabaseError(keyedCommandError(proof.Operation, err))
+		return storage.CutoverStage{}, cutoverDatabaseError(err)
 	}
 	return out, nil
+}
+
+func (s *Schema) readScyllaActivationStage(ctx context.Context, tx pgx.Tx, proof storage.ScyllaCutoverSeal,
+	owner string,
+) (storage.CutoverStage, int, error) {
+	var empty storage.CutoverStage
+	stage, version, err := s.inspectScyllaStage(ctx, tx)
+	if err != nil {
+		return empty, 0, err
+	}
+	coordinate := proof.Target
+	if !scyllaStageMatches(stage, coordinate.Tenant, proof.Operation, coordinate.TargetID) || *stage.ScyllaSource != coordinate {
+		return empty, 0, errors.New("the staged PostgreSQL destination does not match the ScyllaDB source seal")
+	}
+	if err := requireScyllaCutoverOwner(ctx, tx, stage.Tenant, owner); err != nil {
+		return empty, 0, err
+	}
+	return stage, version, nil
 }
 
 // inspectScyllaStage reads the staged destination only on the current audited schema.

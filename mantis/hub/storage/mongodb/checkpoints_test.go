@@ -94,8 +94,9 @@ func TestMongoCheckpointCommitsImmutableVersionAndReplays(t *testing.T) {
 	}
 	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "injected unknown commit"},
 		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-	peer, _ = mockTaskStore(t, append(mock[:13:13], unknown)...)
+	peer, recovery := mockTaskStore(t, append(append(mock[:13:13], unknown, ok), missingWorkerReceiptReplies()...)...)
 	unconfirmed, err = peer.SaveRuntimeTaskCheckpoint(t.Context(), input)
+	assertReadOnlyWorkerReceiptLookup(t, *recovery, 14)
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
 	if unconfirmed.ID != "" {
 		t.Fatal("returned an unconfirmed checkpoint")

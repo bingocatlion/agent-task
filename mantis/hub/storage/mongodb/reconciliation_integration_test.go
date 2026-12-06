@@ -88,6 +88,9 @@ func TestMongoLiveReconciliation(t *testing.T) {
 	t.Run("OpenSpec checklist restores all original fragments after reply loss", func(t *testing.T) {
 		verifyMongoChecklistImportReconciliation(t, writer, reader)
 	})
+	t.Run("task and worker write receipts survive commit reply loss", func(t *testing.T) {
+		verifyMongoWorkerWriteReceipts(t, writer, reader)
+	})
 
 	t.Run("writeback recovers its committed proof", func(t *testing.T) {
 		verifyMongoWritebackReconciliation(t, writer, reader)
@@ -135,14 +138,13 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		batch.Drafts[1].DependsRefs = []string{batch.Drafts[0].Ref}
 		fingerprintReconciliationBatch(t, &batch)
 
-		stop := enableReconciliationFault(t, writer, "commitTransaction", bson.D{
-			{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the commit result"}}},
-			{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
-		})
-		result, err := writer.CreateRuntimeTasks(ctx, batch)
+		requestCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		monitored, stop := losePlanControlCommitReply(t, writer, cancel)
+		result, err := monitored.CreateRuntimeTasks(requestCtx, batch)
 		stop()
 		var fault *storage.TaskClaimError
-		if len(result) != 0 || !errors.As(err, &fault) || fault.Code != "COMMIT_UNKNOWN" {
+		if requestCtx.Err() != context.Canceled || len(result) != 0 || !errors.As(err, &fault) || fault.Code != "COMMIT_UNKNOWN" {
 			t.Fatalf("expected an unknown commit without a result, got %d tasks (%v)", len(result), err)
 		}
 

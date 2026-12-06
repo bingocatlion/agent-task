@@ -73,8 +73,9 @@ func TestMongoHeartbeatCommitsProgressAndReplaysWithoutRenewing(t *testing.T) {
 	assertClaimFault(t, err, "CONFLICT")
 	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "injected lost commit"},
 		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-	peer, _ = mockTaskStore(t, append(mock[:len(mock)-1], unknown)...)
+	peer, recovery := mockTaskStore(t, append(append(mock[:len(mock)-1:len(mock)-1], unknown, ok), missingWorkerReceiptReplies()...)...)
 	unconfirmed, err := peer.HeartbeatRuntimeTask(t.Context(), input)
+	assertReadOnlyWorkerReceiptLookup(t, *recovery, len(mock))
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
 	if unconfirmed.ID != "" {
 		t.Fatal("returned an unconfirmed result")

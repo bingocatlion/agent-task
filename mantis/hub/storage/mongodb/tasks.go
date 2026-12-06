@@ -100,7 +100,7 @@ func (s *Store) CreateRuntimeTasks(ctx context.Context, in storage.RuntimeTaskBa
 		return nil, err
 	}
 	key := keyForProject(in.ProjectKey)
-	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context) ([]storage.RuntimeTask, error) {
+	return runTenantMutationWithReceipt(ctx, s, key, in.RequestID, func(ctx context.Context, replayOnly bool) ([]storage.RuntimeTask, error) {
 		actor, err := s.fenceActor(ctx, key.Tenant, key.Project, in.Credential)
 		if err != nil {
 			return nil, err
@@ -127,6 +127,9 @@ func (s *Store) CreateRuntimeTasks(ctx context.Context, in storage.RuntimeTaskBa
 		}
 		if !errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, err
+		}
+		if replayOnly {
+			return nil, errMutationReceiptUnconfirmed
 		}
 		rows, err := s.appendTasks(ctx, key, project, actor.ID, in)
 		if err != nil {

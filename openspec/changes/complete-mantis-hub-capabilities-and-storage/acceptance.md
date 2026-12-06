@@ -6941,3 +6941,21 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 改动前，SQLite HTTP 请求返回 503。PostgreSQL 和 MongoDB 的原调用在底层已提交时同样返回 `COMMIT_UNKNOWN`。修复沿用原回执头、分片及摘要，在恢复路径读取和验证原提交证明。
 
 同一可执行文件在四库同机双 Hub 存储合同中各通过 7 项。二进制 SHA-256 为 `20079252c38c124cf02b314f6f89fdf99d68db761dc9e92c1c7e0c2a00f29dc2`。定向验证包括 `TestChecklistImport_RecoversFragmentedReceiptAfterPeerReimports`、`TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback`、`TestMongoLiveReconciliation`、`TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances` 和 `TestImportChecklist_RetriesExactKeyedRequestWhenResponseIsLost`。
+
+## MongoDB 任务与租约写入断连恢复
+
+2026-12-06（北京时间）。MongoDB 8.0.32 同机三成员 TLS 副本集（BSON 030），使用独立 MongoDB 客户端模拟两个 Hub。由真实副本集提交原事务，在应答送达前注入多数派提交应答丢失。旧实现的八类调用返回 `COMMIT_UNKNOWN`。当前实现读回原请求的已提交回执。
+
+| 操作 | 提交应答丢失后的对端操作 | 验收结果 |
+| --- | --- | --- |
+| 批量建单 | 再创建一项 | 原请求返回两项原任务及其顺序，权威列表保留第三项。 |
+| 编辑、依赖、排序 | 再编辑、删除已加依赖、重新排序 | 取回首次修改的回执，保留第二次修改、依赖移除和最新队列顺序。 |
+| 笔记、检查点、心跳 | 新增后续笔记、保存第二版检查点、上报新模型 | 完整重放原响应，保留后来发生的进度、版本和模型。 |
+| 释放 | 再次领取 | 返回原释放确认，接手者的租约和代次仍有效。 |
+| 权限 | 提交后撤销原 Agent | 恢复返回 `UNAUTHORIZED`。Owner 仍能读取已提交修改。 |
+
+提交前注入拒绝时，批量建单保留 `COMMIT_UNKNOWN`，库中任务和事件均未变化。发起请求在提交应答丢失时被取消，同键跨实例重试仍返回已提交的批次与原依赖。同键改动输入返回 `CONFLICT`。笔记、检查点和心跳的缺失回执测试检查恢复只发出授权与回执查询，并结束该快照事务。
+
+证据见 `TestMongoLiveReconciliation/task_and_worker_write_receipts_survive_commit_reply_loss` 及同一真库套件的取消与提交前失败用例。记录的任务、项目事件、检查点版本、在线状态及租约变更与各自回执一并提交。
+
+四库同机双 Hub 合同各通过 7 项。统一 Hub 二进制 SHA-256 为 `eae4b5c87c9bb130b15385ea9c7b9f5f3e4d56e6344be9f3b45cdb52cef1b82f`。

@@ -3,11 +3,13 @@ package mongodb
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -73,8 +75,9 @@ func TestMongoProgressNoteAndRenewalAreAtomic(t *testing.T) {
 	}
 	ackLost := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50},
 		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-	store, _ = mockTaskStore(t, append(replies[:13:13], ackLost)...)
+	store, recovery := mockTaskStore(t, append(append(replies[:13:13], ackLost, ok), missingWorkerReceiptReplies()...)...)
 	unconfirmed, err := store.AddRuntimeTaskNote(t.Context(), in)
+	assertReadOnlyWorkerReceiptLookup(t, *recovery, 14)
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
 	if unconfirmed.ID != "" {
 		t.Fatal("an unknown note commit returned an unconfirmed task")
@@ -86,6 +89,31 @@ func TestMongoProgressNoteAndRenewalAreAtomic(t *testing.T) {
 	assertClaimFault(t, err, "LEASE_LOST")
 	if (*commands)[7].CommandName != "abortTransaction" {
 		t.Fatal("expired lease could annotate or renew the task")
+	}
+}
+
+// missingWorkerReceiptReplies lets a worker reach the receipt lookup after a rejected commit.
+func missingWorkerReceiptReplies() []bson.D {
+	authority := runtimeReadReplies("", "both")
+	return append(authority[:3:3],
+		findTasksReply(projectCollection, projectState{ID: keyForProject(claimProject), UnblockOn: "done", LeaseClock: claimTime}),
+		findTasksReply(credentialCollection, bson.M{"expires_at": claimTime.Add(time.Hour)}),
+		findTasksReply(receiptCollection), mongoWriteAccepted(),
+	)
+}
+
+func assertReadOnlyWorkerReceiptLookup(t *testing.T, commands []event.CommandStartedEvent, start int) {
+	t.Helper()
+	if len(commands) < start {
+		t.Fatalf("expected at least %d commands before the recovery, got %d", start, len(commands))
+	}
+	var names []string
+	for _, command := range commands[start:] {
+		names = append(names, command.CommandName)
+	}
+	expected := []string{"abortTransaction", "find", "find", "find", "find", "find", "find", "abortTransaction"}
+	if !slices.Equal(names, expected) {
+		t.Fatalf("recovery checked something other than authority and original receipt: %v", names)
 	}
 }
 

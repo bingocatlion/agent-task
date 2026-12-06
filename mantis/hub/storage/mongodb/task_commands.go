@@ -30,7 +30,7 @@ func (s *Store) executeTaskCommand(ctx context.Context, command taskCommand, app
 	if command.requestID != "" && (!identifier.MatchString(command.requestID) || !storage.ValidSHA256(command.fingerprint)) {
 		return empty, fault("VALIDATION", "Supply a valid request ID and SHA-256 fingerprint.")
 	}
-	return runTenantMutation(ctx, s, keyForProject(command.ProjectKey), command.requestID, func(ctx context.Context) (storage.RuntimeTask, error) {
+	return runTenantMutationWithReceipt(ctx, s, keyForProject(command.ProjectKey), command.requestID, func(ctx context.Context, replayOnly bool) (storage.RuntimeTask, error) {
 		actor, project, err := s.fenceTaskCommand(ctx, command)
 		if err != nil {
 			return empty, err
@@ -43,6 +43,9 @@ func (s *Store) executeTaskCommand(ctx context.Context, command taskCommand, app
 				}
 				return prior, err
 			}
+		}
+		if replayOnly {
+			return empty, errMutationReceiptUnconfirmed
 		}
 		task, err := s.readClaimTask(ctx, project.ID, command.TaskID)
 		if err != nil {

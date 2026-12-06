@@ -4,7 +4,6 @@ package mongodb
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"mantis.local/mantis/hub/storage"
 )
@@ -54,32 +53,14 @@ func runPlanCommandWithRecovery[T any](ctx context.Context, store *Store, key st
 func runOwnerPlanCommandWithRecovery[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, requestID string,
 	apply func(context.Context, storage.RuntimeActor, projectState, bool) (T, error),
 ) (T, error) {
-	out, err := ownerPlanCommand(ctx, store, key, credential, requestID, func(ctx context.Context, actor storage.RuntimeActor, project projectState) (T, error) {
-		return apply(ctx, actor, project, false)
-	})
-	var uncertain *storage.TaskClaimError
-	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
-		return out, err
-	}
-	recovered, readErr := runTransaction(ctx, store.db.Client(), "", func(ctx context.Context) (T, error) {
+	return runTenantMutationWithReceipt(ctx, store, keyForProject(key), requestID, func(ctx context.Context, replayOnly bool) (T, error) {
 		actor, project, err := store.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
 			var empty T
 			return empty, err
 		}
-		return apply(ctx, actor, project, true)
+		return apply(ctx, actor, project, replayOnly)
 	})
-	if readErr == nil {
-		return recovered, nil
-	}
-	var public *storage.TaskClaimError
-	if errors.As(readErr, &public) {
-		switch public.Code {
-		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
-			return out, public
-		}
-	}
-	return out, err
 }
 
 func (s *Store) usePlanContentKey(ctx context.Context, project projectID) error {

@@ -41,7 +41,7 @@ func (s *Store) heartbeat(ctx context.Context, in storage.RuntimeTaskHeartbeat) 
 		return storage.RuntimeTask{}, fault("VALIDATION", "Supply valid heartbeat text, with progress up to 500 characters and machine and model up to 128 bytes.")
 	}
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskHeartbeat)
-	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context) (storage.RuntimeTask, error) {
+	return runTenantMutationWithReceipt(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context, replayOnly bool) (storage.RuntimeTask, error) {
 		actor, project, _, err := s.fenceWorkerProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return storage.RuntimeTask{}, err
@@ -49,8 +49,14 @@ func (s *Store) heartbeat(ctx context.Context, in storage.RuntimeTaskHeartbeat) 
 		key := receiptID{Scope: project.ID, Principal: actor.ID, Kind: storage.TaskHeartbeatCommand, Request: in.RequestID}
 		if in.RequestID != "" {
 			if prior, found, err := readTaskResultReceipt[storage.RuntimeTask](ctx, s, key, in.InputSHA256); found || err != nil {
+				if err == nil && (prior.ID != in.TaskID || prior.Project != in.Project) {
+					return storage.RuntimeTask{}, errors.New("MongoDB heartbeat receipt does not match its task")
+				}
 				return prior, err
 			}
+		}
+		if replayOnly {
+			return storage.RuntimeTask{}, errMutationReceiptUnconfirmed
 		}
 		task, err := s.loadHeldTask(ctx, project, in.TaskID)
 		if err != nil {

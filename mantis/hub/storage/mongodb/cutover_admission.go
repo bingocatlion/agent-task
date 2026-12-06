@@ -9,6 +9,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"mantis.local/mantis/hub/storage"
 )
 
 const (
@@ -104,15 +105,48 @@ func runTenantMutation[T any](ctx context.Context, s *Store, scope projectID, re
 	return runTransaction(ctx, s.db.Client(), requestID, guardedTenantWrite(s, scope, apply))
 }
 
+var errMutationReceiptUnconfirmed = errors.New("the original MongoDB mutation receipt could not be confirmed")
+
+// runTenantMutationWithReceipt gives an uncertain keyed commit a fresh snapshot.
+// The recovery callback must only recheck authority and read committed evidence.
+func runTenantMutationWithReceipt[T any](ctx context.Context, s *Store, scope projectID, requestID string,
+	apply func(context.Context, bool) (T, error),
+) (T, error) {
+	out, err := runTenantMutation(ctx, s, scope, requestID, func(ctx context.Context) (T, error) {
+		return apply(ctx, false)
+	})
+	var uncertain *storage.TaskClaimError
+	if requestID == "" || !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return out, err
+	}
+	snapshot := context.WithValue(ctx, mongoReceiptRecovery{}, true)
+	recovered, readErr := runTransaction(snapshot, s.db.Client(), "", func(ctx context.Context) (T, error) {
+		return apply(ctx, true)
+	})
+	if readErr == nil {
+		return recovered, nil
+	}
+	var rejected *storage.TaskClaimError
+	if errors.As(readErr, &rejected) {
+		switch rejected.Code {
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+			return out, rejected
+		}
+	}
+	return out, err
+}
+
 func runSingleTenantMutation[T any](ctx context.Context, s *Store, scope projectID, requestID string, apply func(context.Context) (T, error)) (T, error) {
 	return runSingleTransaction(ctx, s.db.Client(), requestID, guardedTenantWrite(s, scope, apply))
 }
 
 type mongoMutationEntered struct{}
+type mongoReceiptRecovery struct{}
 
 func (s *Store) readOnlyTransaction(ctx context.Context) bool {
 	admitted, _ := ctx.Value(mongoMutationEntered{}).(bool)
-	return s.writeAdmission && !admitted
+	recovering, _ := ctx.Value(mongoReceiptRecovery{}).(bool)
+	return recovering || (s.writeAdmission && !admitted)
 }
 
 func guardedTenantWrite[T any](s *Store, scope projectID, apply func(context.Context) (T, error)) func(context.Context) (T, error) {

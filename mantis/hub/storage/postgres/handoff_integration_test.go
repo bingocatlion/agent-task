@@ -65,6 +65,33 @@ func verifyReviewHandoffBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a
 				status, revision, token, checkpoints, events, notes, provenance, receipts, err)
 		}
 	}
+	// Read Committed must observe the lease again after the project lock wait.
+	blocker, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = blocker.Rollback(context.Background()) }()
+	if _, _, err := lockTaskProject(ctx, blocker, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := blocker.Exec(ctx, `UPDATE mantis.tasks SET lease_until=clock_timestamp()-interval '1 second'
+		WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, key.Tenant, key.Project, taskID); err != nil {
+		t.Fatal(err)
+	}
+	waiting := make(chan error, 1)
+	go func() {
+		_, err := b.TaskLeases().Handoff(ctx, in)
+		waiting <- err
+	}()
+	waitForPostgresLock(t, ctx, a.pool, "SELECT id FROM mantis.projects%FOR NO KEY UPDATE")
+	if err := blocker.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertPostgresReviewFault(t, <-waiting, "LEASE_LOST")
+	state("doing", "", 0, 0)
+	exec(`UPDATE mantis.tasks SET lease_until=clock_timestamp()+interval '10 minutes'
+		WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, key.Tenant, key.Project, taskID)
+
 	for _, rejection := range []struct{ table, check string }{
 		{"scylla_task_credential_provenance", "kind <> 'submission'"},
 		{"command_receipts", "request_id <> 'handoff-batch-request'"},
@@ -94,8 +121,8 @@ func verifyReviewHandoffBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a
 		result.Checkpoint == nil || result.Checkpoint.Snapshot.NextStep != in.Snapshot.NextStep || result.Checkpoint.SavedAt.Location() != time.UTC {
 		t.Fatalf("review handoff did not reach its original checkpoint: %+v (%v)", result, err)
 	}
-	if queries := tracer.count.Load(); queries != 5 {
-		t.Fatalf("review handoff used %d database operations, expected five including begin and commit", queries)
+	if queries := tracer.count.Load(); queries != 4 {
+		t.Fatalf("review handoff used %d database operations, expected four including begin and commit", queries)
 	}
 	state("review", "a", 1, 1)
 	replay, err := b.TaskLeases().Handoff(ctx, in)
@@ -105,5 +132,5 @@ func verifyReviewHandoffBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a
 		t.Fatalf("second pool did not replay the original handoff: %v, %v, %v", err, originalErr, replayErr)
 	}
 	state("review", "a", 1, 1)
-	t.Log("Review provenance and receipt failures rolled back the handoff; original revision, token, UTC checkpoint and five database operations verified")
+	t.Log("Review provenance and receipt failures rolled back the handoff; original revision, token, UTC checkpoint and four database operations verified")
 }

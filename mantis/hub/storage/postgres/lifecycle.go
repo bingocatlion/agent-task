@@ -72,22 +72,6 @@ func queueProjectRowLock(batch *pgx.Batch, key storage.ProjectKey) {
 		})
 }
 
-func queueLeaseObservation(batch *pgx.Batch, in storage.ActiveTaskLease, agent string, expiry time.Time, consume func(time.Time, bool) error) {
-	batch.Queue(`WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at)
-		SELECT at,EXISTS(SELECT 1 FROM mantis.tasks t WHERE `+activeLeasePredicate+` AND lease_until>observed.at) FROM observed`,
-		in.Tenant, in.Project, in.TaskID, agent, credentialDigest(in.ClaimToken), in.LeaseGeneration).QueryRow(func(row pgx.Row) error {
-		var now time.Time
-		var active bool
-		if err := row.Scan(&now, &active); err != nil {
-			return err
-		}
-		if !expiry.After(now) {
-			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
-		}
-		return consume(now.UTC(), active)
-	})
-}
-
 // extendTaskLeaseSQL keeps a later deadline if another renewal committed first.
 const extendTaskLeaseSQL = `UPDATE mantis.tasks t SET lease_until=GREATEST(lease_until,$4)
 	WHERE ` + taskPointPredicate

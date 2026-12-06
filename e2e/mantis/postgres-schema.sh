@@ -6,9 +6,9 @@ repository=$(cd "$(dirname "$0")/../.." && pwd)
 postgres_migrations=("$repository"/mantis/hub/storage/postgres/migrations/[0-9][0-9][0-9]_*.sql)
 expected_pg_version=${#postgres_migrations[@]}
 case "$#:${1:-}" in
-  0:|1:--notification-relay|3:--mongodb-stage) ;;
+  0:|1:--go-only|1:--cli-only|1:--notification-relay|3:--mongodb-stage) ;;
   *)
-    printf 'Usage: %s [--notification-relay | --mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
+    printf 'Usage: %s [--go-only | --cli-only | --notification-relay | --mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
     exit 2
     ;;
 esac
@@ -126,13 +126,13 @@ if [ -n "${MANTIS_CAPACITY_REPORT:-}" ]; then
   bash "$repository/e2e/mantis/postgres-roles.sh" "$work/bin/mantis-hub" "$(url postgres)" "" ""
   exit
 fi
-for database in mantis_test_contract mantis_test_cutover_receipts mantis_test_claim mantis_test_lease mantis_test_review mantis_test_runner mantis_test_cli mantis_test_authorization mantis_test_graph_retention mantis_test_note_cutover mantis_test_task_write mantis_test_scylla_stage mantis_test_scylla_archive mantis_test_scylla_recovery mantis_test_scylla_provenance \
-  mantis_test_forward_mongodb mantis_test_forward_scylladb mantis_test_mongo_return_receipts mantis_test_stage_mongodb mantis_test_stage_scylladb; do
-  createdb -h "$work/socket" -p "$port" -U mantis_fixture "$database"
-done
-PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$port" -U mantis_fixture -d mantis_test_contract \
-  -X -Atc "SELECT current_setting('server_version'), ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()"
-(
+run_go_integration() (
+  for database in mantis_test_contract mantis_test_cutover_receipts mantis_test_claim mantis_test_lease mantis_test_review mantis_test_runner mantis_test_authorization mantis_test_graph_retention mantis_test_note_cutover mantis_test_task_write mantis_test_scylla_stage mantis_test_scylla_archive mantis_test_scylla_recovery mantis_test_scylla_provenance \
+    mantis_test_forward_mongodb mantis_test_forward_scylladb mantis_test_mongo_return_receipts mantis_test_stage_mongodb mantis_test_stage_scylladb; do
+    createdb -h "$work/socket" -p "$port" -U mantis_fixture "$database"
+  done
+  PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$port" -U mantis_fixture -d mantis_test_contract \
+    -X -Atc "SELECT current_setting('server_version'), ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()"
   cd "$repository/mantis"
   MANTIS_POSTGRES_SCYLLA_STAGE_TEST_DSN="$(url mantis_test_scylla_stage)" \
     MANTIS_POSTGRES_TEST_DSN="$(url mantis_test_contract)" \
@@ -158,6 +158,15 @@ PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$po
     go test -race -tags=postgres_integration ./hub -run '^TestPostgres(MCPDiscoveryRejects|Cutover_PreservesTaskWriteReceipts)' -count=1 -v
 )
 
+if [ "${1:-}" != --cli-only ]; then
+  run_go_integration
+fi
+if [ "${1:-}" = --go-only ]; then
+  printf 'PostgreSQL TLS Go integration checks passed.\n'
+  exit 0
+fi
+
+createdb -h "$work/socket" -p "$port" -U mantis_fixture mantis_test_cli
 export MANTIS_POSTGRES_DSN
 MANTIS_POSTGRES_DSN=$(url mantis_test_cli)
 make -s -C "$repository" MANTIS_OUT="$work/bin" MANTIS_DB_DRIVER=postgres mantis-db-status |
@@ -316,4 +325,8 @@ node "$repository/e2e/mantis/postgres-cutover.mjs" "$work/bin/mantis-hub"
   export MANTIS_CUTOVER_HUB_BIN="$work/bin/mantis-hub"
   go test -race -tags=postgres_integration ./hub -run '^TestPostgresCutoverReplaysOriginalCommands$' -count=1 -v
 )
-printf 'PostgreSQL schema and migration checks passed through both Go and the CLI.\n'
+if [ "${1:-}" = --cli-only ]; then
+  printf 'PostgreSQL TLS migration, CLI storage and post-cutover replay checks passed.\n'
+else
+  printf 'PostgreSQL schema and migration checks passed through both Go and the CLI.\n'
+fi

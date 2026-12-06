@@ -3,10 +3,8 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
@@ -39,39 +37,36 @@ func (p *taskStore) handoffOn(ctx context.Context, writer, continuation transact
 		return result, err
 	}
 	digest := credentialDigest(in.Credential)
-	type confirmation struct {
-		result    storage.TaskHandoffResult
-		nextState string
-	}
-	apply := func(tx pgx.Tx, readbackOnly bool) (confirmation, error) {
+	apply := func(tx pgx.Tx, readbackOnly bool) (handoffConfirmation, error) {
 		agent, expiry, err := lockClaimActor(ctx, tx, in.ProjectKey, digest)
 		if err != nil {
-			return confirmation{}, err
+			return handoffConfirmation{}, err
 		}
-		authority, err := lockHandoffAuthority(ctx, tx, in, agent, expiry)
-		if err != nil {
-			return confirmation{}, err
-		}
-		archived := authority.archived
-		if len(archived.body) != 0 {
-			return confirmation{result: storage.TaskHandoffResult{ImportedResponse: archived.body, NextLeaseLost: archived.nextState == "lost"},
-				nextState: archived.nextState}, nil
-		}
-		if readbackOnly && authority.prior == nil {
-			return confirmation{}, errUnknownTaskCommit
-		}
-		result, err := recordHandoff(ctx, tx, in, agent, fingerprint, snapshot, authority)
-		return confirmation{result: result}, err
+		return executeHandoff(ctx, tx, in, agent, expiry, digest, fingerprint, snapshot, readbackOnly)
 	}
-	var confirmed confirmation
+	var confirmed handoffConfirmation
 	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		var err error
 		confirmed, err = apply(tx, false)
 		return err
 	})
-	confirmed, err = recoverTaskCommandReceipt(ctx, p.pool, in.RequestID, confirmed, err, func(tx pgx.Tx) (confirmation, error) {
+	readback := func(tx pgx.Tx) (handoffConfirmation, error) {
 		return apply(tx, true)
-	})
+	}
+	var fault *storage.TaskClaimError
+	if errors.As(err, &fault) && fault.Code == "STORAGE_FROZEN" {
+		// Statement-wide write fences also reject updates that match no rows.
+		// A fenced database can still serve an existing handoff receipt.
+		readErr := taskCommandWithIsolation(ctx, p.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+			var err error
+			confirmed, err = readback(tx)
+			return err
+		})
+		if !errors.Is(readErr, errUnknownTaskCommit) {
+			err = readErr
+		}
+	}
+	confirmed, err = recoverTaskCommandReceipt(ctx, p.pool, in.RequestID, confirmed, err, readback)
 	if err != nil {
 		return storage.TaskHandoffResult{}, err
 	}
@@ -98,28 +93,11 @@ func (p *taskStore) handoffOn(ctx context.Context, writer, continuation transact
 	})
 }
 
-func recordHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent, fingerprint string, snapshot []byte, authority handoffAuthority) (storage.TaskHandoffResult, error) {
-	var result storage.TaskHandoffResult
-	if prior := authority.prior; prior != nil {
-		if prior.Fingerprint != fingerprint {
-			return result, claimFault("CONFLICT", "Request ID was used for a different handoff.")
-		}
-		err := json.Unmarshal(prior.Body, &result)
-		return result, err
-	}
-	if err := checkActiveLease(authority.active); err != nil {
-		return result, err
-	}
-	err := completeHandoff(ctx, tx, in, agent, fingerprint, snapshot, authority.now, &result)
-	return result, err
-}
+// Only an activated MongoDB cutover needs provenance for native submissions.
+const mongoReturnSubmissionSourceSQL = `SELECT tenant_id FROM mantis.cutover_target_stage
+	WHERE tenant_id=$1 AND activated_at IS NOT NULL AND mongo_source_id IS NOT NULL`
 
-// Only an activated MongoDB cutover needs provenance. The updated task row
-// supplies the revision when the statements are sent together in a batch.
-const mongoReturnSubmissionCredentialSQL = `WITH source AS (
-		SELECT tenant_id FROM mantis.cutover_target_stage
-		WHERE tenant_id=$1 AND activated_at IS NOT NULL AND mongo_source_id IS NOT NULL
-	), recorded AS (
+const mongoReturnSubmissionCredentialSQL = `WITH source AS (` + mongoReturnSubmissionSourceSQL + `), recorded AS (
 		INSERT INTO mantis.scylla_task_credential_provenance (tenant_id,project_id,task_id,submission_revision,kind,token_id)
 		SELECT t.tenant_id,t.project_id,t.id,t.submission_revision,'submission',token.token_id
 		FROM mantis.tasks t JOIN source s USING (tenant_id)
@@ -141,55 +119,6 @@ func checkMongoReturnSubmissionCredential(row pgx.Row) error {
 		return errors.New("review submission is missing its authenticated credential")
 	}
 	return err
-}
-
-// saveHandoffReceiptSQL records the response from the updated task and checkpoint.
-// Its JSON fields match storage.TaskHandoffResult and storage.TaskCheckpoint.
-const saveHandoffReceiptSQL = `INSERT INTO mantis.command_receipts
-	(tenant_id,project_id,principal_id,kind,request_id,fingerprint,body)
-	SELECT t.tenant_id,t.project_id,$4,'task-handoff',$5,$6,
-		convert_to((jsonb_build_object(
-			'TaskID',t.id,'Status',t.status,'Version',t.version,
-			'Checkpoint',CASE WHEN c.task_id IS NOT NULL THEN jsonb_build_object(
-				'author',c.author_id,'snapshot',c.payload,
-				'saved_at',to_char(c.saved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
-			) END,'Next',NULL,'NextLeaseLost',false
-		) || CASE WHEN t.submission_revision=0 THEN '{}'::jsonb
-			ELSE jsonb_build_object('SubmissionRevision',t.submission_revision) END)::text,'UTF8')
-	FROM mantis.tasks t LEFT JOIN mantis.task_checkpoints c
-		ON (c.tenant_id,c.project_id,c.task_id)=(t.tenant_id,t.project_id,t.id)
-	WHERE ` + taskPointPredicate + ` RETURNING body`
-
-// completeHandoff batches task state, evidence, review provenance and the receipt.
-func completeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent, fingerprint string, snapshot []byte, now time.Time, result *storage.TaskHandoffResult) error {
-	var batch pgx.Batch
-	batch.Queue(`UPDATE mantis.tasks AS t SET status=$4,submitted_by=CASE WHEN $4='review' THEN $5 ELSE submitted_by END,holder_id=NULL,claim_digest=NULL,
-		lease_until=NULL,version=version+1,submission_revision=submission_revision+CASE WHEN $4='review' THEN 1 ELSE 0 END
-		WHERE `+taskPointPredicate+` AND `+noOccupation+` RETURNING id`,
-		in.Tenant, in.Project, in.TaskID, in.ToStatus, agent).QueryRow(func(row pgx.Row) error {
-		var id string
-		err := row.Scan(&id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return claimFault("NOT_CLAIMABLE", "Reconcile the active execution before moving this task.")
-		}
-		return err
-	})
-	if snapshot != nil {
-		batch.Queue(saveTaskCheckpointSQL, in.Tenant, in.Project, in.TaskID, agent, snapshot, now)
-	}
-	batch.Queue(appendLifecycleNoteSQL, in.Tenant, in.Project, in.TaskID, agent, "task_handoff", in.ToStatus, now, "handoff", in.Note)
-	if in.ToStatus == "review" {
-		batch.Queue(mongoReturnSubmissionCredentialSQL, in.Tenant, in.Project, in.TaskID, nil, agent, credentialDigest(in.Credential)).
-			QueryRow(checkMongoReturnSubmissionCredential)
-	}
-	batch.Queue(saveHandoffReceiptSQL, in.Tenant, in.Project, in.TaskID, agent, in.RequestID, fingerprint).QueryRow(func(row pgx.Row) error {
-		var body []byte
-		if err := row.Scan(&body); err != nil {
-			return err
-		}
-		return json.Unmarshal(body, result)
-	})
-	return tx.SendBatch(ctx, &batch).Close()
 }
 
 func resolveHandoffNext(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, digest, fingerprint string, requireImported, readbackOnly bool) (*storage.TaskLease, bool, error) {

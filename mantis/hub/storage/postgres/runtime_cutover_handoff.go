@@ -3,6 +3,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -10,58 +11,137 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
-type cutoverHandoff struct {
-	body      []byte
+type handoffConfirmation struct {
+	result    storage.TaskHandoffResult
 	nextState string
 }
 
-type handoffAuthority struct {
-	now      time.Time
-	archived cutoverHandoff
-	prior    *storage.Receipt
-	active   bool
-}
+// SQLite deduplicates handoffs per Agent across projects. Its archived
+// receipt takes precedence over a project-scoped native receipt.
+const findHandoffReceiptSQL = `SELECT project_id,task_id,fingerprint,convert_to(body::text,'UTF8') AS body,next_state,true AS imported
+	FROM mantis.cutover_handoff_receipts WHERE tenant_id=$1 AND principal_id=$4 AND request_id=$8
+	UNION ALL
+	SELECT project_id,'',fingerprint,body,'',false FROM mantis.command_receipts
+	WHERE tenant_id=$1 AND principal_id=$4 AND request_id=$8 AND project_id=$2 AND kind='task-handoff'
+	ORDER BY imported DESC LIMIT 1`
 
-// The SQLite source deduplicates handoffs per Agent across projects, so a
-// matching archive takes precedence over a project-scoped native receipt.
-func lockHandoffAuthority(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent string, expiry time.Time) (handoffAuthority, error) {
-	var out handoffAuthority
+const handoffAuthoritySQL = `WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at),
+	prior AS MATERIALIZED (` + findHandoffReceiptSQL + `),
+	authority AS MATERIALIZED (
+		SELECT $7::timestamptz>observed.at AS credential_active,
+			EXISTS(SELECT 1 FROM mantis.tasks t WHERE ` + activeLeasePredicate + ` AND lease_until>observed.at) AS lease_active
+		FROM observed
+	)`
+
+const handoffPriorColumnsSQL = `COALESCE(prior.project_id,''),COALESCE(prior.task_id,''),COALESCE(prior.fingerprint,''),prior.body,
+	COALESCE(prior.next_state,''),COALESCE(prior.imported,false)`
+
+const readHandoffSQL = handoffAuthoritySQL + `
+	SELECT authority.credential_active,authority.lease_active,true,` + handoffPriorColumnsSQL + `,NULL::bytea
+	FROM authority LEFT JOIN prior ON true`
+
+// Take a fresh snapshot after locking the project and write only when the
+// original request has no receipt and still holds the active lease.
+const applyHandoffSQL = handoffAuthoritySQL + `, updated AS (
+		UPDATE mantis.tasks AS t SET status=$10,submitted_by=CASE WHEN $10='review' THEN $4 ELSE submitted_by END,
+			holder_id=NULL,claim_digest=NULL,lease_until=NULL,version=version+1,
+			submission_revision=submission_revision+CASE WHEN $10='review' THEN 1 ELSE 0 END
+		FROM authority WHERE ` + taskPointPredicate + ` AND authority.credential_active AND authority.lease_active
+			AND NOT EXISTS(SELECT 1 FROM prior) AND ` + noOccupation + `
+		RETURNING t.id,t.status,t.version,t.submission_revision
+	), saved AS (
+		INSERT INTO mantis.task_checkpoints(tenant_id,project_id,task_id,author_id,payload,saved_at)
+		SELECT $1,$2,updated.id,$4,$11::jsonb,observed.at FROM updated CROSS JOIN observed
+		WHERE $11::jsonb IS NOT NULL ` + checkpointConflictSQL + ` RETURNING author_id,payload,saved_at
+	), advanced AS (
+		UPDATE mantis.projects SET event_cursor=event_cursor+1
+		WHERE tenant_id=$1 AND id=$2 AND EXISTS(SELECT 1 FROM updated) RETURNING event_cursor
+	), event AS (
+		INSERT INTO mantis.project_events(tenant_id,project_id,cursor,task_id,actor,kind,status,created_at)
+		SELECT $1,$2,advanced.event_cursor,updated.id,$4,'task_handoff',updated.status,observed.at
+		FROM advanced CROSS JOIN updated CROSS JOIN observed RETURNING cursor,task_id,created_at
+	), note AS (
+		INSERT INTO mantis.task_notes(tenant_id,project_id,event_cursor,task_id,author,kind,body,created_at)
+		SELECT $1,$2,event.cursor,event.task_id,$4,'handoff',$12,event.created_at FROM event
+	), source AS MATERIALIZED (` + mongoReturnSubmissionSourceSQL + ` AND EXISTS(SELECT 1 FROM updated WHERE status='review')
+	), provenance AS (
+		INSERT INTO mantis.scylla_task_credential_provenance (tenant_id,project_id,task_id,submission_revision,kind,token_id)
+		SELECT source.tenant_id,$2,updated.id,updated.submission_revision,'submission',token.token_id
+		FROM updated CROSS JOIN source
+		JOIN mantis.agent_tokens token ON token.tenant_id=source.tenant_id AND token.agent_id=$4 AND token.token_hash=$13
+		RETURNING 1
+	), checkpoint AS (
+		SELECT author_id,payload,saved_at FROM saved
+		UNION ALL
+		SELECT c.author_id,c.payload,c.saved_at FROM mantis.task_checkpoints c JOIN updated ON c.task_id=updated.id
+		WHERE c.tenant_id=$1 AND c.project_id=$2 AND $11::jsonb IS NULL
+	), recorded AS (
+		INSERT INTO mantis.command_receipts(tenant_id,project_id,principal_id,kind,request_id,fingerprint,body)
+		SELECT $1,$2,$4,'task-handoff',$8,$9,
+			convert_to((jsonb_build_object(
+				'TaskID',updated.id,'Status',updated.status,'Version',updated.version,
+				'Checkpoint',CASE WHEN checkpoint.author_id IS NOT NULL THEN jsonb_build_object(
+					'author',checkpoint.author_id,'snapshot',checkpoint.payload,
+					'saved_at',to_char(checkpoint.saved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+				) END,'Next',NULL,'NextLeaseLost',false
+			) || CASE WHEN updated.submission_revision=0 THEN '{}'::jsonb
+				ELSE jsonb_build_object('SubmissionRevision',updated.submission_revision) END)::text,'UTF8')
+		FROM updated LEFT JOIN checkpoint ON true RETURNING body
+	)
+	SELECT authority.credential_active,authority.lease_active,(EXISTS(SELECT 1 FROM source))=(EXISTS(SELECT 1 FROM provenance)),
+		` + handoffPriorColumnsSQL + `,recorded.body
+	FROM authority LEFT JOIN prior ON true LEFT JOIN recorded ON true`
+
+func executeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent string, expiry time.Time,
+	digest, fingerprint string, snapshot []byte, readbackOnly bool,
+) (handoffConfirmation, error) {
+	var out handoffConfirmation
 	var batch pgx.Batch
 	queueProjectRowLock(&batch, in.ProjectKey)
-	queueLeaseObservation(&batch, in.ActiveTaskLease, agent, expiry, func(at time.Time, active bool) error {
-		out.now, out.active = at, active
-		return nil
-	})
-	batch.Queue(`SELECT project_id,task_id,fingerprint,convert_to(body::text,'UTF8'),next_state,true AS imported
-		FROM mantis.cutover_handoff_receipts WHERE tenant_id=$1 AND principal_id=$2 AND request_id=$3
-		UNION ALL
-		SELECT project_id,'',fingerprint,body,'',false FROM mantis.command_receipts
-		WHERE tenant_id=$1 AND principal_id=$2 AND request_id=$3 AND project_id=$4 AND kind='task-handoff'
-		ORDER BY imported DESC LIMIT 1`, in.Tenant, agent, in.RequestID, in.Project).QueryRow(func(row pgx.Row) error {
-		var err error
-		out.archived, out.prior, err = scanStoredHandoff(row, in)
-		return err
+	args := []any{in.Tenant, in.Project, in.TaskID, agent, credentialDigest(in.ClaimToken), in.LeaseGeneration, expiry, in.RequestID}
+	query := readHandoffSQL
+	if !readbackOnly {
+		query = applyHandoffSQL
+		args = append(args, fingerprint, in.ToStatus, snapshot, in.Note, digest)
+	}
+	batch.Queue(query, args...).QueryRow(func(row pgx.Row) error {
+		var credentialActive, leaseActive, provenanceComplete, imported bool
+		var project, task, previousFingerprint, nextState string
+		var previous, recorded []byte
+		if err := row.Scan(&credentialActive, &leaseActive, &provenanceComplete, &project, &task,
+			&previousFingerprint, &previous, &nextState, &imported, &recorded); err != nil {
+			return err
+		}
+		if !credentialActive {
+			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+		}
+		if imported {
+			if project != in.Project || task != in.TaskID || previousFingerprint != in.SQLiteInputSHA256 {
+				return claimFault("CONFLICT", "Request ID was used for a different handoff.")
+			}
+			out.result.ImportedResponse, out.result.NextLeaseLost, out.nextState = previous, nextState == "lost", nextState
+			return nil
+		}
+		if previous != nil {
+			if previousFingerprint != fingerprint {
+				return claimFault("CONFLICT", "Request ID was used for a different handoff.")
+			}
+			return json.Unmarshal(previous, &out.result)
+		}
+		if readbackOnly {
+			return errUnknownTaskCommit
+		}
+		if err := checkActiveLease(leaseActive); err != nil {
+			return err
+		}
+		if !provenanceComplete {
+			return errors.New("review submission is missing its authenticated credential")
+		}
+		if recorded == nil {
+			return claimFault("NOT_CLAIMABLE", "Reconcile the active execution before moving this task.")
+		}
+		return json.Unmarshal(recorded, &out.result)
 	})
 	err := tx.SendBatch(ctx, &batch).Close()
 	return out, err
-}
-
-func scanStoredHandoff(row pgx.Row, in storage.TaskHandoff) (cutoverHandoff, *storage.Receipt, error) {
-	var receipt storage.Receipt
-	var project, task, nextState string
-	var imported bool
-	err := row.Scan(&project, &task, &receipt.Fingerprint, &receipt.Body, &nextState, &imported)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return cutoverHandoff{}, nil, nil
-	}
-	if err != nil {
-		return cutoverHandoff{}, nil, err
-	}
-	if !imported {
-		return cutoverHandoff{}, &receipt, nil
-	}
-	if project != in.Project || task != in.TaskID || receipt.Fingerprint != in.SQLiteInputSHA256 {
-		return cutoverHandoff{}, nil, claimFault("CONFLICT", "Request ID was used for a different handoff.")
-	}
-	return cutoverHandoff{body: receipt.Body, nextState: nextState}, nil, nil
 }

@@ -193,8 +193,8 @@ func (s *Store) CreateProject(ctx context.Context, actor Actor, p Project) (Proj
 	if err != nil {
 		return Project{}, err
 	}
-	project, err := commandTx(ctx, s.db, cmd.RequestID, func(tx *sql.Tx) (storage.RuntimeProject, error) {
-		return cmd.Record(ctx, sqlite.Receipts(tx), func() (storage.RuntimeProject, error) {
+	project, err := runKeyedReceiptCommand(ctx, s, actor, cmd.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (storage.RuntimeProject, error) {
+		return cmd.Record(ctx, receipts, func() (storage.RuntimeProject, error) {
 			inserted, err := sqlite.InsertProject(ctx, tx, cmd.Project)
 			if err != nil {
 				return storage.RuntimeProject{}, err
@@ -264,7 +264,7 @@ func (s *Store) revokeAgent(ctx context.Context, actor Actor, agentID, requestID
 		return err
 	}
 	cmd := storage.RuntimeAgentDeactivation{AgentID: agentID, RequestID: requestID}
-	_, err := commandTx(ctx, s.db, requestID, func(tx *sql.Tx) (empty, error) {
+	_, err := runKeyedReceiptCommand(ctx, s, actor, requestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (empty, error) {
 		var home string
 		if requestID != "" {
 			var err error
@@ -276,7 +276,7 @@ func (s *Store) revokeAgent(ctx context.Context, actor Actor, agentID, requestID
 				return empty{}, err
 			}
 		}
-		return empty{}, cmd.Record(ctx, home, sqlite.Receipts(tx), func() error {
+		return empty{}, cmd.Record(ctx, home, receipts, func() error {
 			return s.deactivateAgent(ctx, tx, actor.ID, agentID)
 		})
 	})

@@ -2,6 +2,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -60,9 +61,9 @@ func TestAgentDeactivationReplaysWithoutRevokingReplacementCredentials(t *testin
 		t.Helper()
 		req := httptest.NewRequestWithContext(ctx, http.MethodDelete, APIPrefix+"/agents/"+id+"?request_id=disable-first", nil)
 		req.Header.Set("Authorization", "Bearer "+ownerToken)
-		out := httptest.NewRecorder()
+		out := &httptest.ResponseRecorder{Body: new(bytes.Buffer)}
 		handler.ServeHTTP(out, req)
-		if out.Code != status || (code != "" && !strings.Contains(out.Body.String(), code)) {
+		if out.Code != status || (status == 0 && out.Body.Len() != 0) || (code != "" && !strings.Contains(out.Body.String(), code)) {
 			t.Fatalf("deactivation response HTTP %d %s, expected %d %s", out.Code, out.Body.String(), status, code)
 		}
 	}
@@ -88,7 +89,7 @@ func TestAgentDeactivationReplaysWithoutRevokingReplacementCredentials(t *testin
 	}
 	interrupted, cancel := context.WithCancel(ctx)
 	defer cancel()
-	revoke(ctx, open(fail(cancel)), first.ID, http.StatusServiceUnavailable, "COMMIT_UNKNOWN")
+	revoke(interrupted, open(fail(cancel)), first.ID, 0, "")
 	if interrupted.Err() == nil {
 		t.Fatal("the test did not interrupt the database commit response")
 	}

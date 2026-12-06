@@ -60,8 +60,8 @@ func (s *Store) createAgent(ctx context.Context, actor Actor, in AgentInput, rev
 	cmd := storage.RuntimeAgentCreation{RuntimeAgentDraft: storage.RuntimeAgentDraft{
 		ProjectKey: storage.ProjectKey{Project: in.Project}, Name: in.Name, Scope: scope, Reviewer: reviewer,
 	}, RequestID: in.RequestID}
-	out, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (storage.RuntimeIssuedCredential, error) {
-		return cmd.Record(ctx, sqlite.Receipts(tx), actor.rotationReceiptKey, func(prior storage.RuntimeIssuedCredential) (bool, error) {
+	out, err := runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (storage.RuntimeIssuedCredential, error) {
+		return cmd.Record(ctx, receipts, actor.rotationReceiptKey, func(prior storage.RuntimeIssuedCredential) (bool, error) {
 			return sqlite.CreatedPrimaryCredentialActive(ctx, tx, prior, hash(prior.Token), s.now().UnixMilli())
 		}, func() (storage.RuntimeIssuedCredential, error) {
 			created, err := s.issueInTx(ctx, tx, in, reviewer)
@@ -152,9 +152,9 @@ func (s *Store) createEnrollment(ctx context.Context, actor Actor, in AgentInput
 	cmd := storage.RuntimeEnrollmentIssuance{RuntimeEnrollmentDraft: storage.RuntimeEnrollmentDraft{
 		ProjectKey: storage.ProjectKey{Project: in.Project}, Scope: scope, Approval: approval,
 	}, RequestID: in.RequestID}
-	out, err := commandTx(ctx, s.db, cmd.RequestID, func(tx *sql.Tx) (EnrollCode, error) {
+	out, err := runKeyedReceiptCommand(ctx, s, actor, cmd.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (EnrollCode, error) {
 		now := s.now().UTC()
-		return cmd.Record(ctx, sqlite.Receipts(tx), actor.rotationReceiptKey, func(prior EnrollCode) (bool, error) {
+		return cmd.Record(ctx, receipts, actor.rotationReceiptKey, func(prior EnrollCode) (bool, error) {
 			return sqlite.EnrollmentAvailable(ctx, tx, in.Project, scope, hash(prior.Code), approval, now.UnixMilli())
 		}, func() (EnrollCode, error) {
 			created := EnrollCode{Code: randomID("enroll_"), Expires: now.Add(enrollmentLifetime)}

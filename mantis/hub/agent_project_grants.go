@@ -122,11 +122,11 @@ func (s *Store) putProjectGrant(ctx context.Context, actor Actor, cmd storage.Pr
 	if err := validateProjectGrantActor(actor, cmd.AgentID); err != nil {
 		return storage.AgentProjectGrant{}, err
 	}
-	return commandTx(ctx, s.db, cmd.RequestID, func(tx *sql.Tx) (storage.AgentProjectGrant, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, cmd.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (storage.AgentProjectGrant, error) {
 		if err := requireProject(ctx, tx, cmd.Grant.Project); err != nil {
 			return storage.AgentProjectGrant{}, err
 		}
-		return cmd.Record(ctx, sqlite.Receipts(tx), func() (storage.AgentProjectGrant, error) {
+		return cmd.Record(ctx, receipts, func() (storage.AgentProjectGrant, error) {
 			return s.changeProjectGrant(ctx, tx, cmd)
 		})
 	})

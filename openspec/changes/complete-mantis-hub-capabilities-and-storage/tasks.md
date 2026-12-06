@@ -82,6 +82,7 @@
   - PostgreSQL 已复验创建 Agent、独立凭证签发、轮换、续期、单枚撤销、停用和项目授权的原回执。凭证撤销、主凭证更换或 Owner 撤权后拒绝回读过期凭证。见 [PostgreSQL 凭证与项目授权断连复验](acceptance.md#postgresql-凭证与项目授权断连复验)。
   - MongoDB 创建 Agent、签发独立凭证、轮换与续期主凭证、撤销、停用、变更项目授权已验证提交应答丢失。撤销或已替换的凭证不能从回执获得。见 [MongoDB 身份凭证与项目授权断连复验](acceptance.md#mongodb-身份凭证与项目授权断连复验)。
   - PostgreSQL 邀请签发、直接注册、申请提交、审批和领证可在提交应答丢失后核对原回执。已消费邀请、不同证明、已过期登记及被轮换的主凭证拒绝回读。见 [PostgreSQL 邀请与 Agent 注册断连复验](acceptance.md#postgresql-邀请与-agent-注册断连复验)。
+  - PostgreSQL 规则集创建、草稿写入、发布和项目绑定可恢复原回执。同键改变参数返回冲突，已撤销授权的编辑者无法回读草稿。见 [PostgreSQL 规则集写入断连复验](acceptance.md#postgresql-规则集写入断连复验)。
   - MongoDB 邀请签发、直接注册、注册申请、审批和领取凭证可在应答丢失后恢复原结果。回执受原邀请、证明、Owner 权限或当前主凭证校验约束。见 [MongoDB 邀请与 Agent 注册断连复验](acceptance.md#mongodb-邀请与-agent-注册断连复验)。
   - MongoDB 后台租约回收与注册过期通过原首条事件确认提交计数。对端同类操作的事件不作为提交证据。见 [MongoDB 后台过期批次断连复验](acceptance.md#mongodb-后台过期批次断连复验)。
   - MongoDB 项目创建、仓库绑定、分支清单和分支权限在提交应答丢失后可以读取原回执。真库覆盖清单更新、撤权和提交前拒绝。见 [MongoDB 项目仓库与分支设置断连复验](acceptance.md#mongodb-项目仓库与分支设置断连复验)。
@@ -163,6 +164,7 @@
   - PostgreSQL 断连复验核对七类身份写入的状态、回执和审计事件。提交前中断的签发没有凭证或事件，旧撤销与旧授权回执保留后续状态。见 [PostgreSQL 凭证与项目授权断连复验](acceptance.md#postgresql-凭证与项目授权断连复验)。
   - MongoDB 身份写入真库复验状态、原回执及项目事件的一次提交。撤权后新增的凭证、Agent 重新激活及更高授权版本继续有效。见 [MongoDB 身份凭证与项目授权断连复验](acceptance.md#mongodb-身份凭证与项目授权断连复验)。
   - PostgreSQL 真库核对邀请消费、申请状态、审批和领证的原回执及对应项目事件。提交前中断的申请或领证保持待显式重试，已提交的审批和领证继续生效。见 [PostgreSQL 邀请与 Agent 注册断连复验](acceptance.md#postgresql-邀请与-agent-注册断连复验)。
+  - PostgreSQL 规则集发布的回执、冻结文件和受影响项目事件同事务提交。提交前中断保留待显式重试。取回旧绑定回执后，后续解绑保持有效。见 [PostgreSQL 规则集写入断连复验](acceptance.md#postgresql-规则集写入断连复验)。
   - MongoDB 真库验证邀请消费、注册申请、审批与领取在各自事务内提交状态、项目事件及回执。断连后保留后续审批、领取与凭证轮换。见 [MongoDB 邀请与 Agent 注册断连复验](acceptance.md#mongodb-邀请与-agent-注册断连复验)。
   - MongoDB 后台过期的状态、批次标记和项目事件在同一事务。真库验证接手后回读，以及提交拒绝后另一实例处理同一批记录。见 [MongoDB 后台过期批次断连复验](acceptance.md#mongodb-后台过期批次断连复验)。
   - MongoDB 真库核对四类配置的状态、原回执和项目事件。重放原授权结果时，后续撤销继续生效。见 [MongoDB 项目仓库与分支设置断连复验](acceptance.md#mongodb-项目仓库与分支设置断连复验)。

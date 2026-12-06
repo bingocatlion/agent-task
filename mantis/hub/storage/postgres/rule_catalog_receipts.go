@@ -44,3 +44,33 @@ func (r ruleCatalogReceipts) Save(ctx context.Context, key storage.RuleCatalogRe
 		receipt.Fingerprint, receipt.Body)
 	return err
 }
+
+// runKeyedRuleCatalogCommand reuses the catalog codec and original authority checks.
+// Recovery stops at the first missing receipt before the write callback can run.
+func runKeyedRuleCatalogCommand[T any](ctx context.Context, s *Schema, writer transactionStarter, tenant, request string,
+	record func(pgx.Tx, storage.RuleCatalogReceiptWriter) (T, error),
+) (T, error) {
+	var result T
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
+		var err error
+		result, err = record(tx, ruleCatalogReceipts{tx, tenant})
+		return err
+	})
+	return recoverTaskCommandReceipt(ctx, s.pool, request, result, err, func(tx pgx.Tx) (T, error) {
+		return record(tx, requiredRuleCatalogReceipt{ruleCatalogReceipts{tx, tenant}})
+	})
+}
+
+type requiredRuleCatalogReceipt struct{ receipts ruleCatalogReceipts }
+
+func (r requiredRuleCatalogReceipt) Find(ctx context.Context, key storage.RuleCatalogReceiptKey) (storage.Receipt, bool, error) {
+	receipt, found, err := r.receipts.Find(ctx, key)
+	if err == nil && !found {
+		return receipt, false, errUnknownTaskCommit
+	}
+	return receipt, found, err
+}
+
+func (r requiredRuleCatalogReceipt) Save(context.Context, storage.RuleCatalogReceiptKey, storage.Receipt) error {
+	return errUnknownTaskCommit
+}

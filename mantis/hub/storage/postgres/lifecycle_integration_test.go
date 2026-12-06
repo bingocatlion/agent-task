@@ -909,4 +909,7 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 	t.Run("registration_commands_survive_commit_reply_loss", func(t *testing.T) {
 		verifyPostgresRegistrationReadback(t, a, b)
 	})
+	t.Run("rule_sets_survive_commit_reply_loss", func(t *testing.T) {
+		verifyPostgresRuleSetReadback(t, a, b)
+	})
 }

@@ -7297,3 +7297,20 @@ Hub Go 竞态用例 199 项通过，0 失败、0 跳过。另有 13 个 Go 包�
 PostgreSQL 完整 TLS 迁移与双向切换通过，包含 6 项真实 Runner 回归。同一发布二进制的四库本地合同通过 28 项，0 失败、0 跳过。MongoDB 合同在同机三成员 TLS 副本集主节点切换后执行。ScyllaDB 基础合同采用单节点。Hub SHA-256 为 `55e7b10f1246a9f9a86ded82a4f5b4814f353d993d223c82f73b4fe0fbf6d343`。
 
 Hub Go 竞态用例 199 项通过，0 失败、0 跳过。另有 13 个 Go 包通过竞态入口检查。
+
+## PostgreSQL 规则集写入断连复验
+
+PostgreSQL 16.15、TLS `verify-full`、SQL 057。双连接池在 pgx 提交边界注入故障。旧代码的创建、草稿、发布和绑定四条正常写入路径均复现提交成功后返回 `COMMIT_UNKNOWN`。改动后的六项真库检查如下。
+
+| 场景 | 结果 |
+| --- | --- |
+| 创建规则集 | 返回原作者和创建时间。同请求 ID 改名称返回 `CONFLICT`。 |
+| 草稿写入 | 返回第一版回执。对端已写入的第二版保持有效。同请求 ID 改正文返回 `CONFLICT`。 |
+| 发布规则集 | 返回原发布。两版分别保留各自冻结的草稿，项目各收到一次发布事件。同请求 ID 改发布说明返回 `CONFLICT`。 |
+| 项目绑定 | 返回原固定发布与优先级。后续移除保持有效，项目事件仅有首次绑定和随后移除。同请求 ID 改为移除返回 `CONFLICT`。 |
+| 草稿委托撤销 | 提交后对端撤销委托，原编辑者回读返回 `FORBIDDEN`。Owner 可读取已提交的草稿，草稿事件仅出现一次。 |
+| 发布提交前中断 | 返回 `COMMIT_UNKNOWN`，当时没有发布版本或事件。显式重试后创建第一版，保留冻结文件和一条项目事件。 |
+
+复验入口为 `e2e/mantis/postgres-schema.sh`。其中 `TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools/rule_sets_survive_commit_reply_loss` 包含上述用例。OpenSpec 2.2 和 2.3 继续跟踪其余规则写入、原子提交与真实投递回执。
+
+本轮六项真实 Runner 回归和 199 项 Hub Go 竞态用例通过。SQLite 和 PostgreSQL 各通过七项本地 HTTP 存储合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `7eb829c95e1420cf1e027c96cd274985cd77939c2139f3edc094835cc607a16b`。

@@ -15,19 +15,22 @@ import (
 const ruleSetReceiptLockNamespace = 0x4d525345
 
 func (s *Schema) CreateRuntimeRuleSet(ctx context.Context, tenant, token string, in storage.RuleSetInput, defaults string) (storage.RuleSet, error) {
-	var out storage.RuleSet
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return s.createRuntimeRuleSetOn(ctx, s.pool, tenant, token, in, defaults)
+}
+
+func (s *Schema) createRuntimeRuleSetOn(ctx context.Context, writer transactionStarter, tenant, token string, in storage.RuleSetInput, defaults string) (storage.RuleSet, error) {
+	return runKeyedRuleCatalogCommand(ctx, s, writer, tenant, in.RequestID, func(tx pgx.Tx, receipts storage.RuleCatalogReceiptWriter) (storage.RuleSet, error) {
 		actor, err := requireRuntimeOwner(ctx, tx, tenant, token)
 		if err != nil {
-			return err
+			return storage.RuleSet{}, err
 		}
 		if in.RequestID != "" {
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2 || chr(31) || $3))`,
 				ruleSetReceiptLockNamespace, tenant, in.Slug); err != nil {
-				return err
+				return storage.RuleSet{}, err
 			}
 		}
-		out, err = in.RecordCreation(ctx, ruleCatalogReceipts{tx, tenant}, defaults, func(input storage.RuleSetInput) (storage.RuleSet, error) {
+		return in.RecordCreation(ctx, receipts, defaults, func(input storage.RuleSetInput) (storage.RuleSet, error) {
 			result := storage.RuleSet{RuleSetInput: input, Author: actor.ID}
 			err := tx.QueryRow(ctx, `INSERT INTO mantis.rule_sets(tenant_id,slug,name,is_global,author,created_at,default_vars)
 				VALUES($1,$2,$3,$4,$5,clock_timestamp(),$6) ON CONFLICT DO NOTHING RETURNING created_at`,
@@ -38,9 +41,7 @@ func (s *Schema) CreateRuntimeRuleSet(ctx context.Context, tenant, token string,
 			result.CreatedAt = result.CreatedAt.UTC()
 			return result, err
 		})
-		return err
 	})
-	return out, keyedCommandError(in.RequestID, err)
 }
 
 func lockRuntimeRuleSet(ctx context.Context, tx pgx.Tx, tenant, slug string) error {
@@ -59,20 +60,23 @@ func runtimeLatestRuleRelease(ctx context.Context, tx pgx.Tx, tenant, slug strin
 }
 
 func (s *Schema) WriteRuntimeRuleFile(ctx context.Context, tenant, token string, in storage.RuleFileInput, selector string, template bool) (storage.RuleFileVersion, error) {
-	var out storage.RuleFileVersion
+	return s.writeRuntimeRuleFileOn(ctx, s.pool, tenant, token, in, selector, template)
+}
+
+func (s *Schema) writeRuntimeRuleFileOn(ctx context.Context, writer transactionStarter, tenant, token string, in storage.RuleFileInput, selector string, template bool) (storage.RuleFileVersion, error) {
 	if in.ExpectedVersion == nil {
-		return out, claimFault("VALIDATION", "Supply an expected draft version.")
+		return storage.RuleFileVersion{}, claimFault("VALIDATION", "Supply an expected draft version.")
 	}
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runKeyedRuleCatalogCommand(ctx, s, writer, tenant, in.RequestID, func(tx pgx.Tx, receipts storage.RuleCatalogReceiptWriter) (storage.RuleFileVersion, error) {
 		actor, err := authorizeRuntimeRuleGrant(ctx, tx, storage.ProjectKey{Tenant: tenant}, token,
 			storage.RuleSetResource, in.RuleSet, storage.EditRuleDraft)
 		if err != nil {
-			return err
+			return storage.RuleFileVersion{}, err
 		}
 		if err := lockRuntimeRuleSet(ctx, tx, tenant, in.RuleSet); err != nil {
-			return err
+			return storage.RuleFileVersion{}, err
 		}
-		out, err = in.RecordDraft(ctx, ruleCatalogReceipts{tx, tenant}, actor, credentialDigest(token), selector, template, func() (storage.RuleFileVersion, error) {
+		return in.RecordDraft(ctx, receipts, actor, credentialDigest(token), selector, template, func() (storage.RuleFileVersion, error) {
 			result := storage.RuleFileVersion{RuleSet: in.RuleSet, LogicalPath: in.LogicalPath, Target: in.Target, MergeMode: in.MergeMode,
 				Body: in.Body, AppliesToLabels: in.AppliesToLabels, Template: template, RuleDelivery: in.RuleDelivery}
 			if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(version),0),clock_timestamp() FROM mantis.rule_file_versions
@@ -97,17 +101,26 @@ func (s *Schema) WriteRuntimeRuleFile(ctx context.Context, tenant, token string,
 			_, err = appendTaskEvent(ctx, tx, storage.ProjectKey{Tenant: tenant, Project: actor.Project}, "", actor.ID, "rule.draft_changed", in.RuleSet, result.CreatedAt)
 			return result, err
 		})
-		return err
 	})
-	return out, keyedCommandError(in.RequestID, err)
 }
 
 func (s *Schema) ReleaseRuntimeRuleSet(ctx context.Context, tenant, token string, in storage.RuleSetReleaseInput, defaults, fingerprint string) (storage.RuleSetRelease, error) {
+	return s.releaseRuntimeRuleSetOn(ctx, s.pool, tenant, token, in, defaults, fingerprint)
+}
+
+func (s *Schema) releaseRuntimeRuleSetOn(ctx context.Context, writer transactionStarter, tenant, token string, in storage.RuleSetReleaseInput, defaults, fingerprint string) (storage.RuleSetRelease, error) {
 	out := storage.RuleSetRelease{RuleSet: in.RuleSet}
 	if in.ExpectedRelease == nil {
 		return out, claimFault("VALIDATION", "Supply an expected release.")
 	}
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	readReceipt := func(tx pgx.Tx) (storage.RuleSetRelease, error) {
+		prior, priorHash, err := readRuntimeRuleReceipt(ctx, tx, tenant, in.RuleSet, in.RequestID)
+		if err == nil && priorHash != fingerprint {
+			return storage.RuleSetRelease{}, claimFault("CONFLICT", "This request ID was already used with different release parameters.")
+		}
+		return prior, err
+	}
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		actor, err := requireRuntimeOwner(ctx, tx, tenant, token)
 		if err != nil {
 			return err
@@ -115,11 +128,8 @@ func (s *Schema) ReleaseRuntimeRuleSet(ctx context.Context, tenant, token string
 		if err := lockRuntimeRuleSet(ctx, tx, tenant, in.RuleSet); err != nil {
 			return err
 		}
-		prior, priorHash, err := readRuntimeRuleReceipt(ctx, tx, tenant, in.RuleSet, in.RequestID)
+		prior, err := readReceipt(tx)
 		if err == nil {
-			if priorHash != fingerprint {
-				return claimFault("CONFLICT", "This request ID was already used with different release parameters.")
-			}
 			out = prior
 			return nil
 		}
@@ -146,7 +156,12 @@ func (s *Schema) ReleaseRuntimeRuleSet(ctx context.Context, tenant, token string
 		out.Release, out.Notes, out.Author = latest+1, in.Notes, actor.ID
 		return publishRuntimeRuleRelease(ctx, tx, tenant, in, chosenDefaults, fingerprint, &out)
 	})
-	return out, keyedCommandError(in.RequestID, err)
+	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (storage.RuleSetRelease, error) {
+		if _, err := requireRuntimeOwner(ctx, tx, tenant, token); err != nil {
+			return storage.RuleSetRelease{}, err
+		}
+		return readReceipt(tx)
+	})
 }
 
 func readRuntimeRuleReceipt(ctx context.Context, tx pgx.Tx, tenant, slug, requestID string) (storage.RuleSetRelease, string, error) {
@@ -216,25 +231,28 @@ func recordRuntimeRuleRelease(ctx context.Context, tx pgx.Tx, tenant string, rel
 }
 
 func (s *Schema) SetRuntimeRuleBinding(ctx context.Context, tenant, token string, in storage.RuleSetBinding, remove bool) (storage.RuleSetBinding, error) {
+	return s.setRuntimeRuleBindingOn(ctx, s.pool, tenant, token, in, remove)
+}
+
+func (s *Schema) setRuntimeRuleBindingOn(ctx context.Context, writer transactionStarter, tenant, token string, in storage.RuleSetBinding, remove bool) (storage.RuleSetBinding, error) {
 	key := storage.ProjectKey{Tenant: tenant, Project: in.Project}
 	binding := in.BindingValue()
-	var out storage.RuleSetBinding
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runKeyedReceiptCommand(ctx, s, writer, tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuleSetBinding, error) {
 		actor, err := requireRuntimeOwner(ctx, tx, tenant, token)
 		if err != nil {
-			return err
+			return storage.RuleSetBinding{}, err
 		}
 		if err := lockRuntimeRuleSet(ctx, tx, tenant, in.RuleSet); err != nil {
-			return err
+			return storage.RuleSetBinding{}, err
 		}
 		_, now, err := lockTaskProject(ctx, tx, key)
 		if err != nil {
-			return err
+			return storage.RuleSetBinding{}, err
 		}
 		if err := requireRuntimeRuleRepository(ctx, tx, key, in.RepositoryID); err != nil {
-			return err
+			return storage.RuleSetBinding{}, err
 		}
-		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: tenant}, remove, func() (storage.RuleSetBinding, error) {
+		return in.Record(ctx, receipts, remove, func() (storage.RuleSetBinding, error) {
 			if in.Expected != nil {
 				if err := checkRuntimeRuleBinding(ctx, tx, key, binding, *in.Expected); err != nil {
 					return storage.RuleSetBinding{}, err
@@ -242,12 +260,7 @@ func (s *Schema) SetRuntimeRuleBinding(ctx context.Context, tenant, token string
 			}
 			return binding, saveRuntimeRuleBinding(ctx, tx, key, actor.ID, now, binding, remove)
 		})
-		return err
 	})
-	if err != nil {
-		return storage.RuleSetBinding{}, keyedCommandError(in.RequestID, err)
-	}
-	return out, nil
 }
 
 func checkRuntimeRuleBinding(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, in storage.RuleSetBinding, expected storage.RuleSetBindingExpectation) error {

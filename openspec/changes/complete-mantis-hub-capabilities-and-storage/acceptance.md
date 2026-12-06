@@ -7201,3 +7201,21 @@ PostgreSQL 完整 TLS 迁移与双向切换脚本通过，含六项真实 Runner
 用相同真库夹具复跑旧逻辑，七个已提交场景均返回 `COMMIT_UNKNOWN`。新版七组子用例通过，按场景验证适用项目事件计数。入口为 `TestPostgresGraphMaintenance_ProtectsReadersPublishersAndBackupCopies/repository_and_graph_writes_survive_commit_reply_loss`。
 
 PostgreSQL 完整 TLS 迁移与双向切换脚本通过，含 6 项真实 Runner 回归。同一 Hub 二进制在四种本地真实数据库通过 28 项存储合同，0 失败、0 跳过。MongoDB 采用同机三成员 TLS 副本集，合同在主节点切换后执行。ScyllaDB 基础合同采用单节点。二进制 SHA-256 为 `19fbc54257898ed0d320c783ed0a72998851d511ee009dad762222121a0cfe25`。197 项 Hub Go 竞态用例通过。
+
+## PostgreSQL 知识写入断连复验
+
+2026-12-06（北京时间）。PostgreSQL 16.15，TLS `verify-full`，SQL 057。两个独立连接池在 pgx 提交边界注入应答丢失。对端读取已提交的结果后写入新版本、执行撤权或变更保留状态。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| 记忆写入和删除 | 返回原版本或原删除回执，保留后来编辑及重建版本。同键异参返回 `CONFLICT`。已删除版本恢复时返回 `NOT_FOUND`，正文保持不可读。 |
+| 文档上传 | 返回原版元数据，保留后来上传的新正文。写入后撤销凭证返回 `UNAUTHORIZED`。提交前中断保留 `COMMIT_UNKNOWN`，文档与项目事件在显式重试前为零。 |
+| 搜索重建 | 读取原索引代次及计数，保留随后重建的两条搜索投影。 |
+| 工作区文件同步与冲突审批 | 恢复原同步或审批结果。保留后续文件版本，审批事件只记录一次。 |
+| 固定与文件版本清理 | 原固定回执恢复后，后续解除固定继续生效。清理恢复返回原删除计数，另一符合条件的版本仍保留。 |
+
+增量真库夹具先复现 8 个旧逻辑失败场景。新版 11 组子用例通过，验证状态、适用事件和回执的一次提交。入口为 `TestPostgresGraphMaintenance_ProtectsReadersPublishersAndBackupCopies/knowledge_writes_survive_commit_reply_loss`。
+
+PostgreSQL 完整 TLS 迁移与双向切换脚本通过，含 6 项真实 Runner 回归。同一 Hub 二进制在四种本地真实数据库通过 28 项存储合同，0 失败、0 跳过。MongoDB 合同在同机三成员 TLS 副本集主节点切换后执行，ScyllaDB 基础合同采用单节点。二进制 SHA-256 为 `3dead6e860b46c8dd40895dd852f2e7bd55a120319bd8996b11c0f53a6dd3004`。
+
+Hub Go 竞态用例 197 项按同一测试二进制核对。首次并行运行达到套件时限，共确认 165 项通过。对未完成项和首次超时的事件流用例补跑，共确认 32 项通过，0 跳过。另有 13 个 Go 包完成相同竞态入口。

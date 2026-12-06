@@ -3,6 +3,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -42,4 +43,17 @@ func requireTaskCommandReceipt[T any](result T, found bool, err error) (T, error
 		return result, errUnknownTaskCommit
 	}
 	return result, err
+}
+
+func findJSONCommandReceipt[T any](ctx context.Context, receipts commandReceipts, key storage.CommandKey, fingerprint string) (T, bool, error) {
+	var out T
+	prior, found, err := receipts.Find(ctx, key)
+	if err != nil || !found {
+		return out, found, err
+	}
+	if prior.Fingerprint != fingerprint {
+		return out, true, claimFault("CONFLICT", "Request ID was already used with different command parameters.")
+	}
+	err = json.Unmarshal(prior.Body, &out)
+	return out, true, err
 }

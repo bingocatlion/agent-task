@@ -108,10 +108,14 @@ func (s *Schema) RebuildRuntimeMemorySearch(ctx context.Context, key storage.Pro
 }
 
 func (s *Schema) RebuildRuntimeMemorySearchWithReceipt(ctx context.Context, key storage.ProjectKey, credential, request string) (storage.MemorySearchIndexReport, error) {
+	return s.rebuildRuntimeMemorySearchOn(ctx, s.pool, key, credential, request)
+}
+
+func (s *Schema) rebuildRuntimeMemorySearchOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, credential, request string) (storage.MemorySearchIndexReport, error) {
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	in := storage.MemorySearchRebuild{Project: key.Project, RequestID: request}
 	var out storage.MemorySearchIndexReport
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		actor, now, err := lockReviewActor(ctx, tx, key, credential, true)
 		if err != nil {
 			return err
@@ -126,9 +130,13 @@ func (s *Schema) RebuildRuntimeMemorySearchWithReceipt(ctx context.Context, key 
 		return err
 	})
 	if err != nil {
-		return storage.MemorySearchIndexReport{}, keyedCommandError(request, err)
+		out = storage.MemorySearchIndexReport{}
 	}
-	return out, nil
+	return recoverProjectOwnerCommand(ctx, s, key, credential, request, out, err, func(tx pgx.Tx) (storage.MemorySearchIndexReport, error) {
+		return in.Record(ctx, commandReceipts{tx, key.Tenant}, func() (storage.MemorySearchIndexReport, error) {
+			return storage.MemorySearchIndexReport{}, errUnknownTaskCommit
+		})
+	})
 }
 
 func (s *Schema) rebuildRuntimeMemorySearch(ctx context.Context, tx pgx.Tx, key storage.ProjectKey) (storage.MemorySearchIndexReport, error) {

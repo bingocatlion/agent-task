@@ -127,11 +127,15 @@ func readRuntimeMemoryFileVersion(ctx context.Context, tx pgx.Tx, keys runtimePl
 }
 
 func (s *Schema) ResolveRuntimeMemoryFileConflict(ctx context.Context, key storage.ProjectKey, token string, in storage.RuntimeMemoryFileResolution) (storage.MemoryFileSyncResult, error) {
+	return s.resolveRuntimeMemoryFileConflictOn(ctx, s.pool, key, token, in)
+}
+
+func (s *Schema) resolveRuntimeMemoryFileConflictOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string, in storage.RuntimeMemoryFileResolution) (storage.MemoryFileSyncResult, error) {
 	if !identifier.MatchString(in.ConflictID) || in.ExpectedVersion <= 0 || !identifier.MatchString(in.RequestID) ||
 		len(in.Fingerprint) != 64 || !utf8.ValidString(in.Body) || len(in.Body) > 256*1024 {
 		return storage.MemoryFileSyncResult{}, claimFault("VALIDATION", "Supply a conflict ID, expected version and request ID for the decision.")
 	}
-	return s.memoryFileCommand(ctx, key, token, "memory-file-resolve", in.RequestID, in.Fingerprint,
+	return s.memoryFileCommand(ctx, writer, key, token, "memory-file-resolve", in.RequestID, in.Fingerprint,
 		func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time) (storage.MemoryFileSyncResult, error) {
 			return resolveRuntimeMemoryFile(ctx, tx, keys, key, in, actor, now)
 		})

@@ -28,12 +28,12 @@ func verifyPostgresGraphCommandReadback(t *testing.T, writer, peer *Schema, tena
 		if err != nil || original.ID != key.Project || original.UnblockOn != "review" || len(current) != 1 || current[0].ID != "linked-later" {
 			t.Fatalf("project recovery changed the later binding: %+v (%v)", current, err)
 		}
-		assertPostgresGraphEvent(t, peer, key, "project_created", 1)
+		assertPostgresReadbackEvents(t, peer, key, "project_created", 1)
 	})
 
 	t.Run("repository link retains both independently linked repositories", func(t *testing.T) {
 		ctx := t.Context()
-		key := newPostgresGraphRecoveryProject(t, writer, tenant, owner, "graph-link-reply")
+		key := newPostgresReadbackProject(t, writer, tenant, owner, "graph-link-reply")
 		cmd := postgresGraphRepositoryLink(key, "first-repo")
 		apply := func(s *Schema, pool transactionStarter) (storage.RuntimeRepository, error) {
 			return s.applyRuntimeRepositoryLinkOn(ctx, pool, key, owner, cmd)
@@ -48,12 +48,12 @@ func verifyPostgresGraphCommandReadback(t *testing.T, writer, peer *Schema, tena
 		cmd.Binding.Remote = "fixture.invalid/team/different"
 		_, err = apply(peer, peer.pool)
 		assertPostgresReviewFault(t, err, "CONFLICT")
-		assertPostgresGraphEvent(t, peer, key, "repository_linked", 2)
+		assertPostgresReadbackEvents(t, peer, key, "repository_linked", 2)
 	})
 
 	t.Run("branch observation recovers the original default after it changes", func(t *testing.T) {
 		ctx := t.Context()
-		key := newPostgresGraphRecoveryProject(t, writer, tenant, owner, "graph-inventory-reply")
+		key := newPostgresReadbackProject(t, writer, tenant, owner, "graph-inventory-reply")
 		ref := linkPostgresGraphFixture(t, writer, key, owner, "repo")
 		cmd := postgresGraphObservation(0, "main", "a", "observe-first")
 		apply := func(s *Schema, pool transactionStarter) (storage.RuntimeBranchInventory, error) {
@@ -61,7 +61,7 @@ func verifyPostgresGraphCommandReadback(t *testing.T, writer, peer *Schema, tena
 		}
 		_, err := apply(writer, runnerCommitLoss{transactionStarter: writer.pool})
 		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
-		assertPostgresGraphEvent(t, peer, key, "repository_branches_observed", 0)
+		assertPostgresReadbackEvents(t, peer, key, "repository_branches_observed", 0)
 		original := recoverPostgresCommand(t, writer, peer, apply, func(storage.RuntimeBranchInventory) {
 			observePostgresGraphFixture(t, peer, ref, owner, postgresGraphObservation(1, "trunk", "b", "observe-next"))
 		})
@@ -69,12 +69,12 @@ func verifyPostgresGraphCommandReadback(t *testing.T, writer, peer *Schema, tena
 		if err != nil || original.Version != 1 || original.DefaultBranch != "main" || current.Version != 2 || current.DefaultBranch != "trunk" {
 			t.Fatalf("inventory recovery overwrote the new default: %+v (%v)", current, err)
 		}
-		assertPostgresGraphEvent(t, peer, key, "repository_branches_observed", 2)
+		assertPostgresReadbackEvents(t, peer, key, "repository_branches_observed", 2)
 	})
 
 	t.Run("policy recovery keeps the later branch revocation", func(t *testing.T) {
 		ctx := t.Context()
-		key := newPostgresGraphRecoveryProject(t, writer, tenant, owner, "graph-policy-reply")
+		key := newPostgresReadbackProject(t, writer, tenant, owner, "graph-policy-reply")
 		ref := linkPostgresGraphFixture(t, writer, key, owner, "repo")
 		observePostgresGraphFixture(t, writer, ref, owner, postgresGraphObservation(0, "main", "a", "observe-first"))
 		const worker = "graph-policy-readback-worker"
@@ -95,7 +95,7 @@ func verifyPostgresGraphCommandReadback(t *testing.T, writer, peer *Schema, tena
 		if err != nil || len(current.Branches) != 0 || original.Version != 1 || len(original.Grants["graph-worker"]) != 1 {
 			t.Fatalf("old grant recovery restored revoked visibility: %+v (%v)", current, err)
 		}
-		assertPostgresGraphEvent(t, peer, key, "repository.refs.permission", 2)
+		assertPostgresReadbackEvents(t, peer, key, "repository.refs.permission", 2)
 	})
 
 	t.Run("preparation recovers the original build after the branch advances", func(t *testing.T) {
@@ -112,7 +112,7 @@ func verifyPostgresGraphCommandReadback(t *testing.T, writer, peer *Schema, tena
 		if err != nil || original.Commit != strings.Repeat("a", 40) || next.ID == original.ID || current.RemoteHead != next.Commit || current.State != "building" {
 			t.Fatalf("original build recovery changed the new target: %+v (%v)", current, err)
 		}
-		assertPostgresGraphEvent(t, peer, ref.ProjectKey, storage.GraphBuildPreparedEvent, 2)
+		assertPostgresReadbackEvents(t, peer, ref.ProjectKey, storage.GraphBuildPreparedEvent, 2)
 	})
 
 	t.Run("failure recovery preserves the replacement attempt", func(t *testing.T) {
@@ -130,7 +130,7 @@ func verifyPostgresGraphCommandReadback(t *testing.T, writer, peer *Schema, tena
 		if err != nil || original.State != "failed" || original.FailureCode != in.Code || replacement.ID == original.ID || current.State != "building" {
 			t.Fatalf("failed build recovery changed replacement state: %+v (%v)", current, err)
 		}
-		assertPostgresGraphEvent(t, peer, ref.ProjectKey, storage.GraphBuildFailedEvent, 1)
+		assertPostgresReadbackEvents(t, peer, ref.ProjectKey, storage.GraphBuildFailedEvent, 1)
 	})
 
 	t.Run("publication recovery retains both default and historical graph objects", func(t *testing.T) {
@@ -160,11 +160,11 @@ func verifyPostgresGraphCommandReadback(t *testing.T, writer, peer *Schema, tena
 		assertPostgresGraphArtifact(t, peer, ref, owner, build.Commit, original.Snapshot.ID, first.Body)
 		_, err := peer.PublishRuntimeGraph(ctx, ref, owner, build, postgresGraphReceiptArtifact(t, build, first.RequestID, "Different"))
 		assertPostgresReviewFault(t, err, "CONFLICT")
-		assertPostgresGraphEvent(t, peer, ref.ProjectKey, storage.GraphPublicationEvent, 2)
+		assertPostgresReadbackEvents(t, peer, ref.ProjectKey, storage.GraphPublicationEvent, 2)
 	})
 }
 
-func newPostgresGraphRecoveryProject(t *testing.T, s *Schema, tenant, owner, project string) storage.ProjectKey {
+func newPostgresReadbackProject(t *testing.T, s *Schema, tenant, owner, project string) storage.ProjectKey {
 	t.Helper()
 	key := storage.ProjectKey{Tenant: tenant, Project: project}
 	if _, err := s.CreateRuntimeProject(t.Context(), key, owner, "done"); err != nil {
@@ -201,7 +201,7 @@ func observePostgresGraphFixture(t *testing.T, s *Schema, ref storage.RuntimeRep
 
 func postgresGraphFixture(t *testing.T, s *Schema, tenant, owner, project string) (storage.RuntimeRepositoryRef, storage.GraphBuildInput) {
 	t.Helper()
-	key := newPostgresGraphRecoveryProject(t, s, tenant, owner, project)
+	key := newPostgresReadbackProject(t, s, tenant, owner, project)
 	ref := linkPostgresGraphFixture(t, s, key, owner, "repo")
 	observePostgresGraphFixture(t, s, ref, owner, postgresGraphObservation(0, "main", "a", "observe-first"))
 	return ref, storage.GraphBuildInput{RequestID: "build-original", RepositoryRef: graphRepositoryRef(ref),
@@ -241,7 +241,7 @@ func assertPostgresGraphArtifact(t *testing.T, s *Schema, ref storage.RuntimeRep
 	}
 }
 
-func assertPostgresGraphEvent(t *testing.T, s *Schema, key storage.ProjectKey, kind string, want int) {
+func assertPostgresReadbackEvents(t *testing.T, s *Schema, key storage.ProjectKey, kind string, want int) {
 	t.Helper()
 	var count int
 	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$2 AND kind=$3`,

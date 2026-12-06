@@ -11,6 +11,10 @@ import (
 )
 
 func (s *Schema) DeleteRuntimeMemory(ctx context.Context, key storage.ProjectKey, token string, in storage.RuntimeMemoryDelete) (storage.MemoryDeletion, error) {
+	return s.deleteRuntimeMemoryOn(ctx, s.pool, key, token, in)
+}
+
+func (s *Schema) deleteRuntimeMemoryOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string, in storage.RuntimeMemoryDelete) (storage.MemoryDeletion, error) {
 	var out storage.MemoryDeletion
 	if err := validateRuntimeMemoryRef(key, in.MemoryRef); err != nil {
 		return out, err
@@ -19,22 +23,17 @@ func (s *Schema) DeleteRuntimeMemory(ctx context.Context, key storage.ProjectKey
 		return out, claimFault("VALIDATION", "Supply an expected current version and a valid request ID.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryDelete)
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		actor, now, err := lockRuntimeMemoryWrite(ctx, tx, key, token, in.MemoryRef)
 		if err != nil {
 			return err
 		}
 		receipts := commandReceipts{tx: tx, tenant: key.Tenant}
-		command := storage.CommandKey{Project: key.Project, Principal: actor.ID, Kind: "memory-delete", RequestID: in.RequestID}
-		prior, found, err := receipts.Find(ctx, command)
-		if err != nil {
+		command := memoryDeletionReceiptKey(key, actor, in)
+		var found bool
+		out, found, err = findJSONCommandReceipt[storage.MemoryDeletion](ctx, receipts, command, in.InputSHA256)
+		if err != nil || found {
 			return err
-		}
-		if found {
-			if prior.Fingerprint != in.InputSHA256 {
-				return claimFault("CONFLICT", "Request ID was already used with different command parameters.")
-			}
-			return json.Unmarshal(prior.Body, &out)
 		}
 		out, err = deleteRuntimeMemoryInTx(ctx, tx, key, actor, in, now)
 		if err != nil {
@@ -46,7 +45,18 @@ func (s *Schema) DeleteRuntimeMemory(ctx context.Context, key storage.ProjectKey
 		}
 		return receipts.Save(ctx, command, storage.Receipt{Fingerprint: in.InputSHA256, Body: body})
 	})
-	return out, keyedCommandError(in.RequestID, err)
+	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (storage.MemoryDeletion, error) {
+		actor, _, err := lockRuntimeMemoryWrite(ctx, tx, key, token, in.MemoryRef)
+		if err != nil {
+			return storage.MemoryDeletion{}, err
+		}
+		command := memoryDeletionReceiptKey(key, actor, in)
+		return requireTaskCommandReceipt(findJSONCommandReceipt[storage.MemoryDeletion](ctx, commandReceipts{tx, key.Tenant}, command, in.InputSHA256))
+	})
+}
+
+func memoryDeletionReceiptKey(key storage.ProjectKey, actor storage.RuntimeActor, in storage.RuntimeMemoryDelete) storage.CommandKey {
+	return storage.CommandKey{Project: key.Project, Principal: actor.ID, Kind: "memory-delete", RequestID: in.RequestID}
 }
 
 func deleteRuntimeMemoryInTx(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, actor storage.RuntimeActor, in storage.RuntimeMemoryDelete, now time.Time) (storage.MemoryDeletion, error) {

@@ -55,36 +55,38 @@ func (s *Schema) ReadRuntimeMemoryFileHead(ctx context.Context, key storage.Proj
 }
 
 func (s *Schema) SyncRuntimeMemoryFile(ctx context.Context, key storage.ProjectKey, token string, in storage.RuntimeMemoryFileSync) (storage.MemoryFileSyncResult, error) {
+	return s.syncRuntimeMemoryFileOn(ctx, s.pool, key, token, in)
+}
+
+func (s *Schema) syncRuntimeMemoryFileOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string, in storage.RuntimeMemoryFileSync) (storage.MemoryFileSyncResult, error) {
 	if !validRuntimeFile(key, in.MemoryFileRef) || in.Version != 0 || in.ExpectedVersion < 0 || !identifier.MatchString(in.RequestID) ||
 		len(in.Fingerprint) != 64 || !utf8.ValidString(in.Body) || len(in.Body) > 256*1024 {
 		return storage.MemoryFileSyncResult{}, claimFault("VALIDATION", "Supply an expected version, request ID and a supported UTF-8 file.")
 	}
-	return s.memoryFileCommand(ctx, key, token, "memory-file-sync", in.RequestID, in.Fingerprint,
+	return s.memoryFileCommand(ctx, writer, key, token, "memory-file-sync", in.RequestID, in.Fingerprint,
 		func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time) (storage.MemoryFileSyncResult, error) {
 			return syncRuntimeMemoryFile(ctx, tx, keys, key, in, actor, now)
 		})
 }
 
-func (s *Schema) memoryFileCommand(ctx context.Context, key storage.ProjectKey, token, kind, requestID, fingerprint string,
+func (s *Schema) memoryFileCommand(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token, kind, requestID, fingerprint string,
 	apply func(pgx.Tx, runtimePlanKeys, string, time.Time) (storage.MemoryFileSyncResult, error)) (storage.MemoryFileSyncResult, error) {
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	receiptKey := func(actor string) storage.CommandKey {
+		return storage.CommandKey{Project: key.Project, Principal: actor, Kind: kind, RequestID: requestID}
+	}
 	var out storage.MemoryFileSyncResult
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		actor, now, err := lockRuntimeMemoryWrite(ctx, tx, key, token, storage.MemoryRef{Scope: "file"})
 		if err != nil {
 			return err
 		}
 		receipts := commandReceipts{tx: tx, tenant: key.Tenant}
-		command := storage.CommandKey{Project: key.Project, Principal: actor.ID, Kind: kind, RequestID: requestID}
-		prior, found, err := receipts.Find(ctx, command)
-		if err != nil {
+		command := receiptKey(actor.ID)
+		var found bool
+		out, found, err = findJSONCommandReceipt[storage.MemoryFileSyncResult](ctx, receipts, command, fingerprint)
+		if err != nil || found {
 			return err
-		}
-		if found {
-			if prior.Fingerprint != fingerprint {
-				return claimFault("CONFLICT", "Request ID was already used with different command parameters.")
-			}
-			return json.Unmarshal(prior.Body, &out)
 		}
 		keys, err := s.runtimePlanKeys(ctx, tx, key, true)
 		if err != nil {
@@ -100,7 +102,13 @@ func (s *Schema) memoryFileCommand(ctx context.Context, key storage.ProjectKey, 
 		}
 		return receipts.Save(ctx, command, storage.Receipt{Fingerprint: fingerprint, Body: body})
 	})
-	return out, keyedCommandError(requestID, err)
+	return recoverTaskCommandReceipt(ctx, s.pool, requestID, out, err, func(tx pgx.Tx) (storage.MemoryFileSyncResult, error) {
+		actor, _, err := lockRuntimeMemoryWrite(ctx, tx, key, token, storage.MemoryRef{Scope: "file"})
+		if err != nil {
+			return storage.MemoryFileSyncResult{}, err
+		}
+		return requireTaskCommandReceipt(findJSONCommandReceipt[storage.MemoryFileSyncResult](ctx, commandReceipts{tx, key.Tenant}, receiptKey(actor.ID), fingerprint))
+	})
 }
 
 func syncRuntimeMemoryFile(ctx context.Context, tx pgx.Tx, keys runtimePlanKeys, key storage.ProjectKey, in storage.RuntimeMemoryFileSync,

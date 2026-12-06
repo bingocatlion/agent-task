@@ -205,6 +205,10 @@ func readRuntimeMemoryHead(ctx context.Context, tx pgx.Tx, key storage.ProjectKe
 }
 
 func (s *Schema) PutRuntimeMemory(ctx context.Context, key storage.ProjectKey, token string, in storage.RuntimeMemoryWrite) (storage.RuntimeMemoryRecord, error) {
+	return s.putRuntimeMemoryOn(ctx, s.pool, key, token, in)
+}
+
+func (s *Schema) putRuntimeMemoryOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string, in storage.RuntimeMemoryWrite) (storage.RuntimeMemoryRecord, error) {
 	var out storage.RuntimeMemoryRecord
 	if err := validateRuntimeMemoryRef(key, in.MemoryRef); err != nil {
 		return out, err
@@ -216,23 +220,42 @@ func (s *Schema) PutRuntimeMemory(ctx context.Context, key storage.ProjectKey, t
 		return out, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryWrite)
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	record := func(tx pgx.Tx, read func(storage.MemoryRef) (storage.RuntimeMemoryRecord, error),
+		apply func(storage.RuntimeActor, time.Time) (storage.RuntimeMemoryRecord, error)) (storage.RuntimeMemoryRecord, error) {
 		actor, now, err := lockRuntimeMemoryWrite(ctx, tx, key, token, in.MemoryRef)
 		if err != nil {
-			return err
+			return storage.RuntimeMemoryRecord{}, err
 		}
 		if err := checkRuntimeMemoryTask(ctx, tx, key, actor, in.MemoryRef, in.ClaimToken, 0, now); err != nil {
-			return err
+			return storage.RuntimeMemoryRecord{}, err
 		}
-		out, err = in.RecordRevision(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor.ID, actor.Owner,
-			func(ref storage.MemoryRef) (storage.RuntimeMemoryRecord, error) {
-				return s.readRuntimeMemoryRevision(ctx, tx, key, ref)
-			}, func() (storage.RuntimeMemoryRecord, error) {
-				return s.writeRuntimeMemoryRevision(ctx, tx, key, actor, in, now)
-			})
+		return in.RecordRevision(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor.ID, actor.Owner, read,
+			func() (storage.RuntimeMemoryRecord, error) { return apply(actor, now) })
+	}
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
+		var err error
+		read := func(ref storage.MemoryRef) (storage.RuntimeMemoryRecord, error) {
+			return s.readRuntimeMemoryRevision(ctx, tx, key, ref)
+		}
+		out, err = record(tx, read, func(actor storage.RuntimeActor, now time.Time) (storage.RuntimeMemoryRecord, error) {
+			return s.writeRuntimeMemoryRevision(ctx, tx, key, actor, in, now)
+		})
 		return err
 	})
-	return out, keyedCommandError(in.RequestID, err)
+	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (storage.RuntimeMemoryRecord, error) {
+		read := func(ref storage.MemoryRef) (storage.RuntimeMemoryRecord, error) {
+			result, err := s.readRuntimeMemoryRevision(ctx, tx, key, ref)
+			var fault *storage.TaskClaimError
+			if errors.As(err, &fault) && fault.Code == "NOT_FOUND" {
+				// RecordRevision only reads a revision after matching its receipt.
+				return result, taskReceiptResultError{err}
+			}
+			return result, err
+		}
+		return record(tx, read, func(storage.RuntimeActor, time.Time) (storage.RuntimeMemoryRecord, error) {
+			return storage.RuntimeMemoryRecord{}, errUnknownTaskCommit
+		})
+	})
 }
 
 // writeRuntimeMemoryRevision applies a new mutation while holding project authority.

@@ -17,13 +17,17 @@ func (s *Schema) PinRuntimeMemoryFile(ctx context.Context, key storage.ProjectKe
 
 // PinRuntimeMemoryFileWithReceipt atomically records the protection, audit event and first acknowledgment.
 func (s *Schema) PinRuntimeMemoryFileWithReceipt(ctx context.Context, key storage.ProjectKey, token string, in storage.MemoryFilePin) (storage.MemoryFilePin, error) {
+	return s.pinRuntimeMemoryFileOn(ctx, s.pool, key, token, in)
+}
+
+func (s *Schema) pinRuntimeMemoryFileOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string, in storage.MemoryFilePin) (storage.MemoryFilePin, error) {
 	if !validRuntimeFile(key, in.MemoryFileRef) || in.Version <= 0 {
 		return storage.MemoryFilePin{}, claimFault("VALIDATION", "Supply a supported file path and an exact version.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	ref := in.Address()
 	var out storage.MemoryFilePin
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		actor, now, err := lockRuntimeMemoryWrite(ctx, tx, key, token, ref)
 		if err != nil {
 			return err
@@ -38,9 +42,14 @@ func (s *Schema) PinRuntimeMemoryFileWithReceipt(ctx context.Context, key storag
 		return err
 	})
 	if err != nil {
-		return storage.MemoryFilePin{}, keyedCommandError(in.RequestID, err)
+		out = storage.MemoryFilePin{}
 	}
-	return out, nil
+	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (storage.MemoryFilePin, error) {
+		if _, _, err := lockRuntimeMemoryWrite(ctx, tx, key, token, ref); err != nil {
+			return storage.MemoryFilePin{}, err
+		}
+		return in.Record(ctx, commandReceipts{tx, key.Tenant}, func() error { return errUnknownTaskCommit })
+	})
 }
 
 // setRuntimeMemoryFilePin checks visibility under the project write lock before protecting a revision.
@@ -91,12 +100,16 @@ WITH ranked AS (
 
 // RetainRuntimeMemoryFiles previews a fresh batch or returns one committed batch result.
 func (s *Schema) RetainRuntimeMemoryFiles(ctx context.Context, key storage.ProjectKey, token string, in storage.MemoryFileRetentionInput) (storage.MemoryFileRetentionReport, error) {
+	return s.retainRuntimeMemoryFilesOn(ctx, s.pool, key, token, in)
+}
+
+func (s *Schema) retainRuntimeMemoryFilesOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string, in storage.MemoryFileRetentionInput) (storage.MemoryFileRetentionReport, error) {
 	var out storage.MemoryFileRetentionReport
 	if err := validateMemoryFileRetention(key, in); err != nil {
 		return out, err
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		actor, now, err := lockRuntimeMemoryWrite(ctx, tx, key, token, storage.MemoryRef{Scope: "file"})
 		if err != nil {
 			return err
@@ -111,12 +124,19 @@ func (s *Schema) RetainRuntimeMemoryFiles(ctx context.Context, key storage.Proje
 		return err
 	})
 	if err != nil {
-		if in.Apply {
-			err = keyedCommandError(in.RequestID, err)
-		}
-		return storage.MemoryFileRetentionReport{}, err
+		out = storage.MemoryFileRetentionReport{}
 	}
-	return out, nil
+	if !in.Apply {
+		return out, err
+	}
+	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (storage.MemoryFileRetentionReport, error) {
+		if _, _, err := lockRuntimeMemoryWrite(ctx, tx, key, token, storage.MemoryRef{Scope: "file"}); err != nil {
+			return storage.MemoryFileRetentionReport{}, err
+		}
+		return in.Record(ctx, commandReceipts{tx, key.Tenant}, func() (storage.MemoryFileRetentionReport, error) {
+			return storage.MemoryFileRetentionReport{}, errUnknownTaskCommit
+		})
+	})
 }
 
 func validateMemoryFileRetention(key storage.ProjectKey, in storage.MemoryFileRetentionInput) error {

@@ -44,6 +44,10 @@ func loadRuntimeDocument(ctx context.Context, tx pgx.Tx, key storage.ProjectKey,
 
 // PutRuntimeDocument appends an encrypted revision and its event under the project lock.
 func (s *Schema) PutRuntimeDocument(ctx context.Context, key storage.ProjectKey, token string, in storage.RuntimeDocumentDraft) (storage.DocumentMeta, error) {
+	return s.putRuntimeDocumentOn(ctx, s.pool, key, token, in)
+}
+
+func (s *Schema) putRuntimeDocumentOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string, in storage.RuntimeDocumentDraft) (storage.DocumentMeta, error) {
 	var out storage.DocumentMeta
 	if in.Project != key.Project || !identifier.MatchString(in.Name) || len(in.Content) == 0 || len(in.Content) > 1<<20 {
 		return out, claimFault("VALIDATION", "A valid document address and content up to 1 MiB are required.")
@@ -52,36 +56,46 @@ func (s *Schema) PutRuntimeDocument(ctx context.Context, key storage.ProjectKey,
 		return out, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
 	ctx = storage.WithDocumentCredentialOperation(ctx, in.DocumentRef, storage.CredentialDocumentWrite)
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	record := func(tx pgx.Tx, apply func(storage.RuntimeActor, storage.DocumentScope, time.Time) (storage.DocumentMeta, error)) (storage.DocumentMeta, error) {
 		actor, expires, err := authorizedRuntimeReader(ctx, tx, key, token)
 		if err != nil {
-			return err
+			return storage.DocumentMeta{}, err
 		}
 		if !actor.Owner && actor.Scope != "write" && actor.Scope != "admin" {
-			return claimFault("FORBIDDEN", "Write permission is required.")
+			return storage.DocumentMeta{}, claimFault("FORBIDDEN", "Write permission is required.")
 		}
 		_, now, err := lockTaskProject(ctx, tx, key)
 		if err != nil {
-			return err
+			return storage.DocumentMeta{}, err
 		}
 		if !expires.After(now) {
-			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+			return storage.DocumentMeta{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 		}
 		scope, err := resolveRuntimeDocumentScope(ctx, tx, key, in.DocumentScope)
 		if err != nil {
-			return err
+			return storage.DocumentMeta{}, err
 		}
 		if !actor.Owner && scope.TaskID != "" {
 			if err := requireActiveTask(ctx, tx, key, scope.TaskID, actor.ID, in.ClaimToken, 0, now); err != nil {
-				return err
+				return storage.DocumentMeta{}, err
 			}
 		}
-		out, err = in.RecordRevision(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor.ID, actor.Owner, func() (storage.DocumentMeta, error) {
+		return in.RecordRevision(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor.ID, actor.Owner, func() (storage.DocumentMeta, error) {
+			return apply(actor, scope, now)
+		})
+	}
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
+		var err error
+		out, err = record(tx, func(actor storage.RuntimeActor, scope storage.DocumentScope, now time.Time) (storage.DocumentMeta, error) {
 			return s.saveRuntimeDocumentRevision(ctx, tx, key, actor, scope, in, now)
 		})
 		return err
 	})
-	return out, keyedCommandError(in.RequestID, err)
+	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (storage.DocumentMeta, error) {
+		return record(tx, func(storage.RuntimeActor, storage.DocumentScope, time.Time) (storage.DocumentMeta, error) {
+			return storage.DocumentMeta{}, errUnknownTaskCommit
+		})
+	})
 }
 
 // saveRuntimeDocumentRevision combines the encrypted revision, lease renewal and event.

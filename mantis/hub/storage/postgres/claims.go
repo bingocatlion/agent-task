@@ -131,6 +131,9 @@ func keyedCommandError(requestID string, err error) error {
 	return err
 }
 
+// taskReceiptResultError is a domain result established by a matching receipt.
+type taskReceiptResultError struct{ error }
+
 // recoverTaskCommandReceipt reads committed evidence in a new snapshot. No write is
 // retried after an uncertain commit.
 func recoverTaskCommandReceipt[T any](ctx context.Context, reader transactionStarter, id string, result T, err error,
@@ -151,6 +154,10 @@ func recoverTaskCommandReceipt[T any](ctx context.Context, reader transactionSta
 	})
 	if readErr == nil {
 		return recovered, nil
+	}
+	var known taskReceiptResultError
+	if errors.As(readErr, &known) {
+		return zero, known.error
 	}
 	var fault *storage.TaskClaimError
 	if errors.As(readErr, &fault) {

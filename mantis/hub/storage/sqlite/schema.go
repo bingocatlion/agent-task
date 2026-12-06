@@ -87,10 +87,17 @@ func (s Schema) transact(ctx context.Context, opts *sql.TxOptions, run func(*sql
 		return storage.MigrationStatus{}, err
 	}
 	if err := tx.Commit(); err != nil {
+		if opts == nil {
+			return storage.MigrationStatus{}, &schemaCommitError{err}
+		}
 		return storage.MigrationStatus{}, err
 	}
 	return status, nil
 }
+
+type schemaCommitError struct{ error }
+
+func (err *schemaCommitError) Unwrap() error { return err.error }
 
 // inspectMigrations verifies the version marker and every recorded checksum.
 func inspectMigrations(ctx context.Context, tx *sql.Tx, scripts []storage.SQLMigration) (storage.MigrationStatus, error) {

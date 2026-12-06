@@ -1331,3 +1331,11 @@ SQLite 与 PostgreSQL TLS 的 Hub 进程各提交一次任务送审。平台端�
 同机延迟对照下，两组领单 p95 分别从 211.3 ms 降至 200.6 ms、从 190.0 ms 降至 174.7 ms。混合写入分别改善和回退，继续按 5.5 的跨主机容量门槛验收。
 
 [OpenSpec 领单候选验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-领单候选与签发合并复验)
+
+## SQLite 源库冻结与封存断连
+
+真实 SQLite WAL 文件在事务提交边界模拟驱动断连。冻结、取消冻结和封存通过只读审计确认仍适用的原记录。对账核对源库代次、写栅栏、操作和适用的本机见证。以另一连接验证实际写权限，覆盖提交未执行、请求已取消、后续代次和竞争目标。
+
+定向命令为 `go -C mantis test -race ./hub -run '^TestSQLiteSource(CutoverChange|Seal)_'`。
+
+[OpenSpec 源库切换验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-源库写入权切换断连复验)

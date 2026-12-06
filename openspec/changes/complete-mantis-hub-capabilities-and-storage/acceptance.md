@@ -7438,3 +7438,23 @@ bash e2e/mantis/postgres-schema.sh --notification-relay
 PostgreSQL 迁移与 SQLite 双向切换复验通过，真实 Runner 6 项通过。Hub 竞态共通过 199 项顶层用例，13 个其余 Go 包完成竞态回归。构建、vet、变更 lint 与 OpenSpec 严格校验通过。
 
 基线和修改后的 Hub SHA-256 分别为 `b11daed7bf4fef596d0b5531f18f7df33643fbc1314897181f5bc7fe74bac636` 与 `d71be22e12fe8933b8341e7aaa75e3861cab0d34a77a8f93f8135a553d3374ff`。
+
+## SQLite 源库写入权切换断连复验
+
+2026-12-06（北京时间）。对真实 SQLite WAL 文件注入提交应答丢失。旧实现返回 `unexpected EOF`，也可能随错误返回未确认的状态。当前实现从同一个只读事务审核迁移账本、写栅栏及当前操作坐标。冻结和封存另验证原源库见证，封存再验证目标 ID、租户和快照摘要。无法确认时返回 `COMMIT_UNKNOWN`。
+
+| 场景 | 复验结果 |
+| --- | --- |
+| 冻结已提交 | 恢复代次 2 的冻结记录，第二连接写入被拒。 |
+| 取消冻结已提交 | 恢复代次 3 的可写记录，第二连接写入成功。 |
+| 冻结或取消冻结未提交 | 共两项。保留原代次和适用的写栅栏，响应没有未确认的阶段。 |
+| 冻结完成后请求取消 | 返回 `COMMIT_UNKNOWN`。新连接可审计代次 2 的冻结和写栅栏。 |
+| 回读前另一操作推进代次 | 共两项。旧冻结或旧取消冻结返回 `COMMIT_UNKNOWN`，第二连接观察较新代次。 |
+| 封存已提交 | 返回原目标封存记录。显式重试保留相同证明和冻结代次。 |
+| 封存未提交 | 保留冻结与写栅栏，响应没有封存证明。 |
+| 同一源快照被封存到另一个目标 | 保留后一个目标的真实封存，原请求返回 `COMMIT_UNKNOWN`。 |
+| 封存完成后请求取消 | 返回 `COMMIT_UNKNOWN`。显式重试取回原封存证明。 |
+
+共 11 项断连场景。封存用例将真实冻结 SQLite 快照摘要与目标坐标绑定。双库完整验收通过 PostgreSQL TLS 暂存、启动审计和 SQLite 双向切换。真实 Runner 6 项通过，Hub Go 竞态共通过 201 项顶层用例。构建、vet 和变更 lint 通过。
+
+定向命令为 `go -C mantis test -race ./hub -run '^TestSQLiteSource(CutoverChange|Seal)_'`。本批沿用 SQLite SQL 059。2.2 仍跟踪 SQLite 回迁目标激活等后续写入，2.3 继续跟踪真实业务通知送达。

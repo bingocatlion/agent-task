@@ -111,7 +111,17 @@ func (s Schema) SealCutover(ctx context.Context, expected storage.SnapshotCutove
 		out, err = s.sealFrozenSource(ctx, tx, state, target)
 		return status, err
 	})
-	return out, err
+	return s.reconcileCutoverWrite(ctx, out, err, func(ctx context.Context, tx *sql.Tx, current CutoverState) error {
+		if current.Epoch != expected.Epoch || current.CutoverID != expected.CutoverID || !cutoverSealMatchesTarget(current.Seal, target) {
+			return errors.New("the current SQLite source seal does not confirm this cutover target")
+		}
+		_, err := requireCutoverSourceWitness(ctx, tx)
+		return err
+	})
+}
+
+func cutoverSealMatchesTarget(seal *storage.CutoverSeal, target storage.CutoverStage) bool {
+	return seal != nil && seal.TargetID == target.TargetID && seal.Tenant == target.Tenant && seal.SourceSHA256 == target.SourceSHA256
 }
 
 func (s Schema) sealFrozenSource(ctx context.Context, tx *sql.Tx, state CutoverState, target storage.CutoverStage) (CutoverState, error) {
@@ -124,7 +134,7 @@ func (s Schema) sealFrozenSource(ctx context.Context, tx *sql.Tx, state CutoverS
 		return state, err
 	}
 	if state.Seal != nil {
-		if state.Seal.TargetID != target.TargetID || state.Seal.Tenant != target.Tenant || state.Seal.SourceSHA256 != target.SourceSHA256 {
+		if !cutoverSealMatchesTarget(state.Seal, target) {
 			return state, errors.New("the SQLite source epoch is sealed for a different target")
 		}
 		return state, nil

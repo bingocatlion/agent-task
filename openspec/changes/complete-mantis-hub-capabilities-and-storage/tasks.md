@@ -79,6 +79,7 @@
   - PostgreSQL 单项与批量建单可在提交应答丢失后读取原任务 ID、原批次顺序及依赖。后续编辑保留，同键异参冲突，旧凭证拒绝回读。见 [PostgreSQL 建单断连复验](acceptance.md#postgresql-建单断连复验)。
   - SQLite 转 PostgreSQL 的激活及 PostgreSQL 回迁 SQLite 的源端封存在提交应答丢失后可核对原回执。对账复核原库、冻结代次、目标和封存证明。见 [SQLite 与 PostgreSQL 切换断连复验](acceptance.md#sqlite-与-postgresql-切换断连复验)。
   - SQLite 转 PostgreSQL 暂存、PostgreSQL 回迁冻结和取消冻结在提交应答丢失后可确认仍有效的原回执。后续代次覆盖冻结时，旧调用保留结果未知。见 [SQLite 与 PostgreSQL 切换准备断连复验](acceptance.md#sqlite-与-postgresql-切换准备断连复验)。
+  - SQLite 源库冻结、取消冻结与封存在提交应答丢失后从审计快照确认原操作。未提交、取消、被后续代次替换和不同目标的封存保留结果未知。见 [SQLite 源库写入权切换断连复验](acceptance.md#sqlite-源库写入权切换断连复验)。
   - MongoDB 真库验证批量建单、编辑、依赖、排序、笔记、检查点、心跳和释放在提交后丢失应答时读取原回执。对账检查当前 Agent 权限，并保留后续状态。见 [MongoDB 任务与租约写入断连恢复](acceptance.md#mongodb-任务与租约写入断连恢复)。
   - MongoDB 领单、交接发布、独立续领和单项或批量审核在应答丢失后读回原回执。对端释放原租约并再领单后，原调用返回 `LEASE_LOST`。见 [MongoDB 领单交接与审核断连恢复](acceptance.md#mongodb-领单交接与审核断连恢复)。
   - MongoDB 带键签发和票据兑换可在应答丢失后读取原结果。真库验证票据替换、Agent 撤权、提交前拒绝与显式重试。见 [MongoDB 恢复票据签发与兑换断连复验](acceptance.md#mongodb-恢复票据签发与兑换断连复验)。
@@ -161,6 +162,7 @@
   - PostgreSQL 单项和批量建单在同一提交保存任务、依赖、事件和回执。提交前中断没有任务或事件；取消后的原请求保留显式重试入口。见 [PostgreSQL 建单断连复验](acceptance.md#postgresql-建单断连复验)。
   - PostgreSQL 激活回执与 Owner、写栅栏同事务提交。回迁封存绑定持久回执与已冻结源，SQLite 从仍持有写栅栏的原库核对原封存后独占接写。见 [SQLite 与 PostgreSQL 切换断连复验](acceptance.md#sqlite-与-postgresql-切换断连复验)。
   - PostgreSQL 暂存回执只以本次复制统计与待处理清单为准。冻结和取消以当前代次、操作及阶段回读。提交前中断保留原数据和写栅栏，旧调用回读不推进代次。见 [SQLite 与 PostgreSQL 切换准备断连复验](acceptance.md#sqlite-与-postgresql-切换准备断连复验)。
+  - SQLite 源库的冻结阶段与写栅栏随同一事务提交。只读对账核验阶段、代次、操作、写栅栏和适用的原库见证。封存另核验目标、租户和源快照摘要。见 [SQLite 源库切换验收](acceptance.md#sqlite-源库写入权切换断连复验)。
   - PostgreSQL 手工派发在原事务提交任务租约、占用、执行键、项目事件和出站队列。恢复时复用原派发键，旧绑定无法授权新建运行。旧释放与重试回执保留第二次派发及其审核结果。见 [PostgreSQL 派发与控制断连复验](acceptance.md#postgresql-派发与控制断连复验)。
   - PostgreSQL 对账核对领单、交接和票据交易的原状态、加密回执及对应事件。未确认的续领保留显式重试入口，已提交的送审和检查点不重复写入。见 [PostgreSQL 领单接力与恢复票据复验](acceptance.md#postgresql-领单接力与恢复票据复验)。
   - PostgreSQL 仓库与图谱写入在原事务提交状态、回执和适用项目事件。图谱发布恢复只读取数据库，保留后续发布的主分支图谱以及可按提交查询的历史图谱。见 [PostgreSQL 仓库与图谱断连复验](acceptance.md#postgresql-仓库与图谱断连复验)。

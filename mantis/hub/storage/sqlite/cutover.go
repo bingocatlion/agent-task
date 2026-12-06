@@ -82,6 +82,10 @@ func IsCutoverWriteBlocked(err error) bool {
 
 // Cutover reads an audited phase, including the legacy writable state.
 func (s Schema) Cutover(ctx context.Context) (CutoverState, error) {
+	return s.auditCutover(ctx, nil)
+}
+
+func (s Schema) auditCutover(ctx context.Context, verify func(context.Context, *sql.Tx, CutoverState) error) (CutoverState, error) {
 	scripts, err := LoadMigrations()
 	if err != nil {
 		return CutoverState{}, err
@@ -92,33 +96,57 @@ func (s Schema) Cutover(ctx context.Context) (CutoverState, error) {
 		if err != nil {
 			return status, err
 		}
-		if status.Version < cutoverVersion {
-			out = CutoverState{Epoch: 1, Phase: "writable"}
-			return status, nil
-		}
-		out, err = readCutover(ctx, tx)
-		if err == nil && status.Version >= cutoverSealVersion {
-			out, err = readCutoverSeal(ctx, tx, out)
-		}
-		if err == nil && status.Version >= cutoverReturnStageVersion {
-			out.ReturnStage, err = readReturnStage(ctx, tx)
-			if err == nil && out.ReturnStage != nil {
-				if out.Phase != "frozen" || out.Seal != nil || out.Epoch != out.ReturnStage.PostgresReturn.Epoch ||
-					out.CutoverID != out.ReturnStage.PostgresReturn.CutoverID {
-					return status, errors.New("SQLite return staging receipt conflicts with its write fence")
-				}
-				out.Phase = "return-staged"
-			}
-		}
-		if err == nil && status.Version >= cutoverReturnActivationVersion {
-			out.ReturnActivation, _, err = readReturnActivation(ctx, tx)
-			if err == nil && out.ReturnActivation != nil && (out.ReturnStage != nil || out.Epoch <= out.ReturnActivation.Stage.PostgresReturn.Epoch) {
-				err = errors.New("SQLite return activation conflicts with the current authority epoch")
-			}
+		out, err = readAuditedCutoverState(ctx, tx, status.Version)
+		if err == nil && verify != nil {
+			err = verify(ctx, tx, out)
 		}
 		return status, err
 	})
 	return out, err
+}
+
+func readAuditedCutoverState(ctx context.Context, tx *sql.Tx, version int) (CutoverState, error) {
+	if version < cutoverVersion {
+		return CutoverState{Epoch: 1, Phase: "writable"}, nil
+	}
+	out, err := readCutover(ctx, tx)
+	if err == nil && version >= cutoverSealVersion {
+		out, err = readCutoverSeal(ctx, tx, out)
+	}
+	if err == nil && version >= cutoverReturnStageVersion {
+		out.ReturnStage, err = readReturnStage(ctx, tx)
+		if err == nil && out.ReturnStage != nil {
+			if out.Phase != "frozen" || out.Seal != nil || out.Epoch != out.ReturnStage.PostgresReturn.Epoch ||
+				out.CutoverID != out.ReturnStage.PostgresReturn.CutoverID {
+				return out, errors.New("SQLite return staging receipt conflicts with its write fence")
+			}
+			out.Phase = "return-staged"
+		}
+	}
+	if err == nil && version >= cutoverReturnActivationVersion {
+		out.ReturnActivation, _, err = readReturnActivation(ctx, tx)
+		if err == nil && out.ReturnActivation != nil && (out.ReturnStage != nil || out.Epoch <= out.ReturnActivation.Stage.PostgresReturn.Epoch) {
+			err = errors.New("SQLite return activation conflicts with the current authority epoch")
+		}
+	}
+	return out, err
+}
+
+// reconcileCutoverWrite confirms a lost commit response in an audited read-only snapshot.
+func (s Schema) reconcileCutoverWrite(ctx context.Context, out CutoverState, err error,
+	verify func(context.Context, *sql.Tx, CutoverState) error) (CutoverState, error) {
+	var commitErr *schemaCommitError
+	if !errors.As(err, &commitErr) {
+		return out, err
+	}
+	if ctx.Err() == nil {
+		checkCtx, cancel := context.WithTimeout(ctx, busyTimeout)
+		defer cancel()
+		if current, err := s.auditCutover(checkCtx, verify); err == nil {
+			return current, nil
+		}
+	}
+	return CutoverState{}, &storage.TaskClaimError{Code: "COMMIT_UNKNOWN", Message: "Inspect the original SQLite source and retry with the same operation and arguments."}
 }
 
 // ChangeCutover installs or removes all writer fences with the source phase.
@@ -126,6 +154,10 @@ func (s Schema) Cutover(ctx context.Context) (CutoverState, error) {
 func (s Schema) ChangeCutover(ctx context.Context, action, id string, epoch int64) (CutoverState, error) {
 	if (action != "freeze" && action != "abort") || !cutoverIDPattern.MatchString(id) || epoch < 1 {
 		return CutoverState{}, errors.New("supply a cutover id and positive expected epoch for freeze or abort")
+	}
+	phase := "frozen"
+	if action == "abort" {
+		phase = "writable"
 	}
 	scripts, err := LoadMigrations()
 	if err != nil {
@@ -140,13 +172,22 @@ func (s Schema) ChangeCutover(ctx context.Context, action, id string, epoch int6
 		if status.Version < cutoverVersion || (action == "freeze" && status.Version != status.TargetVersion) {
 			return status, errors.New("apply the current Hub migrations before changing the cutover phase")
 		}
-		out, err = s.changeCutoverInTx(ctx, tx, status.Version, action, id, epoch)
+		out, err = s.changeCutoverInTx(ctx, tx, status.Version, phase, id, epoch)
 		return status, err
 	})
-	return out, err
+	return s.reconcileCutoverWrite(ctx, out, err, func(ctx context.Context, tx *sql.Tx, current CutoverState) error {
+		if current.Epoch-1 != epoch || current.Phase != phase || current.CutoverID != id {
+			return errors.New("the current SQLite phase does not confirm this cutover transition")
+		}
+		if phase == "frozen" {
+			_, err := requireCutoverSourceWitness(ctx, tx)
+			return err
+		}
+		return nil
+	})
 }
 
-func (s Schema) changeCutoverInTx(ctx context.Context, tx *sql.Tx, version int, action, id string, epoch int64) (CutoverState, error) {
+func (s Schema) changeCutoverInTx(ctx context.Context, tx *sql.Tx, version int, phase, id string, epoch int64) (CutoverState, error) {
 	current, err := readCutover(ctx, tx)
 	if err != nil {
 		return current, err
@@ -169,17 +210,13 @@ func (s Schema) changeCutoverInTx(ctx context.Context, tx *sql.Tx, version int, 
 			return state, errors.New("the SQLite source epoch is sealed")
 		}
 	}
-	phase := "frozen"
-	if action == "abort" {
-		phase = "writable"
-	}
 	if current.Epoch-1 == epoch && current.Phase == phase && current.CutoverID == id {
 		return current, nil
 	}
 	if current.Epoch != epoch {
 		return current, errors.New("the cutover epoch changed; inspect the source state")
 	}
-	if current.Phase == phase || (action == "abort" && current.CutoverID != id) {
+	if current.Phase == phase || (phase == "writable" && current.CutoverID != id) {
 		return current, errors.New("the cutover id or phase does not match the source state")
 	}
 	if phase == "frozen" {

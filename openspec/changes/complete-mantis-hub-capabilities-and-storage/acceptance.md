@@ -7330,3 +7330,21 @@ PostgreSQL 16.15、TLS `verify-full`、SQL 057。两个连接池在 pgx 提交�
 五项故障用例由 `e2e/mantis/postgres-schema.sh` 中的 `TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools/rule_management_survives_commit_reply_loss` 复验。OpenSpec 2.2 和 2.3 继续跟踪旧式规则、规则同步和真实投递回执。
 
 PostgreSQL TLS 安装、升级及双向切换复验通过。六项真实 Runner 回归和 199 项 Hub Go 竞态用例通过。SQLite 和 PostgreSQL 各通过七项 HTTP 存储合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `afea02bd68b4162d954a3039624dd036c591dad909a2fb9351596736cde8b975`。
+
+## PostgreSQL 旧式规则与同步断连复验
+
+PostgreSQL 16.15、TLS `verify-full`、SQL 057。两个连接池在 pgx 提交边界注入中断。旧代码的旧式发布、绑定和工作区同步三条路径均复现提交后返回 `COMMIT_UNKNOWN`。
+
+| 场景 | 真库结果 |
+| --- | --- |
+| 旧式发布 | 核对原版本、正文及创建时间。对端发布第二版后，跟随仍选择新版本。同请求改正文返回 `CONFLICT`。 |
+| 固定或跟随绑定 | 取回原固定版本与优先级。对端改为跟随后仍解析到其最新发布。同请求改优先级返回 `CONFLICT`。 |
+| 工作区同步 | 对端发布新规则后，原工作区先显示过期，经重新同步进入第二个修订。回读第一份请求保留第二个修订与摘要。同请求改摘要返回 `CONFLICT`。 |
+| Agent 凭证轮换 | 在原同步提交后轮换，旧凭证回读返回 `UNAUTHORIZED`。同一 Agent 的新凭证可读取原修订与回执。项目同步事件仅一条。 |
+| 同步提交前中断 | 返回 `COMMIT_UNKNOWN`，工作区仍未上报，事件为零。显式重试后只确认一条修订和一条事件。 |
+
+复验入口为 `e2e/mantis/postgres-schema.sh`。其中 `TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools/legacy_rules_and_sync_survive_commit_reply_loss` 包含五项故障用例。OpenSpec 2.2 和 2.3 继续跟踪其余领域写入与真实投递回执。
+
+新构建的 Hub、TypeScript SDK 和 MUI 管理台完成真实浏览器复验。两个工作区在发布后同时显示过期，CLI 依次重写各工作区的 `AGENTS.md`，管理台逐个清除对应提示。其他身份无法看到这两份同步回执。复验使用 `e2e/mantis/hub-realtime-ui.mjs` 的 `--rules-only`。
+
+PostgreSQL TLS 安装、升级和双向切换通过。六项真实 Runner、199 项 Hub Go 竞态用例通过。SQLite 和 PostgreSQL 各通过七项真实数据库 HTTP 合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `b59b03ab09aec544f2f0551a19c07331a5d53d72be52c740c430f6bbfabc6396`。

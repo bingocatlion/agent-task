@@ -71,43 +71,47 @@ func (s *Schema) ReadRuntimeRuleSync(ctx context.Context, key storage.ProjectKey
 
 func (s *Schema) WriteRuntimeRuleSync(ctx context.Context, key storage.ProjectKey, token string, in storage.RuleSyncReport,
 	render storage.RuntimeRuleManifest) (storage.RuleSyncReceipt, error) {
-	var out storage.RuleSyncReceipt
+	return s.writeRuntimeRuleSyncOn(ctx, s.pool, key, token, in, render)
+}
+
+func (s *Schema) writeRuntimeRuleSyncOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string,
+	in storage.RuleSyncReport, render storage.RuntimeRuleManifest) (storage.RuleSyncReceipt, error) {
 	if in.ExpectedRevision == nil {
-		return out, claimFault("VALIDATION", "Supply an expected workspace receipt revision.")
+		return storage.RuleSyncReceipt{}, claimFault("VALIDATION", "Supply an expected workspace receipt revision.")
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {
-		return out, err
+		return storage.RuleSyncReceipt{}, err
 	}
 	fingerprint := credentialDigest(string(raw))
-	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runKeyedReceiptCommand(ctx, s, writer, key.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuleSyncReceipt, error) {
 		actor, now, err := lockRuntimeRuleReport(ctx, tx, key, token)
 		if err != nil {
-			return err
+			return storage.RuleSyncReceipt{}, err
 		}
 		command := storage.CommandKey{Project: key.Project, Principal: actor.ID, Kind: "report_rule_sync", RequestID: in.RequestID}
-		receipts := commandReceipts{tx: tx, tenant: key.Tenant}
 		prior, found, err := receipts.Find(ctx, command)
 		if err != nil {
-			return err
+			return storage.RuleSyncReceipt{}, err
 		}
 		if found {
 			if prior.Fingerprint != fingerprint {
-				return claimFault("CONFLICT", "Request ID was already used with different rule sync parameters.")
+				return storage.RuleSyncReceipt{}, claimFault("CONFLICT", "Request ID was already used with different rule sync parameters.")
 			}
-			return json.Unmarshal(prior.Body, &out)
+			var out storage.RuleSyncReceipt
+			err := json.Unmarshal(prior.Body, &out)
+			return out, err
 		}
-		out, err = confirmRuntimeRuleSync(ctx, tx, key, actor, now, in, render)
+		out, err := confirmRuntimeRuleSync(ctx, tx, key, actor, now, in, render)
 		if err != nil {
-			return err
+			return storage.RuleSyncReceipt{}, err
 		}
 		body, err := json.Marshal(out)
 		if err != nil {
-			return err
+			return storage.RuleSyncReceipt{}, err
 		}
-		return receipts.Save(ctx, command, storage.Receipt{Fingerprint: fingerprint, Body: body})
+		return out, receipts.Save(ctx, command, storage.Receipt{Fingerprint: fingerprint, Body: body})
 	})
-	return out, keyedCommandError(in.RequestID, err)
 }
 
 func lockRuntimeRuleReport(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) (storage.RuntimeActor, time.Time, error) {

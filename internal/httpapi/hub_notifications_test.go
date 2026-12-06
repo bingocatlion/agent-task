@@ -51,6 +51,7 @@ func TestHubEventNotice_RequiresAuthorizedBotManager_WhenAuthenticationIsOptiona
 	h := platform("hub-event")
 	const path = "/api/notification-bots/hub-event-bot/hub-events?projectId="
 	const event = `{"source":"test-hub","project":"agent-work","cursor":123,"kind":"task_handoff","status":"review"}`
+	const coordinate = "&source=test-hub&hubProject=agent-work&cursor=123"
 
 	// when and then
 	for _, tc := range []struct {
@@ -72,9 +73,20 @@ func TestHubEventNotice_RequiresAuthorizedBotManager_WhenAuthenticationIsOptiona
 		if rec.Code != tc.status {
 			t.Fatalf("%s in %s: got %d, want %d: %s", tc.role, tc.project, rec.Code, tc.status, rec.Body.String())
 		}
+		rec = doJSON(t, h, http.MethodGet, path+tc.project+coordinate, "", headers)
+		if rec.Code != tc.status {
+			t.Fatalf("receipt lookup for %s in %s: got %d, want %d: %s", tc.role, tc.project, rec.Code, tc.status, rec.Body.String())
+		}
 	}
 
 	headers := map[string]string{"Authorization": "Bearer bridge-token-maintainer"}
+	missing := doJSON(t, h, http.MethodGet, path+project.ID+coordinate, "", headers)
+	if missing.Code != http.StatusNotFound || !strings.Contains(missing.Body.String(), "hub_receipt_not_found") {
+		t.Fatalf("unrecorded coordinate should return a receipt-not-found error: %d %s", missing.Code, missing.Body.String())
+	}
+	if deliveries, err := store.NotificationDeliveries(project.ID); err != nil || len(deliveries) != 0 {
+		t.Fatalf("lookup created work: %d deliveries (%v)", len(deliveries), err)
+	}
 	var deliveryID string
 	for range 2 {
 		rec := doJSON(t, h, http.MethodPost, path+project.ID, event, headers)
@@ -85,6 +97,27 @@ func TestHubEventNotice_RequiresAuthorizedBotManager_WhenAuthenticationIsOptiona
 			t.Fatalf("expected redacted delivery receipt: %d %s (%v)", rec.Code, rec.Body.String(), err)
 		}
 		deliveryID = receipt.ID
+	}
+	read := doJSON(t, h, http.MethodGet, path+project.ID+coordinate, "", headers)
+	var receipt struct{ ID, Status, EventType string }
+	if err := json.Unmarshal(read.Body.Bytes(), &receipt); err != nil || read.Code != http.StatusOK ||
+		receipt.ID != deliveryID || receipt.Status != "pending" || receipt.EventType != "hub_review_requested" ||
+		read.Header().Get("Cache-Control") != "no-store" || strings.Contains(read.Body.String(), "private") {
+		t.Fatalf("expected the original redacted pending receipt: %d %s (%v)", read.Code, read.Body.String(), err)
+	}
+	for _, query := range []string{
+		"&source=test-hub&hubProject=agent-work&cursor=124",
+		"&source=other-hub&hubProject=agent-work&cursor=123",
+		"&source=test-hub&hubProject=other-project&cursor=123",
+	} {
+		rec := doJSON(t, h, http.MethodGet, path+project.ID+query, "", headers)
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "hub_receipt_not_found") {
+			t.Fatalf("different coordinate matched a receipt: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	invalid := doJSON(t, h, http.MethodGet, path+project.ID+"&source=test-hub&hubProject=agent-work&cursor=0", "", headers)
+	if invalid.Code != http.StatusBadRequest || !strings.Contains(invalid.Body.String(), "invalid_hub_event") {
+		t.Fatalf("invalid coordinate was accepted: %d %s", invalid.Code, invalid.Body.String())
 	}
 	deliveries, err := store.NotificationDeliveries(project.ID)
 	if err != nil || len(deliveries) != 1 || deliveries[0].ID != deliveryID {

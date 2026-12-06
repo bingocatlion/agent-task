@@ -27,6 +27,10 @@ type hubNoticeBinding struct {
 	Bot             string `json:"bot"`
 }
 
+func (b hubNoticeBinding) platformPath() string {
+	return "/api/notification-bots/" + url.PathEscape(b.Bot) + "/hub-events?projectId=" + url.QueryEscape(b.PlatformProject)
+}
+
 type hubNoticeCheckpoint struct {
 	Binding hubNoticeBinding `json:"binding"`
 	Cursor  int64            `json:"cursor"`
@@ -52,23 +56,42 @@ func notificationRelayCommand(ctx context.Context, args []string) error {
 	state := flags.String("state", "", "Persistent checkpoint file")
 	initial := flags.Int64("after", -1, "Last event to skip when creating the checkpoint")
 	watch := flags.Duration("watch", 5*time.Second, "Polling interval, 0 to process one page")
+	receiptCursor := flags.String("receipt-cursor", "", "Read the receipt for this Hub event without relaying")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if !hubNoticeID.MatchString(binding.Source) || !hubNoticeID.MatchString(binding.Project) ||
-		binding.PlatformProject == "" || binding.Bot == "" || *state == "" {
-		return errors.New("supply the Hub source and project, destination project and bot, and checkpoint file")
+		binding.PlatformProject == "" || binding.Bot == "" {
+		return errors.New("supply the Hub source and project and the destination project and bot")
 	}
-	hubToken := os.Getenv("MANTIS_TOKEN")
 	botToken := os.Getenv("MANTIS_NOTIFICATION_PLATFORM_TOKEN")
-	if hubToken == "" || botToken == "" {
-		return errors.New("set MANTIS_TOKEN and MANTIS_NOTIFICATION_PLATFORM_TOKEN")
+	if botToken == "" {
+		return errors.New("set MANTIS_NOTIFICATION_PLATFORM_TOKEN")
 	}
-	hubClient, err := newClient(*base, hubToken)
+	botClient, err := newClient(*platform, botToken)
 	if err != nil {
 		return err
 	}
-	botClient, err := newClient(*platform, botToken)
+	if *receiptCursor != "" {
+		cursor, err := strconv.ParseInt(*receiptCursor, 10, 64)
+		if err != nil || cursor <= 0 {
+			return errors.New("-receipt-cursor must be a positive integer")
+		}
+		params := url.Values{"source": {binding.Source}, "hubProject": {binding.Project}, "cursor": {strconv.FormatInt(cursor, 10)}}
+		var receipt json.RawMessage
+		if err := callLoopForge(ctx, botClient, http.MethodGet, binding.platformPath()+"&"+params.Encode(), nil, http.StatusOK, &receipt); err != nil {
+			return fmt.Errorf("event %d notification receipt: %w", cursor, err)
+		}
+		return json.NewEncoder(os.Stdout).Encode(receipt)
+	}
+	if *state == "" {
+		return errors.New("supply the notification checkpoint file with -state")
+	}
+	hubToken := os.Getenv("MANTIS_TOKEN")
+	if hubToken == "" {
+		return errors.New("set MANTIS_TOKEN")
+	}
+	hubClient, err := newClient(*base, hubToken)
 	if err != nil {
 		return err
 	}
@@ -115,7 +138,7 @@ func relayHubNotificationPage(ctx context.Context, hubClient, platform apiClient
 	if err := hubClient.call(ctx, http.MethodGet, path, nil, &page); err != nil {
 		return after, err
 	}
-	target := "/api/notification-bots/" + url.PathEscape(binding.Bot) + "/hub-events?projectId=" + url.QueryEscape(binding.PlatformProject)
+	target := binding.platformPath()
 	cursor := after
 	for _, event := range page.Items {
 		if event.Cursor <= cursor {

@@ -15,28 +15,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
 	"agentflow/internal/notification"
+	"agentflow/internal/repo"
 )
-
-type hubRelayProvider struct {
-	target domain.BotChat
-	sent   []string
-}
-
-func (p *hubRelayProvider) Sessions(context.Context, string, string) ([]domain.BotChat, error) {
-	return []domain.BotChat{p.target}, nil
-}
-
-func (p *hubRelayProvider) Send(_ context.Context, _, _, target, text string) error {
-	p.sent = append(p.sent, target+" "+text)
-	return nil
-}
 
 func TestHubNotificationRelay_RecoversFromReceiptLoss_AcrossRealHTTPServices(t *testing.T) {
 	binary := os.Getenv("MANTIS_TEST_HUB_BINARY")
@@ -49,7 +38,8 @@ func TestHubNotificationRelay_RecoversFromReceiptLoss_AcrossRealHTTPServices(t *
 	if dsn := os.Getenv("MANTIS_TEST_HUB_RELAY_POSTGRES_DSN"); dsn != "" {
 		t.Run("PostgreSQL", func(t *testing.T) {
 			u, err := url.Parse(dsn)
-			if err != nil || u.Scheme != "postgres" || !strings.HasPrefix(u.Path, "/mantis_test_") || u.Query().Get("sslmode") != "verify-full" {
+			if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") ||
+				!strings.HasPrefix(u.Path, "/mantis_test_") || u.Query().Get("sslmode") != "verify-full" {
 				t.Fatal("PostgreSQL relay fixture must use a fresh mantis_test_* database with sslmode=verify-full")
 			}
 			testHubNotificationRelay(t, binary, "postgres", dsn)
@@ -177,18 +167,50 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 	if err := store.PutAPIToken(domain.APIToken{ID: "hub-relay-integration", UserID: project.OwnerID, TokenHash: hex.EncodeToString(sum[:])}); err != nil {
 		t.Fatal(err)
 	}
-	target := domain.BotChat{ID: "test-target", Name: "Synthetic group", Type: "group"}
-	bot := domain.NotificationBot{ID: "relay-bot", ProjectID: project.ID, OwnerID: project.OwnerID,
-		Name: "integration bot", BotID: "synthetic-app", Enabled: true, Target: &target, SecretConfigured: true}
-	if err := store.SaveNotificationBot(bot, "fixture-secret"); err != nil {
+	const recipient = "private-target"
+	const messageID = "controlled-dingtalk-process-query-key"
+	bot, err := store.SaveNotificationBotChecked(domain.NotificationBot{ID: "relay-bot", ProjectID: project.ID, OwnerID: project.OwnerID,
+		Name: "integration bot", BotID: "synthetic-app", Enabled: true, Channel: domain.BotChannelDingTalk,
+		TenantExpected: "fixture-corp", TenantExpectedBy: project.OwnerID}, "fixture-secret", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RecordBotTenantCandidate(bot.ID, bot.TenantExpected, "fixture-event", bot.CredentialVersion); err != nil {
+		t.Fatal(err)
+	}
+	bot, err = store.NotificationBot(bot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindBotTestUser(t, store, bot, recipient, project.OwnerID)
+	now := time.Now().UTC()
+	if err := store.MarkBotPushTargetVerified(bot, recipient, project.OwnerID, now); err != nil {
+		t.Fatal(err)
+	}
+	bot.Target = &domain.BotChat{ID: recipient, Name: "Private fixture name", Type: "single", VerifiedAt: &now}
+	bot.SecretConfigured = true
+	if err := store.SaveNotificationBot(bot, ""); err != nil {
 		t.Fatal(err)
 	}
 	router := platform("notification-relay-integration")
 	var requests atomic.Int32
+	var eventCursor atomic.Int64
 	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dropReply := false
+		if r.Method == http.MethodPost {
+			data, err := io.ReadAll(r.Body)
+			var notice domain.HubEventNotice
+			if err != nil || json.Unmarshal(data, &notice) != nil || notice.Kind != "task_handoff" ||
+				notice.Status != "review" || notice.Project != "demo" || notice.Source != "fixture-hub" || notice.Cursor <= 0 {
+				t.Error("relay did not forward the committed review event")
+			}
+			eventCursor.Store(notice.Cursor)
+			r.Body = io.NopCloser(bytes.NewReader(data))
+			dropReply = requests.Add(1) == 1
+		}
 		capture := httptest.NewRecorder()
 		router.ServeHTTP(capture, r)
-		if requests.Add(1) == 1 && capture.Code == http.StatusOK {
+		if dropReply && capture.Code == http.StatusOK {
 			// Trigger a transport failure only after the real queue committed.
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {
@@ -226,14 +248,40 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 	if requests.Load() != 2 {
 		t.Fatalf("expected one replay and no request after checkpoint, got %d", requests.Load())
 	}
+	var sentText string
+	channel := &stubPushChannel{stubChannel: stubChannel{botinteraction.ChannelDingTalk},
+		results: []botinteraction.SendResult{{Outcome: botinteraction.Delivered, PlatformMessageID: messageID}},
+		onPush:  func(msg botinteraction.OutboundMessage) { sentText = msg.Text }}
 	service := notification.New(store)
-	provider := &hubRelayProvider{target: target}
-	service.Provider = provider
+	service.Interactions.RegisterChannel(channel)
 	receipts, err := store.NotificationDeliveries(project.ID)
 	if err != nil || len(receipts) != 1 || receipts[0].Status != "pending" {
 		t.Fatalf("expected one queued delivery after relay restart: %+v (%v)", receipts, err)
 	}
 	queued := receipts[0]
+	t.Setenv("MANTIS_TOKEN", "")
+	lookup := []string{"notification-relay", "-platform-url", destination.URL, "-source", "fixture-hub",
+		"-project", "demo", "-platform-project", project.ID, "-bot", bot.ID, "-receipt-cursor", strconv.FormatInt(eventCursor.Load(), 10)}
+	type auditReceipt struct {
+		ID, Status, EventType, ReceiptSource, PlatformMessageID string
+		SentAt                                                  *time.Time
+		DeliveryGeneration                                      int
+		Archived                                                bool
+	}
+	readReceipt := func() auditReceipt {
+		t.Helper()
+		var receipt auditReceipt
+		data, err := exec.CommandContext(ctx, binary, lookup...).CombinedOutput()
+		if err != nil || json.Unmarshal(data, &receipt) != nil || receipt.ID != queued.ID ||
+			receipt.EventType != "hub_review_requested" || strings.Contains(string(data), recipient) ||
+			strings.Contains(string(data), "private handoff") || strings.Contains(string(data), "fixture-secret") {
+			t.Fatalf("read-only CLI audit failed: %s (%v)", data, err)
+		}
+		return receipt
+	}
+	if got := readReceipt(); got.Status != "pending" || got.SentAt != nil || got.PlatformMessageID != "" || got.Archived {
+		t.Fatalf("pending receipt reported a send: %+v", got)
+	}
 	if err := store.DB.Exec("ALTER TABLE notification_bots RENAME TO unavailable_notification_bots").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -243,16 +291,16 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 	}
 	retained, err := store.NotificationDelivery(queued.ID)
 	if !processed || processErr == nil || err != nil || retained.Status != "sending" ||
-		retained.LeaseUntil == nil || retained.SendStartedAtUS != 0 || len(provider.sent) != 0 {
+		retained.LeaseUntil == nil || retained.SendStartedAtUS != 0 || len(channel.targets) != 0 {
 		t.Fatalf("config read failure lost the queued delivery: status=%q, sends=%d, worker=%v, read=%v",
-			retained.Status, len(provider.sent), processErr, err)
+			retained.Status, len(channel.targets), processErr, err)
 	}
 	if err := store.DB.Model(&domain.NotificationDelivery{}).Where("id = ?", queued.ID).
 		Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 		t.Fatal(err)
 	}
 	service = notification.New(store)
-	service.Provider = provider
+	service.Interactions.RegisterChannel(channel)
 	if processed, err := service.ProcessOne(ctx); !processed || err != nil {
 		t.Fatalf("process: %v (%v)", processed, err)
 	}
@@ -261,7 +309,27 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 		receipts[0].Attempts != 2 || receipts[0].SentAt == nil || receipts[0].ReceiptSource != "platform" {
 		t.Fatalf("unexpected deliveries: %+v (%v)", receipts, err)
 	}
-	if len(provider.sent) != 1 || !strings.Contains(provider.sent[0], "1 项任务待审核") || strings.Contains(provider.sent[0], "private") {
-		t.Fatalf("unexpected provider delivery: %q", provider.sent)
+	sent := readReceipt()
+	if sent.Status != "sent" || sent.SentAt == nil || !sent.SentAt.Equal(*receipts[0].SentAt) ||
+		sent.PlatformMessageID != messageID || sent.ReceiptSource != "platform" || sent.Archived ||
+		sent.DeliveryGeneration != receipts[0].DeliveryGeneration || sent.DeliveryGeneration <= 0 {
+		t.Fatalf("CLI did not return the same provider receipt: %+v", sent)
 	}
+	if _, err := store.PurgeBotNotifications(ctx, now.Add(3*time.Hour), repo.BotRetentionPolicy{Body: time.Hour, Record: 2 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	archived := readReceipt()
+	if !archived.Archived || archived.PlatformMessageID != "" || archived.Status != sent.Status ||
+		archived.SentAt == nil || !archived.SentAt.Equal(*sent.SentAt) || archived.ReceiptSource != sent.ReceiptSource {
+		t.Fatalf("retention did not preserve a redacted delivery receipt: %+v", archived)
+	}
+	if processed, err := service.ProcessOne(ctx); processed || err != nil || requests.Load() != 2 {
+		t.Fatalf("read-only audit created outbound work: processed=%t, posts=%d, err=%v", processed, requests.Load(), err)
+	}
+	if len(channel.targets) != 1 || channel.targets[0] != recipient ||
+		!strings.Contains(sentText, "1 项任务待审核") || strings.Contains(sentText, "private") {
+		t.Fatalf("unexpected controlled provider delivery: %q %s", channel.targets, sentText)
+	}
+	t.Logf("cursor %d: same delivery read as pending, sent with controlled DingTalk message ID, and archived; one push",
+		eventCursor.Load())
 }

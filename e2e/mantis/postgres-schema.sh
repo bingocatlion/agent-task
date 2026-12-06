@@ -5,10 +5,13 @@ set -euo pipefail
 repository=$(cd "$(dirname "$0")/../.." && pwd)
 postgres_migrations=("$repository"/mantis/hub/storage/postgres/migrations/[0-9][0-9][0-9]_*.sql)
 expected_pg_version=${#postgres_migrations[@]}
-if [ "$#" -ne 0 ] && { [ "$#" -ne 3 ] || [ "$1" != --mongodb-stage ]; }; then
-  printf 'Usage: %s [--mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
-  exit 2
-fi
+case "$#:${1:-}" in
+  0:|1:--notification-relay|3:--mongodb-stage) ;;
+  *)
+    printf 'Usage: %s [--notification-relay | --mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
+    exit 2
+    ;;
+esac
 for executable in go make initdb pg_ctl createdb psql pg_dump pg_restore openssl python3 jq node; do
   command -v "$executable" >/dev/null || { printf 'Missing dependency: %s\n' "$executable" >&2; exit 1; }
 done
@@ -75,6 +78,16 @@ pg_ctl -D "$work/data" -l "$work/postgres.log" -w start >/dev/null
 url() {
   printf 'postgresql://mantis_fixture@127.0.0.1:%s/%s?sslmode=verify-full&sslrootcert=%s/server.crt&pool_max_conns=4' "$port" "$1" "$work"
 }
+if [ "${1:-}" = --notification-relay ]; then
+  createdb -h "$work/socket" -p "$port" -U mantis_fixture mantis_test_notification_relay
+  PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$port" -U mantis_fixture -d mantis_test_notification_relay \
+    -X -Atc "SELECT current_setting('server_version'), version FROM pg_stat_ssl WHERE pid=pg_backend_pid()"
+  make -s -C "$repository" MANTIS_OUT="$work/bin" mantis-hub
+  MANTIS_TEST_HUB_BINARY="$work/bin/mantis-hub" MANTIS_TEST_HUB_RELAY_POSTGRES_DSN="$(url mantis_test_notification_relay)" \
+    go -C "$repository" test -p 1 -race -count=1 -v ./internal/httpapi ./internal/notification \
+      -run '^(TestHubNotificationRelay_|TestHubEventNotice_|TestHubReceipt)'
+  exit
+fi
 if [ "${1:-}" = --mongodb-stage ]; then
   createdb -h "$work/socket" -p "$port" -U mantis_fixture mantis_test_mongo_stage
   createdb -h "$work/socket" -p "$port" -U mantis_fixture mantis_test_mongo_ready

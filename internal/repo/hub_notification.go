@@ -116,6 +116,28 @@ func (r *NotificationsRepo) RecordHubNotificationReceipt(ctx context.Context, it
 	return nil
 }
 
+func hubNoticeDeliveryID(platformProject, botID string, notice domain.HubEventNotice) (string, error) {
+	if !hubNoticeCoordinate.MatchString(notice.Source) || !hubNoticeCoordinate.MatchString(notice.Project) || notice.Cursor <= 0 {
+		return "", ErrHubNoticeEvent
+	}
+	return hexSHA256(strings.Join([]string{
+		domain.NotificationSourceHub, platformProject, botID, notice.Source, notice.Project, strconv.FormatInt(notice.Cursor, 10),
+	}, "\x00")), nil
+}
+
+// HubEventNoticeReceipt reads an existing receipt, including after retention
+// has scrubbed its source and recipient metadata.
+func (r *NotificationsRepo) HubEventNoticeReceipt(ctx context.Context, platformProject, botID string, notice domain.HubEventNotice) (domain.NotificationDelivery, error) {
+	var delivery domain.NotificationDelivery
+	id, err := hubNoticeDeliveryID(platformProject, botID, notice)
+	if err != nil {
+		return delivery, err
+	}
+	err = r.DB.WithContext(ctx).Take(&delivery, "id = ? AND project_id = ? AND bot_id = ? AND source_type = ?",
+		id, platformProject, botID, domain.NotificationSourceHub).Error
+	return delivery, err
+}
+
 // QueueHubEventNotice saves one delivery per destination and Hub event cursor.
 // Retries return the original receipt even after delivery or target changes.
 func (r *NotificationsRepo) QueueHubEventNotice(ctx context.Context, platformProject, botID string, notice domain.HubEventNotice) (domain.NotificationDelivery, error) {
@@ -133,14 +155,11 @@ func (r *NotificationsRepo) QueueHubEventNotice(ctx context.Context, platformPro
 	default:
 		return delivery, ErrHubNoticeEvent
 	}
-	if !hubNoticeCoordinate.MatchString(notice.Source) || !hubNoticeCoordinate.MatchString(notice.Project) || notice.Cursor <= 0 {
-		return delivery, ErrHubNoticeEvent
+	deliveryID, err := hubNoticeDeliveryID(platformProject, botID, notice)
+	if err != nil {
+		return delivery, err
 	}
-
-	deliveryID := hexSHA256(strings.Join([]string{
-		domain.NotificationSourceHub, platformProject, botID, notice.Source, notice.Project, strconv.FormatInt(notice.Cursor, 10),
-	}, "\x00"))
-	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row notificationBotRow
 		if err := r.locking(tx).First(&row, "id = ? AND project_id = ?", botID, platformProject).Error; err != nil {
 			return err

@@ -573,6 +573,17 @@ Owner 审批注册时可在 REST 请求中传入 `request_id`，在 CLI 中使�
 
 中继默认每 5 秒检查一页。`-watch 0` 运行一次，适合部署核对。收不到入队回执时保留原水位，重启后重放会返回同一回执。若服务返回 `CURSOR_RESET`，先核对 Hub 历史和项目快照。发生还原分叉时为新历史指定独立的 `-source` 和水位文件。停用此绑定可停止中继，已经入队的通知由执行平台机器人开关和投递记录管理。
 
+用事件流里的 `cursor` 和原绑定查询同一条投递。查询只使用执行平台 Token，执行一次后返回 JSON。
+
+```sh
+"$hub" notification-relay \
+  -platform-url https://execution.example.test \
+  -source team-hub-v1 -project demo -platform-project demo-execution \
+  -bot bot-config-id -receipt-cursor 42
+```
+
+回执包含投递 ID、事件类型、状态、发送时间、回执来源和发送代次。渠道已返回成功且提供消息标识时，回执包含 `platformMessageId`。归档后该标识按保留策略清除，原投递 ID、状态和时间仍可查询。缺失的游标返回 HTTP 404。查询不会推进水位、创建投递或重新发送。企业会话实际送达以对应会话的记录为准。
+
 ## 导入、协作和回写
 
 在管理员终端沿用已保存的 `MANTIS_OWNER_TOKEN`，使用 `make mantis-hub` 构建的 CLI。

@@ -4347,6 +4347,46 @@ paths:
           description: "`{sessions, total}`"
         "409":
           description: "`push_target_unavailable` (enterprise not confirmed)"
+  /api/notification-bots/{id}/hub-events:
+    get:
+      summary: Read the delivery receipt for a committed Hub event
+      description: Requires a platform API token with permission to manage the project bot. The lookup uses the original relay binding and cursor. It creates no delivery work.
+      operationId: getHubEventNoticeReceipt
+      security:
+        - bearerAuth: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: projectId, in: query, required: true, schema: {type: string}}
+        - {name: source, in: query, required: true, schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$'}}
+        - {name: hubProject, in: query, required: true, schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$'}}
+        - {name: cursor, in: query, required: true, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        "200":
+          description: Redacted receipt for the original delivery
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status, eventType, sentAt, receiptSource, deliveryGeneration, archived]
+                properties:
+                  id: {type: string}
+                  status: {type: string}
+                  eventType: {type: string}
+                  sentAt: {type: [string, "null"], format: date-time}
+                  receiptSource: {type: string}
+                  deliveryGeneration: {type: integer}
+                  archived: {type: boolean}
+                  platformMessageId: {type: string, description: Provider message identifier when available and retained}
+        "400":
+          description: Invalid event coordinate or missing projectId
+        "401":
+          description: Missing or invalid API token
+        "403":
+          description: Project bot manager permission required
+        "404":
+          description: No bot in the requested project or no receipt for the requested event
+        "503":
+          description: Receipt storage unavailable
   /api/notification-bots/{id}/test:
     post:
       summary: Send a test notification to the saved target

@@ -7397,3 +7397,23 @@ PostgreSQL TLS 安装、升级、双向切换及 6 项真实 Runner 回归通过
 `TestPostgresSQLiteCutoverReconcilesAuthority` 在 `e2e/mantis/postgres-schema.sh` 内复验上述七项及原有四项激活、封存和接写检查。OpenSpec 2.2、2.3 继续跟踪其余切换和真实投递。
 
 PostgreSQL TLS 安装、升级、双向切换及 6 项真实 Runner 回归通过。Hub Go 竞态用例 199 项通过。SQLite 和 PostgreSQL 各通过七项真实数据库 HTTP 合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `dd20cae54436b24f57a666a125e7f0baa2c421fac6310ef76c907bfc153c0600`。
+
+## Hub 通知事件游标与投递回执
+
+2026-12-06（北京时间）。为执行平台添加按 Hub 事件坐标查询同一条投递的 GET 接口。管理员也可用 `mantis-hub notification-relay -receipt-cursor` 取得 JSON。已有中继水位和通知队列沿用原格式。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 权限与坐标 | 有效的项目机器人管理员 Token 可以读取，同项目成员、只读用户和外部用户被拒。无凭证或无效凭证返回 401。不同来源、项目或游标返回 404，零游标返回 400。 |
+| 已提交待审事件 | 实际 Hub 导入、领单并交接到审核，写出游标 3。中继首次入队已提交但 HTTP 应答丢失，重启重放只保留一条待发送投递。 |
+| 通道及应答核对 | 隔离执行平台工作进程在配置读取故障恢复后只调用一次受控钉钉通道。同一游标先返回待发送，随后返回原投递 ID、发送时间、代次和通道提供的测试消息 ID。 |
+| 归档 | 同一游标继续返回原投递 ID、状态和时间。测试消息 ID 按保留策略清除。重复读不会新增投递或再次发送。 |
+
+真实 SQLite Hub 与 PostgreSQL 16.15 TLS `verify-full` Hub 各跑一遍。执行平台使用隔离 SQLite，钉钉通道响应由可控测试替身提供。实现前 HTTP 测试复现 GET 返回 405，CLI 联调复现 `flag provided but not defined: -receipt-cursor`。实现后端到端复验与通知竞态测试通过。
+
+```sh
+bash scripts/build-chatbot.sh
+bash e2e/mantis/postgres-schema.sh --notification-relay
+```
+
+真实企业会话的送达仍需将线上任务事件、平台回执和对应会话记录关联后确认。OpenSpec 2.3 继续开放。

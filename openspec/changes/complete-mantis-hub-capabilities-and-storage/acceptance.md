@@ -7025,3 +7025,18 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 九项真库故障用例通过。八项提交后断连用例在旧实现中均复现 `COMMIT_UNKNOWN`。沿用既有邀请和注册协议、加密回执、证明校验、当前凭证验证及 MongoDB 目录版本。证据见 `TestMongoLiveReconciliation/enrollment_and_registration_survive_commit_reply_loss`。
 
 同一 Hub 二进制四库本地合同共通过 28 项，0 失败、0 跳过。SHA-256 为 `539707c0d48ab35d048efe4cf4b74e8f6a7f0074b4ac0451d472f84709c8dcfa`。197 项 Hub Go 竞态用例通过。ScyllaDB 另通过注册命令在租户根推进后的真库断连恢复测试。
+
+## MongoDB 后台过期批次断连复验
+
+2026-12-06（北京时间）。MongoDB 8.0.32，同机三成员 TLS 副本集，BSON 030。两个独立客户端复验定时租约回收和注册过期。应用按自己的批次标记和首条项目事件的坐标确认已提交的计数。
+
+| 场景 | 复验结果 |
+| --- | --- |
+| 两个租约的回收已提交但应答丢失 | 对端 Agent 抢先领取其中一项任务后，原调用返回 2。接手租约保持生效。两条回收事件和一条接手事件各出现一次。 |
+| 原注册过期批次已提交，对端处理另一项目 | 原调用和对端各确认 1 条注册过期，两项目各保留一条过期事件。 |
+| 原租约回收提交前被拒绝，对端随后处理同一批任务 | 原调用保留 `COMMIT_UNKNOWN`，计数为 0。对端确认 2 条真实回收。 |
+| 原注册过期提交前被拒绝，对端随后处理同一申请 | 原调用保留 `COMMIT_UNKNOWN`，计数为 0。对端确认 1 条过期。 |
+
+批次标记只保存在首条事件的 BSON 封装。事件列表仍使用原事件形状，原有无标记事件继续可读。对账只读查询首条原事件，后续写入继续有效。领单路径中的内联回收仍随领单事务执行。真库故障见 `TestMongoLiveReconciliation/background_expiry_batches_survive_commit_reply_loss`。
+
+同一 Hub 二进制的四库本地合同合计通过 28 项，0 失败、0 跳过。SHA-256 为 `e07849edb41439b1ebf9c7a49d78b63930b004ee6f52d123160f8cd3358d3ba0`。197 项 Hub Go 竞态用例通过。ScyllaDB 另通过接手后确认租约回收及另一项目继续执行过期扫描的真库用例。

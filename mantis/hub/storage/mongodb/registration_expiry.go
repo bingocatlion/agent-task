@@ -35,16 +35,16 @@ func (s *Store) ExpireRuntimeRegistrations(ctx context.Context, tenant string) (
 		return 0, errors.New("MongoDB registration expiry candidate has invalid coordinates")
 	}
 	key := storage.ProjectKey{Tenant: tenant, Project: candidate.Value.Project}
-	return runTenantMutation(ctx, s, keyForProject(key), "", func(ctx context.Context) (int64, error) {
+	return runExpiryBatch(ctx, s, keyForProject(key), "registration_expired", func(ctx context.Context, batch *expiryBatch) (int64, error) {
 		project, err := s.fenceLeaseProject(ctx, key)
 		if err != nil {
 			return 0, err
 		}
-		return s.expireProjectRegistrations(ctx, project)
+		return s.expireProjectRegistrations(ctx, project, batch)
 	})
 }
 
-func (s *Store) expireProjectRegistrations(ctx context.Context, project projectState) (int64, error) {
+func (s *Store) expireProjectRegistrations(ctx context.Context, project projectState, batch *expiryBatch) (int64, error) {
 	filter := append(registrationProjectFilter(project.ID), expirableRegistrationState(),
 		bson.E{Key: "value.expires", Value: bson.D{{Key: "$lte", Value: project.LeaseClock}}})
 	query := options.Find().SetSort(registrationExpiryOrder()).SetLimit(storage.RegistrationPageSize)
@@ -73,10 +73,10 @@ func (s *Store) expireProjectRegistrations(ctx context.Context, project projectS
 	if result.MatchedCount != count {
 		return 0, errors.New("MongoDB registration expiry targets changed inside the fenced batch")
 	}
-	return count, s.appendRegistrationExpiryEvents(ctx, project, ids)
+	return count, s.appendRegistrationExpiryEvents(ctx, project, ids, batch)
 }
 
-func (s *Store) appendRegistrationExpiryEvents(ctx context.Context, project projectState, ids []registrationID) error {
+func (s *Store) appendRegistrationExpiryEvents(ctx context.Context, project projectState, ids []registrationID, batch *expiryBatch) error {
 	count := int64(len(ids))
 	if project.EventCursor < 0 || project.EventCursor > math.MaxInt64-count {
 		return errors.New("MongoDB project event cursor is invalid or exhausted")
@@ -94,7 +94,8 @@ func (s *Store) appendRegistrationExpiryEvents(ctx context.Context, project proj
 		cursor := project.EventCursor + int64(i) + 1
 		value := storage.RuntimeProjectEvent{Cursor: cursor, Actor: id.Registration, Kind: "registration_expired",
 			Status: registrationExpired, At: project.LeaseClock}
-		events = append(events, eventDocument{ID: eventID{Scope: project.ID, Cursor: cursor}, Value: value})
+		id := eventID{Scope: project.ID, Cursor: cursor}
+		events = append(events, eventDocument{ID: id, Value: value, ExpiryBatch: batch.witness(id)})
 	}
 	_, err = s.db.Collection(eventCollection).InsertMany(ctx, events)
 	return err

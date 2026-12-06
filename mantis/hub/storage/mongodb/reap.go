@@ -16,21 +16,22 @@ func (s *Store) Reap(ctx context.Context, key storage.ProjectKey, limit int) (in
 	if !identifier.MatchString(key.Tenant) || !identifier.MatchString(key.Project) || limit < 1 || limit > maxReapBatch {
 		return 0, fault("VALIDATION", "Recovery requires a valid project and a batch size between 1 and 64.")
 	}
-	return runTenantMutation(ctx, s, keyForProject(key), "", func(ctx context.Context) (int, error) {
+	count, err := runExpiryBatch(ctx, s, keyForProject(key), "lease_expired", func(ctx context.Context, batch *expiryBatch) (int64, error) {
 		project, err := s.fenceLeaseProject(ctx, key)
 		if err != nil {
 			return 0, err
 		}
 		start := project.EventCursor
-		if err := s.reapLeases(ctx, &project, "", limit); err != nil {
+		if err := s.reapLeases(ctx, &project, "", limit, batch); err != nil {
 			return 0, err
 		}
-		return int(project.EventCursor - start), nil
+		return project.EventCursor - start, nil
 	})
+	return int(count), err
 }
 
 // reapLeases processes a bounded deadline-ordered batch under the existing project fence.
-func (s *Store) reapLeases(ctx context.Context, project *projectState, task string, limit int) error {
+func (s *Store) reapLeases(ctx context.Context, project *projectState, task string, limit int, batch *expiryBatch) error {
 	filter := append(projectTaskFilter(project.ID), bson.E{Key: "value.status", Value: "doing"}, unoccupiedRunnerTask(),
 		bson.E{Key: "value.leaseuntil", Value: bson.D{{Key: "$lte", Value: project.LeaseClock}}})
 	if task != "" {
@@ -49,7 +50,7 @@ func (s *Store) reapLeases(ctx context.Context, project *projectState, task stri
 		if task.Runner != nil {
 			continue
 		}
-		if err := s.expireTaskLease(ctx, project, task); err != nil {
+		if err := s.expireTaskLease(ctx, project, task, batch); err != nil {
 			return err
 		}
 	}
@@ -57,7 +58,7 @@ func (s *Store) reapLeases(ctx context.Context, project *projectState, task stri
 }
 
 // expireTaskLease retains the checkpoint and blocks tasks after the retry limit.
-func (s *Store) expireTaskLease(ctx context.Context, project *projectState, task taskDocument) error {
+func (s *Store) expireTaskLease(ctx context.Context, project *projectState, task taskDocument, batch *expiryBatch) error {
 	row := &task.Value
 	if row.Version == math.MaxInt64 {
 		return errors.New("MongoDB task version is exhausted")
@@ -70,7 +71,7 @@ func (s *Store) expireTaskLease(ctx context.Context, project *projectState, task
 	row.Version++
 	task.ClaimDigest = ""
 	task.Recovery = nil
-	if err := s.appendLeaseEvent(ctx, project, row.ID, "system", "lease_expired", status); err != nil {
+	if err := s.appendLeaseEventWithExpiryBatch(ctx, project, row.ID, "system", "lease_expired", status, batch); err != nil {
 		return err
 	}
 	row.Notes = append(row.Notes, storage.RuntimeNote{ID: project.EventCursor, Author: "system", Kind: "lease_expired",

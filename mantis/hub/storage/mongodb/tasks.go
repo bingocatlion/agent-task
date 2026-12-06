@@ -66,8 +66,9 @@ type eventID struct {
 	Cursor int64     `bson:"cursor"`
 }
 type eventDocument struct {
-	ID    eventID                     `bson:"_id"`
-	Value storage.RuntimeProjectEvent `bson:"value"`
+	ID          eventID                     `bson:"_id"`
+	Value       storage.RuntimeProjectEvent `bson:"value"`
+	ExpiryBatch string                      `bson:"expiry_batch,omitempty"`
 }
 type receiptID struct {
 	Scope     projectID `bson:",inline"`

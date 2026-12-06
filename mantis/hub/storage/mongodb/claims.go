@@ -113,7 +113,7 @@ func (s *Store) selectClaimTask(ctx context.Context, cmd storage.TaskClaimComman
 	if cmd.TaskID != "" {
 		limit = 1
 	}
-	if err := s.reapLeases(ctx, project, cmd.TaskID, limit); err != nil {
+	if err := s.reapLeases(ctx, project, cmd.TaskID, limit, nil); err != nil {
 		return nil, err
 	}
 	if cmd.TaskID != "" {
@@ -325,6 +325,10 @@ func (s *Store) writeLeaseTask(ctx context.Context, task taskDocument) error {
 
 // appendLeaseEvent writes a project event at the next fenced cursor.
 func (s *Store) appendLeaseEvent(ctx context.Context, project *projectState, task, actor, kind, status string) error {
+	return s.appendLeaseEventWithExpiryBatch(ctx, project, task, actor, kind, status, nil)
+}
+
+func (s *Store) appendLeaseEventWithExpiryBatch(ctx context.Context, project *projectState, task, actor, kind, status string, batch *expiryBatch) error {
 	if project.EventCursor == math.MaxInt64 {
 		return errors.New("MongoDB project event cursor is exhausted")
 	}
@@ -334,6 +338,7 @@ func (s *Store) appendLeaseEvent(ctx context.Context, project *projectState, tas
 		return err
 	}
 	event := storage.RuntimeProjectEvent{Cursor: project.EventCursor, TaskID: task, Actor: actor, Kind: kind, Status: status, At: project.LeaseClock}
-	_, err = s.db.Collection(eventCollection).InsertOne(ctx, eventDocument{ID: eventID{Scope: project.ID, Cursor: event.Cursor}, Value: event})
+	id := eventID{Scope: project.ID, Cursor: event.Cursor}
+	_, err = s.db.Collection(eventCollection).InsertOne(ctx, eventDocument{ID: id, Value: event, ExpiryBatch: batch.witness(id)})
 	return err
 }

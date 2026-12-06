@@ -18,7 +18,7 @@ func (s *Store) PutRuntimeMemory(ctx context.Context, key storage.ProjectKey, to
 		return zero, fault("VALIDATION", "Supply a valid request ID.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryWrite)
-	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.RuntimeMemoryRecord, error) {
+	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", func(ctx context.Context) (storage.RuntimeMemoryRecord, error) {
 		actor, project, err := s.fenceContentWriter(ctx, key, token)
 		if err != nil {
 			return zero, err

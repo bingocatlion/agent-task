@@ -19,7 +19,7 @@ func (s *Store) DeleteRuntimeMemory(ctx context.Context, key storage.ProjectKey,
 		return zero, fault("VALIDATION", "Supply an expected current version and a valid request ID.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryDelete)
-	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.MemoryDeletion, error) {
+	return runTenantMutationWithReceipt(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.MemoryDeletion, error) {
 		actor, p, err := s.fenceContentWriter(ctx, key, token)
 		if err != nil {
 			return zero, err
@@ -37,6 +37,9 @@ func (s *Store) DeleteRuntimeMemory(ctx context.Context, key storage.ProjectKey,
 				return zero, errors.New("MongoDB memory deletion receipt has invalid coordinates")
 			}
 			return out, nil
+		}
+		if recoveryOnly {
+			return zero, errMutationReceiptUnconfirmed
 		}
 		out, err = s.retireMemory(ctx, p, actor, in)
 		if err != nil {

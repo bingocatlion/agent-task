@@ -129,7 +129,7 @@ func runTenantMutationWithReceipt[T any](ctx context.Context, s *Store, scope pr
 	var rejected *storage.TaskClaimError
 	if errors.As(readErr, &rejected) {
 		switch rejected.Code {
-		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST":
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST", "NOT_FOUND":
 			return out, rejected
 		}
 	}

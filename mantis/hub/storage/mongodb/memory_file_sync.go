@@ -73,7 +73,7 @@ func (s *Store) memoryFileCommand(ctx context.Context, key storage.ProjectKey, t
 	apply func(context.Context, *projectState, string) (storage.MemoryFileSyncResult, error)) (storage.MemoryFileSyncResult, error) {
 	var zero storage.MemoryFileSyncResult
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(key), request, func(ctx context.Context) (storage.MemoryFileSyncResult, error) {
+	return runTenantMutationWithReceipt(ctx, s, keyForProject(key), request, func(ctx context.Context, recoveryOnly bool) (storage.MemoryFileSyncResult, error) {
 		actor, p, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
 			return zero, err
@@ -88,6 +88,9 @@ func (s *Store) memoryFileCommand(ctx context.Context, key storage.ProjectKey, t
 				return zero, errors.New("MongoDB memory file receipt contains invalid metadata")
 			}
 			return result, nil
+		}
+		if recoveryOnly {
+			return zero, errMutationReceiptUnconfirmed
 		}
 		if err := s.usePlanContentKey(ctx, p.ID); err != nil {
 			return zero, err

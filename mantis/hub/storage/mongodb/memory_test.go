@@ -167,10 +167,20 @@ func TestMongoTaskMemoryCommitsVersionAndFencesReplay(t *testing.T) {
 	t.Run("unknown commit returns a recovery code without leaking the body", func(t *testing.T) {
 		unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50},
 			{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-		peer, _ := mockTaskStore(t, append(slices.Clone(replies[:17]), unknown)...)
+		rejected := append(slices.Clone(replies[:17]), unknown, ok)
+		readback := append(workerReceiptAuthorityReplies(), findTasksReply(taskCollection, task), findTasksReply(receiptCollection), ok)
+		peer, seen := mockTaskStore(t, append(rejected, readback...)...)
 		peer.contentKeys = keyring
 		result, err := peer.PutRuntimeMemory(t.Context(), claimProject, lease.Credential, in)
 		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		want := []string{"abortTransaction", "find", "find", "find", "find", "find", "find", "find", "abortTransaction"}
+		var commands []string
+		for _, command := range (*seen)[18:] {
+			commands = append(commands, command.CommandName)
+		}
+		if !slices.Equal(commands, want) {
+			t.Fatalf("memory receipt readback issued unexpected commands: %v", commands)
+		}
 		if result.Version != 0 || result.Body != "" {
 			t.Fatal("unknown commit returned an unconfirmed revision")
 		}

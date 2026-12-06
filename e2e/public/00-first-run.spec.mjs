@@ -1,8 +1,8 @@
 import {test,expect} from '@playwright/test';
 import fs from 'node:fs';
-import {password, appReady, chat, composer, openHome, openExecutorSetup} from './helpers.mjs';
+import {password, chat, composer, openHome, openExecutorSetup} from './helpers.mjs';
 
-// A brand-new installation, seen by someone who has never used LoopForge:
+// A brand-new installation, seen by someone who has never used Mantis:
 // first visit creates the administrator, the home page explains what to do
 // next, and a teammate can sign up on their own. Runs only against an empty
 // database because it consumes the one-time administrator setup.
@@ -19,13 +19,24 @@ async function createAccount(page,login,secret){
   await page.locator('[name="password"]').fill(secret);
   await page.locator('[name="confirm"]').fill(secret);
   await page.locator('#loginSubmit').click();
-  await appReady(page);
+  await firstRunAccountReady(page);
+}
+
+async function firstRunAccountReady(page){
+  const execution=page.getByRole('heading',{name:/^(项目|Projects)$/});
+  const legacy=page.locator('#projectSwitcher option').first();
+  await expect(execution.or(legacy).first()).toBeAttached({timeout:20_000});
 }
 
 test('the first visitor creates the administrator from the browser',async({page,request},info)=>{
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   expect(await request.get('/api/auth/setup').then(r=>r.json())).toEqual({needsSetup:true,signupEnabled:true});
   await page.goto('/');
+  await page.waitForURL(url=>url.pathname==='/login.html'||url.pathname==='/execution/');
+  if(new URL(page.url()).pathname==='/execution/'){
+    await expect(page.getByRole('heading',{name:/^(登录执行平台|Sign in to Execution)$/})).toBeVisible();
+    await page.getByRole('link',{name:/^(使用账号登录|Sign in with an account)$/}).click();
+  }
   await expect(page).toHaveURL(/login\.html/);
   await expect(page.locator('#setupNotice')).toBeVisible();
   await expect(page.locator('#loginSwitch')).toBeHidden();
@@ -51,9 +62,9 @@ test('the home page guides a new account and explains the missing model key',asy
   await page.locator('[name="login"]').fill(admin);
   await page.locator('[name="password"]').fill(password());
   await page.locator('#loginSubmit').click();
-  await appReady(page);
-  await expect(page.locator('#projectSwitcher option[value="welcome"]')).toHaveCount(1);
+  await firstRunAccountReady(page);
   const input=await openHome(page);
+  await expect(page.locator('#projectSwitcher option[value="welcome"]')).toHaveCount(1);
   const frame=chat(page);
   await expect(frame.locator('.home-starter')).toHaveCount(3);
   await input.fill('First question after installing');

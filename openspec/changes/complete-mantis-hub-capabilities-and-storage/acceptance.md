@@ -7579,3 +7579,14 @@ GitHub 托管 Windows Server 2025 已构建并安装 NSIS 包，SQL 空库初始
 故障用例核对自动对账与显式重试返回同一结果。对端在领证提交后轮换主凭证时返回冲突。真实回滚保留已审批状态，领证事件计数为零。已提交的三个入口各保留一次对应的项目事件。错误证明、异参重试、申请过期和旧凭证拒绝继续由现有回归覆盖。
 
 SQLite 3.51.2 的双进程共享合同 7 项通过。独立凭证和并发注册码兑换经 REST、MCP、stdio 及 CLI 合同复验通过。 Mantis 全量 Go 测试、6 组定向竞态回归、构建、vet、变更 lint 和 OpenSpec 严格校验通过。
+
+
+## 取消后立即删除需求复验
+
+2026-12-07（北京时间）。提交 `480433a7` 的托管浏览器作业在 API 阶段失败。审批节点等待中的运行取消后，需求的首次强制删除返回 HTTP 400。复现工作区清理在原运行状态读出后释放运行名额并更新修订号，删除仍用原修订请求清理权，返回工作区忙。 [失败作业](https://github.com/bingocatlion/agent-task/actions/runs/47681628291/job/146183769158)
+
+删除取得工作区租约后重新读取运行与节点，再按当前修订校验删除。运行状态、未结束节点、关联 LOOP、终端会话及工作区租约继续构成删除条件。回归用例在读取运行后执行真实名额释放，在修复前复现同一错误，修复后确认删除成功。
+
+在 MySQL 8.4.13 与真实执行沙箱复验现有需求 HTTP 套件。13 项通过，1 项保留原有 TODO。取消后直接删除返回 204。引擎与 HTTP API 的删除及检查点定向竞态检查、平台构建、变更 lint、vet 和 OpenSpec 严格校验通过。本机全量套件在未改动的提交上也复现 macOS 套接字路径、部署 PID 检查和临时 Git 路径失败，平台全量门禁由托管 Linux 作业继续复验。
+
+本轮同时核对 `480433a7` 的托管四库报告门禁、独立端到端作业和 Windows 安装。Windows 安装包 SHA-256 为 `cfda6f91981d87fab4b9fa49ced2e884e0c207bd6f8770ed69030588912eeafb`。空库初始化到 SQL 059，SQL 009 升级保留 9 条账本记录和 2 项任务，原生 WebView、重启、损坏账本拒绝及清理通过。 [存储门禁](https://github.com/bingocatlion/agent-task/actions/runs/47681628291/job/146186894879) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47681628402) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47681628314)

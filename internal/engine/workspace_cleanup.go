@@ -383,8 +383,11 @@ func (e *Engine) destroySandbox(runID string) {
 // queued. Failed runs normally keep their workspace for retry; an explicit
 // delete must therefore clean both hosts.
 func (e *Engine) DeleteRun(runID string) error {
-	run, ok := e.repo.RunState(runID)
-	if !ok {
+	run, err := e.repo.RunWithNodes(runID)
+	if err != nil {
+		return err
+	}
+	if run.ID == "" {
 		return fmt.Errorf("run not found")
 	}
 	if run.Status == "running" || run.Status == "waiting" || run.Status == "queued" {
@@ -407,6 +410,18 @@ func (e *Engine) DeleteRun(runID string) error {
 		return err
 	}
 	defer func() { _ = e.repo.FinishWorkspaceUse(runID, token, time.Now().UTC(), nil, "") }()
+	// Terminal cleanup can release admission and advance the revision while
+	// deletion waits on its workspace lease. Claim against the fresh state.
+	run, err = e.repo.RunWithNodes(runID)
+	if err != nil {
+		return err
+	}
+	if run.ID == "" {
+		return fmt.Errorf("run not found")
+	}
+	if run.HasActiveNode() {
+		return fmt.Errorf("运行 %s 仍有未结束的节点，请先停止后再删除", runID)
+	}
 	if e.WorkspaceActive != nil && e.WorkspaceActive(run) || e.conversationGenerationRunning(run) {
 		return fmt.Errorf("工作区仍在使用，请先停止")
 	}

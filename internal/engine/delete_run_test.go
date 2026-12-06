@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
+	"gorm.io/gorm"
 )
 
 type deleteTrackingSandbox struct {
@@ -64,6 +66,48 @@ func TestDeleteFailedRunDestroysLocalWorkspace(t *testing.T) {
 	}
 	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
 		t.Fatalf("workspace still exists after delete: %v", err)
+	}
+}
+
+func TestDeleteRun_UsesCurrentRevision_WhenCleanupReleasesAdmission(t *testing.T) {
+	// given
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	run := domain.Run{ID: "cancelled-cleaning", Status: "cancelled", AdmissionState: "held"}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := store.ClaimRunWorkspaceCleanup(run.ID, time.Now().UTC()); err != nil || !claimed {
+		t.Fatalf("claim cancelled workspace cleanup: claimed=%v err=%v", claimed, err)
+	}
+	en := New(store, runtime.NewManager(t.TempDir()))
+	released := false
+	callback := func(tx *gorm.DB) {
+		if released || tx.Statement.Table != "runs" || tx.Error != nil {
+			return
+		}
+		released = true
+		// Let completed cleanup advance the revision immediately after DeleteRun reads it.
+		if ok, err := store.ReleaseCleanedRunAdmission(run.ID, ""); err != nil || !ok {
+			t.Fatalf("release cancelled run admission: released=%v err=%v", ok, err)
+		}
+	}
+	if err := store.DB.Callback().Query().After("gorm:query").Register("test:release-cancelled-admission", callback); err != nil {
+		t.Fatal(err)
+	}
+
+	// when
+	err = en.DeleteRun(run.ID)
+
+	// then
+	if !released || err != nil {
+		t.Fatalf("cancelled run should be deletable after admission release: released=%v err=%v", released, err)
+	}
+	if _, ok := store.Run(run.ID); ok {
+		t.Fatal("cancelled run remains after deletion")
 	}
 }
 

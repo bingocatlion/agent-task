@@ -7683,3 +7683,21 @@ SQLite 3.51.2 的双 Hub 共享合同 7 项通过，0 失败、0 跳过。Mantis
 准备事务回滚时旧版本仍可读取，图谱与事件保持原状。结算事务回滚时图谱可能已删除，原日志保留数据库清理计数与对象身份。显式重试完成原结算，保留当前文件版本，最终每批只产生一次完成事件。缺少提交证明时原响应仍为 `COMMIT_UNKNOWN`。
 
 SQLite 3.51.2 的 7 项双 Hub 共享合同通过，0 失败、0 跳过。REST、MCP/stdio 与 CLI 复验独立凭证、跨项目权限及工作区文件同步和冲突审核。Mantis 全量 Go、3 组定向竞态、构建、vet、变更 lint 和 OpenSpec 严格校验通过。
+
+
+提交 `b7b564c8` 的整个平台发布门禁与 Windows 安装均已通过。 [平台发布门禁](https://github.com/bingocatlion/agent-task/actions/runs/47689880107/job/146214670043) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47689880044)
+
+提交 `1da78688` 的托管四库门禁、整个平台发布门禁、端到端、校验和 Windows 安装均通过。NSIS 安装报告核对了 SQL 059 首启、SQL 009 自动升级、原 9 条账本与 2 项任务、真实 WebView、重启及损坏账本拒绝。 [四库存储门禁](https://github.com/bingocatlion/agent-task/actions/runs/47690438902/job/146215212112) · [平台发布门禁](https://github.com/bingocatlion/agent-task/actions/runs/47690438902/job/146216655795) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47690438936)
+
+
+## ScyllaDB 知识清理准备断连复验
+
+2026-12-07（北京时间）。使用 ScyllaDB 2025.1.17 真库与独立 CQL 会话。准备批次在条件提交后丢弃应答，另一会话确认原日志并推进租户根。此前返回 `COMMIT_UNKNOWN`，仍保留的写入记录阻止后续图谱清理。
+
+Hub 在新授权快照核对原请求和策略指纹。确认准备日志后，仅按本次未决提交携带的写入 ID 和代次核对发布记录。该记录安全解除后续跑原批次。原准备事件、对端建单事件、清理完成事件按顺序各出现一次。保留受保护图谱、其他对象和当前文件版本。相同参数重放返回原删除计数。
+
+提交前断连时没有原准备日志。旧文件、图谱与项目游标均保持原状，原发布凭据保留待核对。最终结算应答丢失和结算前中断仍按已有回执规则处理。
+
+单节点原生 CQL 的 13 组定向竞态检查通过。首次本机与容器之间的运行触发数据库时钟校验，核对主机、容器和 CQL 时间后原命令复跑通过。保持原时钟门槛。同一宿主机的三成员 TLS 夹具使用两个 CQL 会话，在 29.24 秒内复验准备提交后续跑与提交前保留数据，通过两种情形。
+
+Mantis 全量 Go、构建、vet、普通与集成标签变更 lint 及 OpenSpec 严格校验通过。

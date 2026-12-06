@@ -22,6 +22,15 @@ var (
 	ErrNodeIntegrity = errors.New("ScyllaDB tenant node is missing or corrupt")
 )
 
+// unresolvedTenantPublication carries the exact pin left by an uncertain head CAS.
+type unresolvedTenantPublication struct {
+	cause error
+	pin   TenantPin
+}
+
+func (e unresolvedTenantPublication) Error() string { return e.cause.Error() }
+func (e unresolvedTenantPublication) Unwrap() error { return e.cause }
+
 type tenantHead struct {
 	revision, epoch int64
 	root            string
@@ -237,13 +246,13 @@ func (s Snapshot) applyWithStage(ctx context.Context, changes []Mutation, deadli
 				return observed, nil
 			}
 		}
-		return Snapshot{}, fmt.Errorf("%w: %w", ErrCommitUnknown, err)
+		return Snapshot{}, unresolvedTenantPublication{cause: fmt.Errorf("%w: %w", ErrCommitUnknown, err), pin: pin}
 	}
 	if !applied {
 		return Snapshot{}, ErrHeadChanged
 	}
 	if check != nil && ctx.Err() != nil {
-		return Snapshot{}, fmt.Errorf("%w: %w", ErrCommitUnknown, ctx.Err())
+		return Snapshot{}, unresolvedTenantPublication{cause: fmt.Errorf("%w: %w", ErrCommitUnknown, ctx.Err()), pin: pin}
 	}
 	s.head, s.readScope, s.verifiedNodes = next, nil, nil
 	return s, nil

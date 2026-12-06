@@ -83,30 +83,40 @@ func (s *TenantStore) RetainRuntimeKnowledge(ctx context.Context, key storage.Pr
 		return empty, err
 	}
 	start, err := s.startKnowledgeRetention(ctx, key, owner, in, fingerprint)
+	start, err = s.reconcileKnowledgeRetention(ctx, key, owner, in, fingerprint, start, err, true)
 	if err != nil || start.work.Operation == "" {
-		return s.reconcileKnowledgeRetentionResult(ctx, key, owner, in, start.result, err)
+		return start.result, err
 	}
 	removed, err := s.sweepKnowledgeRetention(ctx, key, owner, start.work)
 	if err != nil {
 		return empty, err
 	}
 	result, err := s.finishKnowledgeRetention(ctx, key, owner, start.work, removed)
-	return s.reconcileKnowledgeRetentionResult(ctx, key, owner, in, result, err)
+	settled, err := s.reconcileKnowledgeRetention(ctx, key, owner, in, fingerprint, knowledgeRetentionStart{result: result}, err, false)
+	return settled.result, err
 }
 
-// An uncertain preparation or settlement can be reported as complete only if
-// a fresh protected root contains the original final receipt.
-func (s *TenantStore) reconcileKnowledgeRetentionResult(ctx context.Context, key storage.ProjectKey, owner string,
-	in storage.RuntimeKnowledgeRetention, result storage.RuntimeKnowledgeRetentionResult, err error,
-) (storage.RuntimeKnowledgeRetentionResult, error) {
+func (s *TenantStore) reconcileKnowledgeRetention(ctx context.Context, key storage.ProjectKey, owner string,
+	in storage.RuntimeKnowledgeRetention, fingerprint string, result knowledgeRetentionStart, err error, allowPending bool,
+) (knowledgeRetentionStart, error) {
 	if !errors.Is(err, ErrCommitUnknown) || in.RequestID == "" {
 		return result, err
 	}
-	var empty storage.RuntimeKnowledgeRetentionResult
+	var empty knowledgeRetentionStart
 	if ctx.Err() == nil {
-		prior, readErr := s.replaySettledKnowledgeRetention(ctx, key, owner, in)
-		if readErr == nil && prior != nil {
-			return *prior, nil
+		saved, found, readErr := s.readKnowledgeRetentionOutcome(ctx, key, owner, in, fingerprint, allowPending)
+		if readErr == nil && found {
+			if saved.work.Operation == "" {
+				return saved, nil
+			}
+			// The graph collection cannot start while this preparation still has
+			// a write pin. Prove or fence only the exact uncertain publication.
+			var unresolved unresolvedTenantPublication
+			if errors.As(err, &unresolved) && unresolved.pin.ID != "" {
+				if _, err := s.RecoverTenantPublication(ctx, unresolved.pin); err == nil {
+					return saved, nil
+				}
+			}
 		}
 		var fault *storage.TaskClaimError
 		if errors.As(readErr, &fault) && (fault.Code == "UNAUTHORIZED" || fault.Code == "FORBIDDEN" || fault.Code == "CONFLICT") {
@@ -120,29 +130,44 @@ func (s *TenantStore) reconcileKnowledgeRetentionResult(ctx context.Context, key
 // the batch. An active collection can still prevent a new snapshot pin.
 func (s *TenantStore) replaySettledKnowledgeRetention(ctx context.Context, key storage.ProjectKey, owner string,
 	in storage.RuntimeKnowledgeRetention,
-) (_ *storage.RuntimeKnowledgeRetentionResult, resultErr error) {
+) (*storage.RuntimeKnowledgeRetentionResult, error) {
 	fingerprint, err := in.Fingerprint()
 	if err != nil {
 		return nil, err
 	}
-	view, err := s.OpenSnapshot(ctx, key.Tenant)
-	if err != nil {
-		return nil, err
-	}
-	defer view.finishSnapshotRead(ctx, &resultErr)
-	if _, err := ownerProject(ctx, view, key, owner); err != nil {
-		return nil, err
-	}
-	command := knowledgeRetentionCommand(key.Project, in.RequestID)
-	prior, found, err := record[storage.Receipt](ctx, view, claimReceiptKey(command))
+	saved, found, err := s.readKnowledgeRetentionOutcome(ctx, key, owner, in, fingerprint, false)
 	if err != nil || !found {
 		return nil, err
 	}
-	result, err := decodeKnowledgeRetentionReceipt(prior, fingerprint, in.Limit)
+	return &saved.result, nil
+}
+
+func (s *TenantStore) readKnowledgeRetentionOutcome(ctx context.Context, key storage.ProjectKey, owner string,
+	in storage.RuntimeKnowledgeRetention, fingerprint string, allowPending bool,
+) (_ knowledgeRetentionStart, _ bool, resultErr error) {
+	var saved knowledgeRetentionStart
+	view, err := s.OpenSnapshot(ctx, key.Tenant)
 	if err != nil {
-		return nil, err
+		return saved, false, err
 	}
-	return &result, nil
+	defer view.finishSnapshotRead(ctx, &resultErr)
+	if _, err := ownerProject(ctx, view, key, owner); err != nil {
+		return saved, false, err
+	}
+	command := knowledgeRetentionCommand(key.Project, in.RequestID)
+	prior, found, err := record[storage.Receipt](ctx, view, claimReceiptKey(command))
+	if err != nil {
+		return saved, false, err
+	}
+	if found {
+		saved.result, err = decodeKnowledgeRetentionReceipt(prior, fingerprint, in.Limit)
+		return saved, true, err
+	}
+	if !allowPending {
+		return saved, false, nil
+	}
+	saved.work, found, err = readKnowledgeRetentionWork(ctx, view, key, in.RequestID, fingerprint)
+	return saved, found, err
 }
 
 func (s *TenantStore) previewKnowledgeRetention(ctx context.Context, key storage.ProjectKey, owner string,

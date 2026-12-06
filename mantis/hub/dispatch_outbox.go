@@ -118,7 +118,15 @@ func (s *Store) MayStartRunnerDispatch(ctx context.Context, platform string, ref
 		if err != nil || !d.Automatic {
 			return err == nil, err
 		}
-		return sqlite.AutomaticRunnerPermitted(ctx, tx, actor.ID, digest, *d.Target, now)
+		version, err := sqlite.RunnerOutboxPolicyVersion(ctx, tx, sqlite.RunnerOutboxRef(ref))
+		if err != nil {
+			return false, err
+		}
+		if version == 0 {
+			// Old reservations lacked a generation. Only the initial policy could still be the original grant.
+			version = 1
+		}
+		return sqlite.AutomaticRunnerPermitted(ctx, tx, actor.ID, digest, *d.Target, version, now)
 	})
 }
 

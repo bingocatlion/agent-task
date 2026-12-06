@@ -19,10 +19,24 @@ type RunnerOutboxRef struct {
 const runnerCredentialCondition = `c.agent_id=a.id AND c.token_hash=COALESCE(?,a.token_hash) AND c.project=?
 	AND c.expires>? AND c.reviewer=0 AND c.scope IN ('write','admin') AND c.channel IN ('both','rest') AND c.permission_policy=''`
 
-func InsertRunnerOutbox(ctx context.Context, tx *sql.Tx, ref RunnerOutboxRef, platform string) error {
+// InsertRunnerOutbox pins the generation used for an automatic reservation in the same transaction.
+func InsertRunnerOutbox(ctx context.Context, tx *sql.Tx, ref RunnerOutboxRef, platform string, policyVersion int64) error {
+	if policyVersion > 0 {
+		_, err := tx.ExecContext(ctx, `INSERT INTO runner_dispatch_outbox(project,request_id,platform_url,auto_policy_version) VALUES(?,?,?,?)`,
+			ref.Project, ref.RequestID, platform, policyVersion)
+		return err
+	}
 	_, err := tx.ExecContext(ctx, "INSERT INTO runner_dispatch_outbox(project,request_id,platform_url) VALUES(?,?,?)",
 		ref.Project, ref.RequestID, platform)
 	return err
+}
+
+// RunnerOutboxPolicyVersion reads the generation pinned by the reservation.
+func RunnerOutboxPolicyVersion(ctx context.Context, tx *sql.Tx, ref RunnerOutboxRef) (int64, error) {
+	var version int64
+	err := tx.QueryRowContext(ctx, `SELECT auto_policy_version FROM runner_dispatch_outbox WHERE project=? AND request_id=?`,
+		ref.Project, ref.RequestID).Scan(&version)
+	return version, err
 }
 
 func ListPendingRunnerOutbox(ctx context.Context, db *sql.DB, platform string, now int64) ([]RunnerOutboxRef, error) {

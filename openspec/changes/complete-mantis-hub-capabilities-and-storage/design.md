@@ -476,6 +476,8 @@ SQLite、PostgreSQL 和已配置图谱存储的 MongoDB 在取得图谱维护锁
 
 SQLite SQL 057 在出站表保存本次 Runner 进度标记。正常运行和接力对账共用出站租约栅栏。首次请求平台创建前再次核对工作租约、原任务凭证和适用的自动派发策略。运行中状态、标记与仍适用的任务续租同事务提交。待确认状态的首次事件与标记同时提交。提交应答丢失后用独立 WAL 快照核对原标记、状态及运行 ID。后续轮询覆盖标记时返回 `COMMIT_UNKNOWN`。终态结算随出站项移除标记并保留原证据回执。
 
+SQLite SQL 058 在出站项固定预留所用的自动派发策略代次。扫描候选携带快照代次，预留事务重新检查策略、当前 Agent 与绑定版本，再将代次与任务占用和出站项一并提交。平台首次创建前复核同一代次。重新启用同一绑定仍推进版本，旧扫描与旧预留均不能创建新运行。已经关联的运行继续按原派发键对账。
+
 ### 6.2 PostgreSQL
 
 团队多实例首选 PostgreSQL。一个事务执行候选读取、权限和依赖校验、更新任务、登记幂等和事件。领取可用 `FOR UPDATE SKIP LOCKED` 跳过竞争候选。项目依赖写入与候选再验证共同使用依赖版本栅栏。
@@ -899,6 +901,8 @@ Owner 读取待回写时取得审批修订、条目摘要和绑定的清单来�
 ### 7.1 配置与审计
 
 启动选项为 `MANTIS_DB_DRIVER=sqlite|postgres|mongodb|scylladb`。扩展既有 Makefile 的 mantis-db-init、mantis-db-upgrade、mantis-db-status 及 serve 入口，保持打包默认 SQLite。服务启动始终做实际版本审计。继续识别桌面的 `-db`。
+
+SQLite SQL 058 追加 `runner_dispatch_outbox.auto_policy_version` 并保留 SQL 001 至 057 的原账本。升级前的出站项使用默认值 0。旧自动预留仅在首代策略有效时可首次创建运行，Owner 可以继续取消或封存，既有运行仍可结算。已排空的跨库归档沿用现有格式。
 
 PostgreSQL 的任务运行时通过 `serve -driver postgres` 启动。`MANTIS_TENANT_ID` 确定实例操作范围。身份校验、任务目录和任务事务由 PostgreSQL 原生适配器完成，REST 与 MCP 共用权限上下文和回执状态。批量建单持有项目写锁，批内引用通过成环校验后提交任务、依赖、事件和回执。单任务兼容原回执摘要及正文格式。项目快照在同一个事务中读取项目游标、任务及依赖。读取持有项目共享锁，与写入使用的项目锁排序。SSE 与 SQLite 共用协议处理，PostgreSQL 每页在读取事件前复核项目授权。
 

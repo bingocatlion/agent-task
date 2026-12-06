@@ -82,6 +82,7 @@
   - ScyllaDB 主凭证轮换与续期使用统一 `request_id`。REST 断线后可经另一 Hub 的 MCP 恢复原轮换结果。真实 ScyllaDB 到 PostgreSQL 切换保留原凭证分类及两类回执。见 [ScyllaDB 主凭证生命周期](acceptance.md#scylladb-主凭证生命周期)。
   - ScyllaDB 的独立凭证签发、主凭证轮换与续期、单枚凭证撤销在 CQL 提交后断连可从当前根恢复原回执。撤销或替换后拒绝返回旧凭证，已取消请求可由另一会话按原键重放。见 [凭证生命周期断连复验](acceptance.md#scylladb-凭证生命周期断连复验)。
   - SQLite、PostgreSQL 和 MongoDB 在自动预留提交后丢失应答时核对原派发记录。提交前失败保持 `COMMIT_UNKNOWN`，第二个调度器不消耗下一任务。SQLite 手工预留共用原请求和当前凭证的只读校验。见 [三库自动派发预留断连复验](acceptance.md#三库自动派发预留断连复验)。
+  - SQLite 在扫描和预留时固定自动派发策略代次。停用后重新启用同一绑定，旧扫描无法创建新预留。见 [SQLite 自动派发策略代次复验](acceptance.md#sqlite-自动派发策略代次复验)。
   - ScyllaDB 自动 Runner 预留在提交结果不确定时按原请求 ID 读取已发布的派发记录。核对原 Agent、策略版本、目标绑定和请求摘要。故障注入复验暂存登记清理争用与提交前无回执两种结果。见 [ScyllaDB 自动派发预留对账](acceptance.md#scylladb-自动派发预留对账)。
   - 版本化文档上传在 REST、MCP 和 Rust SDK 支持稳定请求 ID。验证 SQLite 提交后断线、PostgreSQL 写回执失败回滚、两库并发去重、旧租约拒绝及双向切换重放。见 [文档上传回执](acceptance.md#文档上传回执)。
   - 普通记忆写入支持稳定请求 ID。SQLite 提交后断线可取回原版本，两库复核删除、重建后不可读取原记忆及旧租约拒绝。见 [记忆写入回执](acceptance.md#记忆写入回执)。
@@ -139,6 +140,7 @@
   - MongoDB 将进度标记写入 Runner 工作项，与派发状态、适用的任务续租同事务提交。终态结算删除工作项和标记，项目只推进一次审核事件。见 [MongoDB Runner 进度断连复验](acceptance.md#mongodb-runner-进度断连复验)。
   - PostgreSQL 将 Runner 进度标记、派发状态和适用的任务续租放入同一事务。已提交的进度可从另一个只读快照确认，终态结算原子移除 outbox 和进度标记。见 [PostgreSQL Runner 进度断连复验](acceptance.md#postgresql-runner-进度断连复验)。
   - SQLite、PostgreSQL 和 MongoDB 验证自动预留的派发、任务尝试和出站项在同一次提交可见。确认提交仅查原派发，第二个 Hub 继续处理同一项出站工作。见 [三库自动派发预留断连复验](acceptance.md#三库自动派发预留断连复验)。
+  - SQLite SQL 058 在任务、派发与出站项的同一次提交固定策略代次。平台创建前复核代次，保留既有运行的对账。见 [SQLite 自动派发策略代次复验](acceptance.md#sqlite-自动派发策略代次复验)。
   - SQLite、PostgreSQL 和 MongoDB 真库验证出站租约与原派发保持关联。对账校验原凭证的有效期、当前任务与 Agent 权限，确认原释放时保留后继租约和任务占用。见 [三库 Runner 出站租约断连复验](acceptance.md#三库-runner-出站租约断连复验)。
   - Runner 的非终态进度与适用的原任务续租使用同一 ScyllaDB 租户根发布。进度对账只读取原状态标记。终态结算继续原任务送审并产生一条交接事件。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - CLI 断链复验核对预览建立与暂存文件清理同事务。正式发布包含任务、文档、项目事件和原发布结果，断连重放只保留一个计划版本和一条发布事件。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。

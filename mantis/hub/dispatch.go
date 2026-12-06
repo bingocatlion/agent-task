@@ -78,15 +78,15 @@ func dispatchEndpoint(raw string) bool {
 
 // ReserveDispatch claims one eligible task and grants exactly one caller permission to submit a run.
 func (s *Store) ReserveDispatch(ctx context.Context, actor Actor, in DispatchInput) (*Dispatch, error) {
-	return s.reserveDispatch(ctx, actor, in, "d_", nil)
+	return s.reserveDispatch(ctx, actor, in, "d_", nil, 0)
 }
 
 // ReserveKeyedDispatch records a dispatch whose platform must support atomic keyed creation.
 func (s *Store) ReserveKeyedDispatch(ctx context.Context, actor Actor, in DispatchInput) (*Dispatch, error) {
-	return s.reserveDispatch(ctx, actor, in, keyedDispatchPrefix, nil)
+	return s.reserveDispatch(ctx, actor, in, keyedDispatchPrefix, nil, 0)
 }
 
-func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInput, keyPrefix string, automaticTarget *DispatchBinding) (*Dispatch, error) {
+func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInput, keyPrefix string, automaticTarget *DispatchBinding, policyVersion int64) (*Dispatch, error) {
 	if err := workerAccess(actor, in.Project); err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 			return prior, err
 		}
 		if automatic {
-			allowed, err := sqlite.AutomaticRunnerPermitted(ctx, tx, actor.ID, actor.credentialHash, *automaticTarget, now)
+			allowed, err := sqlite.AutomaticRunnerPermitted(ctx, tx, actor.ID, actor.credentialHash, *automaticTarget, policyVersion, now)
 			if err != nil || !allowed {
 				return nil, err
 			}
@@ -150,7 +150,7 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 			return nil, err
 		}
 		if result.KeyedCreation() {
-			if err := sqlite.InsertRunnerOutbox(ctx, tx, ref, target.BaseURL); err != nil {
+			if err := sqlite.InsertRunnerOutbox(ctx, tx, ref, target.BaseURL, policyVersion); err != nil {
 				return nil, err
 			}
 		}

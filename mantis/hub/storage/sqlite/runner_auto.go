@@ -23,13 +23,14 @@ type AutomaticRunnerCandidate struct {
 	Actor          storage.RuntimeActor
 	Target         storage.DispatchBinding
 	RequestID      string
+	PolicyVersion  int64
 	CredentialHash string `json:"-"`
 }
 
 // ListAutomaticRunnerCandidates reads current policies or an existing keyed reservation to recover.
 func ListAutomaticRunnerCandidates(ctx context.Context, db *sql.DB, now int64) ([]AutomaticRunnerCandidate, error) {
 	rows, err := db.QueryContext(ctx, `SELECT p.project,b.id,b.base_url,b.platform_project,b.workflow_id,b.runner_id,b.enabled,b.version,
-		a.id,a.name,c.scope,c.token_hash,COALESCE(d.request_id,''),COALESCE(d.target_snapshot,'')
+		a.id,a.name,c.scope,c.token_hash,p.version,COALESCE(d.request_id,''),COALESCE(d.target_snapshot,'')
 		FROM auto_dispatch_policies p JOIN dispatch_bindings b ON b.id=p.binding_id
 		LEFT JOIN dispatches d ON d.project=p.project AND `+pendingAutomaticDispatch+`
 		JOIN agents a ON a.id=COALESCE(d.agent_id,p.agent_id)
@@ -51,7 +52,7 @@ func ListAutomaticRunnerCandidates(ctx context.Context, db *sql.DB, now int64) (
 		var snapshot string
 		b, a := &item.Target, &item.Actor
 		if err := rows.Scan(&a.Project, &b.ID, &b.BaseURL, &b.PlatformProject, &b.WorkflowID, &b.RunnerID, &b.Enabled, &b.Version,
-			&a.ID, &a.Name, &a.Scope, &item.CredentialHash, &item.RequestID, &snapshot); err != nil {
+			&a.ID, &a.Name, &a.Scope, &item.CredentialHash, &item.PolicyVersion, &item.RequestID, &snapshot); err != nil {
 			return nil, errors.Join(err, rows.Close())
 		}
 		b.Project = a.Project
@@ -69,14 +70,14 @@ type rowReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func AutomaticRunnerPermitted(ctx context.Context, db rowReader, agent, digest string, target storage.DispatchBinding, now int64) (bool, error) {
+func AutomaticRunnerPermitted(ctx context.Context, db rowReader, agent, digest string, target storage.DispatchBinding, policyVersion, now int64) (bool, error) {
 	var allowed bool
 	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM auto_dispatch_policies p JOIN dispatch_bindings b ON b.id=p.binding_id
 		JOIN agent_credential_access c ON c.agent_id=p.agent_id AND c.project=p.project
-		WHERE p.project=? AND p.enabled=1 AND b.enabled=1 AND b.version=p.binding_version AND b.id=? AND b.version=?
+		WHERE p.project=? AND p.enabled=1 AND (?=0 OR p.version=?) AND b.enabled=1 AND b.version=p.binding_version AND b.id=? AND b.version=?
 		AND c.agent_id=? AND c.token_hash=? AND c.expires>? AND c.scope IN ('write','admin')
 		AND c.reviewer=0 AND c.channel IN ('both','rest') AND c.permission_policy='')`,
-		target.Project, target.ID, target.Version, agent, digest, now).Scan(&allowed)
+		target.Project, policyVersion, policyVersion, target.ID, target.Version, agent, digest, now).Scan(&allowed)
 	return allowed, err
 }
 

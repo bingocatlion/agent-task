@@ -118,3 +118,62 @@ func TestAutomaticDispatch_OneProjectReservation_WhenTwoScansRace(t *testing.T) 
 		t.Fatalf("the next scan did not find the durable request: %+v (%v)", jobs, err)
 	}
 }
+
+func TestAutomaticDispatch_ReenablingDoesNotReviveOlderJobsOrReservations(t *testing.T) {
+	f := newDispatchFixture(t)
+	ctx := t.Context()
+	binding := f.bind(t, "runner-one", true)
+	owner, err := f.store.Authenticate(ctx, dispatchOwner, dispatchOwner)
+	requireNoError(t, err)
+	agent, err := f.store.Authenticate(ctx, f.token, dispatchOwner)
+	requireNoError(t, err)
+	policy := hub.AutoDispatchPolicy{Project: "demo", BindingID: binding.ID, AgentID: agent.ID, Enabled: true}
+	_, err = f.store.PutAutoDispatchPolicy(ctx, owner, policy)
+	requireNoError(t, err)
+	scan := func() hub.AutomaticDispatchWork {
+		t.Helper()
+		jobs, err := f.store.AutomaticDispatchWork(ctx)
+		requireNoError(t, err)
+		if len(jobs) != 1 || jobs[0].Recovery {
+			t.Fatalf("expected one pending task from the active policy: %+v", jobs)
+		}
+		return jobs[0]
+	}
+	reenable := func() {
+		t.Helper()
+		_, err := f.store.PutAutoDispatchPolicy(ctx, owner, hub.AutoDispatchPolicy{Project: policy.Project})
+		requireNoError(t, err)
+		_, err = f.store.PutAutoDispatchPolicy(ctx, owner, policy)
+		requireNoError(t, err)
+	}
+	stale := scan()
+	reenable()
+	if reserved, err := f.store.ReserveAutomaticDispatch(ctx, stale); err != nil || reserved != nil {
+		t.Fatalf("reenabling the same binding revived an older scan: %+v (%v)", reserved, err)
+	}
+	fresh := scan()
+	reserved, err := f.store.ReserveAutomaticDispatch(ctx, fresh)
+	requireNoError(t, err)
+	if reserved == nil || !reserved.Automatic {
+		t.Fatalf("the current policy could not reserve the original task: %+v", reserved)
+	}
+	ref := hub.RunnerDispatchRef{Project: fresh.Input.Project, RequestID: fresh.Input.RequestID}
+	work, err := f.store.ClaimRunnerDispatch(ctx, binding.BaseURL, ref)
+	requireNoError(t, err)
+	allowed, err := f.store.MayStartRunnerDispatch(ctx, binding.BaseURL, ref, work.ClaimID)
+	requireNoError(t, err)
+	if work.ClaimID == "" || !allowed {
+		t.Fatal("the original worker could not start while its policy was current")
+	}
+	reenable()
+	allowed, err = f.store.MayStartRunnerDispatch(ctx, binding.BaseURL, ref, work.ClaimID)
+	requireNoError(t, err)
+	if allowed {
+		t.Fatal("reenabling the same binding revived the older reservation")
+	}
+	observed, err := f.store.ObserveRunnerDispatch(ctx, ref, work.ClaimID, hub.DispatchUpdate{RunID: "original-run", Status: "running"})
+	requireNoError(t, err)
+	if observed.RunID != "original-run" || observed.Key != reserved.Key {
+		t.Fatalf("the worker could not reconcile a run created before policy replacement: %+v", observed)
+	}
+}

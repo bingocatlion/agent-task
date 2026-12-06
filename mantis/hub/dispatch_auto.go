@@ -21,6 +21,8 @@ type AutomaticDispatchWork struct {
 	Target   DispatchBinding
 	Input    DispatchInput
 	Recovery bool
+
+	policyVersion int64
 }
 
 func (s *Store) AutomaticDispatchWork(ctx context.Context) ([]AutomaticDispatchWork, error) {
@@ -30,7 +32,7 @@ func (s *Store) AutomaticDispatchWork(ctx context.Context) ([]AutomaticDispatchW
 	}
 	var work []AutomaticDispatchWork
 	for _, row := range rows {
-		job := AutomaticDispatchWork{Actor: runtimeActor(row.Actor, ""), Target: row.Target, Recovery: row.RequestID != ""}
+		job := AutomaticDispatchWork{Actor: runtimeActor(row.Actor, ""), Target: row.Target, Recovery: row.RequestID != "", policyVersion: row.PolicyVersion}
 		job.Actor.credentialHash = row.CredentialHash
 		request := row.RequestID
 		if !job.Recovery {
@@ -44,11 +46,14 @@ func (s *Store) AutomaticDispatchWork(ctx context.Context) ([]AutomaticDispatchW
 }
 
 func (s *Store) ReserveAutomaticDispatch(ctx context.Context, job AutomaticDispatchWork) (*Dispatch, error) {
-	return s.reserveDispatch(ctx, job.Actor, job.Input, keyedDispatchPrefix, &job.Target)
+	if job.policyVersion <= 0 {
+		return nil, nil
+	}
+	return s.reserveDispatch(ctx, job.Actor, job.Input, keyedDispatchPrefix, &job.Target, job.policyVersion)
 }
 
 func (s *Store) AutomaticDispatchPermitted(ctx context.Context, actor Actor, target DispatchBinding) (bool, error) {
-	return sqlite.AutomaticRunnerPermitted(ctx, s.db, actor.ID, actor.credentialHash, target, s.now().UnixMilli())
+	return sqlite.AutomaticRunnerPermitted(ctx, s.db, actor.ID, actor.credentialHash, target, 0, s.now().UnixMilli())
 }
 
 func (s *Store) AutoDispatchPolicy(ctx context.Context, owner Actor, project string) (AutoDispatchPolicy, error) {

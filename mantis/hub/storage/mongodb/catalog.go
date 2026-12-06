@@ -165,7 +165,7 @@ func (s *Store) CreateRuntimeProjectWithReceipt(ctx context.Context, key storage
 		(cmd.Project.UnblockOn != "done" && cmd.Project.UnblockOn != "review") {
 		return empty, fault("VALIDATION", "Supply a valid project and dependency policy.")
 	}
-	return runTenantMutation(ctx, s, tenantWriteScope(key.Tenant), cmd.RequestID, func(ctx context.Context) (storage.RuntimeProject, error) {
+	return runCredentialMutation(ctx, s, tenantWriteScope(key.Tenant), cmd.RequestID, "", func(ctx context.Context) (storage.RuntimeProject, error) {
 		actor, err := s.fenceActor(ctx, key.Tenant, key.Project, credential)
 		if err != nil {
 			return storage.RuntimeProject{}, err

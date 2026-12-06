@@ -7040,3 +7040,19 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 批次标记只保存在首条事件的 BSON 封装。事件列表仍使用原事件形状，原有无标记事件继续可读。对账只读查询首条原事件，后续写入继续有效。领单路径中的内联回收仍随领单事务执行。真库故障见 `TestMongoLiveReconciliation/background_expiry_batches_survive_commit_reply_loss`。
 
 同一 Hub 二进制的四库本地合同合计通过 28 项，0 失败、0 跳过。SHA-256 为 `e07849edb41439b1ebf9c7a49d78b63930b004ee6f52d123160f8cd3358d3ba0`。197 项 Hub Go 竞态用例通过。ScyllaDB 另通过接手后确认租约回收及另一项目继续执行过期扫描的真库用例。
+
+## MongoDB 项目仓库与分支设置断连复验
+
+2026-12-06（北京时间）。MongoDB 8.0.32，同机三成员 TLS 副本集，BSON 030。双客户端以多数派事务应答故障复验带请求 ID 的四类配置写入。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| 项目已成功创建，对端随后绑定仓库 | 恢复原项目及依赖策略，保留后续仓库。 |
+| 仓库绑定已提交，对端随后绑定另一仓库 | 恢复原仓库标识及 Git 坐标，两条绑定均保留。 |
+| 分支清单已提交，对端发布新的默认分支及版本 | 恢复原清单、默认分支及版本。当前清单保留更新后的默认分支及删除结果。 |
+| 分支授权已提交，对端撤销授权 | Owner 读回原版本。Agent 仍无法读取已撤销的分支，当前授权版本保持有效。 |
+| 仓库绑定与清单发布分别在提交前遭拒绝 | 返回 `COMMIT_UNKNOWN`，两项均无未提交结果或事件。按原参数显式重试后各写入一次。 |
+
+对账只读检查当前 Owner 权限和原请求回执。真库验证四项提交后应答丢失在旧版本均返回 `COMMIT_UNKNOWN`，新版本通过全部五个场景。证据见 `TestMongoLiveReconciliation/project_and_repository_writes_survive_commit_reply_loss`。
+
+同一 Hub 二进制的四库本地合同合计通过 28 项，0 失败、0 跳过。SHA-256 为 `085239a0ba9e6e0793790feaf1a8fddacf2d0c3058d6e153bab049b7ee081856`。197 项 Hub Go 竞态用例通过。ScyllaDB 另通过分支授权并发替换和权限边界复验。

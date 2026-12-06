@@ -79,7 +79,7 @@ func (s *Store) PublishRuntimeBranchObservation(ctx context.Context, ref storage
 		return empty, err
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), in.RequestID, func(ctx context.Context) (storage.RuntimeBranchInventory, error) {
+	return runTenantMutationWithReceipt(ctx, s, keyForProject(ref.ProjectKey), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.RuntimeBranchInventory, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
@@ -98,6 +98,9 @@ func (s *Store) PublishRuntimeBranchObservation(ctx context.Context, ref storage
 				out, err := storage.MatchBranchInventoryReceipt(saved, ref.RepositoryID)
 				return out.Inventory, err
 			}
+		}
+		if recoveryOnly {
+			return empty, errMutationReceiptUnconfirmed
 		}
 		current, err := s.readRepositoryBranchInventory(ctx, id)
 		if err != nil {

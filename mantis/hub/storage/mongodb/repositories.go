@@ -56,11 +56,7 @@ func (s *Store) ApplyRuntimeRepositoryLink(ctx context.Context, key storage.Proj
 		!identifier.MatchString(binding.ID) || !repoidentity.OpenSpecRoot(binding.OpenSpecRoot) || !canonicalRemote(binding.Remote) {
 		return empty, fault("VALIDATION", "Supply valid repository binding coordinates and a canonical Git remote.")
 	}
-	recoveryKey := cmd.RequestID
-	if recoveryKey == "" {
-		recoveryKey = binding.ID
-	}
-	return runTenantMutation(ctx, s, keyForProject(key), recoveryKey, func(ctx context.Context) (storage.RuntimeRepository, error) {
+	return runCredentialMutation(ctx, s, keyForProject(key), cmd.RequestID, binding.ID, func(ctx context.Context) (storage.RuntimeRepository, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
 			return empty, err

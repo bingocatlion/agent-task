@@ -176,7 +176,7 @@ func prepareMongoStage(image storage.RuntimeArchive) (mongoStagePlan, error) {
 	plan.upgrades = append(plan.upgrades, taskReceipts, legacyRules, mongoStageRegistrations(image))
 	for _, project := range []func(storage.RuntimeArchive) (mongoStageProjection, error){
 		mongoStageCredentialReceipts, mongoStageCheckpoints, mongoStageProvenance, mongoStageWritebackReceipts, mongoStageChecklistImportReceipts,
-		mongoStageProvisioningReceipts, mongoStageRuleProjectEditReceipts, mongoStageRunnerSettingsReceipts, mongoStageGraphBuildReceipts, mongoStagePlanControlReceipts, mongoStageRecoveryPreparationReceipts, mongoStageProjectClocks,
+		mongoStageProvisioningReceipts, mongoStageRuleProjectEditReceipts, mongoStageRunnerSettingsReceipts, mongoStageIdentityPresenceReceipts, mongoStageGraphBuildReceipts, mongoStagePlanControlReceipts, mongoStageRecoveryPreparationReceipts, mongoStageProjectClocks,
 		mongoStageGrantEpochs, mongoStageDocumentReceipts, mongoStageMemoryReceipts, mongoStageMemoryFileReceipts,
 		mongoStageKnowledgeRetentionReceipts, mongoStageModernRules, mongoStageRepositoryRefs, mongoStageRunner,
 	} {

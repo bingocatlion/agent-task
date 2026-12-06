@@ -90,6 +90,7 @@ func (archive RuntimeArchive) CutoverProjection(observed time.Time, keys *storag
 			image.CredentialLifecycle = append(image.CredentialLifecycle, receipt)
 		}
 	}
+	image.PresenceReceipts = archive.PresenceReceipts
 	image.ChecklistReceipts = archive.ChecklistReceipts
 	image.ProvisionReceipts = archive.ProvisionReceipts
 	image.RuleEditReceipts = archive.RuleEditReceipts

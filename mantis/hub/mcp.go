@@ -167,7 +167,7 @@ func registerHubTools(s *Store) *mcpRegistry {
 	registerHubSession(srv.server, mcpHubSession{instructions: hubInstructions, readRules: s.readPromptRules,
 		readResume: s.readMCPResumeContext, rulesResource: s.mcpRulesResource})
 	registerCollaborationTools(srv, s)
-	tool(srv, readerTool, "whoami", "Return the current Hub identity.", s.ReportIdentity)
+	tool(srv, readerTool, "whoami", "Return the current Hub identity. Supply request_id with machine or model to retry a presence update safely.", s.reportIdentityInput)
 	tool(srv, ownerTool, "import_openspec_checklist", "Import one parsed tasks.md checklist. Reuse request_id after a lost response.", s.Import)
 	tool(srv, ownerTool, "preview_openspec", "Stage an OpenSpec bundle without publishing tasks.", s.PreviewPlanBundle)
 	tool(srv, ownerTool, "apply_openspec", "Publish an inspected OpenSpec bundle using its manifest fingerprint.", s.ApplyPlanBundle)

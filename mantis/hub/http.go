@@ -125,7 +125,7 @@ func (a *httpAPI) restRoutes() *http.ServeMux {
 	m.HandleFunc("GET "+APIPrefix+"/whoami", readResponse(func(ctx context.Context, actor Actor, _ *http.Request) (IdentityReport, error) {
 		return s.ReportIdentity(ctx, actor, PresenceInput{})
 	}))
-	m.HandleFunc("POST "+APIPrefix+"/whoami", action(s.ReportIdentity))
+	m.HandleFunc("POST "+APIPrefix+"/whoami", action(s.reportIdentityInput))
 	m.HandleFunc("POST "+APIPrefix+"/agents/{id}/rotate", read(func(ctx context.Context, a Actor, r *http.Request) (IssuedAgent, error) {
 		return s.rotateAgent(ctx, a, r.PathValue("id"), r.URL.Query().Get("request_id"))
 	}))

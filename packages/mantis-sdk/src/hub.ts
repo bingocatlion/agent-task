@@ -25,6 +25,14 @@ export interface HubIdentity {
   active_claims?: HubLeaseReference[];
   rule_versions?: { slug: string; version: number }[];
 }
+export interface HubPresenceUpdate {
+  request_id: string;
+  machine?: string;
+  model?: string;
+}
+export interface HubPresenceReceipt extends HubPresenceUpdate {
+  reported_at: string;
+}
 export interface HubLeaseReference {
   task_id: string;
   attempt: number;
@@ -572,6 +580,10 @@ export function createHubApi(http: HttpClient) {
       http.json<HubCapabilities>(`${api}/capabilities`, options),
     whoami: (options?: CallOptions) =>
       http.json<HubIdentity>(`${api}/whoami`, options),
+    reportPresence: (input: HubPresenceUpdate, options?: CallOptions) =>
+      http.json<HubIdentity & { presence_receipt: HubPresenceReceipt }>(`${api}/whoami`, {
+        ...options, method: "POST", json: input,
+      }),
     projects: (options?: CallOptions) =>
       http.json<HubProject[]>(`${api}/projects`, options),
     createProject: (input: HubProject, requestId?: string) =>

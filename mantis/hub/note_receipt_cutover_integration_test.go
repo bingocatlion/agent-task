@@ -199,6 +199,19 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if _, err := live.CreateProject(ctx, owner, Project{ID: "demo"}); err != nil {
 		t.Fatal(err)
 	}
+	presenceAgent, err := live.CreateAgent(ctx, owner, AgentInput{Project: "demo", Name: "Presence reporter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	presenceActor, err := live.Authenticate(ctx, presenceAgent.Token, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstPresence := IdentityInput{PresenceInput: PresenceInput{Machine: "sqlite-first", Model: "original"}, RequestID: "sqlite-presence"}
+	sourcePresence, err := live.reportIdentityInput(ctx, presenceActor, firstPresence)
+	if err != nil || sourcePresence.PresenceReceipt == nil {
+		t.Fatalf("SQLite presence did not record an original receipt: %v", err)
+	}
 	sourceLink := RepositoryInput{Project: "demo", Remote: "https://fixture.invalid/team/source.git", RequestID: "source-repository-link"}
 	sourceBinding, err := live.LinkRepository(ctx, owner, sourceLink)
 	if err != nil {
@@ -446,6 +459,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["registration_claim_receipts"] != 2 {
 		t.Fatalf("missing imported registration claim receipt: %v", stage.Copied["registration_claim_receipts"])
 	}
+	if stage.Copied["identity_presence_receipts"] != 1 {
+		t.Fatalf("missing imported presence receipt: %v", stage.Copied["identity_presence_receipts"])
+	}
 	if stage.Copied["credential_renewal_receipts"] != 1 {
 		t.Fatalf("missing imported credential renewal receipt: %v", stage.Copied["credential_renewal_receipts"])
 	}
@@ -515,6 +531,19 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	pgOwner, err := runtime.authenticate(ctx, ownerToken)
 	if err != nil {
 		t.Fatal(err)
+	}
+	pgPresenceActor, err := runtime.authenticate(ctx, presenceAgent.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativePresenceInput := IdentityInput{PresenceInput: PresenceInput{Machine: "postgres-latest", Model: "newer"}, RequestID: "postgres-presence"}
+	nativePresence, err := runtime.reportIdentityInput(ctx, pgPresenceActor, nativePresenceInput)
+	if err != nil || nativePresence.PresenceReceipt == nil {
+		t.Fatalf("expected a native PostgreSQL presence receipt: %v", err)
+	}
+	replayedPresence, err := runtime.reportIdentityInput(ctx, pgPresenceActor, firstPresence)
+	if err != nil || !reflect.DeepEqual(replayedPresence.PresenceReceipt, sourcePresence.PresenceReceipt) {
+		t.Fatalf("PostgreSQL changed the SQLite presence receipt: %v", err)
 	}
 	runnerKey := runtime.projectKey("demo")
 	if prior, err := schema.PutRunnerBinding(ctx, runnerKey, ownerToken, sourceRunner); err != nil || prior != sourceRunnerResult {
@@ -1261,6 +1290,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if returned.Copied["runner_terminal_receipts"] != 3 {
 		t.Fatalf("expected both original SQLite receipts and native PostgreSQL digest in the return: %v", returned.Copied)
 	}
+	if returned.Copied["identity_presence_receipts"] != 2 {
+		t.Fatalf("expected original and native presence receipts in the return: %v", returned.Copied["identity_presence_receipts"])
+	}
 	path := filepath.Join(destination, snapshotDatabase)
 	if _, err := SealPostgresReturn(ctx, schema, returned.PostgresReturn, path, ownerToken, keys); err != nil {
 		t.Fatal(err)
@@ -1282,6 +1314,25 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	returnedPresenceActor, err := restored.Authenticate(ctx, presenceAgent.Token, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		input IdentityInput
+		want  *storage.IdentityPresenceReceipt
+	}{{firstPresence, sourcePresence.PresenceReceipt}, {nativePresenceInput, nativePresence.PresenceReceipt}} {
+		actual, err := restored.reportIdentityInput(ctx, returnedPresenceActor, item.input)
+		if err != nil || !reflect.DeepEqual(actual.PresenceReceipt, item.want) {
+			t.Fatalf("returned SQLite changed a presence receipt: %v", err)
+		}
+	}
+	var restoredMachine, restoredModel string
+	if err := restored.db.QueryRowContext(ctx, `SELECT machine,model FROM agents WHERE id=?`, presenceAgent.ID).Scan(&restoredMachine, &restoredModel); err != nil ||
+		restoredMachine != nativePresenceInput.Machine || restoredModel != nativePresenceInput.Model {
+		t.Fatalf("replaying original presence changed the latest metadata: %s %s (%v)", restoredMachine, restoredModel, err)
+	}
+	t.Log("Both presence receipts survived the SQLite and PostgreSQL round trip while preserving the latest metadata")
 	for _, fixture := range []planControlCutoverFixture{sourcePlanControl, nativePlanControl} {
 		stage, err := restored.StartPlanStage(ctx, restoredOwner, fixture.start)
 		if err != nil || stage != fixture.stage {

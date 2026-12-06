@@ -20,6 +20,16 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	_, keys := testGraphStorage(t)
 	source.contentKeys, peer.contentKeys = keys, keys
 	f := seedArchiveKnowledge(t, source)
+	presence := storage.IdentityPresenceCommand{RuntimePresence: storage.RuntimePresence{Machine: "scylla-original", Model: "fixture-model"},
+		RequestID: "move-identity-presence"}
+	originalPresence, err := source.ReportRuntimeIdentityPresence(ctx, f.key, testAgentBearer, presence)
+	if err != nil || originalPresence.RequestID != presence.RequestID {
+		t.Fatalf("source presence did not record a receipt: %v", err)
+	}
+	newerPresence := storage.IdentityPresenceCommand{RuntimePresence: storage.RuntimePresence{Machine: "scylla-latest"}, RequestID: "move-latest-presence"}
+	if _, err := peer.ReportRuntimeIdentityPresence(ctx, f.key, testAgentBearer, newerPresence); err != nil {
+		t.Fatal(err)
+	}
 	const rebuildRequest = "move-memory-search-rebuild"
 	originalIndex, err := source.RebuildRuntimeMemorySearchWithReceipt(ctx, f.key, testOwnerBearer, rebuildRequest)
 	if err != nil || originalIndex.Indexed == 0 {
@@ -305,7 +315,7 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 		"plan_documents": 2, "memory_entries": 9, "memory_tombstones": 1, "memory_file_pins": 1,
 		"memory_file_conflicts": 2, "scylla_knowledge_receipts": 12, "agent_token_activity": 1, "provisioning_receipts": 4,
 		"agent_enrollments": 4, "agent_registrations": 2, "scylla_registration_receipts": 4,
-		"rule_project_edit_receipts": 5, "rule_catalog_receipts": 2, "legacy_rule_publish_receipts": 1,
+		"rule_project_edit_receipts": 5, "rule_catalog_receipts": 2, "legacy_rule_publish_receipts": 1, "identity_presence_receipts": 2,
 	} {
 		if got := stage.Copied[table]; got != expected {
 			t.Fatalf("staged %s = %d, want %d", table, got, expected)
@@ -338,6 +348,14 @@ func TestLiveScyllaPostgresTransfersProtectedKnowledge(t *testing.T) {
 	if _, err := target.ActivateScyllaCutover(ctx, proof, testOwnerBearer); err != nil {
 		t.Fatal(err)
 	}
+	gotPresence, err := target.ReportRuntimeIdentityPresence(ctx, f.key, testAgentBearer, presence)
+	assertSourceReplay(t, "presence metadata", gotPresence, originalPresence, err)
+	var latestMachine string
+	if err := query.QueryRow(ctx, `SELECT machine FROM mantis.agent_presence WHERE tenant_id=$1 AND agent_id='agent'`, f.key.Tenant).
+		Scan(&latestMachine); err != nil || latestMachine != newerPresence.Machine {
+		t.Fatalf("presence replay changed the migrated metadata: %q (%v)", latestMachine, err)
+	}
+	t.Log("ScyllaDB preserved the original presence receipt and the latest machine after PostgreSQL activation")
 	gotProject, err := target.CreateRuntimeProjectWithReceipt(ctx, provisioned, testOwnerBearer, provision)
 	assertSourceReplay(t, "project creation", gotProject, originalProject, err)
 	unusedInvite.Code = "fixture-new-code-must-not-replace-migrated-invitation"

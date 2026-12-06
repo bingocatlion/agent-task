@@ -893,6 +893,9 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     await api(source, '/projects', owner, {id: readyProject, deps_unblock_on: 'done'})
     const workerDraft = {project: readyProject, name: 'Existing migration worker', scope: 'write', request_id: 'mongo-original-agent'}
     const worker = await api(source, '/agents', owner, workerDraft)
+    const firstPresence = {machine: 'mongo-original', model: 'source-model', request_id: 'mongo-original-presence'}
+    const sourcePresence = (await api(source, '/whoami', worker.token, firstPresence)).presence_receipt
+    assert.equal(sourcePresence?.request_id, firstPresence.request_id)
     const reviewProject = 'migrated-review-scope'
     const provisioningProject = {id: reviewProject, request_id: previousActivationHub ? undefined : 'mongo-project-original'}
     const projectOriginal = await api(source, '/projects', owner, provisioningProject)
@@ -1393,6 +1396,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(stage.copied.graph_publication_receipts, 3)
     assert.equal(graphObjectFiles(readyEnv.MANTIS_GRAPH_BLOB_DIR).length, 3)
     assert.equal(stage.copied.agent_presence, 1)
+    assert.equal(stage.copied.identity_presence_receipts, 1)
     assert.equal(sql('SELECT extract(epoch FROM last_heartbeat_at)::bigint FROM mantis.agent_presence'), '0')
     assert.deepEqual(Object.fromEntries(Object.entries(stage.copied).filter(([name]) =>
       ['rule_sets', 'rule_file_versions', 'rule_set_releases', 'rule_set_release_files', 'project_rule_sets',
@@ -1764,6 +1768,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const migratedRegistrationHistory = await verifyRegistrationCutover(freshHub, owner, worker, readyProject, registration)
     await verifyGraphCutover(freshHub, owner, worker, refs)
     const refTarget = await verifyRepositoryRefCutover(freshHub, owner, worker, retired.token, refs)
+    const nativePresence = {machine: 'postgres-newer', model: 'target-model', request_id: 'postgres-newer-presence'}
+    await api(freshHub, '/whoami', worker.token, nativePresence)
+    assert.deepEqual((await api(freshHub, '/whoami', worker.token, firstPresence)).presence_receipt, sourcePresence)
+    const currentPresence = (await api(freshHub, `/projects/${readyProject}/agents`, owner)).find(agent => agent.agent_id === worker.agent_id)
+    assert.equal(currentPresence.machine, nativePresence.machine)
+    assert.equal(currentPresence.model, nativePresence.model)
+    console.log('MongoDB presence receipt survived PostgreSQL activation without replacing newer metadata')
     const reviewGraph = await api(freshHub, refs.pendingGraph.path, owner, refs.pendingGraph.input)
     assert.equal(reviewGraph.current_for_branch, true)
     assert.deepEqual((await queryCutoverGraph(freshHub, worker.token, refs, 'branch', {branch: 'review'})).nodes.map(node => node.name), ['Entry', 'Review'])
@@ -2947,6 +2958,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(returnedControlReceipts.copied.credential_renewal_receipts, 1)
     assert.equal(returnedControlReceipts.copied.writeback_receipts, 2)
     assert.equal(returnedControlReceipts.copied.task_recovery_preparation_receipts, 2)
+    assert.equal(returnedControlReceipts.copied.identity_presence_receipts, 2)
     const newReceiptCount = Object.values(returnedControlReceipts.copied).reduce((sum, count) => sum + count, 0)
     assert.equal((returnedControlReceipts.deferred.command_receipts ?? 0) + newReceiptCount, returnedRunner.deferred.command_receipts)
     assert.deepEqual(JSON.parse(execFileSync(binary, stageReturnControlReceipts, returnTargetOptions)), returnedControlReceipts)

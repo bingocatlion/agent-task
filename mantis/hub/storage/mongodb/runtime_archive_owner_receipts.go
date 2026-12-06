@@ -19,7 +19,7 @@ func (rows *mongoArchiveRows) projectControlReceiptRows(ctx context.Context, rec
 		}
 		row := records[key]
 		_, agentKnown := rows.agents[agentID{Tenant: rows.tenant, Actor: key.Principal}]
-		forKnownAgent := agentKnown && (key.Kind == storage.RuleOverrideWriteKind || key.Kind == storage.TaskRecoveryPreparationKind)
+		forKnownAgent := agentKnown && (key.Kind == storage.RuleOverrideWriteKind || key.Kind == storage.TaskRecoveryPreparationKind || key.Kind == storage.IdentityPresenceReceiptKind)
 		if _, found := rows.projects[key.Scope]; !found || row.Count != 1 || (key.Principal != "@owner" && !forKnownAgent) {
 			return nil, errors.New("MongoDB archive control receipt has invalid coordinates")
 		}

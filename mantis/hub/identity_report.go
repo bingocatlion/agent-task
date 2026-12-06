@@ -24,8 +24,48 @@ type RuleVersionReference = storage.RuleVersionReference
 // IdentityReport extends the published whoami fields with recovery context.
 type IdentityReport struct {
 	Actor
-	ActiveClaims []LeaseReference       `json:"active_claims,omitempty"`
-	RuleVersions []RuleVersionReference `json:"rule_versions,omitempty"`
+	ActiveClaims    []LeaseReference                 `json:"active_claims,omitempty"`
+	RuleVersions    []RuleVersionReference           `json:"rule_versions,omitempty"`
+	PresenceReceipt *storage.IdentityPresenceReceipt `json:"presence_receipt,omitempty"`
+}
+
+type IdentityInput struct {
+	PresenceInput
+	RequestID string `json:"request_id,omitempty"`
+}
+
+func (in IdentityInput) command() storage.IdentityPresenceCommand {
+	return storage.IdentityPresenceCommand{RuntimePresence: storage.RuntimePresence(in.PresenceInput), RequestID: in.RequestID}
+}
+
+func (s *Store) reportIdentityInput(ctx context.Context, actor Actor, in IdentityInput) (IdentityReport, error) {
+	if in.RequestID == "" {
+		return s.ReportIdentity(ctx, actor, in.PresenceInput)
+	}
+	command := in.command()
+	if err := command.Validate(); err != nil {
+		return IdentityReport{}, err
+	}
+	if actor.Owner || actor.credentialPolicy != "" {
+		return IdentityReport{}, credentialPermissionDenied()
+	}
+	key := command.Key(actor.Project, actor.ID)
+	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (IdentityReport, error) {
+		now := s.now().UTC()
+		if err := requireActive(ctx, tx, actor, now.UnixMilli()); err != nil {
+			return IdentityReport{}, err
+		}
+		receipt, err := command.Record(ctx, key, sqlite.Receipts(tx), now, func() error {
+			if err := sqlite.ObserveCredential(ctx, tx, actor.credentialHash, now.UnixMilli()); err != nil {
+				return err
+			}
+			return sqlite.UpdateAgentPresence(ctx, tx, actor.ID, command.RuntimePresence)
+		})
+		if err != nil {
+			return IdentityReport{}, err
+		}
+		return readIdentityRecovery(ctx, tx, IdentityReport{Actor: actor, PresenceReceipt: &receipt}, now.UnixMilli())
+	})
 }
 
 // ReportIdentity reads the caller's active claims and effective rule versions.

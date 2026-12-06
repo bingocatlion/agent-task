@@ -181,7 +181,7 @@ func (s *PostgresRuntime) registerKnowledgeOperations(rest *http.ServeMux, regis
 }
 
 func (s *PostgresRuntime) registerTaskTools(registry *mcpRegistry) {
-	tool(registry, readerTool, "whoami", "Return the current Hub identity.", s.reportIdentity)
+	tool(registry, readerTool, "whoami", "Return the current Hub identity. Supply request_id with machine or model to retry a presence update safely.", s.reportIdentityInput)
 	tool(registry, ownerTool, "create_project", "Create a Hub project with its prerequisite policy.", s.createProject)
 	tool(registry, ownerTool, "import_openspec_checklist", "Import one parsed tasks.md checklist. Reuse request_id after a lost response.", s.importPlan)
 	tool(registry, readerTool, "list_projects", "List projects visible to the current identity.", func(ctx context.Context, actor Actor, _ empty) ([]Project, error) {
@@ -233,7 +233,7 @@ func (s *PostgresRuntime) registerTaskRoutes(rest *http.ServeMux, registry *mcpR
 	rest.HandleFunc("GET "+APIPrefix+"/whoami", readResponse(func(ctx context.Context, actor Actor, _ *http.Request) (IdentityReport, error) {
 		return s.reportIdentity(ctx, actor, PresenceInput{})
 	}))
-	rest.HandleFunc("POST "+APIPrefix+"/whoami", action(s.reportIdentity))
+	rest.HandleFunc("POST "+APIPrefix+"/whoami", action(s.reportIdentityInput))
 	rest.HandleFunc("GET "+APIPrefix+"/capabilities", readResponse(func(ctx context.Context, actor Actor, _ *http.Request) (Capabilities, error) {
 		capabilities, err := registry.capabilities(ctx, actor)
 		if s.independentCredentials() != nil && actor.Owner {

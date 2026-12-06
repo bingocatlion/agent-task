@@ -68,6 +68,7 @@
   - 检查点保存已接入统一回执。SQLite 完成取消后的恢复，PostgreSQL SQL 040 验证失败回滚、旧租约拒绝新写入和跨库往返。见 [检查点回执验收](acceptance.md#任务检查点回执)。
   - 显式心跳与进度已接入统一回执。SQLite 验证跨节流窗口重放，PostgreSQL SQL 041 验证租约、在线状态和进度笔记回滚及双向切换。见 [心跳回执验收](acceptance.md#心跳与进度回执)。
   - SQLite 和 PostgreSQL 通用任务写入可在提交应答丢失后读取原回执。双连接池复验先回滚、先提交且后续编辑已完成、同键异参和 Agent 撤权。见 [通用任务写入断连对账](acceptance.md#sqlite-与-postgresql-通用任务写入断连对账)。
+  - Agent 机器与模型上报通过稳定请求 ID 保存首次确认。REST、MCP 和两个 SDK 可复用原请求 ID，重放保留后续机器和模型。见 [身份上报回执](acceptance.md#agent-身份上报回执)。
   - Agent 注册审批已接入统一回执，验证提交后断连、异参冲突、状态和事件回滚及双向切换。见 [注册审批回执](acceptance.md#agent-注册审批回执)。
   - 注册申请提交已接入回执，验证原证明对账、错误证明拒绝、一次性消费、PostgreSQL 并发回滚和回执双向切换。见 [注册申请提交回执](acceptance.md#agent-注册申请提交回执)。
   - Agent 领证已接入加密回执。覆盖提交后断连、登记到期和轮换宽限拒绝、PostgreSQL 回滚、回执双向切换及撤销后拒绝。见 [Agent 注册领证回执](acceptance.md#agent-注册领证回执)。
@@ -146,6 +147,7 @@
   - SQLite SQL 058 在任务、派发与出站项的同一次提交固定策略代次。平台创建前复核代次，保留既有运行的对账。见 [SQLite 自动派发策略代次复验](acceptance.md#sqlite-自动派发策略代次复验)。
   - 直连 Runner 终态、结果笔记、任务待审状态、项目事件及原回执在同一提交生效。拒绝回执写入时全部回滚。见 [独立 Hub 直连 Runner 终态回执](acceptance.md#独立-hub-直连-runner-终态回执)。
   - SQLite SQL 059 验证直连进度标记与运行关联或续租在同一事务，拒绝标记时同步回滚。待确认提交按兼容规则保留一次阻塞证据。见 [直连 Runner 进度对账](acceptance.md#sqlite-sql-059-直连-runner-进度对账)。
+  - Agent 身份上报将机器、模型与首次回执一起提交。SQLite 注入回执保存失败验证回滚，ScyllaDB 注入 CQL 提交应答丢失验证从后续租户根取回原回执。见 [身份上报回执](acceptance.md#agent-身份上报回执)。
   - SQLite、PostgreSQL 和 MongoDB 真库验证出站租约与原派发保持关联。对账校验原凭证的有效期、当前任务与 Agent 权限，确认原释放时保留后继租约和任务占用。见 [三库 Runner 出站租约断连复验](acceptance.md#三库-runner-出站租约断连复验)。
   - Runner 的非终态进度与适用的原任务续租使用同一 ScyllaDB 租户根发布。进度对账只读取原状态标记。终态结算继续原任务送审并产生一条交接事件。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - CLI 断链复验核对预览建立与暂存文件清理同事务。正式发布包含任务、文档、项目事件和原发布结果，断连重放只保留一个计划版本和一条发布事件。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。

@@ -202,6 +202,15 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 		case runtimeEnrollmentFamily, registrationFamily, registrationIndexFamily, storage.DirectEnrollmentKind,
 			storage.RegistrationSubmissionKind, storage.RegistrationDecisionKind, storage.RegistrationClaimKind:
 			registrationRecords[key] = body
+		case storage.IdentityPresenceReceiptKind:
+			project, rest, _ := strings.Cut(coordinate, "/")
+			agent, request, _ := strings.Cut(rest, "/")
+			receipt, err := decodeArchiveValue[storage.Receipt](body)
+			key := storage.CommandKey{Project: project, Principal: agent, Kind: family, RequestID: request}
+			if err != nil || projects[project] == nil || storage.ValidateIdentityPresenceReceipt(key, receipt) != nil {
+				return empty, ErrNodeIntegrity
+			}
+			out.PresenceReceipts = append(out.PresenceReceipts, storage.RuntimeArchiveReceipt{CommandKey: key, Receipt: receipt})
 		case storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
 			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.AgentDeactivationKind:
 			project, request, _ := strings.Cut(coordinate, "/")

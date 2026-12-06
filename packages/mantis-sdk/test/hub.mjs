@@ -390,3 +390,18 @@ test("reads exact memory revisions and preserves idempotent delete coordinates",
     ["/team/api/hub/v1/memory/delete", remove],
   ]);
 });
+
+test("presence updates reuse the original request ID and return the receipt", async () => {
+  const input = { request_id: "fixture-presence", machine: "workstation" };
+  const receipt = { ...input, reported_at: "2026-12-06T00:00:00Z" };
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      assert.equal(String(url), "https://example.test/api/hub/v1/whoami");
+      assert.equal(options.method, "POST");
+      assert.deepEqual(JSON.parse(options.body), input);
+      return new Response(JSON.stringify({ agent_id: "agent", name: "Agent", owner: false, presence_receipt: receipt }));
+    },
+  });
+  assert.deepEqual((await hub.reportPresence(input)).presence_receipt, receipt);
+});

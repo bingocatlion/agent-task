@@ -38,6 +38,23 @@ pub struct IdentityReport {
     pub rule_versions: Vec<RuleVersion>,
 }
 
+/// The submitted presence fields and the time of the first accepted update.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+pub struct PresenceReceipt {
+    pub request_id: String,
+    pub machine: Option<String>,
+    pub model: Option<String>,
+    pub reported_at: String,
+}
+
+/// The current Hub session and the receipt for a presence update.
+#[derive(Debug, Deserialize)]
+pub struct PresenceReport {
+    #[serde(flatten)]
+    pub report: IdentityReport,
+    pub presence_receipt: PresenceReceipt,
+}
+
 /// An authenticated heartbeat with optional routing metadata and progress.
 #[derive(Serialize)]
 pub struct LeaseProgress<'a> {
@@ -132,6 +149,20 @@ impl HubClient {
     /// Reports current claims and rule versions for this Agent.
     pub async fn identity_report(&self) -> Result<IdentityReport, Error> {
         self.get(&["whoami"]).await
+    }
+
+    /// Reuse the same request ID and metadata to recover the first receipt.
+    pub async fn identify_with_request_id(
+        &self,
+        machine: &str,
+        model: &str,
+        request_id: &str,
+    ) -> Result<PresenceReport, Error> {
+        self.post(
+            &["whoami"],
+            &serde_json::json!({ "machine": machine, "model": model, "request_id": request_id }),
+        )
+        .await
     }
 
     /// Claims the next task matching every label, subject to the project policy.
@@ -422,6 +453,34 @@ mod tests {
             .await
             .unwrap();
         server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn identity_update_sends_stable_request_and_decodes_its_receipt() {
+        let (base, server) = serve_once(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                r#"{"agent_id":"agent","name":"Fixture","owner":false,"presence_receipt":{"request_id":"presence-fixture","machine":"workstation","reported_at":"2026-12-06T00:00:00Z"}}"#,
+            ),
+            |line, _, body| {
+                assert_eq!(line, "POST /api/hub/v1/whoami HTTP/1.1");
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(body).unwrap(),
+                    serde_json::json!({"request_id":"presence-fixture","machine":"workstation","model":""}),
+                );
+            },
+        );
+        let client = HubClient::new(&base, "worker-fixture").unwrap();
+        let response = client
+            .identify_with_request_id("workstation", "", "presence-fixture")
+            .await
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(response.report.identity.agent_id, "agent");
+        assert_eq!(
+            response.presence_receipt.machine.as_deref(),
+            Some("workstation")
+        );
     }
 
     #[tokio::test]

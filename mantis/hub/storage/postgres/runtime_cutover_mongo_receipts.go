@@ -85,6 +85,10 @@ func mongoStageCredentialReceipts(image storage.RuntimeArchive) (mongoStageProje
 		oldDeferred: map[string]int64{"command_receipts": int64(len(rows))}}, nil
 }
 
+func mongoStageIdentityPresenceReceipts(image storage.RuntimeArchive) (mongoStageProjection, error) {
+	return mongoStageControlReceipts(image.Tenant, "identity_presence_receipts", image.PresenceReceipts, storage.ValidateIdentityPresenceReceipt)
+}
+
 func mongoStageWritebackReceipts(image storage.RuntimeArchive) (mongoStageProjection, error) {
 	receipts := image.Execution.Writebacks
 	table, err := runtimeStageWritebackReceipts(image.Tenant, "mongo_writeback_receipts", receipts)

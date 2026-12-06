@@ -71,6 +71,32 @@ func TestLiveScyllaTenantRecoversIdentityAfterHeadAdvances(t *testing.T) {
 	if err != nil || len(agents) != 1 || agents[0].Machine != newer.Machine || agents[0].Model != original.Model {
 		t.Fatalf("reconciliation overwrote the newer assignment or unrelated field: %+v (%v)", agents, err)
 	}
+
+	keyed := storage.IdentityPresenceCommand{RuntimePresence: original, RequestID: "keyed-identity"}
+	faults.failBefore = context.DeadlineExceeded
+	if out, err := writer.ReportRuntimeIdentityPresence(ctx, project, testAgentBearer, keyed); !errors.Is(err, ErrCommitUnknown) || out.RequestID != "" {
+		t.Fatalf("unpublished identity update was confirmed: %+v (%v)", out, err)
+	}
+	faults.interruptResult = func() error {
+		if _, err := peer.ReportRuntimeIdentityPresence(ctx, project, testAgentBearer,
+			storage.IdentityPresenceCommand{RuntimePresence: newer, RequestID: "later-keyed-identity"}); err != nil {
+			t.Fatal(err)
+		}
+		return context.DeadlineExceeded
+	}
+	confirmed, err := writer.ReportRuntimeIdentityPresence(ctx, project, testAgentBearer, keyed)
+	if err != nil || confirmed.RequestID != keyed.RequestID || confirmed.Machine != original.Machine {
+		t.Fatalf("could not confirm the original presence after later publication: %+v (%v)", confirmed, err)
+	}
+	replayed, err := peer.ReportRuntimeIdentityPresence(ctx, project, testAgentBearer, keyed)
+	if err != nil || replayed != confirmed {
+		t.Fatalf("peer changed the keyed presence receipt: %+v (%v)", replayed, err)
+	}
+	agents, err = peer.ListRuntimeAgents(ctx, project, testOwnerBearer)
+	if err != nil || len(agents) != 1 || agents[0].Machine != newer.Machine {
+		t.Fatalf("keyed recovery modified the later machine: %+v (%v)", agents, err)
+	}
+	t.Log("ScyllaDB recovered the keyed presence receipt after a newer machine report advanced the tenant root")
 }
 
 // TestLiveScyllaTenantDeniesIdentityAfterRevocation checks both recovery paths against current authority.

@@ -75,7 +75,7 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 			storage.CredentialIssuanceKind, storage.CredentialRotationKind, storage.CredentialRenewalKind,
 			storage.CredentialRevocationKind, storage.ProjectGrantKind, storage.AgentCreationKind, storage.ChecklistImportKind,
 			storage.ProjectCreationKind, storage.EnrollmentIssuanceKind,
-			storage.AgentDeactivationKind,
+			storage.AgentDeactivationKind, storage.IdentityPresenceReceiptKind,
 			storage.RuleBindingWriteKind, storage.RuleVariablesWriteKind, storage.RuleGrantWriteKind, storage.RuleOverrideWriteKind, storage.LegacyRuleBindingKind,
 			storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind, storage.RunnerSettledControlKind, storage.GraphPrepareKind, storage.GraphFailureKind, storage.PlanStageStartKind, storage.PlanConflictReviewKind, storage.TaskRecoveryPreparationKind,
 		}}}}},
@@ -113,7 +113,7 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 				return mongoReturnDataReceipt{}, err
 			}
 			counts[name]++
-		} else if storage.IsChecklistImportReceiptKind(id.Kind) || storage.IsProvisioningReceiptKind(id.Kind) || storage.IsRuleProjectEditReceipt(id.Kind) || storage.IsRunnerArchiveReceipt(id.Kind) || storage.IsGraphBuildReceipt(id.Kind) || storage.IsPlanControlReceipt(id.Kind) || id.Kind == storage.TaskRecoveryPreparationKind {
+		} else if storage.IsChecklistImportReceiptKind(id.Kind) || storage.IsProvisioningReceiptKind(id.Kind) || storage.IsRuleProjectEditReceipt(id.Kind) || storage.IsRunnerArchiveReceipt(id.Kind) || storage.IsGraphBuildReceipt(id.Kind) || storage.IsPlanControlReceipt(id.Kind) || id.Kind == storage.TaskRecoveryPreparationKind || id.Kind == storage.IdentityPresenceReceiptKind {
 			if _, found := rows.projects[id.Scope]; !found {
 				var project archivedMongoProject
 				if err := s.findMongoReturnReceiptReference(ctx, projectCollection, id.Scope, &project); err != nil {
@@ -157,6 +157,15 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 					return mongoReturnDataReceipt{}, err
 				}
 				counts["plan_control_receipts"]++
+			case id.Kind == storage.IdentityPresenceReceiptKind:
+				if err := storage.ValidateIdentityPresenceReceipt(item.CommandKey, item.Receipt); err != nil {
+					return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL presence receipt is inconsistent.")
+				}
+				var agent archivedMongoAgent
+				if err := s.findMongoReturnReceiptReference(ctx, agentCollection, agentID{Tenant: tenant, Actor: id.Principal}, &agent); err != nil {
+					return mongoReturnDataReceipt{}, err
+				}
+				counts["identity_presence_receipts"]++
 			case storage.IsGraphBuildReceipt(id.Kind):
 				build, err := storage.DecodeGraphBuildReceipt(item.CommandKey, item.Receipt)
 				if err != nil {

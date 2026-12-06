@@ -6783,3 +6783,22 @@ macOS arm64 Tauri Release 由同一源码构建。只读挂载 DMG 后复制到�
 macOS arm64、Linux arm64 和 Linux amd64 的独立安装包均通过全新启动、SQL 009 升级到 059、关闭后重启和篡改账本拒绝。Linux 运行在外网关闭的只读容器内，使用非 root 用户。macOS 另从 SQL 058 启动升级，58 条历史记录和 SQL 059 的校验和均正确，重启未重复迁移。SQL 057 到 058 的自动派发策略兼容用例在继续升级到 059 后仍通过。
 
 同一构建通过 SQLite 与 PostgreSQL 双 Hub 合同各 7 项、6 项真实 Runner 验收、两库切换和 188 项 Hub Go 竞态测试。
+
+## Agent 身份上报回执
+
+2026-12-06（北京时间）。Agent 通过 REST 或 MCP 的 `whoami` 写机器或模型时，可传入 `request_id`。按项目、Agent 和请求 ID 取回首次的 `presence_receipt`。回执包含原提交字段与首次接受时间。会话身份、活跃租约和规则使用当前授权重新读取。
+
+| 场景 | 结果 |
+| --- | --- |
+| 已提交，HTTP 应答丢失，另一 Hub 随后写入新机器和模型 | 原请求返回首次上报回执，当前配置仍为后一次上报。 |
+| 同请求 ID 改动机器或模型 | 返回 `CONFLICT`。 |
+| SQLite 拒绝插入对应回执 | 已在同一事务写入的机器和模型随事务回滚。 |
+| 已撤销的 Agent 凭证重放 | 返回 `UNAUTHORIZED`。 |
+| SQLite 与 PostgreSQL 双向切换 | 保留 SQLite 原回执、PostgreSQL 新回执及最新机器和模型。 |
+| ScyllaDB 切换 PostgreSQL | 接写后原回执可重放，最近的机器保持。 |
+
+TypeScript 使用 `hub.reportPresence`，Rust 使用 `identify_with_request_id`。两端各有请求序列化与原回执读取复验。
+
+MongoDB TLS 副本集迁移到 PostgreSQL 后取回原回执，保留后续机器及模型。回迁 MongoDB 时，原回执和 PostgreSQL 新增回执均进入目标暂存。ScyllaDB 注入 CQL 提交应答丢失后，从对端推进的新租户根取回原回执。
+
+SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的同机双 Hub 合同各通过 7 项。全部 189 项 Hub Go 竞态测试通过。两套 SDK 的单元与线协议测试通过。

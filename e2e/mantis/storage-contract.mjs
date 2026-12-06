@@ -396,9 +396,23 @@ try {
     assert.equal(conflict.code, 'CONFLICT');
     const page = await at(1)('/projects/' + project + '/events?after=0');
     assert.equal(page.items.filter(item => item.kind === 'task_claimed').length, 1);
+
+    const presence = { machine: 'contract-original', model: 'first-model', request_id: 'original-presence' };
+    const published = await dropCommittedResponse('/whoami', a.token, presence);
+    assert.equal(published.presence_receipt?.request_id, presence.request_id);
+    assert.equal(published.presence_receipt.machine, presence.machine);
+    assert.ok(Number.isFinite(Date.parse(published.presence_receipt.reported_at)));
+    await at(1, a.token)('/whoami', { machine: 'contract-newer', model: 'newer-model', request_id: 'newer-presence' });
+    const recovered = await at(0, a.token)('/whoami', presence);
+    assert.deepEqual(recovered.presence_receipt, published.presence_receipt);
+    assert.equal((await at(0, a.token)('/whoami', { ...presence, model: 'different' }, 409)).code, 'CONFLICT');
+    const current = (await at(1)('/projects/' + project + '/agents')).find(agent => agent.agent_id === a.agent_id);
+    assert.equal(current.machine, 'contract-newer');
+    assert.equal(current.model, 'newer-model');
     await at(0)('/agents/' + a.agent_id, undefined, 200, 'DELETE');
     const revoked = await at(1, a.token)('/tasks/claim', input, 401);
     assert.equal(revoked.code, 'UNAUTHORIZED');
+    assert.equal((await at(1, a.token)('/whoami', presence, 401)).code, 'UNAUTHORIZED');
   });
 
   await runCase('read-only and cross-project authorization', async () => {

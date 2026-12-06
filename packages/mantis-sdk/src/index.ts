@@ -83,6 +83,8 @@ export type {
   HubMemoryWrite,
   HubPlan,
   HubPrepareTaskResumeInput,
+  HubPresenceReceipt,
+  HubPresenceUpdate,
   HubProject,
   HubProjectDispatch,
   HubQueueInput,

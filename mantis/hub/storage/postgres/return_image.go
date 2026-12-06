@@ -19,6 +19,7 @@ const returnProjectGrantReceiptPredicate = "kind='" + storage.ProjectGrantKind +
 const returnCredentialRotationReceiptPredicate = "kind='" + storage.CredentialRotationKind + "'"
 const returnCredentialIssuanceReceiptPredicate = "kind='" + storage.CredentialIssuanceKind + "'"
 const returnAgentCreationReceiptPredicate = "kind='" + storage.AgentCreationKind + "'"
+const returnIdentityPresenceReceiptPredicate = "kind='" + storage.IdentityPresenceReceiptKind + "'"
 const returnAgentDeactivationReceiptPredicate = "kind='" + storage.AgentDeactivationKind + "'"
 const returnChecklistImportReceiptPredicate = "(kind='" + storage.ChecklistImportKind + "' OR kind LIKE '" + storage.ChecklistImportPartPrefix + "%')"
 const returnProvisioningReceiptPredicate = "kind IN ('" + storage.ProjectCreationKind + "','" + storage.EnrollmentIssuanceKind + "')"
@@ -171,6 +172,13 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 		returnRawCommandReceipts(tx, tenant, "checklist_import_receipts", returnChecklistImportReceiptPredicate),
 		returnRawCommandReceipts(tx, tenant, "provisioning_receipts", returnProvisioningReceiptPredicate),
 		returnRawCommandReceipts(tx, tenant, "rule_project_edit_receipts", returnRuleProjectEditReceiptPredicate))
+	var hasIdentityPresenceReceipts bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.command_receipts WHERE tenant_id=$1 AND `+returnIdentityPresenceReceiptPredicate+`)`, tenant).Scan(&hasIdentityPresenceReceipts); err != nil {
+		return err
+	}
+	if hasIdentityPresenceReceipts {
+		image.Tables = append(image.Tables, returnRawCommandReceipts(tx, tenant, "identity_presence_receipts", returnIdentityPresenceReceiptPredicate))
+	}
 	var hasRunnerSettingsReceipts bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.command_receipts WHERE tenant_id=$1 AND `+returnRunnerSettingsReceiptPredicate+`)`, tenant).Scan(&hasRunnerSettingsReceipts); err != nil {
 		return err
@@ -334,7 +342,7 @@ func returnDeferred(ctx context.Context, tx pgx.Tx, tenant string) (map[string]i
 				returnTaskDetailPredicate + " OR " + returnRegistrationReceiptPredicate + " OR " + returnRegistrationClaimReceiptPredicate + " OR " +
 				returnCredentialRenewalReceiptPredicate + " OR " + returnCredentialRevocationReceiptPredicate + " OR " + returnProjectGrantReceiptPredicate + " OR " +
 				returnCredentialRotationReceiptPredicate + " OR " + returnCredentialIssuanceReceiptPredicate + " OR " + returnAgentCreationReceiptPredicate + " OR " +
-				returnAgentDeactivationReceiptPredicate + " OR " + returnChecklistImportReceiptPredicate + " OR " + returnProvisioningReceiptPredicate + " OR " +
+				returnAgentDeactivationReceiptPredicate + " OR " + returnIdentityPresenceReceiptPredicate + " OR " + returnChecklistImportReceiptPredicate + " OR " + returnProvisioningReceiptPredicate + " OR " +
 				returnRuleProjectEditReceiptPredicate + " OR " + returnRunnerSettingsReceiptPredicate + " OR " + returnRunnerTerminalPredicate + " OR " +
 				returnPostgresCommandPredicate + " OR " + returnPostgresClaimPredicate + " OR " + returnPostgresHandoffPredicate + ")"
 		}

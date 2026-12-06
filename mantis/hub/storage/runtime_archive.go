@@ -21,6 +21,7 @@ type RuntimeArchive struct {
 	Registrations       RuntimeArchiveRegistrations `json:"-"`
 	CredentialIssuances []RuntimeArchiveEncryptedReceipt
 	CredentialLifecycle []RuntimeArchiveReceipt `json:",omitempty"`
+	PresenceReceipts    []RuntimeArchiveReceipt `json:"-"`
 	ChecklistReceipts   []RuntimeArchiveReceipt `json:"-"`
 	ProvisionReceipts   []RuntimeArchiveReceipt `json:"-"`
 	RuleEditReceipts    []RuntimeArchiveReceipt `json:"-"`

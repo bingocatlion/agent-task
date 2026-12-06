@@ -13,20 +13,33 @@ import (
 )
 
 func (s *Schema) CreateRuntimeTasks(ctx context.Context, in storage.RuntimeTaskBatch) ([]storage.RuntimeTask, error) {
+	return s.createRuntimeTasksOn(ctx, s.pool, in)
+}
+
+func (s *Schema) createRuntimeTasksOn(ctx context.Context, writer transactionStarter, in storage.RuntimeTaskBatch) ([]storage.RuntimeTask, error) {
 	fingerprint, single, err := in.CreationReceiptFingerprint()
 	if err != nil {
 		return nil, err
 	}
+	receiptKey := func(actor storage.RuntimeActor) storage.CommandKey {
+		// Keep single and batch commands in the same durable key namespace.
+		return storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: "create-task", RequestID: in.RequestID}
+	}
+	readReceipt := func(tx pgx.Tx, actor storage.RuntimeActor) ([]storage.RuntimeTask, bool, error) {
+		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
+		prior, found, err := receipts.findTaskCommand(ctx, receiptKey(actor), "create-tasks", scyllaCreateCommand, mongoCreateCommand, actor.Owner)
+		if err != nil || !found {
+			return nil, found, err
+		}
+		result, err := decodeRuntimeTaskBatchReceipt(prior, in, fingerprint, single)
+		return result, true, err
+	}
 
 	var out []storage.RuntimeTask
-	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		actor, expires, err := lookupRuntimeActor(ctx, tx, in.Tenant, in.Credential)
+	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
+		actor, expires, err := authorizeRuntimeTaskBatch(ctx, tx, in)
 		if err != nil {
 			return err
-		}
-		if !actor.Owner && (actor.Project != in.Project || actor.Scope == "read" || actor.Reviewer ||
-			slices.ContainsFunc(in.Drafts, func(d storage.RuntimeTaskDraft) bool { return d.HumanOnly })) {
-			return claimFault("FORBIDDEN", "Write permission is required for these tasks.")
 		}
 		_, now, err := lockTaskProject(ctx, tx, in.ProjectKey)
 		if err != nil {
@@ -35,39 +48,10 @@ func (s *Schema) CreateRuntimeTasks(ctx context.Context, in storage.RuntimeTaskB
 		if !expires.After(now) {
 			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 		}
-		// Keep single and batch commands in the same durable key namespace.
-		key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: "create-task", RequestID: in.RequestID}
-		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
-		prior, exists, err := receipts.findTaskCommand(ctx, key, "create-tasks", scyllaCreateCommand, mongoCreateCommand, actor.Owner)
-		if err != nil {
-			return err
-		}
-		if exists {
-			expected := fingerprint
-			if prior.origin == taskReceiptSQLite {
-				expected = in.InputSHA256
-			}
-			if prior.fingerprint != expected {
-				return claimFault("CONFLICT", "Request ID was already used with different command parameters.")
-			}
-			if prior.origin == taskReceiptSQLite {
-				out, err = decodeCutoverTaskBatch(in, prior.body)
-				return err
-			}
-			if prior.origin == taskReceiptScylla {
-				out, err = decodeScyllaTaskBatch(in, prior.body)
-				return err
-			}
-			if prior.origin == taskReceiptMongo {
-				if err := json.Unmarshal(prior.body, &out); err != nil {
-					return err
-				}
-				if len(out) != len(in.Drafts) {
-					return errors.New("MongoDB task receipt count differs from the original batch")
-				}
-				return nil
-			}
-			out, err = storage.DecodeNativeTaskCreationReceipt(prior.body, single)
+
+		prior, found, err := readReceipt(tx, actor)
+		if err != nil || found {
+			out = prior
 			return err
 		}
 		if err := requireTaskBatchPlan(ctx, tx, in); err != nil {
@@ -88,9 +72,56 @@ func (s *Schema) CreateRuntimeTasks(ctx context.Context, in storage.RuntimeTaskB
 		if err != nil {
 			return err
 		}
-		return receipts.Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, Body: body})
+		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
+		return receipts.Save(ctx, receiptKey(actor), storage.Receipt{Fingerprint: fingerprint, Body: body})
 	})
-	return out, keyedCommandError(in.RequestID, err)
+	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) ([]storage.RuntimeTask, error) {
+		actor, expires, err := authorizeRuntimeTaskBatch(ctx, tx, in)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkTaskReceiptCredential(ctx, tx, expires); err != nil {
+			return nil, err
+		}
+		return requireTaskCommandReceipt(readReceipt(tx, actor))
+	})
+}
+
+func authorizeRuntimeTaskBatch(ctx context.Context, tx pgx.Tx, in storage.RuntimeTaskBatch) (storage.RuntimeActor, time.Time, error) {
+	actor, expires, err := lookupRuntimeActor(ctx, tx, in.Tenant, in.Credential)
+	if err == nil && !actor.Owner && (actor.Project != in.Project || actor.Scope == "read" || actor.Reviewer ||
+		slices.ContainsFunc(in.Drafts, func(d storage.RuntimeTaskDraft) bool { return d.HumanOnly })) {
+		err = claimFault("FORBIDDEN", "Write permission is required for these tasks.")
+	}
+	return actor, expires, err
+}
+
+func decodeRuntimeTaskBatchReceipt(prior taskCommandReceipt, in storage.RuntimeTaskBatch, fingerprint string, single bool) ([]storage.RuntimeTask, error) {
+	expected := fingerprint
+	if prior.origin == taskReceiptSQLite {
+		expected = in.InputSHA256
+	}
+	if prior.fingerprint != expected {
+		return nil, claimFault("CONFLICT", "Request ID was already used with different command parameters.")
+	}
+
+	switch prior.origin {
+	case taskReceiptSQLite:
+		return decodeCutoverTaskBatch(in, prior.body)
+	case taskReceiptScylla:
+		return decodeScyllaTaskBatch(in, prior.body)
+	case taskReceiptMongo:
+		var out []storage.RuntimeTask
+		if err := json.Unmarshal(prior.body, &out); err != nil {
+			return out, err
+		}
+		if len(out) != len(in.Drafts) {
+			return out, errors.New("MongoDB task receipt count differs from the original batch")
+		}
+		return out, nil
+	default:
+		return storage.DecodeNativeTaskCreationReceipt(prior.body, single)
+	}
 }
 
 func requireTaskBatchPlan(ctx context.Context, tx pgx.Tx, in storage.RuntimeTaskBatch) error {

@@ -918,4 +918,7 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 	t.Run("legacy_rules_and_sync_survive_commit_reply_loss", func(t *testing.T) {
 		verifyPostgresLegacyRuleSyncReadback(t, a, b)
 	})
+	t.Run("task_creation_survives_commit_reply_loss", func(t *testing.T) {
+		verifyPostgresTaskCreationReadback(t, a, b)
+	})
 }

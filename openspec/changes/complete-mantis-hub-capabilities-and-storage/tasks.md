@@ -76,6 +76,7 @@
   - 检查点保存已接入统一回执。SQLite 完成取消后的恢复，PostgreSQL SQL 040 验证失败回滚、旧租约拒绝新写入和跨库往返。见 [检查点回执验收](acceptance.md#任务检查点回执)。
   - 显式心跳与进度已接入统一回执。SQLite 验证跨节流窗口重放，PostgreSQL SQL 041 验证租约、在线状态和进度笔记回滚及双向切换。见 [心跳回执验收](acceptance.md#心跳与进度回执)。
   - SQLite 和 PostgreSQL 通用任务写入可在提交应答丢失后读取原回执。双连接池复验先回滚、先提交且后续编辑已完成、同键异参和 Agent 撤权。见 [通用任务写入断连对账](acceptance.md#sqlite-与-postgresql-通用任务写入断连对账)。
+  - PostgreSQL 单项与批量建单可在提交应答丢失后读取原任务 ID、原批次顺序及依赖。后续编辑保留，同键异参冲突，旧凭证拒绝回读。见 [PostgreSQL 建单断连复验](acceptance.md#postgresql-建单断连复验)。
   - MongoDB 真库验证批量建单、编辑、依赖、排序、笔记、检查点、心跳和释放在提交后丢失应答时读取原回执。对账检查当前 Agent 权限，并保留后续状态。见 [MongoDB 任务与租约写入断连恢复](acceptance.md#mongodb-任务与租约写入断连恢复)。
   - MongoDB 领单、交接发布、独立续领和单项或批量审核在应答丢失后读回原回执。对端释放原租约并再领单后，原调用返回 `LEASE_LOST`。见 [MongoDB 领单交接与审核断连恢复](acceptance.md#mongodb-领单交接与审核断连恢复)。
   - MongoDB 带键签发和票据兑换可在应答丢失后读取原结果。真库验证票据替换、Agent 撤权、提交前拒绝与显式重试。见 [MongoDB 恢复票据签发与兑换断连复验](acceptance.md#mongodb-恢复票据签发与兑换断连复验)。
@@ -155,6 +156,7 @@
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
   - PostgreSQL 真库核对审核状态、项目事件和清单回写队列。恢复旧审核回执时保留新版审核，已通过的 OpenSpec 任务只生成一条对应版本的回写队列记录。见 [PostgreSQL 审核断连复验](acceptance.md#postgresql-审核断连复验)。
+  - PostgreSQL 单项和批量建单在同一提交保存任务、依赖、事件和回执。提交前中断没有任务或事件；取消后的原请求保留显式重试入口。见 [PostgreSQL 建单断连复验](acceptance.md#postgresql-建单断连复验)。
   - PostgreSQL 手工派发在原事务提交任务租约、占用、执行键、项目事件和出站队列。恢复时复用原派发键，旧绑定无法授权新建运行。旧释放与重试回执保留第二次派发及其审核结果。见 [PostgreSQL 派发与控制断连复验](acceptance.md#postgresql-派发与控制断连复验)。
   - PostgreSQL 对账核对领单、交接和票据交易的原状态、加密回执及对应事件。未确认的续领保留显式重试入口，已提交的送审和检查点不重复写入。见 [PostgreSQL 领单接力与恢复票据复验](acceptance.md#postgresql-领单接力与恢复票据复验)。
   - PostgreSQL 仓库与图谱写入在原事务提交状态、回执和适用项目事件。图谱发布恢复只读取数据库，保留后续发布的主分支图谱以及可按提交查询的历史图谱。见 [PostgreSQL 仓库与图谱断连复验](acceptance.md#postgresql-仓库与图谱断连复验)。

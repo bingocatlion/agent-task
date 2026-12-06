@@ -7348,3 +7348,19 @@ PostgreSQL 16.15、TLS `verify-full`、SQL 057。两个连接池在 pgx 提交�
 新构建的 Hub、TypeScript SDK 和 MUI 管理台完成真实浏览器复验。两个工作区在发布后同时显示过期，CLI 依次重写各工作区的 `AGENTS.md`，管理台逐个清除对应提示。其他身份无法看到这两份同步回执。复验使用 `e2e/mantis/hub-realtime-ui.mjs` 的 `--rules-only`。
 
 PostgreSQL TLS 安装、升级和双向切换通过。六项真实 Runner、199 项 Hub Go 竞态用例通过。SQLite 和 PostgreSQL 各通过七项真实数据库 HTTP 合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `b59b03ab09aec544f2f0551a19c07331a5d53d72be52c740c430f6bbfabc6396`。
+
+## PostgreSQL 建单断连复验
+
+PostgreSQL 16.15、TLS `verify-full`、SQL 057。两个独立连接池在 pgx 提交边界注入故障。旧实现对已提交的批次返回 `COMMIT_UNKNOWN`，即使对端已能读取原回执并修改任务。
+
+| 场景 | 真库结果 |
+| --- | --- |
+| 批量建单 | 恢复两项任务的原 ID、顺序和批内前向依赖。对端后续编辑保持有效。只记录两条建单事件。同请求改参数返回 `CONFLICT`。 |
+| 单项建单 | 恢复原单项格式的 ID、标题和标签。同请求改标题返回 `CONFLICT`，建单事件只有一条。 |
+| 提交前中断 | 保留 `COMMIT_UNKNOWN`。对端看板没有任务，建单事件为零。显式重试后按原依赖创建两项任务。 |
+| 提交后取消 | 原调用返回 `COMMIT_UNKNOWN`。通过另一连接显式重试，返回看板中唯一已提交任务的 ID。 |
+| 提交后轮换凭证 | 原凭证回读返回 `UNAUTHORIZED`。同一 Agent 的有效新凭证可以重放原请求，取得同一任务 ID。 |
+
+复验入口为 `e2e/mantis/postgres-schema.sh`。其中 `TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools/task_creation_survives_commit_reply_loss` 包含五项故障用例。OpenSpec 2.2 和 2.3 继续跟踪其余领域写入及真实投递回执。
+
+PostgreSQL TLS 安装、升级和双向切换通过。六项真实 Runner、199 项 Hub Go 竞态用例通过。SQLite 和 PostgreSQL 各通过七项真实数据库 HTTP 合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `500a981f46e76182fca46f2c2e63301b0389c745b46ac370e97cdaf32468a174`。

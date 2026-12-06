@@ -52,7 +52,32 @@ func (s Schema) ActivateReturn(ctx context.Context, owner, keys, graphDir string
 		out = storage.ReturnActivation{Stage: target.stage, Seal: seal, ActivatedAt: s.now().UTC().Truncate(time.Millisecond)}
 		return activateReturnInTx(ctx, tx, out, target.ownerProof)
 	})
-	return out, err
+	if err == nil {
+		return out, nil
+	}
+	current, err := s.reconcileCutoverWrite(ctx, CutoverState{}, err, func(ctx context.Context, tx *sql.Tx, current CutoverState) error {
+		expected := out.Stage.PostgresReturn
+		durable := current.ReturnActivation
+		if durable == nil || current.Phase != "writable" || current.Epoch-1 != expected.Epoch || current.CutoverID != expected.CutoverID ||
+			durable.Stage.PostgresReturn != expected || durable.Seal != out.Seal || !durable.ActivatedAt.Equal(out.ActivatedAt) {
+			return errors.New("the current SQLite authority does not confirm this return activation")
+		}
+		if _, err := readReturnDestination(ctx, tx, owner); err != nil {
+			return err
+		}
+		witness, err := returnWitness(ctx, tx, durable.Stage.TargetID, false)
+		if err != nil {
+			return err
+		}
+		if !durable.Seal.Matches(durable.Stage, witness) {
+			return errors.New("the SQLite activation receipt does not match the local destination witness")
+		}
+		return nil
+	})
+	if err != nil {
+		return storage.ReturnActivation{}, err
+	}
+	return *current.ReturnActivation, nil
 }
 
 func (s Schema) withReturnDestination(ctx context.Context, owner, keys, graphDir string, allowCreateWitness bool,

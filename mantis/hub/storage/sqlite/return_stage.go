@@ -88,7 +88,31 @@ func (s Schema) StageReturn(ctx context.Context, image storage.ReturnImage, targ
 		}
 		return status, checkSchema(ctx, tx, scripts, false)
 	})
-	return out, err
+	if err == nil {
+		return out, nil
+	}
+	current, err := s.reconcileCutoverWrite(ctx, CutoverState{}, err, func(ctx context.Context, tx *sql.Tx, current CutoverState) error {
+		stage := current.ReturnStage
+		if stage == nil || stage.TargetID != out.TargetID || stage.PostgresReturn != out.PostgresReturn ||
+			stage.SourceSHA256 != out.SourceSHA256 || stage.TargetSHA256 != out.TargetSHA256 {
+			return errors.New("the current SQLite stage does not confirm this return image")
+		}
+		authority, err := readStagedReturnAuthority(ctx, tx, *stage)
+		if err != nil {
+			return err
+		}
+		if authority != image.Authority {
+			return errors.New("the staged SQLite return authority does not match the source image")
+		}
+		if err := verifyReturnTargetRows(ctx, tx, *stage, authority); err != nil {
+			return err
+		}
+		return VerifyReturnContent(ctx, tx, targetKeyFile, graphDir)
+	})
+	if err != nil {
+		return storage.ReturnStage{}, err
+	}
+	return *current.ReturnStage, nil
 }
 
 func (s Schema) stageReturnInTx(ctx context.Context, tx *sql.Tx, image storage.ReturnImage, out *storage.ReturnStage, writer *returnContentWriter, graphDir string) error {

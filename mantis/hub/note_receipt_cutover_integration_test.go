@@ -1284,6 +1284,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("SQLite return stage commit reconciliation", func(t *testing.T) {
+		verifySQLiteReturnStageCommit(t, schema, *back.PostgresReturn, keys)
+	})
 	destination := filepath.Join(directory, "returned")
 	returned, err := StagePostgresReturn(ctx, schema, tenant, stage.TargetID, back.PostgresReturn.CutoverID,
 		back.PostgresReturn.Epoch, destination, keys)
@@ -1300,6 +1303,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if _, err := SealPostgresReturn(ctx, schema, returned.PostgresReturn, path, ownerToken, keys); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("SQLite return activation commit reconciliation", func(t *testing.T) {
+		verifySQLiteReturnActivationCommit(t, schema, returned, path, ownerToken, keys)
+	})
 	if _, err := ActivatePostgresReturn(ctx, schema, returned.PostgresReturn, path, ownerToken, keys); err != nil {
 		t.Fatal(err)
 	}

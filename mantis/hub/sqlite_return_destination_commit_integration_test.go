@@ -1,0 +1,130 @@
+//go:build postgres_integration
+
+// SPDX-License-Identifier: GPL-3.0-only
+package hub
+
+import (
+	"context"
+	"database/sql"
+	"net/url"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"mantis.local/mantis/hub/storage"
+	pg "mantis.local/mantis/hub/storage/postgres"
+	"mantis.local/mantis/hub/storage/sqlite"
+)
+
+func verifySQLiteReturnStageCommit(t *testing.T, source *pg.Schema, frozen storage.CutoverReturn, keys string) {
+	t.Helper()
+	for _, tc := range []struct {
+		name                string
+		committed, canceled bool
+	}{
+		{name: "committed stage", committed: true},
+		{name: "uncommitted stage"},
+		{name: "canceled stage", committed: true, canceled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			destination, dsn := sqliteSourceCutoverFixture(t)
+			graphs := filepath.Join(t.TempDir(), "graphs")
+			var receipt storage.ReturnStage
+			var stageErr error
+			if err := source.ReadReturnImage(ctx, frozen.Tenant, frozen.TargetID, frozen.CutoverID, frozen.Epoch, func(image storage.ReturnImage) error {
+				request, cancel := context.WithCancel(ctx)
+				defer cancel()
+				fault := sql.OpenDB(&commitFaultConnector{dsn: dsn, commitData: tc.committed, cancel: func() {
+					if tc.canceled {
+						cancel()
+					}
+				}})
+				t.Cleanup(func() { _ = fault.Close() })
+				receipt, stageErr = importPostgresReturn(request, sqlite.NewSchema(fault, nil), image, keys, graphs)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			current, err := sqlite.NewSchema(destination, nil).Cutover(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.committed {
+				if current.Phase != "return-staged" || current.ReturnStage == nil || current.ReturnStage.PostgresReturn != frozen ||
+					current.ReturnStage.Copied["projects"] == 0 || current.ReturnStage.TargetSHA256 == "" {
+					t.Fatalf("the original image was not staged: %+v", current)
+				}
+				assertSQLiteSourceCutoverFence(t, destination, current.Phase)
+				if !tc.canceled {
+					if stageErr != nil || !reflect.DeepEqual(&receipt, current.ReturnStage) {
+						t.Fatalf("could not recover the committed SQLite stage: %v", stageErr)
+					}
+					return
+				}
+			} else if current.Phase != "writable" || current.ReturnStage != nil || current.Epoch != 1 {
+				t.Fatalf("the rolled-back stage changed destination authority: %+v", current)
+			}
+			if PublicFault(stageErr).Code != "COMMIT_UNKNOWN" || !reflect.DeepEqual(receipt, storage.ReturnStage{}) {
+				t.Fatalf("the stage exposed an unconfirmed destination receipt: %v", stageErr)
+			}
+		})
+	}
+}
+
+func verifySQLiteReturnActivationCommit(t *testing.T, source *pg.Schema, stage storage.ReturnStage, path, owner, keys string) {
+	t.Helper()
+	peer, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_pragma=foreign_keys(1)&_txlock=immediate"}
+	for _, tc := range []struct {
+		name      string
+		committed bool
+	}{
+		{name: "uncommitted activation"},
+		{name: "committed activation", committed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			fault := sql.OpenDB(&commitFaultConnector{dsn: dsn.String(), commitData: tc.committed, cancel: func() {}})
+			t.Cleanup(func() { _ = fault.Close() })
+			receipt, err := sqlite.NewSchema(fault, nil).ActivateReturn(ctx, owner, keys, path+".graphs", func(coords storage.CutoverReturn) (storage.ReturnSeal, error) {
+				return source.ReadReturnSeal(ctx, coords)
+			})
+			current, observeErr := sqlite.NewSchema(peer, nil).Cutover(ctx)
+			if observeErr != nil {
+				t.Fatal(observeErr)
+			}
+			key := storage.ProjectKey{Tenant: stage.PostgresReturn.Tenant, Project: "sealed-source-write"}
+			if _, err := source.CreateRuntimeProject(ctx, key, owner, "done"); PublicFault(err).Code != "STORAGE_FROZEN" {
+				t.Fatalf("the PostgreSQL source lost its write fence: %v", err)
+			}
+			if !tc.committed {
+				if current.Phase != "return-staged" || current.Epoch != stage.PostgresReturn.Epoch ||
+					!reflect.DeepEqual(current.ReturnStage, &stage) || current.ReturnActivation != nil {
+					t.Fatalf("the rolled-back activation changed destination authority: %+v", current)
+				}
+				assertSQLiteSourceCutoverFence(t, peer, current.Phase)
+				if PublicFault(err).Code != "COMMIT_UNKNOWN" || !reflect.DeepEqual(receipt, storage.ReturnActivation{}) {
+					t.Fatalf("the activation exposed an unconfirmed destination receipt: %v", err)
+				}
+				return
+			}
+			if current.Phase != "writable" || current.Epoch != stage.PostgresReturn.Epoch+1 || current.ReturnActivation == nil ||
+				current.ReturnStage != nil || !reflect.DeepEqual(current.ReturnActivation.Stage, stage) {
+				t.Fatalf("the committed activation did not transfer write authority: %+v", current)
+			}
+			assertSQLiteSourceCutoverFence(t, peer, current.Phase)
+			if err != nil || !reflect.DeepEqual(&receipt, current.ReturnActivation) {
+				t.Fatalf("could not recover the committed SQLite activation: %v", err)
+			}
+			replayed, err := ActivatePostgresReturn(ctx, source, stage.PostgresReturn, path, owner, keys)
+			if err != nil || !reflect.DeepEqual(replayed, receipt) {
+				t.Fatalf("explicit replay did not preserve the original activation: %v", err)
+			}
+		})
+	}
+}

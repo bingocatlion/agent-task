@@ -80,6 +80,7 @@
   - SQLite 转 PostgreSQL 的激活及 PostgreSQL 回迁 SQLite 的源端封存在提交应答丢失后可核对原回执。对账复核原库、冻结代次、目标和封存证明。见 [SQLite 与 PostgreSQL 切换断连复验](acceptance.md#sqlite-与-postgresql-切换断连复验)。
   - SQLite 转 PostgreSQL 暂存、PostgreSQL 回迁冻结和取消冻结在提交应答丢失后可确认仍有效的原回执。后续代次覆盖冻结时，旧调用保留结果未知。见 [SQLite 与 PostgreSQL 切换准备断连复验](acceptance.md#sqlite-与-postgresql-切换准备断连复验)。
   - SQLite 源库冻结、取消冻结与封存在提交应答丢失后从审计快照确认原操作。未提交、取消、被后续代次替换和不同目标的封存保留结果未知。见 [SQLite 源库写入权切换断连复验](acceptance.md#sqlite-源库写入权切换断连复验)。
+  - PostgreSQL 回迁 SQLite 的目标暂存与激活在提交应答丢失后可确认原回执。分开核对暂存完整性和独占写入权。回滚或请求取消时保留结果未知。见 [SQLite 回迁目标断连复验](acceptance.md#sqlite-回迁目标断连复验)。
   - MongoDB 真库验证批量建单、编辑、依赖、排序、笔记、检查点、心跳和释放在提交后丢失应答时读取原回执。对账检查当前 Agent 权限，并保留后续状态。见 [MongoDB 任务与租约写入断连恢复](acceptance.md#mongodb-任务与租约写入断连恢复)。
   - MongoDB 领单、交接发布、独立续领和单项或批量审核在应答丢失后读回原回执。对端释放原租约并再领单后，原调用返回 `LEASE_LOST`。见 [MongoDB 领单交接与审核断连恢复](acceptance.md#mongodb-领单交接与审核断连恢复)。
   - MongoDB 带键签发和票据兑换可在应答丢失后读取原结果。真库验证票据替换、Agent 撤权、提交前拒绝与显式重试。见 [MongoDB 恢复票据签发与兑换断连复验](acceptance.md#mongodb-恢复票据签发与兑换断连复验)。

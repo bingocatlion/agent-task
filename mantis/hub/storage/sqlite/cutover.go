@@ -146,7 +146,7 @@ func (s Schema) reconcileCutoverWrite(ctx context.Context, out CutoverState, err
 			return current, nil
 		}
 	}
-	return CutoverState{}, &storage.TaskClaimError{Code: "COMMIT_UNKNOWN", Message: "Inspect the original SQLite source and retry with the same operation and arguments."}
+	return CutoverState{}, &storage.TaskClaimError{Code: "COMMIT_UNKNOWN", Message: "Inspect the original SQLite database and retry with the same operation and arguments."}
 }
 
 // ChangeCutover installs or removes all writer fences with the source phase.

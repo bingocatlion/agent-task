@@ -7458,3 +7458,19 @@ PostgreSQL 迁移与 SQLite 双向切换复验通过，真实 Runner 6 项通过
 共 11 项断连场景。封存用例将真实冻结 SQLite 快照摘要与目标坐标绑定。双库完整验收通过 PostgreSQL TLS 暂存、启动审计和 SQLite 双向切换。真实 Runner 6 项通过，Hub Go 竞态共通过 201 项顶层用例。构建、vet 和变更 lint 通过。
 
 定向命令为 `go -C mantis test -race ./hub -run '^TestSQLiteSource(CutoverChange|Seal)_'`。本批沿用 SQLite SQL 059。2.2 仍跟踪 SQLite 回迁目标激活等后续写入，2.3 继续跟踪真实业务通知送达。
+
+## SQLite 回迁目标断连复验
+
+2026-12-06（北京时间）。从 PostgreSQL 16.15 TLS 冻结投影回迁到 SQLite SQL 059。故障夹具在真实 SQLite 驱动提交边界丢弃应答，并通过独立连接读取持久状态、尝试写入。修复前暂存和激活均返回 `unexpected EOF`。
+
+| 场景 | 复验结果 |
+| --- | --- |
+| 暂存已提交 | 确认原目标及双端摘要，返回原暂存回执。SQLite 仍拒绝写入。 |
+| 暂存未提交 | 空目标保持初始代次，无暂存回执。返回 `COMMIT_UNKNOWN`。 |
+| 暂存提交后取消请求 | 目标保持暂存和写栅栏。调用返回 `COMMIT_UNKNOWN`，不返回回执。 |
+| 激活未提交 | 目标保留原暂存，双方仍拒绝写入。返回 `COMMIT_UNKNOWN`，不返回激活回执。 |
+| 激活已提交 | 从原路径恢复激活回执，接写代次加一。显式重放取回同一回执，PostgreSQL 源库仍拒绝写入。 |
+
+五项故障用例随 `TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections` 运行。2.2 继续跟踪其他写入回执，2.3 继续跟踪真实业务事件送达。
+
+`e2e/mantis/postgres-schema.sh` 完成 SQLite 与 PostgreSQL TLS 双向切换、安装和迁移账本审计，以及 6 项真实 Runner 场景。Hub Go 竞态通过 201 项顶层用例，0 失败、0 跳过。其余 13 个 Go 包通过竞态检查。构建、vet、带集成标签的变更 lint 和 OpenSpec 严格校验通过。

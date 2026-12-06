@@ -219,11 +219,15 @@ func (s *Schema) CreateRuntimeProject(ctx context.Context, key storage.ProjectKe
 const projectCreationLockNamespace = 0x4d50524a
 
 func (s *Schema) CreateRuntimeProjectWithReceipt(ctx context.Context, key storage.ProjectKey, token string, cmd storage.ProjectCreationCommand) (storage.RuntimeProject, error) {
+	return s.createRuntimeProjectOn(ctx, s.pool, key, token, cmd)
+}
+
+func (s *Schema) createRuntimeProjectOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string, cmd storage.ProjectCreationCommand) (storage.RuntimeProject, error) {
 	var out storage.RuntimeProject
 	if cmd.Project.ID != key.Project {
 		return out, claimFault("VALIDATION", "The new project must match the command coordinates.")
 	}
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		owner, err := requireRuntimeOwner(ctx, tx, key.Tenant, token)
 		if err != nil {
 			return err
@@ -241,9 +245,16 @@ func (s *Schema) CreateRuntimeProjectWithReceipt(ctx context.Context, key storag
 		return err
 	})
 	if err != nil {
-		return storage.RuntimeProject{}, keyedCommandError(cmd.RequestID, err)
+		out = storage.RuntimeProject{}
 	}
-	return out, nil
+	return recoverTaskCommandReceipt(ctx, s.pool, cmd.RequestID, out, err, func(tx pgx.Tx) (storage.RuntimeProject, error) {
+		if _, err := requireRuntimeOwner(ctx, tx, key.Tenant, token); err != nil {
+			return storage.RuntimeProject{}, err
+		}
+		return cmd.Record(ctx, commandReceipts{tx, key.Tenant}, func() (storage.RuntimeProject, error) {
+			return storage.RuntimeProject{}, errUnknownTaskCommit
+		})
+	})
 }
 
 func insertRuntimeProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, cmd storage.ProjectCreationCommand, owner string) (storage.RuntimeProject, error) {

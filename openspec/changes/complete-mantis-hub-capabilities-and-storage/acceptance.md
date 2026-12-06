@@ -7185,3 +7185,19 @@ PostgreSQL 的完整 TLS 迁移与双向切换脚本通过，含六项真实 Run
 旧实现七个已提交场景返回 `COMMIT_UNKNOWN`。新版八组真库子用例通过，覆盖提交前回滚及后续状态确认。入口为 `TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools/lease_commands_survive_commit_reply_loss`。
 
 PostgreSQL 完整 TLS 迁移与双向切换脚本通过，含六项真实 Runner 回归。同一 Hub 二进制的四库本地合同通过 28 项，0 失败、0 跳过。SHA-256 为 `4c4f6416314be28d1b82c2e1a184f4d5c50013eedcd976fb4a3417ca6a2869b3`。197 项 Hub Go 竞态用例通过。
+
+## PostgreSQL 仓库与图谱断连复验
+
+2026-12-06（北京时间）。PostgreSQL 16.15，TLS `verify-full`，SQL 057。两个连接池在 pgx 提交边界复现应答丢失，第二连接池读取原提交，再写入后续状态。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| 项目创建和仓库关联 | 恢复原项目策略和仓库坐标，保留随后关联的第二个仓库。仓库同键异参返回 `CONFLICT`。 |
+| 分支观测 | 提交前中断保留 `COMMIT_UNKNOWN`，事件计数为零。提交后应答丢失可恢复原清单与默认分支，后续默认分支仍保持当前版本。 |
+| 修改分支权限 | 恢复原授权回执。第二连接池撤销授权后，Agent 的分支列表保持为空。 |
+| 图谱准备及失败上报 | 恢复原构建或失败结果。分支推进和重新构建保持各自的后续目标。 |
+| 图谱发布 | 恢复原发布结果。图谱存储仅在两次发布各写一次对象，默认分支和指定旧提交分别读取预期字节。同键改变图谱内容返回 `CONFLICT`。 |
+
+用相同真库夹具复跑旧逻辑，七个已提交场景均返回 `COMMIT_UNKNOWN`。新版七组子用例通过，按场景验证适用项目事件计数。入口为 `TestPostgresGraphMaintenance_ProtectsReadersPublishersAndBackupCopies/repository_and_graph_writes_survive_commit_reply_loss`。
+
+PostgreSQL 完整 TLS 迁移与双向切换脚本通过，含 6 项真实 Runner 回归。同一 Hub 二进制在四种本地真实数据库通过 28 项存储合同，0 失败、0 跳过。MongoDB 采用同机三成员 TLS 副本集，合同在主节点切换后执行。ScyllaDB 基础合同采用单节点。二进制 SHA-256 为 `19fbc54257898ed0d320c783ed0a72998851d511ee009dad762222121a0cfe25`。197 项 Hub Go 竞态用例通过。

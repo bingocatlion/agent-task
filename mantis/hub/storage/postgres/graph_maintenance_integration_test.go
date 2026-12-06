@@ -255,6 +255,9 @@ func TestPostgresGraphMaintenance_ProtectsReadersPublishersAndBackupCopies(t *te
 	t.Run("interrupted batch resumes from a separate pool", func(t *testing.T) {
 		verifyRuntimeRetentionResume(ctx, t, a, b, ref, dsn, owner, root, yesterday)
 	})
+	t.Run("repository and graph writes survive commit reply loss", func(t *testing.T) {
+		verifyPostgresGraphCommandReadback(t, a, b, key.Tenant, owner, blobs)
+	})
 }
 
 type interruptedRuntimeRetention struct {

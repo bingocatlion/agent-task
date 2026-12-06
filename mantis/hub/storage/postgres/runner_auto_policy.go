@@ -82,7 +82,7 @@ func (s *Schema) putRunnerAutoPolicyOn(ctx context.Context, writer transactionSt
 		})
 		return err
 	})
-	return recoverRunnerOwnerCommand(ctx, s, key, credential, input.RequestID, out, err, func(tx pgx.Tx) (storage.AutoDispatchPolicy, error) {
+	return recoverProjectOwnerCommand(ctx, s, key, credential, input.RequestID, out, err, func(tx pgx.Tx) (storage.AutoDispatchPolicy, error) {
 		return input.Record(ctx, commandReceipts{tx, key.Tenant}, func(storage.AutoDispatchPolicy) (storage.AutoDispatchPolicy, error) {
 			return storage.AutoDispatchPolicy{}, errUnknownTaskCommit
 		})

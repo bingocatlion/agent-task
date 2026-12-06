@@ -32,6 +32,10 @@ func scanRuntimeGraphSnapshot(row pgx.Row) (storage.GraphSnapshot, runtimeGraphO
 }
 
 func (s *Schema) PublishRuntimeGraph(ctx context.Context, ref storage.RuntimeRepositoryRef, credential string, expected storage.GraphBuild, artifact storage.RuntimeGraphArtifact) (storage.GraphPublication, error) {
+	return s.publishRuntimeGraphOn(ctx, s.pool, ref, credential, expected, artifact)
+}
+
+func (s *Schema) publishRuntimeGraphOn(ctx context.Context, writer transactionStarter, ref storage.RuntimeRepositoryRef, credential string, expected storage.GraphBuild, artifact storage.RuntimeGraphArtifact) (storage.GraphPublication, error) {
 	if err := s.requireGraphBlobs(); err != nil {
 		return storage.GraphPublication{}, err
 	}
@@ -44,7 +48,7 @@ func (s *Schema) PublishRuntimeGraph(ctx context.Context, ref storage.RuntimeRep
 	if artifact.RequestID != "" && (len(artifact.Body) == 0 || graphDigest(artifact.Body) != artifact.Digest) {
 		return out, claimFault("VALIDATION", "Graph artifact SHA-256 does not match its bytes.")
 	}
-	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		if err := lockGraphUse(ctx, tx); err != nil {
 			return err
 		}
@@ -52,12 +56,9 @@ func (s *Schema) PublishRuntimeGraph(ctx context.Context, ref storage.RuntimeRep
 		if err != nil {
 			return err
 		}
-		build, err := readRuntimeGraphBuild(ctx, tx, ref, expected.ID)
+		build, err := readPublicationBuild(ctx, tx, ref, expected)
 		if err != nil {
 			return err
-		}
-		if build.Commit != expected.Commit || build.Profile != expected.Profile {
-			return claimFault("CONFLICT", "Graph commit and indexing profile must match the prepared build.")
 		}
 		receipts := commandReceipts{tx: tx, tenant: ref.Tenant}
 		if saved, found, err := request.Find(ctx, receipts.Find); err != nil || found {
@@ -94,7 +95,21 @@ func (s *Schema) PublishRuntimeGraph(ctx context.Context, ref storage.RuntimeRep
 		}
 		return request.Save(ctx, receipts, out)
 	})
-	return out, keyedCommandError(artifact.RequestID, err)
+	return recoverProjectOwnerCommand(ctx, s, ref.ProjectKey, credential, artifact.RequestID, out, err, func(tx pgx.Tx) (storage.GraphPublication, error) {
+		if _, err := readPublicationBuild(ctx, tx, ref, expected); err != nil {
+			return storage.GraphPublication{}, err
+		}
+		receipts := commandReceipts{tx, ref.Tenant}
+		return requireTaskCommandReceipt(request.Find(ctx, receipts.Find))
+	})
+}
+
+func readPublicationBuild(ctx context.Context, tx pgx.Tx, ref storage.RuntimeRepositoryRef, expected storage.GraphBuild) (storage.GraphBuild, error) {
+	build, err := readRuntimeGraphBuild(ctx, tx, ref, expected.ID)
+	if err == nil && (build.Commit != expected.Commit || build.Profile != expected.Profile) {
+		err = claimFault("CONFLICT", "Graph commit and indexing profile must match the prepared build.")
+	}
+	return build, err
 }
 
 func (s *Schema) publishRuntimeGraphSnapshot(ctx context.Context, tx pgx.Tx, ref storage.RuntimeRepositoryRef, build storage.GraphBuild, artifact storage.RuntimeGraphArtifact, now time.Time) (storage.GraphSnapshot, error) {

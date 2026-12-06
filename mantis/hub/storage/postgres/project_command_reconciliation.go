@@ -9,7 +9,7 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
-func recoverRunnerOwnerCommand[T any](ctx context.Context, s *Schema, key storage.ProjectKey, credential, id string, result T, err error,
+func recoverProjectOwnerCommand[T any](ctx context.Context, s *Schema, key storage.ProjectKey, credential, id string, result T, err error,
 	readback func(pgx.Tx) (T, error),
 ) (T, error) {
 	return recoverTaskCommandReceipt(ctx, s.pool, id, result, err, func(tx pgx.Tx) (T, error) {
@@ -18,14 +18,14 @@ func recoverRunnerOwnerCommand[T any](ctx context.Context, s *Schema, key storag
 		if err != nil {
 			return zero, err
 		}
-		if err := checkRunnerReceiptCredential(ctx, tx, expires); err != nil {
+		if err := checkTaskReceiptCredential(ctx, tx, expires); err != nil {
 			return zero, err
 		}
 		return readback(tx)
 	})
 }
 
-func checkRunnerReceiptCredential(ctx context.Context, tx pgx.Tx, expires time.Time) error {
+func checkTaskReceiptCredential(ctx context.Context, tx pgx.Tx, expires time.Time) error {
 	var active bool
 	if err := tx.QueryRow(ctx, `SELECT $1::timestamptz > clock_timestamp()`, expires).Scan(&active); err != nil {
 		return err
@@ -34,4 +34,12 @@ func checkRunnerReceiptCredential(ctx context.Context, tx pgx.Tx, expires time.T
 		return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 	}
 	return nil
+}
+
+// requireTaskCommandReceipt distinguishes an absent receipt from a successful zero result.
+func requireTaskCommandReceipt[T any](result T, found bool, err error) (T, error) {
+	if err == nil && !found {
+		return result, errUnknownTaskCommit
+	}
+	return result, err
 }

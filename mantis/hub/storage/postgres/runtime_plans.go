@@ -18,11 +18,15 @@ func (s *Schema) LinkRuntimeRepository(ctx context.Context, key storage.ProjectK
 }
 
 func (s *Schema) ApplyRuntimeRepositoryLink(ctx context.Context, key storage.ProjectKey, credential string, cmd storage.RepositoryLinkCommand) (storage.RuntimeRepository, error) {
+	return s.applyRuntimeRepositoryLinkOn(ctx, s.pool, key, credential, cmd)
+}
+
+func (s *Schema) applyRuntimeRepositoryLinkOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, credential string, cmd storage.RepositoryLinkCommand) (storage.RuntimeRepository, error) {
 	if cmd.Binding.Project != key.Project {
 		return storage.RuntimeRepository{}, claimFault("VALIDATION", "The repository binding must use the requested project.")
 	}
 	var out storage.RuntimeRepository
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		actor, at, err := lockReviewActor(ctx, tx, key, credential, true)
 		if err != nil {
 			return err
@@ -37,9 +41,13 @@ func (s *Schema) ApplyRuntimeRepositoryLink(ctx context.Context, key storage.Pro
 		return err
 	})
 	if err != nil {
-		return storage.RuntimeRepository{}, keyedCommandError(cmd.RequestID, err)
+		out = storage.RuntimeRepository{}
 	}
-	return out, nil
+	return recoverProjectOwnerCommand(ctx, s, key, credential, cmd.RequestID, out, err, func(tx pgx.Tx) (storage.RuntimeRepository, error) {
+		return cmd.Record(ctx, commandReceipts{tx, key.Tenant}, func() (storage.RuntimeRepository, error) {
+			return storage.RuntimeRepository{}, errUnknownTaskCommit
+		})
+	})
 }
 
 func linkRuntimeRepository(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, binding storage.RuntimeRepository) (storage.RuntimeRepository, bool, error) {

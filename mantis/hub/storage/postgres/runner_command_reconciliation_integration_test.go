@@ -23,7 +23,7 @@ func verifyPostgresRunnerCommandReadback(t *testing.T, writer, peer *Schema, ten
 		_, err := apply(writer, runnerCommitLoss{transactionStarter: writer.pool})
 		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
 		fixture.assertEvents(t, peer, "dispatch_binding_updated", 0)
-		original := recoverPostgresRunnerCommand(t, writer, peer, apply, func(storage.DispatchBinding) {
+		original := recoverPostgresCommand(t, writer, peer, apply, func(storage.DispatchBinding) {
 			next := input
 			next.RunnerID, next.RequestID = "updated-runner", "binding-next"
 			fixture.putBinding(t, peer, next)
@@ -44,7 +44,7 @@ func verifyPostgresRunnerCommandReadback(t *testing.T, writer, peer *Schema, ten
 		fixture := newPostgresRunnerReadback(t, writer, tenant, owner, "runner-policy-receipt")
 		binding := fixture.putBinding(t, writer, fixture.bindingInput())
 		input := storage.AutoDispatchPolicy{BindingID: binding.ID, AgentID: fixture.key.Project, Enabled: true, RequestID: "policy-first"}
-		original := recoverPostgresRunnerCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.AutoDispatchPolicy, error) {
+		original := recoverPostgresCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.AutoDispatchPolicy, error) {
 			return s.putRunnerAutoPolicyOn(ctx, pool, fixture.key, owner, input)
 		}, func(storage.AutoDispatchPolicy) {
 			if _, err := peer.PutRunnerAutoPolicy(ctx, fixture.key, owner, storage.AutoDispatchPolicy{RequestID: "policy-disable"}); err != nil {
@@ -74,7 +74,7 @@ func verifyPostgresRunnerCommandReadback(t *testing.T, writer, peer *Schema, ten
 		if out != nil || readErr != nil || pendingErr != nil || current.Attempt != 0 || current.Status != "todo" || len(pending) != 0 {
 			t.Fatalf("rejected reservation left task or outbox changes: %+v, %v, %v", current, readErr, pendingErr)
 		}
-		original := recoverPostgresRunnerCommand(t, writer, peer, apply, func(*storage.Dispatch) {
+		original := recoverPostgresCommand(t, writer, peer, apply, func(*storage.Dispatch) {
 			next := fixture.bindingInput()
 			next.Enabled, next.RequestID = false, "binding-disable"
 			fixture.putBinding(t, peer, next)
@@ -120,7 +120,7 @@ func verifyPostgresRunnerCommandReadback(t *testing.T, writer, peer *Schema, ten
 		ref, first := fixture.reserve(t, writer, binding, fixture.worker, "reserve-first")
 		work := fixture.claim(t, peer, ref, binding)
 		in := storage.RunnerControlCommand{Project: fixture.key.Project, RequestID: ref.RequestID, Action: "cancel", ControlRequestID: "cancel-first"}
-		original := recoverPostgresRunnerCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.Dispatch, error) {
+		original := recoverPostgresCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.Dispatch, error) {
 			return s.beginRunnerControlOn(ctx, pool, ref, owner, binding.BaseURL, true, in, in.ControlRequestID)
 		}, func(storage.Dispatch) { fixture.finish(t, peer, ref, work, "first-run", "cancelled") })
 		if !original.CancelRequested || original.Terminal() || original.Key != first.Key {
@@ -152,7 +152,7 @@ func verifyPostgresRunnerCommandReadback(t *testing.T, writer, peer *Schema, ten
 				}
 			}
 			in := storage.RunnerControlCommand{Project: fixture.key.Project, RequestID: ref.RequestID, Action: action, ControlRequestID: action + "-first"}
-			original := recoverPostgresRunnerCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.Dispatch, error) {
+			original := recoverPostgresCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.Dispatch, error) {
 				return s.applySettledRunnerControlOn(ctx, pool, tenant, owner, in, settled)
 			}, func(confirmed storage.Dispatch) {
 				if action == "release" {
@@ -179,7 +179,7 @@ func verifyPostgresRunnerCommandReadback(t *testing.T, writer, peer *Schema, ten
 	}
 }
 
-func recoverPostgresRunnerCommand[T any](t *testing.T, writer, peer *Schema,
+func recoverPostgresCommand[T any](t *testing.T, writer, peer *Schema,
 	apply func(*Schema, transactionStarter) (T, error), advance func(T),
 ) T {
 	t.Helper()
@@ -193,7 +193,7 @@ func recoverPostgresRunnerCommand[T any](t *testing.T, writer, peer *Schema,
 		advance(original)
 	}})
 	if err != nil || !reflect.DeepEqual(got, original) {
-		t.Fatalf("lost Runner reply did not recover the original result: %v", err)
+		t.Fatalf("lost command reply did not recover the original result: %v", err)
 	}
 	return got
 }

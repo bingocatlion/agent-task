@@ -94,6 +94,10 @@ func (s *Schema) ReplaceRuntimeRefPolicy(ctx context.Context, ref storage.Runtim
 }
 
 func (s *Schema) ApplyRuntimeRefPolicy(ctx context.Context, ref storage.RuntimeRepositoryRef, credential string, command storage.RefPolicyCommand) (storage.RuntimeRefPolicy, error) {
+	return s.applyRuntimeRefPolicyOn(ctx, s.pool, ref, credential, command)
+}
+
+func (s *Schema) applyRuntimeRefPolicyOn(ctx context.Context, writer transactionStarter, ref storage.RuntimeRepositoryRef, credential string, command storage.RefPolicyCommand) (storage.RuntimeRefPolicy, error) {
 	var out storage.RuntimeRefPolicy
 	fingerprint, err := command.Fingerprint(ref.RepositoryID)
 	if err != nil {
@@ -101,7 +105,7 @@ func (s *Schema) ApplyRuntimeRefPolicy(ctx context.Context, ref storage.RuntimeR
 	}
 	key := command.ReceiptKey(ref.Project)
 	policy := command.Policy
-	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		actor, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
 		if err != nil {
 			return err
@@ -137,7 +141,10 @@ func (s *Schema) ApplyRuntimeRefPolicy(ctx context.Context, ref storage.RuntimeR
 		}
 		return storage.SaveRefPolicyReceipt(ctx, receipts, key, ref.RepositoryID, fingerprint, out)
 	})
-	return out, keyedCommandError(command.RequestID, err)
+	return recoverProjectOwnerCommand(ctx, s, ref.ProjectKey, credential, command.RequestID, out, err, func(tx pgx.Tx) (storage.RuntimeRefPolicy, error) {
+		receipts := commandReceipts{tx, ref.Tenant}
+		return requireTaskCommandReceipt(storage.FindRefPolicyReceipt(ctx, receipts, key, ref.RepositoryID, fingerprint))
+	})
 }
 
 func replaceRuntimeRefGrants(ctx context.Context, tx pgx.Tx, ref storage.RuntimeRepositoryRef, grants map[string][]string) error {

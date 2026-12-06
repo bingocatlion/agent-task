@@ -104,7 +104,7 @@ func (s *Schema) recoverRunnerControl(ctx context.Context, ref storage.RunnerDis
 	if in.ControlRequestID == "" {
 		return out, keyedCommandError(request, err)
 	}
-	return recoverRunnerOwnerCommand(ctx, s, ref.ProjectKey, credential, in.ControlRequestID, out, err, func(tx pgx.Tx) (storage.Dispatch, error) {
+	return recoverProjectOwnerCommand(ctx, s, ref.ProjectKey, credential, in.ControlRequestID, out, err, func(tx pgx.Tx) (storage.Dispatch, error) {
 		result, found, err := in.ReadReceipt(ctx, commandReceipts{tx: tx, tenant: ref.Tenant})
 		if err == nil && !found {
 			return storage.Dispatch{}, errUnknownTaskCommit

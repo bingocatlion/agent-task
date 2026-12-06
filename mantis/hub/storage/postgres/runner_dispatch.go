@@ -45,7 +45,7 @@ func (s *Schema) putRunnerBindingOn(ctx context.Context, writer transactionStart
 		})
 		return err
 	})
-	return recoverRunnerOwnerCommand(ctx, s, key, credential, in.RequestID, out, err, func(tx pgx.Tx) (storage.DispatchBinding, error) {
+	return recoverProjectOwnerCommand(ctx, s, key, credential, in.RequestID, out, err, func(tx pgx.Tx) (storage.DispatchBinding, error) {
 		return in.Record(ctx, commandReceipts{tx, key.Tenant}, func(storage.DispatchBinding) (storage.DispatchBinding, error) {
 			return storage.DispatchBinding{}, errUnknownTaskCommit
 		})
@@ -130,7 +130,7 @@ func (s *Schema) reserveRunnerDispatchOn(ctx context.Context, writer transaction
 		if err != nil {
 			return nil, err
 		}
-		if err := checkRunnerReceiptCredential(ctx, tx, expires); err != nil {
+		if err := checkTaskReceiptCredential(ctx, tx, expires); err != nil {
 			return nil, err
 		}
 		return readRunnerReservation(ctx, tx, ref, in, agent, credential, fingerprint)

@@ -15,6 +15,10 @@ var _ storage.RuntimeGraphCatalog = (*Schema)(nil)
 const runtimeGraphBuildFields = `b.branch,b.commit_oid,b.indexer_version,b.config_sha256,b.state,COALESCE(b.snapshot_id,''),b.failure_code`
 
 func (s *Schema) PrepareRuntimeGraph(ctx context.Context, ref storage.RuntimeRepositoryRef, credential string, in storage.GraphBuildInput) (storage.GraphBuild, error) {
+	return s.prepareRuntimeGraphOn(ctx, s.pool, ref, credential, in)
+}
+
+func (s *Schema) prepareRuntimeGraphOn(ctx context.Context, writer transactionStarter, ref storage.RuntimeRepositoryRef, credential string, in storage.GraphBuildInput) (storage.GraphBuild, error) {
 	if err := s.requireGraphBlobs(); err != nil {
 		return storage.GraphBuild{}, err
 	}
@@ -22,7 +26,7 @@ func (s *Schema) PrepareRuntimeGraph(ctx context.Context, ref storage.RuntimeRep
 		return storage.GraphBuild{}, claimFault("VALIDATION", "Supply the project and repository for this build.")
 	}
 	var out storage.GraphBuild
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
 		if err != nil {
 			return err
@@ -66,7 +70,11 @@ func (s *Schema) PrepareRuntimeGraph(ctx context.Context, ref storage.RuntimeRep
 		})
 		return err
 	})
-	return out, keyedCommandError(in.RequestID, err)
+	return recoverProjectOwnerCommand(ctx, s, ref.ProjectKey, credential, in.RequestID, out, err, func(tx pgx.Tx) (storage.GraphBuild, error) {
+		return in.Record(ctx, commandReceipts{tx, ref.Tenant}, func(storage.GraphBuildInput) (storage.GraphBuild, error) {
+			return storage.GraphBuild{}, errUnknownTaskCommit
+		})
+	})
 }
 
 func startRuntimeGraphBuild(ctx context.Context, tx pgx.Tx, ref storage.RuntimeRepositoryRef, input storage.GraphBuildInput, commit string, now time.Time) (storage.GraphBuild, error) {
@@ -133,8 +141,12 @@ func readRuntimeGraphBuild(ctx context.Context, tx pgx.Tx, ref storage.RuntimeRe
 }
 
 func (s *Schema) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeRepositoryRef, credential, id string, in storage.GraphBuildFailure) (storage.GraphBuild, error) {
+	return s.failRuntimeGraphOn(ctx, s.pool, ref, credential, id, in)
+}
+
+func (s *Schema) failRuntimeGraphOn(ctx context.Context, writer transactionStarter, ref storage.RuntimeRepositoryRef, credential, id string, in storage.GraphBuildFailure) (storage.GraphBuild, error) {
 	var out storage.GraphBuild
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
 		if err != nil {
 			return err
@@ -155,7 +167,11 @@ func (s *Schema) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeReposi
 		})
 		return err
 	})
-	return out, keyedCommandError(in.RequestID, err)
+	return recoverProjectOwnerCommand(ctx, s, ref.ProjectKey, credential, in.RequestID, out, err, func(tx pgx.Tx) (storage.GraphBuild, error) {
+		return in.Record(ctx, commandReceipts{tx, ref.Tenant}, graphRepositoryRef(ref), id, func() (storage.GraphBuild, error) {
+			return storage.GraphBuild{}, errUnknownTaskCommit
+		})
+	})
 }
 
 func graphRepositoryRef(ref storage.RuntimeRepositoryRef) storage.RepositoryRef {

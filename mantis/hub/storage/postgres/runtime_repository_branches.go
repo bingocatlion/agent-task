@@ -59,13 +59,17 @@ func (s *Schema) PublishRuntimeBranchInventory(ctx context.Context, ref storage.
 
 // PublishRuntimeBranchObservation atomically commits the observed inventory and any request receipt.
 func (s *Schema) PublishRuntimeBranchObservation(ctx context.Context, ref storage.RuntimeRepositoryRef, credential string, in storage.BranchInventoryCommand) (storage.RuntimeBranchInventory, error) {
+	return s.publishRuntimeBranchObservationOn(ctx, s.pool, ref, credential, in)
+}
+
+func (s *Schema) publishRuntimeBranchObservationOn(ctx context.Context, writer transactionStarter, ref storage.RuntimeRepositoryRef, credential string, in storage.BranchInventoryCommand) (storage.RuntimeBranchInventory, error) {
 	var out storage.RuntimeBranchInventory
 	cmd, err := in.Prepare(ref.RepositoryID)
 	if err != nil {
 		return out, err
 	}
 	key := cmd.ReceiptKey(ref.Project)
-	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		actor, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
 		if err != nil {
 			return err
@@ -106,5 +110,8 @@ func (s *Schema) PublishRuntimeBranchObservation(ctx context.Context, ref storag
 		_, err = appendTaskEvent(ctx, tx, ref.ProjectKey, "", actor.id, "repository_branches_observed", "", now)
 		return err
 	})
-	return out, keyedCommandError(in.RequestID, err)
+	return recoverProjectOwnerCommand(ctx, s, ref.ProjectKey, credential, in.RequestID, out, err, func(tx pgx.Tx) (storage.RuntimeBranchInventory, error) {
+		receipts := commandReceipts{tx, ref.Tenant}
+		return requireTaskCommandReceipt(storage.FindBranchInventoryReceipt(ctx, receipts, key, ref.RepositoryID, cmd.Fingerprint))
+	})
 }

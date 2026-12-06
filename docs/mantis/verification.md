@@ -1349,3 +1349,7 @@ SQLite 与 PostgreSQL TLS 的 Hub 进程各提交一次任务送审。平台端�
 ## 回迁封存本地写锁
 
 真库故障注入在源封存已落盘后让 SQLite 本地提交返回 `unexpected EOF`。调整后，封存命令持有 SQLite 锁直至 PostgreSQL 完成封存，随后回滚仅用于持锁的事务。第二连接验证锁释放和暂存业务栅栏。公共封存命令重放仍返回原封存。 [OpenSpec 本地写锁验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#回迁封存本地写锁复验)
+
+## SQLite 回迁目录持久化
+
+真库回迁导出实际 SQLite 数据库及图谱文件。注入目标目录重命名后的父目录同步故障，并核对仍处于暂存的原目标。同步失败返回 `COMMIT_UNKNOWN`。同源重试必须再次同步父目录，成功后返回首次暂存回执。 [OpenSpec 目录持久化验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-回迁目录持久化复验)

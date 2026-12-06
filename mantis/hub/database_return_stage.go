@@ -65,7 +65,7 @@ func StagePostgresReturn(ctx context.Context, source postgresReturnReader, tenan
 	if _, err := inspectReturnSQLiteStage(ctx, artifact, targetKeys); err != nil {
 		return storage.ReturnStage{}, err
 	}
-	return publishReturnSQLiteStage(ctx, out, publication, targetKeys, stage)
+	return publishReturnSQLiteStage(ctx, out, publication, targetKeys, stage, syncReturnDirectory)
 }
 
 func importPostgresReturn(ctx context.Context, schema sqlite.Schema, image storage.ReturnImage, targetKeys, graphDir string) (storage.ReturnStage, error) {
@@ -194,34 +194,37 @@ func inspectReturnSQLiteStage(ctx context.Context, path, targetKeys string) (sto
 	return *state.ReturnStage, nil
 }
 
-func publishReturnSQLiteStage(ctx context.Context, out, publication, targetKeys string, stage storage.ReturnStage) (storage.ReturnStage, error) {
+func publishReturnSQLiteStage(ctx context.Context, out, publication, targetKeys string, stage storage.ReturnStage,
+	syncDirectory func(string) error) (storage.ReturnStage, error) {
 	// The database and its graph objects become visible together. Exclusive rename
 	// also protects an empty directory created by someone else during staging.
-	if err := syncReturnDirectory(publication); err != nil {
+	if err := syncDirectory(publication); err != nil {
 		return storage.ReturnStage{}, err
 	}
-	moveErr := moveReturnDirectory(publication, out)
-	if moveErr == nil {
-		if err := syncReturnDirectory(filepath.Dir(out)); err != nil {
+	if moveErr := moveReturnDirectory(publication, out); moveErr != nil {
+		info, err := os.Lstat(out)
+		if err != nil {
+			return storage.ReturnStage{}, moveErr
+		}
+		if !info.IsDir() {
+			return storage.ReturnStage{}, errors.New("the existing return output path must be a directory")
+		}
+		previous, err := inspectReturnSQLiteStage(ctx, filepath.Join(out, snapshotDatabase), targetKeys)
+		if err != nil {
 			return storage.ReturnStage{}, err
 		}
-		return stage, nil
+		if previous.SourceSHA256 != stage.SourceSHA256 {
+			return storage.ReturnStage{}, errors.New("the SQLite return target already holds a different source image or projection")
+		}
+		stage = previous
 	}
-	info, err := os.Lstat(out)
-	if err != nil {
-		return storage.ReturnStage{}, moveErr
+	// An earlier rename may be visible even though its parent was never synced.
+	if err := syncDirectory(filepath.Dir(out)); err != nil {
+		return storage.ReturnStage{}, errors.Join(&storage.TaskClaimError{
+			Code: "COMMIT_UNKNOWN", Message: "Retry the same SQLite return coordinates and output directory.",
+		}, err)
 	}
-	if !info.IsDir() {
-		return storage.ReturnStage{}, errors.New("the existing return output path must be a directory")
-	}
-	previous, err := inspectReturnSQLiteStage(ctx, filepath.Join(out, snapshotDatabase), targetKeys)
-	if err != nil {
-		return storage.ReturnStage{}, err
-	}
-	if previous.SourceSHA256 != stage.SourceSHA256 {
-		return storage.ReturnStage{}, errors.New("the SQLite return target already holds a different source image or projection")
-	}
-	return previous, nil
+	return stage, nil
 }
 
 func syncReturnDirectory(path string) error {

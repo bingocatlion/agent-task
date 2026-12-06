@@ -1287,6 +1287,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	t.Run("SQLite return stage commit reconciliation", func(t *testing.T) {
 		verifySQLiteReturnStageCommit(t, schema, *back.PostgresReturn, keys)
 	})
+	t.Run("SQLite return publication requires durable parent directory", func(t *testing.T) {
+		verifySQLiteReturnPublicationDurability(t, schema, *back.PostgresReturn, keys)
+	})
 	destination := filepath.Join(directory, "returned")
 	returned, err := StagePostgresReturn(ctx, schema, tenant, stage.TargetID, back.PostgresReturn.CutoverID,
 		back.PostgresReturn.Epoch, destination, keys)

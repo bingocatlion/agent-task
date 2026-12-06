@@ -6,6 +6,8 @@ package hub
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"io"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -70,6 +72,50 @@ func verifySQLiteReturnStageCommit(t *testing.T, source *pg.Schema, frozen stora
 				t.Fatalf("the stage exposed an unconfirmed destination receipt: %v", stageErr)
 			}
 		})
+	}
+}
+
+func verifySQLiteReturnPublicationDurability(t *testing.T, source *pg.Schema, frozen storage.CutoverReturn, keys string) {
+	t.Helper()
+	ctx := t.Context()
+	root := t.TempDir()
+	out := filepath.Join(root, "published")
+	first := filepath.Join(root, "first-attempt")
+	original, err := StagePostgresReturn(ctx, source, frozen.Tenant, frozen.TargetID, frozen.CutoverID, frozen.Epoch, first, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failParent := func(path string) error {
+		if path == root {
+			return io.ErrUnexpectedEOF
+		}
+		return syncReturnDirectory(path)
+	}
+
+	receipt, err := publishReturnSQLiteStage(ctx, out, first, keys, original, failParent)
+	if PublicFault(err).Code != "COMMIT_UNKNOWN" || !errors.Is(err, io.ErrUnexpectedEOF) || !reflect.DeepEqual(receipt, storage.ReturnStage{}) {
+		t.Errorf("rename followed by parent sync failure must return COMMIT_UNKNOWN without a receipt: %v", err)
+	}
+	published, err := inspectReturnSQLiteStage(ctx, filepath.Join(out, snapshotDatabase), keys)
+	if err != nil || !reflect.DeepEqual(published, original) {
+		t.Fatalf("the original staged database and graph files were not published: %v", err)
+	}
+
+	retry := filepath.Join(root, "retry")
+	candidate, err := StagePostgresReturn(ctx, source, frozen.Tenant, frozen.TargetID, frozen.CutoverID, frozen.Epoch, retry, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidate.TargetID == original.TargetID || candidate.SourceSHA256 != original.SourceSHA256 {
+		t.Fatal("the retry did not prepare a distinct target for the same source image")
+	}
+	receipt, err = publishReturnSQLiteStage(ctx, out, retry, keys, candidate, failParent)
+	if PublicFault(err).Code != "COMMIT_UNKNOWN" || !errors.Is(err, io.ErrUnexpectedEOF) || !reflect.DeepEqual(receipt, storage.ReturnStage{}) {
+		t.Errorf("retry without a durable parent must leave the original result unknown: %v", err)
+	}
+	receipt, err = publishReturnSQLiteStage(ctx, out, retry, keys, candidate, syncReturnDirectory)
+	if err != nil || !reflect.DeepEqual(receipt, original) {
+		t.Fatalf("durable retry did not replay the original publication: %v", err)
 	}
 }
 

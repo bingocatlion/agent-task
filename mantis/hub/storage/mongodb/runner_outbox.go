@@ -146,6 +146,11 @@ func (s *Store) MayStartRunnerDispatch(ctx context.Context, platform string, ref
 			if err != nil || !allowed {
 				return false, err
 			}
+		} else {
+			allowed, err := s.runnerBindingCurrent(ctx, project.ID, *row.Value.Target)
+			if err != nil || !allowed {
+				return false, err
+			}
 		}
 		task, err := s.readClaimTask(ctx, project.ID, row.Value.TaskID)
 		return err == nil && row.ownsTask(task) && heldBy(task.Value, row.Agent, project.LeaseClock), err

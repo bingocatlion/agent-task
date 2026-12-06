@@ -85,11 +85,24 @@ func TestMongoRunnerReservationCommitsLeaseOutboxAndReplays(t *testing.T) {
 	in.BindingVersion--
 	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50},
 		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-	store, _ = mockTaskStore(t, append(replies[:14:14], unknown)...)
+	unknownReplies := append(replies[:14:14], unknown, ok)
+	unknownReplies = append(unknownReplies,
+		findTasksReply(credentialCollection, credentialAuthority{Actor: "agent", Project: claimProject.Project, Channel: "both"}),
+		findTasksReply(agentCollection, bson.M{"name": "Worker"}),
+		findTasksReply(grantCollection, bson.M{"scope": "write"}),
+		findTasksReply(projectCollection, projectState{ID: keyForProject(claimProject), LeaseClock: claimTime}),
+		claimFenceReplies()[4], findTasksReply(runnerDispatchCollection), ok)
+	store, commands = mockTaskStore(t, unknownReplies...)
 	unconfirmed, err := store.ReserveRunnerDispatch(t.Context(), in)
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
-	if unconfirmed != nil {
-		t.Fatal("an unknown commit exposed an unconfirmed dispatch")
+	if unconfirmed != nil || len(*commands) != len(unknownReplies) || (*commands)[15].CommandName != "abortTransaction" ||
+		(*commands)[len(*commands)-1].CommandName != "abortTransaction" {
+		t.Fatal("an unknown commit did not finish a read-only check of the unconfirmed dispatch")
+	}
+	for _, command := range (*commands)[16 : len(*commands)-1] {
+		if command.CommandName != "find" {
+			t.Fatalf("the receipt lookup issued a %s command", command.CommandName)
+		}
 	}
 }
 
@@ -140,7 +153,8 @@ func TestMongoRunnerOutboxRejectsOldWorkerAndKeepsUnresolvedOccupation(t *testin
 	if err != nil || canStart {
 		t.Fatalf("a stale worker could start a Runner: %v (%v)", canStart, err)
 	}
-	store, _ = mockTaskStore(t, append(runnerAuthorizedReplies(claimed), findTasksReply(taskCollection, task), ok)...)
+	store, _ = mockTaskStore(t, append(runnerAuthorizedReplies(claimed), findTasksReply(runnerBindingCollection, runnerFixtureBinding()),
+		findTasksReply(taskCollection, task), ok)...)
 	canStart, err = store.MayStartRunnerDispatch(t.Context(), runnerFixturePlatform, ref, first.ClaimID)
 	if err != nil || !canStart {
 		t.Fatalf("active worker could not confirm start authority: %v (%v)", canStart, err)

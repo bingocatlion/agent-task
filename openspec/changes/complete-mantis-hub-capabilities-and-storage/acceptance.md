@@ -7105,3 +7105,20 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 旧实现的三个提交后应答丢失场景均返回 `COMMIT_UNKNOWN`。新实现通过全部三项用例，并核对项目事件数量及两份加密图谱解封后的内容。证据见 `TestMongoLiveReconciliation/graph_writes_survive_commit_reply_loss`。
 
 同一 Hub 二进制的四库本地存储合同共通过 28 项，0 失败、0 跳过。SHA-256 为 `0c0be18ad10b56b66b26501958def35c18764a88fab789ebb6b83464f4642738`。197 项 Hub Go 竞态用例通过。ScyllaDB 另复验分支、构建和发布的 CQL 应答丢失恢复。
+
+## MongoDB 执行派发与控制断连复验
+
+2026-12-06（北京时间）。MongoDB 8.0.32，同机三成员 TLS 副本集，BSON 030。两个独立 MongoDB 客户端复验多数派提交后应答丢失，并在对账前修改执行配置或推进任务状态。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| 绑定与自动派发策略 | 返回原绑定和原启用策略，后续版本及停用保持有效。缺少 Owner 权限返回 `FORBIDDEN`，同键异参返回 `CONFLICT`。 |
+| 手工派发 | 未确认提交保留 `COMMIT_UNKNOWN`，任务队列和项目事件游标不推进。提交后按原输入恢复同一派发键和第一次尝试。 |
+| 绑定停用或更新 | 背景执行准备创建运行时检查当前绑定。已停用或已替换的绑定拒绝授权新建运行。 |
+| 取消、释放与重试 | 恢复原取消意图及原占用控制回执。第二次尝试用新执行键回传结果，原任务进入一次审核。 |
+
+旧实现六个提交后应答丢失用例返回 `COMMIT_UNKNOWN`，已替换的 Runner 绑定错误通过启动检查。新实现七项复验通过，覆盖两种提交前拒绝、旧配置重放和后续运行状态。入口为 `TestMongoLiveReconciliation/Runner_commands_survive_commit_reply_loss`。
+
+真实终端 Runner 的 `TestMantisMongoDBDispatch` 七项场景通过，覆盖成功、应答丢失、失败、取消、撤权、新建前封存和自动派发。ScyllaDB 同轮通过 `TestLiveScyllaTenantReconcilesRunnerCommandsAfterHeadAdvances`。
+
+同一 Hub 二进制的四库本地存储合同通过 28 项，0 失败、0 跳过。SHA-256 为 `f0f8dd6a2ede18bb384b8811d2188dd17e4526fb03f7b74e2683bfee6608f674`。197 项 Hub Go 竞态用例通过。MongoDB 包的竞态测试在补齐单测的只读查询应答后复跑通过。

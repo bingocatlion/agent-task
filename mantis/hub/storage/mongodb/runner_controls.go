@@ -11,24 +11,24 @@ import (
 
 // BeginRunnerControl records cancellation intent before any upstream action.
 func (s *Store) BeginRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, platform string, cancel bool) (storage.Dispatch, error) {
-	return s.beginRunnerControl(ctx, ref, credential, platform, cancel, storage.RunnerControlCommand{}, ref.RequestID)
+	return s.beginRunnerControl(ctx, ref, credential, platform, cancel, storage.RunnerControlCommand{})
 }
 
 func (s *Store) RequestRunnerCancellationWithReceipt(ctx context.Context, tenant, credential, platform string, in storage.RunnerControlCommand) (storage.Dispatch, error) {
 	if err := in.ValidateCancellationReceiptID(); err != nil {
 		return storage.Dispatch{}, err
 	}
-	return s.beginRunnerControl(ctx, in.Ref(tenant), credential, platform, true, in, in.ControlRequestID)
+	return s.beginRunnerControl(ctx, in.Ref(tenant), credential, platform, true, in)
 }
 
 func (s *Store) beginRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, platform string, cancel bool,
-	in storage.RunnerControlCommand, request string,
+	in storage.RunnerControlCommand,
 ) (storage.Dispatch, error) {
 	var empty storage.Dispatch
 	if !validRunnerRef(ref) || !validRunnerEndpoint(platform) {
 		return empty, fault("VALIDATION", "Supply a valid Runner dispatch and platform.")
 	}
-	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), request, func(ctx context.Context) (storage.Dispatch, error) {
+	return runCredentialMutation(ctx, s, keyForProject(ref.ProjectKey), in.ControlRequestID, ref.RequestID, func(ctx context.Context) (storage.Dispatch, error) {
 		owner, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
@@ -89,11 +89,7 @@ func (s *Store) ApplySettledRunnerControlWithReceipt(ctx context.Context, tenant
 	if !validRunnerRef(ref) || (action != "release" && action != "retry") {
 		return empty, fault("VALIDATION", "Supply a valid dispatch and release or retry action.")
 	}
-	request := in.ControlRequestID
-	if request == "" {
-		request = ref.RequestID
-	}
-	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), request, func(ctx context.Context) (storage.Dispatch, error) {
+	return runCredentialMutation(ctx, s, keyForProject(ref.ProjectKey), in.ControlRequestID, ref.RequestID, func(ctx context.Context) (storage.Dispatch, error) {
 		owner, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err

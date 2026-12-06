@@ -94,7 +94,7 @@ func (s *Store) PutRunnerBinding(ctx context.Context, key storage.ProjectKey, cr
 		!identifier.MatchString(in.PlatformProject) || !identifier.MatchString(in.WorkflowID) || !identifier.MatchString(in.RunnerID) {
 		return empty, fault("VALIDATION", "Use valid project, platform URL, workflow and Runner identifiers.")
 	}
-	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.DispatchBinding, error) {
+	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", func(ctx context.Context) (storage.DispatchBinding, error) {
 		owner, project, err := s.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
 			return empty, err
@@ -156,7 +156,7 @@ func (s *Store) ReserveRunnerDispatch(ctx context.Context, in storage.RunnerDisp
 		return nil, err
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context) (*storage.Dispatch, error) {
+	return runTenantMutationWithReceipt(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context, recoverOnly bool) (*storage.Dispatch, error) {
 		actor, project, _, err := s.fenceWorkerProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return nil, err
@@ -172,6 +172,9 @@ func (s *Store) ReserveRunnerDispatch(ctx context.Context, in storage.RunnerDisp
 		}
 		if !errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, err
+		}
+		if recoverOnly {
+			return nil, errMutationReceiptUnconfirmed
 		}
 		target, err := s.enabledRunnerBinding(ctx, project.ID, in)
 		if err != nil {

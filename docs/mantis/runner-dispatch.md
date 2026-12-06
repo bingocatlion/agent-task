@@ -20,6 +20,8 @@ mantis-hub dispatch-bind \
 
 Use the same target flags with `-disable` to block new reservations. Existing requests retain their original binding version and can continue reconciliation.
 
+MongoDB and ScyllaDB also check the binding version before creating a platform run. Disabling or editing the binding blocks creation under the old version. The Hub can still look up and reconcile an existing run by its dispatch key.
+
 Use `MANTIS_TOKEN` for the Hub Agent credential, then dispatch:
 
 ```sh

@@ -47,7 +47,7 @@ func (s *Store) PutRunnerAutoPolicy(ctx context.Context, key storage.ProjectKey,
 		return zero, fault("VALIDATION", "Supply a valid project and, when enabling, a Runner binding and Agent.")
 	}
 	input.Project = key.Project
-	return runTenantMutation(ctx, s, keyForProject(key), input.RequestID, func(ctx context.Context) (storage.AutoDispatchPolicy, error) {
+	return runCredentialMutation(ctx, s, keyForProject(key), input.RequestID, "", func(ctx context.Context) (storage.AutoDispatchPolicy, error) {
 		owner, err := s.fenceActor(ctx, key.Tenant, key.Project, credential)
 		if err != nil {
 			return zero, err
@@ -148,7 +148,11 @@ func (s *Store) runnerAutoPolicyCurrent(ctx context.Context, project projectStat
 		p.Value.BindingVersion != target.Version || p.Platform != target.BaseURL {
 		return false, nil
 	}
-	binding, err := s.readRunnerBindingByID(ctx, project.ID, target.ID)
+	return s.runnerBindingCurrent(ctx, project.ID, target)
+}
+
+func (s *Store) runnerBindingCurrent(ctx context.Context, project projectID, target storage.DispatchBinding) (bool, error) {
+	binding, err := s.readRunnerBindingByID(ctx, project, target.ID)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return false, nil
 	}

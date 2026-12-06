@@ -53,7 +53,7 @@ func (s *Schema) PutRuntimeProjectGrant(ctx context.Context, in storage.RuntimeC
 func (s *Schema) putRuntimeProjectGrantOn(ctx context.Context, writer transactionStarter, in storage.RuntimeCredentialChange, input storage.AgentProjectGrant, expected int64) (storage.AgentProjectGrant, error) {
 	input.Project = in.Project
 	cmd := storage.ProjectGrantCommand{AgentID: in.AgentID, Grant: input, ExpectedVersion: expected, RequestID: in.RequestID}
-	return runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.AgentProjectGrant, error) {
+	return runKeyedReceiptCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.AgentProjectGrant, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
 			return storage.AgentProjectGrant{}, err

@@ -45,7 +45,7 @@ func requireTaskCommandReceipt[T any](result T, found bool, err error) (T, error
 	return result, err
 }
 
-func findJSONCommandReceipt[T any](ctx context.Context, receipts commandReceipts, key storage.CommandKey, fingerprint string) (T, bool, error) {
+func findJSONCommandReceipt[T any](ctx context.Context, receipts storage.ReceiptWriter, key storage.CommandKey, fingerprint string) (T, bool, error) {
 	var out T
 	prior, found, err := receipts.Find(ctx, key)
 	if err != nil || !found {
@@ -58,9 +58,9 @@ func findJSONCommandReceipt[T any](ctx context.Context, receipts commandReceipts
 	return out, true, err
 }
 
-// runKeyedCredentialCommand uses the normal authorization and receipt codec in
+// runKeyedReceiptCommand uses the normal authorization and receipt codec in
 // a fresh transaction. A missing receipt cannot reach the command's mutation.
-func runKeyedCredentialCommand[T any](ctx context.Context, s *Schema, writer transactionStarter, tenant, request string,
+func runKeyedReceiptCommand[T any](ctx context.Context, s *Schema, writer transactionStarter, tenant, request string,
 	record func(pgx.Tx, storage.ReceiptWriter) (T, error),
 ) (T, error) {
 	var result T

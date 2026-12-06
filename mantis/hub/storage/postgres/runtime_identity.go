@@ -310,7 +310,7 @@ func (s *Schema) CreateRuntimeAgentWithReceipt(ctx context.Context, in storage.R
 }
 
 func (s *Schema) createRuntimeAgentWithReceiptOn(ctx context.Context, writer transactionStarter, in storage.RuntimeAgentCreation) (storage.RuntimeIssuedCredential, error) {
-	return runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeIssuedCredential, error) {
+	return runKeyedReceiptCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeIssuedCredential, error) {
 		if _, err := requireRuntimeOwner(ctx, tx, in.Tenant, in.OwnerCredential); err != nil {
 			return storage.RuntimeIssuedCredential{}, err
 		}

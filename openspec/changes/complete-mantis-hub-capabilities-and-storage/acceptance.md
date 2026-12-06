@@ -7278,3 +7278,22 @@ Hub Go 竞态用例 199 项通过，0 失败、0 跳过。另有 13 个 Go 包�
 PostgreSQL 完整 TLS 迁移与双向切换通过，包含 6 项真实 Runner 回归。同一发布二进制的四库本地合同通过 28 项，0 失败、0 跳过。MongoDB 合同在同机三成员 TLS 副本集主节点切换后执行。ScyllaDB 基础合同采用单节点。Hub SHA-256 为 `43d77829372feaeb1471dd15ad68bbca37e693b7ea63a4a7758ef1e3ec9a2c8d`。
 
 Hub Go 竞态用例 199 项通过，0 失败、0 跳过。另有 13 个 Go 包通过竞态入口检查。
+
+## PostgreSQL 邀请与 Agent 注册断连复验
+
+2026-12-06（北京时间）。PostgreSQL 16.15，TLS `verify-full`，SQL 057。两个独立连接池在 pgx 提交边界注入故障，再由对端验证原回执和后续状态。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| 邀请签发 | 恢复原未用邀请码及期限，保留后续独立签发的邀请。对端消费原邀请后，签发恢复拒绝回读。 |
+| 直接注册 | 同一邀请、请求及证明恢复原主凭证，换证明或用另一请求再次消费被拒。主凭证进入轮换宽限期后，旧凭证也不能从注册回执取回。 |
+| 申请提交 | 取回原注册 ID，保留对端已批准的状态。错误证明及同键改名分别返回 `UNAUTHORIZED` 和 `CONFLICT`。 |
+| 审批 | 还原原审批决定，保留对端已领证的状态。用同键改变决定返回 `CONFLICT`。 |
+| 领证 | 返回原凭证与同一身份，重试带入的新候选凭证不生效。不同证明或另一请求被拒。主凭证被替换或原登记过期时拒绝回读。 |
+| 提交前中断 | 申请和领证返回 `COMMIT_UNKNOWN`。申请未进入收件箱，领证保持已批准状态，候选凭证不能鉴权。显式重试后各自仅有一条对应事件。 |
+
+旧逻辑的五类已提交命令均复现 `COMMIT_UNKNOWN`。新版 10 项真库子用例通过。入口为 `TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools/registration_commands_survive_commit_reply_loss`。
+
+PostgreSQL 完整 TLS 迁移与双向切换通过，包含 6 项真实 Runner 回归。同一发布二进制的四库本地合同通过 28 项，0 失败、0 跳过。MongoDB 合同在同机三成员 TLS 副本集主节点切换后执行。ScyllaDB 基础合同采用单节点。Hub SHA-256 为 `55e7b10f1246a9f9a86ded82a4f5b4814f353d993d223c82f73b4fe0fbf6d343`。
+
+Hub Go 竞态用例 199 项通过，0 失败、0 跳过。另有 13 个 Go 包通过竞态入口检查。

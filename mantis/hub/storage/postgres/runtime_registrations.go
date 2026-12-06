@@ -28,17 +28,20 @@ func (s *Schema) CreateRuntimeEnrollment(ctx context.Context, in storage.Runtime
 }
 
 func (s *Schema) CreateRuntimeEnrollmentWithReceipt(ctx context.Context, in storage.RuntimeEnrollmentIssuance) (storage.RuntimeIssuedEnrollment, error) {
-	var out storage.RuntimeIssuedEnrollment
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return s.createRuntimeEnrollmentWithReceiptOn(ctx, s.pool, in)
+}
+
+func (s *Schema) createRuntimeEnrollmentWithReceiptOn(ctx context.Context, writer transactionStarter, in storage.RuntimeEnrollmentIssuance) (storage.RuntimeIssuedEnrollment, error) {
+	return runKeyedReceiptCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeIssuedEnrollment, error) {
 		owner, err := requireRuntimeOwner(ctx, tx, in.Tenant, in.OwnerCredential)
 		if err != nil {
-			return err
+			return storage.RuntimeIssuedEnrollment{}, err
 		}
 		_, now, err := lockTaskProject(ctx, tx, in.ProjectKey)
 		if err != nil {
-			return err
+			return storage.RuntimeIssuedEnrollment{}, err
 		}
-		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, storage.CredentialRotationKey(in.OwnerCredential),
+		return in.Record(ctx, receipts, storage.CredentialRotationKey(in.OwnerCredential),
 			func(prior storage.RuntimeIssuedEnrollment) (bool, error) {
 				var active bool
 				err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.agent_enrollments
@@ -55,12 +58,7 @@ func (s *Schema) CreateRuntimeEnrollmentWithReceipt(ctx context.Context, in stor
 				}
 				return issued, err
 			})
-		return err
 	})
-	if err != nil {
-		return storage.RuntimeIssuedEnrollment{}, keyedCommandError(in.RequestID, err)
-	}
-	return out, nil
 }
 
 // EnrollRuntimeAgent consumes a direct invitation and activates its identity.
@@ -79,28 +77,31 @@ func (s *Schema) EnrollRuntimeAgent(ctx context.Context, in storage.RuntimeEnrol
 }
 
 func (s *Schema) EnrollRuntimeAgentWithReceipt(ctx context.Context, in storage.RuntimeDirectEnrollment) (storage.RuntimeRegistrationCredential, error) {
-	var zero, result storage.RuntimeRegistrationCredential
+	return s.enrollRuntimeAgentWithReceiptOn(ctx, s.pool, in)
+}
+
+func (s *Schema) enrollRuntimeAgentWithReceiptOn(ctx context.Context, writer transactionStarter, in storage.RuntimeDirectEnrollment) (storage.RuntimeRegistrationCredential, error) {
+	var zero storage.RuntimeRegistrationCredential
 	if !identifier.MatchString(in.RequestID) || !storage.ValidSHA256(in.Proof) {
 		return zero, claimFault("VALIDATION", "Supply a valid enrollment request ID and proof.")
 	}
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runKeyedReceiptCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeRegistrationCredential, error) {
 		digest := credentialDigest(in.Code)
 		draft, now, err := lockRuntimeEnrollment(ctx, tx, in.RuntimeEnrollmentUse, digest, false, true)
 		if err != nil {
-			return err
+			return zero, err
 		}
 		var used bool
 		err = tx.QueryRow(ctx, `SELECT scope,used_at IS NOT NULL FROM mantis.agent_enrollments
 			WHERE tenant_id=$1 AND code_hash=$2 AND project_id=$3 AND NOT approval_required AND expires_at>$4`,
 			draft.Tenant, digest, draft.Project, now).Scan(&draft.Scope, &used)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return storage.DirectEnrollmentUnavailable()
+			return zero, storage.DirectEnrollmentUnavailable()
 		}
 		if err != nil {
-			return err
+			return zero, err
 		}
-		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
-		result, err = in.Record(ctx, draft.Project, draft.Scope, receipts, func(issued storage.RuntimeRegistrationCredential, tokenDigest string) (bool, error) {
+		return in.Record(ctx, draft.Project, draft.Scope, receipts, func(issued storage.RuntimeRegistrationCredential, tokenDigest string) (bool, error) {
 			if !used {
 				return false, nil
 			}
@@ -118,62 +119,58 @@ func (s *Schema) EnrollRuntimeAgentWithReceipt(ctx context.Context, in storage.R
 			}
 			return storage.RuntimeRegistrationCredential{Actor: actor, Token: in.Credential, Expires: expiry}, nil
 		})
-		return err
 	})
-	if err != nil {
-		return zero, keyedCommandError(in.RequestID, err)
-	}
-	return result, nil
 }
 
 // BeginRuntimeRegistration consumes an approval invitation and reserves an Agent ID.
 func (s *Schema) BeginRuntimeRegistration(ctx context.Context, in storage.RuntimeRegistrationSubmission) (storage.RegistrationReference, error) {
+	return s.beginRuntimeRegistrationOn(ctx, s.pool, in)
+}
+
+func (s *Schema) beginRuntimeRegistrationOn(ctx context.Context, writer transactionStarter, in storage.RuntimeRegistrationSubmission) (storage.RegistrationReference, error) {
 	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
 		return storage.RegistrationReference{}, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
-	var ref storage.RegistrationReference
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runKeyedReceiptCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RegistrationReference, error) {
+		var ref storage.RegistrationReference
 		digest := credentialDigest(in.Code)
 		draft, now, err := lockRuntimeEnrollment(ctx, tx, in.RuntimeEnrollmentUse, digest, true, in.RequestID != "")
 		if err != nil {
-			return err
+			return ref, err
 		}
 		proofDigest := credentialDigest(in.Proof)
 		key := storage.RegistrationSubmissionKey(draft.Project, digest, in.RequestID)
-		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
 		if in.RequestID != "" {
 			prior, found, err := receipts.Find(ctx, key)
 			if err != nil {
-				return err
+				return ref, err
 			}
 			if found {
-				ref, err = storage.RecoverRegistrationSubmission(prior, proofDigest, credentialDigest(in.Name))
-				return err
+				return storage.RecoverRegistrationSubmission(prior, proofDigest, credentialDigest(in.Name))
 			}
 		}
 		if err := useRuntimeEnrollment(ctx, tx, &draft, digest, true, now); err != nil {
-			return err
+			return ref, err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO mantis.agent_registrations
 			(tenant_id,project_id,registration_id,name,scope,proof_hash,state,created_at,expires_at,updated_at)
 			VALUES($1,$2,$3,$4,$5,$6,'pending',$7,$8,$7)`, draft.Tenant, draft.Project, draft.ID, draft.Name,
 			draft.Scope, proofDigest, now, now.Add(storage.EnrollmentLifetime))
 		if err != nil {
-			return err
+			return ref, err
 		}
 		ref = storage.RegistrationReference{ID: draft.ID}
 		if err := appendRegistrationEvent(ctx, tx, draft.ProjectKey, draft.ID, registrationPending, now); err != nil || in.RequestID == "" {
-			return err
+			return ref, err
 		}
 		body, err := json.Marshal(ref)
 		if err != nil {
-			return err
+			return ref, err
 		}
-		return receipts.Save(ctx, key, storage.Receipt{
+		return ref, receipts.Save(ctx, key, storage.Receipt{
 			Fingerprint: credentialDigest(in.Name), CredentialFingerprint: proofDigest, Body: body,
 		})
 	})
-	return ref, keyedCommandError(in.RequestID, err)
 }
 
 // consumeRuntimeEnrollment checks expiry after acquiring the project's commit lock.
@@ -239,59 +236,54 @@ func (s *Schema) ListRuntimeRegistrations(ctx context.Context, key storage.Proje
 
 // DecideRuntimeRegistration records one unexpired decision by the tenant Owner.
 func (s *Schema) DecideRuntimeRegistration(ctx context.Context, key storage.ProjectKey, token string, in storage.RegistrationDecisionCommand) (storage.RuntimeRegistration, error) {
+	return s.decideRuntimeRegistrationOn(ctx, s.pool, key, token, in)
+}
+
+func (s *Schema) decideRuntimeRegistrationOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string, in storage.RegistrationDecisionCommand) (storage.RuntimeRegistration, error) {
 	if !identifier.MatchString(in.ID) || (in.RequestID != "" && !identifier.MatchString(in.RequestID)) {
 		return storage.RuntimeRegistration{}, claimFault("VALIDATION", "Supply a valid registration and request ID.")
 	}
 	if in.State != registrationApproved && in.State != registrationRejected {
 		return storage.RuntimeRegistration{}, claimFault("VALIDATION", "Choose approve or reject.")
 	}
-	var result storage.RuntimeRegistration
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	result, err := runKeyedReceiptCommand(ctx, s, writer, key.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeRegistration, error) {
 		if _, err := requireRuntimeOwner(ctx, tx, key.Tenant, token); err != nil {
-			return err
+			return storage.RuntimeRegistration{}, err
 		}
 		_, now, err := lockTaskProject(ctx, tx, key)
 		if err != nil {
-			return err
+			return storage.RuntimeRegistration{}, err
 		}
 		if in.RequestID == "" {
-			result, err = decideRuntimeRegistration(ctx, tx, key, in, now)
-			return err
+			return decideRuntimeRegistration(ctx, tx, key, in, now)
 		}
 
 		receiptKey := in.ReceiptKey(key.Project)
-		receipts := commandReceipts{tx: tx, tenant: key.Tenant}
 		fingerprint := credentialDigest(string(in.ReceiptPayload()))
-		prior, found, err := receipts.Find(ctx, receiptKey)
+		result, found, err := findJSONCommandReceipt[storage.RuntimeRegistration](ctx, receipts, receiptKey, fingerprint)
 		if err != nil {
-			return err
+			return result, err
 		}
 		if found {
-			if prior.Fingerprint != fingerprint {
-				return claimFault("CONFLICT", "Request ID was already used with different command parameters.")
-			}
-			if err := json.Unmarshal(prior.Body, &result); err != nil {
-				return err
-			}
 			if result.ID != in.ID || result.Project != key.Project {
-				return errors.New("registration decision receipt has different coordinates")
+				return result, errors.New("registration decision receipt has different coordinates")
 			}
-			return nil
+			return result, nil
 		}
 		result, err = decideRuntimeRegistration(ctx, tx, key, in, now)
 		if err != nil {
-			return err
+			return result, err
 		}
 		body, err := json.Marshal(result)
 		if err != nil {
-			return err
+			return result, err
 		}
-		return receipts.Save(ctx, receiptKey, storage.Receipt{Fingerprint: fingerprint, Body: body})
+		return result, receipts.Save(ctx, receiptKey, storage.Receipt{Fingerprint: fingerprint, Body: body})
 	})
 	if err == nil && result.State == registrationExpired {
 		err = registrationNotAvailable()
 	}
-	return result, keyedCommandError(in.RequestID, err)
+	return result, err
 }
 
 func decideRuntimeRegistration(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, in storage.RegistrationDecisionCommand, now time.Time) (storage.RuntimeRegistration, error) {
@@ -315,30 +307,22 @@ func decideRuntimeRegistration(ctx context.Context, tx pgx.Tx, key storage.Proje
 
 // ClaimRuntimeRegistration commits the approved identity, token and event as one write.
 func (s *Schema) ClaimRuntimeRegistration(ctx context.Context, in storage.RuntimeRegistrationClaim) (storage.RuntimeRegistrationCredential, error) {
+	return s.claimRuntimeRegistrationOn(ctx, s.pool, in)
+}
+
+func (s *Schema) claimRuntimeRegistrationOn(ctx context.Context, writer transactionStarter, in storage.RuntimeRegistrationClaim) (storage.RuntimeRegistrationCredential, error) {
 	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
 		return storage.RuntimeRegistrationCredential{}, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
 	var result storage.RuntimeRegistrationCredential
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		key := storage.ProjectKey{Tenant: in.Tenant}
-		err := tx.QueryRow(ctx, `SELECT project_id FROM mantis.agent_registrations
-			WHERE tenant_id=$1 AND registration_id=$2 AND proof_hash=$3`, in.Tenant, in.ID, credentialDigest(in.Proof)).Scan(&key.Project)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return claimFault("UNAUTHORIZED", "Registration proof is invalid.")
-		}
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
+		key, item, now, err := lockRuntimeRegistrationClaim(ctx, tx, in)
 		if err != nil {
 			return err
 		}
-		_, now, err := lockTaskProject(ctx, tx, key)
-		if err != nil {
-			return err
-		}
-		item, err := readRuntimeRegistration(ctx, tx, key, in.ID)
-		if err != nil {
-			return err
-		}
+		receipts := commandReceipts{tx, key.Tenant}
 		if item.State == registrationClaimed && in.RequestID != "" && item.Expires.After(now) {
-			result, err = replayRuntimeRegistrationClaim(ctx, tx, key, item, in, now)
+			result, err = replayRuntimeRegistrationClaim(ctx, tx, key, item, in, now, receipts)
 			return err
 		}
 		if registrationHasExpired(item, now) {
@@ -361,10 +345,20 @@ func (s *Schema) ClaimRuntimeRegistration(ctx context.Context, in storage.Runtim
 		if err != nil {
 			return err
 		}
-		return (commandReceipts{tx: tx, tenant: key.Tenant}).Save(ctx, receiptKey, receipt)
+		return receipts.Save(ctx, receiptKey, receipt)
+	})
+	result, err = recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, result, err, func(tx pgx.Tx) (storage.RuntimeRegistrationCredential, error) {
+		key, item, now, err := lockRuntimeRegistrationClaim(ctx, tx, in)
+		if err != nil {
+			return storage.RuntimeRegistrationCredential{}, err
+		}
+		if item.State != registrationClaimed {
+			return storage.RuntimeRegistrationCredential{}, errUnknownTaskCommit
+		}
+		return replayRuntimeRegistrationClaim(ctx, tx, key, item, in, now, requiredCommandReceipt{commandReceipts{tx, key.Tenant}})
 	})
 	if err != nil {
-		return storage.RuntimeRegistrationCredential{}, keyedCommandError(in.RequestID, err)
+		return storage.RuntimeRegistrationCredential{}, err
 	}
 	if result.Token == "" {
 		return storage.RuntimeRegistrationCredential{}, registrationNotAvailable()
@@ -372,15 +366,33 @@ func (s *Schema) ClaimRuntimeRegistration(ctx context.Context, in storage.Runtim
 	return result, nil
 }
 
+func lockRuntimeRegistrationClaim(ctx context.Context, tx pgx.Tx, in storage.RuntimeRegistrationClaim) (storage.ProjectKey, storage.RuntimeRegistration, time.Time, error) {
+	key := storage.ProjectKey{Tenant: in.Tenant}
+	err := tx.QueryRow(ctx, `SELECT project_id FROM mantis.agent_registrations
+		WHERE tenant_id=$1 AND registration_id=$2 AND proof_hash=$3`, in.Tenant, in.ID, credentialDigest(in.Proof)).Scan(&key.Project)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return key, storage.RuntimeRegistration{}, time.Time{}, claimFault("UNAUTHORIZED", "Registration proof is invalid.")
+	}
+	if err != nil {
+		return key, storage.RuntimeRegistration{}, time.Time{}, err
+	}
+	_, now, err := lockTaskProject(ctx, tx, key)
+	if err != nil {
+		return key, storage.RuntimeRegistration{}, time.Time{}, err
+	}
+	item, err := readRuntimeRegistration(ctx, tx, key, in.ID)
+	return key, item, now, err
+}
+
 func replayRuntimeRegistrationClaim(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, item storage.RuntimeRegistration,
-	in storage.RuntimeRegistrationClaim, now time.Time) (storage.RuntimeRegistrationCredential, error) {
+	in storage.RuntimeRegistrationClaim, now time.Time, receipts storage.ReceiptWriter) (storage.RuntimeRegistrationCredential, error) {
 	var zero storage.RuntimeRegistrationCredential
 	receiptKey := storage.RegistrationClaimReceiptKey(key.Project, item.ID, in.RequestID)
-	receipt, found, err := (commandReceipts{tx: tx, tenant: key.Tenant}).Find(ctx, receiptKey)
+	receipt, found, err := receipts.Find(ctx, receiptKey)
 	if err != nil {
 		return zero, err
 	}
-	if !found {
+	if !found || !item.Expires.After(now) {
 		return zero, registrationNotAvailable()
 	}
 	active, err := runtimeRegistrationPrimaryActive(ctx, tx, key, item.ID, item.Scope, receipt.CredentialFingerprint, now)

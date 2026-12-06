@@ -20,7 +20,7 @@ func (s *Schema) issueRuntimeCredentialOn(ctx context.Context, writer transactio
 	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
 		return storage.RuntimeIssuedCredential{}, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
-	result, err := runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeIssuedCredential, error) {
+	result, err := runKeyedReceiptCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeIssuedCredential, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
 			return storage.RuntimeIssuedCredential{}, err
@@ -124,7 +124,7 @@ func (s *Schema) revokeRuntimeCredentialOn(ctx context.Context, writer transacti
 	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
 		return claimFault("VALIDATION", "Supply a valid request ID.")
 	}
-	_, err := runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (struct{}, error) {
+	_, err := runKeyedReceiptCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (struct{}, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
 			return struct{}{}, err

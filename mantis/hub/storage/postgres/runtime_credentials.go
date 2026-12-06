@@ -107,7 +107,7 @@ func (s *Schema) rotateRuntimeAgentOn(ctx context.Context, writer transactionSta
 	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
 		return storage.RuntimeCredentialRotation{}, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
-	return runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeCredentialRotation, error) {
+	return runKeyedReceiptCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeCredentialRotation, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
 			return storage.RuntimeCredentialRotation{}, err
@@ -182,7 +182,7 @@ func (s *Schema) renewRuntimeAgentOn(ctx context.Context, writer transactionStar
 	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
 		return storage.RuntimeCredentialMetadata{}, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
-	return runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeCredentialMetadata, error) {
+	return runKeyedReceiptCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeCredentialMetadata, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
 			return storage.RuntimeCredentialMetadata{}, err
@@ -220,7 +220,7 @@ func (s *Schema) DeactivateRuntimeAgent(ctx context.Context, cmd storage.Runtime
 
 func (s *Schema) deactivateRuntimeAgentOn(ctx context.Context, writer transactionStarter, cmd storage.RuntimeAgentDeactivation) error {
 	in := storage.RuntimeCredentialChange{Tenant: cmd.Tenant, AgentID: cmd.AgentID, OwnerCredential: cmd.OwnerCredential}
-	_, err := runKeyedCredentialCommand(ctx, s, writer, cmd.Tenant, cmd.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (struct{}, error) {
+	_, err := runKeyedReceiptCommand(ctx, s, writer, cmd.Tenant, cmd.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (struct{}, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
 			return struct{}{}, err

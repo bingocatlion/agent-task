@@ -4,8 +4,16 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 mode=${1:-}
+native_pattern='^TestLiveScyllaTenant'
 case "$mode" in
   ''|--storage-contract) ;;
+  --native-contracts)
+    if [[ $# -gt 2 || ( $# == 2 && -z "$2" ) ]]; then
+      printf 'Usage: %s --native-contracts [TEST_REGEXP]\n' "$0" >&2
+      exit 2
+    fi
+    native_pattern=${2:-$native_pattern}
+    ;;
   --compare-hotspot|--compare-native-hotspot)
     if [[ $# != 3 || ! -f "$2" || ! -x "$2" || ! -d "$3" ]]; then
       printf 'Usage: %s %s LINUX_BASELINE_BINARY REPORT_DIRECTORY\n' "$0" "$mode" >&2
@@ -33,7 +41,7 @@ case "$mode" in
     test -f "$web_dir/index.html"
     : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
     ;;
-  *) printf 'Usage: %s [--storage-contract|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--storage-contract|--native-contracts [TEST_REGEXP]|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
 esac
 work=$(mktemp -d /tmp/mantis-scylla-atomicity.XXXXXX)
 work=$(cd "$work" && pwd -P)
@@ -68,7 +76,7 @@ case "$(docker info --format '{{.Architecture}}')" in
   x86_64|amd64) arch=amd64 ;;
   *) printf 'Unsupported Docker host architecture\n' >&2; exit 1 ;;
 esac
-if [[ -n "$mode" && "$mode" != --compare-native-hotspot ]]; then
+if [[ -n "$mode" && "$mode" != --compare-native-hotspot && "$mode" != --native-contracts ]]; then
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" build -o "$work/mantis-hub" ./cmd/mantis-hub
 else
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" test -c -tags=scylladb_integration \
@@ -228,6 +236,34 @@ run_suite() {
     "${containers[0]}" "${4:-/mantis-atomicity.test}" -test.run "$1" -test.v -test.timeout="${3:-2m}"
 }
 
+run_native_contracts() {
+  local listed test_name output count=0
+  listed=$(docker exec "${containers[0]}" /mantis-atomicity.test -test.list "$native_pattern") || return
+  while IFS= read -r test_name; do
+    [[ "$test_name" =~ ^TestLiveScyllaTenant[A-Za-z0-9_]+$ ]] || continue
+    if ! output=$(run_suite "^${test_name}$" 2>&1); then
+      printf '%s\n' "$output" >&2
+      return 1
+    fi
+    printf '%s\n' "$output"
+    if ! grep -Eq "^--- PASS: $test_name \(" <<< "$output"; then
+      printf 'No passing result for %s\n' "$test_name" >&2
+      return 1
+    fi
+    count=$((count + 1))
+  done <<< "$listed"
+  if ((count == 0)); then
+    printf 'No ScyllaDB tenant contracts matched %s\n' "$native_pattern" >&2
+    return 1
+  fi
+  printf 'ScyllaDB native tenant contracts passed: %s\n' "$count"
+}
+
+if [[ "$mode" == --native-contracts ]]; then
+  run_native_contracts
+  exit
+fi
+
 if [[ "$mode" == --compare-native-hotspot ]]; then
   docker cp "$baseline" "${containers[0]}:/mantis-control.test"
   baseline_sha=$(openssl dgst -sha256 -r "$baseline" | awk '{print $1}')
@@ -320,7 +356,7 @@ if [[ "${MANTIS_SCYLLADB_TEST_KNOWLEDGE_RETENTION:-}" == only ]]; then
 fi
 
 # Each contract creates its own keyspace and waits for schema agreement.
-run_suite '^TestLiveScyllaTenant' '' 5m
+run_native_contracts
 
 run_with_replica_outage TestLiveScyllaTenantRecoversExpiredLeaseAndFencesOldGeneration leases
 run_with_replica_outage TestLiveScyllaTenantRestoresFrozenArchiveWithAvailableQuorum archives

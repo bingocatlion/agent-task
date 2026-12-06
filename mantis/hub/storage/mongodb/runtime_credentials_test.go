@@ -29,6 +29,14 @@ func managedAgentReplies(agent managedAgent) []bson.D {
 	return append(ownerReviewFence()[:2:2], reflectMongoValue(agent))
 }
 
+func managedAgentReceiptSnapshot(agent managedAgent) []bson.D {
+	return []bson.D{
+		findTasksReply(credentialCollection, credentialAuthority{Actor: "owner", Channel: "both"}),
+		findTasksReply(agentCollection, bson.M{"owner": true}),
+		findTasksReply(agentCollection, agent),
+	}
+}
+
 func TestMongoIndependentCredentialReceiptOnlyReplaysWhileActive(t *testing.T) {
 	in, agent, grant, project := credentialFixture()
 	ok := mongoWriteAccepted()
@@ -85,9 +93,13 @@ func TestMongoIndependentCredentialReceiptOnlyReplaysWhileActive(t *testing.T) {
 	}
 	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "injected unknown commit"},
 		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-	store, _ = mockTaskStore(t, append(first[:11:11], unknown)...)
+	rejected := append(first[:11:11], unknown, ok)
+	readback := append(managedAgentReceiptSnapshot(agent), findTasksReply(grantCollection, grant),
+		findTasksReply(projectCollection, project), findTasksReply(receiptCollection), ok)
+	store, seen = mockTaskStore(t, append(rejected, readback...)...)
 	got, err = store.IssueRuntimeCredential(t.Context(), in)
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	assertReadOnlyWorkerReceiptLookup(t, *seen, 12)
 	if got.Token != "" {
 		t.Fatal("unknown commit returned an unconfirmed bearer")
 	}
@@ -138,8 +150,20 @@ func TestMongoCredentialCatalogReadsLegacyGenerationAndRevokesExactToken(t *test
 	}
 	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "injected lost commit"},
 		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-	store, _ = mockTaskStore(t, append(before, ok, ok, ok, ok, unknown)...)
+	rejected := append(before, ok, ok, ok, ok, unknown, ok)
+	readback := append(managedAgentReceiptSnapshot(agent), findTasksReply(receiptCollection), ok)
+	store, seen = mockTaskStore(t, append(rejected, readback...)...)
 	assertClaimFault(t, store.RevokeRuntimeCredential(t.Context(), in), "COMMIT_UNKNOWN")
+	want := []string{"abortTransaction", "find", "find", "find", "find", "abortTransaction"}
+	commands := (*seen)[11:]
+	if len(commands) != len(want) {
+		t.Fatalf("expected %d recovery commands, got %d", len(want), len(commands))
+	}
+	for i, command := range commands {
+		if command.CommandName != want[i] {
+			t.Fatalf("unexpected revocation recovery command %d: %s", i, command.CommandName)
+		}
+	}
 	store, seen = mockTaskStore(t, append(managedAgentReplies(agent), findTasksReply(receiptCollection, receipt), ok)...)
 	if err := store.RevokeRuntimeCredential(t.Context(), in); err != nil || (*seen)[4].CommandName != "commitTransaction" {
 		t.Fatalf("repeated revoke created further side effects: %v", err)

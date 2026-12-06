@@ -6991,3 +6991,20 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 签发回执使用原任务、Agent、凭证及申请时的租约代次。兑换在任务内持久化无明文凭证的响应，读取时核对当前权限、票据摘要、授权代次、有效期及旋转后的租约。无请求 ID 的旧签发入口沿用原调用合同。证据见 `TestMongoLiveReconciliation/recovery_tickets_survive_commit_reply_loss` 和 `TestMongoRecoveryRotatesLeaseAndReplaysOnce`。
 
 同一 Hub 二进制在四库本地合同各通过 7 项，合计 28 项，0 失败、0 跳过。SHA-256 为 `7eeded3539b259723a4261752b94ab3c3f1ee2a2bde82e943c39dfd97e20a801`。197 项 Hub Go 竞态用例通过。ScyllaDB 另复验 `TestLiveScyllaTenantRecoveryPreparationChecksCurrentTicketAfterReplyLoss`。
+
+## MongoDB 身份凭证与项目授权断连复验
+
+2026-12-06（北京时间）。MongoDB 8.0.32，同机三成员 TLS 副本集，BSON 030。两个独立 MongoDB 客户端复验七类写入。故障注入区分多数派提交已生效但应答丢失，以及提交前拒绝。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| 创建 Agent、独立凭证签发和主凭证轮换 | 各恢复原已提交的身份、凭证或代次。并发创建的其他 Agent 与之后签发的独立凭证保留。 |
+| 签发后的凭证已撤销，或主凭证已经被替换 | 原请求返回 `CONFLICT`，不返回旧凭证。替代主凭证仍可按自己的请求 ID 查询。 |
+| 主凭证续期后，对端再次续期 | 返回第一次续期的元数据。凭证目录保留之后的到期时间。 |
+| 独立凭证撤销、Agent 停用 | 恢复原确认。原凭证无法认证，之后签发或重新激活的凭证继续有效。 |
+| 项目授权修改后，对端提交更高版本 | 返回原授权版本和范围。当前项目授权保持新版。 |
+| 签发在提交前被拒绝 | 保留 `COMMIT_UNKNOWN`，未生成项目事件。显式重试后只写入一次。 |
+
+所有对账重新检查当前 Owner 权限，再读取按原请求标识与参数指纹保存的回执。旧调用已成功但之后被覆盖时，只返回适用的历史回执或拒绝过期凭证。找不到回执时保留提交不确定状态。现有加密回执、权限校验及事务边界均用于测试，未引入新的 MongoDB 目录版本。定向结果见 `TestMongoLiveReconciliation/credentials_and_grants_survive_commit_reply_loss`。提交前拒绝的单元测试同时核对快照中的命令序列只读。
+
+同一 Hub 二进制的四库本地合同合计 28 项通过，0 失败、0 跳过。SHA-256 为 `1ee1d54c97b3701e8a42d22babe75ada9a5303d858367f9113ff4c43c4209684`。197 项 Hub Go 竞态用例通过。ScyllaDB 另通过凭证命令的租户根推进及回执恢复复验。

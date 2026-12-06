@@ -143,10 +143,14 @@ func runSingleTenantMutation[T any](ctx context.Context, s *Store, scope project
 type mongoMutationEntered struct{}
 type mongoReceiptRecovery struct{}
 
+func readingMongoReceipt(ctx context.Context) bool {
+	recovering, _ := ctx.Value(mongoReceiptRecovery{}).(bool)
+	return recovering
+}
+
 func (s *Store) readOnlyTransaction(ctx context.Context) bool {
 	admitted, _ := ctx.Value(mongoMutationEntered{}).(bool)
-	recovering, _ := ctx.Value(mongoReceiptRecovery{}).(bool)
-	return recovering || (s.writeAdmission && !admitted)
+	return readingMongoReceipt(ctx) || (s.writeAdmission && !admitted)
 }
 
 func guardedTenantWrite[T any](s *Store, scope projectID, apply func(context.Context) (T, error)) func(context.Context) (T, error) {

@@ -176,7 +176,7 @@ func (s *Store) CreateRuntimeAgentWithReceipt(ctx context.Context, in storage.Ru
 		return empty, fault("VALIDATION", "Supply a valid Agent, scope and credential.")
 	}
 	result := storage.RuntimeActor{ID: in.ID, Name: in.Name, Project: in.Project, Scope: in.Scope, Reviewer: in.Reviewer}
-	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context) (storage.RuntimeIssuedCredential, error) {
+	return runCredentialMutation(ctx, s, keyForProject(in.ProjectKey), in.RequestID, "", func(ctx context.Context) (storage.RuntimeIssuedCredential, error) {
 		_, project, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.OwnerCredential)
 		if err != nil {
 			return empty, err

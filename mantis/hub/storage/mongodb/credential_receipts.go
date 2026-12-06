@@ -13,6 +13,18 @@ type credentialReceipts struct {
 	tenant string
 }
 
+// runCredentialMutation resolves existing keyed receipts after an uncertain commit.
+func runCredentialMutation[T any](ctx context.Context, s *Store, scope projectID, requestID, legacyID string,
+	apply func(context.Context) (T, error),
+) (T, error) {
+	if requestID == "" {
+		return runTenantMutation(ctx, s, scope, legacyID, apply)
+	}
+	return runTenantMutationWithReceipt(ctx, s, scope, requestID, func(ctx context.Context, _ bool) (T, error) {
+		return apply(ctx)
+	})
+}
+
 func (r credentialReceipts) coordinates(key storage.CommandKey) receiptID {
 	return receiptID{Scope: projectID{Tenant: r.tenant, Project: key.Project}, Principal: key.Principal,
 		Kind: key.Kind, Request: key.RequestID}
@@ -20,6 +32,9 @@ func (r credentialReceipts) coordinates(key storage.CommandKey) receiptID {
 
 func (r credentialReceipts) Find(ctx context.Context, key storage.CommandKey) (storage.Receipt, bool, error) {
 	row, found, err := r.store.findTaskResultReceipt(ctx, r.coordinates(key))
+	if err == nil && !found && readingMongoReceipt(ctx) {
+		return storage.Receipt{}, false, errMutationReceiptUnconfirmed
+	}
 	return storage.Receipt{Fingerprint: row.Fingerprint, CredentialFingerprint: row.CredentialFingerprint, Body: row.Body}, found, err
 }
 

@@ -54,7 +54,7 @@ func (s *Store) PutRuntimeProjectGrant(ctx context.Context, in storage.RuntimeCr
 	}
 	input.Project = in.Project
 	cmd := storage.ProjectGrantCommand{AgentID: in.AgentID, Grant: input, ExpectedVersion: expected, RequestID: in.RequestID}
-	return runTenantMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, func(ctx context.Context) (storage.AgentProjectGrant, error) {
+	return runCredentialMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, "", func(ctx context.Context) (storage.AgentProjectGrant, error) {
 		agent, err := s.fenceManagedAgent(ctx, in)
 		if err != nil {
 			return empty, err

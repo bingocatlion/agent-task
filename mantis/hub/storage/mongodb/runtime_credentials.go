@@ -151,7 +151,7 @@ func (s *Store) IssueRuntimeCredential(ctx context.Context, in storage.RuntimeCr
 	if err := validateCredentialIssuance(in); err != nil {
 		return empty, err
 	}
-	return runTenantMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, func(ctx context.Context) (storage.RuntimeIssuedCredential, error) {
+	return runCredentialMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, "", func(ctx context.Context) (storage.RuntimeIssuedCredential, error) {
 		agent, err := s.fenceManagedAgent(ctx, in)
 		if err != nil {
 			return empty, err

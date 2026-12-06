@@ -221,8 +221,12 @@ func (s *Store) UpdateDispatch(ctx context.Context, actor Actor, in DispatchUpda
 	}
 	ref := RunnerDispatchRef{Project: in.Project, RequestID: in.RequestID}
 	terminal := (Dispatch{Status: in.Status}).Terminal()
+	var observation string
+	var progress Dispatch
 	if terminal {
 		in.Result = strings.ReplaceAll(in.Result, "\x00", "")
+	} else {
+		observation = randomID("")
 	}
 	result, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (Dispatch, error) {
 		now := s.now().UnixMilli()
@@ -266,9 +270,6 @@ func (s *Store) UpdateDispatch(ctx context.Context, actor Actor, in DispatchUpda
 			if err := s.renew(ctx, tx, d.TaskID, actor.ID, now, PresenceInput{}); err != nil {
 				return Dispatch{}, err
 			}
-			if d.Status == "running" {
-				return d.Dispatch, nil
-			}
 		} else if keyed && in.Status == "unresolved" {
 			if d.Status != "unresolved" {
 				if err := event(ctx, tx, in.Project, d.TaskID, actor.ID, "dispatch_unresolved", "doing", now); err != nil {
@@ -280,10 +281,14 @@ func (s *Store) UpdateDispatch(ctx context.Context, actor Actor, in DispatchUpda
 				return Dispatch{}, err
 			}
 		}
-		err = sqlite.UpdateRunnerStatus(ctx, tx, in.Project, in.RequestID, in.Status, in.RunID)
+		err = sqlite.UpdateRunnerStatus(ctx, tx, sqlite.RunnerOutboxRef(ref), in.Status, in.RunID, observation)
 		d.Status, d.RunID = in.Status, in.RunID
-		if err != nil || !terminal {
+		if err != nil {
 			return d.Dispatch, err
+		}
+		if !terminal {
+			progress = d.Dispatch
+			return d.Dispatch, nil
 		}
 		if keyed {
 			if err := sqlite.CompleteRunnerOutbox(ctx, tx, in.Project, in.RequestID); err != nil {
@@ -292,8 +297,23 @@ func (s *Store) UpdateDispatch(ctx context.Context, actor Actor, in DispatchUpda
 		}
 		return d.Dispatch, saveRunnerTerminalReceipt(ctx, tx, ref, d.Dispatch, in)
 	})
-	if err == nil || !terminal || ctx.Err() != nil || PublicFault(err).Code != "COMMIT_UNKNOWN" {
+	if err == nil || ctx.Err() != nil || PublicFault(err).Code != "COMMIT_UNKNOWN" {
 		return result, err
+	}
+	if !terminal {
+		if progress.TaskID == "" {
+			return Dispatch{}, err
+		}
+		confirmed, readErr := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (bool, error) {
+			return sqlite.HasDirectRunnerProgress(ctx, tx, sqlite.RunnerOutboxRef(ref), actor.ID, in.Status, in.RunID, observation)
+		})
+		if readErr != nil && PublicFault(readErr).Code == "UNAUTHORIZED" {
+			return Dispatch{}, readErr
+		}
+		if readErr == nil && confirmed {
+			return progress, nil
+		}
+		return Dispatch{}, err
 	}
 	return s.reconcileWorkerTerminalDispatch(ctx, actor, ref, in, err)
 }

@@ -50,9 +50,20 @@ func InsertRunnerReservation(ctx context.Context, tx *sql.Tx, row RunnerReservat
 	return err
 }
 
-func UpdateRunnerStatus(ctx context.Context, tx *sql.Tx, project, request, status, run string) error {
-	_, err := tx.ExecContext(ctx, "UPDATE dispatches SET status=?,run_id=? WHERE project=? AND request_id=?", status, run, project, request)
+func UpdateRunnerStatus(ctx context.Context, tx *sql.Tx, ref RunnerOutboxRef, status, run, directObservation string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE dispatches SET status=?,run_id=?,direct_progress_observation_id=NULLIF(?,'')
+		WHERE project=? AND request_id=?`, status, run, directObservation, ref.Project, ref.RequestID)
 	return err
+}
+
+// HasDirectRunnerProgress confirms a direct update, including same-run renewals.
+func HasDirectRunnerProgress(ctx context.Context, tx *sql.Tx, ref RunnerOutboxRef, agent, status, run, observation string) (bool, error) {
+	var found bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM dispatches
+		WHERE project=? AND request_id=? AND agent_id=? AND status=? AND run_id=?
+		AND cancel_requested=0 AND direct_progress_observation_id=?)`, ref.Project, ref.RequestID, agent, status, run, observation).
+		Scan(&found)
+	return found, err
 }
 
 func CheckRunnerTaskLease(ctx context.Context, tx *sql.Tx, d RunnerDispatchRecord, now int64) error {
@@ -85,7 +96,8 @@ func ReadRunnerObservationAuthority(ctx context.Context, tx *sql.Tx, project str
 }
 
 func UpdateRunnerObservation(ctx context.Context, tx *sql.Tx, project, request string, d storage.Dispatch) error {
-	_, err := tx.ExecContext(ctx, "UPDATE dispatches SET status=?,run_id=?,release_pending=? WHERE project=? AND request_id=?",
+	_, err := tx.ExecContext(ctx, `UPDATE dispatches SET status=?,run_id=?,release_pending=?,direct_progress_observation_id=NULL
+		WHERE project=? AND request_id=?`,
 		d.Status, d.RunID, d.ReleasePending, project, request)
 	return err
 }

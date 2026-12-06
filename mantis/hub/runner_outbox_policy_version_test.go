@@ -50,10 +50,15 @@ func TestSQLiteRunnerPolicyFencePreservesInitialPendingReservationOnUpgrade(t *t
 	if legacy == nil || !legacy.Automatic {
 		t.Fatal("the fixture did not create a legacy automatic reservation")
 	}
-	upgraded, err := store.Migrate(ctx)
+	upgraded, err := store.applyMigrations(ctx, scripts[:58])
 	check(err)
 	if upgraded.Version != 58 || len(upgraded.Recorded) != 1 || !slices.Equal(upgraded.History[:57], prior.History) {
 		t.Fatalf("migration did not preserve the original ledger: version %d", upgraded.Version)
+	}
+	current, err := store.Migrate(ctx)
+	check(err)
+	if current.Version != len(scripts) || !slices.Equal(current.History[:58], upgraded.History) {
+		t.Fatalf("later migrations changed the SQL 058 policy ledger: version %d", current.Version)
 	}
 	ref := RunnerDispatchRef{Project: project, RequestID: job.Input.RequestID}
 	work, err := store.ClaimRunnerDispatch(ctx, binding.BaseURL, ref)

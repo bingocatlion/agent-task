@@ -6765,3 +6765,21 @@ macOS arm64 Tauri Release 由同一源码构建。只读挂载 DMG 后复制到�
 复验由 `TestSQLiteTaskCommandRecoversPublishedReceiptWithoutRepeatingTheWrite` 和 `TestPostgresTaskWriteRecoversPublishedReceiptWithoutRepeatingTheWrite` 覆盖。PostgreSQL 由现有 TLS 脚本在独立数据库运行。2.2 和 2.3 继续覆盖其余写入命令与真实企业通知送达。
 
 同一构建通过 SQLite 与 PostgreSQL 双 Hub 合同各 7 项、真实 Runner 6 项和 Hub Go 竞态测试 187 项。SQLite、PostgreSQL 的结构迁移版本分别为 058 和 057。
+
+## SQLite SQL 059 直连 Runner 进度对账
+
+2026-12-06（北京时间）。真库 SQLite WAL 用两个独立连接池及事务驱动断连注入复验。SQL 058 的数据库先留下直连派发，再升级到 059。启动迁移账本保留原 58 行，只追加进度标记字段对应的迁移。
+
+| 场景 | 结果 |
+| --- | --- |
+| 首次运行关联已提交，随后丢失应答 | 原调用读回本次标记，返回原派发和运行 ID。原任务租约同步续期。 |
+| 提交未完成或存储拒绝进度标记 | 事务回滚，租约期限保留。没有提交凭证时返回 `COMMIT_UNKNOWN`。 |
+| 应答丢失后，另一实例提交同一运行及状态 | 原调用保留 `COMMIT_UNKNOWN`。后续续租的期限保留。 |
+| 待确认状态已提交，随后丢失应答 | 确认本次更新。原任务阻塞，另一连接池重放后仍只有一条结果笔记。 |
+| Agent 在读回前被撤权 | 返回 `UNAUTHORIZED`。 |
+
+复验入口为 `go -C mantis test -race ./hub -run TestDirectRunnerReconcilesOnlyItsPublishedProgress -count=1 -v`。直连历史接口沿用派发请求参数，继续允许以相同运行 ID 进行后续续租。
+
+macOS arm64、Linux arm64 和 Linux amd64 的独立安装包均通过全新启动、SQL 009 升级到 059、关闭后重启和篡改账本拒绝。Linux 运行在外网关闭的只读容器内，使用非 root 用户。macOS 另从 SQL 058 启动升级，58 条历史记录和 SQL 059 的校验和均正确，重启未重复迁移。SQL 057 到 058 的自动派发策略兼容用例在继续升级到 059 后仍通过。
+
+同一构建通过 SQLite 与 PostgreSQL 双 Hub 合同各 7 项、6 项真实 Runner 验收、两库切换和 188 项 Hub Go 竞态测试。

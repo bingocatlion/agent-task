@@ -235,7 +235,7 @@ func (s *Store) recordRunnerOutboxProgress(ctx context.Context, tx *sql.Tx, ref 
 			if err := event(ctx, tx, ref.Project, d.TaskID, d.AgentID, "dispatch_unresolved", "doing", now); err != nil {
 				return Dispatch{}, err
 			}
-			if err := sqlite.UpdateRunnerStatus(ctx, tx, ref.Project, ref.RequestID, "unresolved", ""); err != nil {
+			if err := sqlite.UpdateRunnerStatus(ctx, tx, sqlite.RunnerOutboxRef(ref), "unresolved", "", ""); err != nil {
 				return Dispatch{}, err
 			}
 			d.Status = "unresolved"

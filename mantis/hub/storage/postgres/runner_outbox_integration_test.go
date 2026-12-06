@@ -514,11 +514,25 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	if len(jobs) != 1 || jobs[0].Target.RunnerID != modified.RunnerID || jobs[0].Target.Version != updated.Version {
 		t.Fatalf("reauthorization did not pin the updated binding: %+v", jobs)
 	}
-	auto, err = a.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
-	check(err)
-	if auto.RequestID == "" {
-		t.Fatal("the active policy did not reserve its task")
+	auto, err = a.reserveAutomaticRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: a.pool}, jobs[0])
+	want(err, "COMMIT_UNKNOWN")
+	if auto.RequestID != "" {
+		t.Fatal("a rejected automatic reservation returned a dispatch reference")
 	}
+	beforeAuto, err := b.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: queued, Credential: owner})
+	check(err)
+	if beforeAuto.Status != "todo" || beforeAuto.Attempt != 0 {
+		t.Fatal("a rejected automatic reservation consumed a queued task")
+	}
+	var committedAuto string
+	auto, err = a.reserveAutomaticRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: a.pool, afterCommit: func() {
+		check(b.pool.QueryRow(ctx, `SELECT request_id FROM mantis.runner_dispatches WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3 AND automatic`,
+			key.Tenant, key.Project, queued).Scan(&committedAuto))
+	}}, jobs[0])
+	if err != nil || auto.RequestID == "" || auto.RequestID != committedAuto {
+		t.Fatalf("the automatic reservation was not recovered from its committed dispatch: %+v (%v)", auto, err)
+	}
+	t.Log("PostgreSQL recovered the original automatic Runner reservation after losing the commit reply")
 	waiting := create("Wait for the active automatic attempt")
 	concurrent, err := b.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
 	check(err)

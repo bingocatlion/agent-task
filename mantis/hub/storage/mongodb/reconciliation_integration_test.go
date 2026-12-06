@@ -71,6 +71,10 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		verifyRunnerTerminalReconciliation(t, writer, reader)
 	})
 
+	t.Run("automatic Runner reservation recovers its original request", func(t *testing.T) {
+		verifyAutomaticRunnerReservationReconciliation(t, writer, reader)
+	})
+
 	t.Run("snapshot stays fixed while another client commits", func(t *testing.T) {
 		ctx := t.Context()
 		key := reconciliationProject(t, writer, "snapshot")
@@ -447,6 +451,76 @@ func TestMongoLiveReconciliation(t *testing.T) {
 			t.Fatalf("rebuilding the projection changed the business event stream: %+v (%v)", tail, err)
 		}
 	})
+}
+
+// verifyAutomaticRunnerReservationReconciliation checks the reservation against the peer's persisted task and outbox.
+func verifyAutomaticRunnerReservationReconciliation(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	project := reconciliationProject(t, writer, "automatic-runner")
+	createReconciliationAgent(t, writer, project, "scheduler")
+	batch := reconciliationBatch(project, "automatic-tasks", reconciliationOwner, "Dispatch first", "Keep queued")
+	fingerprintReconciliationBatch(t, &batch)
+	tasks, err := writer.CreateRuntimeTasks(ctx, batch)
+	if err != nil || len(tasks) != 2 {
+		t.Fatalf("create two automatic Runner tasks: %+v (%v)", tasks, err)
+	}
+	binding, err := writer.PutRunnerBinding(ctx, project, reconciliationOwner, storage.DispatchBinding{
+		Project: project.Project, BaseURL: "http://127.0.0.1:7412", PlatformProject: "workflows", WorkflowID: "build",
+		RunnerID: "runner-one", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.PutRunnerAutoPolicy(ctx, project, reconciliationOwner, storage.AutoDispatchPolicy{
+		Project: project.Project, BindingID: binding.ID, AgentID: "scheduler", Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := writer.AutomaticRunnerWork(ctx, project.Tenant, binding.BaseURL, "")
+	if err != nil || len(jobs) != 1 || jobs[0].ProjectKey != project {
+		t.Fatalf("discover the automatic Runner work: %+v (%v)", jobs, err)
+	}
+	before, err := peer.SnapshotRuntimeProject(ctx, project, reconciliationOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := enableReconciliationFault(t, writer, "commitTransaction", bson.D{
+		{Key: "errorCode", Value: 50}, {Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
+	})
+	unknown, err := writer.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
+	stop()
+	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	if unknown.RequestID != "" {
+		t.Fatal("a rejected commit returned an automatic reservation")
+	}
+	rolledBack, err := peer.SnapshotRuntimeProject(ctx, project, reconciliationOwner)
+	if err != nil || !reflect.DeepEqual(rolledBack, before) {
+		t.Fatalf("a rejected automatic reservation modified the project: %+v (%v)", rolledBack, err)
+	}
+	stop = enableReconciliationFault(t, writer, "commitTransaction", bson.D{
+		{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the automatic reservation reply"}}},
+		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
+	})
+	recovered, err := writer.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
+	stop()
+	if err != nil || recovered.RequestID == "" || recovered.ProjectKey != project {
+		t.Fatalf("committed automatic Runner reservation was not recovered: %+v (%v)", recovered, err)
+	}
+	row, err := peer.readRunnerDispatch(ctx, runnerRefID(recovered))
+	if err != nil || !row.Value.Automatic || row.Value.TaskID != tasks[0].ID || row.Agent != jobs[0].AgentID ||
+		row.AutoPolicyVersion != jobs[0].PolicyVersion || row.Work == nil || row.Value.Target == nil || *row.Value.Target != binding {
+		t.Fatalf("peer did not see the original automatic reservation and outbox: %+v (%v)", row.Value, err)
+	}
+	duplicate, err := peer.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
+	if err != nil || duplicate.RequestID != "" {
+		t.Fatalf("another scheduler acquired a second task: %+v (%v)", duplicate, err)
+	}
+	work, err := peer.ClaimRunnerDispatch(ctx, binding.BaseURL, recovered)
+	if err != nil || work.ClaimID == "" || !work.CanAdvance || work.Dispatch.Key != row.Value.Key {
+		t.Fatalf("peer did not acquire the original outbox: %+v (%v)", work, err)
+	}
+	t.Log("MongoDB recovered the original automatic Runner reservation after losing the commit reply")
 }
 
 func verifyRunnerTerminalReconciliation(t *testing.T, writer, peer *Store) {

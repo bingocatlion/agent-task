@@ -33,9 +33,13 @@ func (s *Schema) AutomaticRunnerWork(ctx context.Context, tenant, platform, afte
 }
 
 func (s *Schema) ReserveAutomaticRunnerDispatch(ctx context.Context, job storage.AutomaticRunnerWork) (storage.RunnerDispatchRef, error) {
+	return s.reserveAutomaticRunnerDispatch(ctx, s.pool, job)
+}
+
+func (s *Schema) reserveAutomaticRunnerDispatch(ctx context.Context, writer transactionStarter, job storage.AutomaticRunnerWork) (storage.RunnerDispatchRef, error) {
 	ref := storage.RunnerDispatchRef{ProjectKey: job.ProjectKey, RequestID: generateTaskToken("auto_")}
 	var out *storage.Dispatch
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		out = nil
 		var credential string
 		err := tx.QueryRow(ctx, `SELECT c.token_hash `+scheduledRunnerAgent+`
@@ -73,6 +77,22 @@ func (s *Schema) ReserveAutomaticRunnerDispatch(ctx context.Context, job storage
 		out, err = createRunnerDispatch(ctx, tx, ref, *lease, job.Target, credentialDigest(ref.RequestID), credential, job.PolicyVersion)
 		return err
 	})
+	if errors.Is(err, errUnknownTaskCommit) && ctx.Err() == nil {
+		var confirmed bool
+		readErr := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			row, err := loadRunnerDispatch(ctx, tx, ref)
+			if err != nil {
+				return err
+			}
+			// The generated request and pinned inputs identify this reservation even after another worker advances it.
+			confirmed = row.Automatic && row.agent == job.AgentID && row.autoPolicyVersion == job.PolicyVersion &&
+				row.fingerprint == credentialDigest(ref.RequestID) && row.Target != nil && *row.Target == job.Target
+			return nil
+		})
+		if readErr == nil && confirmed {
+			return ref, nil
+		}
+	}
 	if err != nil {
 		return storage.RunnerDispatchRef{}, keyedCommandError(ref.RequestID, err)
 	}

@@ -102,7 +102,7 @@ func (s *Store) ReserveAutomaticRunnerDispatch(ctx context.Context, job storage.
 	}
 	ref := storage.RunnerDispatchRef{ProjectKey: job.ProjectKey, RequestID: "auto_" + rand.Text()}
 	key := keyForProject(job.ProjectKey)
-	return runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, func(ctx context.Context) (storage.RunnerDispatchRef, error) {
+	out, err := runTenantMutation(ctx, s, key, ref.RequestID, func(ctx context.Context) (storage.RunnerDispatchRef, error) {
 		token, err := s.scheduledRunnerCredential(ctx, key, job.AgentID)
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return empty, nil
@@ -146,6 +146,22 @@ func (s *Store) ReserveAutomaticRunnerDispatch(ctx context.Context, job storage.
 			task.Value.Title, token.Digest, digestCredential(ref.RequestID), job.PolicyVersion)
 		return ref, err
 	})
+	var uncertain *storage.TaskClaimError
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return out, err
+	}
+	confirmed, readErr := runTransaction(ctx, s.db.Client(), "", func(tx context.Context) (bool, error) {
+		row, err := s.readRunnerDispatch(tx, runnerRefID(ref))
+		if err != nil {
+			return false, err
+		}
+		return row.Value.Automatic && row.Agent == job.AgentID && row.AutoPolicyVersion == job.PolicyVersion &&
+			row.Fingerprint == digestCredential(ref.RequestID) && row.Value.Target != nil && *row.Value.Target == job.Target, nil
+	})
+	if readErr != nil || !confirmed {
+		return empty, uncertain
+	}
+	return ref, nil
 }
 
 func (s *Store) hasPendingAutomaticRunnerDispatch(ctx context.Context, project projectID) (bool, error) {

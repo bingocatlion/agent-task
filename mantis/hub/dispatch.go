@@ -105,24 +105,9 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 		if err := requireActive(ctx, tx, actor, now); err != nil {
 			return nil, err
 		}
-		existing, err := getDispatch(ctx, tx, in.Project, in.RequestID)
-		if err == nil {
-			matching, err := existing.requestMatches(in, fingerprint)
-			if err != nil {
-				return nil, err
-			}
-			if existing.AgentID != actor.ID || !matching || !existing.acceptsCredential(actor) || existing.Automatic != automatic {
-				return nil, fault("CONFLICT", "This dispatch request is associated with another Agent or target.")
-			}
-			if existing.KeyedCreation() && !existing.CancelRequested && (existing.Status == "submitting" || existing.Status == "unresolved") {
-				if err := requireDispatchLease(ctx, tx, existing, now); err != nil {
-					return nil, err
-				}
-			}
-			return &existing.Dispatch, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
+		prior, err := readDispatchReservation(ctx, tx, actor, in, fingerprint, automatic, now)
+		if err != nil || prior != nil {
+			return prior, err
 		}
 		if automatic {
 			allowed, err := sqlite.AutomaticRunnerPermitted(ctx, tx, actor.ID, actor.credentialHash, *automaticTarget, now)
@@ -174,7 +159,42 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 	if err == nil && denied {
 		return nil, fault("FORBIDDEN", "No enabled binding for the requested execution target.")
 	}
-	return dispatch, err
+	var uncertain *Fault
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return dispatch, err
+	}
+	prior, readErr := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (*Dispatch, error) {
+		return readDispatchReservation(ctx, tx, actor, in, fingerprint, automatic, s.now().UnixMilli())
+	})
+	var known *Fault
+	if prior != nil || errors.As(readErr, &known) {
+		return prior, readErr
+	}
+	return nil, uncertain
+}
+
+// readDispatchReservation verifies the caller and original inputs before replaying a committed dispatch.
+func readDispatchReservation(ctx context.Context, tx *sql.Tx, actor Actor, in DispatchInput, fingerprint string, automatic bool, now int64) (*Dispatch, error) {
+	existing, err := getDispatch(ctx, tx, in.Project, in.RequestID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	matching, err := existing.requestMatches(in, fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	if existing.AgentID != actor.ID || !matching || !existing.acceptsCredential(actor) || existing.Automatic != automatic {
+		return nil, fault("CONFLICT", "This dispatch request is associated with another Agent or target.")
+	}
+	if existing.KeyedCreation() && !existing.CancelRequested && (existing.Status == "submitting" || existing.Status == "unresolved") {
+		if err := requireDispatchLease(ctx, tx, existing, now); err != nil {
+			return nil, err
+		}
+	}
+	return &existing.Dispatch, nil
 }
 
 func validateDispatchReservation(in DispatchInput) error {

@@ -21,6 +21,11 @@ func validMongoStageCoordinates(tenant, operation, manifest string, origin stora
 // installs the write fence in the same transaction as the source receipt.
 func (s *Schema) StageMongoCutover(ctx context.Context, operation, manifest string, origin storage.MongoCutoverSource,
 	image storage.RuntimeArchive) (storage.CutoverStage, error) {
+	return s.stageMongoCutoverOn(ctx, s.pool, operation, manifest, origin, image)
+}
+
+func (s *Schema) stageMongoCutoverOn(ctx context.Context, writer transactionStarter, operation, manifest string,
+	origin storage.MongoCutoverSource, image storage.RuntimeArchive) (storage.CutoverStage, error) {
 	var out storage.CutoverStage
 	if !validMongoStageImage(image, operation, manifest, origin) {
 		return out, errors.New("PostgreSQL staging requires an authenticated, quiescent MongoDB source freeze")
@@ -30,7 +35,7 @@ func (s *Schema) StageMongoCutover(ctx context.Context, operation, manifest stri
 		return out, err
 	}
 	objects := make(map[cutoverGraphCoordinate]runtimeGraphObject)
-	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		if len(objects) != 0 {
 			if err := s.discardCutoverGraphObjects(ctx, objects); err != nil {
 				return err
@@ -96,11 +101,12 @@ func (s *Schema) StageMongoCutover(ctx context.Context, operation, manifest stri
 		}
 		return checkCutoverTarget(ctx, tx)
 	})
+	if err != nil && len(objects) != 0 && !errors.Is(err, errUnknownTaskCommit) {
+		err = errors.Join(err, s.discardCutoverGraphObjects(ctx, objects))
+	}
+	out, err = s.recoverRuntimeCutoverStage(ctx, operation, out, err)
 	if err != nil {
-		if len(objects) != 0 && !errors.Is(err, errUnknownTaskCommit) {
-			err = errors.Join(err, s.discardCutoverGraphObjects(ctx, objects))
-		}
-		return storage.CutoverStage{}, cutoverDatabaseError(keyedCommandError(operation, err))
+		return storage.CutoverStage{}, cutoverDatabaseError(err)
 	}
 	return out, nil
 }

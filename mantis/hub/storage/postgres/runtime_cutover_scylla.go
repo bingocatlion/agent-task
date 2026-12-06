@@ -21,6 +21,10 @@ func validScyllaArchiveCoordinates(source storage.ScyllaCutoverTarget) bool {
 
 // StageScyllaCutover copies a verified archive and installs the target fence in the same commit.
 func (s *Schema) StageScyllaCutover(ctx context.Context, operation string, image storage.RuntimeArchive) (storage.CutoverStage, error) {
+	return s.stageScyllaCutoverOn(ctx, s.pool, operation, image)
+}
+
+func (s *Schema) stageScyllaCutoverOn(ctx context.Context, writer transactionStarter, operation string, image storage.RuntimeArchive) (storage.CutoverStage, error) {
 	source := storage.ScyllaCutoverTarget{Tenant: image.Tenant, Root: image.Root, Revision: image.Revision,
 		StorageEpoch: image.StorageEpoch, ArchiveSHA256: image.ArchiveSHA256, CatalogVersion: image.CatalogVersion}
 	var empty storage.CutoverStage
@@ -41,7 +45,7 @@ func (s *Schema) StageScyllaCutover(ctx context.Context, operation string, image
 	objects := make(map[cutoverGraphCoordinate]runtimeGraphObject)
 	deferred := map[string]int64{}
 	var out storage.CutoverStage
-	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		if len(objects) > 0 {
 			if err := s.discardCutoverGraphObjects(ctx, objects); err != nil {
 				return err
@@ -130,11 +134,12 @@ func (s *Schema) StageScyllaCutover(ctx context.Context, operation string, image
 		}
 		return checkCutoverTarget(ctx, tx)
 	})
+	if err != nil && len(objects) > 0 && !errors.Is(err, errUnknownTaskCommit) {
+		err = errors.Join(err, s.discardCutoverGraphObjects(ctx, objects))
+	}
+	out, err = s.recoverRuntimeCutoverStage(ctx, operation, out, err)
 	if err != nil {
-		if len(objects) > 0 && !errors.Is(err, errUnknownTaskCommit) {
-			err = errors.Join(err, s.discardCutoverGraphObjects(ctx, objects))
-		}
-		return empty, cutoverDatabaseError(keyedCommandError(operation, err))
+		return empty, cutoverDatabaseError(err)
 	}
 	return out, nil
 }

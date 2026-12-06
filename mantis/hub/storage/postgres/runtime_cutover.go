@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -193,6 +194,28 @@ func (s *Schema) verifySealableCutoverContent(ctx context.Context, tx pgx.Tx, ve
 		return err
 	}
 	return s.verifyCutoverGraphObjects(ctx, tx, version, keys)
+}
+
+func (s *Schema) recoverRuntimeCutoverStage(ctx context.Context, operation string, attempted storage.CutoverStage, commitErr error) (storage.CutoverStage, error) {
+	return recoverTaskCommandReceipt(ctx, s.pool, operation, attempted, commitErr, func(tx pgx.Tx) (storage.CutoverStage, error) {
+		status, err := s.inspect(ctx, tx)
+		if err != nil {
+			return storage.CutoverStage{}, err
+		}
+		if status.Version != status.TargetVersion || attempted.TargetID == "" {
+			return storage.CutoverStage{}, errUnknownTaskCommit
+		}
+		current, err := readCutoverTarget(ctx, tx, status.Version)
+		if err != nil {
+			return storage.CutoverStage{}, err
+		}
+		// Both receipts came from readCutoverTarget. Require the exact snapshot
+		// because another writer can augment or activate the same destination ID.
+		if current.Phase != "staged" || !reflect.DeepEqual(current, attempted) {
+			return storage.CutoverStage{}, errUnknownTaskCommit
+		}
+		return current, s.verifySealableCutoverContent(ctx, tx, status.Version, current)
+	})
 }
 
 func (s *Schema) StageCutover(ctx context.Context, tenant, digest string, source storage.SnapshotCutover,

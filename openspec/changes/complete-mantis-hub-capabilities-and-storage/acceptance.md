@@ -7785,3 +7785,15 @@ PostgreSQL TLS Go 与 CLI 全套夹具通过。Mantis 全量 Go、构建、vet�
 另用真实 MongoDB 8.0.32 同机三成员 TLS、BSON 030 与 PostgreSQL SQL 057 运行 CLI。两个合格目标竞争时仅一个获得封存。目标接写事务的回执插入失败后保持停写，随后获准目标独占接写，并发重试返回原回执，保留原建单结果且可再次导出。恢复副本的九条写入栅栏仍在。切主后的共享合同 7 项通过、0 项失败、0 项跳过。跨主机故障域和团队负载仍按 OpenSpec 门槛验收。
 
 定向断连用例接入 PostgreSQL 托管真库入口。PostgreSQL TLS Go 与 CLI 全套、Mantis 全量 Go 测试及构建、vet、变更 lint、ShellCheck 和 OpenSpec 严格校验通过。前一提交 `852f2e5f` 的四库、平台、校验、端到端和 Windows 安装已通过。 [平台门禁](https://github.com/bingocatlion/agent-task/actions/runs/47697160339) · [校验](https://github.com/bingocatlion/agent-task/actions/runs/47697160312) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47697160308) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47697160450)
+
+## PostgreSQL 正向暂存断连复验
+
+2026-12-07（北京时间）。PostgreSQL 16.15、TLS 1.3、SQL 057，使用两个独立连接池。以受控 MongoDB 和 ScyllaDB 归档投影在真实 PostgreSQL 提交边界注入故障。旧实现对两种来源的成功暂存均返回 `COMMIT_UNKNOWN`，此时另一连接已读到目标回执。
+
+提交前断连时，目标仍未暂存，项目行数为零且没有目标回执。提交后断连时，对端能读到原目标及已复制项目，直接写项目被 SQLSTATE 55000 拒绝。原调用从新的一致性快照核对账本、栅栏、原目标身份、归档坐标和复制统计，再返回此前的完整回执。显式重试返回相同暂存回执。
+
+另在对端激活并新建项目后丢弃原暂存应答。对账保留 `COMMIT_UNKNOWN`，不会把已接写的目标作为暂存结果返回，对端的新项目可继续读取。这两条定向用例接入 PostgreSQL 托管真库脚本。
+
+真实 ScyllaDB 2025.1.17 到 PostgreSQL 的知识数据和 OpenSpec 工作区切换均通过。MongoDB 8.0.32 三成员 TLS、BSON 030 与 PostgreSQL SQL 057 通过 CLI 双向迁移、独占接写、原建单回执重放和恢复副本停写。MongoDB 切主后的双 Hub 合同 7 项通过、0 项失败、0 项跳过。跨主机故障域及容量仍按 OpenSpec 门槛验收。
+
+PostgreSQL TLS Go 与 CLI 全套、Mantis 全量 Go 测试及构建、vet、变更 lint、ShellCheck 和 OpenSpec 严格校验通过。前一提交 `763eb179` 的四库、平台、校验、端到端和 Windows 安装已通过。 [平台门禁](https://github.com/bingocatlion/agent-task/actions/runs/47698544931) · [校验](https://github.com/bingocatlion/agent-task/actions/runs/47698544913) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47698544865) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47698544969)

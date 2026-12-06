@@ -176,6 +176,7 @@
   - ScyllaDB 组合知识清理确认原准备日志后，按本次提交的精确发布记录解除挂起，再续跑原图谱批次。提交前断连保持数据与发布凭据。见 [ScyllaDB 知识清理准备断连复验](acceptance.md#scylladb-知识清理准备断连复验)。
   - MongoDB 和 ScyllaDB 迁入 PostgreSQL 的激活可在应答丢失时核对原目标、原封存证明和当前 Owner。回滚保持待重试，收到前次封存证明的替换版时拒绝返回旧激活。见 [PostgreSQL 正向激活断连复验](acceptance.md#postgresql-正向激活断连复验)。
   - PostgreSQL 回迁 MongoDB 的源封存可在应答丢失时核对原冻结代次、目标 ID、来源和目标摘要及 Owner，再返回已提交的原回执。见 [MongoDB 回迁封存断连复验](acceptance.md#mongodb-回迁封存断连复验)。
+  - MongoDB 和 ScyllaDB 迁入 PostgreSQL 的暂存可在应答丢失后，只读核对原目标、归档坐标、复制统计和待转换清单。对端已激活时保留 `COMMIT_UNKNOWN`，拒绝发出过时的暂存回执。见 [PostgreSQL 正向暂存断连复验](acceptance.md#postgresql-正向暂存断连复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
   - 平台运行通知和原会话通知在入队事务内用数据库时间写入创建及到期时间。人工重试复用数据库时间，保留原创建时间。固定数据库时钟复验入队即能领取，MySQL 八个并发认领只获得一个租约。见 [运行通知出站时间复验](acceptance.md#运行通知出站时间复验)。
@@ -184,6 +185,7 @@
   - PostgreSQL 单项和批量建单在同一提交保存任务、依赖、事件和回执。提交前中断没有任务或事件；取消后的原请求保留显式重试入口。见 [PostgreSQL 建单断连复验](acceptance.md#postgresql-建单断连复验)。
   - PostgreSQL 真库复验 MongoDB 和 ScyllaDB 激活回执与目标栅栏同步提交。模拟提交前断连时拒绝实体表写入，提交后应答丢失时保留对端的新项目。见 [PostgreSQL 正向激活断连复验](acceptance.md#postgresql-正向激活断连复验)。
   - PostgreSQL 回迁 MongoDB 的封存回滚保留冻结与数据库写入栅栏。真实提交后，独立连接可读取相同封存回执，原库拒绝取消。见 [MongoDB 回迁封存断连复验](acceptance.md#mongodb-回迁封存断连复验)。
+  - MongoDB 和 ScyllaDB 迁入 PostgreSQL 时，项目、暂存回执及写入栅栏随同一事务提交。回滚后零项目、无目标回执，提交后写入栅栏生效。对端激活后新建的项目在对账期间保留。见 [PostgreSQL 正向暂存断连复验](acceptance.md#postgresql-正向暂存断连复验)。
   - PostgreSQL 激活回执与 Owner、写栅栏同事务提交。回迁封存绑定持久回执与已冻结源，SQLite 从仍持有写栅栏的原库核对原封存后独占接写。见 [SQLite 与 PostgreSQL 切换断连复验](acceptance.md#sqlite-与-postgresql-切换断连复验)。
   - PostgreSQL 暂存回执只以本次复制统计与待处理清单为准。冻结和取消以当前代次、操作及阶段回读。提交前中断保留原数据和写栅栏，旧调用回读不推进代次。见 [SQLite 与 PostgreSQL 切换准备断连复验](acceptance.md#sqlite-与-postgresql-切换准备断连复验)。
   - SQLite 源库的冻结阶段与写栅栏随同一事务提交。只读对账核验阶段、代次、操作、写栅栏和适用的原库见证。封存另核验目标、租户和源快照摘要。见 [SQLite 源库切换验收](acceptance.md#sqlite-源库写入权切换断连复验)。

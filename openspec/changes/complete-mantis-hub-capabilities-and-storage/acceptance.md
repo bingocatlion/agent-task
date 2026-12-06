@@ -7436,6 +7436,12 @@ PostgreSQL 16.15 TLS Hub 实际导入任务、领单和送审。两个执行平�
 
 GitHub Actions 的通知作业使用固定镜像摘要的 MySQL 服务，每次创建独立的空库。执行 `e2e/mantis/postgres-schema.sh --notification-relay` 可复验；设置 `MANTIS_TEST_HUB_RELAY_MYSQL_DSN` 时只接受本地回环上的空 `mantis_test_notification_relay` 库。企业会话的真实业务送达仍待验收，OpenSpec 2.3 继续开放。
 
+## 旧版工作区浏览器导航复验
+
+提交 `9da72e74` 的首次平台浏览器验收中，无模型凭证账户登录成功，默认跳转使测试落在新版项目页。旧的恢复动作重新加载了该页，导致旧版项目选择器等待超时。修正测试恢复动作，诊断后重新打开原先请求的旧版工作区。
+
+本机 Chrome Headless 用回环 HTTP 夹具让首次旧版导航进入新版项目页。原实现只有一次旧版导航并等待超时。修正后第二次请求进入旧版，选择器可用。该复现只覆盖 Playwright 测试的导航恢复。 [初次托管失败记录](https://github.com/bingocatlion/agent-task/actions/runs/47713312975/job/146283815952)
+
 ## PostgreSQL 心跳详情合批复验
 
 本机 PostgreSQL 16.15 TLS `verify-full`、SQL 057。无显式请求 ID 的心跳在持有凭证和项目授权锁时核对任务读权限，随后把续租、活动、可选进度笔记和详情查询作为一个批次执行。同一条详情查询读取任务、检查点、依赖和最近 100 条笔记。真实数据库追踪从 8 次驱动操作降至 4 次，均包含事务开始与提交。

@@ -4,9 +4,8 @@ export const password=()=>process.env.LOOPFORGE_TEST_PASSWORD || fs.readFileSync
 // The global #projectSwitcher <select> owns the active project, but it is
 // drawn as a Harness trigger and the whole top bar is hidden on the chat home,
 // so readiness means "projects loaded", not "select visible".
-// A page whose console never booted is reported (scripts still loading, page
-// errors) and reloaded once, so a stalled load on a busy runner is diagnosable
-// without failing the journey that follows.
+// Report startup diagnostics if the console does not boot. Reopen the
+// requested workspace once when a login redirect interrupts the navigation.
 async function legacyWorkspaceReady(page){
   const {expect}=await import('@playwright/test');
   const option=page.locator('#projectSwitcher option').first();
@@ -19,9 +18,9 @@ async function legacyWorkspaceReady(page){
       return {url:location.pathname+location.hash,readyState:document.readyState,
         pendingScripts:[...document.scripts].filter(s=>s.src&&!loaded.has(s.src)).map(s=>new URL(s.src).pathname)};
     }).catch(e=>({error:e.message}));
-    console.warn(`[legacyWorkspaceReady] console did not boot, reloading once: ${JSON.stringify(state)}`);
+    console.warn(`[legacyWorkspaceReady] console did not boot, reopening the legacy workspace once: ${JSON.stringify(state)}`);
   }
-  await page.reload();
+  await openLegacyWorkspace(page);
   await expect(option).toBeAttached({timeout:20_000});
 }
 export async function openLegacyWorkspace(page,hash='#/collaboration'){

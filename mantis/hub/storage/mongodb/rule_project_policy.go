@@ -91,7 +91,7 @@ func (s *Store) WriteRuntimeRuleVariables(ctx context.Context, key storage.Proje
 		return empty, fault("VALIDATION", "Supply project variables as a JSON object up to 32 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.ProjectRuleVariables, error) {
+	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", func(ctx context.Context) (storage.ProjectRuleVariables, error) {
 		actor, p, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
 			return empty, err
@@ -169,7 +169,7 @@ func (s *Store) WriteRuntimeRuleOverride(ctx context.Context, key storage.Projec
 		return empty, fault("VALIDATION", "Supply a rule override, expected version and valid body.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.RuleOverride, error) {
+	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", func(ctx context.Context) (storage.RuleOverride, error) {
 		actor, err := s.authorizeRuleDelegate(ctx, key, token, storage.ProjectRuleResource, key.Project, storage.EditRuleOverride)
 		if err != nil {
 			return empty, err

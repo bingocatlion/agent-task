@@ -79,9 +79,15 @@ func TestMongoRuleSyncCommitsAndReplaysWorkspaceReport(t *testing.T) {
 	t.Run("uncertain commit exposes a stable retry fault", func(t *testing.T) {
 		unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50},
 			{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-		peer, _ := mockTaskStore(t, append(slices.Clone(replies[:15]), unknown)...)
+		rejected := append(slices.Clone(replies[:15]), unknown, ok)
+		peer, seen := mockTaskStore(t, append(rejected, missingWorkerReceiptReplies()...)...)
+		before := calls
 		got, err := peer.WriteRuntimeRuleSync(t.Context(), claimProject, "fixture-worker", in, render)
 		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		assertReadOnlyWorkerReceiptLookup(t, *seen, 16)
+		if calls != before+1 {
+			t.Fatal("workspace recovery rendered another manifest")
+		}
 		if got.Revision != 0 {
 			t.Fatal("unconfirmed workspace state was returned")
 		}

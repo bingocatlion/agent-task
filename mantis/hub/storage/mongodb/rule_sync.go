@@ -68,7 +68,7 @@ func (s *Store) WriteRuntimeRuleSync(ctx context.Context, key storage.ProjectKey
 	}
 	fingerprint := digestCredential(string(raw))
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.RuleSyncReceipt, error) {
+	return runTenantMutationWithReceipt(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.RuleSyncReceipt, error) {
 		actor, project, err := s.fenceRuleSyncReporter(ctx, key, token)
 		if err != nil {
 			return empty, err
@@ -86,6 +86,9 @@ func (s *Store) WriteRuntimeRuleSync(ctx context.Context, key storage.ProjectKey
 				return empty, errors.New("MongoDB returned a mismatched workspace command receipt")
 			}
 			return prior, nil
+		}
+		if recoveryOnly {
+			return empty, errMutationReceiptUnconfirmed
 		}
 		out, err := s.confirmRuleSyncReport(ctx, project, actor, id, in, render)
 		if err != nil {

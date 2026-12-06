@@ -116,6 +116,11 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		verifyMongoRepositoryReadback(t, writer, reader)
 	})
 
+	t.Run("rule writes survive commit reply loss", func(t *testing.T) {
+		verifyMongoRuleCatalogReadback(t, writer, reader)
+		verifyMongoRuleWorkspaceReadback(t, writer, reader)
+	})
+
 	t.Run("writeback recovers its committed proof", func(t *testing.T) {
 		verifyMongoWritebackReconciliation(t, writer, reader)
 	})

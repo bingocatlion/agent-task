@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//go:build mongodb_integration
+
+package mongodb
+
+import (
+	"context"
+	"testing"
+
+	"mantis.local/mantis/hub/storage"
+)
+
+func verifyMongoRuleCatalogReadback(t *testing.T, writer, peer *Store) {
+	t.Run("creation restores the original rule set", func(t *testing.T) {
+		ctx := t.Context()
+		const tenant = "reconciliation"
+		in := storage.RuleSetInput{Slug: "receipt-created", Name: "Original rules", RequestID: "create-first"}
+		original := recoverMongoWorkerResult(t, writer, peer, "rule set creation", func(s *Store) (storage.RuleSet, error) {
+			return s.CreateRuntimeRuleSet(ctx, tenant, reconciliationOwner, in, "{}")
+		}, func(_ storage.RuleSet) {
+			mongoRuleSetForRecovery(t, peer, "receipt-created-by-peer")
+		})
+		if original.Slug != in.Slug || original.Name != in.Name || original.CreatedAt.IsZero() {
+			t.Fatal("creation did not restore the original rule set")
+		}
+	})
+	t.Run("delegated draft returns its historic version after a newer edit", func(t *testing.T) {
+		ctx := t.Context()
+		key, _, worker := mongoWorkerWriteFixture(t, writer, "rule-draft")
+		slug := mongoRuleSetForRecovery(t, writer, "receipt-draft")
+		mcp := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelMCP)
+		mongoDraftDelegate(t, writer, key, "worker-rule-draft", slug)
+		before := mongoPlanControlCursor(t, peer, key)
+		in := mongoRuleDraftForRecovery(slug)
+		got := recoverMongoWorkerResult(t, writer, peer, "delegated draft", func(s *Store) (storage.RuleFileVersion, error) {
+			return s.WriteRuntimeRuleFile(mcp, key.Tenant, worker, in, "[]", false)
+		}, func(prior storage.RuleFileVersion) {
+			next := in
+			next.ExpectedVersion, next.RequestID, next.Body = &prior.Version, "draft-next", "Run contract checks."
+			if _, err := peer.WriteRuntimeRuleFile(ctx, key.Tenant, reconciliationOwner, next, "[]", false); err != nil {
+				t.Fatal(err)
+			}
+		})
+		draft := mongoReadDraftForRecovery(t, peer, key.Tenant, slug)
+		if got.Version != 1 || got.Author != "worker-rule-draft" || len(draft.Files) != 1 ||
+			draft.Files[0].Version != 2 || draft.Files[0].Body != "Run contract checks." {
+			t.Fatal("receipt recovery changed the current draft")
+		}
+		assertMongoWorkerEventDelta(t, peer, key, before, 1)
+	})
+	t.Run("delegated draft recovery denies an Agent after revocation", func(t *testing.T) {
+		ctx := t.Context()
+		key, _, worker := mongoWorkerWriteFixture(t, writer, "rule-denied")
+		slug := mongoRuleSetForRecovery(t, writer, "receipt-draft-revoked")
+		mcp := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelMCP)
+		grant := mongoDraftDelegate(t, writer, key, "worker-rule-denied", slug)
+		before := mongoPlanControlCursor(t, peer, key)
+		monitored, stop := losePlanControlCommitReply(t, writer, func() {
+			grant.RequestID, grant.ExpectedVersion, grant.Enabled = "revoke-draft", new(int64(1)), new(false)
+			if _, err := peer.WriteRuntimeRuleGrant(ctx, key.Tenant, reconciliationOwner, grant); err != nil {
+				t.Fatal(err)
+			}
+		})
+		defer stop()
+		got, err := monitored.WriteRuntimeRuleFile(mcp, key.Tenant, worker, mongoRuleDraftForRecovery(slug), "[]", false)
+		assertClaimFault(t, err, "FORBIDDEN")
+		draft := mongoReadDraftForRecovery(t, peer, key.Tenant, slug)
+		if got.Version != 0 || len(draft.Files) != 1 || draft.Files[0].Version != 1 {
+			t.Fatal("revocation did not withhold the original draft reply")
+		}
+		assertMongoWorkerEventDelta(t, peer, key, before, 2)
+	})
+	t.Run("release restores the original frozen version", func(t *testing.T) {
+		ctx := t.Context()
+		const tenant = "reconciliation"
+		slug := mongoRuleSetForRecovery(t, writer, "receipt-release")
+		draft := mongoRuleDraftForRecovery(slug)
+		if _, err := writer.WriteRuntimeRuleFile(ctx, tenant, reconciliationOwner, draft, "[]", false); err != nil {
+			t.Fatal(err)
+		}
+		current := mongoReadDraftForRecovery(t, writer, tenant, slug)
+		in := storage.RuleSetReleaseInput{RuleSet: slug, RequestID: "release-first", ExpectedRelease: new(0), ExpectedDraft: current.DraftDigest}
+		got := recoverMongoWorkerResult(t, writer, peer, "rule release", func(s *Store) (storage.RuleSetRelease, error) {
+			return s.ReleaseRuntimeRuleSet(ctx, tenant, reconciliationOwner, in, "{}", digestCredential(in.RequestID))
+		}, func(prior storage.RuleSetRelease) {
+			next := in
+			next.ExpectedRelease, next.RequestID = &prior.Release, "release-next"
+			if _, err := peer.ReleaseRuntimeRuleSet(ctx, tenant, reconciliationOwner, next, "{}", digestCredential(next.RequestID)); err != nil {
+				t.Fatal(err)
+			}
+		})
+		latest, err := peer.ReadRuntimeRuleRelease(ctx, tenant, reconciliationOwner, slug, 0)
+		if err != nil || got.Release != 1 || latest.Release != 2 || len(latest.Files) != 1 {
+			t.Fatalf("recovery changed the current release: %v", err)
+		}
+	})
+	t.Run("binding recovery preserves a subsequent unbind", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "rule-bind-recovery")
+		slug := mongoRuleSetForRecovery(t, writer, "receipt-binding")
+		if _, err := writer.WriteRuntimeRuleFile(ctx, key.Tenant, reconciliationOwner, mongoRuleDraftForRecovery(slug), "[]", false); err != nil {
+			t.Fatal(err)
+		}
+		release := storage.RuleSetReleaseInput{RuleSet: slug, ExpectedRelease: new(0), RequestID: "publish-binding"}
+		if _, err := writer.ReleaseRuntimeRuleSet(ctx, key.Tenant, reconciliationOwner, release, "{}", digestCredential(release.RequestID)); err != nil {
+			t.Fatal(err)
+		}
+		before := mongoPlanControlCursor(t, peer, key)
+		in := storage.RuleSetBinding{Project: key.Project, RuleSet: slug, PinnedRelease: new(1), RequestID: "bind-first"}
+		got := recoverMongoWorkerResult(t, writer, peer, "rule binding", func(s *Store) (storage.RuleSetBinding, error) {
+			return s.SetRuntimeRuleBinding(ctx, key.Tenant, reconciliationOwner, in, false)
+		}, func(_ storage.RuleSetBinding) {
+			next := in
+			next.RequestID = "unbind-later"
+			if _, err := peer.SetRuntimeRuleBinding(ctx, key.Tenant, reconciliationOwner, next, true); err != nil {
+				t.Fatal(err)
+			}
+		})
+		current, err := peer.ReadRuntimeRuleReferences(ctx, key, reconciliationOwner)
+		if err != nil || got.PinnedRelease == nil || *got.PinnedRelease != 1 || len(current) != 0 {
+			t.Fatalf("binding recovery changed a subsequent unbind: %v", err)
+		}
+		assertMongoWorkerEventDelta(t, peer, key, before, 2)
+	})
+	t.Run("grant recovery preserves a subsequent revocation", func(t *testing.T) {
+		ctx := t.Context()
+		key, _, _ := mongoWorkerWriteFixture(t, writer, "rule-grant")
+		slug := mongoRuleSetForRecovery(t, writer, "receipt-grant")
+		in := mongoDraftGrantForRecovery(key, "worker-rule-grant", slug)
+		before := mongoPlanControlCursor(t, peer, key)
+		got := recoverMongoWorkerResult(t, writer, peer, "rule grant", func(s *Store) (storage.RuleGrant, error) {
+			return s.WriteRuntimeRuleGrant(ctx, key.Tenant, reconciliationOwner, in)
+		}, func(prior storage.RuleGrant) {
+			next := in
+			next.RequestID, next.ExpectedVersion, next.Enabled = "revoke-later", &prior.Version, new(false)
+			if _, err := peer.WriteRuntimeRuleGrant(ctx, key.Tenant, reconciliationOwner, next); err != nil {
+				t.Fatal(err)
+			}
+		})
+		list, err := peer.ListRuntimeRuleGrants(ctx, key.Tenant, reconciliationOwner, in.RuleGrantActor)
+		if err != nil || got.Version != 1 || !got.Enabled || len(list) != 1 || list[0].Version != 2 || list[0].Enabled {
+			t.Fatalf("grant recovery changed the newer grant: %v", err)
+		}
+		assertMongoWorkerEventDelta(t, peer, key, before, 2)
+	})
+}
+
+func verifyMongoRuleWorkspaceReadback(t *testing.T, writer, peer *Store) {
+	t.Run("variable recovery keeps the newer project revision", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "rule-vars-recovery")
+		in := storage.ProjectRuleVariablesInput{Project: key.Project, ExpectedRevision: new(0), RequestID: "vars-first"}
+		before := mongoPlanControlCursor(t, peer, key)
+		got := recoverMongoWorkerResult(t, writer, peer, "project variables", func(s *Store) (storage.ProjectRuleVariables, error) {
+			return s.WriteRuntimeRuleVariables(ctx, key, reconciliationOwner, in, `{"mode":"old"}`)
+		}, func(prior storage.ProjectRuleVariables) {
+			next := in
+			next.ExpectedRevision, next.RequestID = &prior.Revision, "vars-next"
+			if _, err := peer.WriteRuntimeRuleVariables(ctx, key, reconciliationOwner, next, `{"mode":"new"}`); err != nil {
+				t.Fatal(err)
+			}
+		})
+		now, err := peer.ReadRuntimeRuleVariables(ctx, key, reconciliationOwner)
+		if err != nil || got.Revision != 1 || got.Variables["mode"] != "old" || now.Revision != 2 || now.Variables["mode"] != "new" {
+			t.Fatalf("recovery changed the later variables: %v", err)
+		}
+		assertMongoWorkerEventDelta(t, peer, key, before, 2)
+	})
+	t.Run("override recovery keeps the newer body", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "rule-override-recovery")
+		in := storage.RuleOverrideInput{Project: key.Project, LogicalPath: "checks.md", Target: "all", MergeMode: "append",
+			Body: "First project rule.", ExpectedVersion: new(0), RequestID: "override-first"}
+		before := mongoPlanControlCursor(t, peer, key)
+		got := recoverMongoWorkerResult(t, writer, peer, "project override", func(s *Store) (storage.RuleOverride, error) {
+			return s.WriteRuntimeRuleOverride(ctx, key, reconciliationOwner, in, false)
+		}, func(prior storage.RuleOverride) {
+			next := in
+			next.Body, next.ExpectedVersion, next.RequestID = "New project rule.", &prior.Version, "override-next"
+			if _, err := peer.WriteRuntimeRuleOverride(ctx, key, reconciliationOwner, next, false); err != nil {
+				t.Fatal(err)
+			}
+		})
+		now, err := peer.ReadRuntimeRuleOverride(ctx, key, reconciliationOwner, storage.RuleOverrideQuery{
+			Project: key.Project, LogicalPath: in.LogicalPath, Target: in.Target})
+		if err != nil || got.Body != in.Body || got.Version != 1 || now.Version != 2 || now.Body != "New project rule." {
+			t.Fatalf("recovery changed the newer override: %v", err)
+		}
+		assertMongoWorkerEventDelta(t, peer, key, before, 2)
+	})
+	t.Run("workspace recovery returns the original report without rerendering", func(t *testing.T) {
+		ctx := t.Context()
+		key, _, worker := mongoWorkerWriteFixture(t, writer, "rule-sync")
+		in := storage.RuleSyncReport{RuleSyncScope: storage.RuleSyncScope{Project: key.Project, WorkspaceID: digestCredential("rules-fixture-workspace"),
+			Machine: "receipt workstation", Target: "codex"}, ExpectedRevision: new(int64(0)), RequestID: "sync-first", ManifestDigest: digestCredential("rules-fixture-manifest")}
+		calls := 0
+		render := func(_ context.Context, scope storage.RuleSyncScope, input storage.RuntimeRuleRendering) (string, error) {
+			calls++
+			if scope != in.RuleSyncScope || input.Variables.Project != key.Project {
+				t.Fatal("manifest renderer received another project")
+			}
+			return in.ManifestDigest, nil
+		}
+		before := mongoPlanControlCursor(t, peer, key)
+		got := recoverMongoWorkerResult(t, writer, peer, "rules sync", func(s *Store) (storage.RuleSyncReceipt, error) {
+			return s.WriteRuntimeRuleSync(ctx, key, worker, in, render)
+		}, func(prior storage.RuleSyncReceipt) {
+			next := in
+			next.ExpectedRevision, next.RequestID = &prior.Revision, "sync-next"
+			if _, err := peer.WriteRuntimeRuleSync(ctx, key, worker, next, render); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if calls != 2 || got.Revision != 1 {
+			t.Fatal("recovery rendered another manifest or returned a different revision")
+		}
+		now, err := peer.ReadRuntimeRuleSync(ctx, key, worker, in.RuleSyncScope, render)
+		if err != nil || now.Receipt == nil || now.Receipt.Revision != 2 || now.Receipt.RequestID != "sync-next" {
+			t.Fatalf("recovery changed the current sync report: %v", err)
+		}
+		assertMongoWorkerEventDelta(t, peer, key, before, 2)
+	})
+	t.Run("legacy publication restores the original immutable rule", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "legacy-publish-recovery")
+		in := storage.RuleInput{Slug: "receipt-legacy", Body: "First legacy rule.", RequestID: "legacy-first"}
+		got := recoverMongoWorkerResult(t, writer, peer, "legacy publication", func(s *Store) (storage.Rule, error) {
+			return s.PublishRuntimeLegacyRule(ctx, key.Tenant, reconciliationOwner, in)
+		}, func(_ storage.Rule) {
+			next := in
+			next.Body, next.RequestID = "Later legacy rule.", "legacy-next"
+			if _, err := peer.PublishRuntimeLegacyRule(ctx, key.Tenant, reconciliationOwner, next); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if _, err := peer.BindRuntimeLegacyRule(ctx, key, reconciliationOwner, storage.RuleBinding{Slug: in.Slug, Project: key.Project}); err != nil {
+			t.Fatal(err)
+		}
+		refs, err := peer.ReadRuntimeLegacyRuleReferences(ctx, key, reconciliationOwner)
+		if err != nil || got.Version != 1 || got.Body != in.Body || len(refs) != 1 || refs[0].Version != 2 {
+			t.Fatalf("recovery changed the current legacy revision: %v", err)
+		}
+	})
+	t.Run("legacy pin recovery keeps the later follow policy", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "legacy-bind-recovery")
+		const slug = "receipt-legacy-binding"
+		for _, body := range []string{"First rule.", "Second rule."} {
+			if _, err := writer.PublishRuntimeLegacyRule(ctx, key.Tenant, reconciliationOwner, storage.RuleInput{Slug: slug, Body: body}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		in := storage.RuleBinding{Project: key.Project, Slug: slug, Version: new(1), RequestID: "legacy-pin"}
+		got := recoverMongoWorkerResult(t, writer, peer, "legacy binding", func(s *Store) (storage.RuleBinding, error) {
+			return s.BindRuntimeLegacyRule(ctx, key, reconciliationOwner, in)
+		}, func(_ storage.RuleBinding) {
+			follow := storage.RuleBinding{Project: key.Project, Slug: slug, RequestID: "legacy-follow"}
+			if _, err := peer.BindRuntimeLegacyRule(ctx, key, reconciliationOwner, follow); err != nil {
+				t.Fatal(err)
+			}
+		})
+		now, err := peer.ReadRuntimeLegacyRuleReferences(ctx, key, reconciliationOwner)
+		if err != nil || got.Version == nil || *got.Version != 1 || len(now) != 1 || now[0].Version != 2 {
+			t.Fatalf("recovery changed the current binding: %v", err)
+		}
+	})
+	t.Run("rejected rule creation preserves explicit retry", func(t *testing.T) {
+		ctx := t.Context()
+		const tenant = "reconciliation"
+		in := storage.RuleSetInput{Slug: "receipt-create-rejected", Name: "Uncommitted rule", RequestID: "create-rejected"}
+		stop := rejectPlanControlCommit(t, writer)
+		got, err := writer.CreateRuntimeRuleSet(ctx, tenant, reconciliationOwner, in, "{}")
+		stop()
+		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		if got.Slug != "" {
+			t.Fatal("unconfirmed creation returned a rule set")
+		}
+		_, err = peer.ReadRuntimeRuleDraft(ctx, tenant, reconciliationOwner, in.Slug)
+		assertClaimFault(t, err, "NOT_FOUND")
+		got, err = peer.CreateRuntimeRuleSet(ctx, tenant, reconciliationOwner, in, "{}")
+		if err != nil || got.Slug != in.Slug {
+			t.Fatalf("explicit retry did not create the rule set: %v", err)
+		}
+	})
+}
+
+func mongoRuleSetForRecovery(t *testing.T, store *Store, slug string) string {
+	t.Helper()
+	_, err := store.CreateRuntimeRuleSet(t.Context(), "reconciliation", reconciliationOwner, storage.RuleSetInput{
+		Slug: slug, Name: "Rule receipt fixture"}, "{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slug
+}
+
+func mongoRuleDraftForRecovery(slug string) storage.RuleFileInput {
+	return storage.RuleFileInput{RuleSet: slug, LogicalPath: "checks.md", Target: "all", MergeMode: "append",
+		Body: "Run unit checks.", RequestID: "draft-first", ExpectedVersion: new(0)}
+}
+
+func mongoReadDraftForRecovery(t *testing.T, store *Store, tenant, slug string) storage.RuleSetDetails {
+	t.Helper()
+	draft, err := store.ReadRuntimeRuleDraft(t.Context(), tenant, reconciliationOwner, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return draft
+}
+
+func mongoDraftGrantForRecovery(key storage.ProjectKey, agent, slug string) storage.RuleGrantInput {
+	return storage.RuleGrantInput{RuleGrantActor: storage.RuleGrantActor{Project: key.Project, AgentID: agent},
+		Resource: storage.RuleSetResource, ResourceID: slug, Action: storage.EditRuleDraft,
+		Channel: storage.CredentialChannelMCP, ExpectedVersion: new(int64(0)), Enabled: new(true), RequestID: "delegate-draft"}
+}
+
+func mongoDraftDelegate(t *testing.T, store *Store, key storage.ProjectKey, agent, slug string) storage.RuleGrantInput {
+	t.Helper()
+	in := mongoDraftGrantForRecovery(key, agent, slug)
+	if _, err := store.WriteRuntimeRuleGrant(t.Context(), key.Tenant, reconciliationOwner, in); err != nil {
+		t.Fatal(err)
+	}
+	return in
+}

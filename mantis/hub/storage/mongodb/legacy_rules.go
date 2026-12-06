@@ -62,7 +62,7 @@ func (s *Store) PublishRuntimeLegacyRule(ctx context.Context, tenant, token stri
 		return storage.Rule{}, fault("VALIDATION", "Supply a tenant, rule slug and a body up to 64 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.Rule, error) {
+	return runCredentialMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, "", func(ctx context.Context) (storage.Rule, error) {
 		actor, err := s.fenceActor(ctx, tenant, "", token)
 		if err != nil {
 			return storage.Rule{}, err
@@ -108,7 +108,7 @@ func (s *Store) BindRuntimeLegacyRule(ctx context.Context, key storage.ProjectKe
 		return storage.RuleBinding{}, fault("VALIDATION", "Supply a project, rule slug and optional positive revision.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.RuleBinding, error) {
+	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", func(ctx context.Context) (storage.RuleBinding, error) {
 		_, project, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
 			return storage.RuleBinding{}, err

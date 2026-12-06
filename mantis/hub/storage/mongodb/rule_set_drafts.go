@@ -82,7 +82,7 @@ func (s *Store) CreateRuntimeRuleSet(ctx context.Context, tenant, token string, 
 		return empty, fault("VALIDATION", "Supply a defaults JSON object up to 32 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.RuleSet, error) {
+	return runCredentialMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, "", func(ctx context.Context) (storage.RuleSet, error) {
 		actor, err := s.fenceRuleOwner(ctx, tenant, token)
 		if err != nil {
 			return empty, err
@@ -123,7 +123,7 @@ func (s *Store) WriteRuntimeRuleFile(ctx context.Context, tenant, token string, 
 		return empty, fault("VALIDATION", "Supply a normalized rule file, expected version and a UTF-8 body up to 64 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.RuleFileVersion, error) {
+	return runCredentialMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, "", func(ctx context.Context) (storage.RuleFileVersion, error) {
 		actor, err := s.authorizeRuleDelegate(ctx, storage.ProjectKey{Tenant: tenant}, token, storage.RuleSetResource, id.Set.Slug, storage.EditRuleDraft)
 		if err != nil {
 			return empty, err
@@ -229,6 +229,9 @@ func ruleSetFilter(id ruleSetID) bson.D {
 }
 
 func (s *Store) fenceRuleSet(ctx context.Context, id ruleSetID) (ruleSetDocument, error) {
+	if s.readOnlyTransaction(ctx) {
+		return s.readRuleSet(ctx, id)
+	}
 	var set ruleSetDocument
 	update := bson.D{{Key: "$inc", Value: bson.D{{Key: "write_fence", Value: 1}}},
 		{Key: "$currentDate", Value: bson.D{{Key: "draft_clock", Value: true}}}}

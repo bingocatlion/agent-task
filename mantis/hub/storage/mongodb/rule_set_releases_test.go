@@ -86,9 +86,23 @@ func TestMongoRuleReleaseFreezesDraftAndReplaysOriginalReceipt(t *testing.T) {
 	t.Run("uncertain commit exposes only its retryable fault", func(t *testing.T) {
 		unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50},
 			{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-		peer, _ := mockTaskStore(t, append(slices.Clone(replies[:9]), unknown)...)
+		reads := []bson.D{
+			findTasksReply(credentialCollection, credentialAuthority{Actor: "owner", Channel: "both"}),
+			findTasksReply(agentCollection, bson.M{"owner": true}),
+			findTasksReply(ruleSetCollection, set),
+			findTasksReply(ruleReleaseCollection), ok,
+		}
+		peer, seen := mockTaskStore(t, append(append(slices.Clone(replies[:9]), unknown, ok), reads...)...)
 		result, err := peer.ReleaseRuntimeRuleSet(t.Context(), set.ID.Tenant, owner, in, "{}", fingerprint)
 		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		want := []string{"abortTransaction", "find", "find", "find", "find", "abortTransaction"}
+		var commands []string
+		for _, command := range (*seen)[10:] {
+			commands = append(commands, command.CommandName)
+		}
+		if !slices.Equal(commands, want) {
+			t.Fatalf("release recovery issued unexpected commands: %v", commands)
+		}
 		if result != (storage.RuleSetRelease{}) {
 			t.Fatalf("unconfirmed result was made visible: %+v", result)
 		}

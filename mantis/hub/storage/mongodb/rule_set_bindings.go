@@ -34,7 +34,7 @@ func (s *Store) SetRuntimeRuleBinding(ctx context.Context, tenant, token string,
 	}
 	binding := in.BindingValue()
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.RuleSetBinding, error) {
+	return runCredentialMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, "", func(ctx context.Context) (storage.RuleSetBinding, error) {
 		actor, err := s.fenceRuleOwner(ctx, tenant, token)
 		if err != nil {
 			return empty, err

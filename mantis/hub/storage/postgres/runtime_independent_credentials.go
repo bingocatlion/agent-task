@@ -13,23 +13,25 @@ import (
 
 // IssueRuntimeCredential creates a token and its optional encrypted receipt in one transaction.
 func (s *Schema) IssueRuntimeCredential(ctx context.Context, in storage.RuntimeCredentialChange) (storage.RuntimeIssuedCredential, error) {
+	return s.issueRuntimeCredentialOn(ctx, s.pool, in)
+}
+
+func (s *Schema) issueRuntimeCredentialOn(ctx context.Context, writer transactionStarter, in storage.RuntimeCredentialChange) (storage.RuntimeIssuedCredential, error) {
 	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
 		return storage.RuntimeIssuedCredential{}, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
-	var result storage.RuntimeIssuedCredential
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	result, err := runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeIssuedCredential, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
-			return err
+			return storage.RuntimeIssuedCredential{}, err
 		}
 		if target.disabled {
-			return claimFault("CONFLICT", "Reactivate this Agent before issuing another credential.")
+			return storage.RuntimeIssuedCredential{}, claimFault("CONFLICT", "Reactivate this Agent before issuing another credential.")
 		}
 		if target.actor.Scope == "" {
-			return claimFault("FORBIDDEN", "An enabled project grant is required before issuing this credential.")
+			return storage.RuntimeIssuedCredential{}, claimFault("FORBIDDEN", "An enabled project grant is required before issuing this credential.")
 		}
-		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
-		result, err = in.RecordIssuance(ctx, target.home, target.key.Project, receipts, storage.CredentialRotationKey(in.OwnerCredential),
+		return in.RecordIssuance(ctx, target.home, target.key.Project, receipts, storage.CredentialRotationKey(in.OwnerCredential),
 			func(prior storage.RuntimeIssuedCredential) (bool, error) {
 				var active bool
 				err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mantis.agent_tokens
@@ -40,18 +42,14 @@ func (s *Schema) IssueRuntimeCredential(ctx context.Context, in storage.RuntimeC
 			}, func() (storage.RuntimeIssuedCredential, error) {
 				return issueRuntimeCredential(ctx, tx, in, target)
 			})
-		return err
 	})
-	if err != nil {
-		var conflicting *pgconn.PgError
-		// Agents in the same home project can issue into different projects and
-		// race for the same Owner request ID without sharing a target project lock.
-		if errors.As(err, &conflicting) && conflicting.Code == "23505" && conflicting.ConstraintName == "command_receipts_pkey" {
-			return storage.RuntimeIssuedCredential{}, claimFault("CONFLICT", "Request ID was already used with different command parameters.")
-		}
-		return storage.RuntimeIssuedCredential{}, keyedCommandError(in.RequestID, err)
+	var conflicting *pgconn.PgError
+	// Agents in the same home project can issue into different projects and
+	// race for the same Owner request ID without sharing a target project lock.
+	if errors.As(err, &conflicting) && conflicting.Code == "23505" && conflicting.ConstraintName == "command_receipts_pkey" {
+		return storage.RuntimeIssuedCredential{}, claimFault("CONFLICT", "Request ID was already used with different command parameters.")
 	}
-	return result, nil
+	return result, err
 }
 
 // issueRuntimeCredential records an independent token and its project audit event.
@@ -119,15 +117,19 @@ func (s *Schema) ListRuntimeCredentials(ctx context.Context, in storage.RuntimeC
 }
 
 func (s *Schema) RevokeRuntimeCredential(ctx context.Context, in storage.RuntimeCredentialChange) error {
+	return s.revokeRuntimeCredentialOn(ctx, s.pool, in)
+}
+
+func (s *Schema) revokeRuntimeCredentialOn(ctx context.Context, writer transactionStarter, in storage.RuntimeCredentialChange) error {
 	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
 		return claimFault("VALIDATION", "Supply a valid request ID.")
 	}
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	_, err := runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (struct{}, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
-			return err
+			return struct{}{}, err
 		}
-		return in.RecordRevocation(ctx, target.home, commandReceipts{tx: tx, tenant: in.Tenant}, func() error {
+		return struct{}{}, in.RecordRevocation(ctx, target.home, receipts, func() error {
 			return revokeRuntimeCredential(ctx, tx, in, target)
 		})
 	})
@@ -135,7 +137,7 @@ func (s *Schema) RevokeRuntimeCredential(ctx context.Context, in storage.Runtime
 	if errors.As(err, &conflicting) && conflicting.Code == "23505" && conflicting.ConstraintName == "command_receipts_pkey" {
 		return claimFault("CONFLICT", "Request ID was already used with different command parameters.")
 	}
-	return keyedCommandError(in.RequestID, err)
+	return err
 }
 
 func revokeRuntimeCredential(ctx context.Context, tx pgx.Tx, in storage.RuntimeCredentialChange, target credentialTarget) error {

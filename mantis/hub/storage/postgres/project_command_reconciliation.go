@@ -57,3 +57,37 @@ func findJSONCommandReceipt[T any](ctx context.Context, receipts commandReceipts
 	err = json.Unmarshal(prior.Body, &out)
 	return out, true, err
 }
+
+// runKeyedCredentialCommand uses the normal authorization and receipt codec in
+// a fresh transaction. A missing receipt cannot reach the command's mutation.
+func runKeyedCredentialCommand[T any](ctx context.Context, s *Schema, writer transactionStarter, tenant, request string,
+	record func(pgx.Tx, storage.ReceiptWriter) (T, error),
+) (T, error) {
+	var result T
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
+		var err error
+		result, err = record(tx, commandReceipts{tx, tenant})
+		return err
+	})
+	if err != nil {
+		var zero T
+		result = zero
+	}
+	return recoverTaskCommandReceipt(ctx, s.pool, request, result, err, func(tx pgx.Tx) (T, error) {
+		return record(tx, requiredCommandReceipt{commandReceipts{tx, tenant}})
+	})
+}
+
+type requiredCommandReceipt struct{ receipts commandReceipts }
+
+func (r requiredCommandReceipt) Find(ctx context.Context, key storage.CommandKey) (storage.Receipt, bool, error) {
+	result, found, err := r.receipts.Find(ctx, key)
+	if err == nil && !found {
+		return result, false, errUnknownTaskCommit
+	}
+	return result, found, err
+}
+
+func (r requiredCommandReceipt) Save(context.Context, storage.CommandKey, storage.Receipt) error {
+	return errUnknownTaskCommit
+}

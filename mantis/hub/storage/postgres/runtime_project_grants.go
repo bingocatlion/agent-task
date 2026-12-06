@@ -47,23 +47,21 @@ func (s *Schema) ListRuntimeProjectGrants(ctx context.Context, in storage.Runtim
 }
 
 func (s *Schema) PutRuntimeProjectGrant(ctx context.Context, in storage.RuntimeCredentialChange, input storage.AgentProjectGrant, expected int64) (storage.AgentProjectGrant, error) {
-	var out storage.AgentProjectGrant
+	return s.putRuntimeProjectGrantOn(ctx, s.pool, in, input, expected)
+}
+
+func (s *Schema) putRuntimeProjectGrantOn(ctx context.Context, writer transactionStarter, in storage.RuntimeCredentialChange, input storage.AgentProjectGrant, expected int64) (storage.AgentProjectGrant, error) {
 	input.Project = in.Project
 	cmd := storage.ProjectGrantCommand{AgentID: in.AgentID, Grant: input, ExpectedVersion: expected, RequestID: in.RequestID}
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.AgentProjectGrant, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
-			return err
+			return storage.AgentProjectGrant{}, err
 		}
-		out, err = cmd.Record(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, func() (storage.AgentProjectGrant, error) {
+		return cmd.Record(ctx, receipts, func() (storage.AgentProjectGrant, error) {
 			return changeProjectGrant(ctx, tx, target, in, input, expected)
 		})
-		return err
 	})
-	if err != nil {
-		return storage.AgentProjectGrant{}, keyedCommandError(in.RequestID, err)
-	}
-	return out, nil
 }
 
 func changeProjectGrant(ctx context.Context, tx pgx.Tx, target credentialTarget, in storage.RuntimeCredentialChange,

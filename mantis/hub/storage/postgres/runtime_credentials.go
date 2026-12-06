@@ -100,36 +100,33 @@ func nextRuntimeTokenGeneration(ctx context.Context, tx pgx.Tx, in storage.Runti
 
 // RotateRuntimeAgent replaces the current credential and can preserve one unexpired predecessor.
 func (s *Schema) RotateRuntimeAgent(ctx context.Context, in storage.RuntimeCredentialChange) (storage.RuntimeCredentialRotation, error) {
+	return s.rotateRuntimeAgentOn(ctx, s.pool, in)
+}
+
+func (s *Schema) rotateRuntimeAgentOn(ctx context.Context, writer transactionStarter, in storage.RuntimeCredentialChange) (storage.RuntimeCredentialRotation, error) {
 	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
 		return storage.RuntimeCredentialRotation{}, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
-	var result storage.RuntimeCredentialRotation
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeCredentialRotation, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
-			return err
+			return storage.RuntimeCredentialRotation{}, err
 		}
 		if target.actor.Scope == "" {
-			return claimFault("CONFLICT", "This Agent has no project grant.")
+			return storage.RuntimeCredentialRotation{}, claimFault("CONFLICT", "This Agent has no project grant.")
 		}
 		current, err := latestRuntimeToken(ctx, tx, in)
 		if err != nil {
-			return err
+			return storage.RuntimeCredentialRotation{}, err
 		}
 		activeTokenID := ""
 		if !target.disabled && !current.revoked && current.expires.After(target.at) {
 			activeTokenID = current.id
 		}
-		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
-		result, err = in.RecordRotation(ctx, target.key.Project, receipts, storage.CredentialRotationKey(in.OwnerCredential), activeTokenID, func() (storage.RuntimeCredentialRotation, error) {
+		return in.RecordRotation(ctx, target.key.Project, receipts, storage.CredentialRotationKey(in.OwnerCredential), activeTokenID, func() (storage.RuntimeCredentialRotation, error) {
 			return rotateRuntimeCredential(ctx, tx, in, target, current, activeTokenID)
 		})
-		return err
 	})
-	if err != nil {
-		return storage.RuntimeCredentialRotation{}, keyedCommandError(in.RequestID, err)
-	}
-	return result, nil
 }
 
 func rotateRuntimeCredential(ctx context.Context, tx pgx.Tx, in storage.RuntimeCredentialChange, target credentialTarget,
@@ -178,16 +175,19 @@ func rotateRuntimeCredential(ctx context.Context, tx pgx.Tx, in storage.RuntimeC
 
 // RenewRuntimeAgent extends only the newest active generation without revealing its token.
 func (s *Schema) RenewRuntimeAgent(ctx context.Context, in storage.RuntimeCredentialChange) (storage.RuntimeCredentialMetadata, error) {
+	return s.renewRuntimeAgentOn(ctx, s.pool, in)
+}
+
+func (s *Schema) renewRuntimeAgentOn(ctx context.Context, writer transactionStarter, in storage.RuntimeCredentialChange) (storage.RuntimeCredentialMetadata, error) {
 	if in.RequestID != "" && !identifier.MatchString(in.RequestID) {
 		return storage.RuntimeCredentialMetadata{}, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
-	var result storage.RuntimeCredentialMetadata
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeCredentialMetadata, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
-			return err
+			return storage.RuntimeCredentialMetadata{}, err
 		}
-		result, err = in.RecordRenewal(ctx, target.key.Project, commandReceipts{tx: tx, tenant: in.Tenant}, func() (storage.RuntimeCredentialMetadata, error) {
+		return in.RecordRenewal(ctx, target.key.Project, receipts, func() (storage.RuntimeCredentialMetadata, error) {
 			current, err := latestRuntimeToken(ctx, tx, in)
 			if err != nil {
 				return storage.RuntimeCredentialMetadata{}, err
@@ -206,12 +206,7 @@ func (s *Schema) RenewRuntimeAgent(ctx context.Context, in storage.RuntimeCreden
 			metadata := storage.RuntimeCredentialMetadata{Actor: target.actor, TokenID: current.id, Generation: current.generation, Expires: expiry}
 			return metadata, writeCredentialEvent(ctx, tx, target, "agent_credential_renewed", "active")
 		})
-		return err
 	})
-	if err != nil {
-		return storage.RuntimeCredentialMetadata{}, keyedCommandError(in.RequestID, err)
-	}
-	return result, nil
 }
 
 // RevokeRuntimeAgent immediately invalidates every generation and disables the identity.
@@ -220,17 +215,21 @@ func (s *Schema) RevokeRuntimeAgent(ctx context.Context, tenant, token, agent st
 }
 
 func (s *Schema) DeactivateRuntimeAgent(ctx context.Context, cmd storage.RuntimeAgentDeactivation) error {
+	return s.deactivateRuntimeAgentOn(ctx, s.pool, cmd)
+}
+
+func (s *Schema) deactivateRuntimeAgentOn(ctx context.Context, writer transactionStarter, cmd storage.RuntimeAgentDeactivation) error {
 	in := storage.RuntimeCredentialChange{Tenant: cmd.Tenant, AgentID: cmd.AgentID, OwnerCredential: cmd.OwnerCredential}
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	_, err := runKeyedCredentialCommand(ctx, s, writer, cmd.Tenant, cmd.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (struct{}, error) {
 		target, err := lockCredentialTarget(ctx, tx, in)
 		if err != nil {
-			return err
+			return struct{}{}, err
 		}
-		return cmd.Record(ctx, target.home, commandReceipts{tx: tx, tenant: cmd.Tenant}, func() error {
+		return struct{}{}, cmd.Record(ctx, target.home, receipts, func() error {
 			return deactivateRuntimeAgent(ctx, tx, target)
 		})
 	})
-	return keyedCommandError(cmd.RequestID, err)
+	return err
 }
 
 func deactivateRuntimeAgent(ctx context.Context, tx pgx.Tx, target credentialTarget) error {

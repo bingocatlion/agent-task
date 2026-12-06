@@ -306,16 +306,19 @@ func (s *Schema) CreateRuntimeAgent(ctx context.Context, in storage.RuntimeAgent
 }
 
 func (s *Schema) CreateRuntimeAgentWithReceipt(ctx context.Context, in storage.RuntimeAgentCreation) (storage.RuntimeIssuedCredential, error) {
-	var out storage.RuntimeIssuedCredential
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return s.createRuntimeAgentWithReceiptOn(ctx, s.pool, in)
+}
+
+func (s *Schema) createRuntimeAgentWithReceiptOn(ctx context.Context, writer transactionStarter, in storage.RuntimeAgentCreation) (storage.RuntimeIssuedCredential, error) {
+	return runKeyedCredentialCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeIssuedCredential, error) {
 		if _, err := requireRuntimeOwner(ctx, tx, in.Tenant, in.OwnerCredential); err != nil {
-			return err
+			return storage.RuntimeIssuedCredential{}, err
 		}
 		_, at, err := lockTaskProject(ctx, tx, in.ProjectKey)
 		if err != nil {
-			return err
+			return storage.RuntimeIssuedCredential{}, err
 		}
-		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, storage.CredentialRotationKey(in.OwnerCredential),
+		return in.Record(ctx, receipts, storage.CredentialRotationKey(in.OwnerCredential),
 			func(prior storage.RuntimeIssuedCredential) (bool, error) {
 				return createdPrimaryCredentialActive(ctx, tx, in.ProjectKey, prior, at)
 			}, func() (storage.RuntimeIssuedCredential, error) {
@@ -325,12 +328,7 @@ func (s *Schema) CreateRuntimeAgentWithReceipt(ctx context.Context, in storage.R
 				}
 				return storage.InitialAgentCredential(actor, in.Credential, expires), err
 			})
-		return err
 	})
-	if err != nil {
-		return storage.RuntimeIssuedCredential{}, keyedCommandError(in.RequestID, err)
-	}
-	return out, nil
 }
 
 func createdPrimaryCredentialActive(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, prior storage.RuntimeIssuedCredential, at time.Time) (bool, error) {

@@ -37,6 +37,10 @@ type tenantHead struct {
 	committedAt     time.Time
 }
 
+type tenantHeadHintReader interface {
+	readHeadHint(context.Context, string) (tenantHead, error)
+}
+
 type tenantBackend interface {
 	leaseTime(context.Context) (time.Time, error)
 	readHead(context.Context, string) (tenantHead, error)
@@ -174,6 +178,8 @@ func (s Snapshot) applyWithStage(ctx context.Context, changes []Mutation, deadli
 		return Snapshot{}, err
 	}
 	defer leave()
+	hintReader, hasHint := s.store.db.(tenantHeadHintReader)
+	lateHint := pin.ID != "" && hasHint
 	if pin.ID == "" {
 		pin, err = s.store.holdTenantWrite(ctx, s.tenant)
 		if err != nil {
@@ -181,7 +187,7 @@ func (s Snapshot) applyWithStage(ctx context.Context, changes []Mutation, deadli
 		}
 		defer s.store.finishTenantPin(ctx, pin, &resultErr)
 	}
-	if pin.ID != "" {
+	if pin.ID != "" && !lateHint {
 		current, err := s.store.Read(ctx, s.tenant)
 		if err != nil {
 			return Snapshot{}, err
@@ -209,6 +215,17 @@ func (s Snapshot) applyWithStage(ctx context.Context, changes []Mutation, deadli
 			if err != nil {
 				return Snapshot{}, err
 			}
+		}
+	}
+	if lateHint {
+		// The reserved read pin protects the admitted root. A quorum hint can
+		// discard old staged work, while the final CAS alone authorizes publication.
+		current, err := s.store.readSnapshot(ctx, s.tenant, hintReader.readHeadHint)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if current.head.revision > s.head.revision || current.head.epoch > s.head.epoch {
+			return Snapshot{}, ErrHeadChanged
 		}
 	}
 	if err := tree.persist(ctx, root); err != nil {

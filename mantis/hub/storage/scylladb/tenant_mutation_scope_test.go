@@ -4,6 +4,7 @@ package scylladb
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -292,5 +293,98 @@ func TestScyllaRuntimeMutation_ConfirmsPinnedHead_WhenQuorumHintLags(t *testing.
 	}
 	if backend.hintReads != 1 || backend.serialReads != 2 {
 		t.Fatalf("admission used %d quorum hints and %d serial confirmations, want 1 and 2", backend.hintReads, backend.serialReads)
+	}
+}
+
+type stageHeadHintFixture struct {
+	mutationHeadHintFixture
+	advance func()
+	staged  atomic.Int64
+}
+
+func (db *stageHeadHintFixture) readNode(ctx context.Context, tenant, ref string) ([]byte, error) {
+	if advance := db.advance; advance != nil {
+		db.advance = nil
+		advance()
+	}
+	return db.protectionTestBackend.readNode(ctx, tenant, ref)
+}
+
+func (db *stageHeadHintFixture) insertNode(ctx context.Context, tenant, ref string, body []byte) error {
+	db.staged.Add(1)
+	return db.protectionTestBackend.insertNode(ctx, tenant, ref, body)
+}
+
+func TestScyllaMutationUsesLateHeadHintOnlyToDiscardObsoleteStaging(t *testing.T) {
+	for _, scenario := range []struct {
+		name        string
+		advancePeer bool
+		refreshHint bool
+	}{
+		{name: "newer position skips obsolete node writes", advancePeer: true, refreshHint: true},
+		{name: "older hint does not block a current root"},
+		{name: "older hint cannot bypass final head CAS", advancePeer: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			store, db, key := runtimeMutationScopeFixture(t)
+			ctx := t.Context()
+			peer := &TenantStore{db: store.db}
+			old, err := peer.Read(ctx, key.Tenant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current, err := old.Apply(ctx, []Mutation{{Key: "current-root", Value: []byte("ready")}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			backend := &stageHeadHintFixture{mutationHeadHintFixture: mutationHeadHintFixture{
+				nativeMutationProtectionFixture: nativeMutationProtectionFixture{protectionTestBackend: db, group: t.Name()},
+				hint:                            current.head,
+			}}
+			store.db = backend
+			view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				var err error
+				view.finishRuntimeMutationSnapshot(context.Background(), stage, false, &err)
+				if err != nil {
+					t.Error(err)
+				}
+			})
+			backend.hint = old.head
+			if scenario.advancePeer {
+				backend.advance = func() {
+					next, err := current.Apply(ctx, []Mutation{{Key: "peer-write", Value: []byte("committed")}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if scenario.refreshHint {
+						backend.hint = next.head
+					}
+				}
+			}
+			_, err = view.applyWithStage(ctx, []Mutation{{Key: "candidate-write", Value: []byte("candidate")}}, time.Time{}, nil, stage)
+			if scenario.advancePeer && !errors.Is(err, ErrHeadChanged) || !scenario.advancePeer && err != nil {
+				t.Errorf("unexpected write result: %v", err)
+			}
+			if scenario.refreshHint && backend.staged.Load() != 0 {
+				t.Errorf("staged %d obsolete nodes despite the more recent quorum hint", backend.staged.Load())
+			}
+			if backend.hintReads != 2 || backend.serialReads != 1 {
+				t.Errorf("expected a single serial admission and a late quorum observation, got %d serial reads and %d hints", backend.serialReads, backend.hintReads)
+			}
+			root, err := peer.Read(ctx, key.Tenant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, found, err := root.Get(ctx, "candidate-write"); err != nil || found == scenario.advancePeer {
+				t.Fatalf("candidate published in the wrong case: %v, %v", found, err)
+			}
+			if _, found, err := root.Get(ctx, "peer-write"); err != nil || found != scenario.advancePeer {
+				t.Fatalf("peer write did not survive: %v, %v", found, err)
+			}
+		})
 	}
 }

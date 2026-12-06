@@ -7736,3 +7736,27 @@ Bash 语法、ShellCheck 和变更空白检查通过。脚本合同复验正常�
 样本显示，独立队列增加了提交冲突和树写入尝试。共享队列的高并发 p95 也超过 50 ms。支持范围继续按双 Hub 与跨主机条件验收。复现队列对照使用 `MANTIS_SCYLLADB_TEST_HOTSPOT=admission bash e2e/mantis/scylladb-team-atomicity.sh`。生产后端与门槛保持原值。
 
 HTTP 基线 Hub SHA-256 为 `2dbd51c8424fbb6bb005de9a95c7871898ff5140befb7eac13f362faae02b18c`。四轮原生样本通过，另通过 Mantis 全量 Go、构建、vet、集成标签变更 lint、Bash 语法、ShellCheck 和 OpenSpec 严格校验。
+
+
+## ScyllaDB 暂存前的提交头提示
+
+2026-12-07（北京时间）。写入已取得配对的读根保护和写入暂存登记时，构树后一律检查 `LOCAL_QUORUM` 头提示。发现修订号或存储代次前进即可跳过旧节点暂存。仍由准入阶段的 `LOCAL_SERIAL` 读取确认业务根，并以最终条件提交决定发布。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/branch-2025.1/cql/consistency.html)
+
+回归在构树过程中由对端推进头。旧实现写入 5 个过期节点，候选写入 0 个。滞后的 quorum 提示仍允许当前写入。若实际提交头已推进，滞后提示无法使旧候选发布。检查配对保护和发布见证的原有行为。
+
+同机三机架 TLS、RF3 的两个独立 Hub 按基线 A、候选 A、候选 B、基线 B 交替运行。每轮 20 个 Agent 发起 80 笔写入，所有首次确认、持久状态、唯一事件和跨 Hub 原回执均一致。每轮 7 项 HTTP 存储合同通过，0 失败、0 跳过。
+
+| 样本 | p95（ms） | CAS 读 | CAS 写 |
+| --- | ---: | ---: | ---: |
+| 基线 A | 810.50 | 415 | 3,285 |
+| 候选 A | 659.18 | 394 | 3,470 |
+| 候选 B | 713.76 | 370 | 2,894 |
+| 基线 B | 782.68 | 420 | 3,817 |
+
+候选两轮 p95 分别减少 18.7% 和 8.8%，CAS 读减少约 5% 和 12%。CAS 写一轮增加、一轮减少。四轮均未通过 50 ms 容量门槛。同库结论限于该夹具及两组配对，跨主机验证继续按原条件执行。
+
+基线 Hub SHA-256 为 `2dbd51c8424fbb6bb005de9a95c7871898ff5140befb7eac13f362faae02b18c`，候选为 `0662c3c44de2b6eeff9d80fb741aeb927dbe294ef6292619d854900d943c84c5`。
+
+定向竞态 6 组通过。三成员原生回归通过四项，覆盖任务及事件同根发布、撤权栅栏、知识清理断连恢复和运输鉴权。Mantis 全量 Go、构建、vet、集成标签 lint、格式检查及 OpenSpec 严格校验通过。
+
+此前提交 `ed7bd3cf` 的四库存储及整个平台发布门禁均通过。 [四库存储门禁](https://github.com/bingocatlion/agent-task/actions/runs/47694586871/job/146228039137) · [平台发布门禁](https://github.com/bingocatlion/agent-task/actions/runs/47694586871/job/146228126142)

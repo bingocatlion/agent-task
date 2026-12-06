@@ -20,9 +20,7 @@ func (s *TenantStore) openRuntimeMutationSnapshot(ctx context.Context, tenant st
 		return view, TenantPin{}, err
 	}
 	readHint := s.db.readHead
-	if backend, ok := s.db.(interface {
-		readHeadHint(context.Context, string) (tenantHead, error)
-	}); ok {
+	if backend, ok := s.db.(tenantHeadHintReader); ok {
 		readHint = backend.readHeadHint
 	}
 	view, err := s.readSnapshot(ctx, tenant, readHint)

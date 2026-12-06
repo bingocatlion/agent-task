@@ -38,8 +38,8 @@ func (db *cqlCatalog) readHead(ctx context.Context, tenant string) (tenantHead, 
 	return db.readHeadAt(ctx, tenant, gocql.LocalSerial)
 }
 
-// readHeadHint is used only to propose a root for admission. The caller must
-// confirm it with readHead after acquiring protection and before using it.
+// readHeadHint proposes a root for serial confirmation or identifies work
+// already superseded before staging. It does not authorize reads or writes.
 func (db *cqlCatalog) readHeadHint(ctx context.Context, tenant string) (tenantHead, error) {
 	return db.readHeadAt(ctx, tenant, gocql.LocalQuorum)
 }

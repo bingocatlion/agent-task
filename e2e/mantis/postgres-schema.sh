@@ -113,7 +113,7 @@ if [ -n "${MANTIS_CAPACITY_REPORT:-}" ]; then
   bash "$repository/e2e/mantis/postgres-roles.sh" "$work/bin/mantis-hub" "$(url postgres)" "" ""
   exit
 fi
-for database in mantis_test_contract mantis_test_claim mantis_test_lease mantis_test_review mantis_test_runner mantis_test_cli mantis_test_authorization mantis_test_graph_retention mantis_test_note_cutover mantis_test_scylla_stage mantis_test_scylla_archive mantis_test_scylla_recovery mantis_test_scylla_provenance; do
+for database in mantis_test_contract mantis_test_claim mantis_test_lease mantis_test_review mantis_test_runner mantis_test_cli mantis_test_authorization mantis_test_graph_retention mantis_test_note_cutover mantis_test_task_write mantis_test_scylla_stage mantis_test_scylla_archive mantis_test_scylla_recovery mantis_test_scylla_provenance; do
   createdb -h "$work/socket" -p "$port" -U mantis_fixture "$database"
 done
 PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$port" -U mantis_fixture -d mantis_test_contract \
@@ -125,6 +125,7 @@ PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$po
     MANTIS_POSTGRES_CLAIM_TEST_DSN="$(url mantis_test_claim)" \
     MANTIS_POSTGRES_LEASE_TEST_DSN="$(url mantis_test_lease)" \
     MANTIS_POSTGRES_REVIEW_TEST_DSN="$(url mantis_test_review)" \
+    MANTIS_POSTGRES_TASK_WRITE_TEST_DSN="$(url mantis_test_task_write)" \
     MANTIS_POSTGRES_RUNNER_TEST_DSN="$(url mantis_test_runner)" \
     MANTIS_POSTGRES_GRAPH_RETENTION_TEST_DSN="$(url mantis_test_graph_retention)" \
     go test -race -tags=postgres_integration ./hub/storage/postgres -count=1 -v

@@ -6749,3 +6749,19 @@ macOS arm64 Tauri Release 由同一源码构建。只读挂载 DMG 后复制到�
 两轮候选均降低混合写入与进度心跳 p95。混合写入仍高于 50 ms。5.5 的标准负载与真实跨主机团队拓扑继续单独验收。
 
 当前构建通过 PostgreSQL TLS 双向切换、七项双 Hub 合同、六项真实 Runner 验收、186 项 Hub 竞态用例及其余 Go 包回归。
+
+## SQLite 与 PostgreSQL 通用任务写入断连对账
+
+2026-12-06（北京时间）。在真实 SQLite WAL（SQL 058）与 PostgreSQL 16.15 TLS（SQL 057）使用两个独立连接池，从事务驱动边界丢弃提交应答。新事务复核权限与输入摘要，按原请求 ID 找回首次写入的回执。
+
+| 场景 | SQLite 与 PostgreSQL 结果 |
+| --- | --- |
+| 未提交、丢失应答 | 返回 `COMMIT_UNKNOWN`，响应不携带未确认任务，保留初始版本。 |
+| 已提交、丢失应答，随后对端又编辑一次 | 原调用返回首次编辑版本，对端读取到后续编辑版本。 |
+| 跨连接池重放及同键改参 | 原参数返回原版本，改参返回 `CONFLICT`。 |
+| 应答丢失期间 Agent 被撤销 | 对账返回 `UNAUTHORIZED`，不交付受限响应。 |
+| 事件 | 两个夹具分别只产生三条实际提交的任务更新事件。 |
+
+复验由 `TestSQLiteTaskCommandRecoversPublishedReceiptWithoutRepeatingTheWrite` 和 `TestPostgresTaskWriteRecoversPublishedReceiptWithoutRepeatingTheWrite` 覆盖。PostgreSQL 由现有 TLS 脚本在独立数据库运行。2.2 和 2.3 继续覆盖其余写入命令与真实企业通知送达。
+
+同一构建通过 SQLite 与 PostgreSQL 双 Hub 合同各 7 项、真实 Runner 6 项和 Hub Go 竞态测试 187 项。SQLite、PostgreSQL 的结构迁移版本分别为 058 和 057。

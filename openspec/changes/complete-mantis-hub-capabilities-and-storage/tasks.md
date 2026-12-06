@@ -67,6 +67,7 @@
   - 显式任务笔记已接入统一回执。SQLite 完成提交后取消注入，PostgreSQL SQL 039 完成回执写入失败回滚、跨库往返及原请求重放。见 [任务笔记回执验收](acceptance.md#显式任务笔记回执)。
   - 检查点保存已接入统一回执。SQLite 完成取消后的恢复，PostgreSQL SQL 040 验证失败回滚、旧租约拒绝新写入和跨库往返。见 [检查点回执验收](acceptance.md#任务检查点回执)。
   - 显式心跳与进度已接入统一回执。SQLite 验证跨节流窗口重放，PostgreSQL SQL 041 验证租约、在线状态和进度笔记回滚及双向切换。见 [心跳回执验收](acceptance.md#心跳与进度回执)。
+  - SQLite 和 PostgreSQL 通用任务写入可在提交应答丢失后读取原回执。双连接池复验先回滚、先提交且后续编辑已完成、同键异参和 Agent 撤权。见 [通用任务写入断连对账](acceptance.md#sqlite-与-postgresql-通用任务写入断连对账)。
   - Agent 注册审批已接入统一回执，验证提交后断连、异参冲突、状态和事件回滚及双向切换。见 [注册审批回执](acceptance.md#agent-注册审批回执)。
   - 注册申请提交已接入回执，验证原证明对账、错误证明拒绝、一次性消费、PostgreSQL 并发回滚和回执双向切换。见 [注册申请提交回执](acceptance.md#agent-注册申请提交回执)。
   - Agent 领证已接入加密回执。覆盖提交后断连、登记到期和轮换宽限拒绝、PostgreSQL 回滚、回执双向切换及撤销后拒绝。见 [Agent 注册领证回执](acceptance.md#agent-注册领证回执)。

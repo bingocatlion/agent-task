@@ -39,16 +39,19 @@ func executeTaskCommand[T any](ctx context.Context, s *Store, actor Actor, key s
 func executeTaskCommandWithReplay[T any](ctx context.Context, s *Store, actor Actor, key storage.CommandKey, payload []byte,
 	replay func(*sql.Tx) (T, bool, error), run func(*sql.Tx, int64) (T, error)) (T, error) {
 	var fingerprint string
-	if key.RequestID != "" {
-		fingerprint = hash(string(payload))
-		saved, err := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (taskCommandReceipt[T], error) {
+	lookup := func() (taskCommandReceipt[T], error) {
+		return authorizedRead(ctx, s, actor, func(tx *sql.Tx) (taskCommandReceipt[T], error) {
 			return readTaskCommandReceipt[T](ctx, sqlite.Receipts(tx), key, fingerprint)
 		})
+	}
+	if key.RequestID != "" {
+		fingerprint = hash(string(payload))
+		saved, err := lookup()
 		if err != nil || saved.found {
 			return saved.result, err
 		}
 	}
-	return commandTx(ctx, s.db, key.RequestID, func(tx *sql.Tx) (T, error) {
+	result, err := commandTx(ctx, s.db, key.RequestID, func(tx *sql.Tx) (T, error) {
 		var zero T
 		now := s.now().UnixMilli()
 		if err := authorizeTaskWrite(ctx, tx, actor, now); err != nil {
@@ -80,6 +83,23 @@ func executeTaskCommandWithReplay[T any](ctx context.Context, s *Store, actor Ac
 		err = receipts.Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, Body: body})
 		return out, err
 	})
+	if key.RequestID == "" || ctx.Err() != nil || err == nil || PublicFault(err).Code != "COMMIT_UNKNOWN" {
+		return result, err
+	}
+
+	// Only a durable receipt can confirm a lost reply. Do not rerun the write
+	// or use a later domain state as evidence of this command's commit.
+	saved, readErr := lookup()
+	if readErr == nil && saved.found {
+		return saved.result, nil
+	}
+	if readErr != nil {
+		switch PublicFault(readErr).Code {
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+			return result, readErr
+		}
+	}
+	return result, err
 }
 
 type taskCommandReceipt[T any] struct {

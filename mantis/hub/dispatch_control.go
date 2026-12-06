@@ -32,11 +32,11 @@ func (s *Store) RequestRunnerCancellationWithReceipt(ctx context.Context, owner 
 	if err := in.ValidateCancellationReceiptID(); err != nil {
 		return Dispatch{}, err
 	}
-	return commandTx(ctx, s.db, in.ControlRequestID, func(tx *sql.Tx) (Dispatch, error) {
+	return runKeyedReceiptCommand(ctx, s, owner, in.ControlRequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (Dispatch, error) {
 		if err := s.authorizeReadProjectTx(ctx, tx, owner, in.Project); err != nil {
 			return Dispatch{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), func() (Dispatch, error) {
+		return in.Record(ctx, receipts, func() (Dispatch, error) {
 			return s.beginDispatchControl(ctx, tx, owner, in, platform)
 		})
 	})
@@ -85,11 +85,11 @@ func (s *Store) ApplyDispatchObservation(ctx context.Context, owner Actor, in Di
 	if err := validateDispatchControl(owner, in); err != nil {
 		return Dispatch{}, err
 	}
-	return commandTx(ctx, s.db, in.ControlRequestID, func(tx *sql.Tx) (Dispatch, error) {
+	return runKeyedReceiptCommand(ctx, s, owner, in.ControlRequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (Dispatch, error) {
 		if err := s.authorizeReadProjectTx(ctx, tx, owner, in.Project); err != nil {
 			return Dispatch{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), func() (Dispatch, error) {
+		return in.Record(ctx, receipts, func() (Dispatch, error) {
 			d, err := controlDispatch(ctx, tx, in.Project, in.RequestID)
 			if err != nil {
 				return Dispatch{}, err
@@ -163,11 +163,11 @@ func (s *Store) RequeueSettledDispatch(ctx context.Context, owner Actor, in Disp
 	if in.Action != "retry" {
 		return Dispatch{}, fault("VALIDATION", "Retry action is required.")
 	}
-	return commandTx(ctx, s.db, in.ControlRequestID, func(tx *sql.Tx) (Dispatch, error) {
+	return runKeyedReceiptCommand(ctx, s, owner, in.ControlRequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (Dispatch, error) {
 		if err := s.authorizeReadProjectTx(ctx, tx, owner, in.Project); err != nil {
 			return Dispatch{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), func() (Dispatch, error) {
+		return in.Record(ctx, receipts, func() (Dispatch, error) {
 			d, err := controlDispatch(ctx, tx, in.Project, in.RequestID)
 			if err != nil {
 				return Dispatch{}, err

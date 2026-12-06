@@ -21,11 +21,11 @@ func (s *Store) PutDispatchBinding(ctx context.Context, actor Actor, in Dispatch
 	if err != nil {
 		return DispatchBinding{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (DispatchBinding, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (DispatchBinding, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return DispatchBinding{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), func(in DispatchBinding) (DispatchBinding, error) {
+		return in.Record(ctx, receipts, func(in DispatchBinding) (DispatchBinding, error) {
 			saved, err := sqlite.PutRunnerBinding(ctx, tx, randomID("b_"), in)
 			if err != nil {
 				return DispatchBinding{}, err

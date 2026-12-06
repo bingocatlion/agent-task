@@ -75,11 +75,11 @@ func (s *Store) PutAutoDispatchPolicy(ctx context.Context, owner Actor, in AutoD
 	if err := validateAutoDispatchPolicy(owner, in); err != nil {
 		return AutoDispatchPolicy{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (AutoDispatchPolicy, error) {
+	return runKeyedReceiptCommand(ctx, s, owner, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (AutoDispatchPolicy, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return AutoDispatchPolicy{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), func(in AutoDispatchPolicy) (AutoDispatchPolicy, error) {
+		return in.Record(ctx, receipts, func(in AutoDispatchPolicy) (AutoDispatchPolicy, error) {
 			now := s.now().UnixMilli()
 			if !in.Enabled {
 				previous, err := sqlite.ReadAutomaticRunnerPolicy(ctx, tx, in.Project)

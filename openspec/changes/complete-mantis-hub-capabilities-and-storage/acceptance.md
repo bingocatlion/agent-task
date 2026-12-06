@@ -7669,3 +7669,17 @@ SQLite 3.51.2 的双 Hub 共享合同 7 项通过。独立凭证用例跨两个 
 同一主机的两个独立 MCP Agent 进程复验并发领单、掉线接手、审查和 `tasks.md` 回写。20 秒租约下实际接手 20.002 秒。旧令牌写入返回 HTTP 409，审核批准第 2 版。清单仅勾选已通过的项目。
 
 SQLite 3.51.2 的双 Hub 共享合同 7 项通过，0 失败、0 跳过。Mantis 全量 Go 测试、9 项定向竞态、构建、vet、变更 lint 及 OpenSpec 严格校验通过。
+
+
+提交 `13d6d4c2` 的托管四库存储门禁、端到端、校验及 Windows 安装通过。安装报告复核 SQL 059 空库初始化、SQL 009 升级后的原 9 条账本记录与 2 项任务。真实 WebView、重启、损坏账本拒绝及夹具清理通过。 [存储门禁](https://github.com/bingocatlion/agent-task/actions/runs/47689285565/job/146210871331) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47689285622) · [校验](https://github.com/bingocatlion/agent-task/actions/runs/47689285551) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47689285582)
+
+
+## SQLite 知识清理断连复验
+
+2026-12-07（北京时间）。真实 SQLite 提交后丢弃应答，复现仅文件清理、包含图谱的清理准备及最终结算均返回 `COMMIT_UNKNOWN`。只读核对匹配的请求 ID、策略指纹和已提交记录后，取回最终回执或续跑原日志。
+
+准备与结算期间保留同一图谱维护锁。原批次只清理已登记的旧文件版本和图谱对象。对端加入后来符合条件的图谱对象后，此次清理仍保留该对象。显式重放返回相同计数，异参重放继续拒绝。
+
+准备事务回滚时旧版本仍可读取，图谱与事件保持原状。结算事务回滚时图谱可能已删除，原日志保留数据库清理计数与对象身份。显式重试完成原结算，保留当前文件版本，最终每批只产生一次完成事件。缺少提交证明时原响应仍为 `COMMIT_UNKNOWN`。
+
+SQLite 3.51.2 的 7 项双 Hub 共享合同通过，0 失败、0 跳过。REST、MCP/stdio 与 CLI 复验独立凭证、跨项目权限及工作区文件同步和冲突审核。Mantis 全量 Go、3 组定向竞态、构建、vet、变更 lint 和 OpenSpec 严格校验通过。

@@ -58,17 +58,50 @@ func (s *Store) commitKnowledgeRetention(ctx context.Context, actor Actor, in Kn
 	key storage.CommandKey, fingerprint string,
 ) (KnowledgeRetentionReport, error) {
 	var out KnowledgeRetentionReport
-	start, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (knowledgeRetentionStart, error) {
+	readReceipt := func(tx *sql.Tx) (*storage.RuntimeKnowledgeRetentionResult, error) {
+		if err := s.authorizeReadProjectTx(ctx, tx, actor, key.Project); err != nil {
+			return nil, err
+		}
+		return findKnowledgeRetentionReceipt(ctx, tx, key, fingerprint)
+	}
+	start, err := commandTx(ctx, s.db, key.RequestID, func(tx *sql.Tx) (knowledgeRetentionStart, error) {
 		return s.startKnowledgeRetention(ctx, tx, actor, in, key, fingerprint)
+	})
+	start, err = recoverSQLiteCommandReceipt(ctx, s.db, key.RequestID, start, err, func(tx *sql.Tx, _ error) (knowledgeRetentionStart, error) {
+		var saved knowledgeRetentionStart
+		prior, err := readReceipt(tx)
+		if err != nil {
+			return saved, err
+		}
+		if prior != nil {
+			saved.result = *prior
+			return saved, nil
+		}
+		saved.pending, err = findPendingKnowledgeRetention(ctx, tx, key, fingerprint)
+		if err == nil && saved.pending == nil {
+			err = sql.ErrNoRows
+		}
+		return saved, err
 	})
 	if err != nil {
 		return out, err
 	}
 	result := start.result
 	if start.pending != nil {
-		result, err = commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (storage.RuntimeKnowledgeRetentionResult, error) {
+		result, err = commandTx(ctx, s.db, key.RequestID, func(tx *sql.Tx) (storage.RuntimeKnowledgeRetentionResult, error) {
 			return s.finishKnowledgeRetention(ctx, tx, actor, key, fingerprint, *start.pending)
 		})
+		result, err = recoverSQLiteCommandReceipt(ctx, s.db, key.RequestID, result, err,
+			func(tx *sql.Tx, _ error) (storage.RuntimeKnowledgeRetentionResult, error) {
+				prior, err := readReceipt(tx)
+				if err != nil {
+					return storage.RuntimeKnowledgeRetentionResult{}, err
+				}
+				if prior == nil {
+					return storage.RuntimeKnowledgeRetentionResult{}, sql.ErrNoRows
+				}
+				return *prior, nil
+			})
 		if err != nil {
 			return out, err
 		}
@@ -93,6 +126,23 @@ func findKnowledgeRetentionReceipt(ctx context.Context, tx *sql.Tx, key storage.
 	return &result, nil
 }
 
+func findPendingKnowledgeRetention(ctx context.Context, tx *sql.Tx, key storage.CommandKey,
+	fingerprint string,
+) (*pendingKnowledgeRetention, error) {
+	saved, found, err := sqlite.ReadPendingKnowledgeRetention(ctx, tx, key.Project)
+	if err != nil || !found {
+		return nil, err
+	}
+	var pending pendingKnowledgeRetention
+	if err := json.Unmarshal(saved.Body, &pending); err != nil {
+		return nil, err
+	}
+	if pending.RequestID != key.RequestID || saved.Fingerprint != fingerprint {
+		return nil, fault("CONFLICT", "A knowledge retention batch is in progress. Retry the original request.")
+	}
+	return &pending, nil
+}
+
 func (s *Store) startKnowledgeRetention(ctx context.Context, tx *sql.Tx, actor Actor, in KnowledgeRetentionInput,
 	key storage.CommandKey, fingerprint string,
 ) (knowledgeRetentionStart, error) {
@@ -109,20 +159,9 @@ func (s *Store) startKnowledgeRetention(ctx context.Context, tx *sql.Tx, actor A
 	if err := sqlite.RequireCutoverWritable(ctx, tx); err != nil {
 		return start, err
 	}
-	saved, found, err := sqlite.ReadPendingKnowledgeRetention(ctx, tx, in.Project)
-	if err != nil {
-		return start, err
-	}
-	if found {
-		var pending pendingKnowledgeRetention
-		if err := json.Unmarshal(saved.Body, &pending); err != nil {
-			return start, err
-		}
-		if pending.RequestID != in.RequestID || saved.Fingerprint != fingerprint {
-			return start, fault("CONFLICT", "A knowledge retention batch is in progress. Retry the original request.")
-		}
-		start.pending = &pending
-		return start, nil
+	pendingBatch, err := findPendingKnowledgeRetention(ctx, tx, key, fingerprint)
+	if err != nil || pendingBatch != nil {
+		return knowledgeRetentionStart{pending: pendingBatch}, err
 	}
 
 	versions, graphs, err := s.planKnowledgeRetention(ctx, tx, in)

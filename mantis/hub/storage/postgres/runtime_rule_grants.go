@@ -58,24 +58,26 @@ func (s *Schema) ReadRuntimeRuleGrantsForDiscovery(ctx context.Context, tenant, 
 const ruleGrantReceiptLockNamespace = 0x4d524752
 
 func (s *Schema) WriteRuntimeRuleGrant(ctx context.Context, tenant, token string, in storage.RuleGrantInput) (storage.RuleGrant, error) {
+	return s.writeRuntimeRuleGrantOn(ctx, s.pool, tenant, token, in)
+}
+
+func (s *Schema) writeRuntimeRuleGrantOn(ctx context.Context, writer transactionStarter, tenant, token string, in storage.RuleGrantInput) (storage.RuleGrant, error) {
 	wanted := storage.RuleGrant{RuleGrantActor: in.RuleGrantActor, Resource: in.Resource, ResourceID: in.ResourceID, Action: in.Action, Channel: in.Channel}
 	if in.Enabled == nil || in.ExpectedVersion == nil {
 		return wanted, claimFault("VALIDATION", "Supply enabled and expected grant version.")
 	}
 	wanted.Enabled = *in.Enabled
-	var out storage.RuleGrant
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runKeyedReceiptCommand(ctx, s, writer, tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuleGrant, error) {
 		if in.RequestID != "" {
 			if _, err := requireRuntimeOwner(ctx, tx, tenant, token); err != nil {
-				return err
+				return storage.RuleGrant{}, err
 			}
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2 || chr(31) || $3 || chr(31) || $4))`,
 				ruleGrantReceiptLockNamespace, tenant, in.Project, in.RequestID); err != nil {
-				return err
+				return storage.RuleGrant{}, err
 			}
 		}
-		var err error
-		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: tenant}, func() (storage.RuleGrant, error) {
+		return in.Record(ctx, receipts, func() (storage.RuleGrant, error) {
 			result := wanted
 			request := storage.RuntimeCredentialChange{Tenant: tenant, OwnerCredential: token, AgentID: in.AgentID, Project: in.Project}
 			target, err := lockCredentialTarget(ctx, tx, request)
@@ -109,9 +111,7 @@ func (s *Schema) WriteRuntimeRuleGrant(ctx context.Context, tenant, token string
 			_, err = appendTaskEvent(ctx, tx, target.key, "", target.ownerID, "rule.grant_changed", detail, target.at)
 			return result, err
 		})
-		return err
 	})
-	return out, keyedCommandError(in.RequestID, err)
 }
 
 func saveRuntimeRuleGrant(ctx context.Context, tx pgx.Tx, tenant, tokenID string, in storage.RuleGrantInput, out *storage.RuleGrant) error {

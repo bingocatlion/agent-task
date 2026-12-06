@@ -43,20 +43,23 @@ func (s *Schema) ReadRuntimeRuleVariables(ctx context.Context, key storage.Proje
 }
 
 func (s *Schema) WriteRuntimeRuleVariables(ctx context.Context, key storage.ProjectKey, token string, in storage.ProjectRuleVariablesInput, raw string) (storage.ProjectRuleVariables, error) {
-	var out storage.ProjectRuleVariables
+	return s.writeRuntimeRuleVariablesOn(ctx, s.pool, key, token, in, raw)
+}
+
+func (s *Schema) writeRuntimeRuleVariablesOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string, in storage.ProjectRuleVariablesInput, raw string) (storage.ProjectRuleVariables, error) {
 	if in.ExpectedRevision == nil || in.Project != key.Project {
-		return out, claimFault("VALIDATION", "Supply the project and an expected revision for its rule variables.")
+		return storage.ProjectRuleVariables{}, claimFault("VALIDATION", "Supply the project and an expected revision for its rule variables.")
 	}
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runKeyedReceiptCommand(ctx, s, writer, key.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.ProjectRuleVariables, error) {
 		actor, err := requireRuntimeOwner(ctx, tx, key.Tenant, token)
 		if err != nil {
-			return err
+			return storage.ProjectRuleVariables{}, err
 		}
 		_, now, err := lockTaskProject(ctx, tx, key)
 		if err != nil {
-			return err
+			return storage.ProjectRuleVariables{}, err
 		}
-		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, raw, func() (storage.ProjectRuleVariables, error) {
+		return in.Record(ctx, receipts, raw, func() (storage.ProjectRuleVariables, error) {
 			var empty storage.ProjectRuleVariables
 			updated, err := tx.Exec(ctx, `UPDATE mantis.projects SET rule_display_name=$3,rule_variables=$4,rule_variables_revision=rule_variables_revision+1
 				WHERE tenant_id=$1 AND id=$2 AND rule_variables_revision=$5`, key.Tenant, key.Project, []byte(in.Name), raw, *in.ExpectedRevision)
@@ -73,12 +76,7 @@ func (s *Schema) WriteRuntimeRuleVariables(ctx context.Context, key storage.Proj
 			_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "project.rules_changed", "variables", now)
 			return result, err
 		})
-		return err
 	})
-	if err != nil {
-		return storage.ProjectRuleVariables{}, keyedCommandError(in.RequestID, err)
-	}
-	return out, nil
 }
 
 func (s *Schema) ReadRuntimeRuleOverride(ctx context.Context, key storage.ProjectKey, token string, in storage.RuleOverrideQuery) (storage.RuleOverride, error) {
@@ -110,24 +108,27 @@ func (s *Schema) ReadRuntimeRuleOverride(ctx context.Context, key storage.Projec
 }
 
 func (s *Schema) WriteRuntimeRuleOverride(ctx context.Context, key storage.ProjectKey, token string, in storage.RuleOverrideInput, template bool) (storage.RuleOverride, error) {
-	var out storage.RuleOverride
+	return s.writeRuntimeRuleOverrideOn(ctx, s.pool, key, token, in, template)
+}
+
+func (s *Schema) writeRuntimeRuleOverrideOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token string, in storage.RuleOverrideInput, template bool) (storage.RuleOverride, error) {
 	if in.ExpectedVersion == nil || (in.RequestID != "" && in.Project != key.Project) {
-		return out, claimFault("VALIDATION", "Supply the project and an expected override version.")
+		return storage.RuleOverride{}, claimFault("VALIDATION", "Supply the project and an expected override version.")
 	}
 	in.Project = key.Project
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runKeyedReceiptCommand(ctx, s, writer, key.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuleOverride, error) {
 		actor, err := authorizeRuntimeRuleGrant(ctx, tx, key, token, storage.ProjectRuleResource, key.Project, storage.EditRuleOverride)
 		if err != nil {
-			return err
+			return storage.RuleOverride{}, err
 		}
 		_, now, err := lockTaskProject(ctx, tx, key)
 		if err != nil {
-			return err
+			return storage.RuleOverride{}, err
 		}
 		if err := requireRuntimeRuleRepository(ctx, tx, key, in.RepositoryID); err != nil {
-			return err
+			return storage.RuleOverride{}, err
 		}
-		out, err = in.Record(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor, credentialDigest(token), template,
+		return in.Record(ctx, receipts, actor, credentialDigest(token), template,
 			func(in storage.RuleOverrideInput) (storage.RuleOverride, error) {
 				result := storage.RuleOverride{RuleOverrideInput: in, Version: *in.ExpectedVersion + 1}
 				body := result
@@ -153,9 +154,7 @@ func (s *Schema) WriteRuntimeRuleOverride(ctx context.Context, key storage.Proje
 				_, err = appendTaskEvent(ctx, tx, key, "", actor.ID, "project.rules_changed", in.LogicalPath, now)
 				return result, err
 			})
-		return err
 	})
-	return out, keyedCommandError(in.RequestID, err)
 }
 
 func readRuntimeRuleOverrides(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, repo, target string) ([]storage.RuntimeRuleBlock, error) {

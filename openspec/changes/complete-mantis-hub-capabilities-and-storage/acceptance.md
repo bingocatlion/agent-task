@@ -7314,3 +7314,19 @@ PostgreSQL 16.15、TLS `verify-full`、SQL 057。双连接池在 pgx 提交边�
 复验入口为 `e2e/mantis/postgres-schema.sh`。其中 `TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools/rule_sets_survive_commit_reply_loss` 包含上述用例。OpenSpec 2.2 和 2.3 继续跟踪其余规则写入、原子提交与真实投递回执。
 
 本轮六项真实 Runner 回归和 199 项 Hub Go 竞态用例通过。SQLite 和 PostgreSQL 各通过七项本地 HTTP 存储合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `7eb829c95e1420cf1e027c96cd274985cd77939c2139f3edc094835cc607a16b`。
+
+## PostgreSQL 规则管理写入断连复验
+
+PostgreSQL 16.15、TLS `verify-full`、SQL 057。两个连接池在 pgx 提交边界注入中断。旧代码的项目变量、覆盖及委托三条路径均复现提交成功后返回 `COMMIT_UNKNOWN`。
+
+| 场景 | 真库结果 |
+| --- | --- |
+| 项目变量 | 取回原显示名、变量和修订号。对端新修订保持有效。更换同键输入返回 `CONFLICT`。 |
+| 覆盖规则 | MCP 委托编辑者取回原版本。对端 Owner 的新版本保留。同键异参返回 `CONFLICT`，REST 通道无相应委托时拒绝。 |
+| 规则委托 | 取回原启用确认。对端撤销仍生效，编辑尝试被拒。启用和撤销各记录一条事件。同键更改启用状态返回 `CONFLICT`。 |
+| 覆盖回执的授权 | 对端在提交后撤销委托，原调用者回读返回 `FORBIDDEN`。Owner 仍能读取已经提交的版本，对应事件仅一条。 |
+| 变量提交前中断 | 保留 `COMMIT_UNKNOWN`，未产生新修订或事件。显式重试后确认唯一新修订和对应事件。 |
+
+五项故障用例由 `e2e/mantis/postgres-schema.sh` 中的 `TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools/rule_management_survives_commit_reply_loss` 复验。OpenSpec 2.2 和 2.3 继续跟踪旧式规则、规则同步和真实投递回执。
+
+PostgreSQL TLS 安装、升级及双向切换复验通过。六项真实 Runner 回归和 199 项 Hub Go 竞态用例通过。SQLite 和 PostgreSQL 各通过七项 HTTP 存储合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `afea02bd68b4162d954a3039624dd036c591dad909a2fb9351596736cde8b975`。

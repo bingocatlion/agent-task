@@ -6836,3 +6836,23 @@ SQLite、PostgreSQL、MongoDB 和 ScyllaDB 的同机双 Hub 合同各通过 7 �
 ### 三成员回归
 
 完整 Go 竞态回归通过，其中 Hub 包 189 项。三成员原生套件在五分钟总计时前通过 34 项。根据测试二进制的用例清单补跑余下 15 项，49 项原生用例全部通过。另逐项完成六次第三副本停机及再加入，覆盖租约接力、归档恢复、图谱回收、记忆索引、工作区历史和组合知识清理。构建、Go vet、集成标签 lint 和六份 OpenSpec 严格校验均通过。
+
+## 清单回写提交对账
+
+2026-12-06（北京时间）。SQLite 3.51.2 WAL（SQL 059）、PostgreSQL 16.15 TLS（SQL 057）及 MongoDB 8.0.32 三成员 TLS 副本集（BSON 030）使用独立连接或客户端复验。故障发生在数据库提交层。确认与冲突均使用同一个既有 `confirmation_id` 和原报告指纹查询回执。
+
+| 场景 | 结果 |
+| --- | --- |
+| 冲突报告已提交，写入应答丢失 | 三库均恢复原冲突报告，保留待回写项。 |
+| 确认已提交，写入应答丢失 | 三库均从新事务恢复原确认。队列只结算一次。 |
+| 确认提交前失败 | 返回 `COMMIT_UNKNOWN`。另一实例仍读取到获批项，等待按原参数确认。 |
+| 从另一实例重放原报告或更改文件摘要 | 原参数重放成功，改参返回 `CONFLICT`。后续确认保留。 |
+| PostgreSQL 已提交后撤销 Owner 项目权限 | 返回 `FORBIDDEN`。重新授权后的 Owner 可按原 ID 查询持久化回执。 |
+
+PostgreSQL TLS 夹具在真实 `tasks.md` 中只勾选获批项。SQLite 的失败确认保留队列且没有 `spec_synced` 事件。MongoDB 在拒绝提交和多数派已提交后返回写关注错误两种场景分别观察到原状态和原回执。跨实例重放后仍只有一条冲突事件和一条确认事件。ScyllaDB 的对应恢复已有独立验收。 [任务交接审核与回写断连](#scylladb-任务交接审核与回写断连验收)
+
+定向入口为 `TestWritebackOutbox_ApprovalAndConfirmationCommitWithDelivery`、`TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback` 和 `TestMongoLiveReconciliation/writeback_recovers_its_committed_proof`。其余领域写入与真实企业通知送达继续由 2.2 和 2.3 跟踪。
+
+同一 Hub 构建的 SQLite、PostgreSQL、MongoDB 和 ScyllaDB 同机双 Hub 合同合计 28 项通过，0 失败，0 跳过。PostgreSQL 另从 SQL 050 的历史构建验证升级与双向切换。MongoDB CLI 在实际 `tasks.md` 上验证确认应答丢失后的同键重试，文件只改变一个复选框。
+
+Go Hub 189 项竞态用例与其余 Go 包通过。SQLite 并发启动用例在与多个真库测试同跑时返回 `SQLITE_BUSY`，同一竞态二进制隔离复验通过。构建、Go vet、带真库标签的变更 lint 和六份 OpenSpec 严格校验通过。

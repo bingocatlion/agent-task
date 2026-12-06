@@ -21,6 +21,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
 	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
 	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/openspecfile"
+	"mantis.local/mantis/openspecfile/codec"
 )
 
 const reconciliationOwner = "mongodb-reconciliation-fixture-owner"
@@ -65,6 +67,10 @@ func TestMongoLiveReconciliation(t *testing.T) {
 
 	t.Run("settled knowledge retention replays with graph storage offline", func(t *testing.T) {
 		verifyLiveKnowledgeRetentionReplay(t, writer, reader)
+	})
+
+	t.Run("writeback recovers its committed proof", func(t *testing.T) {
+		verifyMongoWritebackReconciliation(t, writer, reader)
 	})
 
 	t.Run("Runner terminal commit loss reconciles exact evidence", func(t *testing.T) {
@@ -744,6 +750,112 @@ func concurrentReconciliationChanges(first, second func() error) (error, error) 
 	}()
 	close(start)
 	return <-left, <-right
+}
+
+func verifyMongoWritebackReconciliation(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	project := reconciliationProject(t, writer, "writeback-proof")
+	worker := createReconciliationAgent(t, writer, project, "author")
+	binding, err := writer.LinkRuntimeRepository(ctx, project, reconciliationOwner, storage.RuntimeRepository{
+		ID: "repo-1", Project: project.Project, Remote: "github.com/example/sample", OpenSpecRoot: "openspec",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const checklist = "# Checklist\n- [ ] 1.1 Verify a writeback proof\n"
+	parsed, err := openspecfile.Parse([]byte(checklist), false)
+	if err != nil || len(parsed) != 1 {
+		t.Fatalf("invalid checklist fixture: %v", err)
+	}
+	imported, err := writer.ImportRuntimePlan(ctx, storage.RuntimePlanImport{ProjectKey: project, Credential: reconciliationOwner,
+		Change: "finish", RepositoryID: binding.ID, Digest: digestCredential(checklist), Entries: []codec.Entry{parsed[0].Entry}})
+	if err != nil || len(imported) != 1 {
+		t.Fatalf("could not import an OpenSpec task: %v", err)
+	}
+	lease, err := writer.Claim(ctx, storage.TaskClaimCommand{ProjectKey: project, TaskID: imported[0].ID, RequestID: "claim", Credential: worker})
+	if err != nil || lease == nil {
+		t.Fatalf("could not claim the imported task: %v", err)
+	}
+	access := storage.TaskAccess{ProjectKey: project, TaskID: lease.TaskID, Credential: worker}
+	if _, err := writer.Handoff(ctx, storage.TaskHandoff{ActiveTaskLease: storage.ActiveTaskLease{TaskAccess: access,
+		ClaimToken: lease.Token, LeaseGeneration: lease.LeaseGeneration}, ToStatus: "review", Note: "Ready", RequestID: "submit"}); err != nil {
+		t.Fatal(err)
+	}
+	access.Credential = reconciliationOwner
+	if _, err := peer.Review(ctx, storage.TaskReview{TaskAccess: access, Verdict: "approve", Revision: lease.LeaseGeneration, RequestID: "review"}); err != nil {
+		t.Fatal(err)
+	}
+	writeback := storage.TaskWritebackAccess{ProjectKey: project, Change: "finish", Credential: reconciliationOwner}
+	pending, err := peer.PendingWriteback(ctx, writeback)
+	if err != nil || len(pending) != 1 || pending[0].Source == nil {
+		t.Fatalf("expected one pending checklist record: %+v (%v)", pending, err)
+	}
+	confirm := storage.TaskWritebackReport{TaskWritebackAccess: writeback, ConfirmationID: "confirm-file", Outcome: "confirmed",
+		FileSHA256: digestCredential(strings.Replace(checklist, "[ ]", "[x]", 1)), Tasks: pending,
+		RepositoryID: binding.ID, Path: pending[0].Source.Path}
+	conflict := confirm
+	conflict.ConfirmationID, conflict.Outcome, conflict.FileSHA256 = "file-conflict", "conflict", digestCredential("edited file")
+	conflict.Mismatches = []storage.TaskWritebackMismatch{{TaskID: lease.TaskID, Reason: "missing"}}
+	lostReply := bson.D{{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost writeback commit reply"}}},
+		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
+	stop := enableReconciliationFault(t, writer, "commitTransaction", lostReply)
+	originalConflict, err := writer.RecordWriteback(ctx, conflict)
+	stop()
+	if err != nil || originalConflict.Outcome != "conflict" || originalConflict.Acknowledged != 1 {
+		t.Fatalf("expected original conflict after MongoDB commit reply loss: %+v (%v)", originalConflict, err)
+	}
+	stop = enableReconciliationFault(t, writer, "commitTransaction", bson.D{
+		{Key: "errorCode", Value: 50}, {Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
+	})
+	unknown, err := writer.RecordWriteback(ctx, confirm)
+	stop()
+	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	if items, err := peer.PendingWriteback(ctx, writeback); err != nil || len(items) != 1 || unknown.Acknowledged != 0 {
+		t.Fatalf("rejected confirmation consumed pending work: %+v (%v)", items, err)
+	}
+	stop = enableReconciliationFault(t, writer, "commitTransaction", lostReply)
+	originalConfirmation, err := writer.RecordWriteback(ctx, confirm)
+	stop()
+	if err != nil || originalConfirmation.Outcome != "confirmed" || originalConfirmation.Acknowledged != 1 {
+		t.Fatalf("expected original confirmation after MongoDB commit reply loss: %+v (%v)", originalConfirmation, err)
+	}
+	if items, err := peer.PendingWriteback(ctx, writeback); err != nil || len(items) != 0 {
+		t.Fatalf("confirmed checklist items remained pending: %+v (%v)", items, err)
+	}
+	for _, in := range []storage.TaskWritebackReport{confirm, conflict} {
+		replayed, err := peer.RecordWriteback(ctx, in)
+		if err != nil || replayed.Outcome != in.Outcome || replayed.FileSHA256 != in.FileSHA256 {
+			t.Fatalf("peer did not recover the original report: %+v (%v)", replayed, err)
+		}
+	}
+	confirm.FileSHA256 = digestCredential("another file")
+	_, err = peer.RecordWriteback(ctx, confirm)
+	assertClaimFault(t, err, "CONFLICT")
+	readAsWorker := writeback
+	readAsWorker.Credential = worker
+	_, err = peer.ReadWritebackReceipt(ctx, readAsWorker, confirm.ConfirmationID)
+	assertClaimFault(t, err, "FORBIDDEN")
+	page, err := peer.ReadRuntimeProjectEvents(ctx, project, reconciliationOwner, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var synced, mismatched int
+	for _, entry := range page.Items {
+		if entry.TaskID != lease.TaskID {
+			continue
+		}
+		switch entry.Kind {
+		case "spec_synced":
+			synced++
+		case "spec_sync_conflict":
+			mismatched++
+		}
+	}
+	if synced != 1 || mismatched != 1 {
+		t.Fatalf("expected one event for each committed proof: confirmed=%d conflict=%d", synced, mismatched)
+	}
+	t.Log("MongoDB recovered original writeback proofs after majority commit, preserved rejected outbox work and replayed two events once")
 }
 
 func reconciliationProject(t *testing.T, store *Store, project string) storage.ProjectKey {

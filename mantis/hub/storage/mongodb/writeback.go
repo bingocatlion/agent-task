@@ -147,7 +147,7 @@ func (s *Store) RecordWriteback(ctx context.Context, in storage.TaskWritebackRep
 	fingerprint := digestCredential(string(raw))
 	key := writebackPlanID(in.TaskWritebackAccess)
 	receiptKey := writebackReceiptID(key, in.ConfirmationID)
-	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.ConfirmationID, func(ctx context.Context) (storage.TaskWritebackReceipt, error) {
+	out, err := runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.ConfirmationID, func(ctx context.Context) (storage.TaskWritebackReceipt, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return empty, err
@@ -178,6 +178,37 @@ func (s *Store) RecordWriteback(ctx context.Context, in storage.TaskWritebackRep
 		record := storage.TaskWritebackRecord{Report: in, Receipt: receipt}
 		return receipt, saveTaskResultReceipt(ctx, s, receiptKey, fingerprint, record)
 	})
+	var uncertain *storage.TaskClaimError
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return out, err
+	}
+
+	// This snapshot reads the existing authority and receipt without entering
+	// the tenant's mutation lane or reapplying checklist writes.
+	recovered, readErr := runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (storage.TaskWritebackReceipt, error) {
+		if _, _, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.Credential); err != nil {
+			return empty, err
+		}
+		prior, found, err := readTaskResultReceipt[storage.TaskWritebackRecord](ctx, s, receiptKey, fingerprint)
+		if err != nil {
+			return empty, err
+		}
+		if !found {
+			return empty, uncertain
+		}
+		return prior.Receipt, nil
+	})
+	if readErr == nil {
+		return recovered, nil
+	}
+	var denied *storage.TaskClaimError
+	if errors.As(readErr, &denied) {
+		switch denied.Code {
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+			return empty, denied
+		}
+	}
+	return empty, uncertain
 }
 
 // matchWritebackReport reads all tasks and intents in two queries under the fenced snapshot.

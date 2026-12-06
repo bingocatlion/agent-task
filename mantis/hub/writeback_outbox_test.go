@@ -2,6 +2,8 @@
 package hub
 
 import (
+	"database/sql"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,8 +96,15 @@ func TestWritebackOutbox_ApprovalAndConfirmationCommitWithDelivery(t *testing.T)
 	report := SyncInput{Project: project, Change: change, Tasks: pending, ConfirmationID: "written", FileSHA256: strings.Repeat("c", 64)}
 	conflict := report
 	conflict.ConfirmationID = "conflict"
-	_, err = second.RecordWritebackConflict(ctx, owner, conflict)
-	check(err)
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_pragma=foreign_keys(1)&_txlock=immediate"}
+	faults := &commitFaultConnector{dsn: dsn.String(), commitData: true, cancel: func() {}}
+	faultDB := sql.OpenDB(faults)
+	t.Cleanup(func() { check(faultDB.Close()) })
+	writer := *first
+	writer.db = faultDB
+	if count, err := writer.RecordWritebackConflict(ctx, owner, conflict); err != nil || count != 1 {
+		t.Fatalf("expected committed conflict receipt after lost reply: count=%d, err=%v", count, err)
+	}
 	read("done", 1, "spec_sync_conflict", 1)
 
 	_, err = first.db.ExecContext(ctx, `CREATE TEMP TRIGGER fail_retire BEFORE DELETE ON writeback_outbox
@@ -110,12 +119,34 @@ func TestWritebackOutbox_ApprovalAndConfirmationCommitWithDelivery(t *testing.T)
 	}
 	_, err = first.db.ExecContext(ctx, `DROP TRIGGER fail_retire`)
 	check(err)
-	for _, instance := range []*Store{first, second} {
+	faults.commitData, faults.cancel = false, func() {}
+	if count, err := writer.Acknowledge(ctx, owner, report); count != 0 || PublicFault(err).Code != "COMMIT_UNKNOWN" {
+		t.Fatalf("uncommitted confirmation appeared durable: count=%d, err=%v", count, err)
+	}
+	read("done", 1, "spec_synced", 0)
+	faults.commitData, faults.cancel = true, func() {
+		saved, err := second.GetWritebackReceipt(ctx, owner, project, change, report.ConfirmationID)
+		check(err)
+		if saved.Outcome != "confirmed" || saved.FileSHA256 != report.FileSHA256 {
+			t.Fatalf("peer observed a different confirmation after commit: %+v", saved)
+		}
+	}
+	for _, instance := range []*Store{&writer, second} {
 		if count, err := instance.Acknowledge(ctx, owner, report); err != nil || count != 1 {
 			t.Fatalf("completion replay failed: count=%d, err=%v", count, err)
 		}
 	}
 	read("done", 0, "spec_synced", 1)
+	if count, err := second.RecordWritebackConflict(ctx, owner, conflict); err != nil || count != 1 {
+		t.Fatalf("original conflict could not be replayed after confirmation: count=%d, err=%v", count, err)
+	}
+	changed := report
+	changed.FileSHA256 = strings.Repeat("d", 64)
+	if _, err := second.Acknowledge(ctx, owner, changed); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("confirmation ID accepted a different file fingerprint: %v", err)
+	}
+	read("done", 0, "spec_synced", 1)
+	t.Log("SQLite reconciled conflict and confirmation commit replies and preserved the approval and event counts")
 }
 
 func TestWritebackOutbox_BackfillsOnlyPendingApprovals_WhenUpgradingSQL22(t *testing.T) {

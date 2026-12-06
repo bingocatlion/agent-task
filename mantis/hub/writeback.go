@@ -39,7 +39,7 @@ func (s *Store) updateWriteback(ctx context.Context, actor Actor, in SyncInput, 
 	if err != nil {
 		return 0, err
 	}
-	return commandTx(ctx, s.db, in.ConfirmationID, func(tx *sql.Tx) (int, error) {
+	count, err := commandTx(ctx, s.db, in.ConfirmationID, func(tx *sql.Tx) (int, error) {
 		if in.ConfirmationID != "" {
 			count, found, err := writebackReceipt(ctx, tx, in, fingerprint)
 			if err != nil || found {
@@ -81,6 +81,30 @@ func (s *Store) updateWriteback(ctx context.Context, actor Actor, in SyncInput, 
 		}
 		return len(in.Tasks), nil
 	})
+	if err == nil || ctx.Err() != nil || PublicFault(err).Code != "COMMIT_UNKNOWN" {
+		return count, err
+	}
+
+	// An acknowledged file may have been changed again since this transaction.
+	// Reconcile through the original receipt in a fresh authorized snapshot.
+	type savedWriteback struct {
+		count int
+		found bool
+	}
+	saved, readErr := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (savedWriteback, error) {
+		count, found, err := writebackReceipt(ctx, tx, in, fingerprint)
+		return savedWriteback{count: count, found: found}, err
+	})
+	if readErr == nil && saved.found {
+		return saved.count, nil
+	}
+	if readErr != nil {
+		switch PublicFault(readErr).Code {
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+			return 0, readErr
+		}
+	}
+	return 0, err
 }
 
 // writebackFingerprint validates the new file attestation. Older workspace

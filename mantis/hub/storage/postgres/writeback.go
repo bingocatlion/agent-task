@@ -68,6 +68,10 @@ func loadTaskPlanSource(ctx context.Context, tx pgx.Tx, in storage.TaskWriteback
 }
 
 func (p *taskStore) RecordWriteback(ctx context.Context, in storage.TaskWritebackReport) (storage.TaskWritebackReceipt, error) {
+	return p.recordWritebackOn(ctx, p.pool, in)
+}
+
+func (p *taskStore) recordWritebackOn(ctx context.Context, database transactionStarter, in storage.TaskWritebackReport) (storage.TaskWritebackReceipt, error) {
 	if err := storage.ValidateTaskWritebackReport(in); err != nil {
 		return storage.TaskWritebackReceipt{}, err
 	}
@@ -75,19 +79,45 @@ func (p *taskStore) RecordWriteback(ctx context.Context, in storage.TaskWritebac
 	if err != nil {
 		return storage.TaskWritebackReceipt{}, err
 	}
+	fingerprint := credentialDigest(string(raw))
 	var receipt storage.TaskWritebackReceipt
-	err = taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
+	err = taskCommand(ctx, database, func(tx pgx.Tx) error {
 		owner, now, err := lockReviewActor(ctx, tx, in.ProjectKey, in.Credential, true)
 		if err != nil {
 			return err
 		}
-		receipt, err = recordWritebackInTx(ctx, tx, in, owner.id, credentialDigest(string(raw)), now)
+		receipt, err = recordWritebackInTx(ctx, tx, in, owner.id, fingerprint, now)
 		return err
 	})
-	if err != nil {
+	if err == nil {
+		return receipt, nil
+	}
+	if !errors.Is(err, errUnknownTaskCommit) || ctx.Err() != nil {
 		return storage.TaskWritebackReceipt{}, keyedCommandError(in.ConfirmationID, err)
 	}
-	return receipt, nil
+
+	// Revalidate current Owner authority in a new transaction before reading
+	// the original receipt. An unknown commit never resubmits the report.
+	var found bool
+	readErr := taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
+		if _, _, err := lockReviewActor(ctx, tx, in.ProjectKey, in.Credential, true); err != nil {
+			return err
+		}
+		var err error
+		receipt, found, err = findWritebackCommandReceipt(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, in, fingerprint)
+		return err
+	})
+	if readErr == nil && found {
+		return receipt, nil
+	}
+	var fault *storage.TaskClaimError
+	if errors.As(readErr, &fault) {
+		switch fault.Code {
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+			return storage.TaskWritebackReceipt{}, readErr
+		}
+	}
+	return storage.TaskWritebackReceipt{}, keyedCommandError(in.ConfirmationID, errUnknownTaskCommit)
 }
 
 func requireTaskPlanSource(ctx context.Context, tx pgx.Tx, in storage.TaskWritebackReport) error {
@@ -112,43 +142,50 @@ func requireTaskPlanSource(ctx context.Context, tx pgx.Tx, in storage.TaskWriteb
 
 // Confirmations are scoped to a change across authorized Owner credentials.
 func recordWritebackInTx(ctx context.Context, tx pgx.Tx, in storage.TaskWritebackReport, owner, fingerprint string, now time.Time) (storage.TaskWritebackReceipt, error) {
-	var prior storage.TaskWritebackRecord
-	key := in.ReceiptKey(in.ConfirmationID)
 	receipts := commandReceipts{tx: tx, tenant: in.Tenant}
-	stored, found, err := receipts.Find(ctx, key)
-	if err != nil {
-		return prior.Receipt, err
-	}
-	if found {
-		if err := json.Unmarshal(stored.Body, &prior); err != nil {
-			return storage.TaskWritebackReceipt{}, err
-		}
-		if prior.SQLiteFingerprint {
-			raw, err := json.Marshal(in.SyncInput())
-			if err != nil {
-				return storage.TaskWritebackReceipt{}, err
-			}
-			fingerprint = storage.SQLiteWritebackFingerprint(in.Outcome, raw)
-		}
-		if stored.Fingerprint != fingerprint {
-			return storage.TaskWritebackReceipt{}, claimFault("CONFLICT", "Confirmation ID was used for a different writeback report.")
-		}
-		return prior.Receipt, nil
+	prior, found, err := findWritebackCommandReceipt(ctx, receipts, in, fingerprint)
+	if err != nil || found {
+		return prior, err
 	}
 	if err := requireTaskPlanSource(ctx, tx, in); err != nil {
-		return prior.Receipt, err
+		return storage.TaskWritebackReceipt{}, err
 	}
 	for _, task := range in.Tasks {
 		if err := updateTaskWriteback(ctx, tx, in, task, owner, now); err != nil {
-			return prior.Receipt, err
+			return storage.TaskWritebackReceipt{}, err
 		}
 	}
 	receipt := storage.TaskWritebackReceipt{Acknowledged: len(in.Tasks), Outcome: in.Outcome, FileSHA256: in.FileSHA256, RecordedAt: now}
 	body, err := json.Marshal(storage.TaskWritebackRecord{Receipt: receipt, Report: in})
 	if err != nil {
-		return prior.Receipt, err
+		return storage.TaskWritebackReceipt{}, err
 	}
-	return receipt, receipts.Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, Body: body})
+	return receipt, receipts.Save(ctx, in.ReceiptKey(in.ConfirmationID), storage.Receipt{Fingerprint: fingerprint, Body: body})
+}
+
+func findWritebackCommandReceipt(ctx context.Context, receipts commandReceipts, in storage.TaskWritebackReport,
+	fingerprint string,
+) (storage.TaskWritebackReceipt, bool, error) {
+	var empty storage.TaskWritebackReceipt
+	stored, found, err := receipts.Find(ctx, in.ReceiptKey(in.ConfirmationID))
+	if err != nil || !found {
+		return empty, found, err
+	}
+	var prior storage.TaskWritebackRecord
+	if err := json.Unmarshal(stored.Body, &prior); err != nil {
+		return empty, false, err
+	}
+	if prior.SQLiteFingerprint {
+		raw, err := json.Marshal(in.SyncInput())
+		if err != nil {
+			return empty, false, err
+		}
+		fingerprint = storage.SQLiteWritebackFingerprint(in.Outcome, raw)
+	}
+	if stored.Fingerprint != fingerprint {
+		return empty, false, claimFault("CONFLICT", "Confirmation ID was used for a different writeback report.")
+	}
+	return prior.Receipt, true, nil
 }
 
 func (p *taskStore) ReadWritebackReceipt(ctx context.Context, in storage.TaskWritebackAccess, id string) (storage.TaskWritebackRecord, error) {

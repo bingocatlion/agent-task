@@ -246,9 +246,10 @@ func TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback(t *testing.T) {
 	}
 	report := storage.TaskWritebackReport{TaskWritebackAccess: access, ConfirmationID: "conflict-1", FileSHA256: mismatch.Fingerprint,
 		RepositoryID: source.RepositoryID, Path: source.Path, Tasks: pending, Outcome: "conflict", Mismatches: mismatch.Mismatches}
-	conflict, err := second.RecordWriteback(ctx, report)
+	writer := second.(*taskStore)
+	conflict, err := writer.recordWritebackOn(ctx, runnerCommitLoss{transactionStarter: b.pool, afterCommit: func() {}}, report)
 	if err != nil || conflict.Acknowledged != 1 || conflict.Outcome != "conflict" {
-		t.Fatalf("conflict was not retained: %+v %v", conflict, err)
+		t.Fatalf("expected original conflict after a lost PostgreSQL commit reply: %+v %v", conflict, err)
 	}
 	if still, err := second.PendingWriteback(ctx, access); err != nil || len(still) != 1 {
 		t.Fatalf("conflict consumed pending work: %+v %v", still, err)
@@ -276,7 +277,20 @@ func TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback(t *testing.T) {
 		t.Fatalf("failed confirmation consumed pending work: %+v %v", still, err)
 	}
 	exec(`ALTER TABLE mantis.command_receipts DROP CONSTRAINT fixture_no_ack`)
-	confirmed, err := second.RecordWriteback(ctx, report)
+	unconfirmed, err := writer.recordWritebackOn(ctx, runnerCommitLoss{transactionStarter: b.pool}, report)
+	wantFault(err, "COMMIT_UNKNOWN")
+	if unconfirmed.Acknowledged != 0 {
+		t.Fatalf("rolled-back confirmation returned an unverified receipt: %+v", unconfirmed)
+	}
+	if still, err := first.PendingWriteback(ctx, access); err != nil || len(still) != 1 {
+		t.Fatalf("uncommitted confirmation consumed pending work: %+v %v", still, err)
+	}
+	confirmed, err := writer.recordWritebackOn(ctx, runnerCommitLoss{transactionStarter: b.pool, afterCommit: func() {
+		peer, err := first.ReadWritebackReceipt(ctx, access, report.ConfirmationID)
+		if err != nil || peer.Receipt.FileSHA256 != report.FileSHA256 {
+			t.Fatalf("peer could not read the committed proof: %v", err)
+		}
+	}}, report)
 	if err != nil || confirmed.Acknowledged != 1 {
 		t.Fatalf("could not confirm written file: %+v %v", confirmed, err)
 	}
@@ -324,7 +338,27 @@ func TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback(t *testing.T) {
 		decisions[1].Error != nil || decisions[1].Decision == nil || decisions[1].Decision.Status != "done" {
 		t.Fatalf("stale review rolled back independent batch decision: %+v", decisions)
 	}
-	if items, err := second.PendingWriteback(ctx, access); err != nil || len(items) != 1 || items[0].TaskID != "second" {
+	items, err := second.PendingWriteback(ctx, access)
+	if err != nil || len(items) != 1 || items[0].TaskID != "second" {
 		t.Fatalf("batch did not enqueue the independently approved task: %+v %v", items, err)
 	}
+	report.Tasks, report.ConfirmationID, report.FileSHA256 = items, "denied-after-commit", credentialDigest("second-file-proof")
+	deniedReceipt, err := writer.recordWritebackOn(ctx, runnerCommitLoss{transactionStarter: b.pool, afterCommit: func() {
+		exec(`UPDATE mantis.project_grants SET is_owner=false WHERE tenant_id='team' AND project_id='demo' AND agent_id='owner'`)
+	}}, report)
+	wantFault(err, "FORBIDDEN")
+	if deniedReceipt.Acknowledged != 0 {
+		t.Fatal("previous Owner recovered a restricted receipt after losing authority")
+	}
+	exec(`UPDATE mantis.project_grants SET is_owner=true WHERE tenant_id='team' AND project_id='demo' AND agent_id='owner'`)
+	stored, err := first.ReadWritebackReceipt(ctx, access, report.ConfirmationID)
+	if err != nil || stored.Receipt.Acknowledged != 1 {
+		t.Fatalf("committed receipt was not available to an authorized Owner: %+v %v", stored.Receipt, err)
+	}
+	var syncEvents int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events WHERE tenant_id='team' AND project_id='demo'
+		AND kind IN ('spec_synced','spec_sync_conflict')`).Scan(&syncEvents); err != nil || syncEvents != 3 {
+		t.Fatalf("expected three writeback events, got %d (%v)", syncEvents, err)
+	}
+	t.Log("PostgreSQL reconciled the original confirmation and conflict after commit reply loss and enforced current Owner authority")
 }

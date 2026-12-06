@@ -46,12 +46,12 @@ func (s *Store) PrepareResume(ctx context.Context, actor Actor, in PrepareResume
 	}
 	command := storage.TaskRecoveryPreparation{TaskAccess: storage.TaskAccess{
 		ProjectKey: storage.ProjectKey{Project: in.Project}, TaskID: in.TaskID}, LeaseGeneration: in.LeaseGeneration, RequestID: in.RequestID}
-	ticket, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (storage.TaskRecoveryTicket, error) {
+	ticket, err := runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (storage.TaskRecoveryTicket, error) {
 		now := s.now().UnixMilli()
 		if err := requireActive(ctx, tx, actor, now); err != nil {
 			return storage.TaskRecoveryTicket{}, err
 		}
-		return command.Record(ctx, sqlite.Receipts(tx), actor.ID, actor.credentialHash, actor.claimReceiptKey,
+		return command.Record(ctx, receipts, actor.ID, actor.credentialHash, actor.claimReceiptKey,
 			func(ticket storage.TaskRecoveryTicket) (bool, error) {
 				state, err := sqlite.ReadTaskRecoveryState(ctx, tx, in.Project, in.TaskID, actor.ID, hash(ticket.Token), now)
 				if errors.Is(err, sql.ErrNoRows) {
@@ -101,7 +101,7 @@ func (s *Store) ResumeTask(ctx context.Context, actor Actor, in ResumeTaskInput)
 	// requires the original secret, while storage holds only digests of both.
 	replacement := storage.ResumeTaskToken(in.RecoveryToken)
 	digest := hash(replacement)
-	claim, err := inTx(ctx, s.db, func(tx *sql.Tx) (*Claim, error) {
+	apply := func(tx *sql.Tx, readbackOnly bool) (*Claim, error) {
 		now := s.now().UnixMilli()
 		if err := requireActive(ctx, tx, actor, now); err != nil {
 			return nil, err
@@ -118,6 +118,9 @@ func (s *Store) ResumeTask(ctx context.Context, actor Actor, in ResumeTaskInput)
 			return nil, fault("LEASE_LOST", "The recovered lease has changed.")
 		}
 		if !recovery.Consumed {
+			if readbackOnly {
+				return nil, sql.ErrNoRows
+			}
 			if err := sqlite.RotateTaskLease(ctx, tx, in.Project, in.TaskID, digest); err != nil {
 				return nil, err
 			}
@@ -133,10 +136,15 @@ func (s *Store) ResumeTask(ctx context.Context, actor Actor, in ResumeTaskInput)
 			return nil, err
 		}
 		return &Claim{TaskDetail: detail, Token: replacement}, nil
+	}
+	claim, err := inTx(ctx, s.db, func(tx *sql.Tx) (*Claim, error) {
+		return apply(tx, false)
 	})
 	var commit *transactionCommitError
 	if errors.As(err, &commit) {
-		return nil, fault("COMMIT_UNKNOWN", "Replay the same recovery ticket to reconcile the result.")
+		err = fault("COMMIT_UNKNOWN", "Replay the same recovery ticket to reconcile the result.")
 	}
-	return claim, err
+	return recoverSQLiteCommandReceipt(ctx, s.db, in.TaskID, claim, err, func(tx *sql.Tx, _ error) (*Claim, error) {
+		return apply(tx, true)
+	})
 }

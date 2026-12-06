@@ -37,7 +37,7 @@ func TestPrepareResume_RecoversCurrentTicketAfterCommittedDisconnect(t *testing.
 		PrepareResumeInput
 		Request string `json:"request_id"`
 	}{PrepareResumeInput{Project: project, TaskID: lease.ID, LeaseGeneration: lease.LeaseGeneration}, "issue-first"}
-	post := func(store *Store, want int, code string) string {
+	post := func(reqCtx context.Context, store *Store, want int, code string) string {
 		t.Helper()
 		handler, err := NewHandler(store, ownerCommandReceiptFixtureKey)
 		if err != nil {
@@ -47,12 +47,12 @@ func TestPrepareResume_RecoversCurrentTicketAfterCommittedDisconnect(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		request := httptest.NewRequestWithContext(ctx, http.MethodPost, APIPrefix+"/tasks/resume/prepare", bytes.NewReader(body))
+		request := httptest.NewRequestWithContext(reqCtx, http.MethodPost, APIPrefix+"/tasks/resume/prepare", bytes.NewReader(body))
 		request.Header.Set("Authorization", "Bearer "+worker.Token)
 		request.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
+		response := &httptest.ResponseRecorder{Body: new(bytes.Buffer)}
 		handler.ServeHTTP(response, request)
-		if response.Code != want || !strings.Contains(response.Body.String(), code) {
+		if response.Code != want || want == 0 && response.Body.Len() != 0 || !strings.Contains(response.Body.String(), code) {
 			t.Fatalf("expected HTTP %d %s, got %d %s", want, code, response.Code, response.Body.String())
 		}
 		return response.Body.String()
@@ -60,7 +60,7 @@ func TestPrepareResume_RecoversCurrentTicketAfterCommittedDisconnect(t *testing.
 
 	interrupted, cancel := context.WithCancel(ctx)
 	defer cancel()
-	post(fail(cancel), http.StatusServiceUnavailable, "COMMIT_UNKNOWN")
+	post(interrupted, fail(cancel), 0, "")
 	if interrupted.Err() == nil {
 		t.Fatal("commit disconnect was not injected")
 	}
@@ -68,12 +68,12 @@ func TestPrepareResume_RecoversCurrentTicketAfterCommittedDisconnect(t *testing.
 	if err := peer.db.QueryRowContext(ctx, `SELECT recovery_hash FROM task_lease_recoveries WHERE task_id=?`, lease.ID).Scan(&digest); err != nil {
 		t.Fatal(err)
 	}
-	original := post(peer, http.StatusOK, `"recovery_token"`)
+	original := post(ctx, peer, http.StatusOK, `"recovery_token"`)
 	var ticket ResumeCredential
 	if err := json.Unmarshal([]byte(original), &ticket); err != nil || hash(ticket.RecoveryToken) != digest {
 		t.Fatalf("retry did not recover the token committed before disconnect: %v", err)
 	}
-	if replay := post(peer, http.StatusOK, `"recovery_token"`); replay != original {
+	if replay := post(ctx, peer, http.StatusOK, `"recovery_token"`); replay != original {
 		t.Fatal("retry changed the original token or expiry")
 	}
 	var saved []byte
@@ -85,20 +85,20 @@ func TestPrepareResume_RecoversCurrentTicketAfterCommittedDisconnect(t *testing.
 		t.Fatalf("expected one sealed receipt and one event: events=%d (%v)", events, err)
 	}
 	in.LeaseGeneration++
-	post(peer, http.StatusConflict, "CONFLICT")
+	post(ctx, peer, http.StatusConflict, "CONFLICT")
 	in.LeaseGeneration--
 	in.TaskID = "other-task"
-	post(peer, http.StatusConflict, "CONFLICT")
+	post(ctx, peer, http.StatusConflict, "CONFLICT")
 	in.TaskID = lease.ID
 	in.Request = "issue-second"
-	second := post(peer, http.StatusOK, `"recovery_token"`)
+	second := post(ctx, peer, http.StatusOK, `"recovery_token"`)
 	if second == original {
 		t.Fatal("new request did not issue a distinct ticket")
 	}
 	in.Request = "issue-first"
-	post(peer, http.StatusConflict, "LEASE_LOST")
+	post(ctx, peer, http.StatusConflict, "LEASE_LOST")
 	in.Request = "issue-second"
-	if replay := post(peer, http.StatusOK, `"recovery_token"`); replay != second {
+	if replay := post(ctx, peer, http.StatusOK, `"recovery_token"`); replay != second {
 		t.Fatal("retry of a replaced ticket modified the current ticket")
 	}
 	if err := json.Unmarshal([]byte(second), &ticket); err != nil {
@@ -106,8 +106,8 @@ func TestPrepareResume_RecoversCurrentTicketAfterCommittedDisconnect(t *testing.
 	}
 	expired := *peer
 	expired.now = func() time.Time { return ticket.ExpiresAt.Add(time.Millisecond) }
-	post(&expired, http.StatusConflict, "LEASE_LOST")
-	if replay := post(peer, http.StatusOK, `"recovery_token"`); replay != second {
+	post(ctx, &expired, http.StatusConflict, "LEASE_LOST")
+	if replay := post(ctx, peer, http.StatusOK, `"recovery_token"`); replay != second {
 		t.Fatal("expiry check modified the stored ticket")
 	}
 }

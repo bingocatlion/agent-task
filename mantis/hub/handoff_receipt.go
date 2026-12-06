@@ -9,17 +9,20 @@ import (
 	"mantis.local/mantis/hub/storage/sqlite"
 )
 
-func (s *Store) resolveHandoff(ctx context.Context, tx *sql.Tx, actor Actor, in HandoffInput, fingerprint string, replayNative bool) (HandoffResult, error) {
+func (s *Store) resolveHandoff(ctx context.Context, tx *sql.Tx, actor Actor, in HandoffInput, fingerprint string, replayNative, readbackOnly bool) (HandoffResult, error) {
 	now := s.now().UnixMilli()
 	if err := requireActive(ctx, tx, actor, now); err != nil {
 		return HandoffResult{}, err
 	}
 	if replayNative {
-		return s.resolveReturnedPostgresHandoff(ctx, tx, actor, in, fingerprint, now)
+		return s.resolveReturnedPostgresHandoff(ctx, tx, actor, in, fingerprint, now, readbackOnly)
 	}
 	record, err := sqlite.ReadTaskHandoffReceipt(ctx, tx, actor.ID, in.RequestID)
 	if err != nil {
 		return HandoffResult{}, err
+	}
+	if record.Fingerprint != fingerprint {
+		return HandoffResult{}, fault("CONFLICT", "Request ID was used for a different handoff.")
 	}
 	var out HandoffResult
 	if err := json.Unmarshal([]byte(record.Response), &out); err != nil || !record.WantsNext {
@@ -31,6 +34,9 @@ func (s *Store) resolveHandoff(ctx context.Context, tx *sql.Tx, actor Actor, in 
 		legacy := out.Next
 		out.Next = nil
 		if legacy != nil {
+			if readbackOnly {
+				return HandoffResult{}, sql.ErrNoRows
+			}
 			// Historical rows can only be sealed once the original request is
 			// replayed with an authenticated credential.
 			if err := saveClaimReceipt(ctx, writer, actor, key, fingerprint, legacy); err != nil {
@@ -59,6 +65,9 @@ func (s *Store) resolveHandoff(ctx context.Context, tx *sql.Tx, actor Actor, in 
 			return out, nil
 		}
 		return out, err
+	}
+	if readbackOnly {
+		return HandoffResult{}, sql.ErrNoRows
 	}
 	out.Next, err = s.claimTx(ctx, tx, actor, ClaimInput{Project: in.Project}, "", now)
 	if err != nil {

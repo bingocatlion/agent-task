@@ -253,25 +253,32 @@ func (s *Store) Handoff(ctx context.Context, actor Actor, in HandoffInput) (Hand
 	}
 	fingerprint := hash(string(encoded))
 	var replayNative bool
-	// Commit the handoff first. A second transaction returns or durably records one next claim.
-	_, err = commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (struct{}, error) {
-		now := s.now().UnixMilli()
+	findReceipt := func(tx *sql.Tx, now int64) (bool, error) {
 		if err := requireActive(ctx, tx, actor, now); err != nil {
-			return struct{}{}, err
+			return false, err
 		}
 		var err error
 		replayNative, err = sqlite.HasReturnedHandoffReceipt(ctx, tx, in.Project, actor.ID, in.RequestID)
 		if err != nil || replayNative {
-			return struct{}{}, err
+			return replayNative, err
 		}
 		existing, err := sqlite.ReadTaskHandoffReceipt(ctx, tx, actor.ID, in.RequestID)
-		if err == nil {
-			if existing.Fingerprint != fingerprint {
-				return struct{}{}, fault("CONFLICT", "Request ID was used for a different handoff.")
-			}
-			return struct{}{}, nil
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if err != nil {
+			return false, err
+		}
+		if existing.Fingerprint != fingerprint {
+			return false, fault("CONFLICT", "Request ID was used for a different handoff.")
+		}
+		return true, nil
+	}
+	// Commit the handoff first. A second transaction returns or durably records one next claim.
+	committed, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (struct{}, error) {
+		now := s.now().UnixMilli()
+		found, err := findReceipt(tx, now)
+		if found || err != nil {
 			return struct{}{}, err
 		}
 		if err := s.requireLease(ctx, tx, actor, in.LeaseInput, now); err != nil {
@@ -306,10 +313,20 @@ func (s *Store) Handoff(ctx context.Context, actor Actor, in HandoffInput) (Hand
 			Fingerprint: fingerprint, Response: string(payload), WantsNext: in.ClaimNext,
 		})
 	})
+	_, err = recoverSQLiteCommandReceipt(ctx, s.db, in.RequestID, committed, err, func(tx *sql.Tx, _ error) (struct{}, error) {
+		found, err := findReceipt(tx, s.now().UnixMilli())
+		if err == nil && !found {
+			err = sql.ErrNoRows
+		}
+		return struct{}{}, err
+	})
 	if err != nil {
 		return HandoffResult{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (HandoffResult, error) {
-		return s.resolveHandoff(ctx, tx, actor, in, fingerprint, replayNative)
+	result, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (HandoffResult, error) {
+		return s.resolveHandoff(ctx, tx, actor, in, fingerprint, replayNative, false)
+	})
+	return recoverSQLiteCommandReceipt(ctx, s.db, in.RequestID, result, err, func(tx *sql.Tx, _ error) (HandoffResult, error) {
+		return s.resolveHandoff(ctx, tx, actor, in, fingerprint, replayNative, true)
 	})
 }

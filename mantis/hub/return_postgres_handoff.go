@@ -22,7 +22,7 @@ func returnedHandoffFingerprint(tenant string, in HandoffInput) (string, error) 
 	return command.ReceiptFingerprint()
 }
 
-func (s *Store) resolveReturnedPostgresHandoff(ctx context.Context, tx *sql.Tx, actor Actor, in HandoffInput, fingerprint string, now int64) (HandoffResult, error) {
+func (s *Store) resolveReturnedPostgresHandoff(ctx context.Context, tx *sql.Tx, actor Actor, in HandoffInput, fingerprint string, now int64, readbackOnly bool) (HandoffResult, error) {
 	tenant, receipt, err := sqlite.ReadReturnedHandoffReceipt(ctx, tx, in.Project, actor.ID, in.RequestID)
 	if err != nil {
 		return HandoffResult{}, err
@@ -75,6 +75,9 @@ func (s *Store) resolveReturnedPostgresHandoff(ctx context.Context, tx *sql.Tx, 
 			return out, nil
 		}
 		return out, err
+	}
+	if readbackOnly {
+		return HandoffResult{}, sql.ErrNoRows
 	}
 	out.Next, err = s.claimTx(ctx, tx, actor, ClaimInput{Project: in.Project}, "", now)
 	if err != nil {

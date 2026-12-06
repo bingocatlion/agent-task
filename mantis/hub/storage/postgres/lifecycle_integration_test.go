@@ -506,6 +506,73 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 		t.Fatalf("upgrade did not retain SQL 003 lease: %v", err)
 	}
 	active := storage.ActiveTaskLease{TaskAccess: task, LeaseGeneration: original.LeaseGeneration, ClaimToken: original.Token}
+	t.Run("heartbeat returns lease, progress and checkpoint in one renewal batch", func(t *testing.T) {
+		tracer := &runtimeQueryCount{}
+		configuration := a.pool.Config()
+		configuration.ConnConfig.Tracer = tracer
+		pool, err := pgxpool.NewWithConfig(ctx, configuration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pool.Close()
+		traced := &Schema{pool: pool}
+		const credential = "fixture-heartbeat-detail-agent-token"
+		exec(`INSERT INTO mantis.projects(tenant_id,id,deps_unblock_on) VALUES ('team','heartbeat-detail','done');
+			INSERT INTO mantis.agents(tenant_id,id,name,home_project) VALUES ('team','detail-agent','Detail','heartbeat-detail');
+			INSERT INTO mantis.project_grants(tenant_id,project_id,agent_id,scope) VALUES ('team','heartbeat-detail','detail-agent','write');`)
+		exec(`INSERT INTO mantis.agent_tokens(tenant_id,token_id,agent_id,token_hash,expires_at,project_id)
+			VALUES ('team','detail-agent','detail-agent',$1,clock_timestamp()+interval '1 hour','heartbeat-detail')`, credentialDigest(credential))
+		exec(`INSERT INTO mantis.tasks(tenant_id,project_id,id,change_key,spec_key,title,fingerprint,source,position,status,
+			version,attempt,lease_generation,holder_id,claim_digest,lease_until) VALUES
+			('team','heartbeat-detail','detail-task','work','1','Detail task','1','manual',1,'doing',4,2,3,'detail-agent',$1,
+			clock_timestamp()+interval '5 minutes')`, credentialDigest(existingToken))
+		exec(`INSERT INTO mantis.task_checkpoints(tenant_id,project_id,task_id,author_id,payload,saved_at)
+			VALUES ('team','heartbeat-detail','detail-task','detail-agent','{"next_step":"Resume work","commit":"detail-fixture"}',clock_timestamp())`)
+		exec(`INSERT INTO mantis.tasks(tenant_id,project_id,id,change_key,spec_key,title,fingerprint,source,position,status)
+			VALUES ('team','heartbeat-detail','prerequisite','work','2','Prerequisite','2','manual',2,'done');
+			INSERT INTO mantis.task_dependencies(tenant_id,project_id,task_id,prerequisite_id)
+			VALUES ('team','heartbeat-detail','detail-task','prerequisite');`)
+		input := storage.TaskHeartbeat{ActiveTaskLease: storage.ActiveTaskLease{
+			TaskAccess: storage.TaskAccess{ProjectKey: storage.ProjectKey{Tenant: "team", Project: "heartbeat-detail"},
+				TaskID: "detail-task", Credential: credential},
+			LeaseGeneration: 3, ClaimToken: existingToken,
+		}, Progress: "renew and confirm progress"}
+		detail, err := traced.HeartbeatTaskDetail(ctx, input)
+		if err != nil || detail.ID != input.TaskID || detail.Holder != "detail-agent" || detail.Status != "doing" ||
+			detail.Attempt != 2 || detail.Generation != 3 || detail.LeaseUntil == nil ||
+			detail.Checkpoint == nil || detail.Checkpoint.Snapshot.Commit != "detail-fixture" ||
+			len(detail.Notes) != 1 || detail.Notes[0].Body != input.Progress ||
+			len(detail.Dependencies) != 1 || detail.Dependencies[0].ID != "prerequisite" ||
+			detail.Dependencies[0].Key != "2" || !detail.Dependencies[0].Satisfied {
+			t.Fatalf("renewal did not return the committed task detail: %+v (%v)", detail, err)
+		}
+		if queries := tracer.count.Load(); queries != 4 {
+			t.Fatalf("heartbeat task detail used %d database operations, expected four including begin and commit", queries)
+		}
+		again, err := traced.HeartbeatTaskDetail(ctx, input)
+		if err != nil || again.LeaseUntil == nil || again.LeaseUntil.Before(*detail.LeaseUntil) ||
+			len(again.Notes) != 1 || again.Notes[0].ID != detail.Notes[0].ID {
+			t.Fatalf("repeat heartbeat did not keep the renewal and progress throttle: %+v (%v)", again, err)
+		}
+		exec(`UPDATE mantis.agent_tokens SET independent=true,permission_policy=$1
+			WHERE tenant_id='team' AND token_id='detail-agent'`, `[{"resource":"task","resource_id":"detail-task","action":"heartbeat","channel":"both"}]`)
+		denied, err := traced.HeartbeatTaskDetail(ctx, input)
+		var fault *storage.TaskClaimError
+		if !errors.As(err, &fault) || fault.Code != "FORBIDDEN" || denied.ID != "" {
+			t.Fatalf("a heartbeat-only credential read task content: %+v (%v)", denied, err)
+		}
+		var unchanged time.Time
+		err = db.QueryRow(ctx, `SELECT lease_until FROM mantis.tasks
+			WHERE tenant_id='team' AND project_id='heartbeat-detail' AND id='detail-task'`).Scan(&unchanged)
+		if err != nil || !unchanged.Equal(*again.LeaseUntil) {
+			t.Fatalf("rejected detail request changed lease: %v (%v)", unchanged, err)
+		}
+		input.Progress = ""
+		ticket, err := traced.TaskLeases().Heartbeat(ctx, input)
+		if err != nil || ticket == nil || ticket.LeaseUntil.Before(*again.LeaseUntil) {
+			t.Fatalf("heartbeat-only credential could not renew the lease: %+v (%v)", ticket, err)
+		}
+	})
 	t.Run("ordinary heartbeat needs one authority query and one renewal batch", func(t *testing.T) {
 		tracer := &runtimeQueryCount{}
 		configuration := a.pool.Config()

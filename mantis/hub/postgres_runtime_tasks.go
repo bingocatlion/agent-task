@@ -97,6 +97,14 @@ func (s *PostgresRuntime) heartbeat(ctx context.Context, actor Actor, in heartbe
 		detail = filterTaskOutcome(ctx, actor, detail)
 		return heartbeatRuleResult{TaskDetail: detail, taskRuleNotice: readTaskRuleNotice(ctx, actor, detail.Task, in.taskRuleBaseline, s.rules)}, nil
 	}
+	if backend, ok := s.schema.(storage.RuntimeHeartbeatDetail); ok && canReadCredentialTask(ctx, actor, in.Project, in.TaskID) {
+		row, err := backend.HeartbeatTaskDetail(ctx, command)
+		if err != nil {
+			return heartbeatRuleResult{}, err
+		}
+		detail := filterTaskCredential(actor, runtimeTaskDetail(row))
+		return heartbeatRuleResult{TaskDetail: detail, taskRuleNotice: readTaskRuleNotice(ctx, actor, detail.Task, in.taskRuleBaseline, s.rules)}, nil
+	}
 	lease, err := s.schema.TaskLeases().Heartbeat(ctx, command)
 	claim, err := s.issuedClaim(ctx, actor, in.Project, lease, err)
 	if err != nil {

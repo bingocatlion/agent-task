@@ -227,6 +227,11 @@ func lockAuthorizedTaskProject(ctx context.Context, tx pgx.Tx, key storage.Proje
 // Commands that observe or change eligibility lock authorization rows before
 // the project row. Dependency, lease and Runner writers share the project lock.
 func lockClaimActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, digest string) (string, time.Time, error) {
+	agent, expiry, _, err := lockClaimActorPolicy(ctx, tx, key, digest)
+	return agent, expiry, err
+}
+
+func lockClaimActorPolicy(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, digest string) (string, time.Time, string, error) {
 	var agent, project, channel, policy, scope string
 	var expiry time.Time
 	// The correlated grant read runs after the credential row is locked. Keep
@@ -237,15 +242,15 @@ func lockClaimActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, dige
 			AND g.enabled AND NOT g.reviewer AND NOT g.is_owner FOR SHARE OF g),'')
 	FROM credential c`, key.Tenant, digest, key.Project).Scan(&agent, &expiry, &channel, &project, &policy, &scope)
 	if err := checkLockedAgentCredential(ctx, err, channel, policy, project, false); err != nil {
-		return "", time.Time{}, err
+		return "", time.Time{}, "", err
 	}
 	if project != key.Project {
-		return "", time.Time{}, claimFault("FORBIDDEN", "This credential is bound to another project.")
+		return "", time.Time{}, "", claimFault("FORBIDDEN", "This credential is bound to another project.")
 	}
 	if scope != "write" && scope != "admin" {
-		return "", time.Time{}, claimFault("FORBIDDEN", "Worker permission is required for this project.")
+		return "", time.Time{}, "", claimFault("FORBIDDEN", "Worker permission is required for this project.")
 	}
-	return agent, expiry, nil
+	return agent, expiry, policy, nil
 }
 
 const lockedAgentCredentialColumns = `a.id,t.expires_at,t.channel,COALESCE(t.project_id,a.home_project,''),t.permission_policy`

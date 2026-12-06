@@ -89,7 +89,21 @@ func validateTaskHeartbeat(in storage.TaskHeartbeat) error {
 	return nil
 }
 
+// HeartbeatTaskDetail returns the task view from the same committed renewal.
+func (s *Schema) HeartbeatTaskDetail(ctx context.Context, in storage.TaskHeartbeat) (storage.RuntimeTask, error) {
+	var detail storage.RuntimeTask
+	tasks := taskStore{pool: s.pool}
+	if _, err := tasks.heartbeat(ctx, in, &detail); err != nil {
+		return storage.RuntimeTask{}, err
+	}
+	return detail, nil
+}
+
 func (p *taskStore) Heartbeat(ctx context.Context, in storage.TaskHeartbeat) (*storage.TaskLease, error) {
+	return p.heartbeat(ctx, in, nil)
+}
+
+func (p *taskStore) heartbeat(ctx context.Context, in storage.TaskHeartbeat, detail *storage.RuntimeTask) (*storage.TaskLease, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskHeartbeat)
 	if err := validateTaskHeartbeat(in); err != nil {
 		return nil, err
@@ -100,11 +114,17 @@ func (p *taskStore) Heartbeat(ctx context.Context, in storage.TaskHeartbeat) (*s
 	progress := strings.TrimSpace(in.Progress)
 	var lease *storage.TaskLease
 	err := taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
-		agent, expiry, err := lockClaimActor(ctx, tx, in.ProjectKey, credentialDigest(in.Credential))
+		agent, expiry, policy, err := lockClaimActorPolicy(ctx, tx, in.ProjectKey, credentialDigest(in.Credential))
 		if err != nil {
 			return err
 		}
-		lease, err = renewHeartbeat(ctx, tx, in, agent, expiry, progress)
+		if detail != nil {
+			read := storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskRead)
+			if !storage.AllowsCredentialOperation(read, policy, in.Project) {
+				return claimFault("FORBIDDEN", "This credential is not allowed to read the requested task.")
+			}
+		}
+		lease, err = renewHeartbeat(ctx, tx, in, agent, expiry, progress, detail)
 		return err
 	})
 	if err != nil {
@@ -114,7 +134,7 @@ func (p *taskStore) Heartbeat(ctx context.Context, in storage.TaskHeartbeat) (*s
 }
 
 // Acquire the task or project lock before observing the lease in a fresh statement.
-func renewHeartbeat(ctx context.Context, tx pgx.Tx, in storage.TaskHeartbeat, agent string, expiry time.Time, progress string) (*storage.TaskLease, error) {
+func renewHeartbeat(ctx context.Context, tx pgx.Tx, in storage.TaskHeartbeat, agent string, expiry time.Time, progress string, detail *storage.RuntimeTask) (*storage.TaskLease, error) {
 	var batch pgx.Batch
 	query := renewHeartbeatSQL + readRenewedHeartbeatSQL
 	args := []any{in.Tenant, in.Project, in.TaskID, agent, credentialDigest(in.ClaimToken),
@@ -147,6 +167,15 @@ func renewHeartbeat(ctx context.Context, tx pgx.Tx, in storage.TaskHeartbeat, ag
 		}
 		return checkActiveLease(lease.AgentID != "")
 	})
+	if detail != nil {
+		// The projections are subsequent statements in this batch, so they see
+		// the new lease and any progress note before the transaction commits.
+		batch.Queue(readRuntimeTaskDetailSQL, in.Tenant, in.Project, in.TaskID, 100).QueryRow(func(row pgx.Row) error {
+			var err error
+			*detail, err = scanRuntimeTaskDetail(row)
+			return err
+		})
+	}
 	err := tx.SendBatch(ctx, &batch).Close()
 	return lease, err
 }

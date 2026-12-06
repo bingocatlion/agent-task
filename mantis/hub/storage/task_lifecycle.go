@@ -151,6 +151,11 @@ type RuntimeTaskNoteInput struct {
 	RequestID, InputSHA256 string
 }
 
+// RuntimeHeartbeatDetail optionally reads a task view inside its renewal transaction.
+type RuntimeHeartbeatDetail interface {
+	HeartbeatTaskDetail(context.Context, TaskHeartbeat) (RuntimeTask, error)
+}
+
 // TaskLeases defines the atomic storage operations for claimed work.
 type TaskLeases interface {
 	Heartbeat(context.Context, TaskHeartbeat) (*TaskLease, error)

@@ -3,6 +3,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -140,31 +141,42 @@ func runtimeTaskInTx(ctx context.Context, tx pgx.Tx, in storage.TaskAccess) (sto
 	return scanRuntimeTask(tx.QueryRow(ctx, readRuntimeTaskSQL, in.Tenant, in.Project, in.TaskID))
 }
 
+// One statement keeps the task, checkpoint, dependencies and notes on the
+// same MVCC snapshot even when the containing write uses Read Committed.
+const readRuntimeTaskDetailSQL = `SELECT ` + runtimeTaskColumns + `, c.author_id,c.payload,c.saved_at,
+	COALESCE((SELECT jsonb_agg(deps ORDER BY deps.position,deps."ID")
+		FROM (SELECT ` + runtimeDependencyFields + `,t.position ` + runtimeDependencySource + ` AND d.task_id=$3)
+		AS deps("ID","Change","Key","Title","Status","Satisfied",position)), '[]'::jsonb),
+	COALESCE((SELECT jsonb_agg(notes ORDER BY notes."ID")
+		FROM (` + runtimeTaskNotesSQL + `) AS notes("ID","Author","Kind","Body","Created")), '[]'::jsonb)
+	FROM mantis.tasks t LEFT JOIN LATERAL (` + readTaskCheckpointSQL + `) c ON true WHERE ` + taskPointPredicate
+
 func readTaskInTx(ctx context.Context, tx pgx.Tx, in storage.TaskAccess) (storage.RuntimeTask, error) {
-	// The caller owns authorization and the transaction boundary.
-	// Batch the independent projections without changing their limits or order.
+	return scanRuntimeTaskDetail(tx.QueryRow(ctx, readRuntimeTaskDetailSQL, in.Tenant, in.Project, in.TaskID, 100))
+}
+
+func scanRuntimeTaskDetail(row pgx.Row) (storage.RuntimeTask, error) {
 	var out storage.RuntimeTask
-	var err error
-	args := []any{in.Tenant, in.Project, in.TaskID}
-	var batch pgx.Batch
-	batch.Queue(readRuntimeTaskSQL, args...).QueryRow(func(row pgx.Row) error {
-		out, err = scanRuntimeTask(row)
-		return err
-	})
-	batch.Queue(readTaskCheckpointSQL, args...).QueryRow(func(row pgx.Row) error {
-		out.Checkpoint, err = scanTaskCheckpoint(row)
-		return err
-	})
-	batch.Queue(`SELECT `+runtimeDependencyFields+runtimeDependencySource+` AND d.task_id=$3 ORDER BY t.position,t.id`, args...).Query(func(rows pgx.Rows) error {
-		out.Dependencies, err = pgx.CollectRows(rows, pgx.RowToStructByPos[storage.RuntimeDependency])
-		return err
-	})
-	batch.Queue(runtimeTaskNotesSQL, in.Tenant, in.Project, in.TaskID, 100).Query(func(rows pgx.Rows) error {
-		out.Notes, err = collectRuntimeTaskNotes(rows)
-		return err
-	})
-	err = tx.SendBatch(ctx, &batch).Close()
-	return out, err
+	var author *string
+	var saved *time.Time
+	var payload []byte
+	err := row.Scan(append(runtimeTaskScanTargets(&out), &author, &payload, &saved, &out.Dependencies, &out.Notes)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, claimFault("NOT_FOUND", "Task not found.")
+	}
+	if err != nil {
+		return out, err
+	}
+	if author != nil {
+		out.Checkpoint = &storage.TaskCheckpoint{Author: *author, SavedAt: saved.UTC()}
+		if err := json.Unmarshal(payload, &out.Checkpoint.Snapshot); err != nil {
+			return out, err
+		}
+	}
+	for i := range out.Notes {
+		out.Notes[i].Created = out.Notes[i].Created.UTC()
+	}
+	return out, nil
 }
 
 const runtimeTaskNotesSQL = `SELECT note_id,author,kind,body,created_at FROM (SELECT note_id,author,kind,body,created_at

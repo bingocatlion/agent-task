@@ -61,7 +61,7 @@ func (s *Store) PutProjectRuleOverride(ctx context.Context, actor Actor, in Rule
 	if err != nil {
 		return RuleOverride{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleOverride, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (RuleOverride, error) {
 		if err := s.authorizeRuleGrant(ctx, tx, actor, in.Project, projectRuleResource, in.Project, editRuleOverride); err != nil {
 			return RuleOverride{}, err
 		}
@@ -76,7 +76,7 @@ func (s *Store) PutProjectRuleOverride(ctx context.Context, actor Actor, in Rule
 			return RuleOverride{}, err
 		}
 		principal := storage.RuntimeActor{ID: actor.ID, Owner: actor.Owner}
-		return in.Record(ctx, sqlite.Receipts(tx), principal, actor.credentialHash, template, func(clean RuleOverrideInput) (RuleOverride, error) {
+		return in.Record(ctx, receipts, principal, actor.credentialHash, template, func(clean RuleOverrideInput) (RuleOverride, error) {
 			now := s.now().UnixMilli()
 			version, err := sqlite.SaveProjectRuleOverride(ctx, tx, clean, actor.ID, now, template, delivery)
 			if errors.Is(err, sql.ErrNoRows) {

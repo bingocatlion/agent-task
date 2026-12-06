@@ -3,7 +3,6 @@ package hub
 
 import (
 	"encoding/json"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -19,7 +18,7 @@ func TestSQLiteRepositoryCommands_ReconcileOriginalReceipts_WhenCommitReplyIsLos
 		t.Fatal(err)
 	}
 	draft := RepositoryInput{Project: project, Remote: "https://fixture.invalid/team/graph.git", RequestID: "link"}
-	binding := checkSQLiteRepositoryCommit(t, "link repository", peer, fail(func() {}), func(s *Store) (RepositoryBinding, error) {
+	binding := checkSQLiteCommandCommit(t, "link repository", peer, fail(func() {}), func(s *Store) (RepositoryBinding, error) {
 		return s.LinkRepository(ctx, owner, draft)
 	})
 	ref := RepositoryRef{Project: project, RepositoryID: binding.ID}
@@ -27,7 +26,7 @@ func TestSQLiteRepositoryCommands_ReconcileOriginalReceipts_WhenCommitReplyIsLos
 	version := int64(0)
 	observe := BranchObservation{RepositoryRef: ref, ExpectedVersion: &version, RequestID: "observe", DefaultBranch: "main",
 		Branches: []RepositoryBranch{{Name: "main", Commit: previous}}}
-	initial := checkSQLiteRepositoryCommit(t, "observe branches", peer, fail(func() {}), func(s *Store) (BranchInventory, error) {
+	initial := checkSQLiteCommandCommit(t, "observe branches", peer, fail(func() {}), func(s *Store) (BranchInventory, error) {
 		return s.SyncRepositoryBranches(ctx, owner, observe)
 	})
 
@@ -45,7 +44,7 @@ func TestSQLiteRepositoryCommands_ReconcileOriginalReceipts_WhenCommitReplyIsLos
 			t.Fatalf("revoke original branch grant before readback: %v", err)
 		}
 	})
-	checkSQLiteRepositoryCommit(t, "replace branch access", peer, failed, func(s *Store) (RefAccessPolicy, error) {
+	checkSQLiteCommandCommit(t, "replace branch access", peer, failed, func(s *Store) (RefAccessPolicy, error) {
 		return s.ReplaceRepositoryRefAccess(ctx, owner, policy)
 	})
 	currentPolicy, err := peer.RepositoryRefAccess(ctx, owner, ref)
@@ -55,10 +54,10 @@ func TestSQLiteRepositoryCommands_ReconcileOriginalReceipts_WhenCommitReplyIsLos
 
 	profile := codeindex.Profile{IndexerVersion: "fixture", IndexConfigSHA256: strings.Repeat("a", 64)}
 	input := GraphBuildInput{RepositoryRef: ref, Profile: profile, RequestID: "prepare"}
-	build := checkSQLiteRepositoryCommit(t, "prepare graph", peer, fail(func() {}), func(s *Store) (GraphBuild, error) {
+	build := checkSQLiteCommandCommit(t, "prepare graph", peer, fail(func() {}), func(s *Store) (GraphBuild, error) {
 		return s.PrepareGraphBuild(ctx, owner, input)
 	})
-	checkSQLiteRepositoryCommit(t, "report failed graph", peer, fail(func() {}), func(s *Store) (GraphBuild, error) {
+	checkSQLiteCommandCommit(t, "report failed graph", peer, fail(func() {}), func(s *Store) (GraphBuild, error) {
 		return s.ReportGraphBuildFailure(ctx, owner, ref, build.ID, GraphBuildFailure{Code: "indexer_failed", RequestID: "fail"})
 	})
 	input.RequestID = ""
@@ -84,7 +83,7 @@ func TestSQLiteRepositoryCommands_ReconcileOriginalReceipts_WhenCommitReplyIsLos
 			t.Fatalf("publish new default graph: %+v (%v)", latest, err)
 		}
 	})
-	original := checkSQLiteRepositoryCommit(t, "publish graph", peer, failed, func(s *Store) (GraphPublication, error) {
+	original := checkSQLiteCommandCommit(t, "publish graph", peer, failed, func(s *Store) (GraphPublication, error) {
 		return s.PublishRepositoryGraph(ctx, owner, ref, replacement.ID, publication)
 	})
 	if !original.Current || original.Snapshot.Commit != previous {
@@ -148,19 +147,6 @@ func TestSQLiteGraphPublication_RemainsPending_WhenCommitRollsBack(t *testing.T)
 		t.Fatalf("explicit retry failed to publish the pending build: %+v (%v)", retry, err)
 	}
 	countOwnerProvisioningEvents(t, writer, storage.GraphPublicationEvent, 1)
-}
-
-func checkSQLiteRepositoryCommit[T any](t *testing.T, operation string, peer, failed *Store, apply func(*Store) (T, error)) T {
-	t.Helper()
-	recovered, recoverErr := apply(failed)
-	replay, err := apply(peer)
-	if err != nil {
-		t.Fatalf("%s explicit replay: %v", operation, err)
-	}
-	if recoverErr != nil || !reflect.DeepEqual(recovered, replay) {
-		t.Errorf("%s did not recover the original committed receipt: %v", operation, recoverErr)
-	}
-	return replay
 }
 
 func sqliteRepositoryCommitArtifact(t *testing.T, build GraphBuild, requestID string) GraphArtifactInput {

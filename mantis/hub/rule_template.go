@@ -73,8 +73,8 @@ func (s *Store) SetProjectRuleVariables(ctx context.Context, actor Actor, in Pro
 	if err != nil {
 		return ProjectRuleVariables{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (ProjectRuleVariables, error) {
-		return in.Record(ctx, sqlite.Receipts(tx), raw, func() (ProjectRuleVariables, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (ProjectRuleVariables, error) {
+		return in.Record(ctx, receipts, raw, func() (ProjectRuleVariables, error) {
 			current, err := readProjectRuleVariables(ctx, tx, in.Project)
 			if err != nil {
 				return ProjectRuleVariables{}, err

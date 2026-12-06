@@ -51,11 +51,20 @@ func runSQLiteReceiptCommand[T any](ctx context.Context, db *sql.DB, requestID s
 	result, err := commandTx(ctx, db, requestID, func(tx *sql.Tx) (T, error) {
 		return write(tx, sqlite.Receipts(tx))
 	})
+	return recoverSQLiteCommandReceipt(ctx, db, requestID, result, err, func(tx *sql.Tx, unknown error) (T, error) {
+		return readback(tx, requiredCommandReceipt[storage.CommandKey]{find: sqlite.Receipts(tx).Find, unknown: unknown})
+	})
+}
+
+// recoverSQLiteCommandReceipt opens a read-only snapshot only for uncertain keyed commits.
+func recoverSQLiteCommandReceipt[T any](ctx context.Context, db *sql.DB, requestID string, result T, err error,
+	readback func(*sql.Tx, error) (T, error),
+) (T, error) {
 	if requestID == "" || err == nil || ctx.Err() != nil || PublicFault(err).Code != "COMMIT_UNKNOWN" {
 		return result, err
 	}
 	recovered, readErr := inTxOptions(ctx, db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (T, error) {
-		return readback(tx, requiredCommandReceipt{receipts: sqlite.Receipts(tx), unknown: err})
+		return readback(tx, err)
 	})
 	if readErr == nil {
 		return recovered, nil
@@ -67,20 +76,20 @@ func runSQLiteReceiptCommand[T any](ctx context.Context, db *sql.DB, requestID s
 	return result, err
 }
 
-type requiredCommandReceipt struct {
-	receipts storage.ReceiptWriter
-	unknown  error
+type requiredCommandReceipt[K any] struct {
+	find    func(context.Context, K) (storage.Receipt, bool, error)
+	unknown error
 }
 
-func (r requiredCommandReceipt) Find(ctx context.Context, key storage.CommandKey) (storage.Receipt, bool, error) {
-	value, found, err := r.receipts.Find(ctx, key)
+func (r requiredCommandReceipt[K]) Find(ctx context.Context, key K) (storage.Receipt, bool, error) {
+	value, found, err := r.find(ctx, key)
 	if err == nil && !found {
 		return value, false, r.unknown
 	}
 	return value, found, err
 }
 
-func (r requiredCommandReceipt) Save(context.Context, storage.CommandKey, storage.Receipt) error {
+func (r requiredCommandReceipt[K]) Save(context.Context, K, storage.Receipt) error {
 	return r.unknown
 }
 

@@ -33,8 +33,8 @@ func (s *Store) CreateRuleSet(ctx context.Context, actor Actor, in RuleSetInput)
 	if err != nil {
 		return RuleSet{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleSet, error) {
-		return in.RecordCreation(ctx, sqlite.RuleCatalogReceipts{Tx: tx}, defaults, func(input RuleSetInput) (RuleSet, error) {
+	return runKeyedRuleCatalogCommand(ctx, s.db, in.RequestID, func(tx *sql.Tx, receipts storage.RuleCatalogReceiptWriter) (RuleSet, error) {
+		return in.RecordCreation(ctx, receipts, defaults, func(input RuleSetInput) (RuleSet, error) {
 			out := RuleSet{RuleSetInput: input, Author: actor.ID, CreatedAt: s.now().UTC().Truncate(time.Millisecond)}
 			err := sqlite.InsertRuleSet(ctx, tx, out, defaults)
 			if errors.Is(err, sql.ErrNoRows) {
@@ -79,7 +79,7 @@ func (s *Store) PutRuleFile(ctx context.Context, actor Actor, in RuleFileInput) 
 	if err != nil {
 		return RuleFileVersion{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleFileVersion, error) {
+	return runKeyedRuleCatalogCommand(ctx, s.db, in.RequestID, func(tx *sql.Tx, receipts storage.RuleCatalogReceiptWriter) (RuleFileVersion, error) {
 		if err := s.authorizeRuleGrant(ctx, tx, actor, actor.Project, ruleSetResource, in.RuleSet, editRuleDraft); err != nil {
 			return RuleFileVersion{}, err
 		}
@@ -91,7 +91,7 @@ func (s *Store) PutRuleFile(ctx context.Context, actor Actor, in RuleFileInput) 
 			return RuleFileVersion{}, err
 		}
 		principal := storage.RuntimeActor{ID: actor.ID, Project: actor.Project, Owner: actor.Owner}
-		return in.RecordDraft(ctx, sqlite.RuleCatalogReceipts{Tx: tx}, principal, actor.credentialHash, labels, template, func() (RuleFileVersion, error) {
+		return in.RecordDraft(ctx, receipts, principal, actor.credentialHash, labels, template, func() (RuleFileVersion, error) {
 			version, err := sqlite.ReadRuleDraftVersion(ctx, tx, in.RuleSet, in.LogicalPath, in.Target, labels)
 			if err != nil {
 				return RuleFileVersion{}, err
@@ -159,7 +159,7 @@ func (s *Store) ReleaseRuleSet(ctx context.Context, actor Actor, in RuleSetRelea
 	if !errors.Is(err, sql.ErrNoRows) {
 		return RuleSetRelease{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleSetRelease, error) {
+	result, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleSetRelease, error) {
 		// Another Hub can release this request between the read and the write transaction.
 		out, priorFingerprint, err := sqlite.ReadRuleReleaseReceipt(ctx, tx, in.RuleSet, in.RequestID)
 		if err == nil {
@@ -195,6 +195,13 @@ func (s *Store) ReleaseRuleSet(ctx context.Context, actor Actor, in RuleSetRelea
 			return RuleSetRelease{}, fault("CONFLICT", "Add a draft file before releasing this rule set.")
 		}
 		return out, sqlite.RecordRuleSetRelease(ctx, tx, out)
+	})
+	return recoverSQLiteCommandReceipt(ctx, s.db, in.RequestID, result, err, func(tx *sql.Tx, _ error) (RuleSetRelease, error) {
+		out, priorFingerprint, err := sqlite.ReadRuleReleaseReceipt(ctx, tx, in.RuleSet, in.RequestID)
+		if err != nil {
+			return out, err
+		}
+		return matchRuleRelease(out, priorFingerprint, fingerprint)
 	})
 }
 
@@ -256,14 +263,14 @@ func (s *Store) BindRuleSet(ctx context.Context, actor Actor, in RuleSetBinding)
 	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
 		return RuleSetBinding{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleSetBinding, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (RuleSetBinding, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return RuleSetBinding{}, err
 		}
 		if err := requireRuleRepository(ctx, tx, in.Project, in.RepositoryID); err != nil {
 			return RuleSetBinding{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), false, func() (RuleSetBinding, error) {
+		return in.Record(ctx, receipts, false, func() (RuleSetBinding, error) {
 			latest, err := latestRuleSetRelease(ctx, tx, in.RuleSet)
 			if err != nil {
 				return RuleSetBinding{}, err
@@ -312,11 +319,11 @@ func (s *Store) UnbindRuleSet(ctx context.Context, actor Actor, in RuleSetBindin
 		return empty{}, err
 	}
 	in.Expected = &RuleSetBindingExpectation{Exists: true, PinnedRelease: in.PinnedRelease, Priority: in.Priority}
-	_, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleSetBinding, error) {
+	_, err := runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (RuleSetBinding, error) {
 		if err := requireRuleRepository(ctx, tx, in.Project, in.RepositoryID); err != nil {
 			return RuleSetBinding{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), true, func() (RuleSetBinding, error) {
+		return in.Record(ctx, receipts, true, func() (RuleSetBinding, error) {
 			if err := checkRuleBinding(ctx, tx, in, *in.Expected); err != nil {
 				return RuleSetBinding{}, err
 			}

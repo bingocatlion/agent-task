@@ -38,8 +38,8 @@ func (s *Store) PublishRule(ctx context.Context, actor Actor, in RuleInput) (Rul
 	if err := validateRuleInput(in); err != nil {
 		return Rule{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (Rule, error) {
-		return in.RecordPublication(ctx, sqlite.RuleCatalogReceipts{Tx: tx}, func(input RuleInput) (Rule, error) {
+	return runKeyedRuleCatalogCommand(ctx, s.db, in.RequestID, func(tx *sql.Tx, receipts storage.RuleCatalogReceiptWriter) (Rule, error) {
+		return in.RecordPublication(ctx, receipts, func(input RuleInput) (Rule, error) {
 			out := Rule{RuleInput: input, Author: actor.ID, Created: s.now().UTC()}
 			version, err := sqlite.InsertLegacyRule(ctx, tx, out)
 			out.Version = version
@@ -67,11 +67,11 @@ func (s *Store) BindRule(ctx context.Context, actor Actor, in RuleBinding) (Rule
 	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
 		return RuleBinding{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleBinding, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (RuleBinding, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return RuleBinding{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), func(binding RuleBinding) (RuleBinding, error) {
+		return in.Record(ctx, receipts, func(binding RuleBinding) (RuleBinding, error) {
 			err := sqlite.CheckLegacyRuleVersion(ctx, tx, binding)
 			if errors.Is(err, sql.ErrNoRows) {
 				return RuleBinding{}, fault("NOT_FOUND", "Rule or pinned version not found.")

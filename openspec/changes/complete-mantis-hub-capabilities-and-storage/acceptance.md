@@ -7592,6 +7592,9 @@ SQLite 3.51.2 的双进程共享合同 7 项通过。独立凭证和并发注册
 本轮同时核对 `480433a7` 的托管四库报告门禁、独立端到端作业和 Windows 安装。Windows 安装包 SHA-256 为 `cfda6f91981d87fab4b9fa49ced2e884e0c207bd6f8770ed69030588912eeafb`。空库初始化到 SQL 059，SQL 009 升级保留 9 条账本记录和 2 项任务，原生 WebView、重启、损坏账本拒绝及清理通过。 [存储门禁](https://github.com/bingocatlion/agent-task/actions/runs/47681628291/job/146186894879) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47681628402) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47681628314)
 
 
+提交 `a6dba064` 的托管需求 API 套件、浏览器作业和整个平台发布门禁均通过。 [浏览器复验](https://github.com/bingocatlion/agent-task/actions/runs/47685311368/job/146195386588) · [平台发布门禁](https://github.com/bingocatlion/agent-task/actions/runs/47685311368/job/146198917805)
+
+
 ## SQLite 仓库与图谱提交回执复验
 
 2026-12-07（北京时间）。真实 SQLite 在持久化后丢弃提交应答，复现仓库绑定、分支观测、分支授权、图谱准备、失败上报和发布均返回 `COMMIT_UNKNOWN`。六个入口复用已存在的 Owner 校验、输入指纹和只读回执对账。请求已取消时，原 HTTP 连接保持无响应，之后可用原请求 ID 显式重试。
@@ -7599,3 +7602,12 @@ SQLite 3.51.2 的双进程共享合同 7 项通过。独立凭证和并发注册
 两个独立 Store 在同一 SQLite 文件复验始终取回原结果。分支授权提交后，对端先撤销授权，回执仍返回原确认，当前版本保留撤权。旧图谱提交后，对端先推进主分支并发布新图谱，回执仍返回原快照。默认查询保留最新图谱，按旧 Git 提交仍能查到原快照及符号。六类项目事件的数量与实际写入一致。
 
 发布回滚后仍返回 `COMMIT_UNKNOWN`。构建保持待发布，没有当前快照或发布事件。原参数显式重试后只发布一次。SQLite 3.51.2 的 7 项双进程共享合同、冻结与恢复、独立凭证及 MCP/stdio 端到端回归通过。Mantis 全量 Go 测试、13 项定向竞态、构建、vet、变更 lint 和 OpenSpec 严格校验通过。
+
+
+## SQLite 规则写入提交回执复验
+
+2026-12-07（北京时间）。真实 SQLite 已提交时丢弃应答，复现规则集创建、草稿保存、规则集发布、绑定和解除绑定、模板变量、项目覆盖、规则委托、旧规则发布与绑定共十条路径返回 `COMMIT_UNKNOWN`。
+
+十条路径从新只读快照核对原回执。规则目录、发布历史和项目级写入沿用原回执格式。原 HTTP 请求已取消时保持无响应，其他实例使用同一请求 ID 与参数可以显式重试。委托草稿的回执读取继续核对当前通道的原凭证和规则授权。
+
+真库复验旧发布回执保留后续版本，解除绑定回执保留对端重绑定。草稿提交后对端先撤权时，原 Agent 收到 `FORBIDDEN`，已提交草稿及其事件仍持久化。发布回滚没有发布事件，显式重试发布一次。REST、MCP 与 CLI 验证固定发布及跨项目授权，双独立 Hub 的 SQLite 3.51.2 共享合同 7 项通过。 Mantis 全量 Go 测试、14 项定向竞态、构建、vet、变更 lint 和 OpenSpec 严格校验通过。

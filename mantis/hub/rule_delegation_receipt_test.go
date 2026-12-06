@@ -30,14 +30,14 @@ func TestRuleGrantAndOverrideReceiptsRespectCurrentAuthorization(t *testing.T) {
 		}
 		return handler
 	}
-	send := func(t *testing.T, handler http.Handler, method, path, token, payload string, status int, fragment string) []byte {
+	send := func(t *testing.T, ctx context.Context, handler http.Handler, method, path, token, payload string, status int, fragment string) []byte {
 		t.Helper()
 		req := httptest.NewRequestWithContext(ctx, method, APIPrefix+path, strings.NewReader(payload))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
-		reply := httptest.NewRecorder()
+		reply := &httptest.ResponseRecorder{Body: new(bytes.Buffer)}
 		handler.ServeHTTP(reply, req)
-		if reply.Code != status || (fragment != "" && !strings.Contains(reply.Body.String(), fragment)) {
+		if reply.Code != status || (status == 0 && reply.Body.Len() != 0) || (fragment != "" && !strings.Contains(reply.Body.String(), fragment)) {
 			t.Fatalf("expected %s %s to return HTTP %d %s, got %d %s", method, path, status, fragment, reply.Code, reply.Body.String())
 		}
 		return reply.Body.Bytes()
@@ -50,39 +50,39 @@ func TestRuleGrantAndOverrideReceiptsRespectCurrentAuthorization(t *testing.T) {
 			t.Fatal(err)
 		}
 		const input = `{"project":"owner-rules","logical_path":"AGENTS.md","body":"Owner rule","expected_version":0,"request_id":"owner-override"}`
-		_, cancel := context.WithCancel(ctx)
+		interrupted, cancel := context.WithCancel(ctx)
 		defer cancel()
-		send(t, open(fail(cancel)), http.MethodPut, "/rule-overrides", ownerKey, input, 503, "COMMIT_UNKNOWN")
-		send(t, caller, http.MethodPut, "/rule-overrides", ownerKey, input, 200, `"version":1`)
+		send(t, interrupted, open(fail(cancel)), http.MethodPut, "/rule-overrides", ownerKey, input, 0, "")
+		send(t, ctx, caller, http.MethodPut, "/rule-overrides", ownerKey, input, 200, `"version":1`)
 	})
 	grant := `{"project":"rules","agent_id":"` + editor.ID + `","resource":"project_rules","resource_id":"rules","action":"edit_override","channel":"rest","enabled":true,"expected_version":0,"request_id":"grant-original"}`
 	override := `{"project":"rules","logical_path":"AGENTS.md","body":"Original rule only supplied by the editor","expected_version":0,"request_id":"override-original"}`
-	_, cancelGrant := context.WithCancel(ctx)
+	interruptedGrant, cancelGrant := context.WithCancel(ctx)
 	defer cancelGrant()
-	send(t, open(fail(cancelGrant)), http.MethodPut, "/rule-grants", ownerKey, grant, 503, "COMMIT_UNKNOWN")
-	firstGrant := send(t, caller, http.MethodPut, "/rule-grants", ownerKey, grant, 200, `"version":1`)
-	_, cancelOverride := context.WithCancel(ctx)
+	send(t, interruptedGrant, open(fail(cancelGrant)), http.MethodPut, "/rule-grants", ownerKey, grant, 0, "")
+	firstGrant := send(t, ctx, caller, http.MethodPut, "/rule-grants", ownerKey, grant, 200, `"version":1`)
+	interruptedOverride, cancelOverride := context.WithCancel(ctx)
 	defer cancelOverride()
-	send(t, open(fail(cancelOverride)), http.MethodPut, "/rule-overrides", editor.Token, override, 503, "COMMIT_UNKNOWN")
-	first := send(t, caller, http.MethodPut, "/rule-overrides", editor.Token, override, 200, `"version":1`)
+	send(t, interruptedOverride, open(fail(cancelOverride)), http.MethodPut, "/rule-overrides", editor.Token, override, 0, "")
+	first := send(t, ctx, caller, http.MethodPut, "/rule-overrides", editor.Token, override, 200, `"version":1`)
 	if bytes.Contains(first, []byte("request_id")) {
 		t.Fatal("override response included command metadata")
 	}
-	send(t, caller, http.MethodPut, "/rule-overrides", ownerKey,
+	send(t, ctx, caller, http.MethodPut, "/rule-overrides", ownerKey,
 		`{"project":"rules","logical_path":"AGENTS.md","body":"New owner rule","expected_version":1}`, 200, `"version":2`)
-	if got := send(t, caller, http.MethodPut, "/rule-overrides", editor.Token, override, 200, ""); !bytes.Equal(got, first) {
+	if got := send(t, ctx, caller, http.MethodPut, "/rule-overrides", editor.Token, override, 200, ""); !bytes.Equal(got, first) {
 		t.Fatalf("override replay changed the original response: %s", got)
 	}
-	send(t, caller, http.MethodPut, "/rule-overrides", editor.Token, strings.Replace(override, "Original rule", "Changed rule", 1), 409, "CONFLICT")
-	send(t, caller, http.MethodPut, "/rule-grants", ownerKey, strings.Replace(grant, `"enabled":true`, `"enabled":false`, 1), 409, "CONFLICT")
+	send(t, ctx, caller, http.MethodPut, "/rule-overrides", editor.Token, strings.Replace(override, "Original rule", "Changed rule", 1), 409, "CONFLICT")
+	send(t, ctx, caller, http.MethodPut, "/rule-grants", ownerKey, strings.Replace(grant, `"enabled":true`, `"enabled":false`, 1), 409, "CONFLICT")
 	removed := strings.Replace(strings.Replace(strings.Replace(grant, "grant-original", "grant-revoked", 1),
 		`"enabled":true`, `"enabled":false`, 1), `"expected_version":0`, `"expected_version":1`, 1)
-	send(t, caller, http.MethodPut, "/rule-grants", ownerKey, removed, 200, `"version":2`)
-	if got := send(t, caller, http.MethodPut, "/rule-grants", ownerKey, grant, 200, ""); !bytes.Equal(got, firstGrant) {
+	send(t, ctx, caller, http.MethodPut, "/rule-grants", ownerKey, removed, 200, `"version":2`)
+	if got := send(t, ctx, caller, http.MethodPut, "/rule-grants", ownerKey, grant, 200, ""); !bytes.Equal(got, firstGrant) {
 		t.Fatalf("grant replay changed the original response: %s", got)
 	}
-	send(t, caller, http.MethodPut, "/rule-overrides", editor.Token, override, 403, "FORBIDDEN")
-	send(t, caller, http.MethodPost, "/rule-overrides/get", ownerKey,
+	send(t, ctx, caller, http.MethodPut, "/rule-overrides", editor.Token, override, 403, "FORBIDDEN")
+	send(t, ctx, caller, http.MethodPost, "/rule-overrides/get", ownerKey,
 		`{"project":"rules","logical_path":"AGENTS.md"}`, 200, "New owner rule")
 
 	var body []byte
@@ -109,9 +109,9 @@ func TestRuleGrantAndOverrideReceiptsRespectCurrentAuthorization(t *testing.T) {
 	}
 	regrant := strings.Replace(strings.Replace(grant, "grant-original", "grant-to-replacement", 1),
 		`"expected_version":0`, fmt.Sprintf(`"expected_version":%d`, expectedVersion), 1)
-	send(t, caller, http.MethodPut, "/rule-grants", ownerKey, regrant, 200, "")
-	send(t, caller, http.MethodPost, "/rule-overrides/get", replacement.Token,
+	send(t, ctx, caller, http.MethodPut, "/rule-grants", ownerKey, regrant, 200, "")
+	send(t, ctx, caller, http.MethodPost, "/rule-overrides/get", replacement.Token,
 		`{"project":"rules","logical_path":"AGENTS.md"}`, 200, "New owner rule")
-	send(t, caller, http.MethodPut, "/rule-overrides", replacement.Token, override, 409, "CONFLICT")
-	send(t, caller, http.MethodPut, "/rule-overrides", editor.Token, override, 401, "UNAUTHORIZED")
+	send(t, ctx, caller, http.MethodPut, "/rule-overrides", replacement.Token, override, 409, "CONFLICT")
+	send(t, ctx, caller, http.MethodPut, "/rule-overrides", editor.Token, override, 401, "UNAUTHORIZED")
 }

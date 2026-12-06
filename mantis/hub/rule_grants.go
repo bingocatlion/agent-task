@@ -49,8 +49,8 @@ func (s *Store) PutRuleGrant(ctx context.Context, actor Actor, in RuleGrantInput
 	if err := validateRuleGrant(actor, in); err != nil {
 		return RuleGrant{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RuleGrant, error) {
-		return in.Record(ctx, sqlite.Receipts(tx), func() (RuleGrant, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (RuleGrant, error) {
+		return in.Record(ctx, receipts, func() (RuleGrant, error) {
 			return putRuleGrant(ctx, tx, actor, in, s.now().UnixMilli())
 		})
 	})

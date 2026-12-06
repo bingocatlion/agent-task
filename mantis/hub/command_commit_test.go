@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1130,4 +1131,17 @@ func TestRotateCredentials_RecoversTheActivePrimaryAfterLostReply(t *testing.T) 
 	if got, err := live.RotateCredentials(ctx, owner, agent.ID, next); PublicFault(err).Code != "CONFLICT" || got.Token != "" {
 		t.Fatalf("old rotation receipt recovered a revoked token: %v", err)
 	}
+}
+
+func checkSQLiteCommandCommit[T any](t *testing.T, operation string, peer, failed *Store, apply func(*Store) (T, error)) T {
+	t.Helper()
+	recovered, recoverErr := apply(failed)
+	replay, err := apply(peer)
+	if err != nil {
+		t.Fatalf("%s explicit replay: %v", operation, err)
+	}
+	if recoverErr != nil || !reflect.DeepEqual(recovered, replay) {
+		t.Errorf("%s did not recover the original committed receipt: %v", operation, recoverErr)
+	}
+	return replay
 }

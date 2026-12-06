@@ -20,17 +20,17 @@ const projects = [process.env.AGENTFLOW_E2E_VIEW_PROJECT || 'welcome', null];
 test('legacy routes land on their replacements', async ({ page }) => {
   const errors = watchErrors(page);
   for (const [legacy, view] of [['dashboard', 'collaboration'], ['access', 'guide'], ['assets', 'sandboxes'], ['dockerfiles', 'sandboxes'], ['environments', 'sandboxes'], ['management', 'settings'], ['playbooks', 'sops']]) {
-    await page.goto(`/#/${legacy}`);
+    await page.goto(`/?mantisLegacy=1#/${legacy}`);
     await expect(page.locator('#pageTitle')).toHaveText(TITLES[view]);
   }
   // An unknown view opened directly (a fresh load, not an in-page hash change)
   // restores the last view used, and the workbench when there is none.
   await page.goto('about:blank');
-  await page.goto('/#/no-such-view');
+  await page.goto('/?mantisLegacy=1#/no-such-view');
   await expect(page.locator('#pageTitle')).toHaveText(TITLES.sops);
   await page.evaluate(() => localStorage.removeItem('agentflow.activeView'));
   await page.goto('about:blank');
-  await page.goto('/#/no-such-view');
+  await page.goto('/?mantisLegacy=1#/no-such-view');
   await expect(page.locator('#pageTitle')).toHaveText(TITLES.collaboration);
   expect(errors).toEqual([]);
 });
@@ -44,9 +44,9 @@ test('the latest deep link wins while the platform is loading', async ({ page })
   });
   const loading = page.waitForRequest('**/api/bootstrap');
   try {
-    await page.goto('/#/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.goto('/?mantisLegacy=1#/dashboard', { waitUntil: 'domcontentloaded' });
     await loading;
-    await page.goto('/#/access');
+    await page.goto('/?mantisLegacy=1#/access');
   } finally {
     release();
   }
@@ -66,13 +66,13 @@ test('capability pages show their type tabs and 沙箱管理 shows none', async 
     ['skills', ['mcp', 'rules', 'skills'], 'skills'],
   ];
   for (const [view, tabs, active] of cases) {
-    await page.goto(`/#/${view}`);
+    await page.goto(`/?mantisLegacy=1#/${view}`);
     await expect(page.locator('#pageTitle')).toHaveText(TITLES[view]);
     await expect.poll(visibleTabs, { message: `${view} type tabs` }).toEqual(tabs);
     await expect(page.locator(`[data-asset-type-tab="${active}"]:visible`)).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('.platform-sidebar .nav[data-view="mcp"]')).toHaveClass(/\bactive\b/);
   }
-  await page.goto('/#/sandboxes');
+  await page.goto('/?mantisLegacy=1#/sandboxes');
   await expect(page.locator('#pageTitle')).toHaveText(TITLES.sandboxes);
   await expect.poll(visibleTabs, { message: 'sandboxes type tabs' }).toEqual([]);
   await expect(page.locator('.platform-sidebar .nav[data-view="sandboxes"]')).toHaveClass(/\bactive\b/);
@@ -84,7 +84,7 @@ for (const project of projects) {
     const projectId = project || identity.projectId;
     await page.addInitScript(id => localStorage.setItem('agentflow.activeProject', id), projectId);
     const errors = watchErrors(page);
-    await page.goto('/#/collaboration');
+    await page.goto('/?mantisLegacy=1#/collaboration');
     await expect(page.locator('#pageTitle')).toHaveText(TITLES.collaboration);
     const views = await page.$$eval('[data-view]', els => [...new Set(els.map(e => e.dataset.view))]);
     expect(views.length).toBeGreaterThanOrEqual(15);

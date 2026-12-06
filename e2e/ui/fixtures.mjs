@@ -117,7 +117,7 @@ export async function openPageAs(browser, { token, user, projectId }) {
 }
 
 export async function openView(page, view) {
-  await page.goto(`/#/${view}`);
+  await page.goto(`/?mantisLegacy=1#/${view}`);
   await page.waitForLoadState('networkidle');
 }
 

@@ -351,18 +351,39 @@ jobs:
           if-no-files-found: error
           overwrite: true
   mantis-hub-race:
-    name: Mantis Hub Go race
+    name: Mantis Hub Go race (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [hub-0, hub-1, hub-2, hub-3, packages]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v6
         with:
           go-version-file: mantis/go.mod
           cache-dependency-path: mantis/go.sum
-      - name: Run the complete Hub race suite
+      - name: Run Hub domain tests under the race detector
+        if: matrix.suite != 'packages'
         working-directory: mantis
-        run: go test -race -count=1 -timeout=20m ./...
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          discovered=$(go test -race -list '^(Test|Example|Fuzz)' ./hub)
+          pattern=$(LC_ALL=C sort <<< "$discovered" | awk -v shard="${SUITE#hub-}" '
+            /^(Test|Example|Fuzz)[[:alnum:]_]*$/ && nextTest++ % 4 == shard { print }
+          ' | paste -sd '|')
+          test -n "$pattern"
+          go test -race -count=1 -timeout=9m -run "^($pattern)$" ./hub
+      - name: Run remaining Hub packages under the race detector
+        if: matrix.suite == 'packages'
+        working-directory: mantis
+        run: |
+          discovered=$(go list -race ./...)
+          mapfile -t packages < <(grep -Fxv 'mantis.local/mantis/hub' <<< "$discovered")
+          test "${#packages[@]}" -gt 0
+          go test -race -count=1 -timeout=9m "${packages[@]}"
   mantis-storage-required:
     name: Mantis storage required
     if: always()

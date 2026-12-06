@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {password,appReady} from './helpers.mjs';
+import {signInLegacy,openLegacyWorkspace} from './helpers.mjs';
 
 test.use({trace:'off',screenshot:'off'});
 
@@ -7,14 +7,10 @@ test('GitHub authorization has a separate manual token path',async({page},info)=
   const errors=[],failed=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.on('response',response=>{if(response.status()>=500)failed.push(response.status()+' '+response.url())});
-  await page.goto('/login.html');
-  await page.locator('[name="login"]').fill(process.env.LOOPFORGE_TEST_USER||'admin');
-  await page.locator('[name="password"]').fill(password());
-  await page.locator('#loginSubmit').click();
-  await appReady(page);
+  await signInLegacy(page);
   await page.waitForLoadState('networkidle');
   const capability=await page.request.get('/api/auth/github').then(response=>response.json());
-  await page.goto('/#/settings');
+  await openLegacyWorkspace(page,'#/settings');
   await expect(page.locator('#personalSettingsContent > .personal-settings-card')).toHaveCount(0);
   const panel=page.locator('#credentialPanel');
   await expect(panel).toBeVisible();

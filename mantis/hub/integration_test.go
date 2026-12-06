@@ -2,6 +2,7 @@ package hub_test
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -20,7 +21,7 @@ import (
 	"mantis.local/mantis/openspecfile"
 )
 
-const ownerToken = "owner-acceptance-test-84fc504b87c551a2"
+var ownerToken = "test-hub-owner-" + rand.Text()
 
 type bearerTransport string
 

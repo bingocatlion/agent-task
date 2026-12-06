@@ -74,7 +74,7 @@ func TestRoomCreatesIssueAndDispatchesSOP(t *testing.T) {
 	owner, _ := s.User(1)
 
 	room := requestJSONAuthed[domain.ChatRoomView](t, h, owner, http.MethodPost, "/api/rooms", map[string]any{
-		"projectId": "platform", "name": "体验空间",
+		"projectId": "platform", "name": "  体验空间  ",
 	}, http.StatusCreated)
 	if room.ID == "" || room.ProjectID != "platform" || room.Name != "体验空间" || len(room.Members) == 0 {
 		t.Fatalf("unexpected room: %+v", room)
@@ -124,7 +124,13 @@ func TestRoomCreatesIssueAndDispatchesSOP(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	if persisted := messages[0]; persisted.ID != msg.ID || persisted.RoomID != room.ID || persisted.UserID != owner.ID || persisted.Author != msg.Author {
+		t.Fatalf("room history lost the message identity: %+v", persisted)
+	}
 	card, approval := messages[1], messages[2]
+	if card.RoomID != room.ID || card.WorkflowID != "room-sop" || card.WorkflowName != "群聊交付" {
+		t.Fatalf("room history lost the dispatched LOOP identity: %+v", card)
+	}
 	if card.Kind != domain.ChatKindDispatch || card.RunStatus == "" || card.RunTotal != 1 || len(card.RunCurrent) != 1 {
 		t.Fatalf("dispatch card should carry live run progress: %+v", card)
 	}

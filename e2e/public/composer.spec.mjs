@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {password as adminPassword, signInUnconfigured, appReady, switchProject, chat, openHome, openExecutorSetup} from './helpers.mjs';
+import {signInUnconfigured, signInLegacy, switchProject, chat, openHome, openExecutorSetup} from './helpers.mjs';
 
 // Credential UI must never enter a Playwright trace or screenshot artifact.
 test.use({trace:'off',screenshot:'off'});
@@ -57,11 +57,7 @@ test('the configured home composer sends a real model reply and reloads its save
   test.skip(process.env.AGENTFLOW_E2E_MODEL!=='1','Real model calls require AGENTFLOW_E2E_MODEL=1');
   test.setTimeout(300_000);
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('/login.html');
-  await page.locator('[name="login"]').fill(process.env.LOOPFORGE_TEST_USER||'admin');
-  await page.locator('[name="password"]').fill(adminPassword());
-  await page.locator('button[type="submit"]').click();
-  await appReady(page);
+  await signInLegacy(page);
   await switchProject(page,'welcome');
   const input=await openHome(page);
   const marker=`BROWSER-LIVE-${Date.now().toString(36)}`;

@@ -325,6 +325,8 @@ OpenSpec 5.1 签收，迁移累计 **23/27**。以上回退演练发生在隔离
 
 OpenSpec 执行平台迁移 **27/27**，外观皮肤 **5/5**，Go MVP **46/46**。本次实测范围为隔离发布环境。仓库全量测试中既有的 macOS CLI 部署进程识别失败仍见前序记录。
 
+2026-12-07 复验首装和兼容控制台。Chrome、MySQL 8.4 和 Linux Docker 沙箱通过首装 3 项与公开浏览器 25 项。无浏览器测试 484 项通过。见 [公开仓库发布检查复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#公开仓库发布检查复验)。
+
 ## Hub 能力补全与存储解耦首批回归
 
 2026-12-01（北京时间）。基线由 `git ls-remote man refs/heads/main` 核对为 `88634e43ff50054346a93057056b5f0da071f7ca`。当前工作树的 SQLite 开库提取为独立连接包，业务迁移、事务与部署继续使用既有 SQLite 实现。

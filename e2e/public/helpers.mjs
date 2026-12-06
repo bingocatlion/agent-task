@@ -7,7 +7,7 @@ export const password=()=>process.env.LOOPFORGE_TEST_PASSWORD || fs.readFileSync
 // A page whose console never booted is reported (scripts still loading, page
 // errors) and reloaded once, so a stalled load on a busy runner is diagnosable
 // without failing the journey that follows.
-export async function appReady(page){
+async function legacyWorkspaceReady(page){
   const {expect}=await import('@playwright/test');
   const option=page.locator('#projectSwitcher option').first();
   try{
@@ -19,11 +19,32 @@ export async function appReady(page){
       return {url:location.pathname+location.hash,readyState:document.readyState,
         pendingScripts:[...document.scripts].filter(s=>s.src&&!loaded.has(s.src)).map(s=>new URL(s.src).pathname)};
     }).catch(e=>({error:e.message}));
-    console.warn(`[appReady] console did not boot, reloading once: ${JSON.stringify(state)}`);
+    console.warn(`[legacyWorkspaceReady] console did not boot, reloading once: ${JSON.stringify(state)}`);
   }
   await page.reload();
   await expect(option).toBeAttached({timeout:20_000});
 }
+export async function openLegacyWorkspace(page,hash='#/collaboration'){
+  await page.goto('/?mantisLegacy=1'+hash);
+}
+
+export async function signInLegacy(page,login=process.env.LOOPFORGE_TEST_USER||'admin',secret=password()){
+  await page.goto('/login.html');
+  await page.locator('[name="login"]').fill(login);
+  await page.locator('[name="password"]').fill(secret);
+  const pending=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/auth/password'&&r.request().method()==='POST');
+  await page.locator('#loginSubmit').click();
+  const response=await pending;
+  if(!response.ok()){
+    // Playwright's error-context snapshot can include password input values.
+    await page.locator('[name="password"]').fill('');
+    throw new Error(`Acceptance account login failed: HTTP ${response.status()}`);
+  }
+  await page.waitForURL(url=>url.pathname!=='/login.html',{waitUntil:'commit'});
+  await openLegacyWorkspace(page);
+  await legacyWorkspaceReady(page);
+}
+
 export async function switchProject(page,id){
   const {expect}=await import('@playwright/test');
   await expect(page.locator(`#projectSwitcher option[value="${id}"]`)).toHaveCount(1);
@@ -46,7 +67,7 @@ export const chat=page=>page.frameLocator('iframe[src*="/chatbot/"]');
 export const composer=page=>chat(page).locator('.composer-column textarea');
 export async function openHome(page){
   const {expect}=await import('@playwright/test');
-  await page.goto('/#/collaboration');
+  await openLegacyWorkspace(page);
   await expect(composer(page)).toBeEditable();
   // The saved draft is restored once the signed-in user loads; typing earlier is overwritten.
   await page.waitForLoadState('networkidle');
@@ -84,26 +105,15 @@ export const fitsFrame=locator=>locator.evaluate(el=>{
 // not exhaust the production login rate limit. Cookies stay only in memory.
 let unconfiguredCookies=[];
 export async function signInUnconfigured(page){
-  const {test,expect}=await import('@playwright/test');
+  const {test}=await import('@playwright/test');
   test.skip(!process.env.LOOPFORGE_UNCONFIGURED_USER,'Provide an account without model or Git credentials');
   if(unconfiguredCookies.length){
     await page.context().addCookies(unconfiguredCookies);
-    await page.goto('/#/collaboration');
-  }else{
-    const secret=process.env.LOOPFORGE_UNCONFIGURED_PASSWORD||fs.readFileSync(process.env.LOOPFORGE_UNCONFIGURED_PASSWORD_FILE,'utf8').trim();
-    await page.goto('/login.html');
-    await page.locator('[name="login"]').fill(process.env.LOOPFORGE_UNCONFIGURED_USER);
-    await page.locator('[name="password"]').fill(secret);
-    const pending=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/auth/password'&&r.request().method()==='POST');
-    await page.locator('#loginSubmit').click();
-    const response=await pending;
-    if(!response.ok()){
-      // Playwright's error-context snapshot can include password input values.
-      await page.locator('[name="password"]').fill('');
-      throw new Error(`Acceptance account login failed: HTTP ${response.status()}`);
-    }
-    await appReady(page);
-    unconfiguredCookies=(await page.context().cookies()).filter(c=>c.name==='agentflow_user');
+    await openLegacyWorkspace(page);
+    await legacyWorkspaceReady(page);
+    return;
   }
-  await appReady(page);
+  const secret=process.env.LOOPFORGE_UNCONFIGURED_PASSWORD||fs.readFileSync(process.env.LOOPFORGE_UNCONFIGURED_PASSWORD_FILE,'utf8').trim();
+  await signInLegacy(page,process.env.LOOPFORGE_UNCONFIGURED_USER,secret);
+  unconfiguredCookies=(await page.context().cookies()).filter(c=>c.name==='agentflow_user');
 }

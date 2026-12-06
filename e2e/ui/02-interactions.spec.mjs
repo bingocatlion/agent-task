@@ -14,7 +14,7 @@ test('requirement composer: create, find and dispatch a requirement from its dra
   const description = '自动化 UI 测试创建，会被关闭。'.repeat(10);
   // A requirement needs a runnable LOOP; a fresh database has none in the e2e project.
   const wf = await createWorkflow('ui-requirement', [script('only', 'echo UI_REQUIREMENT')]);
-  await page.goto('/#/issues');
+  await page.goto('/?mantisLegacy=1#/issues');
   await expect(page.locator('#issuesView')).toBeVisible();
   await page.locator('#newIssue').click();
   await expect(page.locator('#requirementModal')).toHaveClass(/open/);
@@ -66,7 +66,7 @@ test('requirement composer: create, find and dispatch a requirement from its dra
   const run = await waitRun(runId, r => r.status === 'succeeded', { label: 'requirement LOOP succeeds' });
   expect(run.workflowId).toBe(wf);
   expect(run.nodes.only.status).toBe('succeeded');
-  await page.goto(`/?projectId=${encodeURIComponent(cfg.projectId)}#/runs/${encodeURIComponent(runId)}`);
+  await page.goto(`/?mantisLegacy=1&projectId=${encodeURIComponent(cfg.projectId)}#/runs/${encodeURIComponent(runId)}`);
   const runHeader = page.locator('.run-header-main');
   await expect(runHeader.getByRole('heading', { level: 2 })).toHaveText(title);
   await expect(runHeader.locator('.run-header-copy')).toHaveText(description);
@@ -115,7 +115,7 @@ test('run detail: tabs render and a waiting approval is approved from the UI', a
   await waitRun(id, r => r.nodes?.gate?.status === 'waiting_approval', { label: 'gate waiting' });
 
   const errors = watchErrors(page);
-  await page.goto(`/#/runs/${encodeURIComponent(id)}`);
+  await page.goto(`/?mantisLegacy=1#/runs/${encodeURIComponent(id)}`);
   const approve = page.locator('[data-approve="gate"]').first();
   const gate = page.locator('[data-run-node="gate"]');
   await gate.click();
@@ -172,7 +172,7 @@ test('approvals queue: approve a waiting run with context from the sidebar', asy
   await waitRun(id, r => r.nodes?.gate?.status === 'waiting_approval', { label: 'queue gate waiting' });
 
   const errors = watchErrors(page);
-  await page.goto('/#/issues');
+  await page.goto('/?mantisLegacy=1#/issues');
   await expect(page.locator('#issuesView')).toBeVisible();
   await page.locator('.nav[data-view="approvals"]').click();
   await expect(page).toHaveURL(/#\/approvals$/);
@@ -225,7 +225,7 @@ test('LOOP designer: rename a node and save a new revision', async ({ page }) =>
   const wf = await createWorkflow('ui-designer', [script('first', 'echo 1'), script('second', 'echo 2')]);
   const before = await get(`/api/workflows/${wf}`);
   const errors = watchErrors(page);
-  await page.goto(`/#/flow/${encodeURIComponent(wf)}`);
+  await page.goto(`/?mantisLegacy=1#/flow/${encodeURIComponent(wf)}`);
   await expect(page.locator('#canvas .flow-node')).toHaveCount(2);
   await page.locator('#canvas .flow-node[data-id="second"]').click();
   const name = page.locator('#properties [data-p="name"]');
@@ -244,7 +244,7 @@ test('LOOP designer: all nodes stay in view when the AI assistant closes', async
   const wf = await createWorkflow('ui-designer-fit', [90, 425, 780].map((x, i) =>
     script(`step-${i+1}`, 'echo E2E', { position: { x, y: 200 } })));
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/#/flow/${encodeURIComponent(wf)}`);
+  await page.goto(`/?mantisLegacy=1#/flow/${encodeURIComponent(wf)}`);
   const palette = page.locator('#flowPalette');
   const assistant = page.locator('#aiOrchestrator');
   const nodes = page.locator('#nodes .flow-node');
@@ -279,7 +279,7 @@ test('LOOP designer: drag the failure outlet onto an upstream step to route rewo
   const wf = await createWorkflow('ui-reject', [script('first', 'echo 1'), script('second', 'echo 2')]);
   const before = await get(`/api/workflows/${wf}`);
   const errors = watchErrors(page);
-  await page.goto(`/#/flow/${encodeURIComponent(wf)}`);
+  await page.goto(`/?mantisLegacy=1#/flow/${encodeURIComponent(wf)}`);
   await expect(page.locator('#canvas .flow-node')).toHaveCount(2);
   const outlet = page.locator('#canvas .flow-node[data-id="second"] [data-outlet="reject"]');
   const from = await outlet.boundingBox();
@@ -300,7 +300,7 @@ test('LOOP designer: drag the failure outlet onto an upstream step to route rewo
 test('LOOP designer: header controls keep one 32px row at narrow widths', async ({ page }) => {
   const wf = await createWorkflow('ui-header', [script('first', 'echo 1')]);
   const errors = watchErrors(page);
-  await page.goto(`/#/flow/${encodeURIComponent(wf)}`);
+  await page.goto(`/?mantisLegacy=1#/flow/${encodeURIComponent(wf)}`);
   await expect(page.locator('#canvas .flow-node')).toHaveCount(1);
   for (const width of [1000, 820]) {
     await page.setViewportSize({ width, height: 800 });
@@ -323,7 +323,7 @@ test('LOOP designer: the agent drawer shows name, role and on-failure in the fir
   const wf = await createWorkflow('ui-drawer', [agentNode('worker', agent), script('after', 'echo 1')]);
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/#/flow/${encodeURIComponent(wf)}`);
+  await page.goto(`/?mantisLegacy=1#/flow/${encodeURIComponent(wf)}`);
   await expect(page.locator('#canvas .flow-node')).toHaveCount(2);
   await page.locator('#canvas .flow-node[data-id="worker"]').click();
   const body = await page.locator('#properties .fd-db').boundingBox();
@@ -340,7 +340,7 @@ test('LOOP designer: the agent drawer shows name, role and on-failure in the fir
 test('LOOP designer: Auto layout stays clickable beside the step drawer', async ({ page }) => {
   const wf = await createWorkflow('ui-arrange-drawer', [script('first', 'echo 1'), script('second', 'echo 2')]);
   await page.setViewportSize({ width: 1060, height: 800 });
-  await page.goto(`/#/flow/${encodeURIComponent(wf)}`);
+  await page.goto(`/?mantisLegacy=1#/flow/${encodeURIComponent(wf)}`);
   await page.locator('#nodes .flow-node[data-id="first"]').click();
   await expect(page.locator('#properties')).toHaveClass(/\bopen\b/);
   const arrange = page.locator('#canvasArrange');
@@ -398,7 +398,7 @@ test('settings at ≤1000px: the drawer opens from the rail and closes once a pa
   await page.setViewportSize({ width: 820, height: 1000 });
   const drawerOpen = () => page.evaluate(() => document.body.classList.contains('sidebar-open'));
   // A deep link shows the page, not the navigation on top of it.
-  await page.goto('/#/skills');
+  await page.goto('/?mantisLegacy=1#/skills');
   await expect(page.locator('#pageTitle')).toHaveText('能力资产');
   expect(await drawerOpen()).toBe(false);
   // Coming into settings from the workbench offers the navigation…

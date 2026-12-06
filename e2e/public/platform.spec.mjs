@@ -1,17 +1,13 @@
 import {test,expect} from '@playwright/test';
 import fs from 'node:fs';
-import {password, appReady, switchProject, openSettingsPage} from './helpers.mjs';
+import {password, signInLegacy, switchProject, openSettingsPage, openLegacyWorkspace} from './helpers.mjs';
 
 async function signIn(page){
-  await page.goto('/login.html');
-  await page.locator('[name="login"]').fill(process.env.LOOPFORGE_TEST_USER || 'admin');
-  await page.locator('[name="password"]').fill(password());
-  await page.locator('button[type="submit"]').click();
-  await appReady(page);
+  await signInLegacy(page);
   await switchProject(page,'welcome');
 }
 
-test('password authentication loads the upstream workspace',async({page,request,baseURL})=>{
+test('password authentication and logout protect the compatibility workspace',async({page,request,baseURL})=>{
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const anonymous=await request.get('/api/bootstrap');expect(anonymous.status()).toBe(401);
   const forged=await request.post('/api/auth/password',{headers:{Origin:'https://attacker.invalid'},data:{login:'admin',password:password()}});expect(forged.status()).toBe(403);
@@ -21,8 +17,9 @@ test('password authentication loads the upstream workspace',async({page,request,
   expect(errors).toEqual([]);
   const cookie=(await page.context().cookies(baseURL)).find(c=>c.name==='agentflow_user');
   expect(cookie.httpOnly).toBe(true);expect(cookie.sameSite).toBe('Lax');
-  await page.request.post('/api/auth/logout');
-  await page.goto('/');
+  expect((await page.request.post('/api/auth/logout')).ok()).toBe(true);
+  expect((await page.request.get('/api/bootstrap')).status()).toBe(401);
+  await page.reload();
   await expect(page).toHaveURL(/login\.html$/);
 });
 
@@ -94,8 +91,11 @@ test('real script artifacts survive UI approval and execution continues',async({
   expect(telemetry.ok(),await telemetry.text()).toBe(true);
   const artifact=detail.artifacts.find(a=>a.name==='welcome');expect(artifact).toBeTruthy();
   const content=await page.request.get(`/api/runs/${run.id}/artifacts/${encodeURIComponent(artifact.id)}`);
-  expect(await content.text()).toContain('LoopForge');
-  await page.goto(`/#/runs/${encodeURIComponent(run.id)}`);
+  expect(content.ok()).toBe(true);
+  const report=await content.text();
+  expect(report).toMatch(/^# .+ 本地验收/);
+  expect(report).toContain('持久化产物、人工审批与恢复');
+  await openLegacyWorkspace(page,`#/runs/${encodeURIComponent(run.id)}`);
   await page.locator('[data-run-node="approve"]').click();
   const decision=page.locator('#runDetail .approval-callout.human');
   await expect(decision).toBeVisible();

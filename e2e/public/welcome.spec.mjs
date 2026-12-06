@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {signInUnconfigured, appReady, switchProject, chat, openHome, openExecutorSetup, fitsFrame} from './helpers.mjs';
+import {signInUnconfigured, signInLegacy, switchProject, chat, openHome, openExecutorSetup, fitsFrame} from './helpers.mjs';
 
 // Default journeys use an account with no model key, joined to the welcome
 // project. New self-registered accounts join it automatically. The real-model
@@ -99,12 +99,7 @@ test('sending without a model key is refused before any request, with a way to c
 test('the home composer asks a real model with one click',async({page})=>{
   test.skip(process.env.AGENTFLOW_E2E_MODEL!=='1','Requires a configured model key and AGENTFLOW_E2E_MODEL=1');
   test.setTimeout(300_000);
-  const {password}=await import('./helpers.mjs');
-  await page.goto('/login.html');
-  await page.locator('[name="login"]').fill(process.env.LOOPFORGE_TEST_USER||'admin');
-  await page.locator('[name="password"]').fill(password());
-  await page.locator('#loginSubmit').click();
-  await appReady(page);
+  await signInLegacy(page);
   await switchProject(page,'welcome');
   const input=await openHome(page);
   const frame=chat(page);

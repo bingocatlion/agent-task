@@ -74,7 +74,7 @@ func (s *Store) PutMemory(ctx context.Context, actor Actor, in MemoryInput) (Mem
 	ctx = storage.WithMemoryCredentialOperation(ctx, ref, storage.CredentialMemoryWrite)
 	draft := storage.RuntimeMemoryWrite{MemoryRef: ref, Body: in.Body, ExpectedVersion: in.ExpectedVersion,
 		ClaimToken: in.ClaimToken, RequestID: in.RequestID}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (Memory, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (Memory, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return Memory{}, err
 		}
@@ -95,11 +95,11 @@ func (s *Store) PutMemory(ctx context.Context, actor Actor, in MemoryInput) (Mem
 				}
 			}
 		}
-		out, err := draft.RecordRevision(ctx, sqlite.Receipts(tx), actor.ID, actor.Owner,
+		out, err := draft.RecordRevision(ctx, receipts, actor.ID, actor.Owner,
 			func(ref MemoryRef) (storage.RuntimeMemoryRecord, error) {
 				row, err := s.readVisibleMemory(ctx, tx, ref)
 				if errors.Is(err, sql.ErrNoRows) {
-					return storage.RuntimeMemoryRecord{}, fault("NOT_FOUND", "Memory version not found.")
+					return storage.RuntimeMemoryRecord{}, receiptResultError{fault("NOT_FOUND", "Memory version not found.")}
 				}
 				return row.record(), err
 			}, func() (storage.RuntimeMemoryRecord, error) {

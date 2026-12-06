@@ -30,7 +30,7 @@ func TestMemoryFilePin_ReplaysUnpinWithoutRemovingANewerPin(t *testing.T) {
 	const route = "/memory/files/pin"
 	canceled, cancel := context.WithCancel(ctx)
 	defer cancel()
-	postPlanControl(t, fail(cancel), route, request, http.StatusServiceUnavailable, "COMMIT_UNKNOWN")
+	postPlanControlContext(t, canceled, fail(cancel), route, request, 0, "")
 	if canceled.Err() == nil {
 		t.Fatal("post-commit cancellation was not injected")
 	}

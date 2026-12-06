@@ -50,12 +50,12 @@ func (s *Store) reportIdentityInput(ctx context.Context, actor Actor, in Identit
 		return IdentityReport{}, credentialPermissionDenied()
 	}
 	key := command.Key(actor.Project, actor.ID)
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (IdentityReport, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (IdentityReport, error) {
 		now := s.now().UTC()
 		if err := requireActive(ctx, tx, actor, now.UnixMilli()); err != nil {
 			return IdentityReport{}, err
 		}
-		receipt, err := command.Record(ctx, key, sqlite.Receipts(tx), now, func() error {
+		receipt, err := command.Record(ctx, key, receipts, now, func() error {
 			if err := sqlite.ObserveCredential(ctx, tx, actor.credentialHash, now.UnixMilli()); err != nil {
 				return err
 			}

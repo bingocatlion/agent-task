@@ -135,7 +135,7 @@ func openProjectEnrollmentReceiptFixture(t *testing.T) (*Store, *Store, func(con
 	}
 	fail := func(cancel context.CancelFunc) *Store {
 		t.Helper()
-		dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_pragma=foreign_keys(1)&_txlock=immediate"}
+		dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "_pragma=foreign_keys(1)&_pragma=temp_store(MEMORY)&_txlock=immediate"}
 		faultDB := sql.OpenDB(&commitFaultConnector{dsn: dsn.String(), commitData: true, cancel: cancel})
 		t.Cleanup(func() { _ = faultDB.Close() })
 		copied := *writer

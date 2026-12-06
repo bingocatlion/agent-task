@@ -24,7 +24,7 @@ func TestPutMemoryFile_ReplaysOriginalVersionAfterCommitResponseLoss(t *testing.
 	const route = "/memory/files"
 	interrupted, cancel := context.WithCancel(ctx)
 	defer cancel()
-	postPlanControl(t, fail(cancel), route, input, http.StatusServiceUnavailable, "COMMIT_UNKNOWN")
+	postPlanControlContext(t, interrupted, fail(cancel), route, input, 0, "")
 	if interrupted.Err() == nil {
 		t.Fatal("post-commit cancellation was not injected")
 	}
@@ -80,7 +80,7 @@ func TestRetainMemoryFiles_ReplaysTheOriginalBatchAndEmptyResult(t *testing.T) {
 	policy.Apply = true
 	interrupted, cancel := context.WithCancel(ctx)
 	defer cancel()
-	postPlanControl(t, fail(cancel), route, policy, http.StatusServiceUnavailable, "COMMIT_UNKNOWN")
+	postPlanControlContext(t, interrupted, fail(cancel), route, policy, 0, "")
 	if interrupted.Err() == nil {
 		t.Fatal("cleanup commit disconnect was not injected")
 	}

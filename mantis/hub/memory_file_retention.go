@@ -47,11 +47,11 @@ func (s *Store) RetainMemoryFiles(ctx context.Context, actor Actor, in MemoryFil
 	if err := authorizeMemoryFileRetention(actor, &in); err != nil {
 		return MemoryFileRetentionReport{}, err
 	}
-	run := func(tx *sql.Tx) (MemoryFileRetentionReport, error) {
+	run := func(tx *sql.Tx, receipts storage.ReceiptWriter) (MemoryFileRetentionReport, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return MemoryFileRetentionReport{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), func() (MemoryFileRetentionReport, error) {
+		return in.Record(ctx, receipts, func() (MemoryFileRetentionReport, error) {
 			out := MemoryFileRetentionReport{Project: in.Project, Applied: in.Apply}
 			now := s.now()
 			cutoff := now.Add(-time.Duration(in.FileMaxAgeHours) * time.Hour)
@@ -70,9 +70,11 @@ func (s *Store) RetainMemoryFiles(ctx context.Context, actor Actor, in MemoryFil
 		})
 	}
 	if !in.Apply {
-		return inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, run)
+		return inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (MemoryFileRetentionReport, error) {
+			return run(tx, sqlite.Receipts(tx))
+		})
 	}
-	return commandTx(ctx, s.db, in.RequestID, run)
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, run)
 }
 
 func (s *PostgresRuntime) memoryFileRetention() storage.RuntimeMemoryFileRetention {

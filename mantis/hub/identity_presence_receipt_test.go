@@ -2,6 +2,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -25,7 +26,7 @@ func TestSQLiteIdentityPresenceReplaysOriginalReceiptWithoutReplacingNewerMetada
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := func(store *Store, token, input string, status int) string {
+	call := func(ctx context.Context, store *Store, token, input string, status int) string {
 		t.Helper()
 		handler, err := NewHandler(store, ownerCommandReceiptFixtureKey)
 		if err != nil {
@@ -33,9 +34,9 @@ func TestSQLiteIdentityPresenceReplaysOriginalReceiptWithoutReplacingNewerMetada
 		}
 		r := httptest.NewRequestWithContext(ctx, http.MethodPost, APIPrefix+"/whoami", strings.NewReader(input))
 		r.Header.Set("Authorization", "Bearer "+token)
-		w := httptest.NewRecorder()
+		w := &httptest.ResponseRecorder{Body: new(bytes.Buffer)}
 		handler.ServeHTTP(w, r)
-		if w.Code != status {
+		if w.Code != status || (status == 0 && w.Body.Len() != 0) {
 			t.Fatalf("presence request wanted HTTP %d, got %d: %s", status, w.Code, w.Body.String())
 		}
 		return w.Body.String()
@@ -53,15 +54,15 @@ func TestSQLiteIdentityPresenceReplaysOriginalReceiptWithoutReplacingNewerMetada
 	const first = `{"machine":"machine-a","model":"model-a","request_id":"first"}`
 	const later = `{"machine":"machine-b","model":"model-b","request_id":"later"}`
 	// Lose the SQLite commit reply after storing the first report.
-	_, cancel := context.WithCancel(ctx)
+	interrupted, cancel := context.WithCancel(ctx)
 	defer cancel()
-	body := call(fail(cancel), agent.Token, first, http.StatusServiceUnavailable)
-	if !strings.Contains(body, "COMMIT_UNKNOWN") {
-		t.Fatalf("expected an uncertain commit: %s", body)
+	call(interrupted, fail(cancel), agent.Token, first, 0)
+	if interrupted.Err() == nil {
+		t.Fatal("the HTTP request was not interrupted after the commit")
 	}
-	original := decodeReceipt(call(peer, agent.Token, first, http.StatusOK))
-	call(writer, agent.Token, later, http.StatusOK)
-	replay := decodeReceipt(call(peer, agent.Token, first, http.StatusOK))
+	original := decodeReceipt(call(ctx, peer, agent.Token, first, http.StatusOK))
+	call(ctx, writer, agent.Token, later, http.StatusOK)
+	replay := decodeReceipt(call(ctx, peer, agent.Token, first, http.StatusOK))
 	if replay != original {
 		t.Fatalf("original presence receipt changed across reports: %+v, %+v", original, replay)
 	}
@@ -92,7 +93,7 @@ func TestSQLiteIdentityPresenceReplaysOriginalReceiptWithoutReplacingNewerMetada
 	if err := json.Unmarshal(toolOutput, &toolEnvelope); err != nil || decodeReceipt(string(toolEnvelope.Data)) != original {
 		t.Fatalf("MCP did not return the original presence receipt: %v", err)
 	}
-	if !strings.Contains(call(peer, agent.Token, strings.Replace(first, "machine-a", "other", 1), http.StatusConflict), "CONFLICT") {
+	if !strings.Contains(call(ctx, peer, agent.Token, strings.Replace(first, "machine-a", "other", 1), http.StatusConflict), "CONFLICT") {
 		t.Fatal("identity report did not reject changed input under the original key")
 	}
 	_, err = writer.db.ExecContext(ctx, `CREATE TRIGGER reject_presence_receipt BEFORE INSERT ON command_receipts
@@ -100,7 +101,7 @@ func TestSQLiteIdentityPresenceReplaysOriginalReceiptWithoutReplacingNewerMetada
 	if err != nil {
 		t.Fatal(err)
 	}
-	call(writer, agent.Token, `{"machine":"rejected-machine","request_id":"rejected-presence"}`, http.StatusInternalServerError)
+	call(ctx, writer, agent.Token, `{"machine":"rejected-machine","request_id":"rejected-presence"}`, http.StatusInternalServerError)
 	rows, err := peer.Agents(ctx, owner, project)
 	if err != nil || len(rows) != 1 || rows[0].Machine != "machine-b" || rows[0].Model != "model-b" {
 		t.Fatalf("original report replay overwrote current presence: %+v (%v)", rows, err)
@@ -108,7 +109,7 @@ func TestSQLiteIdentityPresenceReplaysOriginalReceiptWithoutReplacingNewerMetada
 	if err := writer.RevokeAgent(ctx, owner, agent.ID); err != nil {
 		t.Fatal(err)
 	}
-	call(peer, agent.Token, first, http.StatusUnauthorized)
+	call(ctx, peer, agent.Token, first, http.StatusUnauthorized)
 	t.Log("SQLite presence report replay returned the original receipt while preserving the newer machine and model")
 }
 

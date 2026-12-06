@@ -2,6 +2,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -171,6 +172,11 @@ func TestPlanImportReview_ReplaysOldConfirmationWithoutHidingRecurringConflict(t
 
 func postPlanControl(t *testing.T, store *Store, path string, input any, expectedStatus int, expected string) string {
 	t.Helper()
+	return postPlanControlContext(t, t.Context(), store, path, input, expectedStatus, expected)
+}
+
+func postPlanControlContext(t *testing.T, ctx context.Context, store *Store, path string, input any, expectedStatus int, expected string) string {
+	t.Helper()
 	handler, err := NewHandler(store, ownerCommandReceiptFixtureKey)
 	if err != nil {
 		t.Fatal(err)
@@ -179,13 +185,13 @@ func postPlanControl(t *testing.T, store *Store, path string, input any, expecte
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, APIPrefix+path, strings.NewReader(string(body)))
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, APIPrefix+path, strings.NewReader(string(body)))
 	request.Header.Set("Authorization", "Bearer "+ownerCommandReceiptFixtureKey)
 	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
+	response := &httptest.ResponseRecorder{Body: new(bytes.Buffer)}
 	handler.ServeHTTP(response, request)
 	result := response.Body.String()
-	if response.Code != expectedStatus || (expected != "" && !strings.Contains(result, expected)) {
+	if response.Code != expectedStatus || (expectedStatus == 0 && result != "") || (expected != "" && !strings.Contains(result, expected)) {
 		t.Fatalf("expected HTTP %d %s, got %d %s", expectedStatus, expected, response.Code, result)
 	}
 	return result

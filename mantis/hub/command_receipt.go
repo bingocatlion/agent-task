@@ -69,12 +69,22 @@ func recoverSQLiteCommandReceipt[T any](ctx context.Context, db *sql.DB, request
 	if readErr == nil {
 		return recovered, nil
 	}
+	var confirmed receiptResultError
+	if errors.As(readErr, &confirmed) {
+		return result, confirmed.error
+	}
 	switch PublicFault(readErr).Code {
-	case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+	case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST":
 		return result, readErr
 	}
 	return result, err
 }
+
+// receiptResultError signals that the matching receipt exists but its result
+// can no longer be fetched, such as after retirement of a memory revision.
+type receiptResultError struct{ error }
+
+func (e receiptResultError) Unwrap() error { return e.error }
 
 type requiredCommandReceipt[K any] struct {
 	find    func(context.Context, K) (storage.Receipt, bool, error)

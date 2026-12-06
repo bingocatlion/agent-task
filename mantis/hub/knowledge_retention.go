@@ -34,11 +34,11 @@ func (s *Store) PinMemoryFile(ctx context.Context, actor Actor, in MemoryFilePin
 	if err != nil {
 		return MemoryFilePinInput{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (MemoryFilePinInput, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (MemoryFilePinInput, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return MemoryFilePinInput{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), func() error {
+		return in.Record(ctx, receipts, func() error {
 			if *in.Pinned {
 				if _, err := s.readVisibleMemory(ctx, tx, ref); err != nil {
 					if errors.Is(err, sql.ErrNoRows) {

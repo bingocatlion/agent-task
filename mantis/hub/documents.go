@@ -73,7 +73,7 @@ func (s *Store) PutDocument(ctx context.Context, actor Actor, in DocumentInput) 
 	}
 	draft := storage.RuntimeDocumentDraft{DocumentRef: in.DocumentRef, MediaType: in.MediaType,
 		Content: content, ClaimToken: in.ClaimToken, RequestID: in.RequestID}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (DocumentMeta, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (DocumentMeta, error) {
 		now := s.now().UnixMilli()
 		if !actor.Owner {
 			if err := requireActive(ctx, tx, actor, now); err != nil {
@@ -89,7 +89,7 @@ func (s *Store) PutDocument(ctx context.Context, actor Actor, in DocumentInput) 
 				return DocumentMeta{}, err
 			}
 		}
-		return draft.RecordRevision(ctx, sqlite.Receipts(tx), actor.ID, actor.Owner, func() (DocumentMeta, error) {
+		return draft.RecordRevision(ctx, receipts, actor.ID, actor.Owner, func() (DocumentMeta, error) {
 			return s.saveDocumentRevision(ctx, tx, actor, scope, draft, now)
 		})
 	})

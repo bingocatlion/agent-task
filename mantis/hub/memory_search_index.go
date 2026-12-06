@@ -23,11 +23,11 @@ func (s *Store) RebuildMemorySearch(ctx context.Context, actor Actor, in MemoryS
 	if err := validateOptionalCommandRequestID(in.RequestID); err != nil {
 		return MemorySearchIndexReport{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (MemorySearchIndexReport, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (MemorySearchIndexReport, error) {
 		if err := s.authorizeReadProjectTx(ctx, tx, actor, in.Project); err != nil {
 			return MemorySearchIndexReport{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), func() (MemorySearchIndexReport, error) {
+		return in.Record(ctx, receipts, func() (MemorySearchIndexReport, error) {
 			p, err := s.readContentProtection(ctx, tx)
 			if err != nil {
 				return MemorySearchIndexReport{}, err

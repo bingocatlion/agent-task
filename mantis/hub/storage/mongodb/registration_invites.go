@@ -24,7 +24,7 @@ func (s *Store) CreateRuntimeEnrollmentWithReceipt(ctx context.Context, in stora
 		return empty, fault("VALIDATION", "Supply a valid project, scope and invitation code.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context) (storage.RuntimeIssuedEnrollment, error) {
+	return runCredentialMutation(ctx, s, keyForProject(in.ProjectKey), in.RequestID, "", func(ctx context.Context) (storage.RuntimeIssuedEnrollment, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.OwnerCredential)
 		if err != nil {
 			return empty, err
@@ -88,7 +88,7 @@ func (s *Store) EnrollRuntimeAgentWithReceipt(ctx context.Context, in storage.Ru
 		!identifier.MatchString(in.RequestID) || !storage.ValidSHA256(in.Proof) {
 		return zero, fault("VALIDATION", "Supply a valid Agent name, request ID and enrollment proof.")
 	}
-	return runTenantMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, func(ctx context.Context) (storage.RuntimeRegistrationCredential, error) {
+	return runCredentialMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, "", func(ctx context.Context) (storage.RuntimeRegistrationCredential, error) {
 		invite, err := s.readRegistrationInvitation(ctx, in.RuntimeEnrollmentUse, false, true)
 		if err != nil {
 			return zero, err
@@ -139,7 +139,7 @@ func (s *Store) BeginRuntimeRegistration(ctx context.Context, in storage.Runtime
 		return empty, fault("VALIDATION", "Supply an Agent name and a 32-byte lowercase hexadecimal registration proof.")
 	}
 	proofDigest, nameDigest := digestCredential(in.Proof), digestCredential(in.Name)
-	return runTenantMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, func(ctx context.Context) (storage.RegistrationReference, error) {
+	return runCredentialMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, "", func(ctx context.Context) (storage.RegistrationReference, error) {
 		invite, project, err := s.registrationInvitation(ctx, in.RuntimeEnrollmentUse, true, in.RequestID != "")
 		if err != nil {
 			return empty, err

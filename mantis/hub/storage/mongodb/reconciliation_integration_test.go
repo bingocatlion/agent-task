@@ -104,6 +104,10 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		verifyMongoCredentialReadback(t, writer, reader)
 	})
 
+	t.Run("enrollment and registration survive commit reply loss", func(t *testing.T) {
+		verifyMongoRegistrationReadback(t, writer, reader)
+	})
+
 	t.Run("writeback recovers its committed proof", func(t *testing.T) {
 		verifyMongoWritebackReconciliation(t, writer, reader)
 	})

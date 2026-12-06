@@ -95,9 +95,15 @@ func TestMongoRegistrationClaimRecoversOnlyTheCurrentPrimary(t *testing.T) {
 	t.Run("unknown commit does not disclose the tentative credential", func(t *testing.T) {
 		unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50},
 			{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-		peer, _ := mockTaskStore(t, append(initial[:len(initial):len(initial)], unknown)...)
+		rejected := append(initial[:len(initial):len(initial)], unknown, ok)
+		peer, commands := mockTaskStore(t, append(rejected, findTasksReply(registrationCollection, item), ok)...)
 		result, err := peer.ClaimRuntimeRegistration(t.Context(), in)
 		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		readback := (*commands)[len(initial)+1:]
+		if len(readback) != 3 || readback[0].CommandName != "abortTransaction" ||
+			readback[1].CommandName != "find" || readback[2].CommandName != "abortTransaction" {
+			t.Fatal("recovery must only read the registration when no claim committed")
+		}
 		if result.Token != "" || result.Actor.ID != "" {
 			t.Fatal("an unconfirmed claim exposed the credential or Agent")
 		}

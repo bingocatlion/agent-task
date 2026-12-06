@@ -7008,3 +7008,20 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 所有对账重新检查当前 Owner 权限，再读取按原请求标识与参数指纹保存的回执。旧调用已成功但之后被覆盖时，只返回适用的历史回执或拒绝过期凭证。找不到回执时保留提交不确定状态。现有加密回执、权限校验及事务边界均用于测试，未引入新的 MongoDB 目录版本。定向结果见 `TestMongoLiveReconciliation/credentials_and_grants_survive_commit_reply_loss`。提交前拒绝的单元测试同时核对快照中的命令序列只读。
 
 同一 Hub 二进制的四库本地合同合计 28 项通过，0 失败、0 跳过。SHA-256 为 `1ee1d54c97b3701e8a42d22babe75ada9a5303d858367f9113ff4c43c4209684`。197 项 Hub Go 竞态用例通过。ScyllaDB 另通过凭证命令的租户根推进及回执恢复复验。
+
+## MongoDB 邀请与 Agent 注册断连复验
+
+2026-12-06（北京时间）。MongoDB 8.0.32，同机三成员 TLS 副本集，BSON 030。独立客户端在多数派事务应答丢失后核对原回执，另一客户端负责推进状态。故障夹具另外覆盖原事务在提交前遭拒绝的情况。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| 带键签发邀请，或签发后邀请已被使用 | 未用的邀请返回原代码和期限。已使用的邀请返回 `CONFLICT`。 |
+| 直接注册激活 Agent | 从原邀请、请求 ID 和证明恢复同一凭证。错误证明及轮换后重取旧主凭证均返回 `UNAUTHORIZED`。 |
+| 提交审批注册申请 | 恢复原申请编号，对端之后审批的状态继续有效。 |
+| Owner 通过审批 | 恢复原审批结果，对端随后领取凭证产生的已领取状态继续有效。 |
+| 领取凭证后重取结果 | 主凭证仍有效时恢复原凭证。另一实例完成轮换后返回 `CONFLICT`，即使原凭证仍处宽限期。 |
+| 提交注册或领取凭证在提交前遭拒绝 | 保留 `COMMIT_UNKNOWN`，不新增项目事件。按原参数显式重试后各完成一次写入。 |
+
+九项真库故障用例通过。八项提交后断连用例在旧实现中均复现 `COMMIT_UNKNOWN`。沿用既有邀请和注册协议、加密回执、证明校验、当前凭证验证及 MongoDB 目录版本。证据见 `TestMongoLiveReconciliation/enrollment_and_registration_survive_commit_reply_loss`。
+
+同一 Hub 二进制四库本地合同共通过 28 项，0 失败、0 跳过。SHA-256 为 `539707c0d48ab35d048efe4cf4b74e8f6a7f0074b4ac0451d472f84709c8dcfa`。197 项 Hub Go 竞态用例通过。ScyllaDB 另通过注册命令在租户根推进后的真库断连恢复测试。

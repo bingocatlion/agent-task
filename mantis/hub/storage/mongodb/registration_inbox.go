@@ -66,7 +66,7 @@ func (s *Store) DecideRuntimeRegistration(ctx context.Context, key storage.Proje
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	fingerprint := digestCredential(string(in.ReceiptPayload()))
 	receipt := (credentialReceipts{store: s, tenant: key.Tenant}).coordinates(in.ReceiptKey(key.Project))
-	result, err := runTenantMutation(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.RuntimeRegistration, error) {
+	result, err := runTenantMutationWithReceipt(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.RuntimeRegistration, error) {
 		_, project, err := s.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
 			return empty, err
@@ -82,6 +82,9 @@ func (s *Store) DecideRuntimeRegistration(ctx context.Context, key storage.Proje
 				}
 				return prior, nil
 			}
+		}
+		if recoveryOnly {
+			return empty, errMutationReceiptUnconfirmed
 		}
 		out, err := s.decideRegistration(ctx, &project, in)
 		if err != nil || in.RequestID == "" {

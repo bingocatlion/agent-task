@@ -59,6 +59,7 @@ func (s *Store) StartRuntimePlanStage(ctx context.Context, key storage.ProjectKe
 	if request == "" {
 		request = in.Bundle.Change
 	}
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	return runOwnerPlanCommandWithRecovery(ctx, s, key, credential, request, func(ctx context.Context, actor storage.RuntimeActor, project projectState, replayOnly bool) (storage.PlanStage, error) {
 		return in.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, replayOnly, func(input storage.PlanStageInput) (storage.PlanStage, error) {
 			encoded, err := json.Marshal(input)

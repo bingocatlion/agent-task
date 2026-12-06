@@ -82,6 +82,7 @@ func (s *Store) ReviewRuntimePlanConflict(ctx context.Context, key storage.Proje
 	if !validProjectKey(key) || (in.RequestID != "" && in.Project != key.Project) || !identifier.MatchString(in.Change) || !identifier.MatchString(in.ID) {
 		return fault("VALIDATION", "Supply a valid project, change and conflict ID.")
 	}
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	_, err := runOwnerPlanCommandWithRecovery(ctx, s, key, token, in.RequestID, func(ctx context.Context, actor storage.RuntimeActor, project projectState, replayOnly bool) (bool, error) {
 		err := in.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, replayOnly, func() error {
 			conflict := planResourceID{Plan: planID{Scope: project.ID, Change: in.Change}, Reference: in.ID}

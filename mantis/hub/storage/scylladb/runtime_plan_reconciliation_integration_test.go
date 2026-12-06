@@ -5,7 +5,9 @@ package scylladb
 
 import (
 	"context"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"mantis.local/mantis/hub/storage"
@@ -141,12 +143,17 @@ func TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances(t *testing.T) {
 		t.Fatalf("replay created another plan version: %+v (%v)", history, err)
 	}
 
-	legacy := checklistImport(t, project, "native-checklist", tasks, false)
+	const entries = 48
+	var legacyChecklist strings.Builder
+	for i := 1; i <= entries; i++ {
+		legacyChecklist.WriteString(fmt.Sprintf("- [ ] 1.%d Task %02d %s\n", i, i, strings.Repeat("detail ", 430)))
+	}
+	legacy := checklistImport(t, project, "native-checklist", legacyChecklist.String(), false)
 	legacy.RequestID = "first-checklist"
 	importPlan := func(s *TenantStore) ([]storage.RuntimeTask, error) { return s.ImportRuntimePlan(ctx, legacy) }
 	var laterTasks []storage.RuntimeTask
 	faults.interruptResult = func() error {
-		input := checklistImport(t, project, legacy.Change, tasks+"- [ ] 1.2 Read the release notes.\r\n", false)
+		input := checklistImport(t, project, legacy.Change, legacyChecklist.String()+"- [ ] 1.49 Read the release notes.\n", false)
 		input.RequestID = "second-checklist"
 		var err error
 		laterTasks, err = peer.ImportRuntimePlan(ctx, input)
@@ -156,9 +163,20 @@ func TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances(t *testing.T) {
 		return context.DeadlineExceeded
 	}
 	checklist := requireRuntimeCommandReceipt(t, writer, peer, "direct checklist import", importPlan)
-	if len(checklist) != 1 || len(laterTasks) != 2 || checklist[0].ID != laterTasks[0].ID {
+	if len(checklist) != entries || len(laterTasks) != entries+1 || checklist[0].ID != laterTasks[0].ID {
 		t.Fatal("checklist replay lost the original receipt or the newly added task")
 	}
+	receiptRoot, err := peer.OpenSnapshot(ctx, project.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partKey := storage.CommandKey{Project: project.Project, Principal: "@owner", Kind: storage.ChecklistImportPartPrefix + "1", RequestID: legacy.RequestID}
+	part, found, readErr := record[storage.Receipt](ctx, receiptRoot, credentialReceiptKey(partKey))
+	closeErr := receiptRoot.Close(ctx)
+	if readErr != nil || closeErr != nil || !found || !storage.ValidChecklistImportReceipt(partKey, part) {
+		t.Fatalf("the original checklist did not persist its second response fragment: %v %v", readErr, closeErr)
+	}
+	t.Log("ScyllaDB recovered every original checklist fragment after a peer appended another task")
 	legacy.Goal = "Different goal for the same key."
 	_, err = importPlan(peer)
 	assertRuntimeFault(t, err, "CONFLICT")

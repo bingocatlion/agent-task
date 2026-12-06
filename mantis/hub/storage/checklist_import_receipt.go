@@ -25,11 +25,16 @@ type checklistReceipt struct {
 	SHA256 string `json:"sha256"`
 }
 
+var errChecklistReceiptUnconfirmed = errors.New("the original checklist import receipt could not be confirmed")
+
 // RecordChecklistImport saves the original response with the checklist and its project event.
-// Parts keep large checklists below per-record limits without changing the supported entry count.
-func (in RuntimePlanImport) RecordChecklistImport(ctx context.Context, receipts ReceiptWriter,
+// During recovery it verifies the committed receipt and its parts without applying the import.
+func (in RuntimePlanImport) RecordChecklistImport(ctx context.Context, receipts ReceiptWriter, replayOnly bool,
 	apply func() ([]RuntimeTask, error)) ([]RuntimeTask, error) {
 	if in.RequestID == "" {
+		if replayOnly {
+			return nil, errChecklistReceiptUnconfirmed
+		}
 		return apply()
 	}
 	if !ValidRuntimeIdentifier(in.RequestID) {
@@ -53,6 +58,9 @@ func (in RuntimePlanImport) RecordChecklistImport(ctx context.Context, receipts 
 			return nil, planFault("CONFLICT", "Request ID was already used with different command parameters.")
 		}
 		return in.readChecklistReceipt(ctx, receipts, key, prior)
+	}
+	if replayOnly {
+		return nil, errChecklistReceiptUnconfirmed
 	}
 	rows, err := apply()
 	if err != nil {

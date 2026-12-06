@@ -38,26 +38,23 @@ func (s *Store) ImportRuntimePlan(ctx context.Context, in storage.RuntimePlanImp
 	if recoveryKey == "" {
 		recoveryKey = in.Change
 	}
-	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), recoveryKey, func(ctx context.Context) ([]storage.RuntimeTask, error) {
-		actor, project, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.Credential)
-		if err != nil {
-			return nil, err
-		}
-		return in.RecordChecklistImport(ctx, credentialReceipts{store: s, tenant: in.Tenant}, func() ([]storage.RuntimeTask, error) {
-			if project.EventCursor == math.MaxInt64 {
-				return nil, errors.New("MongoDB project event cursor is exhausted")
-			}
-			plan, err := s.prepareChecklistPlan(ctx, project, in)
-			if err != nil {
-				return nil, err
-			}
-			changes, err := s.prepareChecklistTasks(ctx, project, in, in.RepositoryID != "")
-			if err != nil {
-				return nil, err
-			}
-			return s.publishChecklist(ctx, &project, actor.ID, plan, changes)
+	return runOwnerPlanCommandWithRecovery(ctx, s, in.ProjectKey, in.Credential, recoveryKey,
+		func(ctx context.Context, actor storage.RuntimeActor, project projectState, replayOnly bool) ([]storage.RuntimeTask, error) {
+			return in.RecordChecklistImport(ctx, credentialReceipts{store: s, tenant: in.Tenant}, replayOnly, func() ([]storage.RuntimeTask, error) {
+				if project.EventCursor == math.MaxInt64 {
+					return nil, errors.New("MongoDB project event cursor is exhausted")
+				}
+				plan, err := s.prepareChecklistPlan(ctx, project, in)
+				if err != nil {
+					return nil, err
+				}
+				changes, err := s.prepareChecklistTasks(ctx, project, in, in.RepositoryID != "")
+				if err != nil {
+					return nil, err
+				}
+				return s.publishChecklist(ctx, &project, actor.ID, plan, changes)
+			})
 		})
-	})
 }
 
 func (s *Store) readChecklistPlan(ctx context.Context, key planID) (planDocument, error) {

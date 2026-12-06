@@ -353,7 +353,11 @@ func command(ctx context.Context, name string, args []string) error {
 				return err
 			}
 		}
-		err = c.call(ctx, http.MethodPost, "/openspec/import", input, &result)
+		if input.RequestID == "" {
+			err = c.call(ctx, http.MethodPost, "/openspec/import", input, &result)
+		} else {
+			err = c.postWithReceipt(ctx, "/openspec/import", input, &result)
+		}
 	case "apply-import":
 		input := hub.ApplyPlanBundleInput{Project: *project, Change: *change, ImportID: *importID,
 			ManifestSHA256: *manifestSHA, ExpectedPlanVersion: planVersion}

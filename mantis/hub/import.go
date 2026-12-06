@@ -34,8 +34,8 @@ func (s *Store) Import(ctx context.Context, actor Actor, in ImportInput) ([]Task
 		return nil, err
 	}
 	cmd := runtimeChecklistImport(in)
-	rows, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) ([]storage.RuntimeTask, error) {
-		return cmd.RecordChecklistImport(ctx, sqlite.Receipts(tx), func() ([]storage.RuntimeTask, error) {
+	rows, err := runPlanCommandWithRecovery(ctx, s, actor, in.RequestID, func(tx *sql.Tx, replayOnly bool) ([]storage.RuntimeTask, error) {
+		return cmd.RecordChecklistImport(ctx, sqlite.Receipts(tx), replayOnly, func() ([]storage.RuntimeTask, error) {
 			return s.importInTx(ctx, tx, actor, in)
 		})
 	})

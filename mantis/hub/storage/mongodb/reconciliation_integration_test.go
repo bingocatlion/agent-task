@@ -85,6 +85,9 @@ func TestMongoLiveReconciliation(t *testing.T) {
 	t.Run("OpenSpec review preserves recurring conflict after reply loss", func(t *testing.T) {
 		verifyMongoConflictReviewRecovery(t, writer, reader)
 	})
+	t.Run("OpenSpec checklist restores all original fragments after reply loss", func(t *testing.T) {
+		verifyMongoChecklistImportReconciliation(t, writer, reader)
+	})
 
 	t.Run("writeback recovers its committed proof", func(t *testing.T) {
 		verifyMongoWritebackReconciliation(t, writer, reader)

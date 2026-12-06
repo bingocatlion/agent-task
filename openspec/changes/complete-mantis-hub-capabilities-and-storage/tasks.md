@@ -105,6 +105,7 @@
   - 项目授权新增、更新及撤销接入稳定请求 ID。SQLite 提交后断连、ScyllaDB 跨 Hub HTTP/MCP，以及 SQLite、MongoDB 与 PostgreSQL 的迁移复验均返回原修订。旧授权回执不会恢复已撤销的凭证。见 [项目授权回执与跨库重放](acceptance.md#项目授权回执与跨库重放)。
   - Owner 直接创建 Agent 与 Reviewer 接入加密回执。数据库提交后断连或浏览器丢失响应时可取回原身份和原凭证。复验异参、错 Owner 密钥、旧主凭证拒绝及受支持的跨库重放。见 [Owner 创建 Agent 与 Reviewer 回执](acceptance.md#owner-创建-agent-与-reviewer-回执)。
   - 单文件 OpenSpec 清单导入接入稳定请求 ID。真实 SQLite 提交后断连重放，ScyllaDB 双 Hub 跨 REST 和 MCP 重放多分片响应。经过 SQLite、MongoDB、ScyllaDB 及 PostgreSQL 的受支持迁移复验。见 [单文件清单导入回执](acceptance.md#单文件清单导入回执)。
+  - 四库复验单文件清单提交应答丢失后的原调用恢复。另一实例追加任务后仍返回原多分片响应。CLI 提供原请求 ID 时，在 HTTP 断连后用同一请求体重试一次。见 [单文件清单断连恢复](acceptance.md#单文件清单断连恢复)。
   - 项目创建及 Agent 注册码签发支持稳定请求 ID。项目创建重放原依赖策略。使用相同 Owner 凭证重放签发，可取回尚未使用且有效的原注册码。见 [项目创建与注册码签发回执](acceptance.md#项目创建与注册码签发回执)。
   - Agent 整体停用支持稳定请求 ID。跨实例和受支持的迁移路线可恢复原确认。重用请求 ID 停用同一主项目下的其他 Agent 会被拒绝。原停用回执不会影响后来签发的替换凭证。见 [Agent 停用回执](acceptance.md#agent-停用回执)。
   - ScyllaDB 项目创建、Agent 创建、项目授权、Agent 停用及邀请码签发在 CQL 应答丢失后可恢复原确认。旧凭证已失效或邀请码已消费时仍拒绝返回敏感字段。见 [项目与 Agent 授权断连验收](acceptance.md#scylladb-项目与-agent-授权断连验收)。
@@ -184,6 +185,7 @@
   - 项目授权、回执、审计事件和撤权栅栏在同一次提交中发布。SQLite 和 PostgreSQL 拒绝写入撤权回执时，分别复核凭证继续有效及授权与事件回滚。见 [项目授权回执与跨库重放](acceptance.md#项目授权回执与跨库重放)。
   - 直接创建 Agent 和 Reviewer 同时提交初始项目授权、主凭证、审计事件及加密回执。PostgreSQL 回执写入约束失败后，身份和事件均回滚。见 [Owner 创建 Agent 与 Reviewer 回执](acceptance.md#owner-创建-agent-与-reviewer-回执)。
   - 单文件清单的计划、任务、依赖、项目事件以及原响应分片同事务。PostgreSQL 在回执头落库前注入失败，确认任务、计划、先前写入的分片及事件全部回滚。见 [单文件清单导入回执](acceptance.md#单文件清单导入回执)。
+  - 单文件清单的两次有效导入产生两条项目事件，原回执恢复保留第二版及新增任务。PostgreSQL 和 MongoDB 注入提交前拒绝，核对缺少原回执时保留不确定状态，且未写入任务。见 [单文件清单断连恢复](acceptance.md#单文件清单断连恢复)。
   - 项目创建、初始授权及创建事件与回执同事务。注册码摘要、签发事件及加密回执同事务。PostgreSQL 约束故障验证项目、授权、注册码及事件均一起回滚。见 [项目创建与注册码签发回执](acceptance.md#项目创建与注册码签发回执)。
   - Agent 整体停用将身份状态、适用的凭证撤销及派发取消、停用事件和回执一起提交。SQLite 注入回执故障复验在途 Runner 取消标记及凭证回滚，PostgreSQL 复验停用与事件回滚。见 [Agent 停用回执](acceptance.md#agent-停用回执)。
   - ScyllaDB 两会话复验项目创建、Agent 及授权变更的状态与回执。提交前断连未暴露原项目，重放保留后续撤销和换代。两项目只产生十条预期事件。见 [项目与 Agent 授权断连验收](acceptance.md#scylladb-项目与-agent-授权断连验收)。

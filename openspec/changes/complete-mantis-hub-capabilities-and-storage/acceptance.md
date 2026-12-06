@@ -6925,3 +6925,19 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 调用方使用 `POST /api/hub/v1/openspec/stages` 或 `POST /api/hub/v1/openspec/import/conflicts/review` 时可以提供稳定的 `request_id`。MCP 暂存创建及审核共用同一处理逻辑。Hub 先校验当前 Owner 权限，恢复步骤只读取匹配请求参数的回执。
 
 真库定向验证覆盖 `TestPlanStageCreation_`、`TestPlanImportReview_`、`TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback`、`TestMongoLiveReconciliation` 和 `TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances`。同一 Hub 二进制的四库合同各通过 7 项。二进制 SHA-256 为 `1149813ecb4640a7927eda58195d52dbee7d606fc631095a2c91b34b5c0f8e92`。
+
+## 单文件清单断连恢复
+
+2026-12-06（北京时间）。在 SQLite 3.51.2 WAL（SQL 059）、PostgreSQL 16.15 TLS（SQL 057）、MongoDB 8.0.32 同机三成员 TLS（BSON 030）及 ScyllaDB 同机单节点（CQL 004）验证。首批清单含 48 个任务，原响应跨多个回执分片。首笔提交后丢失应答，另一实例在原调用检查回执前提交第 49 个任务。
+
+| 验收场景 | 实测结果 |
+| --- | --- |
+| SQLite、PostgreSQL、MongoDB 恢复原请求 | 原请求返回完整的 48 个任务。权威计划保留版本 2 和第 49 个任务。两次有效导入各保留一条项目事件。 |
+| ScyllaDB 更换 CQL 会话 | 原调用复原 48 个任务，另一会话仍保留第 49 个任务。权威根中读取并验证第二个响应分片。 |
+| 提交前拒绝 | PostgreSQL、MongoDB 返回 `COMMIT_UNKNOWN`。查询确认计划未创建任务。 |
+| SQLite 请求取消 | 另一连接用同一请求 ID 恢复原任务列表。同键异参和非 Owner 请求继续拒绝，当前领取状态保留。 |
+| CLI 应答断开 | 传入 `-import-request-id` 后，CLI 重发一次相同的 HTTP 请求体，取回原任务确认。 |
+
+改动前，SQLite HTTP 请求返回 503。PostgreSQL 和 MongoDB 的原调用在底层已提交时同样返回 `COMMIT_UNKNOWN`。修复沿用原回执头、分片及摘要，在恢复路径读取和验证原提交证明。
+
+同一可执行文件在四库同机双 Hub 存储合同中各通过 7 项。二进制 SHA-256 为 `20079252c38c124cf02b314f6f89fdf99d68db761dc9e92c1c7e0c2a00f29dc2`。定向验证包括 `TestChecklistImport_RecoversFragmentedReceiptAfterPeerReimports`、`TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback`、`TestMongoLiveReconciliation`、`TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances` 和 `TestImportChecklist_RetriesExactKeyedRequestWhenResponseIsLost`。

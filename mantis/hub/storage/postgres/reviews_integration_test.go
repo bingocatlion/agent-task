@@ -376,4 +376,7 @@ func TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback(t *testing.T) {
 	t.Run("conflict review commit loss followed by recurrence", func(t *testing.T) {
 		verifyPostgresConflictReviewRecovery(t, a, b, key, owner)
 	})
+	t.Run("checklist commit loss followed by a later import", func(t *testing.T) {
+		verifyPostgresChecklistImportReconciliation(t, a, b, key, owner)
+	})
 }

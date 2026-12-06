@@ -11,6 +11,7 @@ import (
 
 func planDraftCommand[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, request string,
 	apply func(context.Context, storage.RuntimeActor, projectState) (T, error)) (T, error) {
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	return ownerPlanCommand(ctx, store, key, credential, request, func(ctx context.Context, actor storage.RuntimeActor, project projectState) (T, error) {
 		if err := store.usePlanContentKey(ctx, project.ID); err != nil {
 			var empty T
@@ -23,7 +24,6 @@ func planDraftCommand[T any](ctx context.Context, store *Store, key storage.Proj
 func ownerPlanCommand[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, request string,
 	apply func(context.Context, storage.RuntimeActor, projectState) (T, error),
 ) (T, error) {
-	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	return runTenantMutation(ctx, store, keyForProject(key), request, func(ctx context.Context) (T, error) {
 		actor, project, err := store.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
@@ -37,6 +37,7 @@ func ownerPlanCommand[T any](ctx context.Context, store *Store, key storage.Proj
 func runPlanCommandWithRecovery[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, requestID string,
 	apply func(context.Context, storage.RuntimeActor, projectState, bool) (T, error),
 ) (T, error) {
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	return runOwnerPlanCommandWithRecovery(ctx, store, key, credential, requestID, func(ctx context.Context, actor storage.RuntimeActor, project projectState, replayOnly bool) (T, error) {
 		if !replayOnly {
 			if err := store.usePlanContentKey(ctx, project.ID); err != nil {
@@ -60,7 +61,6 @@ func runOwnerPlanCommandWithRecovery[T any](ctx context.Context, store *Store, k
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return out, err
 	}
-	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	recovered, readErr := runTransaction(ctx, store.db.Client(), "", func(ctx context.Context) (T, error) {
 		actor, project, err := store.fenceOwnerProject(ctx, key, credential)
 		if err != nil {

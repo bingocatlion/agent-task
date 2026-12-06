@@ -4,9 +4,13 @@ package hub
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -94,4 +98,53 @@ func TestChecklistImportRecoversOriginalTasksAfterCommitLossAndLiveChanges(t *te
 	if err != nil || version != 1 || count != 2 || events != 1 {
 		t.Fatalf("expected one import and one event: version=%d tasks=%d events=%d (%v)", version, count, events, err)
 	}
+}
+
+func TestChecklistImport_RecoversFragmentedReceiptAfterPeerReimports(t *testing.T) {
+	// given
+	ctx := t.Context()
+	writer, peer, loseCommitReply, owner := openProjectEnrollmentReceiptFixture(t)
+	const project, change = "checklist-commit-recovery", "example-change"
+	if _, err := writer.CreateProject(ctx, owner, Project{ID: project}); err != nil {
+		t.Fatal(err)
+	}
+	input := ImportInput{Project: project, Change: change, RequestID: "original-checklist"}
+	for i := 1; i <= 48; i++ {
+		title := fmt.Sprintf("Task %02d %s", i, strings.Repeat("detail ", 430))
+		input.Entries = append(input.Entries, ImportEntry{Key: fmt.Sprintf("1.%d", i), Title: title, Fingerprint: hash(title)})
+	}
+	var original, newer []Task
+	faulted := loseCommitReply(func() {
+		var err error
+		original, err = peer.Import(ctx, owner, input)
+		if err != nil || len(original) != len(input.Entries) {
+			t.Fatalf("peer could not recover the first import: %d tasks (%v)", len(original), err)
+		}
+		following := input
+		following.RequestID = "second-checklist"
+		following.Entries = append(append([]ImportEntry(nil), input.Entries...),
+			ImportEntry{Key: "1.49", Title: "New task", Fingerprint: hash("New task")})
+		newer, err = peer.Import(ctx, owner, following)
+		if err != nil || len(newer) != len(original)+1 || newer[0].ID != original[0].ID {
+			t.Fatalf("peer import did not preserve the previous task IDs: %d tasks (%v)", len(newer), err)
+		}
+	})
+
+	// when
+	body := postPlanControl(t, faulted, "/openspec/import", input, http.StatusOK, "")
+
+	// then
+	expected, err := json.Marshal(original)
+	if err != nil || strings.TrimSpace(body) != string(expected) {
+		t.Fatalf("recovery did not return the original HTTP response (%v)", err)
+	}
+	var version, count, parts int
+	err = peer.db.QueryRowContext(ctx, `SELECT import_version,
+		(SELECT count(*) FROM tasks WHERE project=$1 AND change_key=$2),
+		(SELECT count(*) FROM command_receipts WHERE project=$1 AND request_id=$3 AND kind LIKE 'checklist-import-part:%')
+		FROM plans WHERE project=$1 AND change_key=$2`, project, change, input.RequestID).Scan(&version, &count, &parts)
+	if err != nil || version != 2 || count != len(newer) || parts < 2 {
+		t.Fatalf("expected two versions, %d current tasks and multiple receipt parts: %d versions, %d tasks and %d parts (%v)", len(newer), version, count, parts, err)
+	}
+	assertPlanControlEventCount(t, peer, owner, project, "plan_imported", 2)
 }

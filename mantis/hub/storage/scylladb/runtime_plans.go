@@ -65,7 +65,7 @@ func (s *TenantStore) ImportRuntimePlan(ctx context.Context, in storage.RuntimeP
 		if err != nil {
 			return nil, err
 		}
-		return in.RecordChecklistImport(ctx, receipts, func() ([]storage.RuntimeTask, error) {
+		return in.RecordChecklistImport(ctx, receipts, receipts.replayOnly, func() ([]storage.RuntimeTask, error) {
 			return tx.importRuntimePlan(ctx, project, in)
 		})
 	}

@@ -91,21 +91,23 @@ func (s *Schema) ListRuntimePlans(ctx context.Context, key storage.ProjectKey, c
 }
 
 func (s *Schema) ImportRuntimePlan(ctx context.Context, in storage.RuntimePlanImport) ([]storage.RuntimeTask, error) {
+	return s.importRuntimePlanOn(ctx, s.pool, in)
+}
+
+func (s *Schema) importRuntimePlanOn(ctx context.Context, database transactionStarter, in storage.RuntimePlanImport) ([]storage.RuntimeTask, error) {
 	var out []storage.RuntimeTask
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		actor, now, err := lockReviewActor(ctx, tx, in.ProjectKey, in.Credential, true)
-		if err != nil {
+	err := s.runOwnerPlanCommandWithRecovery(ctx, database, in.ProjectKey, in.Credential, in.RequestID,
+		func(tx pgx.Tx, actor reviewActor, now time.Time, replayOnly bool) error {
+			var err error
+			out, err = in.RecordChecklistImport(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, replayOnly, func() ([]storage.RuntimeTask, error) {
+				return importRuntimePlanInTx(ctx, tx, in, actor.id, now)
+			})
 			return err
-		}
-		out, err = in.RecordChecklistImport(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, func() ([]storage.RuntimeTask, error) {
-			return importRuntimePlanInTx(ctx, tx, in, actor.id, now)
 		})
-		return err
-	})
 	if err != nil {
-		return nil, keyedCommandError(in.RequestID, err)
+		return nil, err
 	}
-	return out, err
+	return out, nil
 }
 
 func importRuntimePlanInTx(ctx context.Context, tx pgx.Tx, in storage.RuntimePlanImport, actor string, now time.Time) ([]storage.RuntimeTask, error) {

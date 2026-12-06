@@ -34,8 +34,8 @@ func (s *Store) ReportGraphBuildFailure(ctx context.Context, actor Actor, ref Re
 	if err := validateGraphFailure(in); err != nil {
 		return GraphBuild{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (GraphBuild, error) {
-		return in.Record(ctx, sqlite.Receipts(tx), ref, id, func() (GraphBuild, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (GraphBuild, error) {
+		return in.Record(ctx, receipts, ref, id, func() (GraphBuild, error) {
 			changed, err := sqlite.FailGraphBuild(ctx, tx, ref.RepositoryID, id, in.Code)
 			if err != nil {
 				return GraphBuild{}, err
@@ -79,8 +79,7 @@ func (s *Store) PublishRepositoryGraph(ctx context.Context, actor Actor, ref Rep
 		return GraphPublication{}, err
 	}
 	now := s.now().UnixMilli()
-	return commandTx(ctx, s.db, input.RequestID, func(tx *sql.Tx) (GraphPublication, error) {
-		receipts := sqlite.Receipts(tx)
+	return runKeyedReceiptCommand(ctx, s, actor, input.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (GraphPublication, error) {
 		if saved, found, err := request.Find(ctx, receipts.Find); err != nil || found {
 			return saved, err
 		}

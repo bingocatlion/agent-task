@@ -45,11 +45,11 @@ func (s *Store) LinkRepository(ctx context.Context, actor Actor, in RepositoryIn
 		return RepositoryBinding{}, err
 	}
 	cmd := storage.RepositoryLinkCommand{Binding: storage.RuntimeRepository(result), RequestID: in.RequestID}
-	linked, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (storage.RuntimeRepository, error) {
+	linked, err := runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (storage.RuntimeRepository, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return storage.RuntimeRepository{}, err
 		}
-		return cmd.Record(ctx, sqlite.Receipts(tx), func() (storage.RuntimeRepository, error) {
+		return cmd.Record(ctx, receipts, func() (storage.RuntimeRepository, error) {
 			binding, created, err := sqlite.LinkRepository(ctx, tx, cmd.Binding)
 			if err == nil && created && in.RequestID != "" {
 				err = event(ctx, tx, in.Project, "", actor.ID, "repository_linked", "", s.now().UnixMilli())

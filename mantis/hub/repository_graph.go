@@ -25,9 +25,9 @@ func (s *Store) PrepareGraphBuild(ctx context.Context, actor Actor, in GraphBuil
 	if err := validateGraphBuildInput(in); err != nil {
 		return GraphBuild{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (GraphBuild, error) {
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (GraphBuild, error) {
 		keyed := in.RequestID != ""
-		return in.Record(ctx, sqlite.Receipts(tx), func(in GraphBuildInput) (GraphBuild, error) {
+		return in.Record(ctx, receipts, func(in GraphBuildInput) (GraphBuild, error) {
 			inventory, err := readBranchInventory(ctx, tx, in.RepositoryRef)
 			if err != nil {
 				return GraphBuild{}, err

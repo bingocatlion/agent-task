@@ -34,8 +34,7 @@ func (s *Store) ReplaceRepositoryRefAccess(ctx context.Context, actor Actor, in 
 		return RefAccessPolicy{}, err
 	}
 	key := command.ReceiptKey(in.Project)
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RefAccessPolicy, error) {
-		receipts := sqlite.Receipts(tx)
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (RefAccessPolicy, error) {
 		saved, found, err := storage.FindRefPolicyReceipt(ctx, receipts, key, in.RepositoryID, fingerprint)
 		if err != nil || found {
 			return runtimeRefAccessPolicy(in.RepositoryRef, saved), err

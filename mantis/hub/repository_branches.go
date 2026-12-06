@@ -75,8 +75,7 @@ func (s *Store) SyncRepositoryBranches(ctx context.Context, actor Actor, in Bran
 		return BranchInventory{}, err
 	}
 	key := command.ReceiptKey(in.Project)
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (BranchInventory, error) {
-		receipts := sqlite.Receipts(tx)
+	return runKeyedReceiptCommand(ctx, s, actor, in.RequestID, func(tx *sql.Tx, receipts storage.ReceiptWriter) (BranchInventory, error) {
 		saved, found, err := storage.FindBranchInventoryReceipt(ctx, receipts, key, in.RepositoryID, command.Fingerprint)
 		if err != nil || found {
 			return runtimeBranchInventory(in.RepositoryRef, saved), err

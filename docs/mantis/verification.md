@@ -1322,7 +1322,7 @@ bash e2e/mantis/postgres-schema.sh
 
 SQLite 与 PostgreSQL TLS 的 Hub 进程各提交一次任务送审。平台端收到入队请求并提交后，故障夹具断开首次 HTTP 应答。中继重试确认原投递。投递工作进程恢复配置读取后，受控钉钉通道各收到一次发送。同一事件游标经 CLI 分别读出待发送、渠道确认和归档。发送回执核对投递 ID、代次、发送时间和受控渠道消息 ID。项目机器人权限、错误游标和保留清理同时复验。
 
-通过 `bash e2e/mantis/postgres-schema.sh --notification-relay` 复验。企业会话内的真实业务通知送达仍由 OpenSpec 2.3 签收。
+通过 `bash e2e/mantis/postgres-schema.sh --notification-relay` 复验。新增故障夹具在第二次请求返回其他投递 ID，CLI 保留原水位，第三次取回原回执。重复游标和错误的页末游标在发送前拒绝。GitHub Actions 的 `Mantis Hub notification relay` 作业将 SQLite 与 PostgreSQL TLS 联调纳入平台门禁。企业会话内的真实业务通知送达仍由 OpenSpec 2.3 签收。
 
 [OpenSpec 通知验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#hub-通知事件游标与投递回执)
 

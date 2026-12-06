@@ -196,7 +196,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 	var requests atomic.Int32
 	var eventCursor atomic.Int64
 	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		dropReply := false
+		var submitted int32
 		if r.Method == http.MethodPost {
 			data, err := io.ReadAll(r.Body)
 			var notice domain.HubEventNotice
@@ -206,11 +206,11 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 			}
 			eventCursor.Store(notice.Cursor)
 			r.Body = io.NopCloser(bytes.NewReader(data))
-			dropReply = requests.Add(1) == 1
+			submitted = requests.Add(1)
 		}
 		capture := httptest.NewRecorder()
 		router.ServeHTTP(capture, r)
-		if dropReply && capture.Code == http.StatusOK {
+		if submitted == 1 && capture.Code == http.StatusOK {
 			// Trigger a transport failure only after the real queue committed.
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {
@@ -218,6 +218,11 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 				return
 			}
 			t.Error(err)
+		}
+		if submitted == 2 && capture.Code == http.StatusOK {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": strings.Repeat("0", 64), "status": "pending"})
+			return
 		}
 		for key, values := range capture.Header() {
 			w.Header()[key] = values
@@ -237,6 +242,9 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("expected one platform request, got %d", got)
 	}
+	if err := runCLI(relay...); err == nil {
+		t.Fatal("the relay accepted a receipt for a different delivery")
+	}
 	if err := runCLI(relay...); err != nil {
 		t.Fatal(err)
 	}
@@ -245,8 +253,8 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 	}
 
 	// then
-	if requests.Load() != 2 {
-		t.Fatalf("expected one replay and no request after checkpoint, got %d", requests.Load())
+	if requests.Load() != 3 {
+		t.Fatalf("expected two replays and no request after checkpoint, got %d", requests.Load())
 	}
 	var sentText string
 	channel := &stubPushChannel{stubChannel: stubChannel{botinteraction.ChannelDingTalk},
@@ -323,7 +331,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 		archived.SentAt == nil || !archived.SentAt.Equal(*sent.SentAt) || archived.ReceiptSource != sent.ReceiptSource {
 		t.Fatalf("retention did not preserve a redacted delivery receipt: %+v", archived)
 	}
-	if processed, err := service.ProcessOne(ctx); processed || err != nil || requests.Load() != 2 {
+	if processed, err := service.ProcessOne(ctx); processed || err != nil || requests.Load() != 3 {
 		t.Fatalf("read-only audit created outbound work: processed=%t, posts=%d, err=%v", processed, requests.Load(), err)
 	}
 	if len(channel.targets) != 1 || channel.targets[0] != recipient ||

@@ -7418,6 +7418,14 @@ bash e2e/mantis/postgres-schema.sh --notification-relay
 
 真实企业会话的送达仍需将线上任务事件、平台回执和对应会话记录关联后确认。OpenSpec 2.3 继续开放。
 
+## Hub 通知回执坐标与事件页复验
+
+真实 SQLite Hub 与 PostgreSQL 16 TLS Hub 各产生一条待审核事件。隔离的执行平台出站队列首次入队提交后断开 HTTP，第二次返回 HTTP 200 和其他投递 ID，第三次返回原回执。前两次失败保留水位，第三次后重跑不再提交。共三次请求，只保留一条投递。受控钉钉通道只处理一次。原游标只读查询覆盖待发送、渠道回执和归档。
+
+CLI 竞态测试覆盖重复事件游标和不一致的页末游标，两类坏页均在任何入队前拒绝。修改前同一夹具分别复现错回执推进水位、坏页提交第一条通知。GitHub Actions 平台门禁通过独立的 `Mantis Hub notification relay` 作业运行 `bash e2e/mantis/postgres-schema.sh --notification-relay`，使用隔离数据库和受控通道。企业会话的真实业务通知仍待验收，OpenSpec 2.3 继续开放。
+
+上一提交 `cea5e760` 的 [平台门禁](https://github.com/bingocatlion/agent-task/actions/runs/47704830733) 和 [Windows 安装验收](https://github.com/bingocatlion/agent-task/actions/runs/47704830668) 均通过。
+
 ## PostgreSQL 领单候选与签发合并复验
 
 2026-12-06（北京时间）。PostgreSQL 16.15 TLS `verify-full`、SQL 057。持有项目行锁后，同一语句完成选择并锁定候选、签发租约、递增游标、发布事件、上报活动和读回现行检查点。只有签发成功才产生事件和在线写入。加密回执在同一事务提交。

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"mantis.local/mantis/hub"
@@ -42,6 +44,22 @@ type hubNoticePayload struct {
 	Cursor  int64  `json:"cursor"`
 	Kind    string `json:"kind"`
 	Status  string `json:"status"`
+}
+
+type hubNoticeReceipt struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+}
+
+func (b hubNoticeBinding) checkReceipt(cursor int64, receipt hubNoticeReceipt) error {
+	// The platform hashes these event coordinates to deduplicate its outbox.
+	key := strings.Join([]string{"hub_event", strings.TrimSpace(b.PlatformProject), b.Bot, b.Source, b.Project,
+		strconv.FormatInt(cursor, 10)}, "\x00")
+	expected := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	if receipt.ID != expected || receipt.Status == "" {
+		return fmt.Errorf("notification receipt does not match event %d and its destination", cursor)
+	}
+	return nil
 }
 
 func notificationRelayCommand(ctx context.Context, args []string) error {
@@ -81,6 +99,13 @@ func notificationRelayCommand(ctx context.Context, args []string) error {
 		var receipt json.RawMessage
 		if err := callLoopForge(ctx, botClient, http.MethodGet, binding.platformPath()+"&"+params.Encode(), nil, http.StatusOK, &receipt); err != nil {
 			return fmt.Errorf("event %d notification receipt: %w", cursor, err)
+		}
+		var coordinates hubNoticeReceipt
+		if err := json.Unmarshal(receipt, &coordinates); err != nil {
+			return err
+		}
+		if err := binding.checkReceipt(cursor, coordinates); err != nil {
+			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(receipt)
 	}
@@ -138,32 +163,32 @@ func relayHubNotificationPage(ctx context.Context, hubClient, platform apiClient
 	if err := hubClient.call(ctx, http.MethodGet, path, nil, &page); err != nil {
 		return after, err
 	}
-	target := binding.platformPath()
 	cursor := after
 	for _, event := range page.Items {
 		if event.Cursor <= cursor {
 			return after, errors.New("Hub event cursor is not increasing")
 		}
 		cursor = event.Cursor
+	}
+	if page.Next != cursor {
+		return after, errors.New("Hub returned an inconsistent event page")
+	}
+	// Validate the whole page before accepting any external side effect.
+	target := binding.platformPath()
+	for _, event := range page.Items {
 		switch {
 		case event.Kind == "task_handoff" && event.Status == "review",
 			event.Kind == "lease_expired" && (event.Status == "todo" || event.Status == "blocked"),
 			event.Kind == "registration_pending" && event.Status == "pending":
-			var receipt struct {
-				ID     string `json:"id"`
-				Status string `json:"status"`
-			}
+			var receipt hubNoticeReceipt
 			input := hubNoticePayload{Source: binding.Source, Project: binding.Project, Cursor: event.Cursor, Kind: event.Kind, Status: event.Status}
 			if err := callLoopForge(ctx, platform, http.MethodPost, target, input, http.StatusOK, &receipt); err != nil {
 				return after, fmt.Errorf("event %d notification receipt: %w", event.Cursor, err)
 			}
-			if receipt.ID == "" || receipt.Status == "" {
-				return after, fmt.Errorf("event %d returned an incomplete notification receipt", event.Cursor)
+			if err := binding.checkReceipt(event.Cursor, receipt); err != nil {
+				return after, err
 			}
 		}
-	}
-	if page.Next != cursor {
-		return after, errors.New("Hub returned an inconsistent event page")
 	}
 	return cursor, nil
 }

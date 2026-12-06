@@ -92,14 +92,18 @@ func TestMongoProgressNoteAndRenewalAreAtomic(t *testing.T) {
 	}
 }
 
-// missingWorkerReceiptReplies lets a worker reach the receipt lookup after a rejected commit.
-func missingWorkerReceiptReplies() []bson.D {
+// workerReceiptAuthorityReplies supplies the Worker checks for a fresh read-only recovery snapshot.
+func workerReceiptAuthorityReplies() []bson.D {
 	authority := runtimeReadReplies("", "both")
 	return append(authority[:3:3],
 		findTasksReply(projectCollection, projectState{ID: keyForProject(claimProject), UnblockOn: "done", LeaseClock: claimTime}),
 		findTasksReply(credentialCollection, bson.M{"expires_at": claimTime.Add(time.Hour)}),
-		findTasksReply(receiptCollection), mongoWriteAccepted(),
 	)
+}
+
+// missingWorkerReceiptReplies lets a worker reach the receipt lookup after a rejected commit.
+func missingWorkerReceiptReplies() []bson.D {
+	return append(workerReceiptAuthorityReplies(), findTasksReply(receiptCollection), mongoWriteAccepted())
 }
 
 func assertReadOnlyWorkerReceiptLookup(t *testing.T, commands []event.CommandStartedEvent, start int) {

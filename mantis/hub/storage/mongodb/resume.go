@@ -39,7 +39,8 @@ func (s *Store) PrepareResumeWithReceipt(ctx context.Context, in storage.TaskRec
 	}
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskResume)
 	bearer := storage.TaskRecoveryPrefix + rand.Text()
-	out, err := runTenantMutation(ctx, s, keyForProject(in.ProjectKey), "prepare-resume", func(ctx context.Context) (storage.TaskRecoveryTicket, error) {
+	scope := keyForProject(in.ProjectKey)
+	prepare := func(ctx context.Context, recoveryOnly bool) (storage.TaskRecoveryTicket, error) {
 		actor, project, expiry, err := s.fenceWorkerProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return storage.TaskRecoveryTicket{}, err
@@ -48,11 +49,20 @@ func (s *Store) PrepareResumeWithReceipt(ctx context.Context, in storage.TaskRec
 			func(prior storage.TaskRecoveryTicket) (bool, error) {
 				return s.currentRecoveryTicket(ctx, in, project, actor.ID, prior.Token)
 			}, func() (storage.TaskRecoveryTicket, error) {
+				if recoveryOnly {
+					return storage.TaskRecoveryTicket{}, errMutationReceiptUnconfirmed
+				}
 				return s.issueRecoveryTicket(ctx, in, project, actor.ID, bearer, expiry)
 			})
+	}
+	if in.RequestID != "" {
+		return runTenantMutationWithReceipt(ctx, s, scope, in.RequestID, prepare)
+	}
+	out, err := runTenantMutation(ctx, s, scope, "prepare-resume", func(ctx context.Context) (storage.TaskRecoveryTicket, error) {
+		return prepare(ctx, false)
 	})
 	var domain *storage.TaskClaimError
-	if in.RequestID == "" && errors.As(err, &domain) && domain.Code == "COMMIT_UNKNOWN" {
+	if errors.As(err, &domain) && domain.Code == "COMMIT_UNKNOWN" {
 		return storage.TaskRecoveryTicket{}, fault("COMMIT_UNKNOWN", "The recovery ticket could not be confirmed. Request a new ticket.")
 	}
 	return out, err
@@ -126,7 +136,7 @@ func (s *Store) Resume(ctx context.Context, in storage.TaskAccess, bearer string
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskResume)
 	digest := digestCredential(bearer)
 	replacement := storage.ResumeTaskToken(bearer)
-	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), digest, func(ctx context.Context) (*storage.TaskLease, error) {
+	return runTenantMutationWithReceipt(ctx, s, keyForProject(in.ProjectKey), digest, func(ctx context.Context, recoveryOnly bool) (*storage.TaskLease, error) {
 		actor, project, _, err := s.fenceWorkerProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return nil, err
@@ -136,9 +146,12 @@ func (s *Store) Resume(ctx context.Context, in storage.TaskAccess, bearer string
 			return nil, err
 		}
 		recovery := task.Recovery
-		if task.Runner != nil || !heldBy(task.Value, actor.ID, project.LeaseClock) || recovery == nil || recovery.Agent != actor.ID ||
-			!recovery.Expires.After(project.LeaseClock) ||
-			subtle.ConstantTimeCompare([]byte(recovery.Digest), []byte(digest)) != 1 {
+		matches := recovery != nil && subtle.ConstantTimeCompare([]byte(recovery.Digest), []byte(digest)) == 1
+		if recoveryOnly && (!matches || recovery.Result == nil) {
+			return nil, errMutationReceiptUnconfirmed
+		}
+		if !matches || task.Runner != nil || !heldBy(task.Value, actor.ID, project.LeaseClock) || recovery.Agent != actor.ID ||
+			!recovery.Expires.After(project.LeaseClock) {
 			return nil, leaseLost()
 		}
 		epoch, err := s.recoveryGrantEpoch(ctx, project.ID, actor.ID)

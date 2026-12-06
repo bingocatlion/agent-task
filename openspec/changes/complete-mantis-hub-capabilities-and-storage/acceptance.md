@@ -6975,3 +6975,19 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 原领单、交接续领与审核遇到提交前拒绝且查不到回执时，保留 `COMMIT_UNKNOWN`。定向单元测试检查恢复只读权限和回执。原有批准用例继续核对通过状态、项目事件、回执与 OpenSpec 回写意图在同一事务生效。此轮保持 MongoDB 目录版本 030。
 
 同一 Hub 二进制在四库本地合同各通过 7 项。二进制 SHA-256 为 `03a65d40687bf4de65a0d18060b69ddc5734e699e962bb2d75a2790c6021f32e`。Mantis Hub 197 项 Go 竞态用例通过。跨主机拓扑和托管 CI 仓库门禁继续验收。
+
+## MongoDB 恢复票据签发与兑换断连复验
+
+2026-12-06（北京时间）。MongoDB 8.0.32，同机三成员 TLS 副本集，BSON 030。两个独立 MongoDB 客户端模拟两个 Hub。故障注入区分事务已提交但应答丢失，以及提交前拒绝。
+
+| 场景 | 复验结果 |
+| --- | --- |
+| 原签发已提交，对端随后写入检查点 | 原请求恢复同一张加密票据和到期时间，保留较新的检查点。 |
+| 原签发已提交，对端签发替代票据 | 原请求返回 `LEASE_LOST`，替代票据可按自己的请求 ID 重放。 |
+| 原兑换已提交，对端用新租约写入检查点 | 从原兑换记录恢复同一份新租约。旧租约不能再写检查点，现有代次仅推进一次。 |
+| 原兑换已提交，对端撤销 Agent | 原调用返回 `UNAUTHORIZED`，无租约凭证。 |
+| 签发与兑换分别在提交前被拒绝 | 两次均保留 `COMMIT_UNKNOWN`，未提交状态及项目事件保持原样。随后显式重试，各产生一条事件。 |
+
+签发回执使用原任务、Agent、凭证及申请时的租约代次。兑换在任务内持久化无明文凭证的响应，读取时核对当前权限、票据摘要、授权代次、有效期及旋转后的租约。无请求 ID 的旧签发入口沿用原调用合同。证据见 `TestMongoLiveReconciliation/recovery_tickets_survive_commit_reply_loss` 和 `TestMongoRecoveryRotatesLeaseAndReplaysOnce`。
+
+同一 Hub 二进制在四库本地合同各通过 7 项，合计 28 项，0 失败、0 跳过。SHA-256 为 `7eeded3539b259723a4261752b94ab3c3f1ee2a2bde82e943c39dfd97e20a801`。197 项 Hub Go 竞态用例通过。ScyllaDB 另复验 `TestLiveScyllaTenantRecoveryPreparationChecksCurrentTicketAfterReplyLoss`。

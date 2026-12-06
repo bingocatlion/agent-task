@@ -52,9 +52,12 @@ func TestMongoRecoveryRotatesLeaseAndReplaysOnce(t *testing.T) {
 	}
 	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "injected unknown commit"},
 		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-	store, _ = mockTaskStore(t, append(claimFenceReplies(), findTasksReply(taskCollection, row), epoch, ok, ok, ok, ok, unknown)...)
+	rejected := append(claimFenceReplies(), findTasksReply(taskCollection, row), epoch, ok, ok, ok, ok, unknown)
+	readback := append(workerReceiptAuthorityReplies(), findTasksReply(taskCollection, row), ok)
+	store, writes = mockTaskStore(t, append(append(rejected, ok), readback...)...)
 	lost, err := store.Resume(t.Context(), lease.TaskAccess, ticket.Token)
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	assertReadOnlyWorkerReceiptLookup(t, *writes, len(rejected))
 	if lost != nil {
 		t.Fatal("returned an unconfirmed rotated lease")
 	}

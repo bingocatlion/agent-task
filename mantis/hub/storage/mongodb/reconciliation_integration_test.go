@@ -96,6 +96,10 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		verifyMongoLeaseReviewReceipts(t, writer, reader)
 	})
 
+	t.Run("recovery tickets survive commit reply loss", func(t *testing.T) {
+		verifyMongoRecoveryReceiptReadback(t, writer, reader)
+	})
+
 	t.Run("writeback recovers its committed proof", func(t *testing.T) {
 		verifyMongoWritebackReconciliation(t, writer, reader)
 	})

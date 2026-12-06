@@ -362,7 +362,7 @@ jobs:
           cache-dependency-path: mantis/go.sum
       - name: Run the complete Hub race suite
         working-directory: mantis
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout=20m ./...
   mantis-storage-required:
     name: Mantis storage required
     if: always()

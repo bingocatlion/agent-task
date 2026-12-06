@@ -13,6 +13,7 @@
 - [ ] 1.5 定义真库环境、版本和证据格式。CI 标记引擎、拓扑、完成数、失败数与跳过数。发布门禁拒绝缺库和全跳过。
   - 仓库公开后在 GitHub 托管 Runner 重跑 `6803ce4a` 的平台工作流，四个真库作业均进入执行。ScyllaDB 已上传报告，按对应提交和运行 ID 复核为 7 项通过、0 失败、0 跳过。见 [公开仓库回归记录](https://github.com/bingocatlion/agent-task/actions/runs/47662126070/attempts/2)。
   - 托管 SQLite 作业的完整 Go 竞态阶段耗尽 10 分钟，未运行 HTTP 合同。将全量竞态拆成独立必过作业，四库合同仍各有 10 分钟。独立存储门禁汇总证据，整个平台发布继续要求所有原有作业通过。见 [托管存储门禁复验](acceptance.md#托管存储门禁复验)。
+  - 拆分后四库真库作业通过，下载的五份报告共 35 项通过、0 失败、0 跳过。独立竞态触发 Go 默认 10 分钟上限，调整后待重跑。见 [托管四库工作流](https://github.com/bingocatlion/agent-task/actions/runs/47663965791)。
   - 发布门禁汇总四库基础报告和 MongoDB 认证与多数派恢复报告，核对实际副本集探测、主节点重选、少数派拒写及恢复后原请求只生效一次。两份 MongoDB 报告需来自同一构建和独立夹具。见 [认证与多数派恢复发布门禁](acceptance.md#mongodb-认证与多数派恢复发布门禁)。
   - SQLite、PostgreSQL TLS、MongoDB 8.0.32 三成员 TLS 和 ScyllaDB 2025.1.17 单节点已接入 `platform-required`。门禁要求同一运行的四份报告，校验逐库引擎、拓扑、版本和七项用例。本机四库各 7 通过、0 失败、0 跳过，缺库及异常报告被拒。GitHub 托管运行仍待验收。见 [四库真库合同](acceptance.md#四库真库合同与-scylladb-知识版本)。
   - 本地修复 PostgreSQL 缺迁移时的启动审计用例，以两库同构建重新通过报告门禁。见 [入口与合同复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
@@ -162,6 +163,7 @@
   - SQLite、PostgreSQL 和 MongoDB 的清单确认与冲突报告持久化后丢失应答时，按当前 Owner 授权、原确认 ID 和原报告摘要取回回执。提交前失败保留待回写项。见 [清单回写提交对账](acceptance.md#清单回写提交对账)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
+  - 平台运行通知和原会话通知在入队事务内用数据库时间写入创建及到期时间。人工重试复用数据库时间，保留原创建时间。固定数据库时钟复验入队即能领取，MySQL 八个并发认领只获得一个租约。见 [运行通知出站时间复验](acceptance.md#运行通知出站时间复验)。
   - PostgreSQL 真库核对审核状态、项目事件和清单回写队列。恢复旧审核回执时保留新版审核，已通过的 OpenSpec 任务只生成一条对应版本的回写队列记录。见 [PostgreSQL 审核断连复验](acceptance.md#postgresql-审核断连复验)。
   - PostgreSQL 单项和批量建单在同一提交保存任务、依赖、事件和回执。提交前中断没有任务或事件；取消后的原请求保留显式重试入口。见 [PostgreSQL 建单断连复验](acceptance.md#postgresql-建单断连复验)。
   - PostgreSQL 激活回执与 Owner、写栅栏同事务提交。回迁封存绑定持久回执与已冻结源，SQLite 从仍持有写栅栏的原库核对原封存后独占接写。见 [SQLite 与 PostgreSQL 切换断连复验](acceptance.md#sqlite-与-postgresql-切换断连复验)。

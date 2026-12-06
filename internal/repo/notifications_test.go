@@ -313,3 +313,50 @@ func TestClaimNotificationUsesDatabaseTime(t *testing.T) {
 		t.Fatalf("lease not reclaimed at database expiry: %v (%v)", second, err)
 	}
 }
+
+func TestRunNotificationQueueUsesDatabaseTimeForEnqueueAndRetry(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	now := time.Date(2025, time.January, 2, 3, 4, 5, 789000000, time.UTC)
+	advance := pinDBClock(t, now.UnixMicro())
+	bot, run := notificationFixture(t, store, "run-due-clock")
+	if err := store.RecordBotChatOrigin(domain.BotChatOrigin{
+		ConfigID: bot.ID, ProjectID: bot.ProjectID, RunID: run.ID, ConversationID: "source-chat",
+		ChatType: "group", ChatID: "source-group",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	items, err := store.NotificationDeliveries(bot.ProjectID)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("expected workflow and chat-origin notifications: %d (%v)", len(items), err)
+	}
+	for _, item := range items {
+		if !item.CreatedAt.Equal(now) || !item.NextAttemptAt.Equal(now) {
+			t.Errorf("notification for %q used host time: created %v, due %v, want %v", item.TargetID, item.CreatedAt, item.NextAttemptAt, now)
+		}
+	}
+	first, err := store.ClaimNotification("db-clock-initial")
+	if err != nil || first == nil {
+		t.Fatalf("notification was not claimable at its database enqueue time: %v", err)
+	}
+	if err := store.FinishNotification(*first, "failed", "fixture", now); err != nil {
+		t.Fatal(err)
+	}
+	advance(time.Minute.Microseconds())
+	if err := store.RetryNotification(first.ProjectID, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	var retry domain.NotificationDelivery
+	if err := store.DB.Where("id = ?", first.ID).Take(&retry).Error; err != nil {
+		t.Fatal(err)
+	}
+	if retry.Status != "pending" || !retry.CreatedAt.Equal(now) || !retry.NextAttemptAt.Equal(now.Add(time.Minute)) {
+		t.Fatalf("retry did not preserve creation and use the current database time: %+v", retry)
+	}
+}

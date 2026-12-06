@@ -537,14 +537,26 @@ func (r *NotificationsRepo) FinishNotification(item domain.NotificationDelivery,
 	return r.DB.Model(&domain.NotificationDelivery{}).Where("id = ? AND status = ? AND lease_token = ?", item.ID, "sending", item.LeaseToken).Updates(updates).Error
 }
 func (r *NotificationsRepo) RetryNotification(projectID, id string) error {
-	result := r.DB.Model(&domain.NotificationDelivery{}).Where("id = ? AND project_id = ? AND (content_source IS NULL OR content_source NOT IN ('invalid', 'purged')) AND status IN ?", id, projectID, []string{"failed", "awaiting_authorization", "target_unavailable", "send_unknown"}).Updates(map[string]any{"status": "pending", "attempts": 0, "next_attempt_at": time.Now().UTC(), "last_error": "", "send_key": "", "delivery_generation": gorm.Expr("delivery_generation + 1"), "send_started_at_us": 0})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		nowUS, err := r.dbNowUS(tx)
+		if err != nil {
+			return err
+		}
+		result := tx.Model(&domain.NotificationDelivery{}).
+			Where("id = ? AND project_id = ? AND (content_source IS NULL OR content_source NOT IN ('invalid', 'purged')) AND status IN ?",
+				id, projectID, []string{"failed", "awaiting_authorization", "target_unavailable", "send_unknown"}).
+			Updates(map[string]any{
+				"status": "pending", "attempts": 0, "next_attempt_at": time.UnixMicro(nowUS).UTC(), "last_error": "",
+				"send_key": "", "delivery_generation": gorm.Expr("delivery_generation + 1"), "send_started_at_us": 0,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
 }
 
 // enqueueRunNotifications shares the run write transaction and freezes rendered content.
@@ -725,9 +737,7 @@ func (r *NotificationsRepo) enqueueOriginNotification(tx *gorm.DB, run domain.Ru
 	}
 	item.ID = hexSHA256(key)
 	item.Content, item.ContentSource, item.Status = content, source, "pending"
-	item.CreatedAt = time.Now().UTC()
-	item.NextAttemptAt = item.CreatedAt
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&item).Error
+	return r.insertQueuedNotification(tx, item)
 }
 
 // runNotificationBindings selects the bindings evaluated for one node of a run.
@@ -836,7 +846,15 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 			item.ReportModel = domain.DefaultNotificationReportModel
 		}
 	}
-	item.CreatedAt = time.Now().UTC()
+	return r.insertQueuedNotification(tx, item)
+}
+
+func (r *NotificationsRepo) insertQueuedNotification(tx *gorm.DB, item domain.NotificationDelivery) error {
+	nowUS, err := r.dbNowUS(tx)
+	if err != nil {
+		return err
+	}
+	item.CreatedAt = time.UnixMicro(nowUS).UTC()
 	item.NextAttemptAt = item.CreatedAt
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&item).Error
 }

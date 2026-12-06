@@ -219,17 +219,23 @@ func (s *Store) UpdateDispatch(ctx context.Context, actor Actor, in DispatchUpda
 	if in.Status != "running" && in.Status != "succeeded" && in.Status != "failed" && in.Status != "cancelled" && in.Status != "unresolved" {
 		return Dispatch{}, fault("VALIDATION", "Unrecognized dispatch status.")
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (Dispatch, error) {
+	ref := RunnerDispatchRef{Project: in.Project, RequestID: in.RequestID}
+	terminal := (Dispatch{Status: in.Status}).Terminal()
+	if terminal {
+		in.Result = strings.ReplaceAll(in.Result, "\x00", "")
+	}
+	result, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (Dispatch, error) {
 		now := s.now().UnixMilli()
 		if err := requireActive(ctx, tx, actor, now); err != nil {
 			return Dispatch{}, err
 		}
-		d, err := getDispatch(ctx, tx, in.Project, in.RequestID)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && d.AgentID != actor.ID) {
-			return Dispatch{}, fault("NOT_FOUND", "Dispatch not found for this Agent.")
-		}
+		d, err := readWorkerDispatch(ctx, tx, actor, ref)
 		if err != nil {
 			return Dispatch{}, err
+		}
+		if terminal && d.Status == in.Status && d.RunID == in.RunID {
+			original, _, err := readRunnerTerminalReceipt(ctx, tx, ref, d, in)
+			return original, err
 		}
 		keyed := d.KeyedCreation()
 		if keyed && d.CancelRequested {
@@ -276,11 +282,48 @@ func (s *Store) UpdateDispatch(ctx context.Context, actor Actor, in DispatchUpda
 		}
 		err = sqlite.UpdateRunnerStatus(ctx, tx, in.Project, in.RequestID, in.Status, in.RunID)
 		d.Status, d.RunID = in.Status, in.RunID
-		if err == nil && keyed && d.Terminal() {
-			err = sqlite.CompleteRunnerOutbox(ctx, tx, in.Project, in.RequestID)
+		if err != nil || !terminal {
+			return d.Dispatch, err
 		}
-		return d.Dispatch, err
+		if keyed {
+			if err := sqlite.CompleteRunnerOutbox(ctx, tx, in.Project, in.RequestID); err != nil {
+				return Dispatch{}, err
+			}
+		}
+		return d.Dispatch, saveRunnerTerminalReceipt(ctx, tx, ref, d.Dispatch, in)
 	})
+	if err == nil || !terminal || ctx.Err() != nil || PublicFault(err).Code != "COMMIT_UNKNOWN" {
+		return result, err
+	}
+	return s.reconcileWorkerTerminalDispatch(ctx, actor, ref, in, err)
+}
+
+func readWorkerDispatch(ctx context.Context, tx *sql.Tx, actor Actor, ref RunnerDispatchRef) (storedDispatch, error) {
+	d, err := getDispatch(ctx, tx, ref.Project, ref.RequestID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && d.AgentID != actor.ID) {
+		return storedDispatch{}, fault("NOT_FOUND", "Dispatch not found for this Agent.")
+	}
+	return d, err
+}
+
+func (s *Store) reconcileWorkerTerminalDispatch(ctx context.Context, actor Actor, ref RunnerDispatchRef,
+	in DispatchUpdate, uncertain error,
+) (Dispatch, error) {
+	original, err := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (Dispatch, error) {
+		d, err := readWorkerDispatch(ctx, tx, actor, ref)
+		if err != nil || !d.Terminal() {
+			return Dispatch{}, uncertain
+		}
+		result, found, err := readRunnerTerminalReceipt(ctx, tx, ref, d, in)
+		if !found {
+			return Dispatch{}, uncertain
+		}
+		return result, err
+	})
+	if err != nil && PublicFault(err).Code != "CONFLICT" {
+		return Dispatch{}, uncertain
+	}
+	return original, err
 }
 
 func requireDispatchLease(ctx context.Context, tx *sql.Tx, dispatch storedDispatch, now int64) error {

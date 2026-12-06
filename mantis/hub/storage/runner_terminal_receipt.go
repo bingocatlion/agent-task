@@ -18,7 +18,8 @@ func RunnerTerminalReceiptKey(project, request string) CommandKey {
 // dispatch coordinates. A null response preserves a digest from a store that
 // only retained the evidence, and uses the current terminal dispatch view.
 func RestoreRunnerTerminalReceipt(current Dispatch, receipt Receipt) (Dispatch, error) {
-	if !current.Terminal() || !current.KeyedCreation() || receipt.CredentialFingerprint != "" ||
+	legacy := current.Key == "" || strings.HasPrefix(current.Key, "d_")
+	if !current.Terminal() || (!legacy && !current.KeyedCreation()) || receipt.CredentialFingerprint != "" ||
 		!ValidSHA256(receipt.Fingerprint) || receipt.Fingerprint != strings.ToLower(receipt.Fingerprint) {
 		return Dispatch{}, errors.New("invalid Runner terminal evidence receipt")
 	}

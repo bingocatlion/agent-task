@@ -61,11 +61,10 @@ func (s *Store) BeginRegistration(ctx context.Context, in BeginRegistrationInput
 	if err := validateRegistrationInput(in); err != nil {
 		return RegistrationReference{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (RegistrationReference, error) {
+	record := func(tx *sql.Tx, receipts storage.ReceiptWriter) (RegistrationReference, error) {
 		now := s.now().UnixMilli()
 		proofDigest := hash(in.Proof)
 		var key storage.CommandKey
-		writer := sqlite.Receipts(tx)
 		if in.RequestID != "" {
 			invitationDigest := hash(in.Code)
 			project, err := sqlite.RegistrationInvitationProject(ctx, tx, invitationDigest)
@@ -76,7 +75,7 @@ func (s *Store) BeginRegistration(ctx context.Context, in BeginRegistrationInput
 				return RegistrationReference{}, err
 			}
 			key = storage.RegistrationSubmissionKey(project, invitationDigest, in.RequestID)
-			prior, found, err := writer.Find(ctx, key)
+			prior, found, err := receipts.Find(ctx, key)
 			if err != nil {
 				return RegistrationReference{}, err
 			}
@@ -101,9 +100,10 @@ func (s *Store) BeginRegistration(ctx context.Context, in BeginRegistrationInput
 		if err != nil {
 			return RegistrationReference{}, err
 		}
-		err = writer.Save(ctx, key, storage.Receipt{Fingerprint: hash(in.Name), CredentialFingerprint: proofDigest, Body: body})
+		err = receipts.Save(ctx, key, storage.Receipt{Fingerprint: hash(in.Name), CredentialFingerprint: proofDigest, Body: body})
 		return ref, err
-	})
+	}
+	return runSQLiteReceiptCommand(ctx, s.db, in.RequestID, record, record)
 }
 
 // validateRegistrationInput preserves identical validation across Hub backends.
@@ -202,18 +202,14 @@ func (s *Store) ClaimRegistration(ctx context.Context, in ClaimRegistrationInput
 	if err := validateRegistrationClaim(in); err != nil {
 		return IssuedAgent{}, err
 	}
-	out, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (IssuedAgent, error) {
-		row, err := sqlite.ReadRegistrationByProof(ctx, tx, in.ID, hash(in.Proof))
-		if errors.Is(err, sql.ErrNoRows) {
-			return IssuedAgent{}, fault("UNAUTHORIZED", "Registration proof is invalid.")
-		}
+	record := func(tx *sql.Tx, receipts storage.ReceiptWriter) (IssuedAgent, error) {
+		item, err := readRegistrationClaim(ctx, tx, in)
 		if err != nil {
 			return IssuedAgent{}, err
 		}
 		now := s.now().UnixMilli()
-		item := runtimeRegistration(row)
 		if item.State == registrationClaimed && in.RequestID != "" && now < item.Expires.UnixMilli() {
-			return replayRegistrationClaim(ctx, tx, item, in, now)
+			return replayRegistrationClaim(ctx, tx, item, in, now, receipts)
 		}
 		if registrationIsExpired(item, now) {
 			_, err = setRegistrationState(ctx, tx, item, registrationExpired, now)
@@ -240,7 +236,22 @@ func (s *Store) ClaimRegistration(ctx context.Context, in ClaimRegistrationInput
 		if err != nil {
 			return IssuedAgent{}, err
 		}
-		return agent, sqlite.Receipts(tx).Save(ctx, key, receipt)
+		return agent, receipts.Save(ctx, key, receipt)
+	}
+	out, err := runSQLiteReceiptCommand(ctx, s.db, in.RequestID, record, func(tx *sql.Tx, receipts storage.ReceiptWriter) (IssuedAgent, error) {
+		item, err := readRegistrationClaim(ctx, tx, in)
+		if err != nil {
+			return IssuedAgent{}, err
+		}
+		if item.State != registrationClaimed {
+			// This snapshot cannot confirm the claim.
+			return IssuedAgent{}, sql.ErrNoRows
+		}
+		now := s.now().UnixMilli()
+		if now >= item.Expires.UnixMilli() {
+			return IssuedAgent{}, registrationUnavailable()
+		}
+		return replayRegistrationClaim(ctx, tx, item, in, now, receipts)
 	})
 	if err != nil {
 		return IssuedAgent{}, err
@@ -258,9 +269,20 @@ func validateRegistrationClaim(in ClaimRegistrationInput) error {
 	return validateOptionalCommandRequestID(in.RequestID)
 }
 
-func replayRegistrationClaim(ctx context.Context, tx *sql.Tx, item AgentRegistration, in ClaimRegistrationInput, now int64) (IssuedAgent, error) {
+func readRegistrationClaim(ctx context.Context, tx *sql.Tx, in ClaimRegistrationInput) (AgentRegistration, error) {
+	row, err := sqlite.ReadRegistrationByProof(ctx, tx, in.ID, hash(in.Proof))
+	if errors.Is(err, sql.ErrNoRows) {
+		return AgentRegistration{}, fault("UNAUTHORIZED", "Registration proof is invalid.")
+	}
+	if err != nil {
+		return AgentRegistration{}, err
+	}
+	return runtimeRegistration(row), nil
+}
+
+func replayRegistrationClaim(ctx context.Context, tx *sql.Tx, item AgentRegistration, in ClaimRegistrationInput, now int64, receipts storage.ReceiptWriter) (IssuedAgent, error) {
 	key := storage.RegistrationClaimReceiptKey(item.Project, item.ID, in.RequestID)
-	receipt, found, err := sqlite.Receipts(tx).Find(ctx, key)
+	receipt, found, err := receipts.Find(ctx, key)
 	if err != nil {
 		return IssuedAgent{}, err
 	}

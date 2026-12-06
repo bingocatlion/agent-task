@@ -34,14 +34,28 @@ func commandTx[T any](ctx context.Context, db *sql.DB, requestID string, run fun
 func runKeyedReceiptCommand[T any](ctx context.Context, s *Store, actor Actor, requestID string,
 	record func(*sql.Tx, storage.ReceiptWriter) (T, error),
 ) (T, error) {
-	result, err := commandTx(ctx, s.db, requestID, func(tx *sql.Tx) (T, error) {
-		return record(tx, sqlite.Receipts(tx))
+	return runSQLiteReceiptCommand(ctx, s.db, requestID, record, func(tx *sql.Tx, receipts storage.ReceiptWriter) (T, error) {
+		if err := s.authorizeReadIdentity(ctx, tx, actor); err != nil {
+			var zero T
+			return zero, err
+		}
+		return record(tx, receipts)
+	})
+}
+
+// runSQLiteReceiptCommand reconciles a lost commit reply using a fresh read-only
+// snapshot. Readback must authorize the request and validate the saved receipt.
+func runSQLiteReceiptCommand[T any](ctx context.Context, db *sql.DB, requestID string,
+	write, readback func(*sql.Tx, storage.ReceiptWriter) (T, error),
+) (T, error) {
+	result, err := commandTx(ctx, db, requestID, func(tx *sql.Tx) (T, error) {
+		return write(tx, sqlite.Receipts(tx))
 	})
 	if requestID == "" || err == nil || ctx.Err() != nil || PublicFault(err).Code != "COMMIT_UNKNOWN" {
 		return result, err
 	}
-	recovered, readErr := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (T, error) {
-		return record(tx, requiredCommandReceipt{receipts: sqlite.Receipts(tx), unknown: err})
+	recovered, readErr := inTxOptions(ctx, db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (T, error) {
+		return readback(tx, requiredCommandReceipt{receipts: sqlite.Receipts(tx), unknown: err})
 	})
 	if readErr == nil {
 		return recovered, nil

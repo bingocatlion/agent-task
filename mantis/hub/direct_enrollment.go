@@ -24,7 +24,7 @@ func (s *Store) enrollWithReceipt(ctx context.Context, in EnrollInput) (IssuedAg
 	command := storage.RuntimeDirectEnrollment{RuntimeEnrollmentUse: storage.RuntimeEnrollmentUse{
 		Name: in.Name, Code: in.Code, Proof: in.Proof,
 	}, RequestID: in.RequestID}
-	out, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (storage.RuntimeRegistrationCredential, error) {
+	record := func(tx *sql.Tx, receipts storage.ReceiptWriter) (storage.RuntimeRegistrationCredential, error) {
 		now := s.now().UnixMilli()
 		project, scope, used, err := sqlite.ReadDirectEnrollment(ctx, tx, hash(in.Code), now)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -33,7 +33,7 @@ func (s *Store) enrollWithReceipt(ctx context.Context, in EnrollInput) (IssuedAg
 		if err != nil {
 			return storage.RuntimeRegistrationCredential{}, err
 		}
-		return command.Record(ctx, project, scope, sqlite.Receipts(tx), func(issued storage.RuntimeRegistrationCredential, digest string) (bool, error) {
+		return command.Record(ctx, project, scope, receipts, func(issued storage.RuntimeRegistrationCredential, digest string) (bool, error) {
 			if !used {
 				return false, nil
 			}
@@ -55,7 +55,8 @@ func (s *Store) enrollWithReceipt(ctx context.Context, in EnrollInput) (IssuedAg
 				Token: agent.Token, Expires: agent.Expires,
 			}, nil
 		})
-	})
+	}
+	out, err := runSQLiteReceiptCommand(ctx, s.db, in.RequestID, record, record)
 	if err != nil {
 		return IssuedAgent{}, err
 	}

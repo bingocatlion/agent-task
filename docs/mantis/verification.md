@@ -1326,6 +1326,8 @@ SQLite 与 PostgreSQL TLS 的 Hub 进程各提交一次任务送审。平台端�
 
 [OpenSpec 通知验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#hub-通知事件游标与投递回执)
 
+团队部署增加 PostgreSQL TLS Hub 到真实 MySQL 8.4.13 队列的联调。两个执行平台实例使用独立连接池。首个实例已提交入队时丢失应答，第二个实例取回原回执并在租约到期后接手发送。最终只有一条投递和一次受控通道调用。托管作业同时覆盖 MySQL 队列和 SQLite 队列。 [MySQL 执行平台通知接力](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mysql-执行平台通知接力)
+
 ## PostgreSQL 领单候选与签发
 
 真库验收使用两个 PostgreSQL TLS 连接池。候选选择与租约签发合并后，带请求 ID 的指定领单由 7 次数据库驱动调用降至 6 次。等待项目锁的另一实例能取回原租约、检查点和原回执。驱动调用数由 `TestPostgresTaskClaims_AuthorityAndReceiptsAcrossTwoPools` 在 `e2e/mantis/postgres-schema.sh` 中复验。

@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -21,10 +23,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
+
 	"agentflow/internal/botinteraction"
+	"agentflow/internal/credcrypt"
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
+	"agentflow/internal/tracker"
 )
 
 func TestHubNotificationRelay_RecoversFromReceiptLoss_AcrossRealHTTPServices(t *testing.T) {
@@ -33,24 +41,40 @@ func TestHubNotificationRelay_RecoversFromReceiptLoss_AcrossRealHTTPServices(t *
 		t.Skip("set MANTIS_TEST_HUB_BINARY to a built Hub CLI to run the service integration")
 	}
 	t.Run("SQLite", func(t *testing.T) {
-		testHubNotificationRelay(t, binary, "sqlite", "")
+		testHubNotificationRelay(t, binary, "sqlite", "", "")
 	})
-	if dsn := os.Getenv("MANTIS_TEST_HUB_RELAY_POSTGRES_DSN"); dsn != "" {
-		t.Run("PostgreSQL", func(t *testing.T) {
-			u, err := url.Parse(dsn)
-			if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") ||
-				!strings.HasPrefix(u.Path, "/mantis_test_") || u.Query().Get("sslmode") != "verify-full" {
-				t.Fatal("PostgreSQL relay fixture must use a fresh mantis_test_* database with sslmode=verify-full")
-			}
-			testHubNotificationRelay(t, binary, "postgres", dsn)
+	postgresDSN := os.Getenv("MANTIS_TEST_HUB_RELAY_POSTGRES_DSN")
+	mysqlDSN := os.Getenv("MANTIS_TEST_HUB_RELAY_MYSQL_DSN")
+	if postgresDSN == "" {
+		if mysqlDSN != "" {
+			t.Fatal("the MySQL platform fixture also requires a PostgreSQL TLS Hub fixture")
+		}
+		return
+	}
+	u, err := url.Parse(postgresDSN)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") ||
+		!strings.HasPrefix(u.Path, "/mantis_test_") || u.Query().Get("sslmode") != "verify-full" {
+		t.Fatal("PostgreSQL relay fixture must use a fresh mantis_test_* database with sslmode=verify-full")
+	}
+	t.Run("PostgreSQL", func(t *testing.T) {
+		testHubNotificationRelay(t, binary, "postgres", postgresDSN, "")
+	})
+	if mysqlDSN != "" {
+		t.Run("PostgreSQLHubMySQLPlatform", func(t *testing.T) {
+			testHubNotificationRelay(t, binary, "postgres", postgresDSN, mysqlDSN)
 		})
 	}
 }
 
-func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
+func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string) {
 	t.Helper()
 	// given
-	const ownerToken = "synthetic-hub-owner-token-for-notification-integration"
+	ownerToken := "synthetic-hub-owner-token-for-notification-integration"
+	tenant := "notification-fixture"
+	if mysqlDSN != "" {
+		ownerToken += "-mysql"
+		tenant = "notification-mysql-fixture"
+	}
 	const platformToken = "synthetic-platform-notification-token"
 	t.Setenv("MANTIS_OWNER_TOKEN", ownerToken)
 	t.Setenv("MANTIS_TOKEN", ownerToken)
@@ -60,7 +84,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 	t.Setenv("MANTIS_DB_DRIVER", driver)
 	t.Setenv("MANTIS_POSTGRES_DSN", dsn)
 	t.Setenv("MANTIS_POSTGRES_SCHEMA_MODE", "auto")
-	t.Setenv("MANTIS_TENANT_ID", "notification-fixture")
+	t.Setenv("MANTIS_TENANT_ID", tenant)
 	dir := t.TempDir()
 	t.Setenv("MANTIS_CONTENT_KEY_FILE", "")
 	t.Setenv("MANTIS_GRAPH_BLOB_DIR", "")
@@ -158,7 +182,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 	post(agent.Token, "/tasks/handoff", map[string]any{"project": "demo", "task_id": claim.ID, "claim_token": claim.ClaimToken,
 		"lease_generation": claim.LeaseGeneration, "to_status": "review", "note": "private handoff fixture", "request_id": "relay-demo"}, nil)
 
-	store, platform := dispatchTestPlatform(t)
+	store, peer, primaryHandler, peerHandler := hubRelayPlatformFixture(t, mysqlDSN)
 	project, ok := store.Project("platform")
 	if !ok || project.OwnerID == 0 {
 		t.Fatal("test platform project is missing")
@@ -192,7 +216,6 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 	if err := store.SaveNotificationBot(bot, ""); err != nil {
 		t.Fatal(err)
 	}
-	router := platform("notification-relay-integration")
 	var requests atomic.Int32
 	var eventCursor atomic.Int64
 	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +232,11 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 			submitted = requests.Add(1)
 		}
 		capture := httptest.NewRecorder()
-		router.ServeHTTP(capture, r)
+		handler := peerHandler
+		if submitted == 1 {
+			handler = primaryHandler
+		}
+		handler.ServeHTTP(capture, r)
 		if submitted == 1 && capture.Code == http.StatusOK {
 			// Trigger a transport failure only after the real queue committed.
 			conn, _, err := w.(http.Hijacker).Hijack()
@@ -262,7 +289,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 		onPush:  func(msg botinteraction.OutboundMessage) { sentText = msg.Text }}
 	service := notification.New(store)
 	service.Interactions.RegisterChannel(channel)
-	receipts, err := store.NotificationDeliveries(project.ID)
+	receipts, err := peer.NotificationDeliveries(project.ID)
 	if err != nil || len(receipts) != 1 || receipts[0].Status != "pending" {
 		t.Fatalf("expected one queued delivery after relay restart: %+v (%v)", receipts, err)
 	}
@@ -307,12 +334,12 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 		Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 		t.Fatal(err)
 	}
-	service = notification.New(store)
+	service = notification.New(peer)
 	service.Interactions.RegisterChannel(channel)
 	if processed, err := service.ProcessOne(ctx); !processed || err != nil {
 		t.Fatalf("process: %v (%v)", processed, err)
 	}
-	receipts, err = store.NotificationDeliveries(project.ID)
+	receipts, err = peer.NotificationDeliveries(project.ID)
 	if err != nil || len(receipts) != 1 || receipts[0].ID != queued.ID || receipts[0].Status != "sent" ||
 		receipts[0].Attempts != 2 || receipts[0].SentAt == nil || receipts[0].ReceiptSource != "platform" {
 		t.Fatalf("unexpected deliveries: %+v (%v)", receipts, err)
@@ -340,4 +367,62 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn string) {
 	}
 	t.Logf("cursor %d: same delivery read as pending, sent with controlled DingTalk message ID, and archived; one push",
 		eventCursor.Load())
+}
+
+// The second server opens its own database pool on the team deployment path.
+func hubRelayPlatformFixture(t *testing.T, dsn string) (primary, peer *repo.Store, primaryHandler, peerHandler http.Handler) {
+	t.Helper()
+	if dsn == "" {
+		store, handler := dispatchTestPlatform(t)
+		return store, store, handler("notification-relay-primary"), handler("notification-relay-peer")
+	}
+
+	config, err := mysql.ParseDSN(dsn)
+	if err != nil || config.Net != "tcp" || !strings.HasPrefix(config.Addr, "127.0.0.1:") ||
+		config.DBName != "mantis_test_notification_relay" {
+		t.Fatal("MySQL relay fixture requires an isolated loopback mantis_test_notification_relay database")
+	}
+	raw, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatal("open MySQL fixture connection")
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	var version string
+	var tables int
+	if err := raw.QueryRowContext(t.Context(), `SELECT VERSION(),
+		(SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE())`).Scan(&version, &tables); err != nil ||
+		tables != 0 || !strings.HasPrefix(version, "8.4.") {
+		t.Fatalf("expected empty MySQL 8.4 fixture, version %q, tables %d", version, tables)
+	}
+	t.Logf("execution database MySQL %s", version)
+
+	keyring, err := credcrypt.Parse("test:" + base64.StdEncoding.EncodeToString([]byte("agentflow-test-credential-key-32")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() *repo.Store {
+		t.Helper()
+		store, err := repo.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { store.Close() })
+		store.SetCredentialKeyring(keyring)
+		return store
+	}
+	primary, peer = open(), open()
+	const ownerID = 1
+	if err := primary.PutUser(domain.User{ID: ownerID, LoginName: "relay-fixture-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := primary.PutProject(domain.Project{ID: "platform", Key: "RELAY", Name: "Notification relay fixture", OwnerID: ownerID}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	handler := func(store *repo.Store, instance string) http.Handler {
+		eng := engine.New(store, runtime.NewManager(t.TempDir()))
+		eng.ConfigureExecution(instance, instance, 30*time.Second, false)
+		return New(store, eng, tracker.NewService(), "", "")
+	}
+	return primary, peer, handler(primary, "notification-relay-primary"), handler(peer, "notification-relay-peer")
 }

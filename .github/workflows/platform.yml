@@ -424,6 +424,19 @@ jobs:
     name: Mantis Hub notification relay
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+        env:
+          MYSQL_ROOT_PASSWORD: fixture-root-only
+          MYSQL_DATABASE: mantis_test_notification_relay
+          MYSQL_USER: mantis_fixture
+          MYSQL_PASSWORD: fixture-password-only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping --protocol=tcp --host=127.0.0.1 --silent"
+          --health-interval=5s --health-timeout=3s --health-retries=15
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v6
@@ -442,7 +455,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql-16 postgresql-client-16
           echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
-      - name: Verify and replay notification receipts against SQLite and PostgreSQL TLS
+      - name: Verify notification receipts with SQLite, PostgreSQL TLS and MySQL
+        env:
+          MANTIS_TEST_HUB_RELAY_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
         run: bash e2e/mantis/postgres-schema.sh --notification-relay
   platform-required:
     # Stable check name for branch protection. An admin marks this required

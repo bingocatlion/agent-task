@@ -7426,6 +7426,14 @@ CLI 竞态测试覆盖重复事件游标和不一致的页末游标，两类坏�
 
 上一提交 `cea5e760` 的 [平台门禁](https://github.com/bingocatlion/agent-task/actions/runs/47704830733) 和 [Windows 安装验收](https://github.com/bingocatlion/agent-task/actions/runs/47704830668) 均通过。
 
+## MySQL 执行平台通知接力
+
+PostgreSQL 16.15 TLS Hub 实际导入任务、领单和送审。两个执行平台 HTTP 实例使用独立连接池连接到隔离的 MySQL 8.4.13 库，第一个实例提交入队后丢失应答，第二个实例先返回错回执，再返回原投递。中继只有取得正确回执后才推进水位。三次入队请求保留一条投递。
+
+首个工作进程读取机器人配置失败后保留未开始发送的租约。租约到期后由另一连接池上的工作进程接手，受控钉钉通道收到一次推送。通过原事件游标读回待发送、渠道消息 ID、发送时间和归档后的脱敏回执。SQLite 与 PostgreSQL 两个原有 Hub 场景和通知竞态用例同时通过。
+
+GitHub Actions 的通知作业使用固定镜像摘要的 MySQL 服务，每次创建独立的空库。执行 `e2e/mantis/postgres-schema.sh --notification-relay` 可复验；设置 `MANTIS_TEST_HUB_RELAY_MYSQL_DSN` 时只接受本地回环上的空 `mantis_test_notification_relay` 库。企业会话的真实业务送达仍待验收，OpenSpec 2.3 继续开放。
+
 ## PostgreSQL 领单候选与签发合并复验
 
 2026-12-06（北京时间）。PostgreSQL 16.15 TLS `verify-full`、SQL 057。持有项目行锁后，同一语句完成选择并锁定候选、签发租约、递增游标、发布事件、上报活动和读回现行检查点。只有签发成功才产生事件和在线写入。加密回执在同一事务提交。

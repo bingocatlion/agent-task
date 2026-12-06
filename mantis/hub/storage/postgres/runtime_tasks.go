@@ -85,21 +85,53 @@ func (s *Schema) ReadRuntimeTask(ctx context.Context, in storage.TaskAccess) (st
 	// The task, notes and dependencies share an MVCC snapshot. Keep the
 	// credential/grant locks, without waiting on the project's writer lock.
 	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
-		_, expiry, err := authorizedRuntimeReader(ctx, tx, in.ProjectKey, in.Credential)
-		if err != nil {
+		if err := authorizeTaskReadSnapshot(ctx, tx, in); err != nil {
 			return err
 		}
-		var now time.Time
-		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
-			return err
-		}
-		if !expiry.After(now) {
-			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
-		}
+		var err error
 		out, err = readTaskInTx(ctx, tx, in)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return storage.RuntimeTask{}, err
+	}
+	return out, nil
+}
+
+// The credential and grant are locked in order in the task's repeatable-read
+// snapshot. Check the clock after waiting for both locks.
+const taskReadAuthorizationSQL = `WITH task_read_credential(id,expires_at,channel,project_id,permission_policy,is_owner) AS MATERIALIZED (
+	SELECT ` + lockedAgentCredentialColumns + `,EXISTS (
+		SELECT 1 FROM mantis.runtime_owners o
+		WHERE (o.tenant_id,o.agent_id,o.token_id)=(t.tenant_id,t.agent_id,t.token_id)
+	)` + lockedAgentCredentialSource + `
+), reader AS MATERIALIZED (
+	SELECT c.*,EXISTS (
+		SELECT 1 FROM mantis.project_grants g
+		WHERE g.tenant_id=$1 AND g.project_id=c.project_id AND g.agent_id=c.id
+			AND g.enabled AND NOT g.is_owner AND NOT c.is_owner FOR SHARE OF g
+	) AS has_grant FROM task_read_credential c
+)
+SELECT project_id,channel,permission_policy,is_owner,has_grant,expires_at>clock_timestamp() FROM reader`
+
+func authorizeTaskReadSnapshot(ctx context.Context, tx pgx.Tx, in storage.TaskAccess) error {
+	var project, channel, policy string
+	var owner, hasGrant, active bool
+	err := tx.QueryRow(ctx, taskReadAuthorizationSQL, in.Tenant, credentialDigest(in.Credential)).
+		Scan(&project, &channel, &policy, &owner, &hasGrant, &active)
+	if err := checkLockedAgentCredential(ctx, err, channel, policy, project, false); err != nil {
+		return err
+	}
+	if !owner && !hasGrant {
+		return claimFault("UNAUTHORIZED", "An active project grant is required.")
+	}
+	if !owner && project != in.Project {
+		return claimFault("FORBIDDEN", "Project access denied.")
+	}
+	if !active {
+		return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	return nil
 }
 
 const readRuntimeTaskSQL = `SELECT ` + runtimeTaskColumns + ` FROM mantis.tasks t WHERE ` + taskPointPredicate

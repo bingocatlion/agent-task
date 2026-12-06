@@ -8,6 +8,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -66,14 +67,56 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		EXECUTE FUNCTION mantis.fixture_hold_revoke();`); err != nil {
 		t.Fatal(err)
 	}
-	t.Run("task detail fetches its projections in one batch", func(t *testing.T) {
-		before := tracer.count.Load()
-		detail, err := traced.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
-		if err != nil || detail.ID != "revocation-race-task" || detail.Status != "todo" {
-			t.Fatalf("unexpected authorized task detail: %v", err)
+
+	t.Run("task detail authorizes its snapshot in one statement", func(t *testing.T) {
+		for _, token := range []string{bearer, owner} {
+			before := tracer.count.Load()
+			detail, err := traced.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: token})
+			if err != nil || detail.ID != "revocation-race-task" || detail.Status != "todo" {
+				t.Fatalf("unexpected authorized task detail: %v", err)
+			}
+			if calls := tracer.count.Load() - before; calls != 4 {
+				t.Fatalf("task detail dispatched %d SQL calls or batches, expected four", calls)
+			}
 		}
-		if calls := tracer.count.Load() - before; calls != 7 {
-			t.Fatalf("task detail dispatched %d SQL calls or batches, expected seven", calls)
+	})
+
+	t.Run("task detail checks expiry after waiting for the grant", func(t *testing.T) {
+		var expires time.Time
+		if err := db.QueryRow(ctx, `UPDATE mantis.agent_tokens SET expires_at=clock_timestamp()+interval '2 seconds'
+			WHERE tenant_id=$1 AND token_hash=$2 RETURNING expires_at`, key.Tenant, credentialDigest(bearer)).Scan(&expires); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := db.Exec(ctx, `UPDATE mantis.agent_tokens SET expires_at=clock_timestamp()+interval '1 hour'
+				WHERE tenant_id=$1 AND token_hash=$2`, key.Tenant, credentialDigest(bearer)); err != nil {
+				t.Error(err)
+			}
+		})
+		held, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = held.Rollback(context.Background()) }()
+		if _, err := held.Exec(ctx, `SELECT 1 FROM mantis.project_grants
+			WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3 FOR UPDATE`, key.Tenant, key.Project, agent); err != nil {
+			t.Fatal(err)
+		}
+		pending := make(chan error, 1)
+		go func() {
+			_, err := traced.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
+			pending <- err
+		}()
+		waitForPostgresLock(t, ctx, a.pool, "WITH task_read_credential%")
+		if _, err := held.Exec(ctx, "SELECT pg_sleep(GREATEST(EXTRACT(EPOCH FROM $1::timestamptz-clock_timestamp()),0))", expires); err != nil {
+			t.Fatal(err)
+		}
+		if err := held.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var fault *storage.TaskClaimError
+		if err := <-pending; !errors.As(err, &fault) || fault.Code != "UNAUTHORIZED" {
+			t.Fatalf("expired credential obtained task details after waiting for its grant: %v", err)
 		}
 	})
 	barrier, err := db.Begin(ctx)
@@ -95,6 +138,13 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		claim <- err
 	}()
 	waitForPostgresLock(t, ctx, a.pool, "%SELECT a.id,t.expires_at%")
+
+	read := make(chan error, 1)
+	go func() {
+		_, err := b.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
+		read <- err
+	}()
+	waitForPostgresLock(t, ctx, a.pool, "WITH task_read_credential%")
 	if err := barrier.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +154,10 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 	var fault *storage.TaskClaimError
 	if err := <-claim; !errors.As(err, &fault) || fault.Code != "UNAUTHORIZED" {
 		t.Fatalf("stale command after revocation = %v", err)
+	}
+
+	if err := <-read; !errors.As(err, &fault) || fault.Code != "UNAUTHORIZED" {
+		t.Fatalf("stale read after revocation = %v", err)
 	}
 	var state string
 	var businessEvents, revokeEvents int

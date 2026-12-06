@@ -199,11 +199,15 @@ func lockClaimActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, dige
 	return agent, expiry, nil
 }
 
-const lockAgentCredentialSQL = `SELECT a.id,t.expires_at,t.channel,COALESCE(t.project_id,a.home_project,''),t.permission_policy
-		FROM mantis.agent_tokens t JOIN mantis.agents a ON a.tenant_id=t.tenant_id AND a.id=t.agent_id
+const lockedAgentCredentialColumns = `a.id,t.expires_at,t.channel,COALESCE(t.project_id,a.home_project,''),t.permission_policy`
+
+const lockedAgentCredentialSource = ` FROM mantis.agent_tokens t
+		JOIN mantis.agents a ON a.tenant_id=t.tenant_id AND a.id=t.agent_id
 		WHERE t.tenant_id=$1 AND t.token_hash=$2 AND t.revoked_at IS NULL AND a.disabled_at IS NULL
 			AND t.expires_at>clock_timestamp()
 		FOR SHARE OF t,a`
+
+const lockAgentCredentialSQL = `SELECT ` + lockedAgentCredentialColumns + lockedAgentCredentialSource
 
 func lockAgentCredential(ctx context.Context, tx pgx.Tx, tenant, digest string, authenticationOnly bool) (string, string, string, time.Time, error) {
 	var agent, project, channel, policy string

@@ -16,12 +16,23 @@ var returnDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 // SealReturn checks the frozen source again before making its writer fence permanent.
 func (s *Schema) SealReturn(ctx context.Context, stage storage.ReturnStage, witness string,
 	project func(storage.ReturnImage) (string, error)) (storage.CutoverStage, error) {
+	return s.sealReturnOn(ctx, s.pool, stage, witness, project)
+}
+
+func (s *Schema) sealReturnOn(ctx context.Context, writer transactionStarter, stage storage.ReturnStage, witness string,
+	project func(storage.ReturnImage) (string, error)) (storage.CutoverStage, error) {
 	if stage.Phase != "return-staged" || len(stage.Deferred) != 0 || !sqliteReturnID.MatchString(stage.TargetID) ||
 		!returnDigest.MatchString(stage.SourceSHA256) || !returnDigest.MatchString(stage.TargetSHA256) || !returnDigest.MatchString(witness) {
 		return storage.CutoverStage{}, errors.New("the SQLite target must be fully staged and audited before sealing the PostgreSQL source")
 	}
+	checkDestination := func(seal *storage.ReturnSeal) error {
+		if !seal.Matches(stage, witness) {
+			return errors.New("the PostgreSQL return epoch is sealed for a different SQLite destination")
+		}
+		return nil
+	}
 	var out storage.CutoverStage
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLock); err != nil {
 			return err
 		}
@@ -30,8 +41,8 @@ func (s *Schema) SealReturn(ctx context.Context, stage storage.ReturnStage, witn
 			return err
 		}
 		if current.ReturnSeal != nil {
-			if !current.ReturnSeal.Matches(stage, witness) {
-				return errors.New("the PostgreSQL return epoch is sealed for a different SQLite destination")
+			if err := checkDestination(current.ReturnSeal); err != nil {
+				return err
 			}
 			out = current
 			return nil
@@ -62,7 +73,17 @@ func (s *Schema) SealReturn(ctx context.Context, stage storage.ReturnStage, witn
 		out, err = readCutoverTarget(ctx, tx, version)
 		return err
 	})
-	return out, cutoverDatabaseError(keyedCommandError(stage.PostgresReturn.CutoverID, err))
+	out, err = recoverTaskCommandReceipt(ctx, s.pool, stage.PostgresReturn.CutoverID, out, err, func(tx pgx.Tx) (storage.CutoverStage, error) {
+		current, _, err := s.originalReturn(ctx, tx, stage.PostgresReturn)
+		if err != nil {
+			return current, err
+		}
+		if current.ReturnSeal == nil {
+			return current, errUnknownTaskCommit
+		}
+		return current, checkDestination(current.ReturnSeal)
+	})
+	return out, cutoverDatabaseError(err)
 }
 
 func recordReturnSeal(ctx context.Context, tx pgx.Tx, seal storage.ReturnSeal) error {

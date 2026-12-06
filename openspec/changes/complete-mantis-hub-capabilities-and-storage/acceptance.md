@@ -7364,3 +7364,18 @@ PostgreSQL 16.15、TLS `verify-full`、SQL 057。两个独立连接池在 pgx �
 复验入口为 `e2e/mantis/postgres-schema.sh`。其中 `TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools/task_creation_survives_commit_reply_loss` 包含五项故障用例。OpenSpec 2.2 和 2.3 继续跟踪其余领域写入及真实投递回执。
 
 PostgreSQL TLS 安装、升级和双向切换通过。六项真实 Runner、199 项 Hub Go 竞态用例通过。SQLite 和 PostgreSQL 各通过七项真实数据库 HTTP 合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `500a981f46e76182fca46f2c2e63301b0389c745b46ac370e97cdaf32468a174`。
+
+## SQLite 与 PostgreSQL 切换断连复验
+
+在 PostgreSQL 16.15、TLS `verify-full`、SQL 057 和 SQLite 3.51.2、SQL 059 上复验。使用真实 SQLite 冻结文件向 PostgreSQL 暂存，原 SQLite 文件以自己的见证封存。随后从实际写入过的 PostgreSQL 回迁到另一份 SQLite 文件。两个 PostgreSQL 连接池在 pgx 提交边界注入故障。
+
+| 场景 | 真库结果 |
+| --- | --- |
+| PostgreSQL 激活提交前中断 | 返回 `COMMIT_UNKNOWN`。目标保持暂存状态，第二连接池的物理写入被栅栏拒绝。 |
+| PostgreSQL 激活已提交，应答丢失 | 修复前返回 `COMMIT_UNKNOWN`。修复后确认原 SQLite 封存时间和 PostgreSQL 激活回执。第二连接池在回读前已可写入，源 SQLite 封存保留。 |
+| PostgreSQL 回迁封存提交前中断 | 返回 `COMMIT_UNKNOWN`，没有持久封存。原 PostgreSQL 保持冻结，暂存 SQLite 也拒绝写入。 |
+| PostgreSQL 回迁封存已提交，应答丢失 | 修复前返回 `COMMIT_UNKNOWN`。修复后从原库核对 SQLite 目标、摘要和见证。不同见证被拒，原 PostgreSQL 无法解冻。SQLite 使用该回执激活后可写。 |
+
+复验入口为 `e2e/mantis/postgres-schema.sh`。新增真库用例 `TestPostgresSQLiteCutoverReconcilesAuthority` 检查上述状态。OpenSpec 2.2 和 2.3 继续跟踪其余切换路径及真实投递。
+
+PostgreSQL TLS 安装、升级、双向切换及 6 项真实 Runner 回归通过。Hub Go 竞态用例 199 项通过。SQLite 和 PostgreSQL 各通过七项真实数据库 HTTP 合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `e66882bc7e97683b9ad50b6eea4224a105a400f7bafe64671af4208163c055e9`。

@@ -3900,6 +3900,15 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       fixtureAdmin('clear-fixture-mongo-activation-insert')
     }
     assert.deepEqual(lanes(target), {open: 0, sealed: 0, receipt: false})
+    if (onlyReturnSeal && !previous) {
+      execFileSync('go', ['test', '-race', '-tags=mongodb_return_integration', '-count=1',
+        '-timeout=90s', '-run', '^TestMongoReturnActivationRecoversMajorityCommit$', '-v', './hub/storage/mongodb'], {
+        cwd: join(root, 'mantis'),
+        env: {...target, MANTIS_OWNER_TOKEN: owner, MANTIS_TEST_MONGO_RETURN_READY: JSON.stringify(readyReports[winner]),
+          MANTIS_TEST_MONGO_RETURN_SEAL: JSON.stringify(sealed.return_seal)},
+        stdio: 'inherit', timeout: 180_000,
+      })
+    }
     const operations = await Promise.all([runTransfer(activate(winner), target), runTransfer(activate(winner), target)])
     const successful = operations.find(outcome => outcome.status === 0)
     assert.ok(successful, JSON.stringify(operations))

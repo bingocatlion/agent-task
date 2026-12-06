@@ -7842,6 +7842,18 @@ PostgreSQL TLS Go 与 CLI 全套夹具通过。Mantis 全量 Go、构建、vet�
 
 提交 `925b0cf0` 的托管校验、端到端及 Windows 安装通过。Windows 安装回执核对 SQL 059 首启、SQL 009 自动升级、原生 WebView、数据保留、重启与损坏账本拒绝。 [托管校验](https://github.com/bingocatlion/agent-task/actions/runs/47695977016) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47695977095) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47695977148)
 
+## MongoDB 回迁接写断连复验
+
+2026-12-07。PostgreSQL 16.15 TLS、SQL 057 与 MongoDB 8.0.32 同机三成员 TLS、BSON 030。真实 PostgreSQL 源先冻结并只向一个物理 MongoDB 目标签发封存证明。定向夹具在已暂存目标的接写事务注入两种提交故障。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| MongoDB 在提交前返回不确定结果 | 原调用保留 `COMMIT_UNKNOWN`。另一连接只读确认无接写回执，打开的写栅栏数量为零。 |
+| MongoDB 提交后丢失应答 | 修复前原调用返回 `COMMIT_UNKNOWN`。修复后以多数派读取原物理目标的接写回执，核对原封存证明，返回已提交的写代次。回读前另一连接已写入新项目。 |
+| 复验原坐标及源库 | 两个 CLI 请求取回原回执。目标写代次为 5，9 条写栅栏开放，原建单回执可取回。PostgreSQL 源与恢复的 MongoDB 副本保持停写，恢复副本的 9 条栅栏维持关闭。 |
+
+真实驱动的定向竞态测试和三成员切主后的 MongoDB 存储合同均通过，合同为 7 通过、0 失败、0 跳过。Hub SHA-256 为 `41f61da7d374123680b1b3cceb3bb935a02a75db06ea8f28bc342e64ef2bd817`。GitHub Actions 的 MongoDB 存储作业运行此夹具。使用 `MANTIS_MONGO_RETURN_SEAL_ONLY=1` 执行 `e2e/mantis/postgres-schema.sh --mongodb-stage` 可在本地复验。跨主机故障域和容量继续由 6.5 跟踪。
+
 ## MongoDB 回迁封存断连复验
 
 2026-12-07（北京时间）。PostgreSQL 16.15、TLS 1.3、SQL 057，使用两个独立连接池。在真实封存事务提交后丢失应答时，旧实现返回 `COMMIT_UNKNOWN`，此时对端已经读到原封存回执。

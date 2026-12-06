@@ -133,9 +133,31 @@ func (s *Store) ActivatePostgresReturnTarget(ctx context.Context, expected stora
 	if err != nil {
 		return empty, err
 	}
-	return runTransaction(ctx, s.db.Client(), wanted.ReturnID, func(ctx context.Context) (storage.MongoReturnActivation, error) {
+	out, err := runTransaction(ctx, s.db.Client(), wanted.ReturnID, func(ctx context.Context) (storage.MongoReturnActivation, error) {
 		return s.commitMongoReturnActivation(ctx, plans, ready, seal)
 	})
+	return s.recoverMongoReturnActivation(ctx, wanted, seal, out, err)
+}
+
+// The activation receipt commits with the write fences. A majority read of
+// that receipt can confirm the original result after the staged data changes.
+func (s *Store) recoverMongoReturnActivation(ctx context.Context, wanted storage.MongoReturnReservation, seal storage.ReturnSeal,
+	out storage.MongoReturnActivation, err error) (storage.MongoReturnActivation, error) {
+	var uncertain *storage.TaskClaimError
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return out, err
+	}
+	readCtx, cancel := context.WithTimeout(ctx, taskTransactionTimeout)
+	defer cancel()
+	physicalID, readErr := s.freezeSourceID(readCtx)
+	if readErr != nil || physicalID != wanted.TargetID {
+		return out, err
+	}
+	active, readErr := s.readMongoReturnActivation(readCtx)
+	if readErr != nil || active == nil {
+		return out, err
+	}
+	return reconcileMongoReturnActivation(*active, wanted, seal)
 }
 
 func reconcileMongoReturnActivation(active storage.MongoReturnActivation, expected storage.MongoReturnReservation, seal storage.ReturnSeal) (storage.MongoReturnActivation, error) {

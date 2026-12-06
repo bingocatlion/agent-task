@@ -325,6 +325,8 @@ jobs:
           dpkg-deb --extract "$download" "$mongo_dir"
           go -C mantis build -trimpath -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
           bash e2e/mantis/postgres-schema.sh --mongodb-stage "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
+          MANTIS_MONGO_RETURN_SEAL_ONLY=1 MANTIS_CONTRACT_REPORT= \
+            bash e2e/mantis/postgres-schema.sh --mongodb-stage "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
           MANTIS_MONGO_AUTH_QUORUM=1 MANTIS_CONTRACT_REPORT="$RUNNER_TEMP/mantis-mongodb-auth-quorum-storage-contract.json" \
             node e2e/mantis/mongodb-tls-fault.mjs "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
       - name: Verify MongoDB authentication and majority-recovery evidence

@@ -1352,6 +1352,10 @@ Codex、Claude Code 和已登录的 Cursor CLI 分别通过 HTTP 和 stdio。每
 
 [OpenSpec 源库切换验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-源库写入权切换断连复验)
 
+## MongoDB 回迁接写断连
+
+PostgreSQL 封存后，MongoDB 目标接写失去提交应答时按原封存证明和物理目标回读多数派接写回执。真实双库夹具复验提交前中断保持停写，提交后应答丢失可返回原确认，另一连接的新写入已生效。 [MongoDB 接写断连复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-回迁接写断连复验)
+
 ## SQLite 回迁目标暂存与激活断连
 
 在 PostgreSQL TLS 到 SQLite WAL 的实际回迁中，向目标库注入暂存和激活的提交应答丢失。暂存验证目标 ID、源与目标摘要及受保护数据。激活验证原封存、当前接写代次和本机见证。已提交的激活可恢复并重放原回执。另一连接仅在激活后能写入，已封存的 PostgreSQL 始终拒绝写入。

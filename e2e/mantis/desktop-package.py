@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """Verify installed macOS release bundles, migration history and restart safety."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import base64
 import hashlib
 import json
@@ -45,7 +45,7 @@ def temporary_keychain_item(data):
 
 
 def read_ledger(db):
-    with sqlite3.connect(db) as connection:
+    with closing(sqlite3.connect(db)) as connection:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         migrations = connection.execute(
             "SELECT version, filename, sha256, origin, recorded_at FROM schema_migrations ORDER BY version"
@@ -68,7 +68,7 @@ def seed_sql9(path):
     os.close(fd)
     dump = (HUB / "testdata/sqlite-v9/rows.sql").read_text()
     scripts = [script.read_text() for script in MIGRATIONS[:SQL9]]
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         # The capture lists some child rows ahead of their parents.
         connection.executescript(
             "PRAGMA foreign_keys=ON;\nBEGIN;\nPRAGMA defer_foreign_keys=ON;\n" + "\n".join(scripts) + "\n"
@@ -183,7 +183,7 @@ def verify(application, root):
             stop(process)
 
         # The sidecar executes this same command at desktop startup.
-        with sqlite3.connect(db) as connection:
+        with closing(sqlite3.connect(db)) as connection, connection:
             connection.execute("UPDATE schema_migrations SET sha256=? WHERE version=1", ("0" * 64,))
         for command in ("db-status", "init"):
             rejected = subprocess.run([sidecar, command, "-db", db], env=isolated,

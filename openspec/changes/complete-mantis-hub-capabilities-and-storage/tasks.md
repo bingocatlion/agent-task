@@ -757,7 +757,7 @@
   - 独立包本轮复验到 SQLite SQL 058。macOS arm64、Linux arm64 和 Linux amd64 均验证空库、SQL 009 升级、重启和损坏账本拒绝。见 [SQL 058 安装与启动审计](acceptance.md#sqlite-sql-058-安装与启动审计复验)。
   - macOS arm64 Tauri SQL 058 的只读 DMG 安装完成首启、旧库升级、Keychain 迁移和重启。实际 Release WebView 选中迁移后的项目。见 [SQL 058 安装与启动审计](acceptance.md#sqlite-sql-058-安装与启动审计复验)。
   - 本机验证默认 MUI 入口的首次安装、兼容界面登录与退出、真实沙箱脚本产物、人工审批及继续执行。GitHub 托管竞态改用并行分组，保留整个平台发布门禁。见 [公开仓库发布检查复验](acceptance.md#公开仓库发布检查复验)。
-  - 固定四种后端 150 个迁移资产的换行字节，Windows x64 sidecar 交叉构建通过。已接入 Windows 托管 NSIS 安装与升级验收，等待原生运行报告。见 [Windows 安装验收与迁移文件字节](acceptance.md#windows-安装验收与迁移文件字节)。
+  - 固定四种后端 150 个迁移资产的换行字节，Windows x64 sidecar 交叉构建通过。Windows 托管已验证原生 WebView 和 SQL 009 到 059 升级。修正测试退出时的文件占用，待新版工作流上传完整报告。见 [Windows 安装验收与迁移文件字节](acceptance.md#windows-安装验收与迁移文件字节)。
   - [数据库支持范围](../../../docs/mantis/architecture.md#支持范围与升级路径)已列出每个引擎的部署用途、真库证据和仍需满足的发布条件。跨主机容量及托管四库门禁继续跟踪。
 
 ## 9 原架构的验收追踪

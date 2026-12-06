@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """Install the Windows release and exercise its native WebView and SQLite Hub."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import base64
 import hashlib
 import json
@@ -27,6 +27,7 @@ SQL9 = fixture["SQL9"]
 # parent and only accept a loopback listener owned by that child.
 FIND_HUB = r"""
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $deadline = [DateTime]::UtcNow.AddSeconds(45)
 $parent = [int]$env:MANTIS_FIXTURE_APP_PID
 while ([DateTime]::UtcNow -lt $deadline) {
@@ -127,7 +128,7 @@ def verify(installer, root):
         assert api(base, token, "/projects/baseline/tasks") == tasks
         assert any(project["id"] == "desktop-windows-proof" for project in api(base, token, "/projects"))
 
-    with sqlite3.connect(db) as connection:
+    with closing(sqlite3.connect(db)) as connection, connection:
         connection.execute("UPDATE schema_migrations SET sha256=? WHERE version=1", ("0" * 64,))
     damaged = read_ledger(db)
     for operation in ("db-status", "init"):
@@ -161,4 +162,6 @@ if __name__ == "__main__":
         sys.exit("Usage: python e2e/mantis/desktop-windows.py <Tauri NSIS setup.exe> (Windows)")
     installer = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="mantis-windows-install-") as scratch:
-        print(json.dumps(verify(installer, Path(scratch).resolve()), indent=2))
+        report = verify(installer, Path(scratch).resolve())
+    report["fixture_cleanup"] = True
+    print(json.dumps(report, indent=2))

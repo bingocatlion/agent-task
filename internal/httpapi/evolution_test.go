@@ -72,6 +72,12 @@ func newEvoTestEnv(t *testing.T) *evoTestEnv {
 				}
 			}
 		}
+		// Replay status can be terminal before its scheduler releases the workspace.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := e.Drain(ctx); err != nil {
+			t.Errorf("drain evolution replay workers: %v", err)
+		}
 	})
 	return &evoTestEnv{store: s, engine: e, h: h, router: g, user: user, agent: agent, wf: stored}
 }

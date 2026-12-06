@@ -35,9 +35,19 @@ func OpenTenants(ctx context.Context, cfg Config) (*TenantStore, error) {
 }
 
 func (db *cqlCatalog) readHead(ctx context.Context, tenant string) (tenantHead, error) {
+	return db.readHeadAt(ctx, tenant, gocql.LocalSerial)
+}
+
+// readHeadHint is used only to propose a root for admission. The caller must
+// confirm it with readHead after acquiring protection and before using it.
+func (db *cqlCatalog) readHeadHint(ctx context.Context, tenant string) (tenantHead, error) {
+	return db.readHeadAt(ctx, tenant, gocql.LocalQuorum)
+}
+
+func (db *cqlCatalog) readHeadAt(ctx context.Context, tenant string, consistency gocql.Consistency) (tenantHead, error) {
 	statement := `SELECT revision, storage_epoch, root_ref, committed_at FROM ` + db.keyspace() + `.tenant_heads WHERE tenant_id = ?`
 	var head tenantHead
-	err := db.session.QueryWithContext(ctx, statement, tenant).Consistency(gocql.LocalSerial).
+	err := db.session.QueryWithContext(ctx, statement, tenant).Consistency(consistency).
 		Scan(&head.revision, &head.epoch, &head.root, &head.committedAt)
 	if errors.Is(err, gocql.ErrNotFound) {
 		return tenantHead{}, nil

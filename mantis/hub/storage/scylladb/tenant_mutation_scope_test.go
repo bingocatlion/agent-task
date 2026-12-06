@@ -236,3 +236,61 @@ func TestScyllaRuntimeMutationReplaysFrozenSourceWithoutWritePin(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type mutationHeadHintFixture struct {
+	nativeMutationProtectionFixture
+	hint                   tenantHead
+	hintReads, serialReads int
+}
+
+func (db *mutationHeadHintFixture) readHeadHint(context.Context, string) (tenantHead, error) {
+	db.hintReads++
+	return db.hint, nil
+}
+
+func (db *mutationHeadHintFixture) readHead(ctx context.Context, tenant string) (tenantHead, error) {
+	db.serialReads++
+	return db.protectionTestBackend.readHead(ctx, tenant)
+}
+
+func TestScyllaRuntimeMutation_ConfirmsPinnedHead_WhenQuorumHintLags(t *testing.T) {
+	// given
+	s, db, key := runtimeMutationScopeFixture(t)
+	ctx := t.Context()
+	stale, err := s.Read(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := stale.Apply(ctx, []Mutation{{Key: "hint-fixture", Value: []byte("current root")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &mutationHeadHintFixture{
+		nativeMutationProtectionFixture: nativeMutationProtectionFixture{protectionTestBackend: db, group: t.Name()},
+		hint:                            stale.head,
+	}
+	s.db = backend
+
+	// when
+	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// then
+	t.Cleanup(func() {
+		var err error
+		view.finishRuntimeMutationSnapshot(ctx, stage, false, &err)
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	state, err := s.tenantProtection(ctx, key.Tenant)
+	if err != nil || view.head != current.head || len(state.Pins) != 2 ||
+		state.Pins[view.readScope.pin.ID].Root != current.head.root || state.Pins[stage.ID] != stage {
+		t.Fatalf("expected only current root and its paired stage: head=%+v protection=%+v err=%v", view.head, state, err)
+	}
+	if backend.hintReads != 1 || backend.serialReads != 2 {
+		t.Fatalf("admission used %d quorum hints and %d serial confirmations, want 1 and 2", backend.hintReads, backend.serialReads)
+	}
+}

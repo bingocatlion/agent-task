@@ -19,11 +19,17 @@ func (s *TenantStore) openRuntimeMutationSnapshot(ctx context.Context, tenant st
 		view, err := s.OpenSnapshot(ctx, tenant)
 		return view, TenantPin{}, err
 	}
+	readHint := s.db.readHead
+	if backend, ok := s.db.(interface {
+		readHeadHint(context.Context, string) (tenantHead, error)
+	}); ok {
+		readHint = backend.readHeadHint
+	}
+	view, err := s.readSnapshot(ctx, tenant, readHint)
+	if err != nil {
+		return Snapshot{}, TenantPin{}, err
+	}
 	for range runtimeCASAttempts {
-		view, err := s.Read(ctx, tenant)
-		if err != nil {
-			return Snapshot{}, TenantPin{}, err
-		}
 		pins, err := s.acquireRuntimeMutationPins(ctx, view)
 		if err != nil {
 			return Snapshot{}, TenantPin{}, err
@@ -31,13 +37,17 @@ func (s *TenantStore) openRuntimeMutationSnapshot(ctx context.Context, tenant st
 		view.readScope = &snapshotReadScope{pin: pins.read}
 		current, err := s.Read(ctx, tenant)
 		if err == nil && sameTenantHeadPosition(view.head, current.head) {
-			return view, pins.stage, nil
+			current.readScope = view.readScope
+			return current, pins.stage, nil
 		}
 		// No command has used the speculative root or prepared a witness.
 		view.finishRuntimeMutationSnapshot(ctx, pins.stage, false, &err)
 		if err != nil {
 			return Snapshot{}, TenantPin{}, err
 		}
+		// Pin the root just observed by the serial read and confirm it after
+		// registration. The discarded root was never used to read business data.
+		view = current
 	}
 	return Snapshot{}, TenantPin{}, ErrHeadChanged
 }

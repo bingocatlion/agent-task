@@ -121,10 +121,14 @@ type Mutation struct {
 
 // Read obtains the serial read barrier for a tenant. A missing tenant has revision zero.
 func (s *TenantStore) Read(ctx context.Context, tenant string) (Snapshot, error) {
+	return s.readSnapshot(ctx, tenant, s.db.readHead)
+}
+
+func (s *TenantStore) readSnapshot(ctx context.Context, tenant string, readHead func(context.Context, string) (tenantHead, error)) (Snapshot, error) {
 	if !storage.ValidRuntimeIdentifier(tenant) {
 		return Snapshot{}, errors.New("invalid ScyllaDB tenant identifier")
 	}
-	head, err := s.db.readHead(ctx, tenant)
+	head, err := readHead(ctx, tenant)
 	if err != nil {
 		return Snapshot{}, err
 	}

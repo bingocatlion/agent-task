@@ -175,6 +175,7 @@
   - SQLite 组合知识清理在准备或结算提交应答丢失后核对原日志和最终回执。只续跑已提交的原批次，保留后来发现的图谱对象。见 [SQLite 知识清理断连复验](acceptance.md#sqlite-知识清理断连复验)。
   - ScyllaDB 组合知识清理确认原准备日志后，按本次提交的精确发布记录解除挂起，再续跑原图谱批次。提交前断连保持数据与发布凭据。见 [ScyllaDB 知识清理准备断连复验](acceptance.md#scylladb-知识清理准备断连复验)。
   - MongoDB 和 ScyllaDB 迁入 PostgreSQL 的激活可在应答丢失时核对原目标、原封存证明和当前 Owner。回滚保持待重试，收到前次封存证明的替换版时拒绝返回旧激活。见 [PostgreSQL 正向激活断连复验](acceptance.md#postgresql-正向激活断连复验)。
+  - PostgreSQL 回迁 MongoDB 的源封存可在应答丢失时核对原冻结代次、目标 ID、来源和目标摘要及 Owner，再返回已提交的原回执。见 [MongoDB 回迁封存断连复验](acceptance.md#mongodb-回迁封存断连复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
   - 平台运行通知和原会话通知在入队事务内用数据库时间写入创建及到期时间。人工重试复用数据库时间，保留原创建时间。固定数据库时钟复验入队即能领取，MySQL 八个并发认领只获得一个租约。见 [运行通知出站时间复验](acceptance.md#运行通知出站时间复验)。
@@ -182,6 +183,7 @@
   - PostgreSQL 真库核对审核状态、项目事件和清单回写队列。恢复旧审核回执时保留新版审核，已通过的 OpenSpec 任务只生成一条对应版本的回写队列记录。见 [PostgreSQL 审核断连复验](acceptance.md#postgresql-审核断连复验)。
   - PostgreSQL 单项和批量建单在同一提交保存任务、依赖、事件和回执。提交前中断没有任务或事件；取消后的原请求保留显式重试入口。见 [PostgreSQL 建单断连复验](acceptance.md#postgresql-建单断连复验)。
   - PostgreSQL 真库复验 MongoDB 和 ScyllaDB 激活回执与目标栅栏同步提交。模拟提交前断连时拒绝实体表写入，提交后应答丢失时保留对端的新项目。见 [PostgreSQL 正向激活断连复验](acceptance.md#postgresql-正向激活断连复验)。
+  - PostgreSQL 回迁 MongoDB 的封存回滚保留冻结与数据库写入栅栏。真实提交后，独立连接可读取相同封存回执，原库拒绝取消。见 [MongoDB 回迁封存断连复验](acceptance.md#mongodb-回迁封存断连复验)。
   - PostgreSQL 激活回执与 Owner、写栅栏同事务提交。回迁封存绑定持久回执与已冻结源，SQLite 从仍持有写栅栏的原库核对原封存后独占接写。见 [SQLite 与 PostgreSQL 切换断连复验](acceptance.md#sqlite-与-postgresql-切换断连复验)。
   - PostgreSQL 暂存回执只以本次复制统计与待处理清单为准。冻结和取消以当前代次、操作及阶段回读。提交前中断保留原数据和写栅栏，旧调用回读不推进代次。见 [SQLite 与 PostgreSQL 切换准备断连复验](acceptance.md#sqlite-与-postgresql-切换准备断连复验)。
   - SQLite 源库的冻结阶段与写栅栏随同一事务提交。只读对账核验阶段、代次、操作、写栅栏和适用的原库见证。封存另核验目标、租户和源快照摘要。见 [SQLite 源库切换验收](acceptance.md#sqlite-源库写入权切换断连复验)。
@@ -578,7 +580,7 @@
   - MongoDB 8.0.32 同机三成员 TLS 真库复验组合知识清理的中断、跨实例结算及离线回执。跨主机共享存储与容量继续验收。见 [MongoDB 图谱存储离线时的原回执](acceptance.md#mongodb-图谱存储离线时的原回执)。
   - PostgreSQL 原生命令在 BSON 030 可写目标重放，17 条响应一致，18 条异参请求被拒绝。旧租约和已删除记忆保持失效。核对项目游标、任务快照、待回写队列和再次导出的任务数。其余接写用例和跨主机负载仍需验收。见 [MongoDB 接写后命令重放](acceptance.md#mongodb-接写后命令重放)。
   - `db-mongo-return-activate` 通过 BSON 030 真库独占接写、回执插入失败回滚、恢复副本停写、原建单回执重放和再次导出核验。见 [MongoDB 回迁独占接写](acceptance.md#mongodb-回迁独占接写)。
-  - `db-mongo-return-seal` 已在 SQL 053 真库复验。两个完整预约目标竞争，只有一个得到封存。核对旧冻结摘要、事务失败回滚、原回执重放、取消拒绝和恢复副本停写。接写和接写后重放仍待验收。见 [MongoDB 回迁源库唯一封存](acceptance.md#mongodb-回迁源库唯一封存)。
+  - `db-mongo-return-seal` 已在 SQL 053 和 SQL 057 真库复验。两个完整预约目标竞争，只有一个得到封存。核对旧冻结摘要、事务失败回滚、原回执重放、取消拒绝和恢复副本停写。SQL 057 与 BSON 030 还复验了独占接写、并发重试和已迁移建单回执。见 [MongoDB 回迁源库唯一封存](acceptance.md#mongodb-回迁源库唯一封存)和 [MongoDB 回迁封存断连复验](acceptance.md#mongodb-回迁封存断连复验)。
   - `db-mongo-return-ready` 已在双库夹具通过综合核验。比较 17 个暂存阶段、48 个受管理集合与 111 条原命令回执。缺少阶段、同数漂移、额外回执、错误密钥和恢复副本均被拒绝。两端仍停写。封存和接写继续由本项跟踪。见 [MongoDB 回迁目标综合核验](acceptance.md#mongodb-回迁目标综合核验)。
   - PostgreSQL 回迁 MongoDB 的计划、图谱和旧版规则保留原时间精度。真库夹具的最后 7 类待迁移字段已清空。综合核验、封存、接写和接写后重放仍待完成。见 [MongoDB 回迁计划图谱与规则时间](acceptance.md#mongodb-回迁计划图谱与规则时间)。
   - 文档与记忆版本、删除记录、文件冲突及固定版本的时间已真库核对。覆盖 9 份文档修订、19 条记忆修订、2 条删除记录、4 项文件冲突和 2 个固定版本。恢复副本读回原时间并停写。见 [MongoDB 回迁知识时间](acceptance.md#mongodb-回迁知识时间)。

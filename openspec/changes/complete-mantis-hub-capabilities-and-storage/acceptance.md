@@ -7775,3 +7775,13 @@ HTTP 基线 Hub SHA-256 为 `2dbd51c8424fbb6bb005de9a95c7871898ff5140befb7eac13f
 PostgreSQL TLS Go 与 CLI 全套夹具通过。Mantis 全量 Go、构建、vet、带集成标签的变更 lint、ShellCheck 和 OpenSpec 严格校验通过。
 
 提交 `925b0cf0` 的托管校验、端到端及 Windows 安装通过。Windows 安装回执核对 SQL 059 首启、SQL 009 自动升级、原生 WebView、数据保留、重启与损坏账本拒绝。 [托管校验](https://github.com/bingocatlion/agent-task/actions/runs/47695977016) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47695977095) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47695977148)
+
+## MongoDB 回迁封存断连复验
+
+2026-12-07（北京时间）。PostgreSQL 16.15、TLS 1.3、SQL 057，使用两个独立连接池。在真实封存事务提交后丢失应答时，旧实现返回 `COMMIT_UNKNOWN`，此时对端已经读到原封存回执。
+
+新实现使用独立的一致性快照核对原 PostgreSQL 实例、冻结代次、当前 Owner、MongoDB 目标 ID、源和目标摘要、见证摘要及写入栅栏。提交前的断连仍返回 `COMMIT_UNKNOWN`，无回执且业务写入被 SQLSTATE 55000 拒绝。提交后的断连返回包含原封存时间和数据库执行主体的同一回执。恢复及显式重放没有重新调用目标验证，其他目标和非 Owner 无法取得该回执，已封存源库拒绝取消。故障注入用受控 MongoDB 目标核验回执，在真实 PostgreSQL 提交边界重现两类断连。
+
+另用真实 MongoDB 8.0.32 同机三成员 TLS、BSON 030 与 PostgreSQL SQL 057 运行 CLI。两个合格目标竞争时仅一个获得封存。目标接写事务的回执插入失败后保持停写，随后获准目标独占接写，并发重试返回原回执，保留原建单结果且可再次导出。恢复副本的九条写入栅栏仍在。切主后的共享合同 7 项通过、0 项失败、0 项跳过。跨主机故障域和团队负载仍按 OpenSpec 门槛验收。
+
+定向断连用例接入 PostgreSQL 托管真库入口。PostgreSQL TLS Go 与 CLI 全套、Mantis 全量 Go 测试及构建、vet、变更 lint、ShellCheck 和 OpenSpec 严格校验通过。前一提交 `852f2e5f` 的四库、平台、校验、端到端和 Windows 安装已通过。 [平台门禁](https://github.com/bingocatlion/agent-task/actions/runs/47697160339) · [校验](https://github.com/bingocatlion/agent-task/actions/runs/47697160312) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47697160308) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47697160450)

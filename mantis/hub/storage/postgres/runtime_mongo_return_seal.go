@@ -14,12 +14,24 @@ var mongoReturnTargetUUID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // SealMongoReturn irrevocably binds the original frozen source to one audited destination.
 func (s *Schema) SealMongoReturn(ctx context.Context, expected storage.CutoverReturn, owner, sourceDigest, targetID, targetDigest string,
 	verify func(context.Context, storage.MongoReturnSource) (storage.MongoReturnReady, error)) (storage.CutoverStage, error) {
+	return s.sealMongoReturnOn(ctx, s.pool, expected, owner, sourceDigest, targetID, targetDigest, verify)
+}
+
+func (s *Schema) sealMongoReturnOn(ctx context.Context, writer transactionStarter, expected storage.CutoverReturn,
+	owner, sourceDigest, targetID, targetDigest string,
+	verify func(context.Context, storage.MongoReturnSource) (storage.MongoReturnReady, error)) (storage.CutoverStage, error) {
 	if !mongoReturnTargetUUID.MatchString(targetID) || !returnDigest.MatchString(sourceDigest) || !returnDigest.MatchString(targetDigest) {
 		return storage.CutoverStage{}, claimFault("VALIDATION", "Supply the original MongoDB target ID and the verified source and target digests.")
 	}
 	wanted := newMongoReturnSeal(expected, sourceDigest, targetID, targetDigest)
+	checkDestination := func(seal storage.ReturnSeal) error {
+		if !sameMongoReturnSeal(seal, wanted) {
+			return claimFault("SOURCE_SEALED", "The PostgreSQL source is already sealed for different MongoDB return coordinates.")
+		}
+		return nil
+	}
 	var result storage.CutoverStage
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLock); err != nil {
 			return err
 		}
@@ -28,11 +40,8 @@ func (s *Schema) SealMongoReturn(ctx context.Context, expected storage.CutoverRe
 			return err
 		}
 		if current.ReturnSeal != nil {
-			if !sameMongoReturnSeal(*current.ReturnSeal, wanted) {
-				return claimFault("SOURCE_SEALED", "The PostgreSQL source is already sealed for different MongoDB return coordinates.")
-			}
 			result = current
-			return nil
+			return checkDestination(*current.ReturnSeal)
 		}
 		if err := lockGraphUse(ctx, tx); err != nil {
 			return err
@@ -60,8 +69,21 @@ func (s *Schema) SealMongoReturn(ctx context.Context, expected storage.CutoverRe
 		result, err = readCutoverTarget(ctx, tx, version)
 		return err
 	})
+	result, err = recoverTaskCommandReceipt(ctx, s.pool, expected.CutoverID, result, err, func(tx pgx.Tx) (storage.CutoverStage, error) {
+		current, _, err := s.originalMongoReturn(ctx, tx, expected, owner)
+		if err != nil {
+			return storage.CutoverStage{}, err
+		}
+		if current.ReturnSeal == nil {
+			return storage.CutoverStage{}, errUnknownTaskCommit
+		}
+		if err := checkDestination(*current.ReturnSeal); err != nil {
+			return storage.CutoverStage{}, taskReceiptResultError{err}
+		}
+		return current, checkCutoverTarget(ctx, tx)
+	})
 	if err != nil {
-		return storage.CutoverStage{}, cutoverDatabaseError(keyedCommandError(expected.CutoverID, err))
+		return storage.CutoverStage{}, cutoverDatabaseError(err)
 	}
 	return result, nil
 }

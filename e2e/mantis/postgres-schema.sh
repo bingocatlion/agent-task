@@ -127,7 +127,7 @@ if [ -n "${MANTIS_CAPACITY_REPORT:-}" ]; then
   exit
 fi
 for database in mantis_test_contract mantis_test_cutover_receipts mantis_test_claim mantis_test_lease mantis_test_review mantis_test_runner mantis_test_cli mantis_test_authorization mantis_test_graph_retention mantis_test_note_cutover mantis_test_task_write mantis_test_scylla_stage mantis_test_scylla_archive mantis_test_scylla_recovery mantis_test_scylla_provenance \
-  mantis_test_forward_mongodb mantis_test_forward_scylladb; do
+  mantis_test_forward_mongodb mantis_test_forward_scylladb mantis_test_mongo_return_receipts; do
   createdb -h "$work/socket" -p "$port" -U mantis_fixture "$database"
 done
 PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$port" -U mantis_fixture -d mantis_test_contract \
@@ -144,6 +144,7 @@ PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$po
     MANTIS_POSTGRES_CUTOVER_RECEIPTS_TEST_DSN="$(url mantis_test_cutover_receipts)" \
     MANTIS_POSTGRES_FORWARD_MONGODB_TEST_DSN="$(url mantis_test_forward_mongodb)" \
     MANTIS_POSTGRES_FORWARD_SCYLLADB_TEST_DSN="$(url mantis_test_forward_scylladb)" \
+    MANTIS_POSTGRES_MONGO_RETURN_RECEIPTS_TEST_DSN="$(url mantis_test_mongo_return_receipts)" \
     MANTIS_POSTGRES_GRAPH_RETENTION_TEST_DSN="$(url mantis_test_graph_retention)" \
     go test -race -tags=postgres_integration ./hub/storage/postgres -count=1 -v
   MANTIS_POSTGRES_SCYLLA_ARCHIVE_TEST_DSN="$(url mantis_test_scylla_archive)" \

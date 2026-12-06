@@ -530,6 +530,10 @@ SQL 057 在 Runner outbox 保存每次非终态轮询的独立 32 字节标记�
 
 [PostgreSQL SELECT 与 SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html) · [PostgreSQL 事务隔离](https://www.postgresql.org/docs/current/transaction-iso.html)
 
+#### 任务审核对账
+
+PostgreSQL 带请求 ID 的审核在提交应答丢失后开启新的可重复读事务，复核当前凭证、项目 Owner 或 Reviewer 权限与到期时间。按审核人、项目和原请求定位回执，比较原输入摘要。恢复路径只读取原决定和任务详情，不再锁定项目写入行或执行审核。审核写入继续在原事务提交状态、事件、笔记、适用的清单回写队列和回执。调用已取消或查不到回执时保留 `COMMIT_UNKNOWN`，客户端可按原请求重放。普通审核和批量审核中的每一项使用同一入口。
+
 ### 6.3 MongoDB
 
 采用副本集作为首批支持拓扑。开发验收可用单节点副本集，生产故障验收用与声明拓扑等效的多成员环境。以 tenant 和 project 前缀建任务、认领、依赖、身份、审计、回执和事件集合。

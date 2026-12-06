@@ -379,4 +379,7 @@ func TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback(t *testing.T) {
 	t.Run("checklist commit loss followed by a later import", func(t *testing.T) {
 		verifyPostgresChecklistImportReconciliation(t, a, b, key, owner)
 	})
+	t.Run("task review commit loss", func(t *testing.T) {
+		verifyPostgresTaskReviewReadback(t, a, b, key, owner, builder, reviewer)
+	})
 }

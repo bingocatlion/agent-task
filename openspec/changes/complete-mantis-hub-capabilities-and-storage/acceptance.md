@@ -7138,3 +7138,18 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 旧实现四个提交应答丢失场景返回 `COMMIT_UNKNOWN`。新实现按原请求读取回执或待结算批次。复现入口为 `TestMongoLiveReconciliation/Agent_presence_survives_commit_reply_loss` 和 `TestMongoLiveReconciliation/knowledge_retention_recovers_its_original_committed_batch`。
 
 五项 MongoDB 真库用例通过。ScyllaDB 同轮通过身份上报、撤权、提交前清理拒绝和结算应答丢失四项用例。同一 Hub 二进制的四库本地存储合同通过 28 项，0 失败、0 跳过。SHA-256 为 `7280ce87fb9668755ade96b625f696f9385d9d147c98b81af9014e740c077274`。197 项 Hub Go 竞态用例通过。
+
+## PostgreSQL 审核断连复验
+
+2026-12-06（北京时间）。PostgreSQL 16.15，TLS `verify-full`，SQL 057。两个独立连接池在 pgx 提交边界验证带请求 ID 的任务审核。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| 审核提交前被中断 | 返回 `COMMIT_UNKNOWN`，原送审版本和审核状态保留。没有审核事件或清单回写记录。 |
+| 驳回应答丢失，随后对端重新送审并通过 | 原调用恢复第一次驳回的回执和任务详情。对端仍可读取已通过的第 2 个送审版本，回写队列只有该版本。同键更改决定返回 `CONFLICT`。 |
+| 审核通过后移除 Reviewer 权限 | 原调用返回 `FORBIDDEN`，已提交的通过和回写队列可由当前授权方处理。 |
+| 审核通过后原调用取消 | 保留 `COMMIT_UNKNOWN`。通过第二个连接池按原 ID 重放可恢复审核通过，项目事件和回写各一条。 |
+
+旧实现在后续审批和 Reviewer 撤权两个场景都返回 `COMMIT_UNKNOWN`。新版三组真库子用例均通过，另验证既有批量审核的逐项授权与独立回写。入口为 `TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback/task_review_commit_loss`。
+
+PostgreSQL 六项真实 Runner 场景通过。同一 Hub 二进制的四库本地合同通过 28 项，0 失败、0 跳过。SHA-256 为 `6f5e350ba9fd05c18321e2d1e7d007212903d8ca76d33c38cc2a0c45568f2ffd`。197 项 Hub Go 竞态用例通过。

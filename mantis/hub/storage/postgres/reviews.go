@@ -61,6 +61,18 @@ func (p *taskStore) ReviewBatch(ctx context.Context, in storage.TaskReviewBatch)
 }
 
 func lockReviewActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, credential string, ownerRequired bool) (reviewActor, time.Time, error) {
+	actor, expiry, err := lockReviewAuthority(ctx, tx, key, credential, ownerRequired)
+	if err != nil {
+		return actor, time.Time{}, err
+	}
+	_, now, err := lockTaskProject(ctx, tx, key)
+	if err == nil && !expiry.After(now) {
+		err = claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	return actor, now, err
+}
+
+func lockReviewAuthority(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, credential string, ownerRequired bool) (reviewActor, time.Time, error) {
 	var actor reviewActor
 	id, project, _, expiry, err := lockAgentCredential(ctx, tx, key.Tenant, credentialDigest(credential), false)
 	if err != nil {
@@ -82,15 +94,15 @@ func lockReviewActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, cre
 		}
 		return actor, time.Time{}, claimFault("FORBIDDEN", message)
 	}
-	_, now, err := lockTaskProject(ctx, tx, key)
-	if err == nil && !expiry.After(now) {
-		err = claimFault("UNAUTHORIZED", "An active Agent credential is required.")
-	}
 	actor.id = id
-	return actor, now, err
+	return actor, expiry, nil
 }
 
 func (p *taskStore) Review(ctx context.Context, in storage.TaskReview) (storage.TaskReviewResult, error) {
+	return p.reviewOn(ctx, p.pool, in)
+}
+
+func (p *taskStore) reviewOn(ctx context.Context, writer transactionStarter, in storage.TaskReview) (storage.TaskReviewResult, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskReview)
 	var result storage.TaskReviewResult
 	if err := validateTaskAccess(in.TaskAccess); err != nil {
@@ -107,7 +119,7 @@ func (p *taskStore) Review(ctx context.Context, in storage.TaskReview) (storage.
 	if err != nil {
 		return result, err
 	}
-	err = taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
+	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		actor, now, err := lockReviewActor(ctx, tx, in.ProjectKey, in.Credential, false)
 		if err != nil {
 			return err
@@ -123,27 +135,18 @@ func (p *taskStore) Review(ctx context.Context, in storage.TaskReview) (storage.
 		return err
 	})
 	if err != nil {
+		if in.RequestID != "" && errors.Is(err, errUnknownTaskCommit) && ctx.Err() == nil {
+			return p.reconcileReview(ctx, in, fingerprint)
+		}
 		return storage.TaskReviewResult{}, keyedCommandError(in.RequestID, err)
 	}
 	return result, nil
 }
 
 func reviewWithReceipt(ctx context.Context, tx pgx.Tx, in storage.TaskReview, actor reviewActor, fingerprint string, now time.Time) (storage.TaskReviewResult, error) {
-	var result storage.TaskReviewResult
-	key := storage.CommandKey{Project: in.Project, Principal: actor.id, Kind: "review-task", RequestID: in.RequestID}
+	key := reviewReceiptKey(in, actor)
 	receipts := commandReceipts{tx: tx, tenant: in.Tenant}
-	saved, found, err := receipts.Find(ctx, key)
-	if err != nil {
-		return result, err
-	}
-	if found {
-		if saved.Fingerprint != fingerprint {
-			return result, claimFault("CONFLICT", "Request ID was used for a different review.")
-		}
-		err = json.Unmarshal(saved.Body, &result)
-		return result, err
-	}
-	result, found, err = findCutoverReview(ctx, tx, in, actor)
+	result, found, err := readTaskReviewReceipt(ctx, tx, in, actor, fingerprint)
 	if err != nil || found {
 		return result, err
 	}
@@ -156,6 +159,62 @@ func reviewWithReceipt(ctx context.Context, tx pgx.Tx, in storage.TaskReview, ac
 		return result, err
 	}
 	return result, receipts.Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, Body: body})
+}
+
+func reviewReceiptKey(in storage.TaskReview, actor reviewActor) storage.CommandKey {
+	return storage.CommandKey{Project: in.Project, Principal: actor.id, Kind: "review-task", RequestID: in.RequestID}
+}
+
+func readTaskReviewReceipt(ctx context.Context, tx pgx.Tx, in storage.TaskReview, actor reviewActor, fingerprint string) (storage.TaskReviewResult, bool, error) {
+	var result storage.TaskReviewResult
+	receipts := commandReceipts{tx: tx, tenant: in.Tenant}
+	saved, found, err := receipts.Find(ctx, reviewReceiptKey(in, actor))
+	if err != nil {
+		return result, false, err
+	}
+	if !found {
+		return findCutoverReview(ctx, tx, in, actor)
+	}
+	if saved.Fingerprint != fingerprint {
+		return result, true, claimFault("CONFLICT", "Request ID was used for a different review.")
+	}
+	err = json.Unmarshal(saved.Body, &result)
+	return result, true, err
+}
+
+// reconcileReview reads the original decision without applying it again.
+func (p *taskStore) reconcileReview(ctx context.Context, in storage.TaskReview, fingerprint string) (storage.TaskReviewResult, error) {
+	var out storage.TaskReviewResult
+	err := taskCommandWithIsolation(ctx, p.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		actor, expires, err := lockReviewAuthority(ctx, tx, in.ProjectKey, in.Credential, false)
+		if err != nil {
+			return err
+		}
+		var active bool
+		if err := tx.QueryRow(ctx, `SELECT $1::timestamptz > clock_timestamp()`, expires).Scan(&active); err != nil {
+			return err
+		}
+		if !active {
+			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+		}
+		var found bool
+		out, found, err = readTaskReviewReceipt(ctx, tx, in, actor, fingerprint)
+		if err == nil && !found {
+			return errUnknownTaskCommit
+		}
+		return err
+	})
+	if err == nil {
+		return out, nil
+	}
+	var fault *storage.TaskClaimError
+	if errors.As(err, &fault) {
+		switch fault.Code {
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+			return storage.TaskReviewResult{}, err
+		}
+	}
+	return storage.TaskReviewResult{}, keyedCommandError(in.RequestID, errUnknownTaskCommit)
 }
 
 func recordTaskReview(ctx context.Context, tx pgx.Tx, in storage.TaskReview, actor reviewActor, now time.Time) (storage.TaskReviewResult, error) {

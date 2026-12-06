@@ -335,16 +335,9 @@ func selectClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, a
 			ORDER BY CASE WHEN t.preferred_agent_id=$7 AND t.preferred_until>$8 THEN 0 ELSE 1 END,
 				t.priority DESC,(t.attempt>0) DESC,t.position,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED`
 	}
-	var id string
-	find := func() error {
-		return tx.QueryRow(ctx, query, cmd.Tenant, cmd.Project, cmd.TaskID, policy, cmd.Change, cmd.Labels, agent, now).Scan(&id)
-	}
-	err := find()
-	if err == nil {
-		return issueLease(ctx, tx, cmd.ProjectKey, id, agent, now)
-	}
+	lease, err := issueLease(ctx, tx, cmd, query, agent, policy, now)
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
+		return lease, err
 	}
 	if cmd.TaskID == "" {
 		return nil, nil
@@ -358,13 +351,11 @@ func selectClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, a
 	if released == 0 {
 		return nil, explainUnavailableTask(ctx, tx, cmd, policy)
 	}
-	if err := find(); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, explainUnavailableTask(ctx, tx, cmd, policy)
-		}
-		return nil, err
+	lease, err = issueLease(ctx, tx, cmd, query, agent, policy, now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, explainUnavailableTask(ctx, tx, cmd, policy)
 	}
-	return issueLease(ctx, tx, cmd.ProjectKey, id, agent, now)
+	return lease, err
 }
 
 func explainUnavailableTask(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, policy string) error {
@@ -390,29 +381,38 @@ func generateTaskToken(prefix string) string {
 	return fmt.Sprintf("%s%x", prefix, random)
 }
 
-// issueLease pipelines writes after the candidate has been locked and validated.
-func issueLease(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, id, agent string, now time.Time) (*storage.TaskLease, error) {
+// issueLease selects and locks the candidate inside the issuing statement.
+// Every write depends on an issued row, so an empty candidate leaves no event
+// or presence update. The caller holds the project lock before this statement.
+func issueLease(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, candidate, agent, policy string, now time.Time) (*storage.TaskLease, error) {
 	token := generateTaskToken("claim_")
-	lease := &storage.TaskLease{TaskID: id, AgentID: agent, Token: token}
-	var batch pgx.Batch
-	batch.Queue(`UPDATE mantis.tasks t SET status='doing',attempt=attempt+1,version=version+1,
-		lease_generation=lease_generation+1,holder_id=$4,claim_digest=$5,lease_until=$6,
-		preferred_agent_id=NULL,preferred_until=NULL WHERE `+taskPointPredicate+`
-		AND status='todo' RETURNING attempt,version,lease_generation,lease_until`,
-		key.Tenant, key.Project, id, agent, credentialDigest(token), now.Add(storage.DefaultTaskLease)).QueryRow(func(row pgx.Row) error {
-		return row.Scan(&lease.Attempt, &lease.Version, &lease.LeaseGeneration, &lease.LeaseUntil)
-	})
-	batch.Queue(appendTaskEventSQL, key.Tenant, key.Project, id, agent, "task_claimed", "doing", now)
-	batch.Queue(updateAgentPresenceSQL, key.Tenant, agent, now, "", "")
-	batch.Queue(readTaskCheckpointSQL, key.Tenant, key.Project, id).QueryRow(func(row pgx.Row) error {
-		var err error
-		lease.Checkpoint, err = scanTaskCheckpoint(row)
-		return err
-	})
-	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+	query := `WITH candidate AS MATERIALIZED (` + candidate + `), issued AS (
+		UPDATE mantis.tasks t SET status='doing',attempt=attempt+1,version=version+1,
+			lease_generation=lease_generation+1,holder_id=$7,claim_digest=$9,lease_until=$10,
+			preferred_agent_id=NULL,preferred_until=NULL
+		FROM candidate WHERE (t.tenant_id,t.project_id,t.id)=($1,$2,candidate.id) AND t.status='todo'
+		RETURNING t.id,t.holder_id,t.attempt,t.version,t.lease_generation,t.lease_until
+	), advanced AS (
+		UPDATE mantis.projects SET event_cursor=event_cursor+1
+		WHERE tenant_id=$1 AND id=$2 AND EXISTS (SELECT 1 FROM issued) RETURNING event_cursor
+	), event AS (
+		INSERT INTO mantis.project_events(tenant_id,project_id,cursor,task_id,actor,kind,status,created_at)
+		SELECT $1,$2,event_cursor,issued.id,$7,'task_claimed','doing',$8 FROM advanced CROSS JOIN issued
+	), presence AS (
+		INSERT INTO mantis.agent_presence AS p(tenant_id,agent_id,last_heartbeat_at,machine,model)
+		SELECT $1,$7,$8,'','' FROM issued ` + updateAgentPresenceConflictSQL + `
+	)
+	SELECT issued.id,issued.holder_id,issued.attempt,issued.version,issued.lease_generation,issued.lease_until,
+		c.author_id,c.saved_at,c.payload FROM issued LEFT JOIN mantis.task_checkpoints c
+		ON (c.tenant_id,c.project_id,c.task_id)=($1,$2,issued.id)`
+	var id string
+	row := tx.QueryRow(ctx, query, cmd.Tenant, cmd.Project, cmd.TaskID, policy, cmd.Change, cmd.Labels, agent, now,
+		credentialDigest(token), now.Add(storage.DefaultTaskLease))
+	lease, err := scanIssuedLease(row, "", token, &id)
+	if err != nil {
 		return nil, err
 	}
-	lease.LeaseUntil = lease.LeaseUntil.UTC()
+	lease.TaskID = id
 	return lease, nil
 }
 

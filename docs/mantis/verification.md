@@ -1323,3 +1323,11 @@ SQLite 与 PostgreSQL TLS 的 Hub 进程各提交一次任务送审。平台端�
 通过 `bash e2e/mantis/postgres-schema.sh --notification-relay` 复验。企业会话内的真实业务通知送达仍由 OpenSpec 2.3 签收。
 
 [OpenSpec 通知验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#hub-通知事件游标与投递回执)
+
+## PostgreSQL 领单候选与签发
+
+真库验收使用两个 PostgreSQL TLS 连接池。候选选择与租约签发合并后，带请求 ID 的指定领单由 7 次数据库驱动调用降至 6 次。等待项目锁的另一实例能取回原租约、检查点和原回执。驱动调用数由 `TestPostgresTaskClaims_AuthorityAndReceiptsAcrossTwoPools` 在 `e2e/mantis/postgres-schema.sh` 中复验。
+
+同机延迟对照下，两组领单 p95 分别从 211.3 ms 降至 200.6 ms、从 190.0 ms 降至 174.7 ms。混合写入分别改善和回退，继续按 5.5 的跨主机容量门槛验收。
+
+[OpenSpec 领单候选验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-领单候选与签发合并复验)

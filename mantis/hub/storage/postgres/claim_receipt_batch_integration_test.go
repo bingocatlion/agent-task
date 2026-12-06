@@ -6,6 +6,7 @@ package postgres
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,6 +18,11 @@ func verifyClaimReceiptBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a,
 	const taskID, requestID = "claim-receipt-batch-task", "claim-receipt-batch-request"
 	if _, err := db.Exec(ctx, `INSERT INTO mantis.tasks(tenant_id,project_id,id,change_key,spec_key,title,fingerprint,source,position,status)
 		VALUES ($1,$2,$3,'claim-batch','1','Claim batch','fixture','manual',9,'todo')`, key.Tenant, key.Project, taskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO mantis.task_checkpoints(tenant_id,project_id,task_id,author_id,payload,saved_at)
+		VALUES ($1,$2,$3,'a','{"next_step":"Resume from the last checkpoint"}'::jsonb,'2026-01-01 08:00:00+08')`,
+		key.Tenant, key.Project, taskID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `CREATE FUNCTION mantis.hold_fixture_claim_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -68,6 +74,12 @@ func verifyClaimReceiptBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a,
 		original.lease.Attempt != 1 || original.lease.Version != repeated.lease.Version {
 		t.Fatalf("waiting claim failed to replay the committed receipt: %v, %v", original.err, repeated.err)
 	}
+	saved, replayed := original.lease.Checkpoint, repeated.lease.Checkpoint
+	if saved == nil || replayed == nil || saved.Snapshot.NextStep != "Resume from the last checkpoint" ||
+		saved.Author != "a" || saved.SavedAt.Format(time.RFC3339) != "2026-01-01T00:00:00Z" ||
+		replayed.Snapshot.NextStep != saved.Snapshot.NextStep || !replayed.SavedAt.Equal(saved.SavedAt) {
+		t.Fatalf("point claim and receipt did not retain the latest checkpoint: %+v, %+v", saved, replayed)
+	}
 	var events, receipts int
 	if err := db.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3 AND kind='task_claimed'),
@@ -75,8 +87,8 @@ func verifyClaimReceiptBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a,
 		key.Tenant, key.Project, taskID, requestID).Scan(&events, &receipts); err != nil || events != 1 || receipts != 1 {
 		t.Fatalf("claim and its replay committed %d events and %d receipts: %v", events, receipts, err)
 	}
-	if queries := tracer.count.Load(); queries != 7 {
-		t.Fatalf("keyed point claim used %d database operations, expected seven including begin and commit", queries)
+	if queries := tracer.count.Load(); queries != 6 {
+		t.Fatalf("keyed point claim used %d database operations, expected six including begin and commit", queries)
 	}
 	t.Log("Waiting claim observed the committed receipt after the project lock and published one lease, event and receipt")
 }

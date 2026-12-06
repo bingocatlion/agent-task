@@ -197,12 +197,17 @@ func (s *Schema) verifySealableCutoverContent(ctx context.Context, tx pgx.Tx, ve
 
 func (s *Schema) StageCutover(ctx context.Context, tenant, digest string, source storage.SnapshotCutover,
 	image storage.CutoverImage) (storage.CutoverStage, error) {
+	return s.stageCutoverOn(ctx, s.pool, tenant, digest, source, image)
+}
+
+func (s *Schema) stageCutoverOn(ctx context.Context, writer transactionStarter, tenant, digest string, source storage.SnapshotCutover,
+	image storage.CutoverImage) (storage.CutoverStage, error) {
 	if !identifier.MatchString(tenant) || !identifier.MatchString(source.CutoverID) || source.Epoch < 2 || len(digest) != 64 {
 		return storage.CutoverStage{}, errors.New("a valid tenant and frozen SQLite backup are required")
 	}
 	var out storage.CutoverStage
 	objects := make(map[cutoverGraphCoordinate]runtimeGraphObject)
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		// A transaction retry is entered only after a known rollback. Cleanup
 		// before another writer's committed stage can be returned as a replay.
 		if len(objects) > 0 {
@@ -294,7 +299,25 @@ func (s *Schema) StageCutover(ctx context.Context, tenant, digest string, source
 	if err != nil && len(objects) > 0 && !errors.Is(err, errUnknownTaskCommit) {
 		err = errors.Join(err, s.discardCutoverGraphObjects(ctx, objects))
 	}
-	return out, cutoverDatabaseError(keyedCommandError(source.CutoverID, err))
+	out, err = recoverTaskCommandReceipt(ctx, s.pool, source.CutoverID, out, err, func(tx pgx.Tx) (storage.CutoverStage, error) {
+		status, err := s.inspect(ctx, tx)
+		if err != nil {
+			return storage.CutoverStage{}, err
+		}
+		current, err := readCutoverTarget(ctx, tx, status.Version)
+		if err != nil {
+			return current, err
+		}
+		// The snapshot checksum, exact stage and copy summary bind the attempt.
+		// A later activation or augmentation may have changed the receipt.
+		if current.Phase != "staged" || out.TargetID == "" || current.TargetID != out.TargetID ||
+			current.Source == nil || *current.Source != source || current.Tenant != tenant || current.SourceSHA256 != digest ||
+			!maps.Equal(current.Copied, out.Copied) || !maps.Equal(current.Deferred, out.Deferred) {
+			return current, errUnknownTaskCommit
+		}
+		return current, s.verifySealableCutoverContent(ctx, tx, status.Version, current)
+	})
+	return out, cutoverDatabaseError(err)
 }
 
 func insertCutoverTenant(ctx context.Context, tx pgx.Tx, tenant string) error {

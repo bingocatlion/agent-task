@@ -21,7 +21,7 @@ const sqliteCutoverFixtureOwner = "postgres-sqlite-cutover-fixture-owner"
 
 func TestPostgresSQLiteCutoverReconcilesAuthority(t *testing.T) {
 	writer, peer := openPostgresCutoverReceiptFixture(t)
-	key, source, coordinate, proof := preparePostgresCutoverReceiptFixture(t, writer)
+	key, source, coordinate, proof := preparePostgresCutoverReceiptFixture(t, writer, peer)
 	ctx := t.Context()
 
 	t.Run("unconfirmed activation keeps the target fenced", func(t *testing.T) {
@@ -65,18 +65,31 @@ func TestPostgresSQLiteCutoverReconcilesAuthority(t *testing.T) {
 		t.Fatalf("original SQLite seal changed: %+v, %v", state, err)
 	}
 
+	returnEpoch := verifyPostgresCutoverResumption(t, writer, peer, key, proof.TargetID, coordinate.Epoch)
+
 	t.Run("return seal reconciles the committed destination and allows one writer", func(t *testing.T) {
 		ctx := t.Context()
 		const operation = "postgres-to-sqlite"
-		frozen, err := writer.ChangeReturnCutover(ctx, key.Tenant, proof.TargetID, operation, coordinate.Epoch, true)
-		if err != nil || frozen.PostgresReturn == nil || frozen.Phase != "return-frozen" {
-			t.Fatalf("freeze activated source: %+v, %v", frozen, err)
+		var frozen storage.CutoverStage
+		if !t.Run("freeze reconciles the committed epoch and physical fence", func(t *testing.T) {
+			ctx := t.Context()
+			frozen = recoverPostgresCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.CutoverStage, error) {
+				return s.changeReturnCutoverOn(ctx, pool, key.Tenant, proof.TargetID, operation, returnEpoch, true, false, "")
+			}, func(prior storage.CutoverStage) {
+				if prior.Phase != "return-frozen" || prior.PostgresReturn == nil || prior.PostgresReturn.Epoch != returnEpoch+1 {
+					t.Fatalf("peer could not confirm the original frozen epoch: %+v", prior)
+				}
+				_, err := peer.CreateRuntimeProject(ctx, storage.ProjectKey{Tenant: key.Tenant, Project: "frozen-before-readback"}, sqliteCutoverFixtureOwner, "done")
+				assertPostgresReviewFault(t, err, "STORAGE_FROZEN")
+			})
+		}) {
+			t.FailNow()
 		}
 		dir := t.TempDir()
 		destination := openCutoverSQLiteDatabase(t, filepath.Join(dir, "return.sqlite"))
 		target := sqlite.NewSchema(destination, nil)
 		graphs := filepath.Join(dir, "graphs")
-		err = writer.ReadReturnImage(ctx, key.Tenant, proof.TargetID, operation, frozen.PostgresReturn.Epoch, func(image storage.ReturnImage) error {
+		err := writer.ReadReturnImage(ctx, key.Tenant, proof.TargetID, operation, frozen.PostgresReturn.Epoch, func(image storage.ReturnImage) error {
 			_, err := target.StageReturn(ctx, image, "", graphs, nil, nil)
 			return err
 		})
@@ -150,6 +163,77 @@ func TestPostgresSQLiteCutoverReconcilesAuthority(t *testing.T) {
 	})
 }
 
+func verifyPostgresCutoverResumption(t *testing.T, writer, peer *Schema, key storage.ProjectKey, targetID string, epoch int64) int64 {
+	t.Helper()
+	const operation = "return-cancelled"
+	if !t.Run("unconfirmed freeze preserves current write authority", func(t *testing.T) {
+		ctx := t.Context()
+		lost := runnerCommitLoss{transactionStarter: writer.pool}
+		out, err := writer.changeReturnCutoverOn(ctx, lost, key.Tenant, targetID, operation, epoch, true, false, "")
+		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
+		if out.PostgresReturn != nil {
+			t.Fatal("uncommitted freeze returned a transition receipt")
+		}
+		current, err := peer.CutoverTarget(ctx)
+		if err != nil || current.Phase != "active" || current.PostgresReturn != nil {
+			t.Fatalf("unconfirmed freeze changed the original authority: %+v, %v", current, err)
+		}
+		if _, err := peer.CreateRuntimeProject(ctx, storage.ProjectKey{Tenant: key.Tenant, Project: "unconfirmed-freeze"}, sqliteCutoverFixtureOwner, "done"); err != nil {
+			t.Fatal(err)
+		}
+	}) {
+		t.FailNow()
+	}
+	if !t.Run("abort reconciles the committed resumption", func(t *testing.T) {
+		ctx := t.Context()
+		frozen, err := writer.ChangeReturnCutover(ctx, key.Tenant, targetID, operation, epoch, true)
+		if err != nil || frozen.PostgresReturn == nil {
+			t.Fatalf("freeze for abort: %+v, %v", frozen, err)
+		}
+		resumed := recoverPostgresCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.CutoverStage, error) {
+			return s.changeReturnCutoverOn(ctx, pool, key.Tenant, targetID, operation, frozen.PostgresReturn.Epoch, false, false, "")
+		}, func(prior storage.CutoverStage) {
+			if prior.Phase != "active" || prior.PostgresReturn == nil || prior.PostgresReturn.Phase != "aborted" {
+				t.Fatalf("peer did not confirm restored PostgreSQL authority: %+v", prior)
+			}
+			if _, err := peer.CreateRuntimeProject(ctx, storage.ProjectKey{Tenant: key.Tenant, Project: "after-abort"}, sqliteCutoverFixtureOwner, "done"); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if resumed.PostgresReturn == nil || resumed.PostgresReturn.Epoch != epoch+2 {
+			t.Fatalf("cancel advanced an unexpected epoch: %+v", resumed)
+		}
+	}) {
+		t.FailNow()
+	}
+	epoch += 2
+	if !t.Run("superseded freeze does not replay write authority", func(t *testing.T) {
+		ctx := t.Context()
+		const superseded = "return-superseded"
+		lost := runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+			if _, err := peer.ChangeReturnCutover(ctx, key.Tenant, targetID, superseded, epoch+1, false); err != nil {
+				t.Fatal(err)
+			}
+		}}
+		out, err := writer.changeReturnCutoverOn(ctx, lost, key.Tenant, targetID, superseded, epoch, true, false, "")
+		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
+		if out.PostgresReturn != nil {
+			t.Fatal("a superseded freeze returned a receipt for the old epoch")
+		}
+		if _, err := peer.ChangeReturnCutover(ctx, key.Tenant, targetID, superseded, epoch, true); err == nil {
+			t.Fatal("replaying the old freeze moved the current fence")
+		}
+		current, err := peer.CutoverTarget(ctx)
+		if err != nil || current.Phase != "active" || current.PostgresReturn == nil ||
+			current.PostgresReturn.Phase != "aborted" || current.PostgresReturn.Epoch != epoch+2 {
+			t.Fatalf("old freeze changed newer authority: %+v, %v", current, err)
+		}
+	}) {
+		t.FailNow()
+	}
+	return epoch + 2
+}
+
 func openCutoverSQLiteDatabase(t *testing.T, path string) *sql.DB {
 	t.Helper()
 	db, err := sqlite.Open(path)
@@ -193,7 +277,7 @@ func openPostgresCutoverReceiptFixture(t *testing.T) (*Schema, *Schema) {
 	return writer, peer
 }
 
-func preparePostgresCutoverReceiptFixture(t *testing.T, s *Schema) (storage.ProjectKey, sqlite.Schema, storage.SnapshotCutover, storage.CutoverSeal) {
+func preparePostgresCutoverReceiptFixture(t *testing.T, writer, peer *Schema) (storage.ProjectKey, sqlite.Schema, storage.SnapshotCutover, storage.CutoverSeal) {
 	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -225,10 +309,48 @@ func preparePostgresCutoverReceiptFixture(t *testing.T, s *Schema) (storage.Proj
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := s.StageCutover(ctx, key.Tenant, credentialDigest(string(bytes)), coordinate, projection)
-	if err != nil {
-		t.Fatal(err)
+	digest := credentialDigest(string(bytes))
+	t.Run("unconfirmed initial staging leaves the target empty", func(t *testing.T) {
+		ctx := t.Context()
+		lost := runnerCommitLoss{transactionStarter: writer.pool}
+		out, err := writer.stageCutoverOn(ctx, lost, key.Tenant, digest, coordinate, projection)
+		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
+		if out.TargetID != "" {
+			t.Fatal("an uncommitted stage returned a target ID")
+		}
+		current, err := peer.CutoverTarget(ctx)
+		if err != nil || current.Phase != "unstaged" {
+			t.Fatalf("unconfirmed staging modified the target: %+v, %v", current, err)
+		}
+	})
+	var target storage.CutoverStage
+	if !t.Run("staging recovers the committed target and copy counts", func(t *testing.T) {
+		ctx := t.Context()
+		target = recoverPostgresCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.CutoverStage, error) {
+			return s.stageCutoverOn(ctx, pool, key.Tenant, digest, coordinate, projection)
+		}, func(storage.CutoverStage) {})
+		if target.Phase != "staged" || target.TargetID == "" || target.SourceSHA256 != digest || target.Copied["projects"] != 1 {
+			t.Fatalf("did not recover the exact staged SQLite image: %+v", target)
+		}
+	}) {
+		t.FailNow()
 	}
+	t.Run("unconfirmed augmentation cannot reuse a previous copy summary", func(t *testing.T) {
+		ctx := t.Context()
+		update := projection
+		update.Deferred = map[string]int64{"later-check": 1}
+		lost := runnerCommitLoss{transactionStarter: writer.pool}
+		out, err := writer.stageCutoverOn(ctx, lost, key.Tenant, digest, coordinate, update)
+		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
+		if out.TargetID != "" {
+			t.Fatal("an existing stage confirmed a different uncommitted copy summary")
+		}
+		current, err := peer.CutoverTarget(ctx)
+		if err != nil || current.Phase != "staged" || current.TargetID != target.TargetID ||
+			current.Copied["projects"] != 1 || len(current.Deferred) != 0 {
+			t.Fatalf("uncommitted augmentation changed the prior stage: %+v, %v", current, err)
+		}
+	})
 	sealed, err := source.SealCutover(ctx, coordinate, target)
 	if err != nil || sealed.Seal == nil {
 		t.Fatalf("the original SQLite snapshot did not seal: %+v, %v", sealed, err)

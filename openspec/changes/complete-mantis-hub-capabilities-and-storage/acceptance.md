@@ -7379,3 +7379,21 @@ PostgreSQL TLS 安装、升级和双向切换通过。六项真实 Runner、199 
 复验入口为 `e2e/mantis/postgres-schema.sh`。新增真库用例 `TestPostgresSQLiteCutoverReconcilesAuthority` 检查上述状态。OpenSpec 2.2 和 2.3 继续跟踪其余切换路径及真实投递。
 
 PostgreSQL TLS 安装、升级、双向切换及 6 项真实 Runner 回归通过。Hub Go 竞态用例 199 项通过。SQLite 和 PostgreSQL 各通过七项真实数据库 HTTP 合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `e66882bc7e97683b9ad50b6eea4224a105a400f7bafe64671af4208163c055e9`。
+
+## SQLite 与 PostgreSQL 切换准备断连复验
+
+使用真实 SQLite 3.51.2、SQL 059 冻结文件，以及 PostgreSQL 16.15、TLS `verify-full`、SQL 057 双连接池。旧实现的暂存和回迁冻结在事务已提交后均复现 `COMMIT_UNKNOWN`。
+
+| 新增场景 | 真库结果 |
+| --- | --- |
+| 初次暂存提交前中断 | 返回 `COMMIT_UNKNOWN`。目标没有暂存回执，后续原请求可正常暂存。 |
+| 暂存已提交但应答丢失 | 返回原目标 ID、源摘要和已复制项目计数。源 SQLite 继续使用该目标 ID 封存并迁移。 |
+| 扩充暂存提交前中断 | 同源旧回执的待处理清单与本次不同，返回 `COMMIT_UNKNOWN`。原暂存 ID 和复制计数保留。 |
+| 回迁冻结提交前中断 | 原 PostgreSQL 保持活跃，另一连接池实际创建项目。 |
+| 回迁冻结已提交但应答丢失 | 回读确认原操作的代次与写栅栏，第二连接池拒绝写入。 |
+| 取消冻结已提交但应答丢失 | 回读确认恢复的代次，第二连接池可以写入。 |
+| 旧冻结在回读前被取消 | 返回 `COMMIT_UNKNOWN`。使用旧操作和代次显式重试被拒，较新的可写代次保留。 |
+
+`TestPostgresSQLiteCutoverReconcilesAuthority` 在 `e2e/mantis/postgres-schema.sh` 内复验上述七项及原有四项激活、封存和接写检查。OpenSpec 2.2、2.3 继续跟踪其余切换和真实投递。
+
+PostgreSQL TLS 安装、升级、双向切换及 6 项真实 Runner 回归通过。Hub Go 竞态用例 199 项通过。SQLite 和 PostgreSQL 各通过七项真实数据库 HTTP 合同，0 失败、0 跳过。两份报告的 Hub 二进制 SHA-256 均为 `dd20cae54436b24f57a666a125e7f0baa2c421fac6310ef76c907bfc153c0600`。

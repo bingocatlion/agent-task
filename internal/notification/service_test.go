@@ -336,9 +336,8 @@ func TestUnifiedSOPSetupFailureUsesStandardReminder(t *testing.T) {
 func TestWeComOriginDeliveryUsesTheLiveConnection(t *testing.T) {
 	svc, provider, bot, run := serviceFixture(t)
 	provider.err = context.Canceled // the CLI path must not be used
-	now := time.Now().UTC()
-	item := domain.NotificationDelivery{ID: "origin-done", ProjectID: "p", BotID: bot.ID, RunID: run.ID, EventType: "succeeded", SourceType: "run", SourceID: run.ID, Origin: domain.NotificationOriginChat, TargetID: "wr_group", TargetType: "group", Content: "### LOOP 已完成", Status: "pending", CreatedAt: now, NextAttemptAt: now}
-	if err := svc.Store.CreateNotificationDelivery(item); err != nil {
+	item := domain.NotificationDelivery{ID: "origin-done", ProjectID: "p", BotID: bot.ID, RunID: run.ID, EventType: "succeeded", SourceType: "run", SourceID: run.ID, Origin: domain.NotificationOriginChat, TargetID: "wr_group", TargetType: "group", Content: "### LOOP 已完成", Status: "pending"}
+	if _, err := svc.Store.CreateImmediateNotificationDelivery(item); err != nil {
 		t.Fatal(err)
 	}
 	drain := func() {
@@ -420,9 +419,8 @@ func TestWeComOriginDeliveryFollowsTheSendResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	settlePending(t, svc)
-	now := time.Now().UTC()
-	item := domain.NotificationDelivery{ID: "origin-done", ProjectID: "p", BotID: bot.ID, RunID: run.ID, EventType: "succeeded", SourceType: "run", SourceID: run.ID, Origin: domain.NotificationOriginChat, TargetID: "wr_group", TargetType: "group", Content: "### LOOP 已完成", Status: "pending", CreatedAt: now, NextAttemptAt: now}
-	if err := svc.Store.CreateNotificationDelivery(item); err != nil {
+	item := domain.NotificationDelivery{ID: "origin-done", ProjectID: "p", BotID: bot.ID, RunID: run.ID, EventType: "succeeded", SourceType: "run", SourceID: run.ID, Origin: domain.NotificationOriginChat, TargetID: "wr_group", TargetType: "group", Content: "### LOOP 已完成", Status: "pending"}
+	if _, err := svc.Store.CreateImmediateNotificationDelivery(item); err != nil {
 		t.Fatal(err)
 	}
 	process := func(status string) domain.NotificationDelivery {
@@ -488,8 +486,8 @@ func TestWeComPrivateOriginRechecksTheSender(t *testing.T) {
 	}
 	deliver := func(id string) domain.NotificationDelivery {
 		t.Helper()
-		item := domain.NotificationDelivery{ID: id, ProjectID: "p", BotID: bot.ID, RunID: run.ID, EventType: "succeeded", SourceType: "run", SourceID: run.ID, Origin: domain.NotificationOriginChat, TargetID: "zhangsan", TargetType: "single", Content: "### LOOP 已完成", Status: "pending", CreatedAt: now, NextAttemptAt: now}
-		if err := svc.Store.CreateNotificationDelivery(item); err != nil {
+		item := domain.NotificationDelivery{ID: id, ProjectID: "p", BotID: bot.ID, RunID: run.ID, EventType: "succeeded", SourceType: "run", SourceID: run.ID, Origin: domain.NotificationOriginChat, TargetID: "zhangsan", TargetType: "single", Content: "### LOOP 已完成", Status: "pending"}
+		if _, err := svc.Store.CreateImmediateNotificationDelivery(item); err != nil {
 			t.Fatal(err)
 		}
 		stop := sendChatPosts(t, svc, domain.BotReplied)
@@ -544,9 +542,8 @@ func TestWeComNodeQuestionIsSentAsText(t *testing.T) {
 		t.Fatal("a card was queued for the question")
 	}
 
-	now := time.Now().UTC()
-	origin := domain.NotificationDelivery{ID: "origin-q", ProjectID: "p", BotID: bot.ID, RunID: run.ID, NodeID: "n", Attempt: 1, EventType: "waiting", SourceType: "run", SourceID: run.ID, Origin: domain.NotificationOriginChat, TargetID: "wr_group", TargetType: "group", Content: "### 节点需要补充信息\n节点：开发", Status: "pending", CreatedAt: now, NextAttemptAt: now}
-	if err := svc.Store.CreateNotificationDelivery(origin); err != nil {
+	origin := domain.NotificationDelivery{ID: "origin-q", ProjectID: "p", BotID: bot.ID, RunID: run.ID, NodeID: "n", Attempt: 1, EventType: "waiting", SourceType: "run", SourceID: run.ID, Origin: domain.NotificationOriginChat, TargetID: "wr_group", TargetType: "group", Content: "### 节点需要补充信息\n节点：开发", Status: "pending"}
+	if _, err := svc.Store.CreateImmediateNotificationDelivery(origin); err != nil {
 		t.Fatal(err)
 	}
 	defer sendChatPosts(t, svc, domain.BotReplied)()

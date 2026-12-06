@@ -850,13 +850,20 @@ func (r *NotificationsRepo) enqueueNotification(tx *gorm.DB, key string, binding
 }
 
 func (r *NotificationsRepo) insertQueuedNotification(tx *gorm.DB, item domain.NotificationDelivery) error {
+	if err := r.stampImmediateNotification(tx, &item); err != nil {
+		return err
+	}
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&item).Error
+}
+
+func (r *NotificationsRepo) stampImmediateNotification(tx *gorm.DB, item *domain.NotificationDelivery) error {
 	nowUS, err := r.dbNowUS(tx)
 	if err != nil {
 		return err
 	}
 	item.CreatedAt = time.UnixMicro(nowUS).UTC()
 	item.NextAttemptAt = item.CreatedAt
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&item).Error
+	return nil
 }
 func (r *NotificationsRepo) ValidateNotificationBindings(projectID string, bindings []domain.NotificationBinding, task bool) error {
 	return r.validateNotificationBindings(r.DB, projectID, bindings, task)
@@ -901,6 +908,22 @@ func notificationRunProject(run domain.Run) string {
 }
 func (r *NotificationsRepo) CreateNotificationDelivery(item domain.NotificationDelivery) error {
 	return r.DB.Create(&item).Error
+}
+
+// CreateImmediateNotificationDelivery uses the database clock for the due time
+// and the lease of a trial that starts sending without a worker claim.
+func (r *NotificationsRepo) CreateImmediateNotificationDelivery(item domain.NotificationDelivery) (domain.NotificationDelivery, error) {
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := r.stampImmediateNotification(tx, &item); err != nil {
+			return err
+		}
+		if item.Status == "sending" {
+			until := item.CreatedAt.Add(notificationClaimDuration)
+			item.LeaseUntil = &until
+		}
+		return tx.Create(&item).Error
+	})
+	return item, err
 }
 
 func notificationTrigger(eventType string) string {

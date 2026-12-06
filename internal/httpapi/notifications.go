@@ -544,14 +544,16 @@ func (h *notificationHandlers) test(c *gin.Context) {
 		return
 	}
 	content := "### 平台通知测试\n机器人：" + bot.Name + "\n这是一条测试通知，不代表实际任务状态。"
-	now := time.Now().UTC()
-	item := domain.NotificationDelivery{ID: "test-" + randomID(), ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test", TargetID: bot.Target.ID, TargetName: bot.Target.Name, Content: content, Status: "sending", Attempts: 1, LeaseToken: randomID(), CreatedAt: now, NextAttemptAt: now}
-	until := now.Add(2 * time.Minute)
-	item.LeaseUntil = &until
-	if err := h.repo.CreateNotificationDelivery(item); err != nil {
+	item, err := h.repo.CreateImmediateNotificationDelivery(domain.NotificationDelivery{
+		ID: "test-" + randomID(), ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test",
+		TargetID: bot.Target.ID, TargetName: bot.Target.Name, Content: content,
+		Status: "sending", Attempts: 1, LeaseToken: randomID(),
+	})
+	if err != nil {
 		respond(c, err)
 		return
 	}
+	now := item.CreatedAt
 	if err := h.service.Send(c.Request.Context(), bot, bot.Target.ID, content); err != nil {
 		status := "failed"
 		var pe *notification.ProviderError

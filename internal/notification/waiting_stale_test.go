@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"agentflow/internal/domain"
 )
@@ -70,14 +69,13 @@ func TestLegacyEventPolicyWaitingReminderMarksEndedWait(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			now := time.Now().UTC()
 			legacy := domain.NotificationDelivery{
 				ID: "legacy-event", ProjectID: bot.ProjectID, BotID: bot.ID, RunID: run.ID, NodeID: "n",
 				SourceType: "run", SourceID: run.ID, EventType: "waiting", WaitingPolicy: "event",
 				TargetID: "chat", TargetType: "group", TargetName: "研发群", ContentSource: "template",
-				Content: "节点进入等待", Status: "pending", Attempt: 1, CreatedAt: now, NextAttemptAt: now,
+				Content: "节点进入等待", Status: "pending", Attempt: 1,
 			}
-			if err := svc.Store.CreateNotificationDelivery(legacy); err != nil {
+			if _, err := svc.Store.CreateImmediateNotificationDelivery(legacy); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := svc.ProcessOne(context.Background()); err != nil {

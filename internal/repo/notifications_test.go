@@ -360,3 +360,34 @@ func TestRunNotificationQueueUsesDatabaseTimeForEnqueueAndRetry(t *testing.T) {
 		t.Fatalf("retry did not preserve creation and use the current database time: %+v", retry)
 	}
 }
+
+func TestImmediateNotificationCreationUsesDatabaseTime(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	now := time.Date(2025, time.January, 3, 3, 4, 5, 789000000, time.UTC)
+	pinDBClock(t, now.UnixMicro())
+
+	queued, err := store.CreateImmediateNotificationDelivery(domain.NotificationDelivery{ID: "immediate-queue", Status: "pending"})
+	if err != nil || !queued.CreatedAt.Equal(now) || !queued.NextAttemptAt.Equal(now) {
+		t.Fatalf("immediate creation did not return the database time: %+v (%v)", queued, err)
+	}
+	claimed, err := store.ClaimNotification("immediate-worker")
+	if err != nil || claimed == nil || claimed.ID != queued.ID {
+		t.Fatalf("delivery was not claimable immediately: %+v (%v)", claimed, err)
+	}
+
+	trial, err := store.CreateImmediateNotificationDelivery(domain.NotificationDelivery{
+		ID: "immediate-trial", Status: "sending", EventType: "test", Attempts: 1, LeaseToken: "trial-worker",
+	})
+	if err != nil || !trial.CreatedAt.Equal(now) || !trial.NextAttemptAt.Equal(now) ||
+		trial.LeaseUntil == nil || !trial.LeaseUntil.Equal(now.Add(notificationClaimDuration)) {
+		t.Fatalf("trial did not start its lease on the database clock: %+v (%v)", trial, err)
+	}
+	saved, err := store.NotificationDelivery(trial.ID)
+	if err != nil || saved.LeaseToken != trial.LeaseToken || saved.LeaseUntil == nil || !saved.LeaseUntil.Equal(*trial.LeaseUntil) {
+		t.Fatalf("trial lease was not persisted: %+v (%v)", saved, err)
+	}
+}

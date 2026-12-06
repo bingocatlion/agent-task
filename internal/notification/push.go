@@ -97,14 +97,16 @@ func (s *Service) VerifyPushTarget(ctx context.Context, bot domain.NotificationB
 	if target.ID == "" {
 		return target, ErrPushTargetUnverified
 	}
-	now := time.Now().UTC()
 	content := "平台通知测试\n机器人：" + bot.Name + "\n这是一条试发消息，用于确认可以向你发送项目通知，不代表实际任务状态。"
-	item := domain.NotificationDelivery{ID: "test-" + randomToken(), ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test", TargetID: target.ID, TargetName: target.Name, TargetType: target.Type, Content: content, Status: "sending", Attempts: 1, LeaseToken: randomToken(), CreatedAt: now, NextAttemptAt: now}
-	until := now.Add(2 * time.Minute)
-	item.LeaseUntil = &until
-	if err := s.Store.CreateNotificationDelivery(item); err != nil {
+	item, err := s.Store.CreateImmediateNotificationDelivery(domain.NotificationDelivery{
+		ID: "test-" + randomToken(), ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test",
+		TargetID: target.ID, TargetName: target.Name, TargetType: target.Type, Content: content,
+		Status: "sending", Attempts: 1, LeaseToken: randomToken(),
+	})
+	if err != nil {
 		return target, err
 	}
+	now := item.CreatedAt
 	begun, _, _, err := s.Store.BeginNotificationPush(item)
 	if err != nil {
 		return target, err

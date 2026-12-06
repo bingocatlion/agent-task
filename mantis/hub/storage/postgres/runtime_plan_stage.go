@@ -30,11 +30,7 @@ func runtimePlanVersion(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, 
 }
 
 func (s *Schema) planDraftCommand(ctx context.Context, key storage.ProjectKey, token string, apply func(pgx.Tx, runtimePlanKeys, string, time.Time) error) error {
-	return s.planDraftCommandOn(ctx, s.pool, key, token, apply)
-}
-
-func (s *Schema) planDraftCommandOn(ctx context.Context, database transactionStarter, key storage.ProjectKey, token string, apply func(pgx.Tx, runtimePlanKeys, string, time.Time) error) error {
-	return taskCommand(ctx, database, func(tx pgx.Tx) error {
+	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, now, err := lockReviewActor(ctx, tx, key, token, true)
 		if err != nil {
 			return err
@@ -47,28 +43,37 @@ func (s *Schema) planDraftCommandOn(ctx context.Context, database transactionSta
 	})
 }
 
-// runPlanCommandWithRecovery reads existing plan evidence after an unknown commit.
-// The recovery transaction checks current authority and never records a key.
 func (s *Schema) runPlanCommandWithRecovery(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, requestID string,
 	apply func(pgx.Tx, runtimePlanKeys, string, time.Time, bool) error,
 ) error {
-	err := s.planDraftCommandOn(ctx, database, key, token, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time) error {
-		return apply(tx, keys, actor, now, false)
+	return s.runOwnerPlanCommandWithRecovery(ctx, database, key, token, requestID, func(tx pgx.Tx, actor reviewActor, now time.Time, replayOnly bool) error {
+		keys, err := s.runtimePlanKeys(ctx, tx, key, !replayOnly)
+		if err != nil {
+			return err
+		}
+		return apply(tx, keys, actor.id, now, replayOnly)
 	})
-	if !errors.Is(err, errUnknownTaskCommit) || ctx.Err() != nil {
+}
+
+// runOwnerPlanCommandWithRecovery rechecks current Owner authority and asks
+// the operation to read its original evidence without repeating the mutation.
+func (s *Schema) runOwnerPlanCommandWithRecovery(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, requestID string,
+	apply func(pgx.Tx, reviewActor, time.Time, bool) error,
+) error {
+	run := func(db transactionStarter, replayOnly bool) error {
+		return taskCommand(ctx, db, func(tx pgx.Tx) error {
+			actor, now, err := lockReviewActor(ctx, tx, key, token, true)
+			if err != nil {
+				return err
+			}
+			return apply(tx, actor, now, replayOnly)
+		})
+	}
+	err := run(database, false)
+	if requestID == "" || !errors.Is(err, errUnknownTaskCommit) || ctx.Err() != nil {
 		return keyedCommandError(requestID, err)
 	}
-	readErr := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		actor, now, err := lockReviewActor(ctx, tx, key, token, true)
-		if err != nil {
-			return err
-		}
-		keys, err := s.runtimePlanKeys(ctx, tx, key, false)
-		if err != nil {
-			return err
-		}
-		return apply(tx, keys, actor.id, now, true)
-	})
+	readErr := run(s.pool, true)
 	if readErr == nil {
 		return nil
 	}
@@ -83,16 +88,19 @@ func (s *Schema) runPlanCommandWithRecovery(ctx context.Context, database transa
 }
 
 func (s *Schema) StartRuntimePlanStage(ctx context.Context, key storage.ProjectKey, token string, in storage.PlanStageInput) (storage.PlanStage, error) {
+	return s.startRuntimePlanStageOn(ctx, s.pool, key, token, in)
+}
+
+func (s *Schema) startRuntimePlanStageOn(ctx context.Context, database transactionStarter, key storage.ProjectKey, token string,
+	in storage.PlanStageInput,
+) (storage.PlanStage, error) {
 	if in.RequestID != "" && in.Bundle.Project != key.Project {
 		return storage.PlanStage{}, claimFault("VALIDATION", "Supply the project for this OpenSpec stage.")
 	}
 	var out storage.PlanStage
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		owner, now, err := lockReviewActor(ctx, tx, key, token, true)
-		if err != nil {
-			return err
-		}
-		out, err = in.Record(ctx, commandReceipts{tx, key.Tenant}, func(input storage.PlanStageInput) (storage.PlanStage, error) {
+	err := s.runOwnerPlanCommandWithRecovery(ctx, database, key, token, in.RequestID, func(tx pgx.Tx, owner reviewActor, now time.Time, replayOnly bool) error {
+		var err error
+		out, err = in.Record(ctx, commandReceipts{tx, key.Tenant}, replayOnly, func(input storage.PlanStageInput) (storage.PlanStage, error) {
 			body, err := json.Marshal(input)
 			if err != nil {
 				return storage.PlanStage{}, err
@@ -119,11 +127,13 @@ func (s *Schema) StartRuntimePlanStage(ctx context.Context, key storage.ProjectK
 		})
 		return err
 	})
-	request := in.RequestID
-	if request == "" {
-		request = out.StageID
+	if in.RequestID == "" {
+		return out, keyedCommandError(out.StageID, err)
 	}
-	return out, keyedCommandError(request, err)
+	if err != nil {
+		return storage.PlanStage{}, err
+	}
+	return out, nil
 }
 
 func getRuntimePlanStage(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, keys runtimePlanKeys, ref storage.PlanStageRef) (runtimePlanStage, error) {

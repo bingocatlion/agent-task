@@ -37,11 +37,11 @@ func (s *Store) StartPlanStage(ctx context.Context, actor Actor, in PlanStageInp
 	if err := validatePlanStage(in); err != nil {
 		return PlanStage{}, err
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (PlanStage, error) {
+	return runPlanCommandWithRecovery(ctx, s, actor, in.RequestID, func(tx *sql.Tx, replayOnly bool) (PlanStage, error) {
 		if err := requireProject(ctx, tx, in.Bundle.Project); err != nil {
 			return PlanStage{}, err
 		}
-		return in.Record(ctx, sqlite.Receipts(tx), func(input PlanStageInput) (PlanStage, error) {
+		return in.Record(ctx, sqlite.Receipts(tx), replayOnly, func(input PlanStageInput) (PlanStage, error) {
 			header, err := json.Marshal(input)
 			if err != nil {
 				return PlanStage{}, err

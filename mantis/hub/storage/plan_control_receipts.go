@@ -15,11 +15,16 @@ const (
 	PlanConflictReviewEvent = "plan_import_conflict_reviewed"
 )
 
-func (in PlanStageInput) Record(ctx context.Context, receipts ReceiptWriter, start func(PlanStageInput) (PlanStage, error)) (PlanStage, error) {
+var errPlanControlUnconfirmed = errors.New("the original OpenSpec control receipt could not be confirmed")
+
+func (in PlanStageInput) Record(ctx context.Context, receipts ReceiptWriter, replayOnly bool, start func(PlanStageInput) (PlanStage, error)) (PlanStage, error) {
 	if in.Bundle.RequestID != "" {
 		return PlanStage{}, planFault("VALIDATION", "Supply the stage request ID outside of the bundle.")
 	}
 	if in.RequestID == "" {
+		if replayOnly {
+			return PlanStage{}, errPlanControlUnconfirmed
+		}
 		return start(in)
 	}
 	key := CommandKey{Project: in.Bundle.Project, Principal: "@owner", Kind: PlanStageStartKind, RequestID: in.RequestID}
@@ -28,14 +33,20 @@ func (in PlanStageInput) Record(ctx context.Context, receipts ReceiptWriter, sta
 		return PlanStage{}, err
 	}
 	saved, err := recordCommandReceipt(ctx, key, receipts, in, ValidatePlanControlReceipt, func() (PlanControlAcknowledgment, error) {
+		if replayOnly {
+			return PlanControlAcknowledgment{}, errPlanControlUnconfirmed
+		}
 		stage, err := start(in)
 		return PlanControlAcknowledgment{Change: in.Bundle.Change, ID: stage.StageID}, err
 	})
 	return PlanStage{StageID: saved.ID}, err
 }
 
-func (in ReviewPlanImportConflictInput) Record(ctx context.Context, receipts ReceiptWriter, review func() error) error {
+func (in ReviewPlanImportConflictInput) Record(ctx context.Context, receipts ReceiptWriter, replayOnly bool, review func() error) error {
 	if in.RequestID == "" {
+		if replayOnly {
+			return errPlanControlUnconfirmed
+		}
 		return review()
 	}
 	key := CommandKey{Project: in.Project, Principal: "@owner", Kind: PlanConflictReviewKind, RequestID: in.RequestID}
@@ -44,6 +55,9 @@ func (in ReviewPlanImportConflictInput) Record(ctx context.Context, receipts Rec
 	}
 	input := PlanControlAcknowledgment{Change: in.Change, ID: in.ID}
 	_, err := recordCommandReceipt(ctx, key, receipts, input, ValidatePlanControlReceipt, func() (PlanControlAcknowledgment, error) {
+		if replayOnly {
+			return PlanControlAcknowledgment{}, errPlanControlUnconfirmed
+		}
 		return input, review()
 	})
 	return err

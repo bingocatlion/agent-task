@@ -6909,3 +6909,19 @@ Go Hub 190 项竞态用例、其余 Go 包、构建、Go vet、带集成标签�
 HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发布逻辑。适配器在恢复期间仅查找原回执。客户端收到 `COMMIT_UNKNOWN` 时可按同一导入 ID、清单摘要和预期版本重试。
 
 定向证据为 `TestPlanPublication_`、`TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback`、`TestMongoLiveReconciliation` 和 `TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances`。四库同机双 Hub 合同各通过 7 项。二进制 SHA-256 为 `4260213c74b2bd2059469a2d91ec6cd12e11af0e6886dad5d409f8ad39525592`。
+
+## OpenSpec 暂存与审核断连对账
+
+2026-12-06（北京时间）。SQLite 3.51.2 WAL（SQL 059）、PostgreSQL 16.15 TLS（SQL 057）、MongoDB 8.0.32 同机三成员 TLS（BSON 030）和 ScyllaDB 同机单节点（CQL 004）以原请求 ID 核对暂存创建和冲突审核。在实际事务或租户根提交后注入应答丢失。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 暂存创建已提交，另一实例先发布新计划 | SQLite、PostgreSQL、MongoDB 的原调用取回首次创建的暂存 ID，原项目只有一条暂存创建事件。 |
+| 审核已提交，另一实例再次记录同一冲突 | SQLite、PostgreSQL、MongoDB 返回原审核确认，冲突仍留在待审列表，审核事件只产生一次。 |
+| 提交前拒绝 | PostgreSQL 和 MongoDB 保留 `COMMIT_UNKNOWN`。未保存暂存，原待审冲突仍在，完整演练中的项目事件数符合预期。 |
+| 请求取消后换连接 | SQLite 用取消的实际调用上下文复验未知提交。使用原请求 ID 重放能查回暂存和原审核确认，另测同键异参返回 `CONFLICT`。 |
+| ScyllaDB 租户根恢复 | 两条 CQL 会话分别推进提交头和读回原暂存与审核。分段导入、历史回执和冲突再次出现的整组测试保留六条预期事件。 |
+
+调用方使用 `POST /api/hub/v1/openspec/stages` 或 `POST /api/hub/v1/openspec/import/conflicts/review` 时可以提供稳定的 `request_id`。MCP 暂存创建及审核共用同一处理逻辑。Hub 先校验当前 Owner 权限，恢复步骤只读取匹配请求参数的回执。
+
+真库定向验证覆盖 `TestPlanStageCreation_`、`TestPlanImportReview_`、`TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback`、`TestMongoLiveReconciliation` 和 `TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances`。同一 Hub 二进制的四库合同各通过 7 项。二进制 SHA-256 为 `1149813ecb4640a7927eda58195d52dbee7d606fc631095a2c91b34b5c0f8e92`。

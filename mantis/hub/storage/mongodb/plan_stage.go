@@ -55,17 +55,12 @@ func (s *Store) StartRuntimePlanStage(ctx context.Context, key storage.ProjectKe
 	if err := storage.ValidatePlanStage(in); err != nil {
 		return empty, err
 	}
-	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	request := in.RequestID
 	if request == "" {
 		request = in.Bundle.Change
 	}
-	return runTenantMutation(ctx, s, keyForProject(key), request, func(ctx context.Context) (storage.PlanStage, error) {
-		actor, project, err := s.fenceOwnerProject(ctx, key, credential)
-		if err != nil {
-			return empty, err
-		}
-		return in.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, func(input storage.PlanStageInput) (storage.PlanStage, error) {
+	return runOwnerPlanCommandWithRecovery(ctx, s, key, credential, request, func(ctx context.Context, actor storage.RuntimeActor, project projectState, replayOnly bool) (storage.PlanStage, error) {
+		return in.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, replayOnly, func(input storage.PlanStageInput) (storage.PlanStage, error) {
 			encoded, err := json.Marshal(input)
 			if err != nil {
 				return empty, err

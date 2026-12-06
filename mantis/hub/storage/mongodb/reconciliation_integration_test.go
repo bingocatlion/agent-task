@@ -79,6 +79,12 @@ func TestMongoLiveReconciliation(t *testing.T) {
 	t.Run("OpenSpec publication survives another publication after reply loss", func(t *testing.T) {
 		verifyMongoPublicationRecovery(t, writer, reader)
 	})
+	t.Run("OpenSpec stage start survives plan advancement after reply loss", func(t *testing.T) {
+		verifyMongoStageStartRecovery(t, writer, reader)
+	})
+	t.Run("OpenSpec review preserves recurring conflict after reply loss", func(t *testing.T) {
+		verifyMongoConflictReviewRecovery(t, writer, reader)
+	})
 
 	t.Run("writeback recovers its committed proof", func(t *testing.T) {
 		verifyMongoWritebackReconciliation(t, writer, reader)

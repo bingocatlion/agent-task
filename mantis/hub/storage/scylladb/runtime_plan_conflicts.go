@@ -164,7 +164,7 @@ func (s *TenantStore) ReviewRuntimePlanConflict(ctx context.Context, key storage
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, in.Record(ctx, receipts, func() error {
+		return struct{}{}, in.Record(ctx, receipts, receipts.replayOnly, func() error {
 			return reviewRuntimePlanConflict(ctx, tx, project, in)
 		})
 	}

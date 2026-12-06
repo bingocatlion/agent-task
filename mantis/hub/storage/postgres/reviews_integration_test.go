@@ -370,4 +370,10 @@ func TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback(t *testing.T) {
 	t.Run("publication commit loss followed by another publication", func(t *testing.T) {
 		verifyPostgresPublicationRecovery(t, a, b, key, owner)
 	})
+	t.Run("stage start commit loss followed by plan publication", func(t *testing.T) {
+		verifyPostgresStageStartRecovery(t, a, b, key, owner)
+	})
+	t.Run("conflict review commit loss followed by recurrence", func(t *testing.T) {
+		verifyPostgresConflictReviewRecovery(t, a, b, key, owner)
+	})
 }

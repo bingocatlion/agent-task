@@ -42,7 +42,7 @@ func (s *TenantStore) StartRuntimePlanStage(ctx context.Context, key storage.Pro
 		if err != nil {
 			return storage.PlanStage{}, err
 		}
-		return in.Record(ctx, receipts, func(input storage.PlanStageInput) (storage.PlanStage, error) {
+		return in.Record(ctx, receipts, receipts.replayOnly, func(input storage.PlanStageInput) (storage.PlanStage, error) {
 			return s.createRuntimePlanStage(ctx, tx, project, in.RequestID, input)
 		})
 	}

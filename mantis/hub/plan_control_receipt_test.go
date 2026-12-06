@@ -21,13 +21,14 @@ func TestPlanStageCreation_RecoversOriginalStageAfterPlanPublishes(t *testing.T)
 	const checklist = "## 1 Work\n\n- [ ] 1.1 Confirm the plan stage\n"
 	stageInput := PlanStageInput{Bundle: PlanBundleInput{Project: project, Change: change},
 		FileProofs: map[string]PlanStageFileProof{"tasks.md": {SHA256: hash(checklist), Size: len(checklist)}}}
-	input := struct {
-		PlanStageInput
-		Request string `json:"request_id"`
-	}{stageInput, "original-stage"}
-	_, cancel := context.WithCancel(ctx)
+	input := stageInput
+	input.RequestID = "original-stage"
+	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	postPlanControl(t, fail(cancel), "/openspec/stages", input, 503, "COMMIT_UNKNOWN")
+	if result, err := fail(cancel).StartPlanStage(requestCtx, owner, input); requestCtx.Err() != context.Canceled ||
+		PublicFault(err).Code != "COMMIT_UNKNOWN" || result.StageID != "" {
+		t.Fatalf("canceled stage request returned an unconfirmed result: %+v (%v)", result, err)
+	}
 	original := postPlanControl(t, peer, "/openspec/stages", input, 200, `"stage_id"`)
 	var stage PlanStage
 	if err := json.Unmarshal([]byte(original), &stage); err != nil || stage.StageID == "" {
@@ -146,14 +147,14 @@ func TestPlanImportReview_ReplaysOldConfirmationWithoutHidingRecurringConflict(t
 		return rows[0]
 	}
 	first := record()
-	input := struct {
-		ReviewPlanImportConflictInput
-		Request string `json:"request_id"`
-	}{ReviewPlanImportConflictInput{PlanImportHistoryInput: scope, ID: first.ID}, "original-review"}
+	input := ReviewPlanImportConflictInput{PlanImportHistoryInput: scope, ID: first.ID, RequestID: "original-review"}
 	const route = "/openspec/import/conflicts/review"
-	_, cancel := context.WithCancel(ctx)
+	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	postPlanControl(t, fail(cancel), route, input, 503, "COMMIT_UNKNOWN")
+	if _, err := fail(cancel).ReviewPlanImportConflict(requestCtx, owner, input); requestCtx.Err() != context.Canceled ||
+		PublicFault(err).Code != "COMMIT_UNKNOWN" {
+		t.Fatalf("canceled conflict review returned a confirmed result: %v", err)
+	}
 	if rows, err := peer.PlanImportConflicts(ctx, owner, scope); err != nil || len(rows) != 0 {
 		t.Fatalf("the first review did not commit: %+v (%v)", rows, err)
 	}
@@ -339,5 +340,109 @@ func TestInlinePlanPreview_ReplaysCanceledRequestAfterPlanAdvances(t *testing.T)
 	latest, err := peer.PreviewPlanBundle(ctx, owner, unkeyed)
 	if err != nil || latest.ImportID == original.ImportID || latest.ExpectedPlanVersion != 2 {
 		t.Fatalf("unkeyed preview should use the current plan: %+v (%v)", latest, err)
+	}
+}
+
+func TestPlanStageCreation_RecoversLiveRequestAfterPeerPublishes(t *testing.T) {
+	// given
+	ctx := t.Context()
+	writer, peer, loseCommitReply, owner := openProjectEnrollmentReceiptFixture(t)
+	bundle := inlinePreviewFixture(t, writer, owner, "stage-start-commit-recovery")
+	checklist := bundle.Files["tasks.md"]
+	stageInput := PlanStageInput{Bundle: PlanBundleInput{Project: bundle.Project, Change: bundle.Change},
+		RequestID: "original-stage", FileProofs: map[string]PlanStageFileProof{"tasks.md": {SHA256: hash(checklist), Size: len(checklist)}}}
+	var original PlanStage
+	faulted := loseCommitReply(func() {
+		var err error
+		original, err = peer.StartPlanStage(ctx, owner, stageInput)
+		if err != nil || original.StageID == "" {
+			t.Fatalf("peer did not read the original stage: %+v (%v)", original, err)
+		}
+		preview, err := peer.PreviewPlanBundle(ctx, owner, bundle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		applied, err := peer.ApplyPlanBundle(ctx, owner, ApplyPlanBundleInput{
+			Project: bundle.Project, Change: bundle.Change, ImportID: preview.ImportID,
+			ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion,
+		})
+		if err != nil || applied.PlanVersion != 1 {
+			t.Fatalf("peer could not advance the plan: %+v (%v)", applied, err)
+		}
+	})
+
+	// when
+	body := postPlanControl(t, faulted, "/openspec/stages", stageInput, http.StatusOK, "")
+
+	// then
+	var recovered PlanStage
+	if err := json.Unmarshal([]byte(body), &recovered); err != nil || recovered != original {
+		t.Fatalf("recovery returned a different stage: %+v (%v)", recovered, err)
+	}
+	var count int
+	if err := peer.db.QueryRowContext(ctx, `SELECT count(*) FROM bundle_stages WHERE project=? AND change_key=?`, bundle.Project, bundle.Change).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("recovery created a new stage: %d (%v)", count, err)
+	}
+	assertPlanControlEventCount(t, peer, owner, bundle.Project, "plan_stage_started", 1)
+	stageInput.Bundle.Goal = "Different goal"
+	postPlanControl(t, peer, "/openspec/stages", stageInput, http.StatusConflict, "CONFLICT")
+}
+
+func TestPlanImportReview_ReconcilesLiveReplyWithoutHidingRecurringConflict(t *testing.T) {
+	// given
+	ctx := t.Context()
+	writer, peer, loseCommitReply, owner := openProjectEnrollmentReceiptFixture(t)
+	bundle := inlinePreviewFixture(t, writer, owner, "plan-review-commit-recovery")
+	scope := PlanImportHistoryInput{Project: bundle.Project, Change: bundle.Change}
+	observe := func() PlanImportConflict {
+		t.Helper()
+		err := peer.reportPlanImportConflict(ctx, scope.Project, scope.Change, "apply", "original",
+			fault("VERSION_CONFLICT", "Inspect the current plan."))
+		if PublicFault(err).Code != "VERSION_CONFLICT" {
+			t.Fatal(err)
+		}
+		items, err := peer.PlanImportConflicts(ctx, owner, scope)
+		if err != nil || len(items) != 1 {
+			t.Fatalf("expected one pending conflict: %+v (%v)", items, err)
+		}
+		return items[0]
+	}
+	first := observe()
+	input := ReviewPlanImportConflictInput{PlanImportHistoryInput: scope, ID: first.ID, RequestID: "review-once"}
+	var repeated PlanImportConflict
+	faulted := loseCommitReply(func() {
+		if pending, err := peer.PlanImportConflicts(ctx, owner, scope); err != nil || len(pending) != 0 {
+			t.Fatalf("peer did not observe the review before recurrence: %+v (%v)", pending, err)
+		}
+		repeated = observe()
+	})
+
+	// when
+	postPlanControl(t, faulted, "/openspec/import/conflicts/review", input, http.StatusOK, "")
+
+	// then
+	pending, err := peer.PlanImportConflicts(ctx, owner, scope)
+	if err != nil || len(pending) != 1 || pending[0].ID != first.ID || !pending[0].LastSeen.Equal(repeated.LastSeen) {
+		t.Fatalf("recovery hid or changed the recurring conflict: %+v (%v)", pending, err)
+	}
+	assertPlanControlEventCount(t, peer, owner, bundle.Project, "plan_import_conflict_reviewed", 1)
+	input.ID = "different-conflict"
+	postPlanControl(t, peer, "/openspec/import/conflicts/review", input, http.StatusConflict, "CONFLICT")
+}
+
+func assertPlanControlEventCount(t *testing.T, store *Store, owner Actor, project, kind string, want int) {
+	t.Helper()
+	page, err := store.Events(t.Context(), owner, project, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, item := range page.Items {
+		if item.Kind == kind {
+			count++
+		}
+	}
+	if count != want {
+		t.Fatalf("expected %d %s events, got %d", want, kind, count)
 	}
 }

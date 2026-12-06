@@ -93,15 +93,17 @@ func (s *Schema) ListRuntimePlanConflicts(ctx context.Context, key storage.Proje
 }
 
 func (s *Schema) ReviewRuntimePlanConflict(ctx context.Context, key storage.ProjectKey, token string, in storage.ReviewPlanImportConflictInput) error {
+	return s.reviewRuntimePlanConflictOn(ctx, s.pool, key, token, in)
+}
+
+func (s *Schema) reviewRuntimePlanConflictOn(ctx context.Context, database transactionStarter, key storage.ProjectKey, token string,
+	in storage.ReviewPlanImportConflictInput,
+) error {
 	if in.RequestID != "" && in.Project != key.Project {
 		return claimFault("VALIDATION", "Supply the project for this OpenSpec conflict.")
 	}
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		actor, now, err := lockReviewActor(ctx, tx, key, token, true)
-		if err != nil {
-			return err
-		}
-		return in.Record(ctx, commandReceipts{tx, key.Tenant}, func() error {
+	return s.runOwnerPlanCommandWithRecovery(ctx, database, key, token, in.RequestID, func(tx pgx.Tx, actor reviewActor, now time.Time, replayOnly bool) error {
+		return in.Record(ctx, commandReceipts{tx, key.Tenant}, replayOnly, func() error {
 			var pending bool
 			if in.RequestID != "" {
 				err := tx.QueryRow(ctx, `SELECT reviewed_at IS NULL FROM mantis.plan_import_conflicts
@@ -127,5 +129,4 @@ func (s *Schema) ReviewRuntimePlanConflict(ctx context.Context, key storage.Proj
 			return err
 		})
 	})
-	return keyedCommandError(in.RequestID, err)
 }

@@ -90,8 +90,8 @@ func (s *Store) ReviewPlanImportConflict(ctx context.Context, actor Actor, in Re
 	if !validID(in.Change) || !validID(in.ID) {
 		return empty{}, fault("VALIDATION", "Supply a valid change and conflict ID.")
 	}
-	return commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (empty, error) {
-		return empty{}, in.Record(ctx, sqlite.Receipts(tx), func() error {
+	return runPlanCommandWithRecovery(ctx, s, actor, in.RequestID, func(tx *sql.Tx, replayOnly bool) (empty, error) {
+		return empty{}, in.Record(ctx, sqlite.Receipts(tx), replayOnly, func() error {
 			now := s.now().UnixMilli()
 			changed, err := sqlite.ReviewPlanImportConflict(ctx, tx, in, actor.ID, now)
 			if errors.Is(err, sql.ErrNoRows) {

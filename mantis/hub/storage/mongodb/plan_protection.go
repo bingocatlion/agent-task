@@ -11,26 +11,49 @@ import (
 
 func planDraftCommand[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, request string,
 	apply func(context.Context, storage.RuntimeActor, projectState) (T, error)) (T, error) {
-	var empty T
-	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutation(ctx, store, keyForProject(key), request, func(ctx context.Context) (T, error) {
-		actor, project, err := store.fenceOwnerProject(ctx, key, credential)
-		if err != nil {
-			return empty, err
-		}
+	return ownerPlanCommand(ctx, store, key, credential, request, func(ctx context.Context, actor storage.RuntimeActor, project projectState) (T, error) {
 		if err := store.usePlanContentKey(ctx, project.ID); err != nil {
+			var empty T
 			return empty, err
 		}
 		return apply(ctx, actor, project)
 	})
 }
 
-// runPlanCommandWithRecovery rechecks Owner authority and original plan evidence
-// after an unknown commit without entering the tenant write lane again.
+func ownerPlanCommand[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, request string,
+	apply func(context.Context, storage.RuntimeActor, projectState) (T, error),
+) (T, error) {
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	return runTenantMutation(ctx, store, keyForProject(key), request, func(ctx context.Context) (T, error) {
+		actor, project, err := store.fenceOwnerProject(ctx, key, credential)
+		if err != nil {
+			var empty T
+			return empty, err
+		}
+		return apply(ctx, actor, project)
+	})
+}
+
 func runPlanCommandWithRecovery[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, requestID string,
 	apply func(context.Context, storage.RuntimeActor, projectState, bool) (T, error),
 ) (T, error) {
-	out, err := planDraftCommand(ctx, store, key, credential, requestID, func(ctx context.Context, actor storage.RuntimeActor, project projectState) (T, error) {
+	return runOwnerPlanCommandWithRecovery(ctx, store, key, credential, requestID, func(ctx context.Context, actor storage.RuntimeActor, project projectState, replayOnly bool) (T, error) {
+		if !replayOnly {
+			if err := store.usePlanContentKey(ctx, project.ID); err != nil {
+				var empty T
+				return empty, err
+			}
+		}
+		return apply(ctx, actor, project, replayOnly)
+	})
+}
+
+// runOwnerPlanCommandWithRecovery reads original evidence after an uncertain
+// commit without entering the tenant write lane again.
+func runOwnerPlanCommandWithRecovery[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, requestID string,
+	apply func(context.Context, storage.RuntimeActor, projectState, bool) (T, error),
+) (T, error) {
+	out, err := ownerPlanCommand(ctx, store, key, credential, requestID, func(ctx context.Context, actor storage.RuntimeActor, project projectState) (T, error) {
 		return apply(ctx, actor, project, false)
 	})
 	var uncertain *storage.TaskClaimError

@@ -27,7 +27,7 @@ func (s *Store) executeClaim(ctx context.Context, actor Actor, key storage.Comma
 		}
 		fingerprint = hash(string(data))
 	}
-	return commandTx(ctx, s.db, key.RequestID, func(tx *sql.Tx) (*Claim, error) {
+	apply := func(tx *sql.Tx, readbackOnly bool) (*Claim, error) {
 		now := s.now().UnixMilli()
 		if err := requireActive(ctx, tx, actor, now); err != nil {
 			return nil, err
@@ -46,11 +46,20 @@ func (s *Store) executeClaim(ctx context.Context, actor Actor, key storage.Comma
 		if found, err := replayReturnedPostgresClaim(ctx, tx, actor, key, input); err != nil || found {
 			return nil, err
 		}
+		if readbackOnly {
+			return nil, sql.ErrNoRows
+		}
 		issued, err := selectClaim(tx, now)
 		if err != nil {
 			return nil, err
 		}
 		return issued, saveClaimReceipt(ctx, writer, actor, key, fingerprint, issued)
+	}
+	claim, err := commandTx(ctx, s.db, key.RequestID, func(tx *sql.Tx) (*Claim, error) {
+		return apply(tx, false)
+	})
+	return recoverSQLiteCommandReceipt(ctx, s.db, key.RequestID, claim, err, func(tx *sql.Tx, _ error) (*Claim, error) {
+		return apply(tx, true)
 	})
 }
 

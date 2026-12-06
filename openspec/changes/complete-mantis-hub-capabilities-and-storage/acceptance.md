@@ -7655,3 +7655,17 @@ SQLite 3.51.2 的双 Hub 共享合同 7 项通过。真实 Runner 完成正常�
 SQLite 3.51.2 的双 Hub 共享合同 7 项通过。独立凭证用例跨两个 Hub 进程通过。Mantis 全量 Go、10 项定向竞态、构建、vet、变更 lint 和 OpenSpec 严格校验通过。
 
 提交 `1ea9116e` 的托管端到端、校验和 Windows 安装通过。安装报告验证 SQL 059 空库初始化及 SQL 009 升级。升级保留 9 条账本记录和 2 项任务。原生 WebView、重启、损坏账本拒绝及清理均通过。 [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47688297169) · [校验](https://github.com/bingocatlion/agent-task/actions/runs/47688297360) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47688297196)
+
+
+提交 `1ea9116e` 的托管四库存储门禁和整个平台发布门禁均已通过。 [存储门禁](https://github.com/bingocatlion/agent-task/actions/runs/47688297136/job/146208180521) · [平台发布门禁](https://github.com/bingocatlion/agent-task/actions/runs/47688297136/job/146208804764)
+
+
+## SQLite 领单断连复验
+
+2026-12-07（北京时间）。真实 SQLite 提交后丢失应答，复现队列领单和指定领单报告 `COMMIT_UNKNOWN`。新只读事务核对同一主体、请求 ID、参数摘要和原凭证，再按当前代次与租约状态返回原结果。
+
+两种入口只签发一次租约。使用原参数显式重放返回同一令牌和代次，同键异参仍返回冲突。返回空结果的请求保留原结果，即使另一实例加入符合筛选条件的新任务。对端已释放原租约时返回 `LEASE_LOST`。回滚后任务仍待领取且没有尝试或领单事件，显式重试只领取一次。
+
+同一主机的两个独立 MCP Agent 进程复验并发领单、掉线接手、审查和 `tasks.md` 回写。20 秒租约下实际接手 20.002 秒。旧令牌写入返回 HTTP 409，审核批准第 2 版。清单仅勾选已通过的项目。
+
+SQLite 3.51.2 的双 Hub 共享合同 7 项通过，0 失败、0 跳过。Mantis 全量 Go 测试、9 项定向竞态、构建、vet、变更 lint 及 OpenSpec 严格校验通过。

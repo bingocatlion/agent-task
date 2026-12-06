@@ -171,6 +171,7 @@
   - SQLite 身份上报、项目文档、记忆、工作区文件、文件固定、保留清理和检索索引重建按原回执只读对账。核对原身份、当前租约和删除后的版本可见性。工作区规则同步已有同样的恢复能力，本轮复验后续同步结果仍有效。见 [SQLite 工作区同步与知识提交回执复验](acceptance.md#sqlite-工作区同步与知识提交回执复验)。
   - SQLite Runner 绑定、自动策略、取消、占用释放和重试各自核对原回执。保留新的绑定版本、停用后的策略及后续执行尝试。见 [SQLite Runner 设置与控制提交回执复验](acceptance.md#sqlite-runner-设置与控制提交回执复验)。
   - SQLite 交接和续领各自核对原提交。恢复票据签发和兑换在新只读快照核验原证明与当前租约。已释放的租约和已替换的票据保持失效。见 [SQLite 交接和恢复票据断连复验](acceptance.md#sqlite-交接和恢复票据断连复验)。
+  - SQLite 队列和指定领单从新只读事务确认加密回执。空回执在新增任务后仍返回空。原租约已释放时拒绝恢复，回滚时保留原任务待领取。见 [SQLite 领单断连复验](acceptance.md#sqlite-领单断连复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
   - 平台运行通知和原会话通知在入队事务内用数据库时间写入创建及到期时间。人工重试复用数据库时间，保留原创建时间。固定数据库时钟复验入队即能领取，MySQL 八个并发认领只获得一个租约。见 [运行通知出站时间复验](acceptance.md#运行通知出站时间复验)。
@@ -220,6 +221,7 @@
   - PostgreSQL 将 Runner 终态、证据摘要、原任务审核状态、事件和出站任务结算写入同一事务。拒绝摘要写入时整批回滚。见 [PostgreSQL Runner 终态断连复验](acceptance.md#postgresql-runner-终态断连复验)。
   - SQLite 取消控制回滚时没有取消标记和事件。真库复验原回执恢复一次，任务占用释放与重试事件各一条，后续 Runner 成功结果保持待审。见 [SQLite Runner 设置与控制提交回执复验](acceptance.md#sqlite-runner-设置与控制提交回执复验)。
   - SQLite 交接记录与原任务状态、检查点和事件一起提交。续领单独结算，事务回滚时新任务仍待领取。票据兑换只推进一次租约代次。审核和清单回写继续核对各自的回执与事件。见 [SQLite 交接和恢复票据断连复验](acceptance.md#sqlite-交接和恢复票据断连复验)。
+  - SQLite 领单状态、代次、事件和加密回执一起提交。故障注入复验读取原回执没有重复领取或写入事件。见 [SQLite 领单断连复验](acceptance.md#sqlite-领单断连复验)。
   - SQLite 核对回执写入失败后终态、事件及出站队列整体回滚。MongoDB 核对新终态与证据、任务审核、事件和出站结算一起提交，重放只读回原结果。见 [SQLite 与 MongoDB Runner 终态断连复验](acceptance.md#sqlite-与-mongodb-runner-终态断连复验)。
   - SQLite 的正常 Runner 调度与掉线对账共用出站租约校验。标记与进度、适用的任务续租同事务提交。实际 Runner 复验六种执行与恢复场景。见 [SQLite Runner 进度断连复验](acceptance.md#sqlite-runner-进度断连复验)。
   - MongoDB 将进度标记写入 Runner 工作项，与派发状态、适用的任务续租同事务提交。终态结算删除工作项和标记，项目只推进一次审核事件。见 [MongoDB Runner 进度断连复验](acceptance.md#mongodb-runner-进度断连复验)。

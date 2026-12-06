@@ -21,9 +21,9 @@ func TestSQLiteHandoff_ReconcilesBothCommits_WhenReplyIsLost(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			ctx := t.Context()
-			writer, peer, owner, actor, first, following := prepareSQLiteHandoff(t)
+			writer, peer, owner, actor, first, following := prepareSQLiteTaskPair(t)
 			input := handoffCommitInput(first)
-			lost := sqliteHandoffFault(t, writer, scenario.skip, true, func() {})
+			lost := withSQLiteCommitFault(t, writer, scenario.skip, true, func() {})
 			recovered, err := lost.Handoff(ctx, actor, input)
 			if err != nil || recovered.Next == nil || recovered.Next.ID != following ||
 				recovered.Next.Token == "" || recovered.Task.ID != first.ID || recovered.Task.Status != "review" {
@@ -44,9 +44,9 @@ func TestSQLiteHandoff_ReconcilesBothCommits_WhenReplyIsLost(t *testing.T) {
 func TestSQLiteHandoff_ReadbackHonorsLostAndUncommittedNextLease(t *testing.T) {
 	t.Run("released before readback", func(t *testing.T) {
 		ctx := t.Context()
-		writer, peer, _, actor, first, following := prepareSQLiteHandoff(t)
+		writer, peer, _, actor, first, following := prepareSQLiteTaskPair(t)
 		input := handoffCommitInput(first)
-		lost := sqliteHandoffFault(t, writer, 1, true, func() {
+		lost := withSQLiteCommitFault(t, writer, 1, true, func() {
 			replay, err := peer.Handoff(ctx, actor, input)
 			if err != nil || replay.Next == nil || replay.Next.ID != following {
 				t.Fatalf("recover next lease before release: %v", err)
@@ -66,9 +66,9 @@ func TestSQLiteHandoff_ReadbackHonorsLostAndUncommittedNextLease(t *testing.T) {
 
 	t.Run("next claim rolled back", func(t *testing.T) {
 		ctx := t.Context()
-		writer, peer, owner, actor, first, following := prepareSQLiteHandoff(t)
+		writer, peer, owner, actor, first, following := prepareSQLiteTaskPair(t)
 		input := handoffCommitInput(first)
-		lost := sqliteHandoffFault(t, writer, 1, false, func() {})
+		lost := withSQLiteCommitFault(t, writer, 1, false, func() {})
 		out, err := lost.Handoff(ctx, actor, input)
 		if PublicFault(err).Code != "COMMIT_UNKNOWN" || out.Next != nil {
 			t.Fatalf("an uncommitted next claim must stay unknown: %v", err)
@@ -87,16 +87,16 @@ func TestSQLiteHandoff_ReadbackHonorsLostAndUncommittedNextLease(t *testing.T) {
 
 func TestSQLiteRecoveryTicket_ReconcilesIssuanceAndExchange_WhenReplyIsLost(t *testing.T) {
 	ctx := t.Context()
-	writer, peer, _, actor, first, _ := prepareSQLiteHandoff(t)
+	writer, peer, _, actor, first, _ := prepareSQLiteTaskPair(t)
 	prepare := PrepareResumeInput{Project: actor.Project, TaskID: first.ID, LeaseGeneration: first.LeaseGeneration, RequestID: "issue"}
-	lost := sqliteHandoffFault(t, writer, 0, true, func() {})
+	lost := withSQLiteCommitFault(t, writer, 0, true, func() {})
 	issued := checkSQLiteCommandCommit(t, "issue recovery ticket", peer, lost, func(s *Store) (ResumeCredential, error) {
 		return s.PrepareResume(ctx, actor, prepare)
 	})
 	if issued.RecoveryToken == "" {
 		t.Fatal("no recoverable ticket was issued")
 	}
-	lost = sqliteHandoffFault(t, writer, 0, true, func() {})
+	lost = withSQLiteCommitFault(t, writer, 0, true, func() {})
 	input := ResumeTaskInput{Project: actor.Project, TaskID: first.ID, RecoveryToken: issued.RecoveryToken}
 	resumed := checkSQLiteCommandCommit(t, "exchange recovery ticket", peer, lost, func(s *Store) (*Claim, error) {
 		return s.ResumeTask(ctx, actor, input)
@@ -111,9 +111,9 @@ func TestSQLiteRecoveryTicket_ReconcilesIssuanceAndExchange_WhenReplyIsLost(t *t
 
 func TestSQLiteRecoveryTicket_ReadbackRejectsReplacement_WhenReplyIsLost(t *testing.T) {
 	ctx := t.Context()
-	writer, peer, _, actor, first, _ := prepareSQLiteHandoff(t)
+	writer, peer, _, actor, first, _ := prepareSQLiteTaskPair(t)
 	prepare := PrepareResumeInput{Project: actor.Project, TaskID: first.ID, LeaseGeneration: first.LeaseGeneration, RequestID: "issue"}
-	lost := sqliteHandoffFault(t, writer, 0, true, func() {
+	lost := withSQLiteCommitFault(t, writer, 0, true, func() {
 		replacement := prepare
 		replacement.RequestID = "replacement"
 		if _, err := peer.PrepareResume(ctx, actor, replacement); err != nil {
@@ -134,7 +134,7 @@ func handoffCommitInput(first *Claim) HandoffInput {
 	}
 }
 
-func prepareSQLiteHandoff(t *testing.T) (*Store, *Store, Actor, Actor, *Claim, string) {
+func prepareSQLiteTaskPair(t *testing.T) (*Store, *Store, Actor, Actor, *Claim, string) {
 	t.Helper()
 	ctx := t.Context()
 	writer, peer, _, owner := openProjectEnrollmentReceiptFixture(t)
@@ -158,7 +158,7 @@ func prepareSQLiteHandoff(t *testing.T) (*Store, *Store, Actor, Actor, *Claim, s
 	return writer, peer, owner, issued.Actor, claim, batch.Tasks[1].Task.ID
 }
 
-func sqliteHandoffFault(t *testing.T, writer *Store, skip int, commit bool, after context.CancelFunc) *Store {
+func withSQLiteCommitFault(t *testing.T, writer *Store, skip int, commit bool, after context.CancelFunc) *Store {
 	t.Helper()
 	var path string
 	if err := writer.db.QueryRowContext(t.Context(), "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {

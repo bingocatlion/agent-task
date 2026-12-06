@@ -302,6 +302,13 @@ if [[ "${MANTIS_SCYLLADB_TEST_HOTSPOT:-}" == only ]]; then
   exit 0
 fi
 
+if [[ "${MANTIS_SCYLLADB_TEST_HOTSPOT:-}" == admission ]]; then
+  for admission in Hot IndependentAdmission IndependentAdmission Hot; do
+    run_suite "^TestLiveScylla${admission}TenantWriteSample$"
+  done
+  exit 0
+fi
+
 wait_for_gate() {
   local marker=$1 test_pid=$2 attempt
   for ((attempt = 0; attempt < 45; attempt++)); do

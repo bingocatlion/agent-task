@@ -686,6 +686,7 @@
   - SQL 044 已暂存提交及返工凭证来源，并以当前授权判断原 Agent 的返工资格。已接通按租户、原冻结代次和目标身份封存及激活，用模拟 ScyllaDB 源与 PostgreSQL 真库验证。见 [ScyllaDB 提交凭证与目标激活](acceptance.md#scylladb-提交凭证与目标激活)。
   - 真实 ScyllaDB 冻结后重连，向 PostgreSQL TLS 真库暂存、封存源并激活目标。原领单和心跳回执完整重放，目标接受新任务。三成员 RF3 冻结后实际停止一员，余下 quorum 完成同引擎文件导出和异 keyspace 恢复，第三成员重启加入后复核并清理。见 [ScyllaDB 冻结归档与真实跨库切换](acceptance.md#scylladb-冻结归档与真实跨库切换)。
 - [ ] 7.6 运行全套真库合同与热点租户压测。记录 CAS 争用、p95、树写放大和回收水位。达标后声明实际支持拓扑。
+  - 三成员 TLS、RF3 双 Hub 最新热点基线 80 笔全部确认与重放，写入 p95 为 829.48 ms。原生会话同集群交替对照核对提交头、保护 CAS、节点写放大和回收水位。50 ms 门槛仍待通过。见 [ScyllaDB 热点队列对照](acceptance.md#scylladb-热点队列对照)。
   - 三成员原生回归逐项发现并执行用例，每项独立计时。发现失败、零匹配、跳过或失败都令验收失败。`--native-contracts` 支持按用例名补验。见 [ScyllaDB 原生回归逐项验收](acceptance.md#scylladb-原生回归逐项验收)。
   - 批量建单只用 quorum 读取候选根，登记保护后按串行读头确认。四轮配对均减少协调器 CAS 读，延迟升降受对照波动影响。所有轮次的 80 笔写入与对端重放均确认。50 ms 热点写入门槛继续验收。见 [候选根登记对照](acceptance.md#scylladb-建单候选根登记复验)。
   - 同机三机架 TLS、RF3 通过双 Hub 真库合同 7 项。补验自动预留和终态证据的 CQL 提交应答丢失。单节点源库经 PostgreSQL TLS 切换后，三种 Runner 终态均验证原证据重放与异参拒绝。见 [Runner 终态证据迁移](acceptance.md#scylladb-到-postgresql-的-runner-终态证据)。

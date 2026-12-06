@@ -81,6 +81,16 @@ func TestLiveScyllaQuietTenantWriteSample(t *testing.T) {
 
 func TestLiveScyllaHotTenantWriteSample(t *testing.T) {
 	backend, writer, peer := liveRuntimeStores(t)
+	sampleHotTenantWrites(t, backend, writer, peer, "shared")
+}
+
+func TestLiveScyllaIndependentAdmissionTenantWriteSample(t *testing.T) {
+	backend, writer, peer := liveRuntimeRaceStores(t)
+	sampleHotTenantWrites(t, backend, writer, peer, "independent")
+}
+
+func sampleHotTenantWrites(t *testing.T, backend *stagedHeadBackend, writer, peer *TenantStore, admission string) {
+	t.Helper()
 	key, _ := setupRuntimeFixture(t, writer)
 	const agents, writes = 20, 4
 	ctx := t.Context()
@@ -204,8 +214,8 @@ func TestLiveScyllaHotTenantWriteSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("agents=%d attempts=%d acknowledged=%d committed=%d reconciled=%d p95=%s head_cas=%d conflicts=%d node_insert_attempts=%d reached_nodes=%d eligible_nodes=%d cutoff=%s",
-		agents, agents*writes, len(successful), committed, reconciled, p95, counters.heads.Load(), counters.conflicts.Load(),
+	t.Logf("admission=%s agents=%d attempts=%d acknowledged=%d committed=%d reconciled=%d p95=%s head_cas=%d conflicts=%d node_insert_attempts=%d reached_nodes=%d eligible_nodes=%d cutoff=%s",
+		admission, agents, agents*writes, len(successful), committed, reconciled, p95, counters.heads.Load(), counters.conflicts.Load(),
 		counters.nodes.Load(), plan.Reachable, len(plan.Candidates), cutoff.Format(time.RFC3339Nano))
 	t.Logf("protection_cas=%d protection_conflicts=%d native_node_reads=%d batched_node_rounds=%d batched_nodes=%d", counters.protection.Load(), counters.protectionConflicts.Load(), counters.nodeReads.Load(), counters.nodeBatches.Load(), counters.batchedNodes.Load())
 	t.Logf("same_bucket_insert_overlaps=%d", counters.bucketOverlaps.Load())

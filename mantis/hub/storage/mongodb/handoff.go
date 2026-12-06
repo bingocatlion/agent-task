@@ -42,7 +42,7 @@ func (s *Store) Handoff(ctx context.Context, in storage.TaskHandoff) (storage.Ta
 		return empty, err
 	}
 	ctx = storage.WithTaskHandoffOperation(ctx, in.Project, in.TaskID, in.ClaimNext, in.Snapshot != nil)
-	result, err := runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context) (storage.TaskHandoffResult, error) {
+	result, err := runTenantMutationWithReceipt(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.TaskHandoffResult, error) {
 		actor, project, _, err := s.fenceWorkerProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return empty, err
@@ -54,6 +54,9 @@ func (s *Store) Handoff(ctx context.Context, in storage.TaskHandoff) (storage.Ta
 				return empty, errors.New("MongoDB handoff receipt does not match the original publication")
 			}
 			return prior, err
+		}
+		if recoveryOnly {
+			return empty, errMutationReceiptUnconfirmed
 		}
 		task, err := s.loadHeldTask(ctx, project, in.TaskID)
 		if err != nil {

@@ -46,7 +46,7 @@ func (s *Store) Review(ctx context.Context, in storage.TaskReview) (storage.Task
 	if err != nil {
 		return empty, err
 	}
-	return runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context) (storage.TaskReviewResult, error) {
+	return runTenantMutationWithReceipt(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.TaskReviewResult, error) {
 		actor, project, err := s.fenceReviewProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return empty, err
@@ -61,6 +61,9 @@ func (s *Store) Review(ctx context.Context, in storage.TaskReview) (storage.Task
 			}
 		} else if !actor.Owner {
 			return empty, fault("VALIDATION", "A Reviewer must provide the inspected submission revision and request ID.")
+		}
+		if recoveryOnly {
+			return empty, errMutationReceiptUnconfirmed
 		}
 		out, err := s.publishReview(ctx, &project, in, actor)
 		if err != nil || in.RequestID == "" {

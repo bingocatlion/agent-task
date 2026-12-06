@@ -39,13 +39,13 @@ func (s *Store) Claim(ctx context.Context, cmd storage.TaskClaimCommand) (*stora
 // claim executes the queue phase with its caller's stable receipt namespace and input digest.
 func (s *Store) claim(ctx context.Context, cmd storage.TaskClaimCommand, kind, fingerprint string) (*storage.TaskLease, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, cmd.Project, cmd.TaskID, storage.CredentialTaskClaim)
-	return runTenantMutation(ctx, s, keyForProject(cmd.ProjectKey), cmd.RequestID, func(ctx context.Context) (*storage.TaskLease, error) {
+	return runTenantMutationWithReceipt(ctx, s, keyForProject(cmd.ProjectKey), cmd.RequestID, func(ctx context.Context, recoveryOnly bool) (*storage.TaskLease, error) {
 		actor, project, _, err := s.fenceWorkerProject(ctx, cmd.ProjectKey, cmd.Credential)
 		if err != nil {
 			return nil, err
 		}
 		key := storage.CommandKey{Project: cmd.Project, Principal: actor.ID, Kind: kind, RequestID: cmd.RequestID}
-		return s.claimWithReceipt(ctx, cmd, project, key, digestCredential(cmd.Credential), fingerprint)
+		return s.claimWithReceipt(ctx, cmd, project, key, digestCredential(cmd.Credential), fingerprint, recoveryOnly)
 	})
 }
 

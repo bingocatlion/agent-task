@@ -22,7 +22,7 @@ type claimReceipt struct {
 
 // claimWithReceipt seals both successful claims and empty queue results.
 func (s *Store) claimWithReceipt(ctx context.Context, cmd storage.TaskClaimCommand, project projectState,
-	key storage.CommandKey, credential, fingerprint string) (*storage.TaskLease, error) {
+	key storage.CommandKey, credential, fingerprint string, recoveryOnly bool) (*storage.TaskLease, error) {
 	if key.RequestID == "" {
 		return s.selectClaim(ctx, cmd, project, key.Principal)
 	}
@@ -50,6 +50,9 @@ func (s *Store) claimWithReceipt(ctx context.Context, cmd storage.TaskClaimComma
 	}
 	if !errors.Is(err, mongo.ErrNoDocuments) {
 		return nil, err
+	}
+	if recoveryOnly {
+		return nil, errMutationReceiptUnconfirmed
 	}
 	out, err := s.selectClaim(ctx, cmd, project, key.Principal)
 	if err != nil {

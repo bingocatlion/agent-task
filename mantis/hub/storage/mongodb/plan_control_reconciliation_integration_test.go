@@ -156,13 +156,36 @@ func rejectPlanControlCommit(t *testing.T, store *Store) func() {
 
 func losePlanControlCommitReply(t *testing.T, store *Store, afterCommit func()) (*Store, func()) {
 	t.Helper()
+	return loseCommitReplyAfter(t, store, 0, afterCommit)
+}
+
+func loseCommitReplyAfter(t *testing.T, store *Store, skip int, afterCommit func()) (*Store, func()) {
+	t.Helper()
 	config, err := mongoClientOptions(os.Getenv("MANTIS_MONGODB_TEST_URI"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	var stop func()
+	arm := func() {
+		stop = enableReconciliationFault(t, store, "commitTransaction", bson.D{
+			{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the commit result"}}},
+			{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
+		})
+	}
+	if skip == 0 {
+		arm()
+	}
 	config.SetMonitor(&event.CommandMonitor{Succeeded: func(_ context.Context, command *event.CommandSucceededEvent) {
-		if command.CommandName == "commitTransaction" && command.Reply.Lookup("writeConcernError").Type != 0 {
+		if command.CommandName != "commitTransaction" {
+			return
+		}
+		if command.Reply.Lookup("writeConcernError").Type != 0 {
 			afterCommit()
+		} else if skip > 0 {
+			skip--
+			if skip == 0 {
+				arm()
+			}
 		}
 	}})
 	client, err := mongo.Connect(config)
@@ -172,9 +195,11 @@ func losePlanControlCommitReply(t *testing.T, store *Store, afterCommit func()) 
 	t.Cleanup(func() { disconnectMongo(t.Context(), client) })
 	monitored := *store
 	monitored.db = client.Database(store.db.Name(), options.Database().SetReadConcern(readconcern.Majority()).SetWriteConcern(writeconcern.Majority()))
-	stop := enableReconciliationFault(t, store, "commitTransaction", bson.D{
-		{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the plan control result"}}},
-		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
-	})
-	return &monitored, stop
+	return &monitored, func() {
+		t.Helper()
+		if stop == nil {
+			t.Fatal("the monitored transaction never reached the selected commit")
+		}
+		stop()
+	}
 }

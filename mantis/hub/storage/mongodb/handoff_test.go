@@ -23,7 +23,8 @@ func TestMongoHandoffReplaysCommittedSubmissionAfterInterruptedContinuation(t *t
 	next := claimFixtureRow("task-b", "todo")
 	followup := append(claimFenceReplies(), findTasksReply(receiptCollection), findTasksReply(taskCollection), findTasksReply(taskCollection, next),
 		findTasksReply(dependencyCollection), findTasksReply(taskCollection, next), ok, ok, ok, ok, unknown)
-	store, commands := mockTaskStore(t, append(append([]bson.D{}, first...), followup...)...)
+	rejected := append(append(append([]bson.D{}, first...), followup...), ok)
+	store, commands := mockTaskStore(t, append(rejected, missingWorkerReceiptReplies()...)...)
 	out, err := store.Handoff(t.Context(), in)
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
 	if out.TaskID != "" || out.Next != nil {
@@ -37,6 +38,7 @@ func TestMongoHandoffReplaysCommittedSubmissionAfterInterruptedContinuation(t *t
 		}
 		t.Fatalf("original handoff did not commit before the separate continuation: %v", seen)
 	}
+	assertReadOnlyWorkerReceiptLookup(t, *commands, 28)
 	updates, err := (*commands)[10].Command.Lookup("updates").Array().Values()
 	if err != nil || len(updates) != 1 {
 		t.Fatal("expected one authoritative handoff update")

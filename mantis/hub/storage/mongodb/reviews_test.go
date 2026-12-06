@@ -68,11 +68,28 @@ func TestMongoReviewApprovalCommitsWritebackAndReplays(t *testing.T) {
 	assertClaimFault(t, err, "CONFLICT")
 	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "injected unknown commit"},
 		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-	peer, _ = mockTaskStore(t, append(mock[:11:11], unknown)...)
+	recovery := []bson.D{
+		findTasksReply(credentialCollection, credentialAuthority{Actor: "owner", Channel: "both"}),
+		findTasksReply(agentCollection, bson.M{"owner": true}),
+		findTasksReply(projectCollection, projectState{ID: keyForProject(claimProject), UnblockOn: "done", LeaseClock: claimTime}),
+		findTasksReply(receiptCollection), ok,
+	}
+	replies := append(mock[:11:11], unknown, ok)
+	peer, replay = mockTaskStore(t, append(replies, recovery...)...)
 	unconfirmed, err := peer.Review(t.Context(), in)
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
 	if unconfirmed.Task != nil {
 		t.Fatal("an unconfirmed review returned a task")
+	}
+	want := []string{"abortTransaction", "find", "find", "find", "find", "abortTransaction"}
+	recoveryCommands := (*replay)[12:]
+	if len(recoveryCommands) != len(want) {
+		t.Fatalf("expected %d recovery commands, got %d", len(want), len(recoveryCommands))
+	}
+	for i, command := range recoveryCommands {
+		if command.CommandName != want[i] {
+			t.Fatalf("unexpected recovery command %d: %s", i, command.CommandName)
+		}
 	}
 	rejected := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 121}, {Key: "errmsg", Value: "injected review receipt failure"}}
 	peer, failure := mockTaskStore(t, append(mock[:10:10], rejected, ok)...)

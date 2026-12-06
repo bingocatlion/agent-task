@@ -106,12 +106,14 @@ func TestClaimCommitsEncryptedReceiptWithLease(t *testing.T) {
 	t.Run("lost commit response", func(t *testing.T) {
 		unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "injected unknown commit"},
 			{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-		peer, _ := mockTaskStore(t, append(append([]bson.D{}, replies[:len(replies)-1]...), unknown)...)
+		rejected := append(append([]bson.D{}, replies[:len(replies)-1]...), unknown, success)
+		peer, seen := mockTaskStore(t, append(rejected, missingWorkerReceiptReplies()...)...)
 		got, err := peer.Claim(t.Context(), cmd)
 		if got != nil {
 			t.Fatal("returned an unconfirmed lease")
 		}
 		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		assertReadOnlyWorkerReceiptLookup(t, *seen, len(replies))
 	})
 }
 

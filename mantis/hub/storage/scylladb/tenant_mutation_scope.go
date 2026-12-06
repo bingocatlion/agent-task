@@ -76,7 +76,7 @@ func (s *TenantStore) acquireRuntimeMutationPins(ctx context.Context, view Snaps
 		}
 		return out, out.read.ID != "" || out.stage.ID != "", nil
 	}
-	pins, err := changeTenantProtection(ctx, s, view.tenant, register)
+	pins, err := changeRuntimeMutationProtection(ctx, s, view.tenant, register)
 	if !errors.Is(err, ErrCommitUnknown) {
 		return pins, err
 	}
@@ -134,7 +134,7 @@ func (s Snapshot) finishRuntimeMutationSnapshot(ctx context.Context, stage Tenan
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaseClockMargin)
 	defer cancel()
-	_, err := changeTenantProtection(cleanup, s.store, s.tenant, func(state *tenantProtectionState) (struct{}, bool, error) {
+	_, err := changeRuntimeMutationProtection(cleanup, s.store, s.tenant, func(state *tenantProtectionState) (struct{}, bool, error) {
 		changed := false
 		for _, pin := range pins {
 			if pin.ID == "" {

@@ -81,8 +81,16 @@ type nativeTenantProtection interface {
 	protectionGroup() string
 }
 
+type tenantProtectionHintReader interface {
+	readProtectionHint(context.Context, string) (tenantProtectionState, error)
+}
+
 func readTenantProtection(ctx context.Context, db tenantProtectionBackend, tenant string) (tenantProtectionState, error) {
-	state, err := db.readProtection(ctx, tenant)
+	return readTenantProtectionAt(ctx, tenant, db.readProtection)
+}
+
+func readTenantProtectionAt(ctx context.Context, tenant string, read func(context.Context, string) (tenantProtectionState, error)) (tenantProtectionState, error) {
+	state, err := read(ctx, tenant)
 	if err != nil {
 		return tenantProtectionState{}, err
 	}
@@ -151,6 +159,16 @@ func readTenantProtection(ctx context.Context, db tenantProtectionBackend, tenan
 }
 
 func changeTenantProtection[T any](ctx context.Context, s *TenantStore, tenant string, edit func(*tenantProtectionState) (T, bool, error)) (T, error) {
+	return changeTenantProtectionUsing(ctx, s, tenant, false, edit)
+}
+
+func changeRuntimeMutationProtection[T any](ctx context.Context, s *TenantStore, tenant string, edit func(*tenantProtectionState) (T, bool, error)) (T, error) {
+	return changeTenantProtectionUsing(ctx, s, tenant, true, edit)
+}
+
+func changeTenantProtectionUsing[T any](ctx context.Context, s *TenantStore, tenant string, allowHint bool,
+	edit func(*tenantProtectionState) (T, bool, error),
+) (T, error) {
 	var empty T
 	db, ok := s.db.(tenantProtectionBackend)
 	if !ok {
@@ -167,18 +185,36 @@ func changeTenantProtection[T any](ctx context.Context, s *TenantStore, tenant s
 		defer leave()
 		attempts = 12
 	}
-	for attempt := range attempts {
-		state, err := readTenantProtection(ctx, db, tenant)
-		if err != nil {
-			return empty, err
+	hint, canHint := db.(tenantProtectionHintReader)
+	useHint := allowHint && canHint
+	for attempt := 0; attempt < attempts; {
+		read, hinted := db.readProtection, useHint
+		if hinted {
+			read, useHint = hint.readProtectionHint, false
 		}
-		if state.Revision == math.MaxInt64 {
-			return empty, errors.New("ScyllaDB protection revision is exhausted")
+		state, err := readTenantProtectionAt(ctx, tenant, read)
+		if err == nil && state.Revision == math.MaxInt64 {
+			err = errors.New("ScyllaDB protection revision is exhausted")
+		}
+		if err != nil {
+			if hinted && ctx.Err() == nil {
+				continue
+			}
+			return empty, err
 		}
 		result, changed, err := edit(&state)
 		if err != nil || !changed {
-			return result, err
+			// Only a successful revision CAS can validate a quorum hint. A
+			// rejection or no-op must come from an authoritative serial read.
+			if !hinted {
+				return result, err
+			}
+			if err := ctx.Err(); err != nil {
+				return empty, err
+			}
+			continue
 		}
+		attempt++
 		before := state.Revision
 		state.Revision++
 		applied, err := db.compareProtection(ctx, tenant, before, state)
@@ -195,10 +231,10 @@ func changeTenantProtection[T any](ctx context.Context, s *TenantStore, tenant s
 		if applied {
 			return result, nil
 		}
-		if shared && attempt+1 < attempts {
+		if shared && attempt < attempts {
 			// Stagger retries when several Hub processes update the same
 			// durable protection row. The local queue remains held.
-			delay := time.Duration(5+retryrand.IntN(min(40, 5<<attempt))) * time.Millisecond
+			delay := time.Duration(5+retryrand.IntN(min(40, 5<<(attempt-1)))) * time.Millisecond
 			select {
 			case <-ctx.Done():
 				return empty, ctx.Err()

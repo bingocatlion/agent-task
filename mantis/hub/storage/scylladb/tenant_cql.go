@@ -271,10 +271,18 @@ func (db *cqlCatalog) protectionGroup() string {
 }
 
 func (db *cqlCatalog) readProtection(ctx context.Context, tenant string) (tenantProtectionState, error) {
+	return db.readProtectionAt(ctx, tenant, gocql.LocalSerial)
+}
+
+func (db *cqlCatalog) readProtectionHint(ctx context.Context, tenant string) (tenantProtectionState, error) {
+	return db.readProtectionAt(ctx, tenant, gocql.LocalQuorum)
+}
+
+func (db *cqlCatalog) readProtectionAt(ctx context.Context, tenant string, consistency gocql.Consistency) (tenantProtectionState, error) {
 	statement := `SELECT revision, body FROM ` + db.keyspace() + `.tenant_protection WHERE tenant_id = ?`
 	var revision int64
 	var body []byte
-	err := db.session.QueryWithContext(ctx, statement, tenant).Consistency(gocql.LocalSerial).Scan(&revision, &body)
+	err := db.session.QueryWithContext(ctx, statement, tenant).Consistency(consistency).Scan(&revision, &body)
 	if errors.Is(err, gocql.ErrNotFound) {
 		return tenantProtectionState{}, nil
 	}

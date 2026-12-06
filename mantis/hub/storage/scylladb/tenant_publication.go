@@ -103,7 +103,7 @@ func (s *TenantStore) prepareTenantPublication(ctx context.Context, pin TenantPi
 		return nil
 	}
 	witness := TenantPublication{Pin: pin, Before: commitPosition(before), After: commitPosition(after)}
-	_, err := changeTenantProtection(ctx, s, pin.Tenant, func(state *tenantProtectionState) (struct{}, bool, error) {
+	_, err := changeRuntimeMutationProtection(ctx, s, pin.Tenant, func(state *tenantProtectionState) (struct{}, bool, error) {
 		if state.Pins[pin.ID] != pin {
 			return struct{}{}, false, ErrTenantPinChanged
 		}

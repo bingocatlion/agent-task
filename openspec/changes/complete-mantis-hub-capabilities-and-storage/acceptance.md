@@ -7797,3 +7797,26 @@ PostgreSQL TLS Go 与 CLI 全套夹具通过。Mantis 全量 Go、构建、vet�
 真实 ScyllaDB 2025.1.17 到 PostgreSQL 的知识数据和 OpenSpec 工作区切换均通过。MongoDB 8.0.32 三成员 TLS、BSON 030 与 PostgreSQL SQL 057 通过 CLI 双向迁移、独占接写、原建单回执重放和恢复副本停写。MongoDB 切主后的双 Hub 合同 7 项通过、0 项失败、0 项跳过。跨主机故障域及容量仍按 OpenSpec 门槛验收。
 
 PostgreSQL TLS Go 与 CLI 全套、Mantis 全量 Go 测试及构建、vet、变更 lint、ShellCheck 和 OpenSpec 严格校验通过。前一提交 `763eb179` 的四库、平台、校验、端到端和 Windows 安装已通过。 [平台门禁](https://github.com/bingocatlion/agent-task/actions/runs/47698544931) · [校验](https://github.com/bingocatlion/agent-task/actions/runs/47698544913) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47698544865) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47698544969)
+
+## ScyllaDB 保护状态预读与热点对照
+
+2026-12-07（北京时间）。运行时登记读根和暂存保护、登记发布见证以及释放保护时，使用 `LOCAL_QUORUM` 读取候选状态。只有命中该状态原修订号的条件提交才确认更新。候选状态无须更新、返回拒绝、校验失败或修订不再匹配时，重新串行读取再决定结果。提交应答丢失以串行读核对原保护。租户头的原有串行可见性与发布条件继续生效。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/branch-2025.1/cql/consistency.html)
+
+定向测试复现旧路径对三个成功保护更新执行三次串行读取。实现后，三次保护更新均由候选状态加条件提交确认。回归覆盖滞后快照上的旧维护栅栏、对端新冻结、已提交登记的应答丢失和误判为无操作的释放。对端冻结后只签发读根保护，释放后保护记录和见证清空。
+
+ScyllaDB 2025.1.17、CQL 004、同机三机架 TLS、RF3。按基线 A、候选 A、候选 B、基线 B 顺序跑两个独立 Hub 的对照。每轮 20 个 Agent 发起 80 笔请求，持久任务、唯一事件和对端重放均核对一致。每轮 7 项 HTTP 合同通过、0 项失败、0 项跳过。
+
+| 样本 | 写入 p95（ms） | 协调器 CAS 读 | 协调器 CAS 写 |
+| --- | ---: | ---: | ---: |
+| 基线 A | 1,073.83 | 373 | 3,009 |
+| 候选 A | 707.66 | 280 | 2,949 |
+| 候选 B | 698.30 | 284 | 3,726 |
+| 基线 B | 715.03 | 387 | 3,467 |
+
+两个配对的 p95 分别下降 34.1% 和 2.3%，CAS 读下降约 25% 和 27%。CAS 写一轮下降、一轮上升。50 ms 门槛未通过，容量脚本按原门槛退出 1。跨主机容量和拓扑仍由 7.6 验收。
+
+基线 Hub SHA-256 为 `4e0b4692e66e9be7314b32a62e273cca6508e0da6b25f7ceb639acd232297a13`，候选为 `1c95eb149a46ca80e9c8099bf9f6f625d64457436aa7b4a01804d15c5517552a`。
+
+三成员 ScyllaDB 真库原生回归 5 项通过，覆盖任务、事件与回执同根发布、撤权栅栏、知识清理准备断连恢复、登记应答和首次确认同时丢失、读根保护与可恢复回收。MongoDB 三成员 TLS 加认证的多数派恢复及双 Hub 合同 7 项通过。全量 Go 测试与构建、ScyllaDB 竞态测试、带集成标签的 vet 和 lint、ShellCheck 及六个 OpenSpec 变更严格校验通过。
+
+前一提交 `3894080f` 的四库、平台、校验、端到端和 Windows 安装已通过。 [平台门禁](https://github.com/bingocatlion/agent-task/actions/runs/47701322793) · [校验](https://github.com/bingocatlion/agent-task/actions/runs/47701322889) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47701322835) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47701322966)

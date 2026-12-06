@@ -669,6 +669,8 @@
   - macOS arm64 Release DMG 已挂载并复制到隔离安装位置验收。空库自动建到 SQL 056，SQL 009 升级保留全部旧账本、原任务和已迁移 Keychain 凭证。重启校验账本与数据。包内工具拒绝校验值不符的库。另核对独立 Hub 压缩包和包内管理界面。见 [当前安装包与启动迁移](acceptance.md#macos-release-安装包与启动迁移)。
   - 独立 Hub 的 Linux arm64、Linux amd64 和 macOS arm64 压缩包均通过解包、空库启动、SQL 009 自动升级至 SQL 056、重启和损坏账本拒绝检查。Linux 采用隔离环境中的非 root 账号，amd64 在 Apple Silicon 上仿真。见 [独立 Hub 跨平台安装复验](acceptance.md#独立-hub-跨平台安装复验)。
   - 当前 macOS arm64 Tauri Release 从只读 DMG 安装后，通过空库初始化、SQL 009 到 056 升级、Keychain 迁移和重启。Release 原生 WebView 登录并选中迁移项目。包内资源另通过 Chromium 管理台回归。见 [当前 Tauri Release 复验](acceptance.md#当前-macos-tauri-release-原生-webview-验收)。
+  - 独立包本轮复验到 SQLite SQL 058。macOS arm64、Linux arm64 和 Linux amd64 均验证空库、SQL 009 升级、重启和损坏账本拒绝。见 [SQL 058 安装与启动审计](acceptance.md#sqlite-sql-058-安装与启动审计复验)。
+  - macOS arm64 Tauri SQL 058 的只读 DMG 安装完成首启、旧库升级、Keychain 迁移和重启。实际 Release WebView 选中迁移后的项目。见 [SQL 058 安装与启动审计](acceptance.md#sqlite-sql-058-安装与启动审计复验)。
   - [数据库支持范围](../../../docs/mantis/architecture.md#支持范围与升级路径)已列出每个引擎的部署用途、真库证据和仍需满足的发布条件。跨主机容量及托管四库门禁继续跟踪。
 
 ## 9 原架构的验收追踪

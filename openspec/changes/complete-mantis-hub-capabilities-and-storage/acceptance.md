@@ -6670,3 +6670,21 @@ Go 全量竞态测试、构建、静态检查、九项发布门禁回归和 Open
 真实 Mantis Runner 的成功并审核、创建应答丢失、迟到结果、失败、取消及自动派发重启六项通过。SQLite WAL 和 PostgreSQL 16.15 TLS 双 Hub 共享存储合同各通过 7 项，0 失败，0 跳过。PostgreSQL 架构、迁移及切换回归通过。
 
 Go 全量竞态测试、Hub 构建、Go vet 及六份 OpenSpec 严格校验通过。OpenSpec 2.2、2.3 继续跟踪其余领域回执和企业投递。
+
+## SQLite SQL 058 安装与启动审计复验
+
+2026-12-06（北京时间）。使用远程 `d4892bcf` 对应的运行时代码通过 `make mantis-package` 重新构建独立 Mantis Hub 0.1.0。Linux 在根文件系统只读、外网关闭的隔离环境以非 root 用户执行。macOS 在本机直接解包和启动。
+
+| 压缩包 | 执行环境 | SHA-256 |
+| --- | --- | --- |
+| macOS arm64 | Apple Silicon 原生 | `019d3a296867a3f17ffa2df980966090defdcdcf878926ffc272b3ab773dea62` |
+| Linux arm64 | 隔离 Linux arm64 | `41082efb61fd1cbb2ce2d070c4488fbd2b175d81e7d7161793fdd1a22aa67b57` |
+| Linux amd64 | Apple Silicon 上的 Linux amd64 仿真 | `ffd56b4ed9b99d0c2a71b20bfc9f98ba466ac9e75d984a7d5732aba0f0c26726` |
+
+三款独立包从路径含空格的目录正常启动，能访问同包管理台资源，匿名请求返回 401。空库首启建立并审计全部 58 条迁移记录。从 SQL 009 首次启动后保留 9 条原账本和 2 条原任务。正常关闭并重启后，两者及升级后的账本保持。篡改第一条摘要时，包内 `db-status`、`init` 和 `serve` 均拒绝，已有账本未被重写。GNU tar 与 macOS tar 均零归档元数据警告。每个包使用隔离的私有内容密钥文件。
+
+可在对应环境运行 `node e2e/mantis/standalone-package.mjs <mantis-hub.tar.gz>` 复验。
+
+macOS arm64 Tauri Release 由同一源码构建。只读挂载 DMG 后复制到含空格的隔离安装目录，再卸载映像并启动实际应用。Release 原生 WebView 认证并选中迁移后的项目。空库首启至 058，旧库启动保留原 9 条账本并将原凭证迁入 Keychain，重启保留数据及 58 条账本。包内工具拒绝校验值不符的旧账本。DMG SHA-256 为 `efd2837ace9932277e8b2469c66fa75ec1747d0d3233939622b93ee6c83a0d2f`，通过本机 ad hoc 签名校验。Apple 公证、Windows 安装和托管发布门禁继续由 8.6 跟踪。
+
+可通过 `python3 e2e/mantis/desktop-package.py <Mantis.dmg>` 复验已安装的原生客户端。

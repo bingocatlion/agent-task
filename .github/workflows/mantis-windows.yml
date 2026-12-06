@@ -1,0 +1,75 @@
+name: Mantis Windows installation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - .github/workflows/mantis-windows.yml
+      - .gitattributes
+      - mantis/**
+      - packages/mantis-sdk/**
+      - e2e/mantis/desktop-*.py
+      - LICENSE*
+      - THIRD_PARTY_NOTICES.md
+
+permissions:
+  contents: read
+
+jobs:
+  windows-install:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: mantis/go.mod
+          cache-dependency-path: mantis/go.sum
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Verify exact migration bytes
+        run: |
+          python -c @'
+          from pathlib import Path
+          import subprocess
+          patterns = ("mantis/hub/migrations/*.sql", "mantis/hub/storage/postgres/migrations/*.sql",
+                      "mantis/hub/storage/scylladb/migrations/*.cql", "mantis/hub/storage/mongodb/migrations/*.json")
+          for pattern in patterns:
+              files = subprocess.check_output(["git", "ls-files", "--", pattern], text=True).splitlines()
+              assert files, pattern
+              for file in files:
+                  assert Path(file).read_bytes() == subprocess.check_output(["git", "show", "HEAD:" + file]), file
+          print("Embedded migration assets match Git")
+          '@
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build the SDK and install desktop dependencies
+        run: |
+          npm --prefix packages/mantis-sdk ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --prefix packages/mantis-sdk run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --prefix mantis/web ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build the Mantis NSIS release installer
+        run: npm --prefix mantis/web run desktop -- build --ci --bundles nsis -- --locked
+      - name: Install and verify the bundled desktop and Hub
+        run: |
+          $installers = @(Get-ChildItem mantis/web/src-tauri/target/release/bundle/nsis -Filter '*-setup.exe')
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer" }
+          python e2e/mantis/desktop-windows.py $installers[0].FullName | Tee-Object -FilePath "$env:RUNNER_TEMP/mantis-windows-install.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-windows-install-evidence
+          path: ${{ runner.temp }}/mantis-windows-install.json
+          if-no-files-found: error

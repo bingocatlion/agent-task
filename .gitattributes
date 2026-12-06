@@ -1,2 +1,8 @@
 web/monaco/** linguist-vendored -whitespace
 web/vscode-web/** linguist-vendored -whitespace
+
+# The migration ledgers store checksums of the source bytes on every OS.
+mantis/hub/migrations/*.sql text eol=lf
+mantis/hub/storage/postgres/migrations/*.sql text eol=lf
+mantis/hub/storage/scylladb/migrations/*.cql text eol=lf
+mantis/hub/storage/mongodb/migrations/*.json text eol=lf

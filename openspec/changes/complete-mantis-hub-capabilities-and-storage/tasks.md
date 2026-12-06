@@ -354,11 +354,9 @@
 - [x] 3.7 实现宽限轮换、立即撤销、续期、禁用、限流、部署安全和日志脱敏。复验旧凭证和 in-flight 竞态。
   - PostgreSQL SQL 016 与 SQLite SQL 038 已验收立即及宽限轮换、续期、全量撤销、禁用、在途命令栅栏和项目审计。见 [SQLite 凭证验收](acceptance.md#sqlite-sql-038-agent-凭证轮换与续期) · [PostgreSQL 凭证验收](acceptance.md#postgresql-agent-凭证轮换与续期)。
   - 两库 Hub 进程均已验证 Token、连接 IP 和租户配额、REST/MCP 共享限流、独立 SSE 并发、来源校验、TLS、正文上限及日志脱敏。多副本部署的合计上限由统一入口或实例配额分摊控制。见 [入口安全验收](acceptance.md#hub-入口配额与部署安全)。
-- [ ] 3.8 用 Codex、Claude Code、Cursor 验证对应版本的 HTTP/stdio 配置与工作区访问。记录正负权限样例和工具列表。
-  - Codex 与 Claude Code 的两种传输、工具调用及跨项目拒绝通过。Cursor CLI 的两种传输发现、工作区隔离及错误 Token 拒绝通过。Cursor 对话级调用待以已登录客户端复验。见 [真实客户端验收](acceptance.md#原生-mcp-客户端与错误响应)。
-  - 复核已安装的 Cursor CLI `2026.12.02-5c6ebdc`，当前账号仍未登录。
-  - 使用本机 Cursor CLI `2026.12.02-8b70b6c` 复验 HTTP 和 stdio。各发现 26 个只读工具，未批准、离开工作区和错误 Token 均按预期拒绝。账号未登录，对话级调用待验。见 [Cursor 双传输复验](acceptance.md#cursor-双传输复验)。
-  - Cursor CLI `2026.12.04-3564be9` 再次通过两种传输的 26 个只读工具发现、未批准拒绝、凭证变更再批准、错误 Token 与工作区隔离检查。浏览器测试账号授权和对话调用仍待验证。
+- [x] 3.8 用 Codex、Claude Code、Cursor 验证对应版本的 HTTP/stdio 配置与工作区访问。记录正负权限样例和工具列表。
+  - Codex 0.170.0、Claude Code 2.1.308 和 Cursor CLI `2026.12.04-3564be9` 各通过 HTTP 与 stdio。六组都发现同一份 26 个只读工具清单，读取本项目任务和规则，跨项目请求返回 `FORBIDDEN`。
+  - Cursor 使用已授权的测试账号发起真实对话。隔离工作区同时通过服务批准、Token 变更再批准、错误 Token 与离开工作区检查。见 [三种 MCP 客户端验收签收](acceptance.md#三种-mcp-客户端验收签收)。
 
 ## 4 规划、协作、实时 UI 与知识
 

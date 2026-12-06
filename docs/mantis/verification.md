@@ -1328,6 +1328,10 @@ SQLite 与 PostgreSQL TLS 的 Hub 进程各提交一次任务送审。平台端�
 
 团队部署增加 PostgreSQL TLS Hub 到真实 MySQL 8.4.13 队列的联调。两个执行平台实例使用独立连接池。首个实例已提交入队时丢失应答，第二个实例取回原回执并在租约到期后接手发送。最终只有一条投递和一次受控通道调用。托管作业同时覆盖 MySQL 队列和 SQLite 队列。 [MySQL 执行平台通知接力](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mysql-执行平台通知接力)
 
+## MCP 三种客户端的六组验收
+
+Codex、Claude Code 和已登录的 Cursor CLI 分别通过 HTTP 和 stdio。每组读回本项目任务和规则，并确认跨项目调用返回 `FORBIDDEN`。Cursor 实际模型对话的工具调用由 Hub 响应核验。六份发现列表一致，包含 26 个只读工具。测试入口、版本、权限和工具清单见 [OpenSpec 3.8 验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#三种-mcp-客户端验收签收)。
+
 ## PostgreSQL 心跳详情合批
 
 心跳在同一事务校验读权限并读回任务、检查点、依赖和进度笔记。PG 驱动追踪测得返回详情的续租由 8 次操作降至 4 次。限制为仅心跳的凭证通过续租，要求详情时被拒且保留原租约。同机双 Hub 完成四轮容量样本，每轮 1,280 笔写入。50 ms 写入目标继续验收。 [OpenSpec 心跳详情合批验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-心跳详情合批复验)

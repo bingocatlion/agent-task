@@ -6389,7 +6389,30 @@ PostgreSQL 完整真库脚本通过租约与回执竞态、迁移账本、低权
 
 2026-12-06（北京时间）。本机 Cursor CLI `2026.12.02-8b70b6c` 启动实际 Hub，HTTP 和 stdio 工作区各发现 26 个只读工具。未批准时拒绝，离开工作区后不发现该服务，修改环境凭证需要重新批准。错误 Token 被真实 Hub 拒绝。当前 Cursor 账号未登录，两种传输的对话内调用继续由 OpenSpec 3.8 验收。
 
-2026-12-07。通过官方 Cursor CLI `2026.12.04-3564be9` 启动两种传输的独立工作区，各发现 26 个授权工具。未批准时拒绝、凭证变更后要求再次批准、错误 Token 返回 401、离开工作区后服务不可见。隔离测试账号已发起浏览器授权，当前 CLI 状态仍为未登录。
+## 三种 MCP 客户端验收签收
+
+2026-12-07，Hub SHA-256 为 `ca4532dcf112d1ace3e240266d368cec1e33f381562a1dabb3f1eea1ed87c09b`。六组验收都启动独立 Git 工作区并使用同一版本 Hub。真实客户端读取本项目任务和规则，跨项目任务返回 `FORBIDDEN`。
+
+| 客户端 | 版本 | 传输 | 工具调用证据 |
+| --- | --- | --- | --- |
+| Codex | 0.170.0 | HTTP、stdio | 实际 app-server 调用，验证读操作、跨项目拒绝及只读身份的领单拒绝 |
+| Claude Code | 2.1.308 | HTTP、stdio | 实际 CLI 处理本地脚本 API 返回的工具调用，验证任务、规则及跨项目拒绝 |
+| Cursor CLI | 2026.12.04-3564be9 | HTTP、stdio | 已授权账号发起真实模型对话，通过 Hub 响应核对三个实际调用 |
+
+Cursor 复验首次使用 Ask 模式时，CLI 只发现工具并阻止对话调用。使用默认工具调用模式后，测试仅在临时工作区批准两个 Mantis 读取工具，同时开启沙箱，禁止申请 Shell、文件读写和 WebFetch。错误 Token 返回 401，未批准和变更 Token 时均需重新批准，离开工作区后找不到配置。验收依据是 Hub 收到的调用及结果。
+
+六组授权工具清单一致。
+
+```text
+get_change, get_document, get_latest_snapshot, get_repo_graph_status
+get_resume_context, get_rule_set, get_rule_sync_status, get_rules, get_task
+list_changes, list_documents, list_plans, list_projects, list_repo_branches
+list_repositories, list_rule_sets, list_rule_sync_receipts, list_snapshots, list_tasks
+memory_export, memory_get, memory_history, memory_list, memory_search
+query_repo_graph, whoami
+```
+
+复验入口为 `e2e/mantis/hub-native-mcp-clients.mjs`。Cursor 对话由 `MANTIS_MCP_CURSOR_AUTH_DIR` 指向已登录的隔离配置目录。报告保留工具名和断言结果。
 
 ## Hub 通知发送租约复验
 

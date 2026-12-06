@@ -228,7 +228,13 @@ function observeCursorCall(input, response, calls) {
   });
 }
 
-async function verifyCursorConversation(run, observed, task, foreign) {
+async function verifyCursorConversation(run, cwd, observed, task, foreign) {
+  await writeFile(join(cwd, '.cursor', 'cli.json'), JSON.stringify({
+    permissions: {
+      allow: ['Mcp(mantis:get_task)', 'Mcp(mantis:get_rules)'],
+      deny: ['Shell(**)', 'Read(**)', 'Write(**)', 'WebFetch(**)'],
+    },
+  }) + '\n');
   await run(['mcp', 'enable', 'mantis']);
   const prompt = [
     'Use only the Mantis MCP server. This is a synthetic read-only conformance test.',
@@ -237,7 +243,8 @@ async function verifyCursorConversation(run, observed, task, foreign) {
     'Finally call get_rules with ' + JSON.stringify({ project: 'client-fixture', target: 'cursor' }) + '.',
     'Report the actual results without using the shell or modifying any files.',
   ].join(' ');
-  await run(['--print', '--mode', 'ask', '--sandbox', 'enabled', '--trust', '--output-format', 'json', '--', prompt], {}, 90000);
+  // Ask mode blocks conversation-level MCP tools in the Cursor CLI.
+  await run(['--print', '--sandbox', 'enabled', '--trust', '--output-format', 'json', '--', prompt], {}, 90000);
   const own = observed.find(({ name, args }) =>
     name === 'get_task' && args?.project === 'client-fixture' && args.task_id === task.id);
   assert.equal(own?.result?.structuredContent?.data?.id, task.id, 'Cursor did not retrieve the allowed task from Hub');
@@ -324,7 +331,7 @@ async function verifyCursor(mode, reader, task, foreign) {
       const authenticated = (args, extra = {}, maxTime) => run(args, { CURSOR_CONFIG_DIR: resolve(cursorAuthDir), ...extra }, maxTime);
       const status = await authenticated(['status']);
       assert.doesNotMatch(redact(status.stdout), /not logged in/i, 'The supplied Cursor test profile is signed out');
-      await verifyCursorConversation(authenticated, observed, task, foreign);
+      await verifyCursorConversation(authenticated, cwd, observed, task, foreign);
       return { ...inventoryEvidence, ownTask: true, workspaceRules: true, crossProject: 'FORBIDDEN', conversationCalls: 'passed' };
     }
 

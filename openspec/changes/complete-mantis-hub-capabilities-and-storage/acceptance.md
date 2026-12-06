@@ -7541,7 +7541,8 @@ SQLite 合同作业继续执行真实 HTTP 共享合同、数据库切换、入�
 
 本机使用实际 Tauri sidecar 构建脚本交叉生成 Windows x64 Go 可执行文件。标准 Windows 托管 Runner 负责构建 NSIS 包、安装、真实启动、原生 WebView 登录和 SQL 009 升级。验收脚本还读回历史任务、原凭证和重启账本，核对损坏账本拒绝。Windows 安装结果以该工作流产出的 JSON 为准。
 
-
 GitHub 托管 Windows Server 2025 已构建并安装 NSIS 包，SQL 空库初始化到 059，SQL 009 升级保留原 9 条迁移记录和 2 项任务。原生 WebView 登录并选中旧项目。重启保留数据库、Owner 凭证及新建项目。匿名请求被拒绝，应用包提供的网页与实际响应一致，篡改的账本被拒绝。首次执行在报告输出后删除临时目录失败，未上传验收产物。通过本机连接探针复现测试脚本保留两个 SQLite 文件句柄，改为显式关闭。报告现在只在清理成功后输出。 [首次 Windows 运行](https://github.com/bingocatlion/agent-task/actions/runs/47673373991)
 
-相同提交 `81b61695` 的平台发布门禁已通过，包括四库合同、五组 Hub 竞态、核心与浏览器检查。上一轮核心作业曾在进化回放收尾时遇到测试目录删除竞态。测试夹具现在在移除临时目录前等待引擎收尾，保留原有业务断言。进化回放用例本机连续复验 30 次通过。 [平台发布门禁](https://github.com/bingocatlion/agent-task/actions/runs/47673373993/job/146161461982)
+首次 Windows 构建对应提交 `81b61695` 的平台发布门禁已通过，包括四库合同、五组 Hub 竞态、核心与浏览器检查。上一轮核心作业曾在进化回放收尾时遇到测试目录删除竞态。测试夹具现在在移除临时目录前等待引擎收尾，保留原有业务断言。进化回放用例本机连续复验 30 次通过。 [平台发布门禁](https://github.com/bingocatlion/agent-task/actions/runs/47673373993/job/146161461982)
+
+清理修复后的提交 `0f26a7a8` 在 Windows Server 2025 x64 通过完整工作流，并上传 `mantis-windows-install.json`。报告核对了源码 SHA、运行 ID 和安装包 SHA-256。空库到 SQL 059，SQL 009 到 059 升级，旧任务与迁移账本保留，原生 WebView 选中迁移项目，重启和损坏账本拒绝均通过。安装包 SHA-256 为 `490ef45f3a569f3b2524c46af8f5f293fbfabc06a4f661f7a3fe055b09020d77`。关停后临时目录删除成功。 [Windows 安装回执](https://github.com/bingocatlion/agent-task/actions/runs/47677246649)

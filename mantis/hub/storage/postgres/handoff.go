@@ -81,15 +81,8 @@ func recordHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent
 	if err := checkActiveLease(authority.active); err != nil {
 		return result, err
 	}
-	if err := completeHandoff(ctx, tx, in, agent, snapshot, authority.now, &result); err != nil {
-		return result, err
-	}
-	body, err := json.Marshal(result)
-	if err != nil {
-		return result, err
-	}
-	key := storage.CommandKey{Project: in.Project, Principal: agent, Kind: "task-handoff", RequestID: in.RequestID}
-	return result, (commandReceipts{tx: tx, tenant: in.Tenant}).Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, Body: body})
+	err := completeHandoff(ctx, tx, in, agent, fingerprint, snapshot, authority.now, &result)
+	return result, err
 }
 
 // Only an activated MongoDB cutover needs provenance. The updated task row
@@ -121,14 +114,32 @@ func checkMongoReturnSubmissionCredential(row pgx.Row) error {
 	return err
 }
 
-// completeHandoff batches the task state, optional checkpoint, event and review provenance.
-func completeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent string, snapshot []byte, now time.Time, result *storage.TaskHandoffResult) error {
+// saveHandoffReceiptSQL records the response from the updated task and checkpoint.
+// Its JSON fields match storage.TaskHandoffResult and storage.TaskCheckpoint.
+const saveHandoffReceiptSQL = `INSERT INTO mantis.command_receipts
+	(tenant_id,project_id,principal_id,kind,request_id,fingerprint,body)
+	SELECT t.tenant_id,t.project_id,$4,'task-handoff',$5,$6,
+		convert_to((jsonb_build_object(
+			'TaskID',t.id,'Status',t.status,'Version',t.version,
+			'Checkpoint',CASE WHEN c.task_id IS NOT NULL THEN jsonb_build_object(
+				'author',c.author_id,'snapshot',c.payload,
+				'saved_at',to_char(c.saved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+			) END,'Next',NULL,'NextLeaseLost',false
+		) || CASE WHEN t.submission_revision=0 THEN '{}'::jsonb
+			ELSE jsonb_build_object('SubmissionRevision',t.submission_revision) END)::text,'UTF8')
+	FROM mantis.tasks t LEFT JOIN mantis.task_checkpoints c
+		ON (c.tenant_id,c.project_id,c.task_id)=(t.tenant_id,t.project_id,t.id)
+	WHERE ` + taskPointPredicate + ` RETURNING body`
+
+// completeHandoff batches task state, evidence, review provenance and the receipt.
+func completeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent, fingerprint string, snapshot []byte, now time.Time, result *storage.TaskHandoffResult) error {
 	var batch pgx.Batch
 	batch.Queue(`UPDATE mantis.tasks AS t SET status=$4,submitted_by=CASE WHEN $4='review' THEN $5 ELSE submitted_by END,holder_id=NULL,claim_digest=NULL,
 		lease_until=NULL,version=version+1,submission_revision=submission_revision+CASE WHEN $4='review' THEN 1 ELSE 0 END
-		WHERE `+taskPointPredicate+` AND `+noOccupation+` RETURNING id,status,version,submission_revision`,
+		WHERE `+taskPointPredicate+` AND `+noOccupation+` RETURNING id`,
 		in.Tenant, in.Project, in.TaskID, in.ToStatus, agent).QueryRow(func(row pgx.Row) error {
-		err := row.Scan(&result.TaskID, &result.Status, &result.Version, &result.SubmissionRevision)
+		var id string
+		err := row.Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return claimFault("NOT_CLAIMABLE", "Reconcile the active execution before moving this task.")
 		}
@@ -138,15 +149,17 @@ func completeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, age
 		batch.Queue(saveTaskCheckpointSQL, in.Tenant, in.Project, in.TaskID, agent, snapshot, now)
 	}
 	batch.Queue(appendLifecycleNoteSQL, in.Tenant, in.Project, in.TaskID, agent, "task_handoff", in.ToStatus, now, "handoff", in.Note)
-	batch.Queue(readTaskCheckpointSQL, in.Tenant, in.Project, in.TaskID).QueryRow(func(row pgx.Row) error {
-		var err error
-		result.Checkpoint, err = scanTaskCheckpoint(row)
-		return err
-	})
 	if in.ToStatus == "review" {
 		batch.Queue(mongoReturnSubmissionCredentialSQL, in.Tenant, in.Project, in.TaskID, nil, agent, credentialDigest(in.Credential)).
 			QueryRow(checkMongoReturnSubmissionCredential)
 	}
+	batch.Queue(saveHandoffReceiptSQL, in.Tenant, in.Project, in.TaskID, agent, in.RequestID, fingerprint).QueryRow(func(row pgx.Row) error {
+		var body []byte
+		if err := row.Scan(&body); err != nil {
+			return err
+		}
+		return json.Unmarshal(body, result)
+	})
 	return tx.SendBatch(ctx, &batch).Close()
 }
 

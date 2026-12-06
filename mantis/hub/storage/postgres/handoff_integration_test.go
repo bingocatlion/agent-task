@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -81,6 +82,7 @@ func verifyReviewHandoffBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a
 	tracer := &runtimeQueryCount{}
 	config := a.pool.Config()
 	config.ConnConfig.Tracer = tracer
+	config.ConnConfig.RuntimeParams["timezone"] = "Asia/Kolkata"
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)
@@ -89,11 +91,11 @@ func verifyReviewHandoffBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a
 	traced := &taskStore{pool: pool}
 	result, err := traced.Handoff(ctx, in)
 	if err != nil || result.TaskID != taskID || result.SubmissionRevision != 1 ||
-		result.Checkpoint == nil || result.Checkpoint.Snapshot.NextStep != in.Snapshot.NextStep {
+		result.Checkpoint == nil || result.Checkpoint.Snapshot.NextStep != in.Snapshot.NextStep || result.Checkpoint.SavedAt.Location() != time.UTC {
 		t.Fatalf("review handoff did not reach its original checkpoint: %+v (%v)", result, err)
 	}
-	if queries := tracer.count.Load(); queries != 6 {
-		t.Fatalf("review handoff used %d database operations, expected six including begin and commit", queries)
+	if queries := tracer.count.Load(); queries != 5 {
+		t.Fatalf("review handoff used %d database operations, expected five including begin and commit", queries)
 	}
 	state("review", "a", 1, 1)
 	replay, err := b.TaskLeases().Handoff(ctx, in)
@@ -103,5 +105,5 @@ func verifyReviewHandoffBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a
 		t.Fatalf("second pool did not replay the original handoff: %v, %v, %v", err, originalErr, replayErr)
 	}
 	state("review", "a", 1, 1)
-	t.Log("Review provenance and receipt failures rolled back the handoff; original revision, token and replay verified")
+	t.Log("Review provenance and receipt failures rolled back the handoff; original revision, token, UTC checkpoint and five database operations verified")
 }

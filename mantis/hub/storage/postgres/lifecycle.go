@@ -60,18 +60,6 @@ func checkActiveLease(valid bool) error {
 	return nil
 }
 
-func lockProgressHeartbeat(ctx context.Context, tx pgx.Tx, in storage.ActiveTaskLease, agent string, expiry time.Time) (time.Time, error) {
-	var batch pgx.Batch
-	queueProjectRowLock(&batch, in.ProjectKey)
-	var now time.Time
-	queueLeaseObservation(&batch, in, agent, expiry, func(at time.Time, active bool) error {
-		now = at
-		return checkActiveLease(active)
-	})
-	err := tx.SendBatch(ctx, &batch).Close()
-	return now, err
-}
-
 func queueProjectRowLock(batch *pgx.Batch, key storage.ProjectKey) {
 	batch.Queue(`SELECT id FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`, key.Tenant, key.Project).
 		QueryRow(func(row pgx.Row) error {
@@ -132,11 +120,7 @@ func (p *taskStore) Heartbeat(ctx context.Context, in storage.TaskHeartbeat) (*s
 		if err != nil {
 			return err
 		}
-		if progress == "" {
-			lease, err = renewPlainHeartbeat(ctx, tx, in, agent, expiry)
-		} else {
-			lease, err = renewProgressHeartbeat(ctx, tx, in, agent, expiry, progress)
-		}
+		lease, err = renewHeartbeat(ctx, tx, in, agent, expiry, progress)
 		return err
 	})
 	if err != nil {
@@ -145,42 +129,29 @@ func (p *taskStore) Heartbeat(ctx context.Context, in storage.TaskHeartbeat) (*s
 	return lease, nil
 }
 
-func renewProgressHeartbeat(ctx context.Context, tx pgx.Tx, in storage.TaskHeartbeat, agent string, expiry time.Time, progress string) (*storage.TaskLease, error) {
-	now, err := lockProgressHeartbeat(ctx, tx, in.ActiveTaskLease, agent, expiry)
-	if err != nil {
-		return nil, err
-	}
-	if err := recordHeartbeatProgress(ctx, tx, in.TaskAccess, agent, progress, now); err != nil {
-		return nil, err
-	}
+// Acquire the task or project lock before observing the lease in a fresh statement.
+func renewHeartbeat(ctx context.Context, tx pgx.Tx, in storage.TaskHeartbeat, agent string, expiry time.Time, progress string) (*storage.TaskLease, error) {
 	var batch pgx.Batch
-	batch.Queue(extendTaskLeaseSQL, in.Tenant, in.Project, in.TaskID, now.Add(storage.DefaultTaskLease))
-	batch.Queue(updateAgentPresenceSQL, in.Tenant, agent, now, in.Machine, in.Model)
+	query := renewHeartbeatSQL + readRenewedHeartbeatSQL
+	args := []any{in.Tenant, in.Project, in.TaskID, agent, credentialDigest(in.ClaimToken),
+		in.LeaseGeneration, expiry, storage.DefaultTaskLease.Milliseconds(), in.Machine, in.Model}
+	if progress == "" {
+		batch.Queue(`SELECT id FROM mantis.tasks t WHERE `+taskPointPredicate+` FOR NO KEY UPDATE`, in.Tenant, in.Project, in.TaskID).
+			QueryRow(func(row pgx.Row) error {
+				var task string
+				err := row.Scan(&task)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return checkActiveLease(false)
+				}
+				return err
+			})
+	} else {
+		queueProjectRowLock(&batch, in.ProjectKey)
+		query = renewHeartbeatSQL + appendHeartbeatProgressSQL + readRenewedHeartbeatSQL
+		args = append(args, progress, storage.TaskProgressInterval.Milliseconds())
+	}
 	var lease *storage.TaskLease
-	batch.Queue(readIssuedLeaseSQL, in.Tenant, in.Project, in.TaskID).QueryRow(func(row pgx.Row) error {
-		lease, err = scanIssuedLease(row, in.TaskID, in.ClaimToken)
-		return err
-	})
-	err = tx.SendBatch(ctx, &batch).Close()
-	return lease, err
-}
-
-// A plain heartbeat only needs the task-row lock. The next statement in the
-// batch sees a fresh snapshot and tests expiry after that lock is acquired.
-func renewPlainHeartbeat(ctx context.Context, tx pgx.Tx, in storage.TaskHeartbeat, agent string, expiry time.Time) (*storage.TaskLease, error) {
-	var batch pgx.Batch
-	batch.Queue(`SELECT id FROM mantis.tasks t WHERE `+taskPointPredicate+` FOR NO KEY UPDATE`, in.Tenant, in.Project, in.TaskID).
-		QueryRow(func(row pgx.Row) error {
-			var task string
-			err := row.Scan(&task)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return checkActiveLease(false)
-			}
-			return err
-		})
-	var lease *storage.TaskLease
-	batch.Queue(renewPlainHeartbeatSQL, in.Tenant, in.Project, in.TaskID, agent, credentialDigest(in.ClaimToken),
-		in.LeaseGeneration, expiry, storage.DefaultTaskLease.Milliseconds(), in.Machine, in.Model).QueryRow(func(row pgx.Row) error {
+	batch.Queue(query, args...).QueryRow(func(row pgx.Row) error {
 		var credentialActive bool
 		var err error
 		lease, err = scanIssuedLease(row, in.TaskID, in.ClaimToken, &credentialActive)
@@ -196,7 +167,7 @@ func renewPlainHeartbeat(ctx context.Context, tx pgx.Tx, in storage.TaskHeartbea
 	return lease, err
 }
 
-const renewPlainHeartbeatSQL = `WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at),
+const renewHeartbeatSQL = `WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at),
 	renewed AS (
 		UPDATE mantis.tasks t SET lease_until=GREATEST(t.lease_until,observed.at+$8::bigint*INTERVAL '1 millisecond')
 		FROM observed WHERE ` + activeLeasePredicate + ` AND t.lease_until>observed.at AND $7::timestamptz>observed.at
@@ -204,8 +175,28 @@ const renewPlainHeartbeatSQL = `WITH observed AS MATERIALIZED (SELECT clock_time
 	), presence AS (
 		INSERT INTO mantis.agent_presence AS p(tenant_id,agent_id,last_heartbeat_at,machine,model)
 		SELECT $1,$4,observed.at,$9,$10 FROM renewed CROSS JOIN observed ` + updateAgentPresenceConflictSQL + `
-	)
-	SELECT $7::timestamptz>observed.at,COALESCE(renewed.holder_id,''),COALESCE(renewed.attempt,0),
+	)`
+
+const findProgressNoteSQL = `SELECT 1 FROM mantis.task_note_timeline WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3
+	AND author=$4 AND kind='progress'`
+
+// Allocate an event cursor only when the renewed lease is eligible to publish.
+const appendHeartbeatProgressSQL = `, progress AS MATERIALIZED (
+		SELECT observed.at FROM observed CROSS JOIN renewed
+		WHERE NOT EXISTS (` + findProgressNoteSQL + ` AND created_at>observed.at-$12::bigint*INTERVAL '1 millisecond')
+	), advanced AS (
+		UPDATE mantis.projects SET event_cursor=event_cursor+1
+		WHERE tenant_id=$1 AND id=$2 AND EXISTS(SELECT 1 FROM progress) RETURNING event_cursor
+	), event AS (
+		INSERT INTO mantis.project_events(tenant_id,project_id,cursor,task_id,actor,kind,status,created_at)
+		SELECT $1,$2,event_cursor,$3,$4,'task_note_added','doing',progress.at FROM advanced CROSS JOIN progress
+		RETURNING cursor
+	), note AS (
+		INSERT INTO mantis.task_notes(tenant_id,project_id,event_cursor,task_id,author,kind,body,created_at)
+		SELECT $1,$2,cursor,$3,$4,'progress',$11,progress.at FROM event CROSS JOIN progress
+	)`
+
+const readRenewedHeartbeatSQL = ` SELECT $7::timestamptz>observed.at,COALESCE(renewed.holder_id,''),COALESCE(renewed.attempt,0),
 		COALESCE(renewed.version,0),COALESCE(renewed.lease_generation,0),COALESCE(renewed.lease_until,observed.at),
 		c.author_id,c.saved_at,c.payload
 	FROM observed LEFT JOIN renewed ON true
@@ -216,8 +207,7 @@ func recordHeartbeatProgress(ctx context.Context, tx pgx.Tx, in storage.TaskAcce
 		return nil
 	}
 	var recent bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.task_note_timeline WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3
-		AND author=$4 AND kind='progress' AND created_at>$5)`,
+	err := tx.QueryRow(ctx, `SELECT EXISTS(`+findProgressNoteSQL+` AND created_at>$5)`,
 		in.Tenant, in.Project, in.TaskID, agent, now.Add(-storage.TaskProgressInterval)).Scan(&recent)
 	if err != nil || recent {
 		return err

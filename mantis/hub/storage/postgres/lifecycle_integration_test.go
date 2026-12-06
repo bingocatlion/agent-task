@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"mantis.local/mantis/hub/storage"
 )
@@ -628,14 +629,108 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 		}
 	})
 	writeCounts("snapshot_saved", 0)
-	for _, api := range []storage.TaskLeases{first, second} {
-		result, err := api.Heartbeat(ctx, storage.TaskHeartbeat{ActiveTaskLease: active, Machine: "mac-a", Model: "dev-model", Progress: "tests running"})
-		if err != nil || result == nil || result.LeaseUntil.Before(original.LeaseUntil) || result.Attempt != 1 ||
-			result.LeaseGeneration != original.LeaseGeneration {
-			t.Fatalf("heartbeat did not extend original attempt: %v", err)
+	t.Run("progress heartbeat rechecks expiry after the project lock", func(t *testing.T) {
+		block, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	writeCounts("task_note_added", 1)
+		defer func() { _ = block.Rollback(context.Background()) }()
+		if _, _, err := lockTaskProject(ctx, block, key); err != nil {
+			t.Fatal(err)
+		}
+		var originalDeadline, expiredDeadline time.Time
+		if err := block.QueryRow(ctx, `SELECT lease_until FROM mantis.tasks WHERE tenant_id=$1 AND project_id=$2 AND id=$3`,
+			key.Tenant, key.Project, active.TaskID).Scan(&originalDeadline); err != nil {
+			t.Fatal(err)
+		}
+		if err := block.QueryRow(ctx, `UPDATE mantis.tasks SET lease_until=clock_timestamp()-interval '1 second'
+			WHERE tenant_id=$1 AND project_id=$2 AND id=$3 RETURNING lease_until`, key.Tenant, key.Project, active.TaskID).
+			Scan(&expiredDeadline); err != nil {
+			t.Fatal(err)
+		}
+		waiting := make(chan error, 1)
+		go func() {
+			_, err := second.Heartbeat(ctx, storage.TaskHeartbeat{ActiveTaskLease: active, Progress: "Expired while waiting"})
+			waiting <- err
+		}()
+		waitForPostgresLock(t, ctx, a.pool, "SELECT id FROM mantis.projects%FOR NO KEY UPDATE")
+		if err := block.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := db.Exec(ctx, `UPDATE mantis.tasks SET lease_until=$4 WHERE tenant_id=$1 AND project_id=$2 AND id=$3`,
+				key.Tenant, key.Project, active.TaskID, originalDeadline); err != nil {
+				t.Error(err)
+			}
+		})
+		wantFault(<-waiting, "LEASE_LOST")
+		var current time.Time
+		if err := db.QueryRow(ctx, `SELECT lease_until FROM mantis.tasks WHERE tenant_id=$1 AND project_id=$2 AND id=$3`,
+			key.Tenant, key.Project, active.TaskID).Scan(&current); err != nil || !current.Equal(expiredDeadline) {
+			t.Fatalf("stale progress changed the expired lease: %v", err)
+		}
+		writeCounts("task_note_added", 0)
+	})
+
+	t.Run("rejected progress note rolls back renewal and presence", func(t *testing.T) {
+		read := func() (lease, seen time.Time, machine, model string) {
+			t.Helper()
+			err := db.QueryRow(ctx, `SELECT t.lease_until,p.last_heartbeat_at,p.machine,p.model
+				FROM mantis.tasks t JOIN mantis.agent_presence p ON (p.tenant_id,p.agent_id)=(t.tenant_id,t.holder_id)
+				WHERE t.tenant_id=$1 AND t.project_id=$2 AND t.id=$3`, key.Tenant, key.Project, active.TaskID).
+				Scan(&lease, &seen, &machine, &model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return lease, seen, machine, model
+		}
+		leaseBefore, seenBefore, machineBefore, modelBefore := read()
+		if _, err := db.Exec(ctx, `ALTER TABLE mantis.task_notes ADD CONSTRAINT fixture_reject_progress
+			CHECK (kind <> 'progress') NOT VALID`); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := db.Exec(ctx, "ALTER TABLE mantis.task_notes DROP CONSTRAINT fixture_reject_progress"); err != nil {
+				t.Error(err)
+			}
+		})
+		_, err := first.Heartbeat(ctx, storage.TaskHeartbeat{ActiveTaskLease: active,
+			Machine: "rejected-machine", Model: "rejected-model", Progress: "Reject this progress note"})
+		var databaseError *pgconn.PgError
+		if !errors.As(err, &databaseError) || databaseError.ConstraintName != "fixture_reject_progress" {
+			t.Fatalf("expected injected progress note failure: %v", err)
+		}
+		leaseAfter, seenAfter, machineAfter, modelAfter := read()
+		if !leaseAfter.Equal(leaseBefore) || !seenAfter.Equal(seenBefore) ||
+			machineAfter != machineBefore || modelAfter != modelBefore {
+			t.Fatal("progress rejection changed the lease or Agent presence")
+		}
+		writeCounts("task_note_added", 0)
+	})
+	t.Run("progress heartbeat renews and publishes in one batch", func(t *testing.T) {
+		for _, schema := range []*Schema{a, b} {
+			tracer := &runtimeQueryCount{}
+			configuration := schema.pool.Config()
+			configuration.ConnConfig.Tracer = tracer
+			pool, err := pgxpool.NewWithConfig(ctx, configuration)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(pool.Close)
+			traced := &taskStore{pool: pool}
+			result, err := traced.Heartbeat(ctx, storage.TaskHeartbeat{ActiveTaskLease: active,
+				Machine: "mac-a", Model: "dev-model", Progress: "tests running"})
+			if err != nil || result == nil || result.LeaseUntil.Before(original.LeaseUntil) ||
+				result.Attempt != 1 || result.LeaseGeneration != original.LeaseGeneration {
+				t.Fatalf("heartbeat did not extend original attempt: %v", err)
+			}
+			if queries := tracer.count.Load(); queries != 4 {
+				t.Fatalf("progress heartbeat used %d database operations, expected four including begin and commit", queries)
+			}
+		}
+		writeCounts("task_note_added", 1)
+		t.Log("Two pools each used four database operations and published one progress event")
+	})
 	snapshot := storage.TaskSnapshot{NextStep: "rerun unit tests", Branch: "feature/refund", Commit: "fixture-commit"}
 	_, err = first.SaveCheckpoint(ctx, active, snapshot)
 	if err != nil {

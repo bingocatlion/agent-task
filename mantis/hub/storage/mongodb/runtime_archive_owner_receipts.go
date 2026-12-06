@@ -41,12 +41,19 @@ func (rows *mongoArchiveRows) projectPlanControlReceipts(ctx context.Context) ([
 			return nil, err
 		}
 		ref := planResourceID{Plan: planID{Scope: projectID{Tenant: rows.tenant, Project: record.Project}, Change: ack.Change}, Reference: ack.ID}
-		if record.Kind == storage.PlanStageStartKind {
+		switch record.Kind {
+		case storage.PlanStageStartKind:
 			if _, found := rows.planDrafts.stages[ref]; !found {
 				return nil, errors.New("MongoDB OpenSpec receipt references a missing stage")
 			}
-		} else if _, found := rows.planConflicts[ref]; !found {
-			return nil, errors.New("MongoDB OpenSpec receipt references a missing import conflict")
+		case storage.PlanInlinePreviewKind:
+			if preview, found := rows.planDrafts.previews[ref]; !found || preview.Digest != record.Receipt.Fingerprint {
+				return nil, errors.New("MongoDB OpenSpec receipt does not match its preview")
+			}
+		case storage.PlanConflictReviewKind:
+			if _, found := rows.planConflicts[ref]; !found {
+				return nil, errors.New("MongoDB OpenSpec receipt references a missing import conflict")
+			}
 		}
 	}
 	return receipts, nil

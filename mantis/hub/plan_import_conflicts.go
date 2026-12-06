@@ -13,8 +13,8 @@ type PlanImportConflict = storage.PlanImportConflict
 type ReviewPlanImportConflictInput = storage.ReviewPlanImportConflictInput
 
 func (s *Store) reportPlanImportConflict(ctx context.Context, project, change, phase, source string, err error) error {
-	if err == nil {
-		return nil
+	if err == nil || storage.IsReceiptParameterConflict(err) {
+		return err
 	}
 	f := PublicFault(err)
 	if f.Code != "CONFLICT" && f.Code != "VERSION_CONFLICT" && f.Code != "DEPENDENCY_CYCLE" {

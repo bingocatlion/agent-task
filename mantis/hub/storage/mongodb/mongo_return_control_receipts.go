@@ -77,7 +77,7 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 			storage.ProjectCreationKind, storage.EnrollmentIssuanceKind,
 			storage.AgentDeactivationKind, storage.IdentityPresenceReceiptKind,
 			storage.RuleBindingWriteKind, storage.RuleVariablesWriteKind, storage.RuleGrantWriteKind, storage.RuleOverrideWriteKind, storage.LegacyRuleBindingKind,
-			storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind, storage.RunnerSettledControlKind, storage.GraphPrepareKind, storage.GraphFailureKind, storage.PlanStageStartKind, storage.PlanConflictReviewKind, storage.TaskRecoveryPreparationKind,
+			storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind, storage.RunnerSettledControlKind, storage.GraphPrepareKind, storage.GraphFailureKind, storage.PlanStageStartKind, storage.PlanConflictReviewKind, storage.PlanInlinePreviewKind, storage.TaskRecoveryPreparationKind,
 		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^" + storage.ChecklistImportPartPrefix}}},
@@ -146,10 +146,17 @@ func (s *Store) projectMongoReturnControlReceipts(ctx context.Context, tenant st
 					return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL OpenSpec control receipt is inconsistent: "+err.Error())
 				}
 				ref := planResourceID{Plan: planID{Scope: id.Scope, Change: ack.Change}, Reference: ack.ID}
-				if item.Kind == storage.PlanStageStartKind {
+				switch item.Kind {
+				case storage.PlanStageStartKind:
 					var staged planStageDocument
 					err = s.findMongoReturnReceiptReference(ctx, planStageCollection, ref, &staged)
-				} else {
+				case storage.PlanInlinePreviewKind:
+					var preview planPreviewDocument
+					err = s.findMongoReturnReceiptReference(ctx, planPreviewCollection, ref, &preview)
+					if err == nil && preview.Digest != item.Receipt.Fingerprint {
+						err = fault("SOURCE_MISMATCH", "The PostgreSQL OpenSpec request receipt does not match its original preview.")
+					}
+				case storage.PlanConflictReviewKind:
 					var conflict planConflictDocument
 					err = s.findMongoReturnReceiptReference(ctx, planConflictCollection, ref, &conflict)
 				}

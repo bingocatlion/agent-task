@@ -46,7 +46,7 @@ const cutoverRecoveryPreparationKind = "'" + storage.TaskRecoveryPreparationKind
 
 const cutoverIdentityPresenceKind = "'" + storage.IdentityPresenceReceiptKind + "'"
 
-const cutoverPlanControlKinds = "'" + storage.PlanStageStartKind + "','" + storage.PlanConflictReviewKind + "'"
+const cutoverPlanControlKinds = "'" + storage.PlanStageStartKind + "','" + storage.PlanConflictReviewKind + "','" + storage.PlanInlinePreviewKind + "'"
 
 const cutoverGraphBuildKinds = "'" + storage.GraphPrepareKind + "','" + storage.GraphFailureKind + "'"
 

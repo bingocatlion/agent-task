@@ -66,8 +66,19 @@ func (s *Store) PreviewPlanBundle(ctx context.Context, actor Actor, in PlanBundl
 	if size > MaxInlinePlanBundleBytes {
 		return PlanImportPreview{}, fault("TOO_LARGE", "Use file staging for an OpenSpec bundle larger than 2 MiB.")
 	}
-	preview, err := inTx(ctx, s.db, func(tx *sql.Tx) (PlanImportPreview, error) {
-		return s.previewPlanBundleInTx(ctx, tx, actor, in, nil)
+	command := storage.InlinePlanPreviewCommand{Input: in}
+	preview, err := runPlanStageCommand(ctx, s, actor, in.Change, func(tx *sql.Tx, replayOnly bool) (PlanImportPreview, error) {
+		return command.Record(ctx, sqlite.Receipts(tx), replayOnly, func(input PlanBundleInput) (PlanImportPreview, error) {
+			return s.previewPlanBundleInTx(ctx, tx, actor, input, nil)
+		}, func(id string) (PlanImportPreview, error) {
+			var saved PlanImportPreview
+			body, err := sqlite.ReadPlanPreview(ctx, tx, in.Project, in.Change, id)
+			if err != nil {
+				return saved, err
+			}
+			err = json.Unmarshal(body, &saved)
+			return saved, err
+		})
 	})
 	return preview, s.reportPlanImportConflict(ctx, in.Project, in.Change, "preview", "", err)
 }

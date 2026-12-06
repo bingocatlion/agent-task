@@ -59,6 +59,12 @@ func TestLiveScyllaPostgresTransfersPlanWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	inline := storage.PlanBundleInput{Project: key.Project, Change: change, RequestID: "original-inline-preview",
+		Files: map[string]string{"tasks.md": tasks, "design.md": "# A separate preview retained across migration\n"}}
+	original, err := source.PreviewRuntimePlanBundle(ctx, key, testOwnerBearer, inline, compile)
+	if err != nil || original.ImportID == preview.ImportID || original.ExpectedPlanVersion != 0 {
+		t.Fatalf("could not create the original inline preview: %+v (%v)", original, err)
+	}
 	apply := storage.ApplyPlanBundleInput{Project: key.Project, Change: change, ImportID: preview.ImportID,
 		ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion}
 	published, err := source.ApplyRuntimePlanBundle(ctx, key, testOwnerBearer, apply, compile)
@@ -103,8 +109,8 @@ func TestLiveScyllaPostgresTransfersPlanWorkspace(t *testing.T) {
 		t.Fatalf("frozen plan archive could not be projected: %v %v", image.Unmapped, err)
 	}
 	staged, err := target.StageScyllaCutover(ctx, fence.ID, image)
-	if err != nil || staged.Copied["plan_previews"] != 1 || staged.Copied["plan_stages"] != 2 || staged.Copied["plan_stage_files"] != 1 ||
-		staged.Copied["plan_import_conflicts"] != 1 || staged.Copied["plan_control_receipts"] != 3 || staged.Copied["task_recovery_preparation_receipts"] != 1 {
+	if err != nil || staged.Copied["plan_previews"] != 2 || staged.Copied["plan_stages"] != 2 || staged.Copied["plan_stage_files"] != 1 ||
+		staged.Copied["plan_import_conflicts"] != 1 || staged.Copied["plan_control_receipts"] != 4 || staged.Copied["task_recovery_preparation_receipts"] != 1 {
 		t.Fatalf("unexpected PostgreSQL stage coverage: %+v %v", staged.Copied, err)
 	}
 	repeated, err := target.StageScyllaCutover(ctx, fence.ID, image)
@@ -139,6 +145,9 @@ func TestLiveScyllaPostgresTransfersPlanWorkspace(t *testing.T) {
 	assertSourceReplay(t, "original stage", recovered, stage, err)
 	oldPreview, err := target.PreviewRuntimePlanStage(ctx, key, testOwnerBearer, ref, compile)
 	assertSourceReplay(t, "original preview", oldPreview, preview, err)
+	inlineReplay, err := target.PreviewRuntimePlanBundle(ctx, key, testOwnerBearer, inline, compile)
+	assertSourceReplay(t, "original keyed inline preview from ScyllaDB", inlineReplay, original, err)
+	t.Log("ScyllaDB transferred the original keyed inline preview to PostgreSQL after the plan advanced")
 	old, err := target.ApplyRuntimePlanBundle(ctx, key, testOwnerBearer, apply, compile)
 	assertSourceReplay(t, "original publication", old, published, err)
 	if err := target.ReviewRuntimePlanConflict(ctx, key, testOwnerBearer, review); err != nil {

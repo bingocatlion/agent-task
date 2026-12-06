@@ -68,7 +68,7 @@ func (s *PostgresRuntime) reviewPlanConflict(ctx context.Context, actor Actor, i
 }
 
 func (s *PostgresRuntime) reportRuntimePlanConflict(ctx context.Context, actor Actor, project, change, phase, source string, err error) error {
-	if err == nil || !validID(change) {
+	if err == nil || storage.IsReceiptParameterConflict(err) || !validID(change) {
 		return err
 	}
 	f := PublicFault(err)

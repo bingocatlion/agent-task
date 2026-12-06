@@ -3643,6 +3643,11 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       const ref = {project, change, stage_id: stage.stage_id};
       await api(root, '/openspec/stages/files', owner, {...ref, path: 'tasks.md', content_base64: Buffer.from(checklist).toString('base64')});
       const preview = await api(root, '/openspec/stages/preview', owner, ref);
+      const inline = {project, change, request_id: label + '-inline-preview', goal: 'Keep the original draft',
+        files: {'tasks.md': checklist, 'proposal.md': 'Preserve the draft before migration.\n'}};
+      const draft = await api(root, '/openspec/import/preview', owner, inline);
+      assert.equal(draft.expected_plan_version, 0);
+      assert.notEqual(draft.import_id, preview.import_id);
       const apply = {project, change, import_id: preview.import_id, manifest_sha256: preview.manifest_sha256,
         expected_plan_version: preview.expected_plan_version};
       const published = await api(root, '/openspec/import/apply', owner, apply);
@@ -3661,7 +3666,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal(reopened.id, conflict.id);
       const latest = await api(root, '/openspec/stages', owner, {...input, request_id: undefined});
       assert.notEqual(latest.stage_id, stage.stage_id);
-      return {input, stage, ref, preview, review, reviewed, path, latest, task};
+      return {input, stage, ref, preview, inline, draft, review, reviewed, path, latest, task};
     };
     const verifyPlanControlReceipts = async (root, fixture) => {
       const snapshot = `/projects/${project}/snapshot`;
@@ -3671,6 +3676,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal(pending.id, fixture.review.id);
       assert.deepEqual(await api(root, '/openspec/stages', owner, fixture.input), fixture.stage);
       assert.deepEqual(await api(root, '/openspec/stages/preview', owner, fixture.ref), fixture.preview);
+      assert.deepEqual(await api(root, '/openspec/import/preview', owner, fixture.inline), fixture.draft);
+      assert.equal((await api(root, '/openspec/import/preview', owner, {...fixture.inline, goal: 'Different goal'}, 409)).code, 'CONFLICT');
       assert.deepEqual(await api(root, '/openspec/import/conflicts/review', owner, fixture.review), fixture.reviewed);
       assert.equal((await api(root, '/openspec/stages', owner, {...fixture.input, bundle: {...fixture.input.bundle, goal: 'Different goal'}}, 409)).code, 'CONFLICT');
       assert.equal((await api(root, '/openspec/import/conflicts/review', owner, {...fixture.review, id: 'changed-conflict'}, 409)).code, 'CONFLICT');

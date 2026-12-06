@@ -97,3 +97,76 @@ func verifyPostgresStageCommitRecovery(t *testing.T, writer, peer *Schema, proje
 	wantFault(peer.PutRuntimePlanStageFile(ctx, project, owner, ref, "tasks.md", []byte("changed"), proof), "CONFLICT")
 	t.Log("PostgreSQL recovered the immutable upload and original staged preview after real commit reply loss")
 }
+
+func verifyPostgresInlinePreviewRecovery(t *testing.T, writer, peer *Schema, key storage.ProjectKey, owner string) {
+	t.Helper()
+	ctx := t.Context()
+	const checklist = "- [ ] 1.1 Verify the PostgreSQL inline receipt\n"
+	input := storage.PlanBundleInput{Project: key.Project, Change: "inline-commit-loss", RequestID: "original-preview",
+		Files: map[string]string{"tasks.md": checklist}}
+	compilations := 0
+	compile := func(in storage.PlanBundleInput) (storage.RuntimePlanImport, []storage.ImportFile, []storage.ImportTaskDiff, error) {
+		compilations++
+		if in.RequestID != "" {
+			t.Fatal("request ID reached the plan compiler")
+		}
+		entries, err := openspecfile.Parse([]byte(in.Files["tasks.md"]), false)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("invalid preview fixture: %v", err)
+		}
+		entry := entries[0].Entry
+		return storage.RuntimePlanImport{ProjectKey: key, Change: in.Change, Goal: in.Goal, Entries: []codec.Entry{entry}},
+			[]storage.ImportFile{{Path: "tasks.md", Document: "tasks", SHA256: credentialDigest(checklist)}},
+			[]storage.ImportTaskDiff{{Key: entry.Key, Title: entry.Title, Action: "create"}}, nil
+	}
+	assertFault := func(err error, code string) {
+		t.Helper()
+		var fault *storage.TaskClaimError
+		if !errors.As(err, &fault) || fault.Code != code {
+			t.Fatalf("expected %s, got %v", code, err)
+		}
+	}
+	rolledBack, err := writer.previewRuntimePlanBundleOn(ctx, runnerCommitLoss{transactionStarter: writer.pool}, key, owner, input, compile)
+	assertFault(err, "COMMIT_UNKNOWN")
+	if rolledBack.ImportID != "" || compilations != 1 {
+		t.Fatalf("rolled-back preview returned state or recompiled: %+v (%d)", rolledBack, compilations)
+	}
+	var original storage.PlanImportPreview
+	peerPublish := func(preview storage.PlanImportPreview, version int64) {
+		t.Helper()
+		out, err := peer.ApplyRuntimePlanBundle(ctx, key, owner, storage.ApplyPlanBundleInput{
+			Project: key.Project, Change: input.Change, ImportID: preview.ImportID, ManifestSHA256: preview.ManifestSHA256,
+			ExpectedPlanVersion: &preview.ExpectedPlanVersion,
+		}, compile)
+		if err != nil || out.PlanVersion != version {
+			t.Fatalf("expected peer plan %d: %+v (%v)", version, out, err)
+		}
+	}
+	fault := runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+		original, err = peer.PreviewRuntimePlanBundle(ctx, key, owner, input, compile)
+		if err != nil || original.ImportID == "" || original.ExpectedPlanVersion != 0 || compilations != 2 {
+			t.Fatalf("peer did not read the receipt written with the preview: %+v (%v)", original, err)
+		}
+		peerPublish(original, 1)
+		next := input
+		next.RequestID, next.Goal = "", "Second version"
+		later, err := peer.PreviewRuntimePlanBundle(ctx, key, owner, next, compile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peerPublish(later, 2)
+	}}
+	got, err := writer.previewRuntimePlanBundleOn(ctx, fault, key, owner, input, compile)
+	compiled := compilations
+	if err != nil || !reflect.DeepEqual(got, original) || got.ImportID == "" || got.ExpectedPlanVersion != 0 {
+		t.Fatalf("live reconciliation did not return the original preview: %+v (%v)", got, err)
+	}
+	replay, err := peer.PreviewRuntimePlanBundle(ctx, key, owner, input, compile)
+	if err != nil || !reflect.DeepEqual(replay, original) || compilations != compiled {
+		t.Fatalf("peer replay changed or recompiled the version-zero preview: %+v (%v)", replay, err)
+	}
+	input.Goal = "Invalid reuse"
+	_, err = peer.PreviewRuntimePlanBundle(ctx, key, owner, input, compile)
+	assertFault(err, "CONFLICT")
+	t.Log("PostgreSQL recovered the original keyed inline preview after two peer publications")
+}

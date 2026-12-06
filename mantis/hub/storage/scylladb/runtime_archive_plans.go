@@ -51,7 +51,7 @@ func projectArchivePlans(ctx context.Context, out *storage.RuntimeArchive, keys 
 			indexes = append(indexes, key)
 		case "plan-preview-data", "plan-stage-file":
 			// Their parent records enumerate the complete set of permitted parts.
-		case storage.PlanStageStartKind, storage.PlanConflictReviewKind:
+		case storage.PlanStageStartKind, storage.PlanConflictReviewKind, storage.PlanInlinePreviewKind:
 			entry, err := archive.receipt(fields)
 			if err != nil {
 				return err
@@ -137,9 +137,18 @@ func (a archivedPlanData) receipt(fields []string) (storage.RuntimeArchiveReceip
 	if err != nil {
 		return out, err
 	}
-	ref := planConflictKey(key.Project, ack.Change, ack.ID)
-	if key.Kind == storage.PlanStageStartKind {
+	var ref string
+	switch key.Kind {
+	case storage.PlanStageStartKind:
 		ref = planStageKey(storage.PlanStageRef{Project: key.Project, Change: ack.Change, StageID: ack.ID})
+	case storage.PlanInlinePreviewKind:
+		ref = planPreviewKey(key.Project, ack.Change, ack.ID)
+		preview, err := decodeArchiveValue[runtimePlanPreview](a.records[ref])
+		if err != nil || preview.History.ManifestSHA256 != receipt.Fingerprint {
+			return out, ErrNodeIntegrity
+		}
+	case storage.PlanConflictReviewKind:
+		ref = planConflictKey(key.Project, ack.Change, ack.ID)
 	}
 	if _, found := a.records[ref]; !found {
 		return out, ErrNodeIntegrity

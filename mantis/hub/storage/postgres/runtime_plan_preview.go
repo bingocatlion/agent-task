@@ -2,6 +2,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -66,16 +67,38 @@ func (s *Schema) previewRuntimePlanStageOn(ctx context.Context, database transac
 }
 
 func (s *Schema) PreviewRuntimePlanBundle(ctx context.Context, key storage.ProjectKey, token string, in storage.PlanBundleInput, compile storage.CompilePlanBundle) (storage.PlanImportPreview, error) {
+	return s.previewRuntimePlanBundleOn(ctx, s.pool, key, token, in, compile)
+}
+
+func (s *Schema) previewRuntimePlanBundleOn(ctx context.Context, database transactionStarter, key storage.ProjectKey, token string,
+	in storage.PlanBundleInput, compile storage.CompilePlanBundle,
+) (storage.PlanImportPreview, error) {
 	var out storage.PlanImportPreview
-	err := s.planDraftCommand(ctx, key, token, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time) error {
-		version, err := runtimePlanVersion(ctx, tx, key, in.Change)
-		if err != nil {
-			return err
-		}
-		out, err = runtimePlanPreviewInTx(ctx, tx, keys, key, in, version, actor, now, compile)
+	if in.Project != key.Project {
+		return out, claimFault("VALIDATION", "Supply the project for this OpenSpec preview.")
+	}
+	command := storage.InlinePlanPreviewCommand{Input: in}
+	err := s.runPlanStageCommand(ctx, database, key, token, cmp.Or(in.RequestID, in.Change), func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time, replayOnly bool) error {
+		var err error
+		out, err = command.Record(ctx, commandReceipts{tx, key.Tenant}, replayOnly, func(input storage.PlanBundleInput) (storage.PlanImportPreview, error) {
+			version, err := runtimePlanVersion(ctx, tx, key, input.Change)
+			if err != nil {
+				return storage.PlanImportPreview{}, err
+			}
+			return runtimePlanPreviewInTx(ctx, tx, keys, key, input, version, actor, now, compile)
+		}, func(id string) (storage.PlanImportPreview, error) {
+			saved, found, err := getRuntimePlanPreview(ctx, tx, key, keys, in.Change, id)
+			if err == nil && !found {
+				err = pgx.ErrNoRows
+			}
+			return saved, err
+		})
 		return err
 	})
-	return out, keyedCommandError(out.ImportID, err)
+	if err != nil {
+		return storage.PlanImportPreview{}, err
+	}
+	return out, nil
 }
 
 func runtimePlanPreviewInTx(ctx context.Context, tx pgx.Tx, keys runtimePlanKeys, key storage.ProjectKey, in storage.PlanBundleInput,

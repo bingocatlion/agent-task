@@ -314,7 +314,7 @@ func (s *PostgresRuntime) registerPlanBundleTools(registry *mcpRegistry) {
 	tool(registry, ownerTool, "start_openspec_stage", "Register a file manifest for a segmented OpenSpec import.", s.startPlanStage)
 	tool(registry, ownerTool, "put_openspec_stage_file", "Upload one immutable OpenSpec file from a registered manifest.", s.putPlanStageFile)
 	tool(registry, ownerTool, "preview_openspec_stage", "Build an immutable preview from a complete staged OpenSpec manifest.", s.previewPlanStage)
-	tool(registry, ownerTool, "preview_openspec", "Stage an OpenSpec bundle without publishing tasks.", s.previewPlanBundle)
+	tool(registry, ownerTool, "preview_openspec", "Preview an OpenSpec bundle without publishing tasks. Reuse request_id to recover the original preview.", s.previewPlanBundle)
 	tool(registry, ownerTool, "apply_openspec", "Publish an inspected OpenSpec bundle using its manifest fingerprint.", s.applyPlanBundle)
 	tool(registry, ownerTool, "list_openspec_imports", "Read recent OpenSpec import previews and publication receipts for an authorized change.", s.planImportHistory)
 	tool(registry, ownerTool, "list_openspec_import_conflicts", "List pending import conflicts that require an Owner to review the source or version.", s.listPlanConflicts)

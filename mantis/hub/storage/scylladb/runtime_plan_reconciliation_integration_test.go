@@ -202,6 +202,16 @@ func TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances(t *testing.T) {
 }
 
 func TestLiveScyllaTenantReconcilesInlinePreviewAfterPlanVersionAdvances(t *testing.T) {
+	t.Run("unkeyed", func(t *testing.T) {
+		verifyLiveInlinePreviewAfterPlanVersionAdvances(t, "")
+	})
+	t.Run("keyed", func(t *testing.T) {
+		verifyLiveInlinePreviewAfterPlanVersionAdvances(t, "original-inline")
+	})
+}
+
+func verifyLiveInlinePreviewAfterPlanVersionAdvances(t *testing.T, request string) {
+	t.Helper()
 	faults, writer, peer := liveRuntimeRaceStores(t)
 	project, _ := setupRuntimeFixture(t, writer)
 	_, keys := testGraphStorage(t)
@@ -210,13 +220,16 @@ func TestLiveScyllaTenantReconcilesInlinePreviewAfterPlanVersionAdvances(t *test
 	cursor := liveProjectCursor(t, peer, project)
 	const change = "inline-recovery"
 	const checklist = "- [ ] 1.1 Verify the original task.\n"
-	original := storage.PlanBundleInput{Project: project.Project, Change: change, Files: map[string]string{
+	original := storage.PlanBundleInput{Project: project.Project, Change: change, RequestID: request, Files: map[string]string{
 		"tasks.md": checklist, "design.md": "First design.\n",
 	}}
 	compile := fixturePlanCompiler(t, project)
 	compilations := 0
 	countedCompile := func(in storage.PlanBundleInput) (storage.RuntimePlanImport, []storage.ImportFile, []storage.ImportTaskDiff, error) {
 		compilations++
+		if in.RequestID != "" {
+			t.Fatal("request ID reached the plan compiler")
+		}
 		return compile(in)
 	}
 	apply := func(preview storage.PlanImportPreview) storage.RuntimePlanPublication {
@@ -239,6 +252,7 @@ func TestLiveScyllaTenantReconcilesInlinePreviewAfterPlanVersionAdvances(t *test
 		}
 		first := apply(committed)
 		later := original
+		later.RequestID = ""
 		later.Files = map[string]string{"tasks.md": checklist, "design.md": "Second design.\n"}
 		preview, err := peer.PreviewRuntimePlanBundle(ctx, project, testOwnerBearer, later, compile)
 		if err != nil || preview.ExpectedPlanVersion != 1 {
@@ -253,6 +267,17 @@ func TestLiveScyllaTenantReconcilesInlinePreviewAfterPlanVersionAdvances(t *test
 	got, err := writer.PreviewRuntimePlanBundle(ctx, project, testOwnerBearer, original, countedCompile)
 	if err != nil || !reflect.DeepEqual(got, committed) || compilations != 1 {
 		t.Fatalf("lost reply did not restore the original inline preview: %d compilations, %v", compilations, err)
+	}
+	if request != "" {
+		replayed, err := peer.PreviewRuntimePlanBundle(ctx, project, testOwnerBearer, original, countedCompile)
+		if err != nil || !reflect.DeepEqual(replayed, committed) || compilations != 1 {
+			t.Fatalf("peer did not replay the original keyed preview without recompiling: %v", err)
+		}
+		changed := original
+		changed.Goal = "Invalid reuse"
+		if _, err := peer.PreviewRuntimePlanBundle(ctx, project, testOwnerBearer, changed, countedCompile); !storage.IsReceiptParameterConflict(err) {
+			t.Fatalf("changed input did not conflict: %v", err)
+		}
 	}
 	history, err := peer.ListRuntimePlanImports(ctx, project, testOwnerBearer, change)
 	if err != nil || len(history) != 2 || history[0].PublishedVersion != 2 || history[1].PublishedVersion != 1 || history[1].ImportID != got.ImportID {

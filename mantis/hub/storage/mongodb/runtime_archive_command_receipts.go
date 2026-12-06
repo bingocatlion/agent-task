@@ -47,7 +47,7 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 		return collectArchiveRow(raw, rows.presenceReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.TaskRecoveryPreparationKind:
 		return collectArchiveRow(raw, rows.recoveryReceipts, func(row taskResultReceipt) receiptID { return row.ID })
-	case storage.PlanStageStartKind, storage.PlanConflictReviewKind:
+	case storage.PlanStageStartKind, storage.PlanConflictReviewKind, storage.PlanInlinePreviewKind:
 		return collectArchiveRow(raw, rows.planControlReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind, storage.RunnerSettledControlKind:
 		return collectArchiveRow(raw, rows.runnerReceipts, func(row taskResultReceipt) receiptID { return row.ID })

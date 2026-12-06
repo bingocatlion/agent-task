@@ -463,6 +463,8 @@ Owner 使用 `memory_file_pin` 或 `POST /api/hub/v1/memory/files/pin` 时可以
 
 直接备份与文件清理采用原请求 ID 对账。备份重试读取原版本。物理清理后，跨库仍保留旧备份的请求绑定，重试返回 `NOT_FOUND`，异参返回 `CONFLICT`。已应用的清理返回首次批次计数，预览仍按当前状态计算。 [文件备份和清理验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#工作区文件备份与清理回执)
 
+Owner 可通过 REST 的 `POST /api/hub/v1/openspec/import/preview` 或 MCP 的 `preview_openspec` 提交小于等于 2 MiB 的 OpenSpec 文件清单，并附上可重用的 `request_id`。CLI 使用 `mantis-hub import -bundle -import-request-id <id>` 为多次调用保留该键。原请求重放返回首次预览及当时的计划版本。需要基于最新计划生成新预览时使用新请求 ID。应用原预览仍校验原摘要和预期版本。 [直接预览回执验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#openspec-直接预览回执)
+
 ### Runner 事务出站与恢复
 
 2026-12-01（北京时间）。Hub/SQLite 在本机独立进程运行，执行平台通过真实原生终端 Runner 运行。Hub 构建 SHA-256 为 `3ee17cc9537746a42839a19bc7527caeb2988adea01bb65e929589b2d58a45dd`。SQLite 3.51.2 账本校验 SQL 22，迁移 SHA-256 为 `c927bb637d8bfa4462105c8d03ef98f8021baeac527900a67133965b930427e8`。

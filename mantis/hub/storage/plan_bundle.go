@@ -28,6 +28,7 @@ type PlanBundleInput struct {
 	Sequential   bool                `json:"sequential,omitempty"`
 	Dependencies map[string][]string `json:"dependencies,omitempty"`
 	Files        map[string]string   `json:"files"`
+	RequestID    string              `json:"request_id,omitempty"`
 }
 
 // ImportFile describes the bytes and document name published for an entry.

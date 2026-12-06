@@ -32,7 +32,7 @@ const returnRepositoryLinkReceiptPredicate = "kind='" + storage.RepositoryLinkKi
 const returnRefPolicyReceiptPredicate = "kind='" + storage.RefPolicyKind + "'"
 const returnRecoveryPreparationPredicate = "kind='" + storage.TaskRecoveryPreparationKind + "'"
 
-const returnPlanControlReceiptPredicate = "kind IN ('" + storage.PlanStageStartKind + "','" + storage.PlanConflictReviewKind + "')"
+const returnPlanControlReceiptPredicate = "kind IN ('" + storage.PlanStageStartKind + "','" + storage.PlanConflictReviewKind + "','" + storage.PlanInlinePreviewKind + "')"
 const returnGraphBuildReceiptPredicate = "kind IN ('" + storage.GraphPrepareKind + "','" + storage.GraphFailureKind + "')"
 const returnGraphPublicationReceiptPredicate = "kind='" + storage.GraphPublicationKind + "'"
 

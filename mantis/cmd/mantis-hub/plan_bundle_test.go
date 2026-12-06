@@ -89,7 +89,7 @@ func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
 	}
 	interruptions := map[string]*interruptedPost{
 		"/openspec/stages": {}, "/openspec/stages/files": {},
-		"/openspec/stages/preview": {}, "/openspec/import/apply": {},
+		"/openspec/stages/preview": {}, "/openspec/import/apply": {}, "/openspec/import/preview": {},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, hub.APIPrefix)
@@ -116,7 +116,15 @@ func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
 			t.Errorf("read %s scope: %v", path, err)
 			return
 		}
-		if scope.Change != "large" && scope.Bundle.Change != "large" {
+		if path == "/openspec/import/preview" {
+			if scope.Change != "bundle" {
+				handler.ServeHTTP(w, r)
+				return
+			}
+			if scope.RequestID != "original-cli-preview" {
+				t.Errorf("CLI sent the wrong preview request ID: %q", scope.RequestID)
+			}
+		} else if scope.Change != "large" && scope.Bundle.Change != "large" {
 			handler.ServeHTTP(w, r)
 			return
 		}
@@ -150,7 +158,7 @@ func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
 	t.Cleanup(server.Close)
 	t.Setenv("MANTIS_TOKEN", key)
 	args := []string{"-url", server.URL, "-project", "demo", "-change", "bundle", "-file", filepath.Join(dir, "tasks.md"), "-bundle"}
-	if err := command(ctx, "import", append(args, "-dry-run")); err != nil {
+	if err := command(ctx, "import", append(args, "-dry-run", "-import-request-id", "original-cli-preview")); err != nil {
 		t.Fatal(err)
 	}
 	if tasks, err := store.ListTasks(ctx, owner, "demo"); err != nil || len(tasks) != 0 {

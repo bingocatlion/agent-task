@@ -364,4 +364,7 @@ func TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback(t *testing.T) {
 	t.Run("staged OpenSpec commit loss", func(t *testing.T) {
 		verifyPostgresStageCommitRecovery(t, a, b, key, owner)
 	})
+	t.Run("inline preview commit loss followed by two peer publications", func(t *testing.T) {
+		verifyPostgresInlinePreviewRecovery(t, a, b, key, owner)
+	})
 }

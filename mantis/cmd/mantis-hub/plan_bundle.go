@@ -58,6 +58,11 @@ func importPlanBundle(ctx context.Context, c apiClient, input hub.PlanBundleInpu
 
 func previewBundleWithClient(ctx context.Context, c apiClient, input hub.PlanBundleInput) (hub.PlanImportPreview, error) {
 	var preview hub.PlanImportPreview
+	requestID := input.RequestID
+	if requestID == "" {
+		requestID = "import-" + rand.Text()
+	}
+	input.RequestID = requestID
 	size := 0
 	for path, content := range input.Files {
 		size += len(path) + len(content)
@@ -68,12 +73,13 @@ func previewBundleWithClient(ctx context.Context, c apiClient, input hub.PlanBun
 			return preview, err
 		}
 		if len(raw) <= 4<<20 {
-			err = c.call(ctx, http.MethodPost, "/openspec/import/preview", input, &preview)
+			err = c.postWithReceipt(ctx, "/openspec/import/preview", input, &preview)
 			return preview, err
 		}
 	}
-	staging := hub.PlanStageInput{Bundle: input, RequestID: "stage-" + rand.Text(), FileProofs: make(map[string]hub.PlanStageFileProof, len(input.Files))}
+	staging := hub.PlanStageInput{Bundle: input, RequestID: requestID, FileProofs: make(map[string]hub.PlanStageFileProof, len(input.Files))}
 	staging.Bundle.Files = nil
+	staging.Bundle.RequestID = ""
 	for path, content := range input.Files {
 		digest := sha256.Sum256([]byte(content))
 		staging.FileProofs[path] = hub.PlanStageFileProof{SHA256: hex.EncodeToString(digest[:]), Size: len(content)}

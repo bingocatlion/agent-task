@@ -93,3 +93,67 @@ func verifyMongoStageCommitRecovery(t *testing.T, source, reader *Store) {
 	assertClaimFault(t, peer.PutRuntimePlanStageFile(ctx, project, reconciliationOwner, ref, "tasks.md", []byte("different"), proof(tasks)), "CONFLICT")
 	t.Log("MongoDB recovered the immutable upload and original staged preview after majority commit reply loss")
 }
+
+func verifyMongoInlinePreviewRecovery(t *testing.T, source, reader *Store) {
+	t.Helper()
+	ctx := t.Context()
+	writer, peer := *source, *reader
+	writer.contentKeys = graphFixtureKeyring(t)
+	peer.contentKeys = writer.contentKeys
+	project := reconciliationProject(t, &writer, "inline-preview-proof")
+	input := storage.PlanBundleInput{Project: project.Project, Change: "original-inline", RequestID: "original-request",
+		Files: map[string]string{"tasks.md": "- [ ] 1.1 Verify the original receipt\n", "proposal.md": "Keep the original preview.\n"}}
+	compilations := 0
+	compile := func(in storage.PlanBundleInput) (storage.RuntimePlanImport, []storage.ImportFile, []storage.ImportTaskDiff, error) {
+		compilations++
+		if in.RequestID != "" {
+			t.Fatal("request ID reached the plan compiler")
+		}
+		out, files, diff, err := planPreviewFixtureCompiler(in)
+		out.ProjectKey = project
+		return out, files, diff, err
+	}
+	rejected := bson.D{{Key: "errorCode", Value: 50}, {Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
+	lost := bson.D{{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost inline commit result"}}},
+		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
+	stop := enableReconciliationFault(t, &writer, "commitTransaction", rejected)
+	missing, err := writer.PreviewRuntimePlanBundle(ctx, project, reconciliationOwner, input, compile)
+	stop()
+	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	if missing.ImportID != "" || compilations != 1 {
+		t.Fatalf("failed commit exposed state or recompiled: %+v (%d)", missing, compilations)
+	}
+	stop = enableReconciliationFault(t, &writer, "commitTransaction", lost)
+	original, err := writer.PreviewRuntimePlanBundle(ctx, project, reconciliationOwner, input, compile)
+	stop()
+	if err != nil || original.ImportID == "" || original.ExpectedPlanVersion != 0 || compilations != 2 {
+		t.Fatalf("ambiguous majority commit did not return the original preview: %+v (%d compilations, %v)", original, compilations, err)
+	}
+	publish := func(preview storage.PlanImportPreview, version int64) {
+		t.Helper()
+		out, err := peer.ApplyRuntimePlanBundle(ctx, project, reconciliationOwner, storage.ApplyPlanBundleInput{
+			Project: project.Project, Change: input.Change, ImportID: preview.ImportID,
+			ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion,
+		}, compile)
+		if err != nil || out.PlanVersion != version {
+			t.Fatalf("expected peer plan %d: %+v (%v)", version, out, err)
+		}
+	}
+	publish(original, 1)
+	later := input
+	later.RequestID, later.Goal = "", "Second version"
+	next, err := peer.PreviewRuntimePlanBundle(ctx, project, reconciliationOwner, later, compile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish(next, 2)
+	compiled := compilations
+	replay, err := peer.PreviewRuntimePlanBundle(ctx, project, reconciliationOwner, input, compile)
+	if err != nil || !reflect.DeepEqual(replay, original) || compilations != compiled {
+		t.Fatalf("replay changed the original preview or compiled again: %+v (%v)", replay, err)
+	}
+	input.Goal = "Invalid reuse"
+	_, err = peer.PreviewRuntimePlanBundle(ctx, project, reconciliationOwner, input, compile)
+	assertClaimFault(t, err, "CONFLICT")
+	t.Log("MongoDB recovered and replayed the original keyed inline preview across two plan versions")
+}

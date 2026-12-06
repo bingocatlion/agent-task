@@ -2,6 +2,7 @@
 package mongodb
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -91,12 +92,18 @@ func (s *Store) PreviewRuntimePlanBundle(ctx context.Context, key storage.Projec
 	if size > storage.MaxInlinePlanBundleBytes {
 		return empty, fault("TOO_LARGE", "Use file staging for an OpenSpec bundle larger than 2 MiB.")
 	}
-	return planDraftCommand(ctx, s, key, credential, in.Change, func(ctx context.Context, _ storage.RuntimeActor, project projectState) (storage.PlanImportPreview, error) {
-		plan, err := s.readChecklistPlan(ctx, planID{Scope: project.ID, Change: in.Change})
-		if err != nil {
-			return empty, err
-		}
-		return s.previewPlanBundle(ctx, project, plan, in, compile)
+	command := storage.InlinePlanPreviewCommand{Input: in}
+	return runPlanStageCommand(ctx, s, key, credential, cmp.Or(in.RequestID, in.Change), func(ctx context.Context, project projectState, replayOnly bool) (storage.PlanImportPreview, error) {
+		scope := planID{Scope: project.ID, Change: in.Change}
+		return command.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, replayOnly, func(input storage.PlanBundleInput) (storage.PlanImportPreview, error) {
+			plan, err := s.readChecklistPlan(ctx, scope)
+			if err != nil {
+				return empty, err
+			}
+			return s.previewPlanBundle(ctx, project, plan, input, compile)
+		}, func(id string) (storage.PlanImportPreview, error) {
+			return s.readPlanPreviewView(ctx, planResourceID{Plan: scope, Reference: id})
+		})
 	})
 }
 

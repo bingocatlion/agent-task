@@ -6874,3 +6874,22 @@ Go Hub 189 项竞态用例与其余 Go 包通过。SQLite 并发启动用例在�
 同一 Hub 二进制的四库同机双 Hub 合同各通过 7 项。PostgreSQL 完整 TLS 迁移、SQL 050 历史构建升级和双向切换通过。实际 CLI 在超过 2 MiB 的包导入中重试已提交但断开的 HTTP 操作，最后发布一份包含全部文件的计划。SQLite 取消用例直接核对实际请求上下文，独立验证另一实例可重放提交结果。
 
 Go Hub 190 项竞态用例、其余 Go 包、构建、Go vet、带集成标签的变更 lint 及六份 OpenSpec 严格校验通过。SQLite 并发启动用例单独运行，其余用例分批验证。
+
+## OpenSpec 直接预览回执
+
+2026-12-06（北京时间）。SQLite 3.51.2 WAL（SQL 059）、PostgreSQL 16.15 TLS（SQL 057）、MongoDB 8.0.32 同机三成员 TLS（BSON 030）及 ScyllaDB 同机单节点（CQL 004）共用预览回执协议。回执关联原变更、预览 ID 和清单 SHA-256。生成预览与回执在同一提交完成。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 无请求 ID 的 SQLite 预览提交后丢失应答 | 对端先发布两版，原 HTTP 请求仍取回版本 0 的预览。改动前同一夹具返回 HTTP 500。 |
+| 请求取消后换实例 | SQLite 持有原请求 ID 的新请求在计划推进到版本 2 后取回版本 0 的预览。同键异参返回 `CONFLICT`，未新增待审核导入冲突。 |
+| 提交结果未知 | PostgreSQL 真实提交后丢弃应答，对端发布两版后取回原预览。MongoDB 三成员夹具注入多数派提交应答丢失，随后对端推进两版并重放原回执。两库都复验提交前失败没有可返回的预览。 |
+| ScyllaDB 租户根已发布后丢失应答 | 对端在恢复期间发布两版。带键和无键的原调用均返回原预览，首次调用各编译一次。带键调用跨连接复用原回执，异参拒绝，项目只有两条发布事件。 |
+| 数据库切换 | SQLite 与 PostgreSQL、MongoDB 与 PostgreSQL 双向切换后按原请求 ID 读取原预览。ScyllaDB 冻结并切换到 PostgreSQL 后同样读回原版本。 |
+| 客户端 | CLI 的 `-import-request-id` 在真实 HTTP 断开后以相同请求体对另一实例重试。MCP Owner 重放返回原预览，只读凭证返回 `FORBIDDEN`，同键异参返回 `CONFLICT`。 |
+
+紧凑请求可通过 REST 的 `POST /api/hub/v1/openspec/import/preview` 或 MCP 的 `preview_openspec` 提交。需要基于当前计划重新预览时使用新请求 ID。预览应用仍校验预期版本与清单摘要。
+
+同一 Hub 二进制的四库合同各通过 7 项，合计 28 项通过、0 失败、0 跳过。二进制 SHA-256 为 `90e7e9cae7f6fe4384d25d4d99f13351f88ddc79ad31d9972e3d0038fac66a3a`。此处记录的是本地隔离环境的真库结果。
+
+定向证据来自 `TestInlinePlanPreview_`、`TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback`、`TestMongoLiveReconciliation`、`TestLiveScyllaTenantReconcilesInlinePreviewAfterPlanVersionAdvances`、`TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections`、`TestLiveScyllaPostgresTransfersPlanWorkspace` 及 MongoDB 的 `MANTIS_MONGO_RETURN_SEAL_ONLY=1` 夹具。

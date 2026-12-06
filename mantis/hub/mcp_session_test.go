@@ -154,16 +154,31 @@ func TestMCPSession_PromptsResourcesAndSnapshotHistory(t *testing.T) {
 	if hub.PublicFault(err).Code != "FORBIDDEN" {
 		t.Fatalf("read credential could create a project: %v", err)
 	}
-	preview, err := call[hub.PlanImportPreview](ctx, manager, "preview_openspec", hub.PlanBundleInput{
-		Project: "demo", Change: "mcp-guide", Goal: "Document the refund workflow",
+	previewInput := hub.PlanBundleInput{
+		Project: "demo", Change: "mcp-guide", Goal: "Document the refund workflow", RequestID: "mcp-preview-once",
 		Files: map[string]string{"tasks.md": "# Checklist\n- [ ] 1.1 Review the guide\n", "design.md": "# Verified design\n"},
-	})
+	}
+	preview, err := call[hub.PlanImportPreview](ctx, manager, "preview_openspec", previewInput)
 	requireNoError(t, err)
 	_, err = call[hub.PlanImportResult](ctx, manager, "apply_openspec", hub.ApplyPlanBundleInput{
 		Project: "demo", Change: "mcp-guide", ImportID: preview.ImportID, ManifestSHA256: preview.ManifestSHA256,
 		ExpectedPlanVersion: &preview.ExpectedPlanVersion,
 	})
 	requireNoError(t, err)
+	replayed, err := call[hub.PlanImportPreview](ctx, manager, "preview_openspec", previewInput)
+	requireNoError(t, err)
+	if replayed.ImportID != preview.ImportID || replayed.ManifestSHA256 != preview.ManifestSHA256 || replayed.ExpectedPlanVersion != 0 {
+		t.Fatalf("MCP did not return the original preview: %+v", replayed)
+	}
+	_, err = call[hub.PlanImportPreview](ctx, client, "preview_openspec", previewInput)
+	if hub.PublicFault(err).Code != "FORBIDDEN" {
+		t.Fatalf("a read credential replayed a restricted preview: %v", err)
+	}
+	previewInput.Goal = "Different plan goal"
+	_, err = call[hub.PlanImportPreview](ctx, manager, "preview_openspec", previewInput)
+	if hub.PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("MCP accepted a changed bundle with the original request ID: %v", err)
+	}
 	changes, err := call[[]hub.Plan](ctx, client, "list_changes", map[string]string{"project": "demo"})
 	requireNoError(t, err)
 	if !slices.ContainsFunc(changes, func(plan hub.Plan) bool { return plan.Change == "mcp-guide" }) {

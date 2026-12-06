@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 )
 
 // CommandKey is unique within the authoritative store. Each command kind has
@@ -36,6 +37,12 @@ type commandReceiptWriter[K any] interface {
 	Save(context.Context, K, Receipt) error
 }
 
+var errReceiptParameterConflict = &TaskClaimError{Code: "CONFLICT", Message: "Request ID was already used with different command parameters."}
+
+func IsReceiptParameterConflict(err error) bool {
+	return errors.Is(err, errReceiptParameterConflict)
+}
+
 func recordCommandReceipt[K any, T any](ctx context.Context, key K, receipts commandReceiptWriter[K], parameters any,
 	validate func(K, Receipt) error, change func() (T, error)) (T, error) {
 	var zero T
@@ -51,7 +58,7 @@ func recordCommandReceipt[K any, T any](ctx context.Context, key K, receipts com
 	}
 	if found {
 		if prior.Fingerprint != fingerprint {
-			return zero, &TaskClaimError{Code: "CONFLICT", Message: "Request ID was already used with different command parameters."}
+			return zero, errReceiptParameterConflict
 		}
 		if err := validate(key, prior); err != nil {
 			return zero, err

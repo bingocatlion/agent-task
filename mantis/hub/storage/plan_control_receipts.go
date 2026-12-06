@@ -9,12 +9,16 @@ import (
 
 const (
 	PlanStageStartKind      = "start-plan-stage"
+	PlanInlinePreviewKind   = "preview-plan-bundle"
 	PlanConflictReviewKind  = "review-plan-import-conflict"
 	PlanStageStartedEvent   = "plan_stage_started"
 	PlanConflictReviewEvent = "plan_import_conflict_reviewed"
 )
 
 func (in PlanStageInput) Record(ctx context.Context, receipts ReceiptWriter, start func(PlanStageInput) (PlanStage, error)) (PlanStage, error) {
+	if in.Bundle.RequestID != "" {
+		return PlanStage{}, planFault("VALIDATION", "Supply the stage request ID outside of the bundle.")
+	}
 	if in.RequestID == "" {
 		return start(in)
 	}
@@ -58,7 +62,7 @@ func validatePlanControlKey(key CommandKey, change string) error {
 }
 
 func IsPlanControlReceipt(kind string) bool {
-	return kind == PlanStageStartKind || kind == PlanConflictReviewKind
+	return kind == PlanStageStartKind || kind == PlanConflictReviewKind || kind == PlanInlinePreviewKind
 }
 
 func ValidatePlanControlReceipt(key CommandKey, receipt Receipt) error {

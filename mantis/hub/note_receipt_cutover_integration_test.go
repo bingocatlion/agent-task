@@ -508,8 +508,8 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["task_recovery_preparation_receipts"] != 1 {
 		t.Fatalf("missing SQLite recovery preparation receipt: %v", stage.Copied)
 	}
-	if stage.Copied["plan_control_receipts"] != 2 {
-		t.Fatalf("expected both SQLite plan control receipts, got %d", stage.Copied["plan_control_receipts"])
+	if stage.Copied["plan_control_receipts"] != 3 {
+		t.Fatalf("expected three SQLite plan control receipts, got %d", stage.Copied["plan_control_receipts"])
 	}
 	stage, err = schema.SealableCutover(ctx, tenant)
 	if err != nil {
@@ -759,6 +759,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	pgGraph, pgBuild, pgFailure, pgFailedBuild, pgReplacement := nativeGraphBuildReceipts(t, db, runtime, pgOwner, sourceGraph)
 	if stage, err := runtime.startPlanStage(ctx, pgOwner, sourcePlanControl.start); err != nil || stage != sourcePlanControl.stage {
 		t.Fatalf("PostgreSQL lost the historical SQLite stage: %+v (%v)", stage, err)
+	}
+	if replay, err := runtime.previewPlanBundle(ctx, pgOwner, sourcePlanControl.inline); err != nil || !reflect.DeepEqual(replay, sourcePlanControl.preview) {
+		t.Fatalf("PostgreSQL changed the original SQLite inline preview: %+v (%v)", replay, err)
 	}
 	if _, err := runtime.reviewPlanConflict(ctx, pgOwner, sourcePlanControl.review); err != nil {
 		t.Fatal(err)
@@ -1338,6 +1341,9 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		if err != nil || stage != fixture.stage {
 			t.Fatalf("returned SQLite changed a plan stage receipt: %+v (%v)", stage, err)
 		}
+		if replay, err := restored.PreviewPlanBundle(ctx, restoredOwner, fixture.inline); err != nil || !reflect.DeepEqual(replay, fixture.preview) {
+			t.Fatalf("returned SQLite changed the original inline preview: %+v (%v)", replay, err)
+		}
 		if _, err := restored.ReviewPlanImportConflict(ctx, restoredOwner, fixture.review); err != nil {
 			t.Fatal(err)
 		}
@@ -1346,6 +1352,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 			t.Fatalf("returned SQLite hid a recurring conflict: %+v (%v)", pending, err)
 		}
 	}
+	t.Log("The original inline previews were recovered after the plan advanced and across the SQLite and PostgreSQL round trip")
 	for _, pair := range []struct {
 		input    GraphBuildInput
 		original GraphBuild
@@ -1878,15 +1885,22 @@ func nativeGraphBuildReceipts(t *testing.T, db *pgxpool.Pool, runtime *PostgresR
 const planControlCutoverChecklist = "# Acceptance\n- [ ] 1.1 Verify OpenSpec stage replay\n"
 
 type planControlCutoverFixture struct {
-	start  PlanStageInput
-	stage  PlanStage
-	review ReviewPlanImportConflictInput
+	start   PlanStageInput
+	stage   PlanStage
+	review  ReviewPlanImportConflictInput
+	inline  PlanBundleInput
+	preview PlanImportPreview
 }
 
 func cutoverPlanControlInput(label string) PlanStageInput {
 	return PlanStageInput{Bundle: PlanBundleInput{Project: "demo", Change: label + "-plan-control"},
 		FileProofs: map[string]PlanStageFileProof{"tasks.md": {Size: len(planControlCutoverChecklist), SHA256: hash(planControlCutoverChecklist)}},
 		RequestID:  label + "-start-plan-stage"}
+}
+
+func cutoverInlinePreviewInput(stage PlanStageInput) PlanBundleInput {
+	return PlanBundleInput{Project: stage.Bundle.Project, Change: stage.Bundle.Change, Goal: "Unpublished preview before cutover",
+		Files: map[string]string{"tasks.md": planControlCutoverChecklist}, RequestID: stage.RequestID + "-inline"}
 }
 
 func cutoverPlanControlStageFile(input PlanStageInput, stage PlanStage) PutPlanStageFileInput {
@@ -1915,6 +1929,11 @@ func sourcePlanControlFixture(t *testing.T, live *Store, owner Actor) planContro
 	if err != nil {
 		t.Fatal(err)
 	}
+	inline := cutoverInlinePreviewInput(input)
+	original, err := live.PreviewPlanBundle(ctx, owner, inline)
+	if err != nil || original.ImportID == preview.ImportID || original.ExpectedPlanVersion != 0 {
+		t.Fatalf("could not create the original SQLite inline preview: %+v (%v)", original, err)
+	}
 	if _, err := live.ApplyPlanBundle(ctx, owner, cutoverPlanControlApply(file.PlanStageRef, preview)); err != nil {
 		t.Fatal(err)
 	}
@@ -1938,7 +1957,7 @@ func sourcePlanControlFixture(t *testing.T, live *Store, owner Actor) planContro
 	if observe().ID != review.ID {
 		t.Fatal("SQLite conflict did not recur")
 	}
-	return planControlCutoverFixture{start: input, stage: stage, review: review}
+	return planControlCutoverFixture{start: input, stage: stage, review: review, inline: inline, preview: original}
 }
 
 func nativePlanControlFixture(t *testing.T, db *pgxpool.Pool, schema *pg.Schema, runtime *PostgresRuntime, owner Actor, ownerToken string) planControlCutoverFixture {
@@ -1982,6 +2001,11 @@ func nativePlanControlFixture(t *testing.T, db *pgxpool.Pool, schema *pg.Schema,
 	if err != nil {
 		t.Fatal(err)
 	}
+	inline := cutoverInlinePreviewInput(input)
+	original, err := runtime.previewPlanBundle(ctx, owner, inline)
+	if err != nil || original.ImportID == preview.ImportID || original.ExpectedPlanVersion != 0 {
+		t.Fatalf("could not create the original PostgreSQL inline preview: %+v (%v)", original, err)
+	}
 	if _, err := runtime.applyPlanBundle(ctx, owner, cutoverPlanControlApply(file.PlanStageRef, preview)); err != nil {
 		t.Fatal(err)
 	}
@@ -2013,5 +2037,5 @@ func nativePlanControlFixture(t *testing.T, db *pgxpool.Pool, schema *pg.Schema,
 		t.Fatal(err)
 	}
 	observe()
-	return planControlCutoverFixture{start: input, stage: stage, review: review}
+	return planControlCutoverFixture{start: input, stage: stage, review: review, inline: inline, preview: original}
 }

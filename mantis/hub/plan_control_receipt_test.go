@@ -247,3 +247,97 @@ func TestPlanStage_RecoversLiveRequestFromOriginalCommittedState(t *testing.T) {
 		t.Log("SQLite recovered live upload and preview replies after peer completion without restoring upload files")
 	}
 }
+
+func TestInlinePlanPreview_RecoversAfterPeerPublishesTwoVersions(t *testing.T) {
+	ctx := t.Context()
+	writer, peer, loseCommitReply, owner := openProjectEnrollmentReceiptFixture(t)
+	input := inlinePreviewFixture(t, writer, owner, "inline-commit-recovery")
+	var committed PlanImportPreview
+	faulted := loseCommitReply(func() {
+		var err error
+		committed, err = peer.PreviewPlanBundle(ctx, owner, input)
+		if err != nil || committed.ImportID == "" || committed.ExpectedPlanVersion != 0 {
+			t.Fatalf("peer could not read the original preview: %+v (%v)", committed, err)
+		}
+		publishInlinePreviewVersions(t, peer, owner, input, committed)
+	})
+
+	body := postPlanControl(t, faulted, "/openspec/import/preview", input, http.StatusOK, "")
+	var recovered PlanImportPreview
+	if err := json.Unmarshal([]byte(body), &recovered); err != nil || recovered.ImportID != committed.ImportID || recovered.ExpectedPlanVersion != 0 {
+		t.Fatalf("expected the committed version-zero preview: %s (%v)", body, err)
+	}
+}
+
+func inlinePreviewFixture(t *testing.T, store *Store, owner Actor, project string) PlanBundleInput {
+	t.Helper()
+	if _, err := store.CreateProject(t.Context(), owner, Project{ID: project}); err != nil {
+		t.Fatal(err)
+	}
+	return PlanBundleInput{Project: project, Change: "preview-release", Files: map[string]string{
+		"tasks.md": "## 1 Work\n\n- [ ] 1.1 Verify the original task\n", "design.md": "First design.\n",
+	}}
+}
+
+func publishInlinePreviewVersions(t *testing.T, peer *Store, owner Actor, input PlanBundleInput, original PlanImportPreview) {
+	t.Helper()
+	ctx := t.Context()
+	publish := func(preview PlanImportPreview, version int64) {
+		t.Helper()
+		result, err := peer.ApplyPlanBundle(ctx, owner, ApplyPlanBundleInput{
+			Project: input.Project, Change: input.Change, ImportID: preview.ImportID,
+			ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion,
+		})
+		if err != nil || result.PlanVersion != version {
+			t.Fatalf("expected published plan %d: %+v (%v)", version, result, err)
+		}
+	}
+	publish(original, 1)
+	later := PlanBundleInput{Project: input.Project, Change: input.Change, Files: map[string]string{
+		"tasks.md": input.Files["tasks.md"], "design.md": "Second design.\n",
+	}}
+	next, err := peer.PreviewPlanBundle(ctx, owner, later)
+	if err != nil || next.ExpectedPlanVersion != 1 {
+		t.Fatalf("expected preview based on plan version 1: %+v (%v)", next, err)
+	}
+	publish(next, 2)
+}
+
+func TestInlinePlanPreview_ReplaysCanceledRequestAfterPlanAdvances(t *testing.T) {
+	ctx := t.Context()
+	writer, peer, loseCommitReply, owner := openProjectEnrollmentReceiptFixture(t)
+	input := inlinePreviewFixture(t, writer, owner, "inline-request-receipt")
+	input.RequestID = "original-preview"
+	requestCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	_, err := loseCommitReply(cancel).PreviewPlanBundle(requestCtx, owner, input)
+	if PublicFault(err).Code != "COMMIT_UNKNOWN" {
+		t.Fatalf("expected the canceled request to leave a durable receipt: %v", err)
+	}
+	unkeyed := input
+	unkeyed.RequestID = ""
+	original, err := peer.PreviewPlanBundle(ctx, owner, unkeyed)
+	if err != nil || original.ImportID == "" {
+		t.Fatalf("peer could not read the first preview: %+v (%v)", original, err)
+	}
+	publishInlinePreviewVersions(t, peer, owner, unkeyed, original)
+
+	body := postPlanControl(t, peer, "/openspec/import/preview", input, http.StatusOK, original.ImportID)
+	var recovered PlanImportPreview
+	if err := json.Unmarshal([]byte(body), &recovered); err != nil || recovered.ExpectedPlanVersion != 0 ||
+		recovered.ManifestSHA256 != original.ManifestSHA256 {
+		t.Fatalf("expected the exact original preview: %s (%v)", body, err)
+	}
+	changed := input
+	changed.Goal = "Different input"
+	postPlanControl(t, peer, "/openspec/import/preview", changed, http.StatusConflict, "CONFLICT")
+	conflicts, err := peer.PlanImportConflicts(ctx, owner, PlanImportHistoryInput{Project: input.Project, Change: input.Change})
+	if err != nil || len(conflicts) != 0 {
+		t.Fatalf("a request ID collision should not register an import conflict: %+v (%v)", conflicts, err)
+	}
+	latest, err := peer.PreviewPlanBundle(ctx, owner, unkeyed)
+	if err != nil || latest.ImportID == original.ImportID || latest.ExpectedPlanVersion != 2 {
+		t.Fatalf("unkeyed preview should use the current plan: %+v (%v)", latest, err)
+	}
+}

@@ -47,16 +47,16 @@ func (s *Schema) planDraftCommandOn(ctx context.Context, database transactionSta
 	})
 }
 
-// runPlanStageCommand reads an existing stage result after an unknown commit.
+// runPlanCommandWithRecovery reads existing plan evidence after an unknown commit.
 // The recovery transaction checks current authority and never records a key.
-func (s *Schema) runPlanStageCommand(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, stageID string,
+func (s *Schema) runPlanCommandWithRecovery(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, requestID string,
 	apply func(pgx.Tx, runtimePlanKeys, string, time.Time, bool) error,
 ) error {
 	err := s.planDraftCommandOn(ctx, database, key, token, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time) error {
 		return apply(tx, keys, actor, now, false)
 	})
 	if !errors.Is(err, errUnknownTaskCommit) || ctx.Err() != nil {
-		return keyedCommandError(stageID, err)
+		return keyedCommandError(requestID, err)
 	}
 	readErr := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, now, err := lockReviewActor(ctx, tx, key, token, true)
@@ -79,7 +79,7 @@ func (s *Schema) runPlanStageCommand(ctx context.Context, database transactionSt
 			return public
 		}
 	}
-	return keyedCommandError(stageID, err)
+	return keyedCommandError(requestID, err)
 }
 
 func (s *Schema) StartRuntimePlanStage(ctx context.Context, key storage.ProjectKey, token string, in storage.PlanStageInput) (storage.PlanStage, error) {
@@ -153,7 +153,7 @@ func (s *Schema) PutRuntimePlanStageFile(ctx context.Context, key storage.Projec
 func (s *Schema) putRuntimePlanStageFileOn(ctx context.Context, database transactionStarter, key storage.ProjectKey, token string,
 	ref storage.PlanStageRef, path string, body []byte, proof storage.PlanStageFileProof,
 ) error {
-	return s.runPlanStageCommand(ctx, database, key, token, ref.StageID, func(tx pgx.Tx, keys runtimePlanKeys, _ string, _ time.Time, replayOnly bool) error {
+	return s.runPlanCommandWithRecovery(ctx, database, key, token, ref.StageID, func(tx pgx.Tx, keys runtimePlanKeys, _ string, _ time.Time, replayOnly bool) error {
 		stage, err := getRuntimePlanStage(ctx, tx, key, keys, ref)
 		if err != nil {
 			return err

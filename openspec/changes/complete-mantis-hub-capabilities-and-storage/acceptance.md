@@ -6893,3 +6893,19 @@ Go Hub 190 项竞态用例、其余 Go 包、构建、Go vet、带集成标签�
 同一 Hub 二进制的四库合同各通过 7 项，合计 28 项通过、0 失败、0 跳过。二进制 SHA-256 为 `90e7e9cae7f6fe4384d25d4d99f13351f88ddc79ad31d9972e3d0038fac66a3a`。此处记录的是本地隔离环境的真库结果。
 
 定向证据来自 `TestInlinePlanPreview_`、`TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback`、`TestMongoLiveReconciliation`、`TestLiveScyllaTenantReconcilesInlinePreviewAfterPlanVersionAdvances`、`TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections`、`TestLiveScyllaPostgresTransfersPlanWorkspace` 及 MongoDB 的 `MANTIS_MONGO_RETURN_SEAL_ONLY=1` 夹具。
+
+## OpenSpec 发布回执
+
+2026-12-06（北京时间）。SQLite 3.51.2 WAL（SQL 059）、PostgreSQL 16.15 TLS（SQL 057）、MongoDB 8.0.32 同机三成员 TLS（BSON 030）和 ScyllaDB 同机单节点（CQL 004）在预览应用时检查导入 ID、清单摘要和预期版本。各库按原坐标取回持久化的发布结果。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 第一次发布提交后丢失应答，对端已发布第二版 | 从原导入 ID 取得第一版的任务及文档回执。原任务 ID 保留，第二版仍有效。改动前 SQLite、PostgreSQL 和 MongoDB 的原调用返回 `COMMIT_UNKNOWN`。 |
+| 提交前失败 | PostgreSQL 与 MongoDB 保留 `COMMIT_UNKNOWN`，没有把预览当成已发布结果，也没有再次编译。 |
+| 请求取消 | SQLite 保留 `COMMIT_UNKNOWN`。新请求携带原参数，在另一连接上读回第一版。 |
+| 提交后撤销 Owner 授权 | PostgreSQL 拒绝恢复响应。有效 Owner 可读取已提交的原发布结果。 |
+| 项目状态与事件 | SQLite 和 PostgreSQL 核对两条计划发布事件、同一个任务 ID 与第二版文档。ScyllaDB 复验同一提交发布计划、文档和事件，重放保留原版本和最新版本。 |
+
+HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发布逻辑。适配器在恢复期间仅查找原回执。客户端收到 `COMMIT_UNKNOWN` 时可按同一导入 ID、清单摘要和预期版本重试。
+
+定向证据为 `TestPlanPublication_`、`TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback`、`TestMongoLiveReconciliation` 和 `TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances`。四库同机双 Hub 合同各通过 7 项。二进制 SHA-256 为 `4260213c74b2bd2059469a2d91ec6cd12e11af0e6886dad5d409f8ad39525592`。

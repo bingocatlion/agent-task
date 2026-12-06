@@ -44,7 +44,7 @@ func (s *Store) PreviewRuntimePlanStage(ctx context.Context, key storage.Project
 	if compile == nil {
 		return empty, fault("VALIDATION", "An OpenSpec compiler is required.")
 	}
-	return runPlanStageCommand(ctx, s, key, credential, ref.StageID, func(ctx context.Context, project projectState, replayOnly bool) (storage.PlanImportPreview, error) {
+	return runPlanCommandWithRecovery(ctx, s, key, credential, ref.StageID, func(ctx context.Context, _ storage.RuntimeActor, project projectState, replayOnly bool) (storage.PlanImportPreview, error) {
 		stage, manifest, err := s.readPlanStage(ctx, id)
 		if err != nil {
 			return empty, err
@@ -93,7 +93,7 @@ func (s *Store) PreviewRuntimePlanBundle(ctx context.Context, key storage.Projec
 		return empty, fault("TOO_LARGE", "Use file staging for an OpenSpec bundle larger than 2 MiB.")
 	}
 	command := storage.InlinePlanPreviewCommand{Input: in}
-	return runPlanStageCommand(ctx, s, key, credential, cmp.Or(in.RequestID, in.Change), func(ctx context.Context, project projectState, replayOnly bool) (storage.PlanImportPreview, error) {
+	return runPlanCommandWithRecovery(ctx, s, key, credential, cmp.Or(in.RequestID, in.Change), func(ctx context.Context, _ storage.RuntimeActor, project projectState, replayOnly bool) (storage.PlanImportPreview, error) {
 		scope := planID{Scope: project.ID, Change: in.Change}
 		return command.Record(ctx, credentialReceipts{store: s, tenant: key.Tenant}, replayOnly, func(input storage.PlanBundleInput) (storage.PlanImportPreview, error) {
 			plan, err := s.readChecklistPlan(ctx, scope)

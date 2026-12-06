@@ -76,6 +76,9 @@ func TestMongoLiveReconciliation(t *testing.T) {
 	t.Run("inline OpenSpec preview survives commit reply loss and later versions", func(t *testing.T) {
 		verifyMongoInlinePreviewRecovery(t, writer, reader)
 	})
+	t.Run("OpenSpec publication survives another publication after reply loss", func(t *testing.T) {
+		verifyMongoPublicationRecovery(t, writer, reader)
+	})
 
 	t.Run("writeback recovers its committed proof", func(t *testing.T) {
 		verifyMongoWritebackReconciliation(t, writer, reader)

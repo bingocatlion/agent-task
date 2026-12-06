@@ -25,13 +25,13 @@ func planDraftCommand[T any](ctx context.Context, store *Store, key storage.Proj
 	})
 }
 
-// runPlanStageCommand rechecks Owner authority and original stage evidence
+// runPlanCommandWithRecovery rechecks Owner authority and original plan evidence
 // after an unknown commit without entering the tenant write lane again.
-func runPlanStageCommand[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, stageID string,
-	apply func(context.Context, projectState, bool) (T, error),
+func runPlanCommandWithRecovery[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, requestID string,
+	apply func(context.Context, storage.RuntimeActor, projectState, bool) (T, error),
 ) (T, error) {
-	out, err := planDraftCommand(ctx, store, key, credential, stageID, func(ctx context.Context, _ storage.RuntimeActor, project projectState) (T, error) {
-		return apply(ctx, project, false)
+	out, err := planDraftCommand(ctx, store, key, credential, requestID, func(ctx context.Context, actor storage.RuntimeActor, project projectState) (T, error) {
+		return apply(ctx, actor, project, false)
 	})
 	var uncertain *storage.TaskClaimError
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
@@ -39,12 +39,12 @@ func runPlanStageCommand[T any](ctx context.Context, store *Store, key storage.P
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	recovered, readErr := runTransaction(ctx, store.db.Client(), "", func(ctx context.Context) (T, error) {
-		_, project, err := store.fenceOwnerProject(ctx, key, credential)
+		actor, project, err := store.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
 			var empty T
 			return empty, err
 		}
-		return apply(ctx, project, true)
+		return apply(ctx, actor, project, true)
 	})
 	if readErr == nil {
 		return recovered, nil

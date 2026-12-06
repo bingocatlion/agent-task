@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -22,7 +23,7 @@ func (s *Store) ApplyRuntimePlanBundle(ctx context.Context, key storage.ProjectK
 		return empty, fault("VALIDATION", "Supply a valid project, change, preview ID, digest and plan version.")
 	}
 	id := planResourceID{Plan: planID{Scope: keyForProject(key), Change: in.Change}, Reference: in.ImportID}
-	return planDraftCommand(ctx, s, key, credential, in.ImportID, func(ctx context.Context, actor storage.RuntimeActor, project projectState) (storage.RuntimePlanPublication, error) {
+	return runPlanCommandWithRecovery(ctx, s, key, credential, in.ImportID, func(ctx context.Context, actor storage.RuntimeActor, project projectState, replayOnly bool) (storage.RuntimePlanPublication, error) {
 		preview, err := s.readPlanPreviewRecord(ctx, id)
 		if err != nil {
 			return empty, err
@@ -32,6 +33,9 @@ func (s *Store) ApplyRuntimePlanBundle(ctx context.Context, key storage.ProjectK
 		}
 		if preview.PublishedVersion != 0 {
 			return s.readPlanPublication(ctx, preview)
+		}
+		if replayOnly {
+			return empty, mongo.ErrNoDocuments
 		}
 		plan, err := s.readChecklistPlan(ctx, id.Plan)
 		if err != nil {

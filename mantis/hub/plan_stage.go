@@ -100,7 +100,7 @@ func (s *Store) PutPlanStageFile(ctx context.Context, actor Actor, in PutPlanSta
 		return PlanStageFile{}, err
 	}
 	out := PlanStageFile{Path: in.Path, SHA256: hash(string(content))}
-	return runPlanStageCommand(ctx, s, actor, in.StageID, func(tx *sql.Tx, replayOnly bool) (PlanStageFile, error) {
+	return runPlanCommandWithRecovery(ctx, s, actor, in.StageID, func(tx *sql.Tx, replayOnly bool) (PlanStageFile, error) {
 		stage, err := getPlanStage(ctx, tx, in.PlanStageRef)
 		if err != nil {
 			return PlanStageFile{}, err
@@ -150,10 +150,10 @@ func (s *Store) confirmPlanStageFile(ctx context.Context, tx *sql.Tx, in PutPlan
 	return nil
 }
 
-func runPlanStageCommand[T any](ctx context.Context, s *Store, actor Actor, stageID string,
+func runPlanCommandWithRecovery[T any](ctx context.Context, s *Store, actor Actor, requestID string,
 	apply func(*sql.Tx, bool) (T, error),
 ) (T, error) {
-	out, err := commandTx(ctx, s.db, stageID, func(tx *sql.Tx) (T, error) { return apply(tx, false) })
+	out, err := commandTx(ctx, s.db, requestID, func(tx *sql.Tx) (T, error) { return apply(tx, false) })
 	if err == nil || PublicFault(err).Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return out, err
 	}
@@ -187,7 +187,7 @@ func (s *Store) PreviewPlanStage(ctx context.Context, actor Actor, ref PlanStage
 		return PlanImportPreview{}, err
 	}
 	evaluated := false
-	preview, err := runPlanStageCommand(ctx, s, actor, ref.StageID, func(tx *sql.Tx, replayOnly bool) (PlanImportPreview, error) {
+	preview, err := runPlanCommandWithRecovery(ctx, s, actor, ref.StageID, func(tx *sql.Tx, replayOnly bool) (PlanImportPreview, error) {
 		stage, err := getPlanStage(ctx, tx, ref)
 		if err != nil {
 			return PlanImportPreview{}, err

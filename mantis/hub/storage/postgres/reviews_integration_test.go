@@ -367,4 +367,7 @@ func TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback(t *testing.T) {
 	t.Run("inline preview commit loss followed by two peer publications", func(t *testing.T) {
 		verifyPostgresInlinePreviewRecovery(t, a, b, key, owner)
 	})
+	t.Run("publication commit loss followed by another publication", func(t *testing.T) {
+		verifyPostgresPublicationRecovery(t, a, b, key, owner)
+	})
 }

@@ -58,6 +58,7 @@
   - ScyllaDB Runner 的待确认和运行中状态按本次轮询标记对账。已提交时从当前根确认同一运行。另一轮结果覆盖原标记时保留 `COMMIT_UNKNOWN`。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - OpenSpec 分段文件与预览在 SQLite、PostgreSQL 和 MongoDB 提交后丢失应答时，从原暂存的文件证明或预览记录恢复。查不到原提交或请求已取消时，客户端按原参数重放。见 [OpenSpec 分段上传与预览提交对账](acceptance.md#openspec-分段上传与预览提交对账)。
   - OpenSpec 直接预览接入可选请求 ID。四库复验首次预览回执、计划版本推进后的重放及异参拒绝，并覆盖 SQLite 和 PostgreSQL 往返、MongoDB 和 PostgreSQL 往返及 ScyllaDB 向 PostgreSQL 切换。见 [OpenSpec 直接预览回执](acceptance.md#openspec-直接预览回执)。
+  - 四库按原导入 ID、摘要及预期版本恢复提交应答丢失的发布结果，保留后续已提交版本。SQLite 复验取消后跨连接重放。PostgreSQL 和 MongoDB 注入提交前拒绝。见 [OpenSpec 发布回执](acceptance.md#openspec-发布回执)。
   - ScyllaDB 通过上传内容、原暂存预览指针和清单请求回执，在 CQL 提交应答丢失后恢复原响应。查不到已发布记录时不重发写入。见 [ScyllaDB 分段导入与回执恢复验收](acceptance.md#scylladb-分段导入与回执恢复验收)。
   - ScyllaDB 的 OpenSpec 冲突出现记录也支持提交后只读对账。使用本次写入的加密信封区分前次或后来同内容的记录。见 [冲突记录断连复验](acceptance.md#scylladb-冲突记录断连复验)。
   - ScyllaDB 的 Agent 身份查询在活动时间写入结果未知时，从当前授权快照返回。显式上报机器或模型时，依据当前快照核对请求中提供的字段。字段有冲突时保留 `COMMIT_UNKNOWN`。见 [Agent 身份断连复验](acceptance.md#scylladb-agent-身份断连复验)。
@@ -153,6 +154,7 @@
   - SQLite、PostgreSQL 和 MongoDB 真库验证出站租约与原派发保持关联。对账校验原凭证的有效期、当前任务与 Agent 权限，确认原释放时保留后继租约和任务占用。见 [三库 Runner 出站租约断连复验](acceptance.md#三库-runner-出站租约断连复验)。
   - Runner 的非终态进度与适用的原任务续租使用同一 ScyllaDB 租户根发布。进度对账只读取原状态标记。终态结算继续原任务送审并产生一条交接事件。见 [Runner 进度断连复验](acceptance.md#scylladb-runner-进度断连复验)。
   - CLI 断链复验核对预览建立与暂存文件清理同事务。正式发布包含任务、文档、项目事件和原发布结果，断连重放只保留一个计划版本和一条发布事件。见 [OpenSpec 分段导入断连恢复](acceptance.md#openspec-分段导入断连恢复)。
+  - 计划发布与任务、文档版本、项目事件和原结果一同提交。复验另一实例先发布第二版时原响应仍返回第一版，任务 ID 保持一致。见 [OpenSpec 发布回执](acceptance.md#openspec-发布回执)。
   - ScyllaDB 双会话复验暂存、上传、预览、两版发布和冲突审核。重放保留任务身份、文档历史和再次出现的冲突，项目只产生六条预期事件。见 [ScyllaDB 分段导入与回执恢复验收](acceptance.md#scylladb-分段导入与回执恢复验收)。
   - 启用回执的直接入驻将邀请码消费、身份与首枚凭证、加密回执和入驻事件一起提交。见 [直接入驻回执与跨库验收](acceptance.md#直接入驻回执与跨库验收)。
   - ScyllaDB 直接入驻通过一次租户根条件提交同步发布邀请码消费、新身份与凭证、加密回执和审计事件。 [ScyllaDB 原生直接入驻](acceptance.md#scylladb-原生直接入驻)

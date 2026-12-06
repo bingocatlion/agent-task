@@ -108,7 +108,7 @@ func (s *Store) PutRuntimePlanStageFile(ctx context.Context, key storage.Project
 	if storage.PlanBundleDocumentName(path) == "" || len(body) > storage.MaxPlanFileBytes {
 		return fault("VALIDATION", "Supply a supported OpenSpec file at most one MiB.")
 	}
-	_, err = runPlanStageCommand(ctx, s, key, credential, ref.StageID, func(ctx context.Context, _ projectState, replayOnly bool) (bool, error) {
+	_, err = runPlanCommandWithRecovery(ctx, s, key, credential, ref.StageID, func(ctx context.Context, _ storage.RuntimeActor, _ projectState, replayOnly bool) (bool, error) {
 		stage, manifest, err := s.readPlanStage(ctx, id)
 		if err != nil {
 			return false, err

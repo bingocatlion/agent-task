@@ -12,13 +12,20 @@ import (
 )
 
 func (s *Schema) ApplyRuntimePlanBundle(ctx context.Context, key storage.ProjectKey, token string, in storage.ApplyPlanBundleInput, compile storage.CompilePlanBundle) (storage.RuntimePlanPublication, error) {
+	return s.applyRuntimePlanBundleOn(ctx, s.pool, key, token, in, compile)
+}
+
+func (s *Schema) applyRuntimePlanBundleOn(ctx context.Context, db transactionStarter, key storage.ProjectKey, token string,
+	in storage.ApplyPlanBundleInput, compile storage.CompilePlanBundle,
+) (storage.RuntimePlanPublication, error) {
 	var out storage.RuntimePlanPublication
-	err := s.planDraftCommand(ctx, key, token, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time) error {
+	err := s.runPlanCommandWithRecovery(ctx, db, key, token, in.ImportID, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time, replayOnly bool) error {
 		var sealed, saved []byte
 		var fingerprint string
 		var expected int64
-		err := tx.QueryRow(ctx, `SELECT payload,fingerprint,expected_version,result FROM mantis.plan_previews
-			WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3 AND id=$4`, key.Tenant, key.Project, in.Change, in.ImportID).
+		err := tx.QueryRow(ctx, `SELECT CASE WHEN NOT $5::boolean AND result IS NULL THEN payload END,fingerprint,expected_version,result
+			FROM mantis.plan_previews WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3 AND id=$4`,
+			key.Tenant, key.Project, in.Change, in.ImportID, replayOnly).
 			Scan(&sealed, &fingerprint, &expected, &saved)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return claimFault("NOT_FOUND", "Plan preview not found in the selected project and change.")
@@ -36,6 +43,9 @@ func (s *Schema) ApplyRuntimePlanBundle(ctx context.Context, key storage.Project
 			}
 			return json.Unmarshal(body, &out)
 		}
+		if replayOnly {
+			return errUnknownTaskCommit
+		}
 		version, err := runtimePlanVersion(ctx, tx, key, in.Change)
 		if err != nil {
 			return err
@@ -51,7 +61,7 @@ func (s *Schema) ApplyRuntimePlanBundle(ctx context.Context, key storage.Project
 		return err
 	})
 	if err != nil {
-		return storage.RuntimePlanPublication{}, keyedCommandError(in.ImportID, err)
+		return storage.RuntimePlanPublication{}, err
 	}
 	return out, nil
 }

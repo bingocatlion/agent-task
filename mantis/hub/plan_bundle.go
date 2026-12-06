@@ -67,7 +67,7 @@ func (s *Store) PreviewPlanBundle(ctx context.Context, actor Actor, in PlanBundl
 		return PlanImportPreview{}, fault("TOO_LARGE", "Use file staging for an OpenSpec bundle larger than 2 MiB.")
 	}
 	command := storage.InlinePlanPreviewCommand{Input: in}
-	preview, err := runPlanStageCommand(ctx, s, actor, in.Change, func(tx *sql.Tx, replayOnly bool) (PlanImportPreview, error) {
+	preview, err := runPlanCommandWithRecovery(ctx, s, actor, in.Change, func(tx *sql.Tx, replayOnly bool) (PlanImportPreview, error) {
 		return command.Record(ctx, sqlite.Receipts(tx), replayOnly, func(input PlanBundleInput) (PlanImportPreview, error) {
 			return s.previewPlanBundleInTx(ctx, tx, actor, input, nil)
 		}, func(id string) (PlanImportPreview, error) {
@@ -152,7 +152,14 @@ func (s *Store) ApplyPlanBundle(ctx context.Context, actor Actor, in ApplyPlanBu
 	if !errors.Is(err, sql.ErrNoRows) {
 		return PlanImportResult{}, err
 	}
-	applied, err := commandTx(ctx, s.db, in.ImportID, func(tx *sql.Tx) (PlanImportResult, error) {
+	applied, err := runPlanCommandWithRecovery(ctx, s, actor, in.ImportID, func(tx *sql.Tx, replayOnly bool) (PlanImportResult, error) {
+		if replayOnly {
+			committed, err := sqlite.ReadPlanPublication(ctx, tx, in)
+			if err != nil {
+				return PlanImportResult{}, err
+			}
+			return decodePlanPublication(committed)
+		}
 		candidate, err := sqlite.ReadPlanCandidate(ctx, tx, in.Project, in.Change, in.ImportID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return PlanImportResult{}, fault("NOT_FOUND", "Plan preview not found in the selected project and change.")

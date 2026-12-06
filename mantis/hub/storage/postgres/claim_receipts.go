@@ -38,7 +38,7 @@ func (r commandReceipts) Save(ctx context.Context, key storage.CommandKey, recei
 	return err
 }
 
-func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, digest string, expires time.Time) (*storage.TaskLease, error) {
+func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, digest string, expires time.Time, readbackOnly bool) (*storage.TaskLease, error) {
 	kind := "claim-next"
 	if cmd.TaskID != "" {
 		kind = "claim-task"
@@ -48,11 +48,11 @@ func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimComma
 	if err != nil {
 		return nil, err
 	}
-	return resolveClaimReceipt(ctx, tx, cmd, key, digest, credentialDigest(string(query)), expires, false)
+	return resolveClaimReceipt(ctx, tx, cmd, key, digest, credentialDigest(string(query)), expires, false, readbackOnly)
 }
 
 func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, key storage.CommandKey,
-	digest, fingerprint string, expires time.Time, requireImported bool) (*storage.TaskLease, error) {
+	digest, fingerprint string, expires time.Time, requireImported, readbackOnly bool) (*storage.TaskLease, error) {
 	policy, now, prior, err := lockTaskProjectAndClaimReceipt(ctx, tx, cmd.ProjectKey, key, expires)
 	if err != nil {
 		return nil, err
@@ -68,6 +68,9 @@ func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCo
 	}
 	if prior != nil && prior.CredentialFingerprint != digest {
 		return nil, claimFault("LEASE_LOST", "The credential used for this claim is no longer active.")
+	}
+	if prior == nil && readbackOnly {
+		return nil, errUnknownTaskCommit
 	}
 	aead, err := storage.NewClaimReceiptCipher(storage.ClaimReceiptKey(cmd.Credential))
 	if err != nil {

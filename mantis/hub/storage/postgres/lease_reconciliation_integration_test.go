@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//go:build postgres_integration
+
+package postgres
+
+import (
+	"reflect"
+	"testing"
+
+	"mantis.local/mantis/hub/storage"
+)
+
+const leaseReadbackTenant = "lease-readback-fixture"
+const leaseReadbackOwner = "postgres-lease-readback-fixture-owner"
+
+func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
+	t.Helper()
+	if err := writer.BootstrapRuntimeOwner(t.Context(), leaseReadbackTenant, leaseReadbackOwner); err != nil {
+		t.Fatal(err)
+	}
+	store := &taskStore{pool: writer.pool}
+	t.Run("original claim is recovered after commit", func(t *testing.T) {
+		ctx := t.Context()
+		fixture := newPostgresLeaseReadback(t, writer, "claim-lost-reply", 1)
+		in := fixture.claimInput(fixture.tasks[0], 0, "first-claim")
+		out, err := store.claimOn(ctx, runnerCommitLoss{transactionStarter: writer.pool}, in)
+		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
+		if out != nil {
+			t.Fatal("rejected commit returned a lease")
+		}
+		fixture.assertEvents(t, peer, "task_claimed", 0)
+		var original *storage.TaskLease
+		got, err := store.claimOn(ctx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+			original = fixture.claim(t, peer, in)
+		}}, in)
+		if err != nil || !reflect.DeepEqual(got, original) || got == nil || got.Attempt != 1 {
+			t.Fatalf("original claim receipt could not be confirmed: %v", err)
+		}
+		in.Labels = []string{"different"}
+		_, err = peer.TaskClaims().Claim(ctx, in)
+		assertPostgresReviewFault(t, err, "CONFLICT")
+		fixture.assertEvents(t, peer, "task_claimed", 1)
+	})
+
+	t.Run("claim recovery refuses to return a superseded token", func(t *testing.T) {
+		fixture := newPostgresLeaseReadback(t, writer, "claim-taken-over", 1)
+		in := fixture.claimInput(fixture.tasks[0], 0, "first-claim")
+		var successor *storage.TaskLease
+		got, err := store.claimOn(t.Context(), runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+			successor = fixture.takeOver(t, peer, in.TaskID)
+		}}, in)
+		assertPostgresReviewFault(t, err, "LEASE_LOST")
+		if got != nil || successor == nil || successor.Attempt != 2 || successor.LeaseGeneration != 2 {
+			t.Fatal("the superseded lease was exposed or the new lease was lost")
+		}
+		fixture.assertEvents(t, peer, "task_claimed", 2)
+	})
+
+	t.Run("empty claim receipt does not consume newly queued work", func(t *testing.T) {
+		fixture := newPostgresLeaseReadback(t, writer, "claim-empty-reply", 0)
+		in := fixture.claimInput("", 0, "empty-claim")
+		out, err := store.claimOn(t.Context(), runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+			fixture.createTasks(t, peer, 1)
+		}}, in)
+		if err != nil || out != nil {
+			t.Fatalf("confirmed empty claim was not preserved: %v", err)
+		}
+		fixture.assertEvents(t, peer, "task_claimed", 0)
+	})
+
+	t.Run("handoff recovery preserves a peer approval and the original checkpoint", func(t *testing.T) {
+		ctx := t.Context()
+		fixture := newPostgresLeaseReadback(t, writer, "handoff-lost-reply", 1)
+		in := fixture.handoff(t, writer, false)
+		var original storage.TaskHandoffResult
+		out, err := store.handoffOn(ctx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+			var err error
+			original, err = peer.TaskLeases().Handoff(ctx, in)
+			if err != nil || original.Checkpoint == nil {
+				t.Fatalf("peer could not read the committed handoff: %v", err)
+			}
+			_, err = peer.TaskReviews().Review(ctx, storage.TaskReview{TaskAccess: storage.TaskAccess{ProjectKey: fixture.key, TaskID: in.TaskID,
+				Credential: leaseReadbackOwner}, Verdict: "approve", Revision: 1, RequestID: "approve-handoff"})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}}, writer.pool, in)
+		if err != nil || !reflect.DeepEqual(out, original) || out.Status != "review" {
+			t.Fatalf("original handoff could not be confirmed: %v", err)
+		}
+		current, err := peer.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: fixture.key, TaskID: in.TaskID, Credential: leaseReadbackOwner})
+		if err != nil || current.Status != "done" {
+			t.Fatalf("handoff recovery modified the later approval: %v", err)
+		}
+		fixture.assertEvents(t, peer, "task_handoff", 1)
+		fixture.assertEvents(t, peer, "review_approve", 1)
+	})
+
+	t.Run("unconfirmed continuation requires an explicit retry", func(t *testing.T) {
+		fixture := newPostgresLeaseReadback(t, writer, "handoff-next-rejected", 2)
+		in := fixture.handoff(t, writer, true)
+		out, err := store.handoffOn(t.Context(), writer.pool, runnerCommitLoss{transactionStarter: writer.pool}, in)
+		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
+		if out.Next != nil {
+			t.Fatal("unconfirmed continuation exposed a credential")
+		}
+		fixture.assertEvents(t, peer, "task_handoff", 1)
+		fixture.assertEvents(t, peer, "task_claimed", 1)
+		next, err := peer.TaskLeases().Handoff(t.Context(), in)
+		if err != nil || next.Next == nil || next.Next.TaskID != fixture.tasks[1] || next.Next.Attempt != 1 {
+			t.Fatalf("the explicit retry did not complete the pending continuation: %v", err)
+		}
+		fixture.assertEvents(t, peer, "task_claimed", 2)
+	})
+
+	t.Run("lost continuation response reports that the next lease was taken over", func(t *testing.T) {
+		fixture := newPostgresLeaseReadback(t, writer, "handoff-next-taken", 2)
+		in := fixture.handoff(t, writer, true)
+		out, err := store.handoffOn(t.Context(), writer.pool, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+			fixture.takeOver(t, peer, fixture.tasks[1])
+		}}, in)
+		if err != nil || !out.NextLeaseLost || out.Next != nil || out.Status != "review" || out.TaskID != in.TaskID {
+			t.Fatalf("superseded continuation lost the original handoff or exposed a token: %v", err)
+		}
+		fixture.assertEvents(t, peer, "task_handoff", 1)
+		fixture.assertEvents(t, peer, "task_claimed", 3)
+	})
+
+	t.Run("issued ticket is recovered exactly once", func(t *testing.T) {
+		ctx := t.Context()
+		fixture := newPostgresLeaseReadback(t, writer, "resume-lost-reply", 1)
+		lease := fixture.claim(t, writer, fixture.claimInput(fixture.tasks[0], 0, "first-claim"))
+		input := storage.TaskRecoveryPreparation{TaskAccess: storage.TaskAccess{ProjectKey: fixture.key, TaskID: lease.TaskID,
+			Credential: fixture.workers[0]}, LeaseGeneration: lease.LeaseGeneration, RequestID: "prepare-token"}
+		var original storage.TaskRecoveryTicket
+		ticket, err := store.prepareResumeOn(ctx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+			var err error
+			original, err = peer.TaskLeases().PrepareResumeWithReceipt(ctx, input)
+			if err != nil || original.Token == "" {
+				t.Fatalf("peer could not read the committed ticket: %v", err)
+			}
+		}}, input)
+		if err != nil || !reflect.DeepEqual(ticket, original) {
+			t.Fatalf("original recovery ticket was not restored: %v", err)
+		}
+		fixture.assertEvents(t, peer, storage.TaskRecoveryPreparedEvent, 1)
+	})
+
+	t.Run("ticket exchange restores the single committed rotation", func(t *testing.T) {
+		ctx := t.Context()
+		fixture := newPostgresLeaseReadback(t, writer, "exchange-lost-reply", 1)
+		lease := fixture.claim(t, writer, fixture.claimInput(fixture.tasks[0], 0, "first-claim"))
+		input := storage.TaskRecoveryPreparation{TaskAccess: storage.TaskAccess{ProjectKey: fixture.key, TaskID: lease.TaskID,
+			Credential: fixture.workers[0]}, LeaseGeneration: lease.LeaseGeneration, RequestID: "prepare-token"}
+		ticket, err := writer.TaskLeases().PrepareResumeWithReceipt(ctx, input)
+		if err != nil || ticket.Token == "" {
+			t.Fatalf("setup could not issue the ticket: %v", err)
+		}
+		var rotated *storage.TaskLease
+		out, err := store.resumeOn(ctx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+			var err error
+			rotated, err = peer.TaskLeases().Resume(ctx, input.TaskAccess, ticket.Token)
+			if err != nil || rotated == nil || rotated.LeaseGeneration != lease.LeaseGeneration+1 {
+				t.Fatalf("peer could not read the rotated lease: %v", err)
+			}
+		}}, input.TaskAccess, ticket.Token)
+		if err != nil || !reflect.DeepEqual(out, rotated) {
+			t.Fatalf("lost exchange response did not return the original rotation: %v", err)
+		}
+		_, err = peer.TaskLeases().PrepareResumeWithReceipt(ctx, input)
+		assertPostgresReviewFault(t, err, "LEASE_LOST")
+		fixture.assertEvents(t, peer, storage.TaskRecoveryPreparedEvent, 1)
+		fixture.assertEvents(t, peer, "task_resumed", 1)
+	})
+}
+
+type postgresLeaseReadback struct {
+	key     storage.ProjectKey
+	workers [2]string
+	tasks   []string
+}
+
+func newPostgresLeaseReadback(t *testing.T, s *Schema, project string, tasks int) postgresLeaseReadback {
+	t.Helper()
+	ctx := t.Context()
+	fixture := postgresLeaseReadback{key: storage.ProjectKey{Tenant: leaseReadbackTenant, Project: project}}
+	if _, err := s.CreateRuntimeProject(ctx, fixture.key, leaseReadbackOwner, "done"); err != nil {
+		t.Fatal(err)
+	}
+	for i, suffix := range []string{"-a", "-b"} {
+		id := project + suffix
+		fixture.workers[i] = "postgres-lease-readback-" + id
+		if _, _, err := s.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{ProjectKey: fixture.key, ID: id, Name: id, Scope: "write",
+			OwnerCredential: leaseReadbackOwner, Credential: fixture.workers[i]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tasks != 0 {
+		fixture.tasks = fixture.createTasks(t, s, tasks)
+	}
+	return fixture
+}
+
+func (f postgresLeaseReadback) createTasks(t *testing.T, s *Schema, count int) []string {
+	t.Helper()
+	drafts := []storage.RuntimeTaskDraft{{Ref: "first", Title: "First task"}, {Ref: "second", Title: "Continuation"}}
+	rows, err := s.CreateRuntimeTasks(t.Context(), storage.RuntimeTaskBatch{TaskAccess: storage.TaskAccess{ProjectKey: f.key, Credential: leaseReadbackOwner},
+		RequestID: "seed", InputSHA256: credentialDigest(f.key.Project), Drafts: drafts[:count]})
+	if err != nil || len(rows) != count {
+		t.Fatalf("could not create lease fixture tasks: %v", err)
+	}
+	ids := make([]string, 0, count)
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	return ids
+}
+
+func (f postgresLeaseReadback) claimInput(task string, worker int, request string) storage.TaskClaimCommand {
+	return storage.TaskClaimCommand{ProjectKey: f.key, TaskID: task, Credential: f.workers[worker], RequestID: request}
+}
+
+func (f postgresLeaseReadback) claim(t *testing.T, s *Schema, in storage.TaskClaimCommand) *storage.TaskLease {
+	t.Helper()
+	lease, err := s.TaskClaims().Claim(t.Context(), in)
+	if err != nil || lease == nil {
+		t.Fatalf("could not find the fixture lease: %v", err)
+	}
+	return lease
+}
+
+func (f postgresLeaseReadback) takeOver(t *testing.T, s *Schema, task string) *storage.TaskLease {
+	t.Helper()
+	if _, err := s.pool.Exec(t.Context(), `UPDATE mantis.tasks SET lease_until=clock_timestamp()-interval '1 second'
+		WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, f.key.Tenant, f.key.Project, task); err != nil {
+		t.Fatal(err)
+	}
+	return f.claim(t, s, f.claimInput(task, 1, "take-over"))
+}
+
+func (f postgresLeaseReadback) handoff(t *testing.T, s *Schema, next bool) storage.TaskHandoff {
+	t.Helper()
+	lease := f.claim(t, s, f.claimInput(f.tasks[0], 0, "first-claim"))
+	return storage.TaskHandoff{ActiveTaskLease: storage.ActiveTaskLease{TaskAccess: storage.TaskAccess{ProjectKey: f.key, TaskID: lease.TaskID,
+		Credential: f.workers[0]}, ClaimToken: lease.Token, LeaseGeneration: lease.LeaseGeneration}, ClaimNext: next,
+		ToStatus: "review", Note: "Work completed", RequestID: "submit", Snapshot: &storage.TaskSnapshot{NextStep: "Review the evidence"}}
+}
+
+func (f postgresLeaseReadback) assertEvents(t *testing.T, s *Schema, kind string, want int) {
+	t.Helper()
+	var events int
+	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$2 AND kind=$3`,
+		f.key.Tenant, f.key.Project, kind).Scan(&events); err != nil || events != want {
+		t.Fatalf("expected %d %s events, got %d (%v)", want, kind, events, err)
+	}
+}

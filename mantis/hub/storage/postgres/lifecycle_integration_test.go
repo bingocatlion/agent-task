@@ -900,4 +900,7 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 	t.Run("review submission batch preserves MongoDB return provenance", func(t *testing.T) {
 		verifyReviewHandoffBatch(t, ctx, db, a, b, key, bearerA)
 	})
+	t.Run("lease commands survive commit reply loss", func(t *testing.T) {
+		verifyPostgresLeaseReadback(t, a, b)
+	})
 }

@@ -13,6 +13,10 @@ import (
 )
 
 func (p *taskStore) Handoff(ctx context.Context, in storage.TaskHandoff) (storage.TaskHandoffResult, error) {
+	return p.handoffOn(ctx, p.pool, p.pool, in)
+}
+
+func (p *taskStore) handoffOn(ctx context.Context, writer, continuation transactionStarter, in storage.TaskHandoff) (storage.TaskHandoffResult, error) {
 	ctx = storage.WithTaskHandoffOperation(ctx, in.Project, in.TaskID, in.ClaimNext, in.Snapshot != nil)
 	var result storage.TaskHandoffResult
 	if err := validateActiveTask(in.ActiveTaskLease); err != nil {
@@ -35,38 +39,63 @@ func (p *taskStore) Handoff(ctx context.Context, in storage.TaskHandoff) (storag
 		return result, err
 	}
 	digest := credentialDigest(in.Credential)
-	var archived cutoverHandoff
-	err = taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
+	type confirmation struct {
+		result    storage.TaskHandoffResult
+		nextState string
+	}
+	apply := func(tx pgx.Tx, readbackOnly bool) (confirmation, error) {
 		agent, expiry, err := lockClaimActor(ctx, tx, in.ProjectKey, digest)
 		if err != nil {
-			return err
+			return confirmation{}, err
 		}
 		authority, err := lockHandoffAuthority(ctx, tx, in, agent, expiry)
-		archived = authority.archived
-		if err != nil || len(archived.body) != 0 {
-			return err
+		if err != nil {
+			return confirmation{}, err
 		}
-		result, err = recordHandoff(ctx, tx, in, agent, fingerprint, snapshot, authority)
+		archived := authority.archived
+		if len(archived.body) != 0 {
+			return confirmation{result: storage.TaskHandoffResult{ImportedResponse: archived.body, NextLeaseLost: archived.nextState == "lost"},
+				nextState: archived.nextState}, nil
+		}
+		if readbackOnly && authority.prior == nil {
+			return confirmation{}, errUnknownTaskCommit
+		}
+		result, err := recordHandoff(ctx, tx, in, agent, fingerprint, snapshot, authority)
+		return confirmation{result: result}, err
+	}
+	var confirmed confirmation
+	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
+		var err error
+		confirmed, err = apply(tx, false)
 		return err
 	})
+	confirmed, err = recoverTaskCommandReceipt(ctx, p.pool, in.RequestID, confirmed, err, func(tx pgx.Tx) (confirmation, error) {
+		return apply(tx, true)
+	})
 	if err != nil {
-		return storage.TaskHandoffResult{}, keyedCommandError(in.RequestID, err)
+		return storage.TaskHandoffResult{}, err
 	}
-	result.ImportedResponse = archived.body
-	result.NextLeaseLost = archived.nextState == "lost"
-	if !in.ClaimNext || archived.nextState == "empty" || archived.nextState == "lost" {
-		return result, nil
+	if !in.ClaimNext || confirmed.nextState == "empty" || confirmed.nextState == "lost" {
+		return confirmed.result, nil
 	}
 	// A follow-up can be retried independently once the handoff is durable.
-	err = taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
-		next, lost, err := resolveHandoffNext(ctx, tx, in, digest, fingerprint, archived.nextState == "sealed")
-		result.Next, result.NextLeaseLost = next, lost
+	applyNext := func(tx pgx.Tx, readbackOnly bool) (storage.TaskHandoffResult, error) {
+		next, lost, err := resolveHandoffNext(ctx, tx, in, digest, fingerprint, confirmed.nextState == "sealed", readbackOnly)
+		if err != nil {
+			return storage.TaskHandoffResult{}, err
+		}
+		out := confirmed.result
+		out.Next, out.NextLeaseLost = next, lost
+		return out, nil
+	}
+	err = taskCommand(ctx, continuation, func(tx pgx.Tx) error {
+		var err error
+		result, err = applyNext(tx, false)
 		return err
 	})
-	if err != nil {
-		return storage.TaskHandoffResult{}, keyedCommandError(in.RequestID, err)
-	}
-	return result, nil
+	return recoverTaskCommandReceipt(ctx, p.pool, in.RequestID, result, err, func(tx pgx.Tx) (storage.TaskHandoffResult, error) {
+		return applyNext(tx, true)
+	})
 }
 
 func recordHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent, fingerprint string, snapshot []byte, authority handoffAuthority) (storage.TaskHandoffResult, error) {
@@ -163,14 +192,14 @@ func completeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, age
 	return tx.SendBatch(ctx, &batch).Close()
 }
 
-func resolveHandoffNext(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, digest, fingerprint string, requireImported bool) (*storage.TaskLease, bool, error) {
+func resolveHandoffNext(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, digest, fingerprint string, requireImported, readbackOnly bool) (*storage.TaskLease, bool, error) {
 	agent, expires, err := lockClaimActor(ctx, tx, in.ProjectKey, digest)
 	if err != nil {
 		return nil, false, err
 	}
 	key := storage.CommandKey{Project: in.Project, Principal: agent, Kind: "handoff-next", RequestID: in.RequestID}
 	cmd := storage.TaskClaimCommand{ProjectKey: in.ProjectKey, Labels: []string{}, Credential: in.Credential, SQLiteInputSHA256: in.SQLiteInputSHA256}
-	next, err := resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, expires, requireImported)
+	next, err := resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, expires, requireImported, readbackOnly)
 	var fault *storage.TaskClaimError
 	if errors.As(err, &fault) && fault.Code == "LEASE_LOST" {
 		return nil, true, nil

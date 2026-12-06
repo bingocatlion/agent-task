@@ -7168,3 +7168,20 @@ PostgreSQL 六项真实 Runner 场景通过。同一 Hub 二进制的四库本�
 旧实现的六个应答丢失用例返回 `COMMIT_UNKNOWN`，替换前的绑定仍可授权创建。新版七组真库子用例通过。入口为 `TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority/Runner_commands_survive_commit_reply_loss`。
 
 PostgreSQL 的完整 TLS 迁移与双向切换脚本通过，含六项真实 Runner 场景。同一 Hub 二进制的四库本地合同通过 28 项，0 失败、0 跳过。SHA-256 为 `8d9b66f2eab486dbc7a5cddeab85a68bd8bf77bef293f10b935967f3e7ff7c1e`。197 项 Hub Go 竞态用例通过。
+
+## PostgreSQL 领单接力与恢复票据复验
+
+2026-12-06（北京时间）。PostgreSQL 16.15，TLS `verify-full`，SQL 057。两个独立连接池在 pgx 提交边界注入故障。夹具通过数据库时钟令租约到期，再由另一 Agent 领取。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| 领单应答丢失或提交前中断 | 确认原领取凭证，提交前中断仍返回 `COMMIT_UNKNOWN`。同键改变筛选条件返回 `CONFLICT`。 |
+| 领单后任务被接手 | 原调用返回 `LEASE_LOST`，另一 Agent 保有第二代租约。 |
+| 原队列为空，随后增加任务 | 恢复空结果，新增任务保留待领。 |
+| 交接后对端审核通过 | 原送审和检查点可恢复，当前任务保持通过。送审和审核事件各一条。 |
+| 后续领单未确认，或已提交后被接手 | 未确认时等待原请求重试。已被接手时返回原交接和续领失效标记。 |
+| 恢复票据签发和兑换 | 返回原票据和唯一一次轮换后的领取凭证。已消费的票据无法从签发回执重新领取。 |
+
+旧实现七个已提交场景返回 `COMMIT_UNKNOWN`。新版八组真库子用例通过，覆盖提交前回滚及后续状态确认。入口为 `TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools/lease_commands_survive_commit_reply_loss`。
+
+PostgreSQL 完整 TLS 迁移与双向切换脚本通过，含六项真实 Runner 回归。同一 Hub 二进制的四库本地合同通过 28 项，0 失败、0 跳过。SHA-256 为 `4c4f6416314be28d1b82c2e1a184f4d5c50013eedcd976fb4a3417ca6a2869b3`。197 项 Hub Go 竞态用例通过。

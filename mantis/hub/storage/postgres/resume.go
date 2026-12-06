@@ -20,6 +20,10 @@ func (p *taskStore) PrepareResume(ctx context.Context, in storage.TaskAccess, ge
 
 // PrepareResumeWithReceipt resolves an unknown issuance against the current lease.
 func (p *taskStore) PrepareResumeWithReceipt(ctx context.Context, in storage.TaskRecoveryPreparation) (storage.TaskRecoveryTicket, error) {
+	return p.prepareResumeOn(ctx, p.pool, in)
+}
+
+func (p *taskStore) prepareResumeOn(ctx context.Context, writer transactionStarter, in storage.TaskRecoveryPreparation) (storage.TaskRecoveryTicket, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskResume)
 	if err := validateTaskAccess(in.TaskAccess); err != nil {
 		return storage.TaskRecoveryTicket{}, err
@@ -28,13 +32,12 @@ func (p *taskStore) PrepareResumeWithReceipt(ctx context.Context, in storage.Tas
 		return storage.TaskRecoveryTicket{}, claimFault("VALIDATION", "The current lease generation is required.")
 	}
 	digest := credentialDigest(in.Credential)
-	var ticket storage.TaskRecoveryTicket
-	err := taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
+	apply := func(tx pgx.Tx, readbackOnly bool) (storage.TaskRecoveryTicket, error) {
 		agent, _, now, err := lockAuthorizedTaskProject(ctx, tx, in.ProjectKey, digest)
 		if err != nil {
-			return err
+			return storage.TaskRecoveryTicket{}, err
 		}
-		ticket, err = in.Record(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, agent, digest, storage.ClaimReceiptKey(in.Credential),
+		return in.Record(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, agent, digest, storage.ClaimReceiptKey(in.Credential),
 			func(prior storage.TaskRecoveryTicket) (bool, error) {
 				var active bool
 				err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.task_lease_recoveries r JOIN mantis.tasks t
@@ -46,14 +49,24 @@ func (p *taskStore) PrepareResumeWithReceipt(ctx context.Context, in storage.Tas
 					in.Tenant, in.Project, in.TaskID, agent, now, credentialDigest(prior.Token), in.LeaseGeneration).Scan(&active)
 				return active, err
 			}, func() (storage.TaskRecoveryTicket, error) {
+				if readbackOnly {
+					return storage.TaskRecoveryTicket{}, errUnknownTaskCommit
+				}
 				return issueRecoveryTicket(ctx, tx, in, agent, now)
 			})
+	}
+	var ticket storage.TaskRecoveryTicket
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
+		var err error
+		ticket, err = apply(tx, false)
 		return err
 	})
-	if err != nil {
-		return storage.TaskRecoveryTicket{}, keyedCommandError(in.RequestID, err)
+	if err != nil && (in.RequestID == "" || !errors.Is(err, errUnknownTaskCommit)) {
+		return storage.TaskRecoveryTicket{}, err
 	}
-	return ticket, nil
+	return recoverTaskCommandReceipt(ctx, p.pool, in.RequestID, ticket, err, func(tx pgx.Tx) (storage.TaskRecoveryTicket, error) {
+		return apply(tx, true)
+	})
 }
 
 // issueRecoveryTicket replaces the active digest and records the issuance in the project timeline.
@@ -92,6 +105,10 @@ func issueRecoveryTicket(ctx context.Context, tx pgx.Tx, in storage.TaskRecovery
 }
 
 func (p *taskStore) Resume(ctx context.Context, in storage.TaskAccess, token string) (*storage.TaskLease, error) {
+	return p.resumeOn(ctx, p.pool, in, token)
+}
+
+func (p *taskStore) resumeOn(ctx context.Context, writer transactionStarter, in storage.TaskAccess, token string) (*storage.TaskLease, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskResume)
 	if err := validateTaskAccess(in); err != nil {
 		return nil, err
@@ -99,17 +116,25 @@ func (p *taskStore) Resume(ctx context.Context, in storage.TaskAccess, token str
 	if !strings.HasPrefix(token, storage.TaskRecoveryPrefix) || len(token) < 32 || len(token) > 512 || strings.ContainsAny(token, " \r\n\t") {
 		return nil, claimFault("VALIDATION", "A valid recovery credential is required.")
 	}
-	var lease *storage.TaskLease
-	err := taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
+	apply := func(tx pgx.Tx, readbackOnly bool) (*storage.TaskLease, error) {
 		agent, _, now, err := lockAuthorizedTaskProject(ctx, tx, in.ProjectKey, credentialDigest(in.Credential))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		replacement := storage.ResumeTaskToken(token)
-		lease, err = resumeTaskInTx(ctx, tx, in, agent, token, replacement, now)
+		return resumeTaskInTx(ctx, tx, in, agent, token, replacement, now, readbackOnly)
+	}
+	var lease *storage.TaskLease
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
+		var err error
+		lease, err = apply(tx, false)
 		return err
 	})
-	if errors.Is(err, errUnknownTaskCommit) {
+	lease, err = recoverTaskCommandReceipt(ctx, p.pool, "resume", lease, err, func(tx pgx.Tx) (*storage.TaskLease, error) {
+		return apply(tx, true)
+	})
+	var fault *storage.TaskClaimError
+	if errors.As(err, &fault) && fault.Code == "COMMIT_UNKNOWN" {
 		return nil, claimFault("COMMIT_UNKNOWN", "Replay the same recovery ticket to reconcile the result.")
 	}
 	if err != nil {
@@ -119,7 +144,7 @@ func (p *taskStore) Resume(ctx context.Context, in storage.TaskAccess, token str
 }
 
 // resumeTaskInTx advances a live lease or returns the authenticated recovery receipt.
-func resumeTaskInTx(ctx context.Context, tx pgx.Tx, in storage.TaskAccess, agent, ticket, replacement string, now time.Time) (*storage.TaskLease, error) {
+func resumeTaskInTx(ctx context.Context, tx pgx.Tx, in storage.TaskAccess, agent, ticket, replacement string, now time.Time, readbackOnly bool) (*storage.TaskLease, error) {
 	var issued, current int64
 	var consumed, imported bool
 	var currentDigest string
@@ -146,6 +171,9 @@ func resumeTaskInTx(ctx context.Context, tx pgx.Tx, in storage.TaskAccess, agent
 	}
 	if consumed || current != issued || current == math.MaxInt64 {
 		return nil, claimFault("LEASE_LOST", "The recovered lease has changed.")
+	}
+	if readbackOnly {
+		return nil, errUnknownTaskCommit
 	}
 	if _, err := tx.Exec(ctx, `UPDATE mantis.tasks SET claim_digest=$4,lease_generation=lease_generation+1,version=version+1,
 		lease_until=GREATEST(lease_until,$5) WHERE tenant_id=$1 AND project_id=$2 AND id=$3`,

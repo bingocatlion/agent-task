@@ -125,7 +125,7 @@ func (s *Schema) reserveRunnerDispatchOn(ctx context.Context, writer transaction
 	if err != nil && !errors.Is(err, errUnknownTaskCommit) {
 		return nil, err
 	}
-	return recoverRunnerCommand(ctx, s, in.RequestID, out, err, func(tx pgx.Tx) (*storage.Dispatch, error) {
+	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (*storage.Dispatch, error) {
 		agent, expires, err := lockClaimActor(ctx, tx, in.ProjectKey, credential)
 		if err != nil {
 			return nil, err

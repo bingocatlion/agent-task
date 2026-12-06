@@ -97,20 +97,31 @@ func taskTransaction(ctx context.Context, database transactionStarter, isolation
 }
 
 func (p *taskStore) Claim(ctx context.Context, cmd storage.TaskClaimCommand) (*storage.TaskLease, error) {
+	return p.claimOn(ctx, p.pool, cmd)
+}
+
+func (p *taskStore) claimOn(ctx context.Context, writer transactionStarter, cmd storage.TaskClaimCommand) (*storage.TaskLease, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, cmd.Project, cmd.TaskID, storage.CredentialTaskClaim)
 	if err := normalizeTaskClaim(&cmd); err != nil {
 		return nil, err
 	}
 	var lease *storage.TaskLease
-	err := taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		var err error
 		lease, err = claimInTx(ctx, tx, cmd)
 		return err
 	})
-	if err != nil {
-		return nil, keyedCommandError(cmd.RequestID, err)
+	if err != nil && (cmd.RequestID == "" || !errors.Is(err, errUnknownTaskCommit)) {
+		return nil, err
 	}
-	return lease, nil
+	return recoverTaskCommandReceipt(ctx, p.pool, cmd.RequestID, lease, err, func(tx pgx.Tx) (*storage.TaskLease, error) {
+		digest := credentialDigest(cmd.Credential)
+		agent, expires, err := lockClaimActor(ctx, tx, cmd.ProjectKey, digest)
+		if err != nil {
+			return nil, err
+		}
+		return claimWithReceipt(ctx, tx, cmd, agent, digest, expires, true)
+	})
 }
 
 func keyedCommandError(requestID string, err error) error {
@@ -118,6 +129,37 @@ func keyedCommandError(requestID string, err error) error {
 		return claimFault("COMMIT_UNKNOWN", "Replay the original request with the same identifier and parameters to reconcile the result.")
 	}
 	return err
+}
+
+// recoverTaskCommandReceipt reads committed evidence in a new snapshot. No write is
+// retried after an uncertain commit.
+func recoverTaskCommandReceipt[T any](ctx context.Context, reader transactionStarter, id string, result T, err error,
+	readback func(pgx.Tx) (T, error),
+) (T, error) {
+	if id == "" || !errors.Is(err, errUnknownTaskCommit) {
+		return result, err
+	}
+	var zero T
+	if ctx.Err() != nil {
+		return zero, keyedCommandError(id, err)
+	}
+	var recovered T
+	readErr := taskCommandWithIsolation(ctx, reader, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		var err error
+		recovered, err = readback(tx)
+		return err
+	})
+	if readErr == nil {
+		return recovered, nil
+	}
+	var fault *storage.TaskClaimError
+	if errors.As(readErr, &fault) {
+		switch fault.Code {
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST":
+			return zero, readErr
+		}
+	}
+	return zero, keyedCommandError(id, err)
 }
 
 func normalizeTaskClaim(cmd *storage.TaskClaimCommand) error {
@@ -160,7 +202,7 @@ func claimInTx(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand) (*s
 	if err != nil {
 		return nil, err
 	}
-	return claimWithReceipt(ctx, tx, cmd, agent, digest, expires)
+	return claimWithReceipt(ctx, tx, cmd, agent, digest, expires, false)
 }
 
 func lockAuthorizedTaskProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, digest string) (string, string, time.Time, error) {

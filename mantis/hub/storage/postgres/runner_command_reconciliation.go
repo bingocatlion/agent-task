@@ -3,48 +3,16 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
 )
 
-// recoverRunnerCommand reads committed evidence in a new snapshot. No write is
-// retried after an uncertain commit.
-func recoverRunnerCommand[T any](ctx context.Context, s *Schema, id string, result T, err error,
-	readback func(pgx.Tx) (T, error),
-) (T, error) {
-	if id == "" || !errors.Is(err, errUnknownTaskCommit) {
-		return result, err
-	}
-	var zero T
-	if ctx.Err() != nil {
-		return zero, keyedCommandError(id, err)
-	}
-	var recovered T
-	readErr := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
-		var err error
-		recovered, err = readback(tx)
-		return err
-	})
-	if readErr == nil {
-		return recovered, nil
-	}
-	var fault *storage.TaskClaimError
-	if errors.As(readErr, &fault) {
-		switch fault.Code {
-		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
-			return zero, readErr
-		}
-	}
-	return zero, keyedCommandError(id, err)
-}
-
 func recoverRunnerOwnerCommand[T any](ctx context.Context, s *Schema, key storage.ProjectKey, credential, id string, result T, err error,
 	readback func(pgx.Tx) (T, error),
 ) (T, error) {
-	return recoverRunnerCommand(ctx, s, id, result, err, func(tx pgx.Tx) (T, error) {
+	return recoverTaskCommandReceipt(ctx, s.pool, id, result, err, func(tx pgx.Tx) (T, error) {
 		var zero T
 		_, expires, err := lockReviewAuthority(ctx, tx, key, credential, true)
 		if err != nil {

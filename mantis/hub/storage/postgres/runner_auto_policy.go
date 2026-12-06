@@ -44,12 +44,16 @@ func readRunnerAutoPolicy(ctx context.Context, tx pgx.Tx, key storage.ProjectKey
 }
 
 func (s *Schema) PutRunnerAutoPolicy(ctx context.Context, key storage.ProjectKey, credential string, input storage.AutoDispatchPolicy) (storage.AutoDispatchPolicy, error) {
+	return s.putRunnerAutoPolicyOn(ctx, s.pool, key, credential, input)
+}
+
+func (s *Schema) putRunnerAutoPolicyOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, credential string, input storage.AutoDispatchPolicy) (storage.AutoDispatchPolicy, error) {
 	if input.RequestID != "" && ((input.Project != "" && input.Project != key.Project) || input.BindingVersion != 0) {
 		return storage.AutoDispatchPolicy{}, claimFault("VALIDATION", "Supply the project and omit the assigned Runner binding version.")
 	}
 	input.Project = key.Project
 	var out storage.AutoDispatchPolicy
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		owner, now, err := lockReviewActor(ctx, tx, key, credential, true)
 		if err != nil {
 			return err
@@ -78,7 +82,11 @@ func (s *Schema) PutRunnerAutoPolicy(ctx context.Context, key storage.ProjectKey
 		})
 		return err
 	})
-	return out, keyedCommandError(input.RequestID, err)
+	return recoverRunnerOwnerCommand(ctx, s, key, credential, input.RequestID, out, err, func(tx pgx.Tx) (storage.AutoDispatchPolicy, error) {
+		return input.Record(ctx, commandReceipts{tx, key.Tenant}, func(storage.AutoDispatchPolicy) (storage.AutoDispatchPolicy, error) {
+			return storage.AutoDispatchPolicy{}, errUnknownTaskCommit
+		})
+	})
 }
 
 func enableRunnerAutoPolicy(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, input storage.AutoDispatchPolicy) error {

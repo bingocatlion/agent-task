@@ -11,21 +11,21 @@ import (
 )
 
 func (s *Schema) BeginRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, platform string, cancel bool) (storage.Dispatch, error) {
-	return s.beginRunnerControl(ctx, ref, credential, platform, cancel, storage.RunnerControlCommand{}, ref.RequestID)
+	return s.beginRunnerControlOn(ctx, s.pool, ref, credential, platform, cancel, storage.RunnerControlCommand{}, ref.RequestID)
 }
 
 func (s *Schema) RequestRunnerCancellationWithReceipt(ctx context.Context, tenant, credential, platform string, in storage.RunnerControlCommand) (storage.Dispatch, error) {
 	if err := in.ValidateCancellationReceiptID(); err != nil {
 		return storage.Dispatch{}, err
 	}
-	return s.beginRunnerControl(ctx, in.Ref(tenant), credential, platform, true, in, in.ControlRequestID)
+	return s.beginRunnerControlOn(ctx, s.pool, in.Ref(tenant), credential, platform, true, in, in.ControlRequestID)
 }
 
-func (s *Schema) beginRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential, platform string, cancel bool,
+func (s *Schema) beginRunnerControlOn(ctx context.Context, writer transactionStarter, ref storage.RunnerDispatchRef, credential, platform string, cancel bool,
 	in storage.RunnerControlCommand, request string,
 ) (storage.Dispatch, error) {
 	var out storage.Dispatch
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
 		if err != nil {
 			return err
@@ -51,7 +51,7 @@ func (s *Schema) beginRunnerControl(ctx context.Context, ref storage.RunnerDispa
 		})
 		return err
 	})
-	return out, keyedCommandError(request, err)
+	return s.recoverRunnerControl(ctx, ref, credential, in, request, out, err)
 }
 
 func (s *Schema) ReadRunnerControlReceipt(ctx context.Context, tenant, credential string, in storage.RunnerControlCommand) (storage.Dispatch, bool, error) {
@@ -75,9 +75,13 @@ func (s *Schema) ApplySettledRunnerControl(ctx context.Context, ref storage.Runn
 }
 
 func (s *Schema) ApplySettledRunnerControlWithReceipt(ctx context.Context, tenant, credential string, in storage.RunnerControlCommand, verified storage.Dispatch) (storage.Dispatch, error) {
+	return s.applySettledRunnerControlOn(ctx, s.pool, tenant, credential, in, verified)
+}
+
+func (s *Schema) applySettledRunnerControlOn(ctx context.Context, writer transactionStarter, tenant, credential string, in storage.RunnerControlCommand, verified storage.Dispatch) (storage.Dispatch, error) {
 	ref := in.Ref(tenant)
 	var out storage.Dispatch
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
 		if err != nil {
 			return err
@@ -91,7 +95,22 @@ func (s *Schema) ApplySettledRunnerControlWithReceipt(ctx context.Context, tenan
 	if request == "" {
 		request = ref.RequestID
 	}
-	return out, keyedCommandError(request, err)
+	return s.recoverRunnerControl(ctx, ref, credential, in, request, out, err)
+}
+
+func (s *Schema) recoverRunnerControl(ctx context.Context, ref storage.RunnerDispatchRef, credential string, in storage.RunnerControlCommand,
+	request string, out storage.Dispatch, err error,
+) (storage.Dispatch, error) {
+	if in.ControlRequestID == "" {
+		return out, keyedCommandError(request, err)
+	}
+	return recoverRunnerOwnerCommand(ctx, s, ref.ProjectKey, credential, in.ControlRequestID, out, err, func(tx pgx.Tx) (storage.Dispatch, error) {
+		result, found, err := in.ReadReceipt(ctx, commandReceipts{tx: tx, tenant: ref.Tenant})
+		if err == nil && !found {
+			return storage.Dispatch{}, errUnknownTaskCommit
+		}
+		return result, err
+	})
 }
 
 func applySettledRunnerControl(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef, action string,

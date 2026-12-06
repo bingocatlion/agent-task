@@ -565,4 +565,7 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	if allowed {
 		t.Fatal("reauthorization revived an older automatic attempt")
 	}
+	t.Run("Runner commands survive commit reply loss", func(t *testing.T) {
+		verifyPostgresRunnerCommandReadback(t, a, b, key.Tenant, owner)
+	})
 }

@@ -7153,3 +7153,18 @@ HTTP `POST /api/hub/v1/openspec/import/apply` 和 MCP `apply_openspec` 共用发
 旧实现在后续审批和 Reviewer 撤权两个场景都返回 `COMMIT_UNKNOWN`。新版三组真库子用例均通过，另验证既有批量审核的逐项授权与独立回写。入口为 `TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback/task_review_commit_loss`。
 
 PostgreSQL 六项真实 Runner 场景通过。同一 Hub 二进制的四库本地合同通过 28 项，0 失败、0 跳过。SHA-256 为 `6f5e350ba9fd05c18321e2d1e7d007212903d8ca76d33c38cc2a0c45568f2ffd`。197 项 Hub Go 竞态用例通过。
+
+## PostgreSQL 派发与控制断连复验
+
+2026-12-06（北京时间）。PostgreSQL 16.15，TLS `verify-full`，SQL 057。两个独立连接池在 pgx 提交边界分别验证丢失应答、同键异参和提交前中断。
+
+| 场景 | 真库复验结果 |
+| --- | --- |
+| Runner 绑定和自动派发策略 | 读取原绑定版本与原启用策略。后续替换和停用生效。提交前中断没有绑定事件。 |
+| 手工派发 | 取回第一次尝试的同一派发键和出站记录。提交前中断未占用任务，也没有出站记录。 |
+| 创建平台运行前停用或替换绑定 | 旧绑定拒绝授权新运行。有效绑定可通过启动检查。 |
+| 取消、释放和重试 | 恢复原取消意图和占用控制回执。第二次尝试使用新派发键并把同一任务送审一次。 |
+
+旧实现的六个应答丢失用例返回 `COMMIT_UNKNOWN`，替换前的绑定仍可授权创建。新版七组真库子用例通过。入口为 `TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority/Runner_commands_survive_commit_reply_loss`。
+
+PostgreSQL 的完整 TLS 迁移与双向切换脚本通过，含六项真实 Runner 场景。同一 Hub 二进制的四库本地合同通过 28 项，0 失败、0 跳过。SHA-256 为 `8d9b66f2eab486dbc7a5cddeab85a68bd8bf77bef293f10b935967f3e7ff7c1e`。197 项 Hub Go 竞态用例通过。

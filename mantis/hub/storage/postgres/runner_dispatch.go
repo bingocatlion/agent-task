@@ -16,11 +16,15 @@ var _ storage.RunnerDispatches = (*Schema)(nil)
 func (s *Schema) RunnerDispatches() storage.RunnerDispatches { return s }
 
 func (s *Schema) PutRunnerBinding(ctx context.Context, key storage.ProjectKey, credential string, in storage.DispatchBinding) (storage.DispatchBinding, error) {
+	return s.putRunnerBindingOn(ctx, s.pool, key, credential, in)
+}
+
+func (s *Schema) putRunnerBindingOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, credential string, in storage.DispatchBinding) (storage.DispatchBinding, error) {
 	if in.RequestID != "" && in.Project != key.Project {
 		return storage.DispatchBinding{}, claimFault("VALIDATION", "Supply the project for this Runner binding.")
 	}
 	var out storage.DispatchBinding
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		actor, now, err := lockReviewActor(ctx, tx, key, credential, true)
 		if err != nil {
 			return err
@@ -41,7 +45,11 @@ func (s *Schema) PutRunnerBinding(ctx context.Context, key storage.ProjectKey, c
 		})
 		return err
 	})
-	return out, keyedCommandError(in.RequestID, err)
+	return recoverRunnerOwnerCommand(ctx, s, key, credential, in.RequestID, out, err, func(tx pgx.Tx) (storage.DispatchBinding, error) {
+		return in.Record(ctx, commandReceipts{tx, key.Tenant}, func(storage.DispatchBinding) (storage.DispatchBinding, error) {
+			return storage.DispatchBinding{}, errUnknownTaskCommit
+		})
+	})
 }
 
 type runtimeRunnerDispatch struct {
@@ -73,6 +81,10 @@ func loadRunnerDispatch(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispat
 }
 
 func (s *Schema) ReserveRunnerDispatch(ctx context.Context, in storage.RunnerDispatchReservation) (*storage.Dispatch, error) {
+	return s.reserveRunnerDispatchOn(ctx, s.pool, in)
+}
+
+func (s *Schema) reserveRunnerDispatchOn(ctx context.Context, writer transactionStarter, in storage.RunnerDispatchReservation) (*storage.Dispatch, error) {
 	if err := normalizeTaskClaim(&in.TaskClaimCommand); err != nil {
 		return nil, err
 	}
@@ -84,23 +96,16 @@ func (s *Schema) ReserveRunnerDispatch(ctx context.Context, in storage.RunnerDis
 		return nil, err
 	}
 	credential := credentialDigest(in.Credential)
+	ref := storage.RunnerDispatchRef{ProjectKey: in.ProjectKey, RequestID: in.RequestID}
 	var out *storage.Dispatch
-	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		agent, policy, now, err := lockAuthorizedTaskProject(ctx, tx, in.ProjectKey, credential)
 		if err != nil {
 			return err
 		}
-		ref := storage.RunnerDispatchRef{ProjectKey: in.ProjectKey, RequestID: in.RequestID}
-		prior, err := loadRunnerDispatch(ctx, tx, ref)
+		prior, err := readRunnerReservation(ctx, tx, ref, in, agent, credential, fingerprint)
 		if err == nil {
-			sameRequest := prior.credential == credential && prior.fingerprint == fingerprint
-			if prior.sqliteCutover {
-				sameRequest = prior.fingerprint == in.SQLiteRequestFingerprint
-			}
-			if prior.Automatic || prior.agent != agent || !sameRequest {
-				return claimFault("CONFLICT", "This dispatch request is associated with another Agent or target.")
-			}
-			out = &prior.Dispatch
+			out = prior
 			return nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -117,10 +122,36 @@ func (s *Schema) ReserveRunnerDispatch(ctx context.Context, in storage.RunnerDis
 		out, err = createRunnerDispatch(ctx, tx, ref, *lease, target, fingerprint, credential, 0)
 		return err
 	})
-	if err != nil {
-		return nil, keyedCommandError(in.RequestID, err)
+	if err != nil && !errors.Is(err, errUnknownTaskCommit) {
+		return nil, err
 	}
-	return out, nil
+	return recoverRunnerCommand(ctx, s, in.RequestID, out, err, func(tx pgx.Tx) (*storage.Dispatch, error) {
+		agent, expires, err := lockClaimActor(ctx, tx, in.ProjectKey, credential)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkRunnerReceiptCredential(ctx, tx, expires); err != nil {
+			return nil, err
+		}
+		return readRunnerReservation(ctx, tx, ref, in, agent, credential, fingerprint)
+	})
+}
+
+func readRunnerReservation(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispatchRef, in storage.RunnerDispatchReservation,
+	agent, credential, fingerprint string,
+) (*storage.Dispatch, error) {
+	prior, err := loadRunnerDispatch(ctx, tx, ref)
+	if err != nil {
+		return nil, err
+	}
+	sameRequest := prior.credential == credential && prior.fingerprint == fingerprint
+	if prior.sqliteCutover {
+		sameRequest = prior.fingerprint == in.SQLiteRequestFingerprint
+	}
+	if prior.Automatic || prior.agent != agent || !sameRequest {
+		return nil, claimFault("CONFLICT", "This dispatch request is associated with another Agent or target.")
+	}
+	return &prior.Dispatch, nil
 }
 
 func loadRunnerBinding(ctx context.Context, tx pgx.Tx, in storage.RunnerDispatchReservation) (storage.DispatchBinding, error) {

@@ -174,11 +174,25 @@ func (s *Schema) MayStartRunnerDispatch(ctx context.Context, platform string, re
 			if err != nil || !permitted {
 				return err
 			}
+		} else {
+			permitted, err := runnerBindingCurrent(ctx, tx, ref.ProjectKey, *d.Target)
+			if err != nil || !permitted {
+				return err
+			}
 		}
 		return tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.runner_dispatch_outbox
 			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND platform_url=$4 AND claim_id=$5 AND claim_until>clock_timestamp())`,
 			ref.Tenant, ref.Project, ref.RequestID, platform, claim).Scan(&allowed)
 	})
+	return allowed, err
+}
+
+func runnerBindingCurrent(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, target storage.DispatchBinding) (bool, error) {
+	var allowed bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.runner_bindings
+		WHERE tenant_id=$1 AND project_id=$2 AND enabled
+		AND (id,version,base_url,platform_project,workflow_id,runner_id)=($3,$4,$5,$6,$7,$8))`,
+		key.Tenant, key.Project, target.ID, target.Version, target.BaseURL, target.PlatformProject, target.WorkflowID, target.RunnerID).Scan(&allowed)
 	return allowed, err
 }
 

@@ -81,6 +81,9 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		verifyMongoPresenceReadback(t, writer, reader)
 	})
 
+	t.Run("frozen tenant replays only committed OpenSpec work", func(t *testing.T) {
+		verifyMongoFrozenPlanReplay(t, writer, reader)
+	})
 	t.Run("staged OpenSpec recovers committed files and preview", func(t *testing.T) {
 		verifyMongoStageCommitRecovery(t, writer, reader)
 	})

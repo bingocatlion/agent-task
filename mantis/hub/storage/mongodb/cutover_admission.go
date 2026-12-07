@@ -136,6 +136,13 @@ func recoverTenantMutationReceipt[T any](ctx context.Context, s *Store, requestI
 	if requestID == "" || !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return out, err
 	}
+	return readTenantMutationReceipt(ctx, s, out, err, uncertain.Code, readback)
+}
+
+// readTenantMutationReceipt uses the existing committed evidence without acquiring a write fence.
+func readTenantMutationReceipt[T any](ctx context.Context, s *Store, out T, err error, originalCode string,
+	readback func(context.Context) (T, error),
+) (T, error) {
 	snapshot := context.WithValue(ctx, mongoReceiptRecovery{}, true)
 	recovered, readErr := runTransaction(snapshot, s.db.Client(), "", readback)
 	if readErr == nil {
@@ -144,8 +151,12 @@ func recoverTenantMutationReceipt[T any](ctx context.Context, s *Store, requestI
 	var rejected *storage.TaskClaimError
 	if errors.As(readErr, &rejected) {
 		switch rejected.Code {
-		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST", "NOT_FOUND":
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
 			return out, rejected
+		case "LEASE_LOST", "NOT_FOUND":
+			if originalCode == "COMMIT_UNKNOWN" {
+				return out, rejected
+			}
 		}
 	}
 	return out, err

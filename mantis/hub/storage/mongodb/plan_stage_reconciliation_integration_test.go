@@ -157,3 +157,94 @@ func verifyMongoInlinePreviewRecovery(t *testing.T, source, reader *Store) {
 	assertClaimFault(t, err, "CONFLICT")
 	t.Log("MongoDB recovered and replayed the original keyed inline preview across two plan versions")
 }
+
+// verifyMongoFrozenPlanReplay uses a dedicated tenant so the freeze can remain in place.
+func verifyMongoFrozenPlanReplay(t *testing.T, source, reader *Store) {
+	t.Helper()
+	ctx := t.Context()
+	writer, peer := *source, *reader
+	writer.contentKeys = graphFixtureKeyring(t)
+	peer.contentKeys = writer.contentKeys
+	project := storage.ProjectKey{Tenant: "frozen-plan-receipts", Project: "plans"}
+	if err := writer.BootstrapRuntimeOwner(ctx, project.Tenant, reconciliationOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.CreateRuntimeProject(ctx, project, reconciliationOwner, "done"); err != nil {
+		t.Fatal(err)
+	}
+	const tasks = "- [ ] 1.1 Reconcile the original OpenSpec write\n"
+	const proposal = "The second upload is pending.\n"
+	proof := func(text string) storage.PlanStageFileProof {
+		return storage.PlanStageFileProof{Size: len(text), SHA256: digestCredential(text)}
+	}
+	manifest := storage.PlanStageInput{Bundle: storage.PlanBundleInput{Project: project.Project, Change: "staged"},
+		FileProofs: map[string]storage.PlanStageFileProof{"tasks.md": proof(tasks), "proposal.md": proof(proposal)}, RequestID: "start-frozen-stage"}
+	stage, err := writer.StartRuntimePlanStage(ctx, project, reconciliationOwner, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := storage.PlanStageRef{Project: project.Project, Change: manifest.Bundle.Change, StageID: stage.StageID}
+	if err := writer.PutRuntimePlanStageFile(ctx, project, reconciliationOwner, ref, "tasks.md", []byte(tasks), proof(tasks)); err != nil {
+		t.Fatal(err)
+	}
+	compilations := 0
+	compile := func(in storage.PlanBundleInput) (storage.RuntimePlanImport, []storage.ImportFile, []storage.ImportTaskDiff, error) {
+		compilations++
+		plan, files, diff, err := planPreviewFixtureCompiler(in)
+		plan.ProjectKey = project
+		return plan, files, diff, err
+	}
+	input := storage.PlanBundleInput{Project: project.Project, Change: "published", RequestID: "preview-frozen-plan",
+		Files: map[string]string{"tasks.md": tasks, "proposal.md": proposal}}
+	preview, err := writer.PreviewRuntimePlanBundle(ctx, project, reconciliationOwner, input, compile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publication := storage.ApplyPlanBundleInput{Project: project.Project, Change: input.Change, ImportID: preview.ImportID,
+		ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion}
+	published, err := writer.ApplyRuntimePlanBundle(ctx, project, reconciliationOwner, publication, compile)
+	if err != nil || published.PlanVersion != 1 {
+		t.Fatalf("could not publish the frozen replay fixture: %+v %v", published, err)
+	}
+	worker := createReconciliationAgent(t, &writer, project, "frozen-plan-worker")
+	if _, err := writer.BeginTenantWriteFreeze(ctx, project.Tenant, reconciliationOwner, "freeze-plan-receipts", 1); err != nil {
+		t.Fatal(err)
+	}
+	id := keyForProject(project)
+	projectRows := peer.db.Collection(projectCollection)
+	projectFilter := bson.D{{Key: "_id", Value: id}}
+	before, err := projectRows.FindOne(ctx, projectFilter).Raw()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	restarted, err := peer.StartRuntimePlanStage(ctx, project, reconciliationOwner, manifest)
+	if err != nil || restarted != stage {
+		t.Fatalf("frozen stage receipt failed to replay: %+v %v", restarted, err)
+	}
+	if err := peer.PutRuntimePlanStageFile(ctx, project, reconciliationOwner, ref, "tasks.md", []byte(tasks), proof(tasks)); err != nil {
+		t.Fatalf("frozen committed upload failed to replay: %v", err)
+	}
+	replayedPreview, err := peer.PreviewRuntimePlanBundle(ctx, project, reconciliationOwner, input, compile)
+	if err != nil || !reflect.DeepEqual(replayedPreview, preview) {
+		t.Fatalf("frozen preview did not return its original view: %v", err)
+	}
+	replayedPublication, err := peer.ApplyRuntimePlanBundle(ctx, project, reconciliationOwner, publication, compile)
+	if err != nil || !reflect.DeepEqual(replayedPublication, published) || compilations != 2 {
+		t.Fatalf("frozen publication did not return its original result: %v", err)
+	}
+
+	assertClaimFault(t, peer.PutRuntimePlanStageFile(ctx, project, worker, ref, "tasks.md", []byte(tasks), proof(tasks)), "FORBIDDEN")
+	assertClaimFault(t, peer.PutRuntimePlanStageFile(ctx, project, reconciliationOwner, ref, "tasks.md", []byte(proposal), proof(proposal)), "CONFLICT")
+	assertClaimFault(t, peer.PutRuntimePlanStageFile(ctx, project, reconciliationOwner, ref, "proposal.md", []byte(proposal), proof(proposal)), "STORAGE_FROZEN")
+	manifest.RequestID = "another-stage"
+	_, err = peer.StartRuntimePlanStage(ctx, project, reconciliationOwner, manifest)
+	assertClaimFault(t, err, "STORAGE_FROZEN")
+	publication.ManifestSHA256 = digestCredential("different preview")
+	_, err = peer.ApplyRuntimePlanBundle(ctx, project, reconciliationOwner, publication, compile)
+	assertClaimFault(t, err, "CONFLICT")
+	after, err := projectRows.FindOne(ctx, projectFilter).Raw()
+	if err != nil || !reflect.DeepEqual(before, after) || compilations != 2 {
+		t.Fatalf("frozen replay wrote project state or reran the compiler: %v", err)
+	}
+}

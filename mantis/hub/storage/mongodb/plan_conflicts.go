@@ -42,6 +42,9 @@ func (s *Store) RecordRuntimePlanConflict(ctx context.Context, key storage.Proje
 		collection := s.db.Collection(planConflictCollection)
 		filter := bson.D{{Key: "_id", Value: id}}
 		if replayOnly {
+			if len(sealed) == 0 {
+				return result, errMutationReceiptUnconfirmed
+			}
 			// An audit decision retains the envelope. A new observation replaces it.
 			err := collection.FindOne(ctx, append(filter, bson.E{Key: "content", Value: sealed}),
 				options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Err()

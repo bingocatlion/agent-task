@@ -8323,3 +8323,11 @@ MongoDB 8.0.32 同机 TLS 三成员实际切主后，各轮由两个 Hub、20 �
 候选混合写入 p95 两组分别下降约 23.8% 和 16.4%。B 组心跳 p95 由 76.8 ms 升至 78.9 ms。候选仍超过 50 ms 混合写入门槛，跨主机未复验。通过 MANTIS_MONGO_CAPACITY_REPORT 与 e2e/mantis/mongodb-tls-fault.mjs 复跑。基线 Hub SHA-256 为 57184ec3221553c36b34b3e8f703df8d4f6232d0374809e2c7c2252db49d17ff。候选 Hub SHA-256 为 749e46b26d0a157a9ec194e9ca1b9edbe9a40d6a73ec77af6745751713f1f7f4。
 
 定向真库夹具在凭证被锁定后、项目时钟查询前等待至凭证过期，确认原请求返回 `UNAUTHORIZED`、任务保持待领取且租约代次未增加。真库断线对账、切主后 7 项 HTTP 存储合同、Mantis Go 全量测试及六项 OpenSpec 严格校验通过。
+
+## MongoDB 冻结后的 OpenSpec 回执复验
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030、同机 TLS 三成员与两个独立连接池。独立租户已创建暂存、上传一个文件，并完成另一份计划的预览和发布。进入真实租户冻结后，以原请求和原内容重试。修复前，已经持久化的暂存返回 STORAGE_FROZEN。
+
+冻结后的回查使用当前 Owner 授权和新快照，按原请求 ID 或不可变内容证明读出结果。真库核对了暂存 ID、已上传文件、原预览和发布版本。缺失的上传及新暂存请求返回 STORAGE_FROZEN，已存在的同键异参返回 CONFLICT，普通 Agent 返回 FORBIDDEN。复验期间编译器调用次数和项目记录原字节一致。没有本次密封证据的冲突观察无法借用现有记录确认新写入。
+
+Mantis Go 全量测试和 MongoDB 真库断线对账通过。停止主节点并重新选主后，两个 Hub 的 HTTP 存储合同为 7 项通过、0 项失败、0 项跳过。复验入口为 MANTIS_MONGO_RECONCILIATION_ONLY=1 与 e2e/mantis/mongodb-tls-fault.mjs。候选 Hub SHA-256 为 a356b4b40a4436b3df920eb789c00ae344cc5495d5cb412a3e67317af1d21771。

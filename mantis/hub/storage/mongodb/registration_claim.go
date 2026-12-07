@@ -23,7 +23,7 @@ func (s *Store) ClaimRuntimeRegistration(ctx context.Context, in storage.Runtime
 	}
 	id := registrationID{Tenant: in.Tenant, Registration: in.ID}
 	proof := digestCredential(in.Proof)
-	result, err := runTenantMutationWithReceipt(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.RuntimeRegistrationCredential, error) {
+	result, err := runTenantMutationWithContendedReceipt(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.RuntimeRegistrationCredential, error) {
 		item, err := s.readRegistration(ctx, id, bson.D{{Key: "proof_digest", Value: proof}})
 		if errors.Is(err, mongo.ErrNoDocuments) || (err == nil && subtle.ConstantTimeCompare([]byte(item.ProofDigest), []byte(proof)) != 1) {
 			return empty, fault("UNAUTHORIZED", "Registration proof is invalid.")

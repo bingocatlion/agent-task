@@ -8751,3 +8751,11 @@ Hub 在写入冲突后通过只读快照核对当前权限、原请求 ID 和输
 修复后，写入冲突触发只读快照核对。四类原回执恢复，同键更改项目依赖策略、仓库地址、清单预期版本或授权预期版本返回 `CONFLICT`。后来绑定的仓库持续可见。当前默认分支为第二版的 `trunk`，已删除分支保持移除，Agent 仍看不到已撤销授权的分支。项目游标只计算真实写入。
 
 真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `790f2711d60586a02b116ff42ad1069d5f4c7651fd26e7e03e31f269b56dbb9d`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。
+
+## MongoDB 注册写入锁下的回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS，两个独立连接池。在项目或租户写入准入记录由对端持有时，邀请码、直接入驻、注册申请、审批、领证，以及已使用邀请码和已轮换凭证的重放，共八个场景均在一秒预算内返回 `STORAGE_UNAVAILABLE`。
+
+修复后，已有写入在冲突后走只读快照，核对原请求、当前权限、邀请码状态及凭证有效性。仍有效的原邀请码和原凭证可恢复，已使用的邀请码返回 `CONFLICT`，错误证明返回 `UNAUTHORIZED`。凭证轮换后，直接入驻和审批领证的旧重放分别返回 `UNAUTHORIZED` 和 `CONFLICT`，响应均无旧凭证。同键改变邀请码审批要求、申请人名称或审批决定返回 `CONFLICT`。重放保留后来审批与领证状态，项目事件游标只随原业务写入推进。
+
+真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `95d9a106bb256c820bff2de8cab924cc27ecefec98275577411c0a9bee14af7c`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。

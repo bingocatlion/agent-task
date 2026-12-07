@@ -4,6 +4,8 @@
 package mongodb
 
 import (
+	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -22,6 +24,14 @@ func verifyMongoRegistrationReadback(t *testing.T, writer, peer *Store) {
 			next.RequestID, next.Code = "issue-next", digestCredential("second-issued-invitation")
 			mongoIssueRegistrationInvite(t, peer, next)
 		})
+		verifyMongoRegistrationReceiptWhileLocked(t, writer, keyForProject(key), issued, "CONFLICT",
+			func(ctx context.Context, changed bool) (storage.RuntimeIssuedEnrollment, error) {
+				replay := draft
+				if changed {
+					replay.Approval = !replay.Approval
+				}
+				return peer.CreateRuntimeEnrollmentWithReceipt(ctx, replay)
+			})
 		if issued.Code != draft.Code || issued.Expires.IsZero() {
 			t.Fatal("the original invitation was not restored")
 		}
@@ -42,6 +52,13 @@ func verifyMongoRegistrationReadback(t *testing.T, writer, peer *Store) {
 		defer stop()
 		got, err := monitored.CreateRuntimeEnrollmentWithReceipt(ctx, draft)
 		assertClaimFault(t, err, "CONFLICT")
+		checkMongoRegistrationWhileLocked(t, writer, keyForProject(key), func(ctx context.Context) {
+			refused, err := peer.CreateRuntimeEnrollmentWithReceipt(ctx, draft)
+			assertClaimFault(t, err, "CONFLICT")
+			if refused.Code != "" {
+				t.Fatal("locked replay exposed a consumed invitation")
+			}
+		})
 		if got.Code != "" {
 			t.Fatal("issuance returned a consumed invitation")
 		}
@@ -56,6 +73,14 @@ func verifyMongoRegistrationReadback(t *testing.T, writer, peer *Store) {
 		got := recoverMongoWorkerResult(t, writer, peer, "direct enrollment", func(s *Store) (storage.RuntimeRegistrationCredential, error) {
 			return s.EnrollRuntimeAgentWithReceipt(ctx, in)
 		}, func(_ storage.RuntimeRegistrationCredential) {})
+		verifyMongoRegistrationReceiptWhileLocked(t, writer, tenantWriteScope(key.Tenant), got, "UNAUTHORIZED",
+			func(ctx context.Context, changed bool) (storage.RuntimeRegistrationCredential, error) {
+				replay := in
+				if changed {
+					replay.Proof = digestCredential("wrong-direct-enrollment-proof")
+				}
+				return peer.EnrollRuntimeAgentWithReceipt(ctx, replay)
+			})
 		if got.Actor.ID != in.ID || got.Token != in.Credential {
 			t.Fatal("enrollment failed to recover the original identity")
 		}
@@ -77,6 +102,13 @@ func verifyMongoRegistrationReadback(t *testing.T, writer, peer *Store) {
 		defer stop()
 		got, err := monitored.EnrollRuntimeAgentWithReceipt(ctx, in)
 		assertClaimFault(t, err, "UNAUTHORIZED")
+		checkMongoRegistrationWhileLocked(t, writer, tenantWriteScope(key.Tenant), func(ctx context.Context) {
+			refused, err := peer.EnrollRuntimeAgentWithReceipt(ctx, in)
+			assertClaimFault(t, err, "UNAUTHORIZED")
+			if refused.Token != "" {
+				t.Fatal("locked replay returned an outdated direct enrollment credential")
+			}
+		})
 		if got.Token != "" {
 			t.Fatal("direct enrollment returned an outdated credential")
 		}
@@ -93,6 +125,14 @@ func verifyMongoRegistrationReadback(t *testing.T, writer, peer *Store) {
 		}, func(prior storage.RegistrationReference) {
 			mongoApproveRegistration(t, peer, key, prior.ID)
 		})
+		verifyMongoRegistrationReceiptWhileLocked(t, writer, tenantWriteScope(key.Tenant), ref, "CONFLICT",
+			func(ctx context.Context, changed bool) (storage.RegistrationReference, error) {
+				replay := in
+				if changed {
+					replay.Name = "Different registrant"
+				}
+				return peer.BeginRuntimeRegistration(ctx, replay)
+			})
 		if ref.ID != in.ID {
 			t.Fatal("submission failed to restore the original reference")
 		}
@@ -114,6 +154,14 @@ func verifyMongoRegistrationReadback(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoRegistrationReceiptWhileLocked(t, writer, keyForProject(key), approved, "CONFLICT",
+			func(ctx context.Context, changed bool) (storage.RuntimeRegistration, error) {
+				replay := in
+				if changed {
+					replay.State = registrationRejected
+				}
+				return peer.DecideRuntimeRegistration(ctx, key, reconciliationOwner, replay)
+			})
 		item := mongoRegistrationInboxItem(t, peer, key, claim.ID)
 		if approved.State != registrationApproved || item.State != registrationClaimed {
 			t.Fatal("decision recovery changed the later claim")
@@ -127,6 +175,14 @@ func verifyMongoRegistrationReadback(t *testing.T, writer, peer *Store) {
 		claimed := recoverMongoWorkerResult(t, writer, peer, "registration claim", func(s *Store) (storage.RuntimeRegistrationCredential, error) {
 			return s.ClaimRuntimeRegistration(t.Context(), in)
 		}, func(_ storage.RuntimeRegistrationCredential) {})
+		verifyMongoRegistrationReceiptWhileLocked(t, writer, tenantWriteScope(key.Tenant), claimed, "UNAUTHORIZED",
+			func(ctx context.Context, changed bool) (storage.RuntimeRegistrationCredential, error) {
+				replay := in
+				if changed {
+					replay.Proof = digestCredential("wrong-registration-claim-proof")
+				}
+				return peer.ClaimRuntimeRegistration(ctx, replay)
+			})
 		if claimed.Token != in.Credential || claimed.Actor.ID != in.ID {
 			t.Fatal("claim did not restore the original identity")
 		}
@@ -142,6 +198,13 @@ func verifyMongoRegistrationReadback(t *testing.T, writer, peer *Store) {
 		defer stop()
 		got, err := monitored.ClaimRuntimeRegistration(t.Context(), in)
 		assertClaimFault(t, err, "CONFLICT")
+		checkMongoRegistrationWhileLocked(t, writer, tenantWriteScope(key.Tenant), func(ctx context.Context) {
+			refused, err := peer.ClaimRuntimeRegistration(ctx, in)
+			assertClaimFault(t, err, "CONFLICT")
+			if refused.Token != "" {
+				t.Fatal("locked replay returned an outdated registration credential")
+			}
+		})
 		if got.Token != "" {
 			t.Fatal("claim returned an outdated credential")
 		}
@@ -182,6 +245,30 @@ func verifyMongoRegistrationReadback(t *testing.T, writer, peer *Store) {
 			t.Fatalf("explicit retry did not activate the original registration: %v", err)
 		}
 		assertMongoWorkerEventDelta(t, peer, key, before, 3)
+	})
+}
+
+func checkMongoRegistrationWhileLocked(t *testing.T, writer *Store, scope projectID, check func(context.Context)) {
+	t.Helper()
+	defer lockMongoReceiptMutation(t, writer, func(ctx context.Context) error {
+		return writer.admitTenantWrite(ctx, tenantWriteLane(scope))
+	})()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	check(ctx)
+}
+
+func verifyMongoRegistrationReceiptWhileLocked[T any](t *testing.T, writer *Store, scope projectID, original T, faultCode string,
+	replay func(context.Context, bool) (T, error),
+) {
+	t.Helper()
+	checkMongoRegistrationWhileLocked(t, writer, scope, func(ctx context.Context) {
+		prior, err := replay(ctx, false)
+		if err != nil || !reflect.DeepEqual(prior, original) {
+			t.Fatalf("admission lock prevented replay of the original registration receipt: %v", err)
+		}
+		_, err = replay(ctx, true)
+		assertClaimFault(t, err, faultCode)
 	})
 }
 

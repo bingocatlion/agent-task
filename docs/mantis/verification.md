@@ -1387,3 +1387,9 @@ PostgreSQL 封存后，MongoDB 目标接写失去提交应答时按原封存证�
 冻结请求在 CQL 提交应答丢失后必须回读原冻结令牌。同一操作 ID 在解冻后重新使用时会生成新的代次，旧请求保留 `COMMIT_UNKNOWN`。解冻回执允许另一连接随后写入，封存回执继续约束同一归档和目标。
 
 `bash e2e/mantis/scylladb-team-atomicity.sh --cutover-receipts` 在真实三成员 TLS、RF3 集群上分别验证健康及一员停机情形。故障注入位于 CQL 驱动调用边界，停机与重新加入由 Docker 实际执行。 [OpenSpec 验收记录](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-源库切换断连复验)
+
+## ScyllaDB 维护保护代次断连复验
+
+快照固定和清理栅栏在提交应答丢失后只确认原代次。旧请求遇到同一 ID 的新代次时保留 `COMMIT_UNKNOWN`。新固定仍保护原根，新栅栏仍拦截运行时写入。显式重试可读回当前代次，持旧令牌的调用无法解除它。
+
+`bash e2e/mantis/scylladb-team-atomicity.sh --protection-receipts` 在真实三成员 TLS、RF3 环境复验维护和源库切换。两组用例均在健康及一员实际停机情形运行。 [OpenSpec 验收记录](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-维护保护代次断连复验)

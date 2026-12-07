@@ -265,7 +265,7 @@ func (s *TenantStore) acquireTenantPin(ctx context.Context, requested TenantPin)
 	if !storage.ValidRuntimeIdentifier(requested.Tenant) || !storage.ValidRuntimeIdentifier(requested.ID) {
 		return TenantPin{}, errors.New("ScyllaDB root pin requires valid tenant and pin identifiers")
 	}
-	return changeTenantProtection(ctx, s, requested.Tenant, func(state *tenantProtectionState) (TenantPin, bool, error) {
+	return changeTenantProtectionUsing(ctx, s, requested.Tenant, false, func(state *tenantProtectionState) (TenantPin, bool, error) {
 		if requested.isStage() && tenantWriteFreeze(*state).ID != "" {
 			return TenantPin{}, false, ErrTenantWriteFrozen
 		}
@@ -285,6 +285,8 @@ func (s *TenantStore) acquireTenantPin(ctx context.Context, requested TenantPin)
 		pin.Generation = state.Revision + 1
 		state.Pins[pin.ID] = pin
 		return pin, true, nil
+	}, func(attempted, confirmed TenantPin) bool {
+		return attempted == confirmed
 	})
 }
 
@@ -338,7 +340,7 @@ func (s *TenantStore) beginTenantCollection(ctx context.Context, requested Tenan
 	if before.After(now) {
 		return empty, errors.New("ScyllaDB collection watermark is ahead of the verified clock")
 	}
-	return changeTenantProtection(ctx, s, tenant, func(state *tenantProtectionState) (TenantCollectionFence, bool, error) {
+	return changeTenantProtectionUsing(ctx, s, tenant, false, func(state *tenantProtectionState) (TenantCollectionFence, bool, error) {
 		if current := state.Collection; current != nil {
 			if current.ID != id || current.GraphProject != requested.GraphProject || current.GraphLimit != requested.GraphLimit || current.Knowledge != requested.Knowledge || !current.Before.Equal(before) {
 				return empty, false, ErrCollectionActive
@@ -362,6 +364,8 @@ func (s *TenantStore) beginTenantCollection(ctx context.Context, requested Tenan
 		fence.Generation, fence.Before, fence.Roots = state.Revision+1, before, slices.Compact(roots)
 		state.Collection = &fence
 		return fence, true, nil
+	}, func(attempted, confirmed TenantCollectionFence) bool {
+		return sameTenantCollection(attempted, &confirmed)
 	})
 }
 

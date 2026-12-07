@@ -7,17 +7,104 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
 
-type cutoverProtectionReplyFixture struct {
+type protectionReplyFixture struct {
 	*cqlCatalog
 	failBefore  bool
 	afterCommit func()
 }
 
-func (db *cutoverProtectionReplyFixture) compareProtection(ctx context.Context, tenant string, before int64, after tenantProtectionState) (bool, error) {
+func TestLiveScyllaTenantReconcilesMaintenanceProtectionReplies(t *testing.T) {
+	catalog, writer, peer := liveRuntimeRaceStores(t)
+	project, _ := setupRuntimeFixture(t, writer)
+	ctx := t.Context()
+	tenant := project.Tenant
+	faults := &protectionReplyFixture{cqlCatalog: catalog.cqlCatalog}
+	writer.db = faults
+	waitForFixtureReplicaStop(t)
+
+	t.Run("replaced snapshot pin", func(t *testing.T) {
+		const id = "replaceable-snapshot-pin"
+		view, err := writer.Read(ctx, tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peerView, err := peer.Read(ctx, tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var replacement TenantPin
+		faults.afterCommit = func() {
+			original, err := peerView.PinTenantSnapshot(ctx, id, TenantPinBackup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := peer.ReleaseTenantPin(ctx, original); err != nil {
+				t.Fatal(err)
+			}
+			replacement, err = peerView.PinTenantSnapshot(ctx, id, TenantPinBackup)
+			if err != nil || replacement.Root != original.Root || replacement.Generation <= original.Generation {
+				t.Fatalf("peer did not pin the same root in a new generation: %v", err)
+			}
+			if err := peer.ReleaseTenantPin(ctx, original); !errors.Is(err, ErrTenantPinChanged) {
+				t.Fatalf("the original pin could release the replacement: %v", err)
+			}
+		}
+		unconfirmed, err := view.PinTenantSnapshot(ctx, id, TenantPinBackup)
+		if !errors.Is(err, ErrCommitUnknown) || unconfirmed != (TenantPin{}) {
+			t.Errorf("expected an unknown pin acquisition, got generation %d and %v", unconfirmed.Generation, err)
+		}
+		replay, err := peerView.PinTenantSnapshot(ctx, id, TenantPinBackup)
+		if err != nil || faults.afterCommit != nil || replacement.Generation == 0 || replay != replacement {
+			t.Fatalf("reconciliation did not preserve the replacement pin: %v", err)
+		}
+		if err := peer.ReleaseTenantPin(ctx, replacement); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("replaced collection fence", func(t *testing.T) {
+		const id = "replaceable-collection-fence"
+		before := time.Now().Add(-2 * time.Hour)
+		var replacement TenantCollectionFence
+		faults.afterCommit = func() {
+			original, err := peer.BeginTenantCollection(ctx, tenant, id, before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := peer.EndTenantCollection(ctx, original); err != nil {
+				t.Fatal(err)
+			}
+			replacement, err = peer.BeginTenantCollection(ctx, tenant, id, before)
+			if err != nil || replacement.Generation <= original.Generation || !replacement.Before.Equal(original.Before) {
+				t.Fatalf("peer did not reserve a new collection generation: %v", err)
+			}
+			if err := peer.EndTenantCollection(ctx, original); !errors.Is(err, ErrCollectionFenceLost) {
+				t.Fatalf("the original fence could end the replacement: %v", err)
+			}
+		}
+		unconfirmed, err := writer.BeginTenantCollection(ctx, tenant, id, before)
+		if !errors.Is(err, ErrCommitUnknown) || unconfirmed.Generation != 0 {
+			t.Errorf("expected an unknown collection start, got generation %d and %v", unconfirmed.Generation, err)
+		}
+		if _, err := peer.CreateRuntimeTasks(ctx, taskBatch(project, testOwnerBearer, "while-collecting")); !errors.Is(err, ErrCollectionActive) {
+			t.Fatalf("runtime writes crossed the replacement collection fence: %v", err)
+		}
+		replay, err := peer.BeginTenantCollection(ctx, tenant, id, before)
+		if err != nil || faults.afterCommit != nil || replacement.Generation == 0 || !sameTenantCollection(replay, &replacement) {
+			t.Fatalf("reconciliation did not preserve the replacement fence: %v", err)
+		}
+		if err := peer.EndTenantCollection(ctx, replacement); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func (db *protectionReplyFixture) compareProtection(ctx context.Context, tenant string, before int64, after tenantProtectionState) (bool, error) {
 	if db.failBefore {
 		db.failBefore = false
 		return false, context.DeadlineExceeded
@@ -37,7 +124,7 @@ func TestLiveScyllaTenantReconcilesCutoverProtectionReplies(t *testing.T) {
 	project, _ := setupRuntimeFixture(t, writer)
 	ctx := t.Context()
 	tenant := project.Tenant
-	faults := &cutoverProtectionReplyFixture{cqlCatalog: catalog.cqlCatalog}
+	faults := &protectionReplyFixture{cqlCatalog: catalog.cqlCatalog}
 	writer.db = faults
 	waitForFixtureReplicaStop(t)
 

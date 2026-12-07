@@ -2,13 +2,83 @@ package repo
 
 import (
 	"agentflow/internal/domain"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 )
+
+func TestMySQLHubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked(t *testing.T) {
+	// given
+	s := openBotMySQL(t)
+	ctx := t.Context()
+	suffix := fmt.Sprint(time.Now().UnixNano())
+	bot := domain.NotificationBot{ID: "relay-" + suffix, ProjectID: "project-" + suffix,
+		BotID: "fixture-" + suffix, Enabled: true, SecretConfigured: true, Target: &domain.BotChat{ID: "fixture-recipient", Type: "group"}}
+	if err := s.SaveNotificationBot(bot, "fixture-secret"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.DeleteNotificationBot(bot.ID); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Error(err)
+		}
+	})
+	event := domain.HubEventNotice{Source: "fixture-hub", Project: "demo", Cursor: 1, Kind: "task_handoff", Status: "review"}
+	if _, err := s.QueueHubEventNotice(ctx, bot.ProjectID, bot.ID, event); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := s.HubEventNoticeReceipt(ctx, bot.ProjectID, bot.ID, event)
+	if err != nil || initial.Status != "pending" {
+		t.Fatalf("queue original review notification: %q (%v)", initial.Status, err)
+	}
+	lock := s.DB.WithContext(ctx).Begin()
+	if lock.Error != nil {
+		t.Fatal(lock.Error)
+	}
+	defer func() { _ = lock.Rollback().Error }()
+	var row notificationBotRow
+	if err := s.locking(lock).Take(&row, "id = ?", bot.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// when the relay retries its accepted event and tries different data for the same key
+	limited, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	replay, err := s.QueueHubEventNotice(limited, bot.ProjectID, bot.ID, event)
+	if err != nil || replay.ID != initial.ID || replay.Status != initial.Status || !replay.CreatedAt.Equal(initial.CreatedAt) {
+		t.Fatalf("accepted event replay under bot row lock: %q (%v)", replay.Status, err)
+	}
+	changed := event
+	changed.Kind, changed.Status = "lease_expired", "todo"
+	if _, err := s.QueueHubEventNotice(limited, bot.ProjectID, bot.ID, changed); !errors.Is(err, ErrHubNoticeConflict) {
+		t.Fatalf("changed event was not rejected: %v", err)
+	}
+
+	// then an unseen event still requires the bot lock to select its recipient
+	newEvent := event
+	newEvent.Cursor++
+	if _, err := s.QueueHubEventNotice(limited, bot.ProjectID, bot.ID, newEvent); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("new event bypassed the bot row lock: %v", err)
+	}
+	if err := lock.Rollback().Error; err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.NotificationDeliveries(bot.ProjectID)
+	if err != nil || len(items) != 1 || items[0].ID != initial.ID {
+		t.Fatalf("expected exactly the original queued delivery: %d (%v)", len(items), err)
+	}
+	if err := s.DeleteNotificationBot(bot.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.QueueHubEventNotice(ctx, bot.ProjectID, bot.ID, event); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("old receipt bypassed the deleted bot check: %v", err)
+	}
+}
 
 // Stage G statements on a real MySQL/MariaDB: push targets and their
 // verification, two-phase notification pushes, target switching, the

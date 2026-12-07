@@ -159,7 +159,23 @@ func (r *NotificationsRepo) QueueHubEventNotice(ctx context.Context, platformPro
 	if err != nil {
 		return delivery, err
 	}
-	err = r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	db := r.DB.WithContext(ctx)
+	// A committed receipt can be read while a target change holds the bot row.
+	// Require the bot and the delivery to belong to the same project snapshot.
+	botExists := db.Model(&notificationBotRow{}).Select("1").Where("id = ? AND project_id = ?", botID, platformProject)
+	err = db.Where("id = ? AND project_id = ? AND bot_id = ? AND source_type = ?",
+		deliveryID, platformProject, botID, domain.NotificationSourceHub).
+		Where("EXISTS (?)", botExists).Take(&delivery).Error
+	if err == nil {
+		if delivery.EventType != eventType {
+			return delivery, ErrHubNoticeConflict
+		}
+		return delivery, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return delivery, err
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
 		var row notificationBotRow
 		if err := r.locking(tx).First(&row, "id = ? AND project_id = ?", botID, platformProject).Error; err != nil {
 			return err

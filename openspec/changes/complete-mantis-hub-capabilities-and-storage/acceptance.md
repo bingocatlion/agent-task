@@ -8657,3 +8657,13 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 四轮均通过 500 ms 看板门槛，混合写入均超过 50 ms。候选的混合写入尾延迟改善没有重复出现，写冲突也没有下降，因此保留现行实现。第二台授权主机在 SSH 握手阶段超时，本轮数据限于同机拓扑。
 
 使用 `MANTIS_MONGO_CAPACITY_JOURNAL_MS=5`、`MANTIS_MONGO_CAPACITY_REPORT` 和 `e2e/mantis/mongodb-tls-fault.mjs` 复验。基线 Hub SHA-256 为 `5ca11ed87236de31866121375e7f49cafe4d35d17664694b5a118561c58a5c32`，候选 Hub SHA-256 为 `397f7fcdef4e873f52ed731845bb280c6086f068007ec4204ef4e71d4bdf70f1`，候选补丁 SHA-256 为 `8e157db997120e4dd7c3a717a9fe014fa90400ec20e655353ce1a146ba7bc08e`。
+
+## MySQL 机器人写锁下的 Hub 通知回执
+
+2026-12-07（北京时间）。本机隔离 MySQL 8.4.13 上先提交一条 Hub 待审核通知，再由另一事务锁定机器人配置。基线重放原事件在一秒预算内返回 `context deadline exceeded`。
+
+重放读取同一已提交视图中的机器人与原送达记录，核对平台项目、目标机器人、来源与原事件类型。同一事件取回原投递 ID、状态与时间，同键异参返回 `ErrHubNoticeConflict`。首次入队仍通过配置写锁选定目标。在锁持有期间新事件超时，数据库仅有原投递。删除机器人后重新提交旧事件，返回不存在。
+
+MySQL 的持锁回放用例和现有通知状态及接力用例通过 Go 竞态测试。持锁用例加入 GitHub Actions 通知中继的 MySQL 验收步骤。
+
+`e2e/mantis/postgres-schema.sh --notification-relay` 在空库 MySQL 8.4.13 与 PostgreSQL 16.15 TLS 下通过。SQLite、PostgreSQL 和 PostgreSQL Hub 加 MySQL 执行平台三个 HTTP 场景均在丢应答和错误回执后恢复同一条投递，受控钉钉通道各调用一次。使用该轮写入后的 MySQL 再执行持锁用例，通过与 CI 相同的顺序。`go vet`、含 `errcheck` 的变更行 lint、工作流 YAML 检查与六项 OpenSpec 严格校验通过。

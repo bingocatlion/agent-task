@@ -219,6 +219,7 @@
   - PostgreSQL 核对清单回执时保留当前凭证和 Owner 授权检查，对端项目行写锁不会阻塞原回执。SQLite 和 PostgreSQL 冻结源均复验原冲突与确认重放，拒绝新确认。见 [SQL 清单回执冻结与并发复验](acceptance.md#sql-清单回执冻结与并发复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
+  - MySQL 执行平台在机器人配置被其他事务锁定时，可只读重放已提交的 Hub 通知回执。同键异参拒绝，新事件等待配置锁，删除机器人后原入队请求不再返回回执。定向用例进入托管通知门禁。见 [MySQL 机器人写锁下的 Hub 通知回执](acceptance.md#mysql-机器人写锁下的-hub-通知回执)。
   - MongoDB Runner 成功回传一次发布审核事件，持锁期间重试可取回已保存的终态。提交应答丢失后，只读核对不会发出第二次提交。见 [MongoDB Runner 终态回传与写锁回执](acceptance.md#mongodb-runner-终态回传与写锁回执)。
   - MongoDB 读取已有回写回执时不增补项目事件。缺少原回执的请求仍等待写锁，已有确认只消耗一次待回写记录。见 [MongoDB 项目写锁下的清单回执](acceptance.md#mongodb-项目写锁下的清单回执)。
   - MongoDB Runner 自动预留对账确认原派发与出站记录，另一个调度器无法再预留一次。迟到的释放确认保留已接手的出站认领。见 [MongoDB Runner 出站回执只读恢复](acceptance.md#mongodb-runner-出站回执只读恢复)。

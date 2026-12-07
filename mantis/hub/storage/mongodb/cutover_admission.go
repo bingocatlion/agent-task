@@ -131,6 +131,7 @@ func runTenantMutationWithReceipt[T any](ctx context.Context, s *Store, scope pr
 
 // runTenantMutationWithContendedReceipt checks the original receipt once if a
 // transient conflict aborts the write attempt. A new request keeps the ordinary retry path.
+// Recovery should report LEASE_LOST only after it finds a receipt for the original lease.
 func runTenantMutationWithContendedReceipt[T any](ctx context.Context, s *Store, scope projectID, requestID string,
 	apply func(context.Context, bool) (T, error),
 ) (T, error) {
@@ -148,7 +149,7 @@ func runTenantMutationWithContendedReceipt[T any](ctx context.Context, s *Store,
 		var rejected *storage.TaskClaimError
 		if errors.As(readErr, &rejected) {
 			switch rejected.Code {
-			case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+			case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST":
 				return prior, false, rejected
 			}
 		}

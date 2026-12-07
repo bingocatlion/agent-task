@@ -46,6 +46,7 @@
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
+  - MongoDB 在项目写锁期间按原请求恢复有效租约或原空队列结果。新租约代次出现后，旧回执返回 `LEASE_LOST`，同键改参仍返回 `CONFLICT`。见 [MongoDB 项目写锁下的领单回执](acceptance.md#mongodb-项目写锁下的领单回执)。
   - MongoDB Runner 终态回传在写锁下按原运行和证据摘要只读恢复。重放更改后的证据返回冲突。进行中回传继续核对本次提交的标记。见 [MongoDB Runner 终态回传与写锁回执](acceptance.md#mongodb-runner-终态回传与写锁回执)。
   - MongoDB `tasks.md` 回写可在项目写锁下按原确认 ID 恢复确认与冲突两类回执，继续检查输入摘要和当前 Owner 权限。见 [MongoDB 项目写锁下的清单回执](acceptance.md#mongodb-项目写锁下的清单回执)。
   - MongoDB 在自动预留、出站认领和出站释放的提交应答丢失后，以只读快照核对原结果。项目写锁持有时仍可恢复原认领。见 [MongoDB Runner 出站回执只读恢复](acceptance.md#mongodb-runner-出站回执只读恢复)。

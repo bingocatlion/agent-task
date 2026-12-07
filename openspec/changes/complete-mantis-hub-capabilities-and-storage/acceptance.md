@@ -8677,3 +8677,13 @@ MySQL 的持锁回放用例和现有通知状态及接力用例通过 Go 竞态�
 SQLite、PostgreSQL 16.15 TLS 和 PostgreSQL Hub 搭配 MySQL 8.4.13 执行平台的三个真实 HTTP 场景通过。两条实际 CLI 进程争用同一水位文件时，只有原进程提交。丢失原回执并退出后，替代进程恢复原投递。归档后恢复到初始游标再次运行中继，仍查询到相同投递 ID 和归档状态，受控钉钉通道每个场景各发送一次。复验使用 `e2e/mantis/postgres-schema.sh --notification-relay`。
 
 CLI、图谱存储和四个数据库适配器通过相关 Go 竞态回归。文件锁模块在 Linux 和 Windows x64 交叉编译通过，实测进程竞争在 macOS 执行。`go vet`、变更行 lint 和六项 OpenSpec 严格校验通过。
+
+## MongoDB 项目写锁下的领单回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS，两个独立连接池。基线在另一连接锁定租户写入记录和项目记录时，原有效租约、原空队列和旧租约重放均在一秒内返回 `STORAGE_UNAVAILABLE`。
+
+写入竞争中止后，Hub 按原请求 ID 和输入摘要查询只读快照，并复核当前凭证和租约。原有效租约及空队列在写锁下均恢复，后来入队的匹配任务不会被原空队列请求领取。更改同键请求的任务返回 `CONFLICT`，新请求仍等待项目写锁。释放后产生更高租约代次，旧请求返回 `LEASE_LOST`，新代次仍能重放原回执。回放不推进项目游标，只有释放及新领单各发布一条事件。
+
+真库对账套件通过 148 个子项。强制终止主节点并重选后，两个 Hub 的存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `c4834e12a916e382bf69fa541a2ee632e80463eb5d7f6d82f723671563d56a7c`。可用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 和 `e2e/mantis/mongodb-tls-fault.mjs` 复验。MongoDB 存储与 Hub CLI 竞态测试、`go vet`、变更行 lint 和 OpenSpec 严格校验通过。
+
+同一构建在独立的标准容量夹具中切主后完成 1,280 笔混合写入，混合写入 p95 为 113.1 ms，指定领单 p95 为 146.6 ms。两个看板的首屏 p95 为 169 和 167 ms，并通过翻页和全量搜索。测试设置 `MANTIS_MONGO_CAPACITY_JOURNAL_MS=5` 且核对多数派日志确认。该轮用于确认当前构建的容量状态，50 ms 写入门槛仍待验收。

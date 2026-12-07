@@ -4,13 +4,18 @@
 package mongodb
 
 import (
+	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
 
 func verifyMongoLeaseReviewReceipts(t *testing.T, writer, peer *Store) {
+	t.Run("claim replays only the original result while project writes are locked", func(t *testing.T) {
+		verifyMongoContendedClaimReceipts(t, writer, peer)
+	})
 	t.Run("claim restores the still active original lease", func(t *testing.T) {
 		key, rows, credential := mongoWorkerWriteFixture(t, writer, "claim-recover")
 		before := mongoPlanControlCursor(t, peer, key)
@@ -150,4 +155,89 @@ func verifyMongoLeaseReviewReceipts(t *testing.T, writer, peer *Store) {
 		}
 		assertMongoWorkerEventDelta(t, peer, lease.ProjectKey, before, 3)
 	})
+}
+
+func verifyMongoContendedClaimReceipts(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	key, rows, credential := mongoWorkerWriteFixture(t, writer, "claim-contention")
+	in := storage.TaskClaimCommand{ProjectKey: key, TaskID: rows[0].ID, Credential: credential, RequestID: "claim-original"}
+	original, err := writer.Claim(ctx, in)
+	if err != nil || original == nil {
+		t.Fatalf("create the original lease: %v", err)
+	}
+	empty := storage.TaskClaimCommand{ProjectKey: key, Credential: credential, RequestID: "claim-empty", Labels: []string{"later-candidate"}}
+	if got, err := writer.Claim(ctx, empty); err != nil || got != nil {
+		t.Fatalf("record empty queue result: %v", err)
+	}
+	batch := reconciliationBatch(key, "create-candidate", reconciliationOwner, "Later task")
+	batch.Drafts[0].Labels = append(batch.Drafts[0].Labels, "later-candidate")
+	fingerprintReconciliationBatch(t, &batch)
+	if _, err := peer.CreateRuntimeTasks(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	before := mongoPlanControlCursor(t, peer, key)
+	lockProject := func(t *testing.T) func() {
+		return lockMongoReceiptMutation(t, writer, func(tx context.Context) error {
+			if err := writer.admitTenantWrite(tx, tenantWriteLane(keyForProject(key))); err != nil {
+				return err
+			}
+			_, err := writer.loadLeaseProject(tx, key, false)
+			return err
+		})
+	}
+	t.Run("active lease and empty queue stay fixed", func(t *testing.T) {
+		defer lockProject(t)()
+		for _, scenario := range []struct {
+			in   storage.TaskClaimCommand
+			want *storage.TaskLease
+		}{{in, original}, {empty, nil}} {
+			limited, cancel := context.WithTimeout(ctx, time.Second)
+			got, err := peer.Claim(limited, scenario.in)
+			cancel()
+			if err != nil || !reflect.DeepEqual(got, scenario.want) {
+				t.Errorf("%s: original claim response was not recovered under lock: %v", scenario.in.RequestID, err)
+			}
+		}
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		changed := in
+		changed.TaskID = rows[1].ID
+		_, err := peer.Claim(limited, changed)
+		assertClaimFault(t, err, "CONFLICT")
+		changed.RequestID = "new-claim"
+		got, err := peer.Claim(limited, changed)
+		assertClaimFault(t, err, "STORAGE_UNAVAILABLE")
+		if got != nil {
+			t.Fatal("a new request acquired a lease while the project was locked")
+		}
+	})
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
+	lease := storage.ActiveTaskLease{TaskAccess: storage.TaskAccess{ProjectKey: key, TaskID: in.TaskID, Credential: credential},
+		ClaimToken: original.Token, LeaseGeneration: original.LeaseGeneration}
+	if _, err := peer.ReleaseRuntimeTask(ctx, storage.RuntimeTaskRelease{ActiveTaskLease: lease,
+		Reason: "Release the original lease", RequestID: "claim-release", InputSHA256: digestCredential("claim-release")}); err != nil {
+		t.Fatal(err)
+	}
+	next := in
+	next.RequestID = "claim-successor"
+	successor, err := peer.Claim(ctx, next)
+	if err != nil || successor == nil || successor.LeaseGeneration <= original.LeaseGeneration {
+		t.Fatalf("issue a successor lease: %v", err)
+	}
+	t.Run("a later lease generation invalidates the old receipt", func(t *testing.T) {
+		defer lockProject(t)()
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		got, err := peer.Claim(limited, in)
+		assertClaimFault(t, err, "LEASE_LOST")
+		if got != nil {
+			t.Fatal("replay returned the retired lease")
+		}
+		got, err = peer.Claim(limited, next)
+		if err != nil || !reflect.DeepEqual(got, successor) {
+			t.Fatalf("old replay changed the successor lease: %v", err)
+		}
+	})
+	assertMongoWorkerEventDelta(t, peer, key, before, 2)
 }

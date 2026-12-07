@@ -178,14 +178,16 @@ func (s *Store) RecordWriteback(ctx context.Context, in storage.TaskWritebackRep
 		record := storage.TaskWritebackRecord{Report: in, Receipt: receipt}
 		return receipt, saveTaskResultReceipt(ctx, s, receiptKey, fingerprint, record)
 	})
-	var uncertain *storage.TaskClaimError
-	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+	var rejected *storage.TaskClaimError
+	if !errors.As(err, &rejected) || ctx.Err() != nil ||
+		(rejected.Code != "COMMIT_UNKNOWN" && rejected.Code != "STORAGE_FROZEN") {
 		return out, err
 	}
 
-	// This snapshot reads the existing authority and receipt without entering
-	// the tenant's mutation lane or reapplying checklist writes.
-	recovered, readErr := runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (storage.TaskWritebackReceipt, error) {
+	// A tenant can freeze after committing a report whose reply was lost.
+	// Read the existing receipt under current authority without taking write fences.
+	snapshot := context.WithValue(ctx, mongoReceiptRecovery{}, true)
+	recovered, readErr := runTransaction(snapshot, s.db.Client(), "", func(ctx context.Context) (storage.TaskWritebackReceipt, error) {
 		if _, _, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.Credential); err != nil {
 			return empty, err
 		}
@@ -194,7 +196,7 @@ func (s *Store) RecordWriteback(ctx context.Context, in storage.TaskWritebackRep
 			return empty, err
 		}
 		if !found {
-			return empty, uncertain
+			return empty, rejected
 		}
 		return prior.Receipt, nil
 	})
@@ -208,7 +210,7 @@ func (s *Store) RecordWriteback(ctx context.Context, in storage.TaskWritebackRep
 			return empty, denied
 		}
 	}
-	return empty, uncertain
+	return empty, rejected
 }
 
 // matchWritebackReport reads all tasks and intents in two queries under the fenced snapshot.

@@ -8065,6 +8065,21 @@ PostgreSQL 真库验收分为 `--go-only` 与 `--cli-only`，使用独立的临�
 
 真实 CQL 两会话用例让另一项目先提交并推进提交头。建单重试发布原任务 ID，复用原不可变任务节点，第二个会话可按原键取回同一任务。用例已加入 `bash e2e/mantis/scylladb-team-atomicity.sh --protection-receipts` 的健康集群场景。
 
+## MongoDB 停写后的清单回执
+
+2026-12-07（北京时间）。使用 MongoDB 8.0.32、BSON 030、同机三成员 TLS 和两个独立客户端。原实现已持久化清单确认，租户停写后按原确认 ID 重试返回 `STORAGE_FROZEN`。修改后从新快照核对当前 Owner 和原报告摘要。
+
+| 场景 | 真库结果 |
+| --- | --- |
+| 停写后取回原确认和原冲突 | 返回首次记录的时间、结果及文件摘要。 |
+| 同 ID 修改文件摘要，新建确认 ID | 分别返回 `CONFLICT` 和 `STORAGE_FROZEN`。 |
+| 普通 Agent 重放原确认 | 返回 `FORBIDDEN`。 |
+| 核对项目 BSON 及写入栅栏 | 项目文档字节和栅栏版本保持一致。原冲突和确认各保留一条事件。 |
+
+`TestMongoLiveReconciliation/writeback_recovers_its_committed_proof` 复现提交前失败、提交应答丢失和停写。 [MongoDB 真库用例](../../../mantis/hub/storage/mongodb/reconciliation_integration_test.go)
+
+使用 `bash e2e/mantis/postgres-schema.sh --mongodb-stage MONGOD HUB_BINARY` 启动原生 PostgreSQL 及 MongoDB。原 Hub 写入确认和冲突后冻结源租户，从第二个 Hub 和重启后的 Hub 请求原 HTTP 路由。另一个清单的待回写项与源库冻结状态保持一致。 [双 Hub HTTP 验收](../../../e2e/mantis/mongodb-tls-fault.mjs)
+
 ## ScyllaDB 建单保护切换复验
 
 2026-12-07（北京时间）。以 `b46811bc` 的生产路径运行隔离的分段计时构建。ScyllaDB 2025.1.17、CQL 004、同机三成员 TLS、RF3，两个独立 Hub。20 个 Agent 的 80 笔建单全部确认、持久化并跨 Hub 重放。22 个建单批次共尝试 42 次，其中 14 次在暂存前发现头已前进，6 次失去最终条件提交。该轮未观测到预读头过时。按批计算的排队 p95 为 389.06 ms，保护登记为 69.21 ms，释放保护为 56.43 ms。该轮 HTTP p95 为 465.72 ms。批次和 HTTP 分位数分别统计。

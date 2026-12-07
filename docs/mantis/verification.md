@@ -711,6 +711,8 @@ SQLite → PostgreSQL 新目标和旧暂存目标均保留 5 条原回执。独�
 
 新目标与旧暂存目标均保存同一确认 ID 在两个变更的成功和冲突回执。独立可写副本重放原请求并复验 403、409。实际 CLI 在临时 Git 工作区只更新 1 项获批复选框，保留换行格式和未获批项，清空对应待回写队列。 [真库结果与复现命令](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#跨库回写确认与冲突)
 
+MongoDB 源租户在迁移停写后仍可对账原确认和冲突。三成员 TLS 复验当前 Owner、同键异参及拒绝新写入。对账后的项目文档与写入栅栏同停写后的原记录一致。 [真库验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-停写后的清单回执)
+
 ### 跨库规则集发布与工作区同步
 
 新目标和旧暂存目标均导入规则文件版本、发布、项目及仓库固定绑定、覆盖和委托。REST 与 MCP 对照原规则正文、摘要和文件。可写副本重放原发布和同步回执，授权 Agent 续写草稿版本 3。 [真库结果与复现命令](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#跨库规则集发布与工作区同步)

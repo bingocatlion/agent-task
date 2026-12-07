@@ -238,6 +238,18 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const projects = await api(url, '/projects', owner)
     assert.ok(projects.some(candidate => candidate.id === project))
   }
+  if (writebackConfirm) {
+    const before = await api(first, pendingPath, owner)
+    assert.deepEqual(await api(second, '/openspec/ack', owner, writebackConfirm), originalConfirm)
+    assert.deepEqual(await api(restarted, '/openspec/conflict', owner, writebackConflict), originalConflict)
+    const changed = {...writebackConfirm, file_sha256: writebackConflict.file_sha256}
+    assert.equal((await api(second, '/openspec/ack', owner, changed, 409)).code, 'CONFLICT')
+    assert.equal((await api(restarted, '/openspec/ack', owner, {...changed, confirmation_id: 'new-frozen-confirmation'}, 409)).code, 'STORAGE_FROZEN')
+    assert.equal((await api(second, '/openspec/ack', agent.token, writebackConfirm, 403)).code, 'FORBIDDEN')
+    assert.deepEqual(await api(first, pendingPath, owner), before)
+    assert.deepEqual(freeze('status'), frozen)
+    console.log('Frozen MongoDB source replayed the exact checklist receipts across Hub processes while rejecting fresh writes')
+  }
 
   const backup = join(work, 'frozen-source-backup')
   const key = join(work, 'frozen-source-key.json')

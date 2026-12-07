@@ -824,7 +824,13 @@ func concurrentReconciliationChanges(first, second func() error) (error, error) 
 func verifyMongoWritebackReconciliation(t *testing.T, writer, peer *Store) {
 	t.Helper()
 	ctx := t.Context()
-	project := reconciliationProject(t, writer, "writeback-proof")
+	project := storage.ProjectKey{Tenant: "writeback-reconciliation", Project: "writeback-proof"}
+	if err := writer.BootstrapRuntimeOwner(ctx, project.Tenant, reconciliationOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.CreateRuntimeProject(ctx, project, reconciliationOwner, "done"); err != nil {
+		t.Fatal(err)
+	}
 	worker := createReconciliationAgent(t, writer, project, "author")
 	binding, err := writer.LinkRuntimeRepository(ctx, project, reconciliationOwner, storage.RuntimeRepository{
 		ID: "repo-1", Project: project.Project, Remote: "github.com/example/sample", OpenSpecRoot: "openspec",
@@ -925,6 +931,53 @@ func verifyMongoWritebackReconciliation(t *testing.T, writer, peer *Store) {
 		t.Fatalf("expected one event for each committed proof: confirmed=%d conflict=%d", synced, mismatched)
 	}
 	t.Log("MongoDB recovered original writeback proofs after majority commit, preserved rejected outbox work and replayed two events once")
+
+	if _, err := peer.BeginTenantWriteFreeze(ctx, project.Tenant, reconciliationOwner, "freeze-writeback", 1); err != nil {
+		t.Fatal(err)
+	}
+	confirm.FileSHA256 = originalConfirmation.FileSHA256
+	laneID := tenantWriteLane(keyForProject(project))
+	laneBefore, found, err := peer.readTenantWriteLane(ctx, laneID)
+	if err != nil || !found || laneBefore.Phase != tenantWriteFrozen {
+		t.Fatalf("writeback fixture did not freeze: %+v (%v)", laneBefore, err)
+	}
+	projectFilter := bson.D{{Key: "_id", Value: keyForProject(project)}}
+	projectBefore, err := peer.db.Collection(projectCollection).FindOne(ctx, projectFilter).Raw()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, in := range []storage.TaskWritebackReport{confirm, conflict} {
+		replayed, err := peer.RecordWriteback(ctx, in)
+		original := originalConfirmation
+		if in.Outcome == "conflict" {
+			original = originalConflict
+		}
+		if err != nil || replayed != original {
+			t.Fatalf("frozen MongoDB did not replay its original %s receipt: %+v (%v)", in.Outcome, replayed, err)
+		}
+	}
+	changed := confirm
+	changed.FileSHA256 = digestCredential("different file after freeze")
+	_, err = peer.RecordWriteback(ctx, changed)
+	assertClaimFault(t, err, "CONFLICT")
+	changed.ConfirmationID = "missing-receipt"
+	_, err = peer.RecordWriteback(ctx, changed)
+	assertClaimFault(t, err, "STORAGE_FROZEN")
+	changed = confirm
+	changed.Credential = worker
+	_, err = peer.RecordWriteback(ctx, changed)
+	assertClaimFault(t, err, "FORBIDDEN")
+
+	laneAfter, _, err := writer.readTenantWriteLane(ctx, laneID)
+	if err != nil || laneAfter != laneBefore {
+		t.Fatalf("readback rewrote the frozen admission lane: %+v (%v)", laneAfter, err)
+	}
+	projectAfter, err := writer.db.Collection(projectCollection).FindOne(ctx, projectFilter).Raw()
+	if err != nil || !reflect.DeepEqual(projectAfter, projectBefore) {
+		t.Fatalf("readback rewrote the frozen project document: %v", err)
+	}
+	t.Log("Frozen MongoDB replayed confirmed and conflict receipts without advancing the project or write admission")
 }
 
 func reconciliationProject(t *testing.T, store *Store, project string) storage.ProjectKey {

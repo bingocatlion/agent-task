@@ -16,6 +16,9 @@ func verifyMongoRunnerReadback(t *testing.T, writer, peer *Store) {
 	t.Run("Runner receipts under a write lock preserve the disabled target and original dispatch", func(t *testing.T) {
 		verifyMongoLockedRunnerReceipts(t, writer, peer)
 	})
+	t.Run("Runner control receipts under a write lock preserve the next attempt in review", func(t *testing.T) {
+		verifyMongoLockedRunnerControls(t, writer, peer)
+	})
 	t.Run("binding recovery leaves the newer binding active", func(t *testing.T) {
 		ctx := t.Context()
 		key, task, credential := mongoRunnerCommandFixture(t, writer, "binding-readback")
@@ -211,27 +214,14 @@ func verifyMongoRunnerReadback(t *testing.T, writer, peer *Store) {
 func verifyMongoLockedRunnerReceipts(t *testing.T, writer, peer *Store) {
 	t.Helper()
 	ctx := t.Context()
-	key := storage.ProjectKey{Tenant: "runner-lock-receipts", Project: "runner-lock-receipts"}
-	if err := writer.BootstrapRuntimeOwner(ctx, key.Tenant, reconciliationOwner); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writer.CreateRuntimeProject(ctx, key, reconciliationOwner, "done"); err != nil {
-		t.Fatal(err)
-	}
-	credential := createReconciliationAgent(t, writer, key, key.Project)
-	batch := reconciliationBatch(key, "runner-task", reconciliationOwner, "Verify Runner replay under contention")
-	fingerprintReconciliationBatch(t, &batch)
-	tasks, err := writer.CreateRuntimeTasks(ctx, batch)
-	if err != nil || len(tasks) != 1 {
-		t.Fatalf("seed the Runner task: %+v (%v)", tasks, err)
-	}
+	key, task, credential := mongoIsolatedRunnerCommandFixture(t, writer, "runner-lock-receipts")
 	bindingInput := mongoRunnerBindingInput(key)
 	binding := putMongoRunnerFixtureBinding(t, writer, key)
 	policyInput := storage.AutoDispatchPolicy{Project: key.Project, BindingID: binding.ID, AgentID: key.Project, Enabled: true, RequestID: "locked-policy"}
 	if _, err := writer.PutRunnerAutoPolicy(ctx, key, reconciliationOwner, policyInput); err != nil {
 		t.Fatal(err)
 	}
-	reservation := mongoRunnerReservation(key, tasks[0].ID, credential, binding, "locked-reservation")
+	reservation := mongoRunnerReservation(key, task, credential, binding, "locked-reservation")
 	ref, first := reserveMongoRunnerCommand(t, writer, reservation)
 	if _, err := peer.PutRunnerAutoPolicy(ctx, key, reconciliationOwner, storage.AutoDispatchPolicy{RequestID: "locked-disable-policy"}); err != nil {
 		t.Fatal(err)
@@ -299,9 +289,120 @@ func verifyMongoLockedRunnerReceipts(t *testing.T, writer, peer *Store) {
 	assertMongoWorkerEventDelta(t, peer, key, before, 0)
 }
 
+func verifyMongoLockedRunnerControls(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	key, task, credential := mongoIsolatedRunnerCommandFixture(t, writer, "runner-lock-controls")
+	binding := putMongoRunnerFixtureBinding(t, writer, key)
+	ref, original := reserveMongoRunnerCommand(t, writer, mongoRunnerReservation(key, task, credential, binding, "control-attempt-first"))
+	work := claimMongoRunnerCommand(t, peer, ref, binding)
+	cancel := storage.RunnerControlCommand{Project: key.Project, RequestID: ref.RequestID, Action: "cancel", ControlRequestID: "locked-cancel"}
+	if _, found, err := peer.ReadRunnerControlReceipt(ctx, key.Tenant, reconciliationOwner, cancel); err != nil || found {
+		t.Fatalf("expected no cancellation receipt before the competing commit: found=%t (%v)", found, err)
+	}
+	intent, err := writer.RequestRunnerCancellationWithReceipt(ctx, key.Tenant, reconciliationOwner, binding.BaseURL, cancel)
+	if err != nil || !intent.CancelRequested || intent.Terminal() {
+		t.Fatalf("seed Runner cancellation intent: %+v (%v)", intent, err)
+	}
+	rotated, err := peer.RotateRuntimeAgent(ctx, storage.RuntimeCredentialChange{Tenant: key.Tenant, Project: key.Project, AgentID: key.Project,
+		OwnerCredential: reconciliationOwner, NewCredential: "locked-runner-control-replacement", Lifetime: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := finishMongoRunnerCommand(t, peer, ref, work.ClaimID, "locked-control-first-run", "cancelled")
+	if !settled.ReleasePending {
+		t.Fatal("first dispatch should retain its occupancy until the Owner releases it")
+	}
+	release := storage.RunnerControlCommand{Project: key.Project, RequestID: ref.RequestID, Action: "release", ControlRequestID: "locked-release"}
+	released, err := writer.ApplySettledRunnerControlWithReceipt(ctx, key.Tenant, reconciliationOwner, release, settled)
+	if err != nil || released.ReleasePending {
+		t.Fatalf("seed Runner release: %+v (%v)", released, err)
+	}
+	retry := storage.RunnerControlCommand{Project: key.Project, RequestID: ref.RequestID, Action: "retry", ControlRequestID: "locked-retry"}
+	retried, err := writer.ApplySettledRunnerControlWithReceipt(ctx, key.Tenant, reconciliationOwner, retry, released)
+	if err != nil || retried.Key != original.Key || retried.ReleasePending {
+		t.Fatalf("seed Runner retry: %+v (%v)", retried, err)
+	}
+	nextRef, next := reserveMongoRunnerCommand(t, peer, mongoRunnerReservation(key, task, rotated.Token, binding, "control-attempt-second"))
+	if next.Attempt != 2 || next.Key == original.Key {
+		t.Fatalf("second reservation did not get an independent attempt: %+v", next)
+	}
+	newWork := claimMongoRunnerCommand(t, writer, nextRef, binding)
+	finishMongoRunnerCommand(t, peer, nextRef, newWork.ClaimID, "locked-control-second-run", "succeeded")
+	before := mongoPlanControlCursor(t, writer, key)
+	unlock := lockMongoReceiptMutation(t, writer, func(tx context.Context) error {
+		if err := writer.admitTenantWrite(tx, tenantWriteLane(keyForProject(key))); err != nil {
+			return err
+		}
+		_, err := writer.loadLeaseProject(tx, key, false)
+		return err
+	})
+	t.Run("read-only inspection before release or retry", func(t *testing.T) {
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		out, err := peer.BeginRunnerControl(limited, ref, reconciliationOwner, binding.BaseURL, false)
+		if err != nil || out.Key != original.Key || out.Status != "cancelled" || out.Attempt != 1 || out.ReleasePending {
+			t.Fatalf("Runner inspection under write lock: %+v (%v)", out, err)
+		}
+	})
+	for _, test := range []struct {
+		input storage.RunnerControlCommand
+		want  storage.Dispatch
+	}{{cancel, intent}, {release, released}, {retry, retried}} {
+		t.Run(test.input.Action, func(t *testing.T) {
+			limited, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			replay := func(token string, input storage.RunnerControlCommand) (storage.Dispatch, error) {
+				if input.Action == "cancel" {
+					return peer.RequestRunnerCancellationWithReceipt(limited, key.Tenant, token, binding.BaseURL, input)
+				}
+				return peer.ApplySettledRunnerControlWithReceipt(limited, key.Tenant, token, input, released)
+			}
+			out, err := replay(reconciliationOwner, test.input)
+			if err != nil || out.Key != test.want.Key || out.Attempt != test.want.Attempt || out.Status != test.want.Status ||
+				out.CancelRequested != test.want.CancelRequested || out.ReleasePending != test.want.ReleasePending {
+				t.Fatalf("Runner %s replay under write lock: %+v (%v)", test.input.Action, out, err)
+			}
+			prior, found, err := peer.ReadRunnerControlReceipt(limited, key.Tenant, reconciliationOwner, test.input)
+			if err != nil || !found || prior.Key != out.Key || prior.Status != out.Status {
+				t.Fatalf("control receipt lookup disagrees with replay: %+v (%v)", prior, err)
+			}
+			_, err = replay(rotated.Token, test.input)
+			assertClaimFault(t, err, "FORBIDDEN")
+			changed := test.input
+			changed.RequestID = nextRef.RequestID
+			_, err = replay(reconciliationOwner, changed)
+			assertClaimFault(t, err, "CONFLICT")
+		})
+	}
+	unlock()
+	current, err := peer.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: task, Credential: reconciliationOwner})
+	if err != nil || current.Status != "review" || current.Attempt != 2 || current.Revision != 1 {
+		t.Fatalf("control replay changed the second attempt's review: %+v (%v)", current, err)
+	}
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
+}
+
+func mongoIsolatedRunnerCommandFixture(t *testing.T, store *Store, label string) (storage.ProjectKey, string, string) {
+	t.Helper()
+	key := storage.ProjectKey{Tenant: label, Project: label}
+	if err := store.BootstrapRuntimeOwner(t.Context(), key.Tenant, reconciliationOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateRuntimeProject(t.Context(), key, reconciliationOwner, "done"); err != nil {
+		t.Fatal(err)
+	}
+	return seedMongoRunnerCommandTask(t, store, key, label)
+}
+
 func mongoRunnerCommandFixture(t *testing.T, store *Store, label string) (storage.ProjectKey, string, string) {
 	t.Helper()
 	key := reconciliationProject(t, store, label)
+	return seedMongoRunnerCommandTask(t, store, key, label)
+}
+
+func seedMongoRunnerCommandTask(t *testing.T, store *Store, key storage.ProjectKey, label string) (storage.ProjectKey, string, string) {
+	t.Helper()
 	credential := createReconciliationAgent(t, store, key, label)
 	batch := reconciliationBatch(key, "runner-task", reconciliationOwner, "Verify a Runner receipt")
 	fingerprintReconciliationBatch(t, &batch)

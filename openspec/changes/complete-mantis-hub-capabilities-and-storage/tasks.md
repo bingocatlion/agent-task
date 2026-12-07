@@ -44,6 +44,7 @@
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
+  - MongoDB Runner 取消、释放及重试在写事务竞争后可回读原请求。释放和重试前的派发状态查询使用只读快照。同键更换派发返回冲突，普通 Agent 无法重放 Owner 的控制请求。见 [MongoDB Runner 控制回执与新尝试](acceptance.md#mongodb-runner-控制回执与新尝试)。
   - MongoDB Runner 绑定、自动派发策略和手动派发预留在写事务竞争后可查询已提交回执。改参返回冲突，无权限的 Agent 不能回读 Owner 绑定。见 [MongoDB Runner 预留与配置回执](acceptance.md#mongodb-runner-预留与配置回执)。
   - MongoDB 规则发布和工作区同步确认遇到写入竞争时，在中止写事务后只读对账。旧请求取回原版本，异参返回冲突，无效凭证被拒绝。见 [MongoDB 规则发布及同步回执](acceptance.md#mongodb-规则发布及同步回执)。
   - MongoDB 的规则集创建、草稿编辑、授权与撤权和旧式规则发布可在租户写锁持有时只读回放。重复请求按原输入匹配，草稿回放继续复核当前委托、凭证和通道。见 [MongoDB 规则目录和授权回执](acceptance.md#mongodb-规则目录和授权回执)。
@@ -213,6 +214,7 @@
   - PostgreSQL 核对清单回执时保留当前凭证和 Owner 授权检查，对端项目行写锁不会阻塞原回执。SQLite 和 PostgreSQL 冻结源均复验原冲突与确认重放，拒绝新确认。见 [SQL 清单回执冻结与并发复验](acceptance.md#sql-清单回执冻结与并发复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
+  - MongoDB Runner 重放第一轮取消、释放和重试的回执后，第二轮成功的任务仍待审，尝试、审核版本和项目事件游标保持不变。见 [MongoDB Runner 控制回执与新尝试](acceptance.md#mongodb-runner-控制回执与新尝试)。
   - MongoDB Runner 回放保留新版禁用绑定与已关闭的自动派发策略。手动派发回放返回原派发键、尝试和目标版本，待派发队列保持单条原记录，项目事件游标不变。见 [MongoDB Runner 预留与配置回执](acceptance.md#mongodb-runner-预留与配置回执)。
   - MongoDB 规则发布和同步确认的回放保留较新的发布、安装版本与项目游标。同步回放不渲染当前工作区，新确认仍受项目写锁约束。见 [MongoDB 规则发布及同步回执](acceptance.md#mongodb-规则发布及同步回执)。
   - MongoDB 规则目录和授权回放保留后续 Owner 草稿、最新旧式规则及撤权状态。回放不推进项目事件游标，撤销草稿委托后不再返回原草稿。见 [MongoDB 规则目录和授权回执](acceptance.md#mongodb-规则目录和授权回执)。

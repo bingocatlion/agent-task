@@ -28,20 +28,21 @@ func (s *Store) beginRunnerControl(ctx context.Context, ref storage.RunnerDispat
 	if !validRunnerRef(ref) || !validRunnerEndpoint(platform) {
 		return empty, fault("VALIDATION", "Supply a valid Runner dispatch and platform.")
 	}
-	return runCredentialMutation(ctx, s, keyForProject(ref.ProjectKey), in.ControlRequestID, ref.RequestID, func(ctx context.Context) (storage.Dispatch, error) {
+	apply := func(ctx context.Context) (storage.Dispatch, error) {
 		owner, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
 		}
+		if !cancel {
+			row, err := s.requireRunnerControlTarget(ctx, ref, platform)
+			return row.Value, err
+		}
 		return in.Record(ctx, credentialReceipts{s, ref.Tenant}, func() (storage.Dispatch, error) {
-			row, err := s.requireRunnerDispatch(ctx, runnerRefID(ref))
+			row, err := s.requireRunnerControlTarget(ctx, ref, platform)
 			if err != nil {
 				return empty, err
 			}
-			if row.Value.Target.BaseURL != platform {
-				return empty, fault("CONFLICT", "The saved dispatch binding does not match the configured platform.")
-			}
-			if !cancel || row.Value.Terminal() || row.Value.CancelRequested {
+			if row.Value.Terminal() || row.Value.CancelRequested {
 				return row.Value, nil
 			}
 			row.Value.CancelRequested = true
@@ -50,6 +51,33 @@ func (s *Store) beginRunnerControl(ctx context.Context, ref storage.RunnerDispat
 			}
 			return row.Value, s.appendLeaseEvent(ctx, &project, row.Value.TaskID, owner.ID, "dispatch_cancel_requested", row.Value.Status)
 		})
+	}
+	if !cancel {
+		return runReceiptSnapshot(ctx, s.db.Client(), apply)
+	}
+	return s.runRunnerControlMutation(ctx, ref, in.ControlRequestID, apply)
+}
+
+func (s *Store) requireRunnerControlTarget(ctx context.Context, ref storage.RunnerDispatchRef, platform string) (runnerDispatch, error) {
+	row, err := s.requireRunnerDispatch(ctx, runnerRefID(ref))
+	if err != nil {
+		return runnerDispatch{}, err
+	}
+	if row.Value.Target.BaseURL != platform {
+		return runnerDispatch{}, fault("CONFLICT", "The saved dispatch binding does not match the configured platform.")
+	}
+	return row, nil
+}
+
+func (s *Store) runRunnerControlMutation(ctx context.Context, ref storage.RunnerDispatchRef, requestID string,
+	apply func(context.Context) (storage.Dispatch, error),
+) (storage.Dispatch, error) {
+	scope := keyForProject(ref.ProjectKey)
+	if requestID == "" {
+		return runTenantMutation(ctx, s, scope, ref.RequestID, apply)
+	}
+	return runTenantMutationWithContendedReceipt(ctx, s, scope, requestID, func(ctx context.Context, _ bool) (storage.Dispatch, error) {
+		return apply(ctx)
 	})
 }
 
@@ -89,7 +117,7 @@ func (s *Store) ApplySettledRunnerControlWithReceipt(ctx context.Context, tenant
 	if !validRunnerRef(ref) || (action != "release" && action != "retry") {
 		return empty, fault("VALIDATION", "Supply a valid dispatch and release or retry action.")
 	}
-	return runCredentialMutation(ctx, s, keyForProject(ref.ProjectKey), in.ControlRequestID, ref.RequestID, func(ctx context.Context) (storage.Dispatch, error) {
+	return s.runRunnerControlMutation(ctx, ref, in.ControlRequestID, func(ctx context.Context) (storage.Dispatch, error) {
 		owner, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err

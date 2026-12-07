@@ -8602,3 +8602,11 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 可重试的写冲突中止后，三条路径查询已提交回执。只读查询仍复核当前 Owner 或 Agent 权限。改参返回 `CONFLICT`，Agent 回读 Owner 绑定返回 `FORBIDDEN`。旧配置回执保持当时的响应，现行自动派发仍关闭，版本 2 的绑定仍禁用。手动预留回放返回原派发键、尝试和目标版本，不请求重新启动。库内保留唯一待派发记录，项目事件游标不变。
 
 完整真库对账套件通过 138 个子项，包含 Runner 写入提交应答丢失后的恢复。三成员实际切主后双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `c89ebde53f341cf811effc4f913040359d3c09bfd1ad9779e50390f5d815199d`。设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 运行 `e2e/mantis/mongodb-tls-fault.mjs` 可复验。
+
+## MongoDB Runner 控制回执与新尝试
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030、同机三成员 TLS，两个独立连接池。第一轮记录取消意图并轮换执行凭证，夹具写入平台取消观察后释放占用、允许重试。第二轮由当前 Agent 领取，写入成功观察后任务进入待审。基线持有项目写锁及写入记录时，取消、释放、重试回放和释放前的派发状态查询均在一秒预算内返回 `STORAGE_UNAVAILABLE`。
+
+仅查询派发状态时读已提交快照，检查当前 Owner 和保存的平台坐标。带键的控制写在可重试的写冲突中止后读取原回执，首次控制仍走原写事务。真库复验三类回放返回第一轮的原确认，换成第二轮派发 ID 的请求返回 `CONFLICT`，普通 Agent 返回 `FORBIDDEN`。第二轮的待审状态、尝试编号、审核版本和项目游标保持不变。
+
+完整真库对账套件通过 143 个子项，包含三类控制提交应答丢失后的恢复。三成员实际切主后双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `89f591ebeb0b3b2429a575d066a8ee7f00476d74498da62c91eb7b79e05cd7b5`。设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 运行 `e2e/mantis/mongodb-tls-fault.mjs` 可复验。

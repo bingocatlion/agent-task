@@ -38,17 +38,54 @@ func (r commandReceipts) Save(ctx context.Context, key storage.CommandKey, recei
 	return err
 }
 
-func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, digest string, expires time.Time, readbackOnly bool) (*storage.TaskLease, error) {
-	kind := "claim-next"
+func claimCommandKind(cmd storage.TaskClaimCommand) string {
 	if cmd.TaskID != "" {
-		kind = "claim-task"
+		return "claim-task"
+	}
+	return "claim-next"
+}
+
+func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, digest string, expires time.Time, readbackOnly bool) (*storage.TaskLease, error) {
+	key := storage.CommandKey{Project: cmd.Project, Principal: agent, Kind: claimCommandKind(cmd), RequestID: cmd.RequestID}
+	query, err := json.Marshal(cmd)
+	if err != nil {
+		return nil, err
+	}
+	return resolveClaimReceipt(ctx, tx, cmd, key, digest, credentialDigest(string(query)), expires, false, readbackOnly)
+}
+
+const claimActorReceiptSQL = `WITH actor AS MATERIALIZED (` + claimActorSQL + `),
+	claim_receipt_key(tenant_id,project_id,principal_id,kind,request_id) AS (
+		SELECT $1::text,$3::text,id,$4::text,$5::text FROM actor
+	), prior AS MATERIALIZED (` + claimReceiptSelectSQL + `)
+	SELECT actor.*,clock_timestamp(),prior.fingerprint IS NOT NULL,COALESCE(prior.fingerprint,''),
+		COALESCE(prior.credential_fingerprint,''),prior.body,COALESCE(prior.imported,false)
+	FROM actor LEFT JOIN prior ON true`
+
+// Check for committed evidence in the authorization round trip. A miss still
+// takes the project lock and rechecks in a fresh statement before issuing work.
+func applyKeyedClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, digest string) (*storage.TaskLease, error) {
+	kind := claimCommandKind(cmd)
+	var now time.Time
+	var found bool
+	var prior claimReceipt
+	row := tx.QueryRow(ctx, claimActorReceiptSQL, cmd.Tenant, digest, cmd.Project, kind, cmd.RequestID)
+	agent, expiry, _, err := scanClaimActor(ctx, cmd.Project, row, &now, &found, &prior.Fingerprint, &prior.CredentialFingerprint, &prior.Body, &prior.imported)
+	if err != nil {
+		return nil, err
+	}
+	if !expiry.After(now) {
+		return nil, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	if !found {
+		return claimWithReceipt(ctx, tx, cmd, agent, digest, expiry, false)
 	}
 	key := storage.CommandKey{Project: cmd.Project, Principal: agent, Kind: kind, RequestID: cmd.RequestID}
 	query, err := json.Marshal(cmd)
 	if err != nil {
 		return nil, err
 	}
-	return resolveClaimReceipt(ctx, tx, cmd, key, digest, credentialDigest(string(query)), expires, false, readbackOnly)
+	return replayClaimReceipt(ctx, tx, cmd, key, digest, credentialDigest(string(query)), now, prior)
 }
 
 func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, key storage.CommandKey,
@@ -71,16 +108,10 @@ func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCo
 	if requireImported && (prior == nil || !prior.imported) {
 		return nil, errors.New("the imported handoff is missing its sealed continuation receipt")
 	}
-	if prior != nil && prior.imported {
-		return nil, archivedClaimOutcome(cmd, key, digest, prior.Receipt)
+	if prior != nil {
+		return replayClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, current.now, *prior)
 	}
-	if prior != nil && prior.Fingerprint != fingerprint {
-		return nil, claimFault("CONFLICT", "Request ID was used for a different claim.")
-	}
-	if prior != nil && prior.CredentialFingerprint != digest {
-		return nil, claimFault("LEASE_LOST", "The credential used for this claim is no longer active.")
-	}
-	if prior == nil && readbackOnly {
+	if readbackOnly {
 		return nil, errUnknownTaskCommit
 	}
 	aead, err := storage.NewClaimReceiptCipher(storage.ClaimReceiptKey(cmd.Credential))
@@ -88,14 +119,6 @@ func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCo
 		return nil, err
 	}
 	associated := storage.ClaimReceiptCoordinates(cmd.Tenant, key)
-	if prior != nil {
-		raw, err := aead.Open(nil, nil, prior.Body, associated)
-		defer clear(raw)
-		if err != nil {
-			return nil, err
-		}
-		return replayTaskLease(ctx, tx, cmd.ProjectKey, raw, current.now)
-	}
 	lease := current.lease
 	if !point {
 		lease, err = selectClaim(ctx, tx, cmd, key.Principal, current.policy, current.now)
@@ -112,6 +135,30 @@ func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCo
 	writer := commandReceipts{tx: tx, tenant: cmd.Tenant}
 	return lease, writer.Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, CredentialFingerprint: digest,
 		Body: aead.Seal(nil, nil, raw, associated)})
+}
+
+func replayClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, key storage.CommandKey,
+	digest, fingerprint string, now time.Time, prior claimReceipt,
+) (*storage.TaskLease, error) {
+	if prior.imported {
+		return nil, archivedClaimOutcome(cmd, key, digest, prior.Receipt)
+	}
+	if prior.Fingerprint != fingerprint {
+		return nil, claimFault("CONFLICT", "Request ID was used for a different claim.")
+	}
+	if prior.CredentialFingerprint != digest {
+		return nil, claimFault("LEASE_LOST", "The credential used for this claim is no longer active.")
+	}
+	aead, err := storage.NewClaimReceiptCipher(storage.ClaimReceiptKey(cmd.Credential))
+	if err != nil {
+		return nil, err
+	}
+	raw, err := aead.Open(nil, nil, prior.Body, storage.ClaimReceiptCoordinates(cmd.Tenant, key))
+	defer clear(raw)
+	if err != nil {
+		return nil, err
+	}
+	return replayTaskLease(ctx, tx, cmd.ProjectKey, raw, now)
 }
 
 const claimReceiptKeyPredicate = `(tenant_id,project_id,principal_id,kind,request_id) =

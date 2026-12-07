@@ -220,11 +220,7 @@ func claimInTx(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand) (*s
 		}
 		return selectClaim(ctx, tx, cmd, agent, policy, now)
 	}
-	agent, expires, err := lockClaimActor(ctx, tx, cmd.ProjectKey, digest)
-	if err != nil {
-		return nil, err
-	}
-	return claimWithReceipt(ctx, tx, cmd, agent, digest, expires, false)
+	return applyKeyedClaim(ctx, tx, cmd, digest)
 }
 
 func lockAuthorizedTaskProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, digest string) (string, string, time.Time, error) {
@@ -258,19 +254,25 @@ func lockClaimActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, dige
 }
 
 func lockClaimActorPolicy(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, digest string) (string, time.Time, string, error) {
-	var agent, project, channel, policy, scope string
-	var expiry time.Time
 	// The correlated grant read runs after the credential row is locked. Keep
 	// the authorization fences in the same order without another client round trip.
-	err := tx.QueryRow(ctx, `WITH credential(id,expires_at,channel,project_id,permission_policy) AS MATERIALIZED (`+lockAgentCredentialSQL+`
+	return scanClaimActor(ctx, key.Project, tx.QueryRow(ctx, claimActorSQL, key.Tenant, digest, key.Project))
+}
+
+const claimActorSQL = `WITH credential(id,expires_at,channel,project_id,permission_policy) AS MATERIALIZED (` + lockAgentCredentialSQL + `
 	) SELECT c.*,COALESCE((SELECT g.scope FROM mantis.project_grants g
 		WHERE g.tenant_id=$1 AND g.project_id=$3 AND g.agent_id=c.id AND c.project_id=$3
 			AND g.enabled AND NOT g.reviewer AND NOT g.is_owner FOR SHARE OF g),'')
-	FROM credential c`, key.Tenant, digest, key.Project).Scan(&agent, &expiry, &channel, &project, &policy, &scope)
+	FROM credential c`
+
+func scanClaimActor(ctx context.Context, expectedProject string, row pgx.Row, extra ...any) (string, time.Time, string, error) {
+	var agent, project, channel, policy, scope string
+	var expiry time.Time
+	err := row.Scan(append([]any{&agent, &expiry, &channel, &project, &policy, &scope}, extra...)...)
 	if err := checkLockedAgentCredential(ctx, err, channel, policy, project, false); err != nil {
 		return "", time.Time{}, "", err
 	}
-	if project != key.Project {
+	if project != expectedProject {
 		return "", time.Time{}, "", claimFault("FORBIDDEN", "This credential is bound to another project.")
 	}
 	if scope != "write" && scope != "admin" {

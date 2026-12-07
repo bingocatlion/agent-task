@@ -63,6 +63,33 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		fixture.assertEvents(t, peer, "task_claimed", 2)
 	})
 
+	t.Run("explicit claim replay reads the receipt during a project write", func(t *testing.T) {
+		fixture := newPostgresLeaseReadback(t, writer, "explicit-replay-held-project", 1)
+		in := fixture.claimInput(fixture.tasks[0], 0, "same-claim")
+		original := fixture.claim(t, writer, in)
+		release := holdProjectDuringLeaseReadback(t, peer, fixture.key)
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		repeated, err := store.Claim(ctx, in)
+		if err != nil || !reflect.DeepEqual(repeated, original) {
+			t.Fatalf("could not replay the committed claim while a peer held the project write lock: %v", err)
+		}
+		in.Labels = []string{"different"}
+		_, err = store.Claim(ctx, in)
+		assertPostgresReviewFault(t, err, "CONFLICT")
+		release()
+		fixture.assertEvents(t, peer, "task_claimed", 1)
+		fixture.takeOver(t, peer, in.TaskID)
+		holdProjectDuringLeaseReadback(t, peer, fixture.key)
+		in.Labels = nil
+		repeated, err = store.Claim(ctx, in)
+		assertPostgresReviewFault(t, err, "LEASE_LOST")
+		if repeated != nil {
+			t.Fatal("explicit replay exposed a superseded lease")
+		}
+		fixture.assertEvents(t, peer, "task_claimed", 2)
+	})
+
 	t.Run("empty claim receipt does not consume newly queued work", func(t *testing.T) {
 		fixture := newPostgresLeaseReadback(t, writer, "claim-empty-reply", 0)
 		in := fixture.claimInput("", 0, "empty-claim")
@@ -74,6 +101,10 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		}}, in)
 		if err != nil || out != nil {
 			t.Fatalf("confirmed empty claim was not preserved: %v", err)
+		}
+		out, err = store.Claim(readbackCtx, in)
+		if err != nil || out != nil {
+			t.Fatalf("explicit replay of an empty claim did not preserve the original result: %v", err)
 		}
 		fixture.assertEvents(t, peer, "task_claimed", 0)
 	})

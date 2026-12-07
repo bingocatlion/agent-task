@@ -27,7 +27,7 @@ func testQueuedTaskCreation(t *testing.T, ctx context.Context, input storage.Run
 		t.Fatal(err)
 	}
 	return &queuedTaskCreation{ctx: ctx, done: make(chan taskCreationOutcome, 1),
-		command: taskCreationCommand{input: input, receipt: taskReceipt{Fingerprint: fingerprint, ContentDigest: digest, Count: len(input.Drafts)}}}
+		command: newTaskCreationCommand(input, taskReceipt{Fingerprint: fingerprint, ContentDigest: digest, Count: len(input.Drafts)})}
 }
 
 func TestScyllaGroupedTaskPlanningBatchesVerifiedPathsAndPreservesAuthority(t *testing.T) {
@@ -237,6 +237,105 @@ func TestScyllaGroupedTaskCreationCanReplayAfterAcceptedCallerDisconnects(t *tes
 	board, err := store.SnapshotRuntimeProject(t.Context(), key, testOwnerBearer)
 	if err != nil || len(board.Tasks) != 1 || board.Tasks[0].ID != rows[0].ID {
 		t.Fatalf("canceled caller caused a duplicate publication: %+v, %v", board, err)
+	}
+}
+
+type taskCreationRetryFixture struct {
+	nativeMutationProtectionFixture
+	beforeCompare func(tenantHead, tenantHead)
+	mu            sync.Mutex
+	inserts       map[string]int
+}
+
+func (db *taskCreationRetryFixture) compareHead(ctx context.Context, tenant string, previous, next tenantHead) (bool, error) {
+	db.beforeCompare(previous, next)
+	return db.protectionTestBackend.compareHead(ctx, tenant, previous, next)
+}
+
+func (db *taskCreationRetryFixture) insertNode(ctx context.Context, tenant, ref string, body []byte) error {
+	db.mu.Lock()
+	db.inserts[ref]++
+	db.mu.Unlock()
+	return db.protectionTestBackend.insertNode(ctx, tenant, ref, body)
+}
+
+func (db *taskCreationRetryFixture) readNodes(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
+	rows := make(map[string][]byte, len(refs))
+	for _, ref := range refs {
+		body, err := db.readNode(ctx, tenant, ref)
+		if err != nil || len(body) == 0 {
+			return nil, errors.Join(ErrNodeIntegrity, err)
+		}
+		rows[ref] = body
+	}
+	return rows, nil
+}
+
+func TestScyllaGroupedTaskCreationRetainsStagedIDsAfterHeadLoss(t *testing.T) {
+	writer, memory, project := runtimeMutationScopeFixture(t)
+	peer := &TenantStore{db: nativeMutationProtectionFixture{protectionTestBackend: memory, group: t.Name() + "-peer"}}
+	ctx := t.Context()
+	first := taskBatch(project, testAgentBearer, "task-attempt-one")
+	second := taskBatch(project, testOwnerBearer, "task-attempt-two")
+	calls := []*queuedTaskCreation{testQueuedTaskCreation(t, ctx, first), testQueuedTaskCreation(t, ctx, second)}
+	keys := []string{taskCreationReceiptKey(first, "agent") + "/0", taskCreationReceiptKey(second, runtimeOwner) + "/0"}
+	var submitted [][]storage.RuntimeTask
+	var shared []string
+	fixture := &taskCreationRetryFixture{nativeMutationProtectionFixture: writer.db.(nativeMutationProtectionFixture), inserts: make(map[string]int)}
+	fixture.beforeCompare = func(previous, next tenantHead) {
+		view := Snapshot{store: writer, tenant: project.Tenant, head: next, readScope: &snapshotReadScope{}}
+		var attempted []storage.RuntimeTask
+		for _, key := range keys {
+			row, found, err := record[storage.RuntimeTask](ctx, view, key)
+			if err != nil || !found || row.ID == "" {
+				t.Fatalf("staged publication did not contain its response: %v", err)
+			}
+			attempted = append(attempted, row)
+		}
+		submitted = append(submitted, attempted)
+		if len(submitted) == 1 {
+			for _, row := range attempted {
+				_, ref, leaf, err := (nodeTree{snapshot: view}).walk(ctx, next.root, keyDigest(taskRecordKey(project.Project, row.ID)))
+				if err != nil || leaf.Key != taskRecordKey(project.Project, row.ID) {
+					t.Fatalf("could not identify the materialized task leaf: %v", err)
+				}
+				shared = append(shared, ref)
+			}
+			view := Snapshot{store: peer, tenant: project.Tenant, head: previous}
+			if _, err := view.Apply(ctx, []Mutation{{Key: "fixture/peer", Value: []byte("advanced")}}); err != nil {
+				t.Fatalf("peer could not publish while the task batch was staged: %v", err)
+			}
+		}
+	}
+	writer.db = fixture
+	writer.publishTaskCreations(project.Tenant, calls)
+	if len(submitted) != 2 {
+		t.Fatalf("expected a conflicting proposal and one retry, got %d proposals", len(submitted))
+	}
+	if !reflect.DeepEqual(submitted[0], submitted[1]) {
+		t.Error("replanning assigned new task coordinates to the same admitted calls")
+	}
+	for _, ref := range shared {
+		if fixture.inserts[ref] != 1 {
+			t.Errorf("retry issued %d conditional inserts for a verified task leaf, want one", fixture.inserts[ref])
+		}
+	}
+	for i, call := range calls {
+		result := <-call.done
+		if result.err != nil || !reflect.DeepEqual(result.tasks, submitted[1][i:i+1]) {
+			t.Fatalf("caller %d did not receive the durable task response: %v", i, result.err)
+		}
+	}
+	board, err := peer.SnapshotRuntimeProject(ctx, project, testOwnerBearer)
+	if err != nil || len(board.Tasks) != 2 {
+		t.Fatalf("retry must publish exactly the two accepted tasks: %v", err)
+	}
+	view, err := peer.Read(ctx, project.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, found, err := view.Get(ctx, "fixture/peer"); err != nil || !found || string(body) != "advanced" {
+		t.Fatalf("replanning discarded the independent commit: %v", err)
 	}
 }
 

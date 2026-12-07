@@ -229,6 +229,11 @@ func (t nodeTree) persist(ctx context.Context, ref string) error {
 				return err
 			}
 		}
+		if t.snapshot.verifiedStage != nil {
+			for _, ref := range refs {
+				t.snapshot.verifiedStage[ref] = struct{}{}
+			}
+		}
 	case native:
 		for batch := range slices.Chunk(refs, 4) {
 			if err := t.persistBatch(ctx, batch); err != nil {
@@ -291,13 +296,56 @@ func (t nodeTree) persistBatch(ctx context.Context, refs []string) error {
 	return errors.Join(failures...)
 }
 
-// persistQuorumBatch writes independent immutable objects, then verifies all
-// their exact bytes at quorum before the tenant root can be published.
 type conditionalNodeBatchWriter interface {
 	insertNodeGroup(context.Context, string, []string, map[string][]byte) (bool, error)
 }
 
+// persistQuorumBatch checks previously staged addresses at quorum in parallel
+// with new writes. An unresolved check falls back to conditional staging.
 func (t nodeTree) persistQuorumBatch(ctx context.Context, refs []string, reader batchNodeReader) error {
+	if len(t.snapshot.verifiedStage) == 0 {
+		return t.writeQuorumBatch(ctx, refs, reader)
+	}
+	var reused, fresh []string
+	for _, ref := range refs {
+		if _, known := t.snapshot.verifiedStage[ref]; known {
+			reused = append(reused, ref)
+		} else {
+			fresh = append(fresh, ref)
+		}
+	}
+	if len(reused) == 0 {
+		return t.writeQuorumBatch(ctx, fresh, reader)
+	}
+	var checked sync.WaitGroup
+	var rows map[string][]byte
+	var readErr error
+	checked.Go(func() {
+		rows, readErr = reader.readNodes(ctx, t.snapshot.tenant, reused)
+	})
+	var writeErr error
+	if len(fresh) > 0 {
+		writeErr = t.writeQuorumBatch(ctx, fresh, reader)
+	}
+	checked.Wait()
+	if writeErr != nil {
+		return writeErr
+	}
+	if readErr != nil {
+		// A prior pin may have been retired and an old row collected. Wait
+		// for the new writes before staging again in any shared partition.
+		return t.writeQuorumBatch(ctx, reused, reader)
+	}
+	for _, ref := range reused {
+		if !bytes.Equal(rows[ref], t.staged[ref]) {
+			return ErrNodeIntegrity
+		}
+	}
+	return nil
+}
+
+// writeQuorumBatch stages immutable objects and confirms their exact bytes.
+func (t nodeTree) writeQuorumBatch(ctx context.Context, refs []string, reader batchNodeReader) error {
 	db, tenant := t.snapshot.store.db, t.snapshot.tenant
 	batchWriter, _ := db.(conditionalNodeBatchWriter)
 	partitions := make(map[int][]int, len(refs))

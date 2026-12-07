@@ -80,8 +80,12 @@ func runRuntimeMutationWithStage[T any](ctx context.Context, s *TenantStore, ten
 		}
 		defer leave()
 	}
+	var staged map[string]struct{}
+	if _, batchReads := s.db.(batchNodeReader); reserveStage && batchReads {
+		staged = make(map[string]struct{})
+	}
 	for range runtimeCASAttempts {
-		out, err := runtimeMutationAttempt(ctx, s, tenant, reserveStage, plan)
+		out, err := runtimeMutationAttempt(ctx, s, tenant, reserveStage, plan, staged)
 		if errors.Is(err, ErrHeadChanged) && !errors.Is(err, ErrCommitUnknown) {
 			continue
 		}
@@ -94,7 +98,7 @@ func runRuntimeMutationWithStage[T any](ctx context.Context, s *TenantStore, ten
 }
 
 func runtimeMutationAttempt[T any](ctx context.Context, s *TenantStore, tenant string, reserveStage bool,
-	plan func(*runtimeMutation) (T, error),
+	plan func(*runtimeMutation) (T, error), staged map[string]struct{},
 ) (_ T, resultErr error) {
 	var empty T
 	var snapshot Snapshot
@@ -120,6 +124,7 @@ func runtimeMutationAttempt[T any](ctx context.Context, s *TenantStore, tenant s
 		}
 	}()
 	snapshot.verifiedNodes = make(map[string]treeNode)
+	snapshot.verifiedStage = staged
 	tx := runtimeMutation{snapshot: snapshot}
 	out, err := plan(&tx)
 	if err != nil {

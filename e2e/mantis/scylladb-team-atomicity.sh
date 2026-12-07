@@ -20,7 +20,7 @@ case "$mode" in
       exit 2
     fi
     if [[ "$mode" == --protection-receipts ]]; then
-      native_pattern='^TestLiveScyllaTenantReconciles(Cutover|Maintenance)ProtectionReplies$'
+      native_pattern='^TestLiveScyllaTenant(Reconciles(Cutover|Maintenance)ProtectionReplies|RetriesTaskCreationUsingVerifiedStage)$'
     else
       native_pattern='^TestLiveScyllaTenantReconcilesCutoverProtectionReplies$'
     fi

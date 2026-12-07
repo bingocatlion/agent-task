@@ -2,6 +2,7 @@
 package scylladb
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -117,6 +118,45 @@ func (db *quorumBatchFixture) readNodes(ctx context.Context, tenant string, refs
 		rows[refs[0]] = []byte("different immutable object contents")
 	}
 	return rows, nil
+}
+
+func TestScyllaQuorumStagingRechecksPreviouslyVerifiedRows(t *testing.T) {
+	ctx := t.Context()
+	body := []byte("exact immutable task contents")
+	ref := contentRef(body)
+	for _, sample := range []struct {
+		name    string
+		corrupt bool
+	}{
+		{name: "collected node is restored"},
+		{name: "corrupt node rejects staging", corrupt: true},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			db := &quorumBatchFixture{nativeMutationProtectionFixture: nativeMutationProtectionFixture{
+				protectionTestBackend: newProtectionTestBackend(), group: t.Name(),
+			}, badRead: sample.corrupt}
+			tree := nodeTree{
+				snapshot: Snapshot{store: &TenantStore{db: db}, tenant: "tenant", verifiedStage: map[string]struct{}{ref: {}}},
+				staged:   map[string][]byte{ref: body},
+			}
+			if sample.corrupt {
+				if err := db.insertNode(ctx, "tenant", ref, body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := tree.persistQuorumBatch(ctx, []string{ref}, db)
+			if sample.corrupt {
+				if !errors.Is(err, ErrNodeIntegrity) || db.reads != 1 {
+					t.Fatalf("expected corruption to halt staging: reads=%d, %v", db.reads, err)
+				}
+				return
+			}
+			stored, readErr := db.readNode(ctx, "tenant", ref)
+			if err != nil || readErr != nil || db.reads != 2 || !bytes.Equal(stored, body) {
+				t.Fatalf("expected the missing row to be written and verified: reads=%d, %v, %v", db.reads, err, readErr)
+			}
+		})
+	}
 }
 
 func TestScyllaQuorumStagingVerifiesMediumTreeInOneWindow(t *testing.T) {

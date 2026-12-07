@@ -189,7 +189,7 @@ func TestScyllaRuntimeMutationLeavesWitnessAfterUnknownCommit(t *testing.T) {
 	db.beforeCAS, db.loseCASReply = cancel, true
 	_, err := runtimeMutationAttempt(ctx, s, key.Tenant, true, func(tx *runtimeMutation) (bool, error) {
 		return true, tx.put("ambiguous-fixture", "published")
-	})
+	}, nil)
 	if !errors.Is(err, ErrCommitUnknown) {
 		t.Fatalf("publication timeout was not retained: %v", err)
 	}

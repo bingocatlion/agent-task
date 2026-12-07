@@ -122,6 +122,7 @@ type Snapshot struct {
 	readScope      *snapshotReadScope
 	verifiedNodes  map[string]treeNode // Scoped to a pinned read or a single mutation attempt.
 	verifiedLeaves map[string][]byte   // Exact values reached under this pinned root.
+	verifiedStage  map[string]struct{} // Previously staged by this invocation. Verify again before reuse.
 	pending        map[string]Mutation // Accepted commands in the current unpublished task batch.
 }
 
@@ -271,7 +272,7 @@ func (s Snapshot) applyWithStage(ctx context.Context, changes []Mutation, deadli
 	if check != nil && ctx.Err() != nil {
 		return Snapshot{}, unresolvedTenantPublication{cause: fmt.Errorf("%w: %w", ErrCommitUnknown, ctx.Err()), pin: pin}
 	}
-	s.head, s.readScope, s.verifiedNodes = next, nil, nil
+	s.head, s.readScope, s.verifiedNodes, s.verifiedStage = next, nil, nil, nil
 	return s, nil
 }
 

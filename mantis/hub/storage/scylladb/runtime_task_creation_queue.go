@@ -3,6 +3,7 @@ package scylladb
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -27,6 +28,17 @@ const (
 type taskCreationCommand struct {
 	input   storage.RuntimeTaskBatch
 	receipt taskReceipt
+	ids     []string
+}
+
+// newTaskCreationCommand assigns coordinates once per invocation so a
+// losing head comparison can replan without creating different immutable tasks.
+func newTaskCreationCommand(in storage.RuntimeTaskBatch, receipt taskReceipt) taskCreationCommand {
+	ids := make([]string, len(in.Drafts))
+	for i := range ids {
+		ids[i] = "task_" + rand.Text()
+	}
+	return taskCreationCommand{input: in, receipt: receipt, ids: ids}
 }
 
 type taskCreationOutcome struct {
@@ -49,7 +61,7 @@ func (command taskCreationCommand) plan(ctx context.Context, tx *runtimeMutation
 	key := taskCreationReceiptKey(in, actor.ID)
 	rows, found, err := readTaskReceipt(ctx, tx.snapshot, key, command.receipt)
 	if err == nil && !found {
-		rows, err = createTaskBatch(ctx, tx, in, project, actor.ID, key, command.receipt)
+		rows, err = command.createBatch(ctx, tx, project, actor.ID, key)
 	}
 	return taskCreationOutcome{tasks: rows, receiptKey: key, err: err}
 }
@@ -277,6 +289,14 @@ func prefetchTaskCreationPaths(ctx context.Context, snapshot Snapshot, calls []*
 					return nil
 				}
 			}
+		}
+	}
+	for _, call := range calls {
+		for _, id := range call.command.ids {
+			if len(keys) >= taskCreationPrefetchKeyLimit {
+				break
+			}
+			keys[taskRecordKey(call.command.input.Project, id)] = struct{}{}
 		}
 	}
 	return snapshot.prefetchKeyPaths(ctx, slices.Sorted(maps.Keys(keys)), func(key string, body []byte) ([]string, error) {

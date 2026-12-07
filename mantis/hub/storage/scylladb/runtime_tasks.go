@@ -3,7 +3,6 @@ package scylladb
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"slices"
 	"strconv"
@@ -38,7 +37,7 @@ func (s *TenantStore) CreateRuntimeTasks(ctx context.Context, in storage.Runtime
 		return nil, err
 	}
 	want := taskReceipt{Fingerprint: fingerprint, ContentDigest: inputDigest, Count: len(in.Drafts)}
-	command := taskCreationCommand{input: in, receipt: want}
+	command := newTaskCreationCommand(in, want)
 	var outcome taskCreationOutcome
 	if _, native := s.db.(nativeTenantProtection); native && len(in.Drafts) <= maxGroupedTaskDrafts {
 		outcome = s.enqueueTaskCreation(ctx, command)
@@ -122,7 +121,8 @@ func readTaskReceipt(ctx context.Context, snapshot Snapshot, key string, want ta
 	return items, true, nil
 }
 
-func createTaskBatch(ctx context.Context, tx *runtimeMutation, in storage.RuntimeTaskBatch, project runtimeProject, actor, receiptKey string, receipt taskReceipt) ([]storage.RuntimeTask, error) {
+func (command taskCreationCommand) createBatch(ctx context.Context, tx *runtimeMutation, project runtimeProject, actor, receiptKey string) ([]storage.RuntimeTask, error) {
+	in := command.input
 	before := project
 	if in.Change != "" {
 		planKey := runtimePlanKey(in.Project, in.Change)
@@ -142,7 +142,7 @@ func createTaskBatch(ctx context.Context, tx *runtimeMutation, in storage.Runtim
 	byRef := make(map[string]storage.RuntimeTask, len(newTasks))
 	newIDs := make(map[string]bool, len(newTasks))
 	for i, draft := range in.Drafts {
-		id := "task_" + rand.Text()
+		id := command.ids[i]
 		if _, exists, err := tx.snapshot.Get(ctx, taskRecordKey(in.Project, id)); err != nil {
 			return nil, err
 		} else if exists || newIDs[id] {
@@ -193,7 +193,7 @@ func createTaskBatch(ctx context.Context, tx *runtimeMutation, in storage.Runtim
 	if err := tx.appendToTaskDirectory(ctx, before, positions); err != nil {
 		return nil, err
 	}
-	if err := tx.put(receiptKey, receipt); err != nil {
+	if err := tx.put(receiptKey, command.receipt); err != nil {
 		return nil, err
 	}
 	if err := tx.put("project/"+project.ID, project); err != nil {

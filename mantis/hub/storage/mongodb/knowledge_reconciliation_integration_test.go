@@ -31,6 +31,19 @@ func verifyMongoKnowledgeReadback(t *testing.T, writer, peer *Store) {
 			next.Body, next.RequestID, next.ExpectedVersion = "New memory revision.", "memory-next", &prior.Version
 			mongoWriteRecoveryMemory(t, peer, key, next)
 		})
+		func() {
+			defer lockMongoProjectMutation(t, writer, key)()
+			limited, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			prior, err := peer.PutRuntimeMemory(limited, key, reconciliationOwner, in)
+			if err != nil || !reflect.DeepEqual(prior, got) {
+				t.Fatalf("project lock prevented replay of the original memory revision: %v", err)
+			}
+			changed := in
+			changed.Body = "Different memory input."
+			_, err = peer.PutRuntimeMemory(limited, key, reconciliationOwner, changed)
+			assertClaimFault(t, err, "CONFLICT")
+		}()
 		now, err := peer.ReadRuntimeMemory(ctx, key, reconciliationOwner, in.MemoryRef)
 		if err != nil || got.Version != 1 || got.Body != in.Body || now.Version != 2 || now.Body != "New memory revision." {
 			t.Fatalf("recovering the original write changed the newer memory: %v", err)
@@ -51,6 +64,16 @@ func verifyMongoKnowledgeReadback(t *testing.T, writer, peer *Store) {
 		defer stop()
 		got, err := monitored.PutRuntimeMemory(ctx, key, reconciliationOwner, in)
 		assertClaimFault(t, err, "NOT_FOUND")
+		func() {
+			defer lockMongoProjectMutation(t, writer, key)()
+			limited, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			retired, err := peer.PutRuntimeMemory(limited, key, reconciliationOwner, in)
+			assertClaimFault(t, err, "NOT_FOUND")
+			if retired.Version != 0 || retired.Body != "" {
+				t.Fatal("contended replay disclosed a retired memory body")
+			}
+		}()
 		if got.Version != 0 || got.Body != "" {
 			t.Fatal("recovery disclosed a retired memory body")
 		}
@@ -70,6 +93,20 @@ func verifyMongoKnowledgeReadback(t *testing.T, writer, peer *Store) {
 			next.Body, next.RequestID, next.ExpectedVersion = "Recreated memory.", "memory-recreated", &original.Version
 			mongoWriteRecoveryMemory(t, peer, key, next)
 		})
+		func() {
+			defer lockMongoProjectMutation(t, writer, key)()
+			limited, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			prior, err := peer.DeleteRuntimeMemory(limited, key, reconciliationOwner, deletion)
+			if err != nil || !reflect.DeepEqual(prior, got) {
+				t.Fatalf("project lock prevented replay of the original memory deletion: %v", err)
+			}
+			changed := deletion
+			changed.ExpectedVersion++
+			changed.InputSHA256 = digestCredential("delete-through-the-second-version")
+			_, err = peer.DeleteRuntimeMemory(limited, key, reconciliationOwner, changed)
+			assertClaimFault(t, err, "CONFLICT")
+		}()
 		now, err := peer.ReadRuntimeMemory(ctx, key, reconciliationOwner, in.MemoryRef)
 		if err != nil || got.ThroughVersion != 1 || now.Version != 2 || now.Body != "Recreated memory." {
 			t.Fatalf("recovery changed the recreated record: %v", err)

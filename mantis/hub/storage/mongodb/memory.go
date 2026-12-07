@@ -18,7 +18,8 @@ func (s *Store) PutRuntimeMemory(ctx context.Context, key storage.ProjectKey, to
 		return zero, fault("VALIDATION", "Supply a valid request ID.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryWrite)
-	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", func(ctx context.Context) (storage.RuntimeMemoryRecord, error) {
+	// A committed receipt can refer to a version that a later deletion retired.
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context, _ bool) (storage.RuntimeMemoryRecord, error) {
 		actor, project, err := s.fenceContentWriter(ctx, key, token)
 		if err != nil {
 			return zero, err
@@ -37,7 +38,7 @@ func (s *Store) PutRuntimeMemory(ctx context.Context, key storage.ProjectKey, to
 			}, func() (storage.RuntimeMemoryRecord, error) {
 				return s.writeMemoryVersion(ctx, project, actor, task, in)
 			})
-	})
+	}, "NOT_FOUND")
 }
 
 // writeMemoryVersion advances one logical head while holding the project fence.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"hash/crc32"
 	"math"
+	"slices"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -132,8 +133,9 @@ func runTenantMutationWithReceipt[T any](ctx context.Context, s *Store, scope pr
 // runTenantMutationWithContendedReceipt checks the original receipt once if a
 // transient conflict aborts the write attempt. A new request keeps the ordinary retry path.
 // Recovery should report LEASE_LOST only when the original receipt or lease is definitively stale.
+// Additional terminal faults must represent definitive results of the read-only check.
 func runTenantMutationWithContendedReceipt[T any](ctx context.Context, s *Store, scope projectID, requestID string,
-	apply func(context.Context, bool) (T, error),
+	apply func(context.Context, bool) (T, error), additionalTerminalFaults ...string,
 ) (T, error) {
 	if requestID == "" {
 		return runTenantMutation(ctx, s, scope, "", func(ctx context.Context) (T, error) {
@@ -150,6 +152,9 @@ func runTenantMutationWithContendedReceipt[T any](ctx context.Context, s *Store,
 		if errors.As(readErr, &rejected) {
 			switch rejected.Code {
 			case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST":
+				return prior, false, rejected
+			}
+			if slices.Contains(additionalTerminalFaults, rejected.Code) {
 				return prior, false, rejected
 			}
 		}

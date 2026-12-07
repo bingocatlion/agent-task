@@ -8719,3 +8719,11 @@ CLI、图谱存储和四个数据库适配器通过相关 Go 竞态回归。文�
 Hub 在写入冲突后通过只读快照核对当前权限、原请求 ID 和输入摘要。原请求取回首版元数据。同键更改内容返回 `CONFLICT`。项目文档仍为第二版，项目游标只为两次真实写入各推进一次。提交应答丢失后已撤权的 Agent 仍收到 `UNAUTHORIZED`。
 
 真库对账通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `158f5e45684bed2948b3f930350c6e4ccab15325489692b4ef156f3801f97b60`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。
+
+## MongoDB 记忆写锁下的回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS，两个独立连接池。项目及租户写锁由另一连接持有时，原记忆写入、原删除及已删除版本的旧写入重放，在一秒预算内均返回 `STORAGE_UNAVAILABLE`。
+
+修复后，写入冲突触发只读回执核对。原写入返回仍可见的首版。同键更改记忆内容或删除预期版本返回 `CONFLICT`。已删除版本的写入回执返回 `NOT_FOUND`，响应中无原内容。重放删除回执保留删除边界和后来重建的第二版。项目游标只计算真实写入。首次记忆写入仍按原事务往返执行，单元测试保留原事务命令计数与回滚断言。
+
+真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `92c7399ee1deaf62a92c2bf9514e213b150bedc0f9b562a3a0e21f4f4100da29`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。

@@ -19,7 +19,7 @@ func (s *Store) DeleteRuntimeMemory(ctx context.Context, key storage.ProjectKey,
 		return zero, fault("VALIDATION", "Supply an expected current version and a valid request ID.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryDelete)
-	return runTenantMutationWithReceipt(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.MemoryDeletion, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.MemoryDeletion, error) {
 		actor, p, err := s.fenceContentWriter(ctx, key, token)
 		if err != nil {
 			return zero, err

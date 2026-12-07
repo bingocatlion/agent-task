@@ -123,6 +123,18 @@ MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-tls-failover.json \
 
 该验收覆盖同主机成员进程故障及 TLS 服务端证书验证。分布式团队部署另需在目标多主机拓扑验证故障域及数据库账号权限。[MongoDB 8.0 TLS 配置](https://www.mongodb.com/docs/v8.0/tutorial/configure-ssl/)
 
+## 双 Hub 容量基线
+
+从仓库根目录运行，使用已构建的 Hub Web 资源和已安装 Chromium 的 Playwright。设置新的报告路径。夹具复用三个环回 TLS 成员和两个 Hub，在原主节点退出并重选成功后执行标准容量负载。
+
+```sh
+MANTIS_MONGO_CAPACITY_REPORT=/tmp/mantis-mongodb-capacity.json \
+MANTIS_CAPACITY_WEB_DIR=mantis/web/dist \
+  node e2e/mantis/mongodb-tls-fault.mjs "$(command -v mongod)" bin/mantis/mantis-hub
+```
+
+同一项目包含一万项任务，20 个 Agent 共执行 1,280 笔领单、续租、检查点和送审请求。报告记录成功数、逐类写入延迟、浏览器首屏、数据分布和主节点重选结果。容量门槛沿用写入 p95 小于 50 ms、看板首屏 p95 小于 500 ms。测量完成后写入报告，未达标时退出码为非零。跨主机容量按 OpenSpec 6.5 另行验收。
+
 ## X.509、SCRAM 和多数派故障夹具
 
 复用本机的 MongoDB 8.0 `mongod`、Go、Node.js、OpenSSL 和已构建的 Hub。三个进程使用独立证书和数据目录，成员间使用 X.509。夹具生成两个数据库级 SCRAM 账号。迁移以 `dbOwner` 执行，两个 Hub 使用 `readWrite` 并以审计模式启动。[MongoDB X.509 成员认证](https://www.mongodb.com/docs/manual/tutorial/configure-x509-member-authentication/)

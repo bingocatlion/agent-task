@@ -12,8 +12,9 @@ import { startCapacityPeer } from './capacity-ssh-peer.mjs';
 
 const args = process.argv.slice(2);
 const scyllaBoard = args[0] === '--scylla-board';
-const [binary, web, reportPath] = scyllaBoard ? args.slice(1) : args;
-assert.ok(binary && web && reportPath, 'Usage: hub-capacity.mjs HUB_BINARY WEB_DIST REPORT.json');
+const mongoCapacity = args[0] === '--mongodb';
+const [binary, web, reportPath] = scyllaBoard || mongoCapacity ? args.slice(1) : args;
+assert.ok(binary && web && reportPath, 'Usage: hub-capacity.mjs [--scylla-board | --mongodb] HUB_BINARY WEB_DIST REPORT.json');
 const dsn = process.env.MANTIS_CAPACITY_POSTGRES_DSN;
 const schemaMode = process.env.MANTIS_POSTGRES_SCHEMA_MODE || 'auto';
 const sshPeer = process.env.MANTIS_CAPACITY_SSH_PEER;
@@ -24,9 +25,29 @@ if (dsn) {
   assert.equal(target.hostname, '127.0.0.1');
   assert.equal(target.pathname, '/mantis_test_capacity');
 }
-const engine = dsn ? 'postgres' : 'sqlite';
+const engine = mongoCapacity ? 'mongodb' : dsn ? 'postgres' : 'sqlite';
 const project = 'capacity';
-const owner = randomBytes(32).toString('hex');
+const owner = mongoCapacity ? process.env.MANTIS_CAPACITY_MONGO_OWNER : randomBytes(32).toString('hex');
+let mongoFixture;
+if (mongoCapacity) {
+  assert.ok(!dsn && !sshPeer && owner?.length >= 32, 'MongoDB capacity requires the isolated loopback fixture');
+  const {endpoints, probe, fault} = JSON.parse(process.env.MANTIS_CAPACITY_MONGO_FIXTURE ?? 'null') ?? {};
+  assert.equal(endpoints?.length, 2);
+  assert.notEqual(endpoints[0], endpoints[1]);
+  for (const endpoint of endpoints) {
+    const url = new URL(endpoint);
+    assert.equal(url.origin, endpoint);
+    assert.equal(url.hostname, '127.0.0.1');
+    assert.equal(url.protocol, 'http:');
+    assert.ok(url.port);
+  }
+  assert.deepEqual([probe?.engine, probe?.replica_set, probe?.reported_data_members, probe?.reported_arbiters,
+    probe?.tls_verified, probe?.snapshot_read], ['mongodb', 'mantis-native', 3, 0, true, true]);
+  assert.ok([0, 1, 2].includes(fault?.stopped_primary) && [0, 1, 2].includes(fault?.replacement_primary));
+  assert.notEqual(fault.stopped_primary, fault.replacement_primary);
+  assert.equal(fault.termination, 'SIGKILL');
+  mongoFixture = {endpoints, probe, fault};
+}
 const directory = await mkdtemp(join(tmpdir(), 'mantis-capacity-'));
 const children = [];
 const activeAgents = 20;
@@ -73,7 +94,7 @@ async function call(root, path, input, token = owner, timeout = 15000) {
 async function seed(root, credential = owner) {
   await call(root, '/projects', { id: project }, credential);
   // The large ScyllaDB setup writes are outside the measured browser samples.
-  const seedTimeout = scyllaBoard ? 45000 : 15000;
+  const seedTimeout = scyllaBoard || mongoCapacity ? 45000 : 15000;
   for (let start = 0; start < archivedTasks; start += 1000) {
     const entries = Array.from({ length: 1000 }, (_, index) => ({
       key: '1.' + (start + index + 1), title: 'Capacity archived task ' + (start + index + 1),
@@ -257,15 +278,16 @@ async function verifyHubCapacity() {
   // Start serially so SQLite's first initializer completes before its peer opens the file.
   const binarySHA = digest(await readFile(resolve(binary)));
   const hostFingerprint = digest(hostname().toLowerCase());
-  const a = await start('capacity-a');
+  const a = mongoFixture?.endpoints[0] ?? await start('capacity-a');
   if (sshPeer) {
     peerHub = await startCapacityPeer({ peer: sshPeer, controlPath: process.env.MANTIS_CAPACITY_SSH_CONTROL_PATH,
       binary, web, dsn, directDSN, owner, digest, ownHostFingerprint: hostFingerprint, binarySHA });
   }
-  const b = peerHub?.url ?? await start('capacity-b');
-  const tasks = await seed(a);
+  const b = mongoFixture?.endpoints[1] ?? peerHub?.url ?? await start('capacity-b');
   const identity = await call(a, '/storage/identity');
   assert.deepEqual(await call(b, '/storage/identity'), identity);
+  assert.equal(identity.engine, engine);
+  const tasks = await seed(a);
   const writes = await measureWrites([a, b], tasks);
   const snapshot = await call(b, `/projects/${project}/snapshot`);
   assert.equal(snapshot.tasks.length, taskCount);
@@ -273,16 +295,19 @@ async function verifyHubCapacity() {
     [status, snapshot.tasks.filter(task => task.status === status).length]));
   const reader = await call(a, '/agents', { project, name: 'Capacity board reader', scope: 'read' });
   const board = await measureBoard(a, reader.token);
-  const peerBoard = peerHub ? await measureBoard(b, reader.token) : undefined;
+  const peerBoard = peerHub || mongoFixture ? await measureBoard(b, reader.token) : undefined;
   const report = {
     engine, engine_version: identity.engine_version, schema_version: identity.schema_version,
     binary_sha256: binarySHA,
-    topology: peerHub ? 'two-hub-hosts-ssh-forwarded' : 'two-hub-processes-one-host',
+    topology: mongoFixture ? 'mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss' :
+      peerHub ? 'two-hub-hosts-ssh-forwarded' : 'two-hub-processes-one-host',
     machine: { platform: platform(), release: release(), cpu: cpus()[0].model, cores: cpus().length, memory_bytes: totalmem() },
     ...(peerHub ? { peer_database_route: directDSN ? 'direct-lan-tls' : 'ssh-tunnel-tls', peer_database_tls_evidence: peerHub.databaseTLS,
       nodes: [{ host_fingerprint: hostFingerprint, platform: platform(), architecture: arch() },
-      { host_fingerprint: peerHub.host_fingerprint, platform: peerHub.platform, architecture: peerHub.architecture }], peer_board: peerBoard } : {}),
-    ...(dsn ? { database_tls: new URL(dsn).searchParams.get('sslmode'), database_role: new URL(dsn).username, database_schema_mode: schemaMode,
+      { host_fingerprint: peerHub.host_fingerprint, platform: peerHub.platform, architecture: peerHub.architecture }] } : {}),
+    ...(peerBoard ? { peer_board: peerBoard } : {}),
+    ...(mongoFixture ? { storage_topology: mongoFixture.probe, mongodb_fault: mongoFixture.fault } :
+      dsn ? { database_tls: new URL(dsn).searchParams.get('sslmode'), database_role: new URL(dsn).username, database_schema_mode: schemaMode,
       database_synchronous_commit: process.env.MANTIS_CAPACITY_POSTGRES_SYNCHRONOUS_COMMIT,
       pool_max_connections_per_hub: Number(new URL(dsn).searchParams.get('pool_max_conns')) }
       : { journal: 'WAL' }),

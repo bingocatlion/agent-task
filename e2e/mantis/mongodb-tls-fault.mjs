@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -23,7 +23,10 @@ const onlyChecklist = process.env.MANTIS_MONGO_CHECKLIST_ONLY === '1'
 const onlyReturnSeal = process.env.MANTIS_MONGO_RETURN_SEAL_ONLY === '1'
 const onlyReconciliation = process.env.MANTIS_MONGO_RECONCILIATION_ONLY === '1'
 const onlyAuthQuorum = process.env.MANTIS_MONGO_AUTH_QUORUM === '1'
-assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation, onlyAuthQuorum].filter(Boolean).length <= 1, 'Select at most one focused fixture')
+const capacityReport = process.env.MANTIS_MONGO_CAPACITY_REPORT
+const capacityWeb = process.env.MANTIS_CAPACITY_WEB_DIR ?? join(root, 'mantis/web/dist')
+assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation, onlyAuthQuorum, capacityReport].filter(Boolean).length <= 1, 'Select at most one focused fixture')
+if (capacityReport) assert.ok(!existsSync(capacityReport), 'Provide a new MongoDB capacity report path')
 let passed = false
 let runnerPlatform
 
@@ -4139,7 +4142,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
   console.log('MongoDB frozen source verified: clone rejected, tenant digest matched, receipt drift rejected, and original epoch thawed')
 }
 
-try {
+fixture: try {
   const mongoInit = join(work, 'mongo-fixture-admin')
   execFileSync('go', ['build', '-o', mongoInit, fileURLToPath(new URL('./mongodb-fixture-admin.go', import.meta.url))], {
     cwd: join(root, 'mantis'), stdio: 'inherit',
@@ -4200,7 +4203,9 @@ try {
     return { child, exit }
   }
   async function boot(mode, tenant = env.MANTIS_TENANT_ID, driver = 'mongodb', baseEnv = env, hubBinary = binary) {
-    const { child, exit } = start(hubBinary, ['serve', '-driver', driver, '-listen', '127.0.0.1:0', '-print-address', '-parent-stdin'], {
+    const args = ['serve', '-driver', driver, '-listen', '127.0.0.1:0', '-print-address', '-parent-stdin']
+    if (capacityReport) args.push('-web-dir', resolve(capacityWeb))
+    const { child, exit } = start(hubBinary, args, {
       env: { ...baseEnv, MANTIS_TENANT_ID: tenant, MANTIS_MONGODB_SCHEMA_MODE: mode, MANTIS_POSTGRES_SCHEMA_MODE: mode },
       stdio: ['pipe', 'pipe', 'inherit'],
     })
@@ -4285,7 +4290,7 @@ try {
     rejectedProbes.push(label)
     console.log('Rejected:', label)
   }
-  if (!onlyChecklist && !onlyReturnSeal && !onlyAuthQuorum) {
+  if (!onlyChecklist && !onlyReturnSeal && !onlyAuthQuorum && !capacityReport) {
     execFileSync('go', ['test', '-tags=mongodb_integration', '-count=1', '-timeout=2m', '-run', '^TestMongoLiveReconciliation$', '-v',
       './hub/storage/mongodb'], {
       cwd: join(root, 'mantis'),
@@ -4324,6 +4329,22 @@ try {
   assert.ok(addresses.includes(newPrimary) && newPrimary !== oldPrimary)
   const mongoFault = {stopped_primary: id, replacement_primary: addresses.indexOf(newPrimary), termination}
   console.log('Abrupt primary loss and re-election verified:', oldPrimary, '→', newPrimary)
+  if (capacityReport) {
+    const finalProbe = JSON.parse(execProbe(env.MANTIS_MONGODB_URI).stdout)
+    assert.deepEqual(finalProbe, probe)
+    const result = spawnSync(process.execPath, ['e2e/mantis/hub-capacity.mjs', '--mongodb', binary, resolve(capacityWeb), resolve(capacityReport)], {
+      cwd: root,
+      env: {...env, MANTIS_CAPACITY_MONGO_OWNER: owner,
+        MANTIS_CAPACITY_MONGO_FIXTURE: JSON.stringify({endpoints: [first, second], probe: finalProbe, fault: mongoFault})},
+      timeout: 240_000,
+      stdio: 'inherit',
+    })
+    if (result.error) throw result.error
+    assert.ok(existsSync(capacityReport), 'MongoDB capacity fixture stopped before collecting its report')
+    passed = true
+    process.exitCode = result.status ?? 1
+    break fixture
+  }
   for (const endpoint of [first, second]) {
     assert.ok((await read(endpoint, '/projects')).some(project => project.id === 'before-primary-change'))
   }

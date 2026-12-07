@@ -603,6 +603,7 @@
   - BSON 024 增加精确授权坐标、版本和当前凭证索引。模拟从 023 已确认、024 已准备状态续跑，保留原校验和及重复只读审计。见 [MongoDB Planner 规则委托](acceptance.md#mongodb-planner-规则委托)。
   - BSON 025 增加工作区规则回执及项目与主体目录索引，从 024 已确认、025 已准备状态模拟续跑。见 [MongoDB 工作区规则回执](acceptance.md#mongodb-工作区规则回执)。
 - [ ] 6.5 跑真库合同与迁移往返。通过单独标记的多成员拓扑和负载后再声明支持。
+  - 标准容量夹具已接入 MongoDB 三成员 TLS 切主路径。两轮各完成 1,280 笔写入，混合写入 p95 为 362.4 和 343.1 ms。第二轮两个 Hub 的一万任务看板首屏 p95 为 171 和 195 ms。写入需继续提速，跨主机容量仍待实测。见 [MongoDB 双 Hub 容量基线](acceptance.md#mongodb-切主后双-hub-容量基线)。
   - 正向 MongoDB → PostgreSQL 双库夹具复验源冻结、取消冻结和唯一封存的提交前中断与提交后应答丢失，再执行 PostgreSQL 接写及 MongoDB 回迁。见 [MongoDB 正向切换源库断连复验](acceptance.md#mongodb-正向切换源库断连复验)。
   - PostgreSQL 回迁 MongoDB 的预约和核心暂存通过提交前中断、提交后应答丢失及原回执重放。共有暂存入口以只读快照核对原目标和阶段回执。见 [MongoDB 回迁预约与暂存断连复验](acceptance.md#mongodb-回迁预约与暂存断连复验)。
   - MongoDB 三成员 TLS 与 PostgreSQL TLS 复验 Runner 证据双向接写。SQL 055 冻结来源升级与早期 SQL 056 固定来源指纹也完成封存、激活复验。跨主机故障域与容量继续验收。见 [Runner 终态证据往返验收](acceptance.md#mongodb-与-postgresql-runner-终态证据往返验收)。

@@ -21,7 +21,7 @@ const noPendingKeyedDispatch = `NOT EXISTS (
 
 // ReapExpiredTaskLeases selects and releases expired manual leases in the same transaction.
 // A platform run may still be active when the dispatching Agent is offline.
-func ReapExpiredTaskLeases(ctx context.Context, tx *sql.Tx, project string, now int64) (int64, error) {
+func ReapExpiredTaskLeases(ctx context.Context, tx *sql.Tx, project string, now int64, batch string) (int64, error) {
 	const expired = `status='doing' AND lease_until<=? AND (?='' OR project=?) AND ` + noPendingKeyedDispatch
 	_, err := tx.ExecContext(ctx, `INSERT INTO task_notes(task_id,author,kind,body,created)
 		SELECT id,'system','lease_expired',
@@ -31,10 +31,13 @@ func ReapExpiredTaskLeases(ctx context.Context, tx *sql.Tx, project string, now 
 	if err != nil {
 		return 0, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO events(project,task_id,actor,kind,status,created)
+	eventResult, err := tx.ExecContext(ctx, `INSERT INTO events(project,task_id,actor,kind,status,created)
 		SELECT project,id,'system','lease_expired',CASE WHEN attempt>=? THEN 'blocked' ELSE 'todo' END,?
 		FROM tasks t WHERE `+expired, storage.MaxTaskAttempts, now, now, project, project)
 	if err != nil {
+		return 0, err
+	}
+	if err := markExpiryBatch(ctx, tx, eventResult, batch); err != nil {
 		return 0, err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE tasks AS t SET status=CASE WHEN attempt>=? THEN 'blocked' ELSE 'todo' END,

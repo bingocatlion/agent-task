@@ -82,14 +82,16 @@ func note(ctx context.Context, tx *sql.Tx, task, author, kind, body string, at i
 }
 
 func (s *Store) Reap(ctx context.Context) (int64, error) {
-	return inTx(ctx, s.db, func(tx *sql.Tx) (int64, error) { return sqlite.ReapExpiredTaskLeases(ctx, tx, "", s.now().UnixMilli()) })
+	return s.runSQLiteExpiryBatch(ctx, func(tx *sql.Tx, batch string) (int64, error) {
+		return sqlite.ReapExpiredTaskLeases(ctx, tx, "", s.now().UnixMilli(), batch)
+	})
 }
 
 func (s *Store) claimTx(ctx context.Context, tx *sql.Tx, actor Actor, in ClaimInput, taskID string, now int64) (*Claim, error) {
 	if !validTaskLabels(in.Labels) {
 		return nil, fault("VALIDATION", "Invalid task label filter.")
 	}
-	if _, err := sqlite.ReapExpiredTaskLeases(ctx, tx, in.Project, now); err != nil {
+	if _, err := sqlite.ReapExpiredTaskLeases(ctx, tx, in.Project, now, ""); err != nil {
 		return nil, err
 	}
 	selection := storage.TaskClaimCommand{

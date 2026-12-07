@@ -55,7 +55,7 @@ func TestDirectRunnerReconcilesOnlyItsPublishedProgress(t *testing.T) {
 	}
 	upgraded, err := writer.Migrate(ctx)
 	check(err)
-	if upgraded.Version != 59 || !slices.Equal(upgraded.History[:58], prior.History) ||
+	if upgraded.Version != len(migrations) || len(upgraded.History) < 59 || !slices.Equal(upgraded.History[:58], prior.History) ||
 		upgraded.History[58].Filename != "059_runner_direct_progress_observation.sql" {
 		t.Fatalf("upgrade did not append the direct observation migration: schema %d", upgraded.Version)
 	}

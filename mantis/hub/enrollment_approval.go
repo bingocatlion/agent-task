@@ -332,16 +332,17 @@ func registrationEvent(ctx context.Context, tx *sql.Tx, project, id, state strin
 
 // ExpireRegistrations processes one bounded batch of unanswered or unclaimed requests.
 func (s *Store) ExpireRegistrations(ctx context.Context) (int64, error) {
-	return inTx(ctx, s.db, func(tx *sql.Tx) (int64, error) {
+	return s.runSQLiteExpiryBatch(ctx, func(tx *sql.Tx, batch string) (int64, error) {
 		now := s.now().UnixMilli()
 		expired, err := sqlite.ExpireRegistrations(ctx, tx, now)
 		if err != nil {
 			return 0, err
 		}
 		for _, item := range expired {
-			if err := registrationEvent(ctx, tx, item.Project, item.ID, registrationExpired, now); err != nil {
+			if err := sqlite.AppendRegistrationExpiry(ctx, tx, item, now, batch); err != nil {
 				return 0, err
 			}
+			batch = "" // One committed event is sufficient to witness the batch.
 		}
 		return int64(len(expired)), nil
 	})

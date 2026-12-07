@@ -197,7 +197,7 @@ Hub 按任务命令、身份、文档和项目事件划分存储边界。任务�
 |---|---|---|
 | SQLite | Hub 桌面和单实例默认 | 已通过双机 Agent 接力、审核和回写，以及备份恢复。macOS arm64 Release 安装包已验收 SQL 009 到 058 自动升级、Keychain 迁移、重启审计及 Release 原生 WebView 访问。[桌面安装与迁移](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-sql-058-安装与启动审计复验) |
 | PostgreSQL | Hub 团队多实例候选 | TLS、独立数据库角色、备份恢复和 SQLite 迁移往返已实测。跨主机容量尚未通过。[跨主机容量](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-跨主机容量复验) |
-| MongoDB | Hub 副本集适配器，待团队拓扑验收 | 同机三成员通过合同与 PostgreSQL 双向迁移。已验证源库封存、目标独占接写及部分命令重放。还需扩展重放并验证跨主机拓扑与负载。[接写后重放](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-接写后命令重放) |
+| MongoDB | Hub 副本集适配器，待团队拓扑验收 | BSON 030 在同机三成员 TLS 副本集通过 X.509、SCRAM、失去多数派与恢复验收，并通过 PostgreSQL 双向迁移。已验证源库封存、目标独占接写和停写后的回写对账。跨主机故障域和目标负载继续验收。 [多数派恢复](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-认证与多数派故障复验) · [清单回执](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-停写后的清单回执) |
 | ScyllaDB | Hub 适配器，待团队拓扑验收 | 同机三成员通过七项 HTTP 合同。仍需完成全量业务验证，热点写入延迟需要达到目标。[热点与 quorum 复核](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单批量发布与-quorum-复核) |
 | MySQL | Mantis 执行平台标准数据库 | 沿用执行平台独立的部署和迁移流程。 |
 

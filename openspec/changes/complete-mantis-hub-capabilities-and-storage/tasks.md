@@ -44,6 +44,7 @@
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
+  - MongoDB 项目规则变量先在只读快照中核对原请求回执。对端持有项目写锁时返回原结果，异参返回冲突。无原回执的请求仍进入原写事务。见 [MongoDB 项目规则变量写锁下的回执](acceptance.md#mongodb-项目规则变量写锁下的回执)。
   - MongoDB 三成员 TLS 和 ScyllaDB 三成员 TLS、RF3 真库复验异参重放拒绝且项目游标不推进，原发布回执仍可重放。见 [发布回执真库与迁移复验](acceptance.md#openspec-发布回执真库与迁移复验)。
   - 四种后端统一判定已发布 OpenSpec 凭据的异参重放，校验原摘要和版本。SQLite 通过 REST/MCP 回归，PostgreSQL TLS 真库复验写锁下的异参拒绝，MongoDB 与 ScyllaDB 通过各自存储回归。见 [OpenSpec 发布异参重放](acceptance.md#openspec-发布异参重放与待审队列)。
   - PostgreSQL 分段上传、分段预览、带请求 ID 的直接预览和计划发布可在项目行被锁定时确认已提交响应。真库覆盖上传内容、请求参数、发布摘要以及当前 Owner 授权。见 [PostgreSQL 导入与发布回执并发复验](acceptance.md#postgresql-导入与发布回执并发复验)。
@@ -207,6 +208,7 @@
   - PostgreSQL 核对清单回执时保留当前凭证和 Owner 授权检查，对端项目行写锁不会阻塞原回执。SQLite 和 PostgreSQL 冻结源均复验原冲突与确认重放，拒绝新确认。见 [SQL 清单回执冻结与并发复验](acceptance.md#sql-清单回执冻结与并发复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
+  - MongoDB 规则变量回读保留较新的修订与项目事件游标。写锁期间未完成的新请求没有发布，解锁后以原请求重试只产生一条变更事件。见 [MongoDB 项目规则变量写锁下的回执](acceptance.md#mongodb-项目规则变量写锁下的回执)。
   - MongoDB 8.0 主节点实际切到 7.0 后，旧版解析器拒绝 `bulkWrite.errorsOnly`。原 Hub 只中止一次后整笔重试，后续领单使用兼容路径，另一 Hub 重放原租约且游标对应三条唯一领单事件。见 [MongoDB 混合版本切主后的领单回退](acceptance.md#mongodb-混合版本切主后的领单回退)。
   - MongoDB 领单事件合批在事件插入冲突时回滚任务、租约和项目游标。真实主节点拒绝命令后整笔事务以原写入路径重试，独立连接重放同一领单回执，项目只新增一条领单事件。见 [MongoDB 项目事件合批兼容回退](acceptance.md#mongodb-项目事件合批兼容回退)。
   - SQLite 与 PostgreSQL 往返、MongoDB 与 PostgreSQL 迁移及 ScyllaDB REST/MCP 夹具保留两类证据。已发布请求异参重试不进入待审，未发布候选产生的待审冲突仍可审核和迁移。见 [发布回执真库与迁移复验](acceptance.md#openspec-发布回执真库与迁移复验)。

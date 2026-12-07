@@ -32,19 +32,25 @@ func snapshotTransaction() *options.TransactionOptionsBuilder {
 
 // runTransaction can repeat the callback, which must perform only transactional database operations.
 func runTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, apply func(context.Context) (T, error)) (T, error) {
-	return executeTransaction(ctx, client, requestID, true, apply)
+	return executeTransaction(ctx, client, requestID, true, false, apply)
 }
 
 // runSingleTransaction never replays callbacks that have external side effects.
 func runSingleTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, apply func(context.Context) (T, error)) (T, error) {
-	return executeTransaction(ctx, client, requestID, false, apply)
+	return executeTransaction(ctx, client, requestID, false, false, apply)
+}
+
+// runReceiptSnapshot closes a read-only receipt check without a commit request.
+func runReceiptSnapshot[T any](ctx context.Context, client *mongo.Client, read func(context.Context) (T, error)) (T, error) {
+	ctx = context.WithValue(ctx, mongoReceiptRecovery{}, true)
+	return executeTransaction(ctx, client, "", true, true, read)
 }
 
 type retryableMongoTransaction struct{}
 
 // executeTransaction uses one deadline for database commands and commit retries.
 // An uncommitted transaction gets a short, independent cleanup window.
-func executeTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, retry bool, apply func(context.Context) (T, error)) (T, error) {
+func executeTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, retry, readOnly bool, apply func(context.Context) (T, error)) (T, error) {
 	var zero T
 	ctx, cancel := context.WithTimeout(ctx, taskTransactionTimeout)
 	defer cancel()
@@ -81,6 +87,10 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 				continue
 			}
 			return zero, publicTransactionError(ctx, err)
+		}
+		if readOnly {
+			// EndSession aborts the active read-only transaction after the snapshot is consumed.
+			return result, nil
 		}
 		if err = commitTransaction(tx, session, retry); err == nil {
 			return result, nil

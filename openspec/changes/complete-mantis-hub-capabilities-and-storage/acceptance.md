@@ -8552,3 +8552,13 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 混合版本切主后的双 Hub 存储合同 7 项通过、0 失败、0 跳过。相同构建在独立的 MongoDB 8.0.32 三成员 TLS 上复验，123 个对账子项和切主后的 7 项存储合同通过。Hub SHA-256 为 `80d9064e3197bae8a05923d428614ef8599e99a6ea907ef066da46b852a45ad9`。
 
 通过 `MANTIS_MONGO_MIXED_LEGACY_BINARY` 指定 7.0 的 `mongod`，以 `e2e/mantis/mongodb-tls-fault.mjs` 运行，指定 8.0 的二进制及本次 Hub 构建。跨物理主机部署和 50 ms 团队写入门槛仍需验收。
+
+## MongoDB 项目规则变量写锁下的回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030、同机三成员 TLS，以两个独立数据库连接池交替调用领域适配器。先保存两个规则变量修订，再由一方持有项目行的写事务锁。基线重放第一份回执在一秒预算内返回 `STORAGE_UNAVAILABLE`。
+
+带请求 ID 的调用先用只读快照核对当前 Owner 权限、项目和回执。找到原回执时返回旧修订，异参返回 `CONFLICT`。快照结束时关闭会话并中止读事务。缺少回执时走原写入路径，仍在同一写事务核对修订并保存变量、回执和 `project.rules_changed` 事件。
+
+真库复验写锁持有时能回读第一份回执，现行第二版和项目游标均保持不变。一个新请求在锁持有期间超时，解锁后用相同 ID 写出第三版，项目游标只增加一次。
+
+同一构建的提交应答丢失用例可读回原规则变量，并保留对端已写入的新版本。完整对账套件通过 124 个子项，三成员实际切主后双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `a1435eabb19cbaba5cf74295b2fd650d62d5185919c230821d37fb186e6ece6b`。设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 运行 `e2e/mantis/mongodb-tls-fault.mjs` 可复验。

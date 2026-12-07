@@ -6,7 +6,9 @@ package mongodb
 import (
 	"context"
 	"testing"
+	"time"
 
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -146,6 +148,61 @@ func verifyMongoRuleCatalogReadback(t *testing.T, writer, peer *Store) {
 }
 
 func verifyMongoRuleWorkspaceReadback(t *testing.T, writer, peer *Store) {
+	t.Run("committed project variables replay while a peer holds the write lock", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "rule-vars-locked-replay")
+		original := storage.ProjectRuleVariablesInput{Project: key.Project, ExpectedRevision: new(0), RequestID: "locked-vars-original"}
+		first, err := writer.WriteRuntimeRuleVariables(ctx, key, reconciliationOwner, original, `{"mode":"original"}`)
+		if err != nil || first.Revision != 1 {
+			t.Fatalf("seed original variables: %+v (%v)", first, err)
+		}
+		next := original
+		next.ExpectedRevision, next.RequestID = &first.Revision, "locked-vars-newer"
+		second, err := peer.WriteRuntimeRuleVariables(ctx, key, reconciliationOwner, next, `{"mode":"current"}`)
+		if err != nil || second.Revision != 2 {
+			t.Fatalf("seed the newer variables: %+v (%v)", second, err)
+		}
+		before := mongoPlanControlCursor(t, writer, key)
+		session, err := writer.db.Client().StartSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.EndSession(ctx)
+		if err := session.StartTransaction(snapshotTransaction()); err != nil {
+			t.Fatal(err)
+		}
+		tx := mongo.NewSessionContext(ctx, session)
+		if _, err := writer.loadLeaseProject(tx, key, false); err != nil {
+			t.Fatal(err)
+		}
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		replay, err := peer.WriteRuntimeRuleVariables(limited, key, reconciliationOwner, original, `{"mode":"original"}`)
+		if err != nil || replay.Revision != first.Revision || replay.Variables["mode"] != "original" {
+			t.Fatalf("replay under project write lock: %+v (%v)", replay, err)
+		}
+		_, err = peer.WriteRuntimeRuleVariables(limited, key, reconciliationOwner, original, `{"mode":"different"}`)
+		assertClaimFault(t, err, "CONFLICT")
+		pending := next
+		pending.ExpectedRevision, pending.RequestID = &second.Revision, "locked-vars-pending"
+		writeBudget, stop := context.WithTimeout(ctx, time.Second)
+		defer stop()
+		_, err = peer.WriteRuntimeRuleVariables(writeBudget, key, reconciliationOwner, pending, `{"mode":"pending"}`)
+		assertClaimFault(t, err, "STORAGE_UNAVAILABLE")
+		if err := session.AbortTransaction(tx); err != nil {
+			t.Fatal(err)
+		}
+		current, err := peer.ReadRuntimeRuleVariables(ctx, key, reconciliationOwner)
+		if err != nil || current.Revision != second.Revision || current.Variables["mode"] != "current" {
+			t.Fatalf("replay changed the newer variables: %+v (%v)", current, err)
+		}
+		assertMongoWorkerEventDelta(t, peer, key, before, 0)
+		committed, err := peer.WriteRuntimeRuleVariables(ctx, key, reconciliationOwner, pending, `{"mode":"pending"}`)
+		if err != nil || committed.Revision != 3 || committed.Variables["mode"] != "pending" {
+			t.Fatalf("retry a fresh write after the lock is released: %+v (%v)", committed, err)
+		}
+		assertMongoWorkerEventDelta(t, peer, key, before, 1)
+	})
 	t.Run("variable recovery keeps the newer project revision", func(t *testing.T) {
 		ctx := t.Context()
 		key := reconciliationProject(t, writer, "rule-vars-recovery")

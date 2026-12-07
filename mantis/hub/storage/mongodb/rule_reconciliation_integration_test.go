@@ -124,6 +124,12 @@ func verifyMongoRuleCatalogReadback(t *testing.T, writer, peer *Store) {
 		}
 		assertMongoWorkerEventDelta(t, peer, key, before, 2)
 	})
+	t.Run("repository binding and unbind replay preserve a newer binding under write locks", func(t *testing.T) {
+		verifyMongoLockedRuleSetBindingReceipts(t, writer, peer)
+	})
+	t.Run("legacy binding receipt preserves a newer rule selection under a write lock", func(t *testing.T) {
+		verifyMongoLockedLegacyBindingReceipt(t, writer, peer)
+	})
 	t.Run("grant recovery preserves a subsequent revocation", func(t *testing.T) {
 		ctx := t.Context()
 		key, _, _ := mongoWorkerWriteFixture(t, writer, "rule-grant")
@@ -446,6 +452,127 @@ func verifyMongoLockedOverrideReceipt(t *testing.T, writer, peer *Store) {
 		t.Fatalf("replay changed the newer override: %+v (%v)", current, err)
 	}
 	assertMongoWorkerEventDelta(t, peer, key, before, 0)
+}
+
+func verifyMongoLockedRuleSetBindingReceipts(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	key := reconciliationProject(t, writer, "locked-modern-binding")
+	repo, err := writer.LinkRuntimeRepository(ctx, key, reconciliationOwner, storage.RuntimeRepository{
+		ID: "locked-binding-repo", Project: key.Project, Remote: "example.test/mantis/locked-binding", OpenSpecRoot: "openspec",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slug := mongoRuleSetForRecovery(t, writer, "locked-modern-binding")
+	if _, err := writer.WriteRuntimeRuleFile(ctx, key.Tenant, reconciliationOwner, mongoRuleDraftForRecovery(slug), "[]", false); err != nil {
+		t.Fatal(err)
+	}
+	publish := storage.RuleSetReleaseInput{RuleSet: slug, ExpectedRelease: new(0), RequestID: "locked-binding-publish"}
+	if _, err := writer.ReleaseRuntimeRuleSet(ctx, key.Tenant, reconciliationOwner, publish, "{}", digestCredential(publish.RequestID)); err != nil {
+		t.Fatal(err)
+	}
+	bind := storage.RuleSetBinding{Project: key.Project, RepositoryID: repo.ID, RuleSet: slug, PinnedRelease: new(1), Priority: 3, RequestID: "locked-bind"}
+	unbind := bind
+	unbind.RequestID = "locked-unbind"
+	rebind := bind
+	rebind.PinnedRelease, rebind.Priority, rebind.RequestID = nil, 8, "locked-rebind"
+	steps := []struct {
+		input  storage.RuleSetBinding
+		remove bool
+	}{{bind, false}, {unbind, true}, {rebind, false}}
+	for _, step := range steps {
+		if _, err := writer.SetRuntimeRuleBinding(ctx, key.Tenant, reconciliationOwner, step.input, step.remove); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := mongoPlanControlCursor(t, peer, key)
+	unlock := lockMongoRuleBinding(t, writer, key, slug)
+	limited, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	for _, step := range steps[:2] {
+		out, err := peer.SetRuntimeRuleBinding(limited, key.Tenant, reconciliationOwner, step.input, step.remove)
+		if err != nil || out.RepositoryID != repo.ID || out.Priority != bind.Priority || out.PinnedRelease == nil || *out.PinnedRelease != 1 {
+			t.Fatalf("replay rule binding %s under write locks: %+v (%v)", step.input.RequestID, out, err)
+		}
+	}
+	_, err = peer.SetRuntimeRuleBinding(limited, key.Tenant, reconciliationOwner, unbind, false)
+	assertClaimFault(t, err, "CONFLICT")
+	unlock()
+	rows, err := peer.ruleScopeBindings(ctx, keyForProject(key), repo.ID, slug)
+	current := rows[ruleSetBindingID{Scope: keyForProject(key), Repository: repo.ID, Slug: slug}]
+	if err != nil || len(rows) != 1 || current.Priority != rebind.Priority || current.PinnedRelease != nil {
+		t.Fatalf("binding replay changed the latest repository selection: %+v (%v)", rows, err)
+	}
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
+}
+
+func verifyMongoLockedLegacyBindingReceipt(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	key := reconciliationProject(t, writer, "locked-legacy-binding")
+	for _, body := range []string{"Original legacy rule.", "Current legacy rule."} {
+		if _, err := writer.PublishRuntimeLegacyRule(ctx, key.Tenant, reconciliationOwner, storage.RuleInput{Slug: "locked-legacy-binding", Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bind := storage.RuleBinding{Project: key.Project, Slug: "locked-legacy-binding", Version: new(1), Priority: 3, RequestID: "locked-legacy-pin"}
+	follow := bind
+	follow.Version, follow.RequestID = nil, "locked-legacy-follow"
+	for _, input := range []storage.RuleBinding{bind, follow} {
+		if _, err := writer.BindRuntimeLegacyRule(ctx, key, reconciliationOwner, input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := mongoPlanControlCursor(t, peer, key)
+	unlock := lockMongoRuleBinding(t, writer, key, "")
+	limited, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	out, err := peer.BindRuntimeLegacyRule(limited, key, reconciliationOwner, bind)
+	if err != nil || out.Version == nil || *out.Version != 1 || out.Priority != bind.Priority {
+		t.Fatalf("replay legacy rule binding under write lock: %+v (%v)", out, err)
+	}
+	follow.RequestID = bind.RequestID
+	_, err = peer.BindRuntimeLegacyRule(limited, key, reconciliationOwner, follow)
+	assertClaimFault(t, err, "CONFLICT")
+	unlock()
+	current, err := peer.ReadRuntimeLegacyRules(ctx, key, reconciliationOwner)
+	if err != nil || len(current) != 1 || current[0].Version != 2 || current[0].Body != "Current legacy rule." {
+		t.Fatalf("legacy binding replay replaced the newer selection: %+v (%v)", current, err)
+	}
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
+}
+
+func lockMongoRuleBinding(t *testing.T, writer *Store, key storage.ProjectKey, slug string) func() {
+	t.Helper()
+	ctx := t.Context()
+	session, err := writer.db.Client().StartSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), transactionAbortTimeout)
+		defer cancel()
+		session.EndSession(cleanup)
+	})
+	if err := session.StartTransaction(snapshotTransaction()); err != nil {
+		t.Fatal(err)
+	}
+	tx := mongo.NewSessionContext(ctx, session)
+	if slug != "" {
+		if _, err := writer.fenceRuleSet(tx, ruleSetID{Tenant: key.Tenant, Slug: slug}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writer.loadLeaseProject(tx, key, false); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := session.AbortTransaction(tx); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func mongoDraftGrantForRecovery(key storage.ProjectKey, agent, slug string) storage.RuleGrantInput {

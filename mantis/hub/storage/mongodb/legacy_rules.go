@@ -108,7 +108,7 @@ func (s *Store) BindRuntimeLegacyRule(ctx context.Context, key storage.ProjectKe
 		return storage.RuleBinding{}, fault("VALIDATION", "Supply a project, rule slug and optional positive revision.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", func(ctx context.Context) (storage.RuleBinding, error) {
+	return runCredentialMutationWithReceiptLookup(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.RuleBinding, error) {
 		_, project, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
 			return storage.RuleBinding{}, err

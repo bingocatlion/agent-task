@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -66,6 +67,7 @@ func TestPostgresSQLiteCutoverReconcilesAuthority(t *testing.T) {
 	}
 
 	returnEpoch := verifyPostgresCutoverResumption(t, writer, peer, key, proof.TargetID, coordinate.Epoch)
+	verifyFrozenPlan, returnKeys := preparePostgresFrozenPlanReplay(t, writer, peer, key, sqliteCutoverFixtureOwner)
 
 	t.Run("return seal reconciles the committed destination and allows one writer", func(t *testing.T) {
 		ctx := t.Context()
@@ -85,12 +87,23 @@ func TestPostgresSQLiteCutoverReconcilesAuthority(t *testing.T) {
 		}) {
 			t.FailNow()
 		}
+		t.Run("frozen source replays only committed OpenSpec work", verifyFrozenPlan)
 		dir := t.TempDir()
 		destination := openCutoverSQLiteDatabase(t, filepath.Join(dir, "return.sqlite"))
 		target := sqlite.NewSchema(destination, nil)
 		graphs := filepath.Join(dir, "graphs")
+		// The storage test supplies the serialization callback normally provided by Hub.
+		encodePublication := func(publication storage.RuntimePlanPublication) (string, error) {
+			body, err := json.Marshal(struct {
+				ImportID    string                 `json:"import_id"`
+				PlanVersion int64                  `json:"plan_version"`
+				Tasks       []storage.RuntimeTask  `json:"tasks"`
+				Documents   []storage.DocumentMeta `json:"documents"`
+			}{publication.ImportID, publication.PlanVersion, publication.Tasks, publication.Documents})
+			return string(body), err
+		}
 		err := writer.ReadReturnImage(ctx, key.Tenant, proof.TargetID, operation, frozen.PostgresReturn.Epoch, func(image storage.ReturnImage) error {
-			_, err := target.StageReturn(ctx, image, "", graphs, nil, nil)
+			_, err := target.StageReturn(ctx, image, returnKeys, graphs, encodePublication, nil)
 			return err
 		})
 		if err != nil {
@@ -104,11 +117,11 @@ func TestPostgresSQLiteCutoverReconcilesAuthority(t *testing.T) {
 			projections++
 			auditDir := t.TempDir()
 			audit := sqlite.NewSchema(openCutoverSQLiteDatabase(t, filepath.Join(auditDir, "audit.sqlite")), nil)
-			stage, err := audit.StageReturn(ctx, image, "", filepath.Join(auditDir, "graphs"), nil, nil)
+			stage, err := audit.StageReturn(ctx, image, returnKeys, filepath.Join(auditDir, "graphs"), encodePublication, nil)
 			return stage.SourceSHA256, err
 		}
 		t.Run("unconfirmed return seal keeps both stores fenced", func(t *testing.T) {
-			err := target.PrepareReturnSeal(ctx, sqliteCutoverFixtureOwner, "", graphs, func(stage storage.ReturnStage, witness string) error {
+			err := target.PrepareReturnSeal(ctx, sqliteCutoverFixtureOwner, returnKeys, graphs, func(stage storage.ReturnStage, witness string) error {
 				lost := runnerCommitLoss{transactionStarter: writer.pool}
 				out, err := writer.sealReturnOn(ctx, lost, stage, witness, reproject)
 				assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
@@ -130,7 +143,7 @@ func TestPostgresSQLiteCutoverReconcilesAuthority(t *testing.T) {
 			_, err = peer.CreateRuntimeProject(ctx, storage.ProjectKey{Tenant: key.Tenant, Project: "source-still-frozen"}, sqliteCutoverFixtureOwner, "done")
 			assertPostgresReviewFault(t, err, "STORAGE_FROZEN")
 		})
-		err = target.PrepareReturnSeal(ctx, sqliteCutoverFixtureOwner, "", graphs, func(stage storage.ReturnStage, witness string) error {
+		err = target.PrepareReturnSeal(ctx, sqliteCutoverFixtureOwner, returnKeys, graphs, func(stage storage.ReturnStage, witness string) error {
 			original := recoverPostgresCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.CutoverStage, error) {
 				return s.sealReturnOn(ctx, pool, stage, witness, reproject)
 			}, func(storage.CutoverStage) {})
@@ -149,7 +162,7 @@ func TestPostgresSQLiteCutoverReconcilesAuthority(t *testing.T) {
 		if _, err := peer.ChangeReturnCutover(ctx, key.Tenant, proof.TargetID, operation, frozen.PostgresReturn.Epoch, false); err == nil {
 			t.Fatal("committed PostgreSQL seal allowed the source to resume writing")
 		}
-		if _, err := target.ActivateReturn(ctx, sqliteCutoverFixtureOwner, "", graphs, func(expected storage.CutoverReturn) (storage.ReturnSeal, error) {
+		if _, err := target.ActivateReturn(ctx, sqliteCutoverFixtureOwner, returnKeys, graphs, func(expected storage.CutoverReturn) (storage.ReturnSeal, error) {
 			return peer.ReadReturnSeal(ctx, expected)
 		}); err != nil {
 			t.Fatal(err)

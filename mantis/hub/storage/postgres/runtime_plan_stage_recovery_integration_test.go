@@ -170,3 +170,86 @@ func verifyPostgresInlinePreviewRecovery(t *testing.T, writer, peer *Schema, key
 	assertFault(err, "CONFLICT")
 	t.Log("PostgreSQL recovered the original keyed inline preview after two peer publications")
 }
+
+func preparePostgresFrozenPlanReplay(t *testing.T, writer, peer *Schema, project storage.ProjectKey, owner string) (func(*testing.T), string) {
+	t.Helper()
+	ctx := t.Context()
+	keyFile := filepath.Join(t.TempDir(), "frozen-plan-keys.json")
+	if err := os.WriteFile(keyFile, []byte(`{"active":"plan-fixture","keys":{"plan-fixture":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := storage.LoadContentKeys(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolveKeys := func() (*storage.ContentKeyring, error) { return keys, nil }
+	writer.contentKeys, peer.contentKeys = resolveKeys, resolveKeys
+	const checklist = "- [ ] 1.1 Replay the committed OpenSpec change\n"
+	const proposal = "This file upload is pending.\n"
+	proof := func(content string) storage.PlanStageFileProof {
+		return storage.PlanStageFileProof{Size: len(content), SHA256: credentialDigest(content)}
+	}
+	manifest := storage.PlanStageInput{Bundle: storage.PlanBundleInput{Project: project.Project, Change: "frozen-staged"},
+		FileProofs: map[string]storage.PlanStageFileProof{"tasks.md": proof(checklist), "proposal.md": proof(proposal)}, RequestID: "start-frozen-stage"}
+	stage, err := writer.StartRuntimePlanStage(ctx, project, owner, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := storage.PlanStageRef{Project: project.Project, Change: manifest.Bundle.Change, StageID: stage.StageID}
+	if err := writer.PutRuntimePlanStageFile(ctx, project, owner, ref, "tasks.md", []byte(checklist), proof(checklist)); err != nil {
+		t.Fatal(err)
+	}
+	compilations := 0
+	compile := func(in storage.PlanBundleInput) (storage.RuntimePlanImport, []storage.ImportFile, []storage.ImportTaskDiff, error) {
+		compilations++
+		entries, err := openspecfile.Parse([]byte(in.Files["tasks.md"]), false)
+		if err != nil {
+			return storage.RuntimePlanImport{}, nil, nil, err
+		}
+		entry := entries[0].Entry
+		return storage.RuntimePlanImport{ProjectKey: project, Change: in.Change, Entries: []codec.Entry{entry}},
+			[]storage.ImportFile{{Path: "tasks.md", Document: "tasks", SHA256: proof(checklist).SHA256}},
+			[]storage.ImportTaskDiff{{Key: entry.Key, Title: entry.Title, Action: "create"}}, nil
+	}
+	input := storage.PlanBundleInput{Project: project.Project, Change: "frozen-published", RequestID: "frozen-preview",
+		Files: map[string]string{"tasks.md": checklist}}
+	preview, err := writer.PreviewRuntimePlanBundle(ctx, project, owner, input, compile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := storage.ApplyPlanBundleInput{Project: project.Project, Change: input.Change, ImportID: preview.ImportID,
+		ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion}
+	published, err := writer.ApplyRuntimePlanBundle(ctx, project, owner, request, compile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(t *testing.T) {
+		ctx := t.Context()
+		replayed, err := peer.StartRuntimePlanStage(ctx, project, owner, manifest)
+		if err != nil || replayed != stage {
+			t.Fatalf("frozen stage receipt failed to replay: %+v %v", replayed, err)
+		}
+		if err := peer.PutRuntimePlanStageFile(ctx, project, owner, ref, "tasks.md", []byte(checklist), proof(checklist)); err != nil {
+			t.Fatalf("frozen committed upload failed to replay: %v", err)
+		}
+		replayedPreview, err := peer.PreviewRuntimePlanBundle(ctx, project, owner, input, compile)
+		if err != nil || !reflect.DeepEqual(replayedPreview, preview) {
+			t.Fatalf("frozen preview did not return its original result: %v", err)
+		}
+		replayedPublication, err := peer.ApplyRuntimePlanBundle(ctx, project, owner, request, compile)
+		if err != nil || !reflect.DeepEqual(replayedPublication, published) || compilations != 2 {
+			t.Fatalf("frozen publication did not return its original result: %v", err)
+		}
+
+		err = peer.PutRuntimePlanStageFile(ctx, project, owner, ref, "proposal.md", []byte(proposal), proof(proposal))
+		assertPostgresReviewFault(t, err, "STORAGE_FROZEN")
+		err = peer.PutRuntimePlanStageFile(ctx, project, owner, ref, "tasks.md", []byte(proposal), proof(proposal))
+		assertPostgresReviewFault(t, err, "CONFLICT")
+		err = peer.PutRuntimePlanStageFile(ctx, project, "unrecognized-owner-token", ref, "tasks.md", []byte(checklist), proof(checklist))
+		assertPostgresReviewFault(t, err, "UNAUTHORIZED")
+		newRequest := manifest
+		newRequest.RequestID = "new-stage"
+		_, err = peer.StartRuntimePlanStage(ctx, project, owner, newRequest)
+		assertPostgresReviewFault(t, err, "STORAGE_FROZEN")
+	}, keyFile
+}

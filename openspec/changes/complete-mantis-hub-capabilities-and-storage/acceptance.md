@@ -8331,3 +8331,11 @@ MongoDB 8.0.32 同机 TLS 三成员实际切主后，各轮由两个 Hub、20 �
 冻结后的回查使用当前 Owner 授权和新快照，按原请求 ID 或不可变内容证明读出结果。真库核对了暂存 ID、已上传文件、原预览和发布版本。缺失的上传及新暂存请求返回 STORAGE_FROZEN，已存在的同键异参返回 CONFLICT，普通 Agent 返回 FORBIDDEN。复验期间编译器调用次数和项目记录原字节一致。没有本次密封证据的冲突观察无法借用现有记录确认新写入。
 
 Mantis Go 全量测试和 MongoDB 真库断线对账通过。停止主节点并重新选主后，两个 Hub 的 HTTP 存储合同为 7 项通过、0 项失败、0 项跳过。复验入口为 MANTIS_MONGO_RECONCILIATION_ONLY=1 与 e2e/mantis/mongodb-tls-fault.mjs。候选 Hub SHA-256 为 a356b4b40a4436b3df920eb789c00ae344cc5495d5cb412a3e67317af1d21771。
+
+## PostgreSQL 回迁冻结后的 OpenSpec 回执复验
+
+2026-12-07（北京时间）。PostgreSQL 16.15、TLS 1.3、SQL 058，两个独立连接池。先从 SQLite 暂存、封存并激活 PostgreSQL，随后准备 OpenSpec 暂存与文件，预览并发布另一份计划。进入真实回迁冻结后，原生上传重试在修复前收到 STORAGE_FROZEN，即使文件已提交。
+
+遇到 PostgreSQL 回迁源停写时，当前 Owner 在新的可重复读事务核对原请求或文件凭据。真库复验原暂存、已上传文件、预览和发布结果。未提交的上传、新请求、内容不一致及无效凭证仍被拒绝。回查没有重复执行编译器。含保护内容及发布回执的测试库继续完成 SQLite 暂存、封存与激活，源端保持停写。回迁使用存储测试提供的发布结果序列化回调。
+
+Mantis Go 全量及 e2e/mantis/postgres-schema.sh --go-only 通过；后者启用 Go 竞态检测，覆盖 PostgreSQL 集成、SQLite 与 PostgreSQL 双向回执及新冻结复验。六项 OpenSpec 严格校验通过。

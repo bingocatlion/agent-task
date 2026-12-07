@@ -41,8 +41,8 @@ func (s *Schema) runPlanCommandWithRecovery(ctx context.Context, database transa
 	})
 }
 
-// Recheck Owner authority and read the original evidence without waiting on
-// the project writer lock or repeating the mutation.
+// Recheck Owner authority and read the original evidence after an uncertain
+// commit or source freeze, without acquiring the project writer lock.
 func (s *Schema) runOwnerPlanCommandWithRecovery(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, requestID string,
 	apply func(pgx.Tx, reviewActor, time.Time, bool) error,
 ) error {
@@ -53,7 +53,7 @@ func (s *Schema) runOwnerPlanCommandWithRecovery(ctx context.Context, database t
 		}
 		return apply(tx, actor, now, false)
 	})
-	if requestID == "" || !errors.Is(err, errUnknownTaskCommit) || ctx.Err() != nil {
+	if requestID == "" || ctx.Err() != nil || (!errors.Is(err, errUnknownTaskCommit) && !returnIsFrozen(err)) {
 		return keyedCommandError(requestID, err)
 	}
 	readErr := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {

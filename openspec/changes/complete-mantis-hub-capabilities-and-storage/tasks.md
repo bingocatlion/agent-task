@@ -44,6 +44,7 @@
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
+  - PostgreSQL 源库回迁冻结后，原 OpenSpec 暂存、上传、预览与发布可通过当前 Owner 授权重放。缺失及新写入、异参和无效凭证被拒绝。带保护内容继续完成 SQLite 独占接写。见 [PostgreSQL 回迁冻结后的 OpenSpec 回执复验](acceptance.md#postgresql-回迁冻结后的-openspec-回执复验)。
   - MongoDB 租户冻结后，Owner 可以按原请求取回已经提交的暂存、文件、预览和发布；新写入继续被停写，异参及非 Owner 调用被拒绝。见 [MongoDB 冻结后的 OpenSpec 回执复验](acceptance.md#mongodb-冻结后的-openspec-回执复验)。
   - SQLite 与 PostgreSQL 的 OpenSpec 冲突观察在提交应答丢失后只确认本次加密记录。真库覆盖后续审核、同内容的新观察及写锁并发。见 [导入冲突记录断连验收](acceptance.md#sqlite-与-postgresql-导入冲突记录断连复验)。
   - MongoDB 三成员 TLS 真库复验冲突观察的只读对账、提交被拒和同内容的新观察。原审核回执继续保留新待审项。见 [MongoDB 导入冲突记录复验](acceptance.md#mongodb-导入冲突记录断连复验)。

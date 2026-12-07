@@ -138,6 +138,62 @@ func verifyMongoConflictReviewRecovery(t *testing.T, source, reader *Store) {
 	t.Log("MongoDB acknowledged the original review and kept the recurring conflict pending")
 }
 
+func verifyMongoConflictObservationRecovery(t *testing.T, source, reader *Store) {
+	t.Helper()
+	ctx := t.Context()
+	writer, peer := *source, *reader
+	writer.contentKeys = graphFixtureKeyring(t)
+	peer.contentKeys = writer.contentKeys
+	project := reconciliationProject(t, &writer, "conflict-observation-proof")
+	const change = "observe-conflict"
+	item := storage.PlanImportConflict{ID: "original-conflict", Phase: "apply", SourceID: "preview", Code: "VERSION_CONFLICT", Message: "Inspect the current plan."}
+	review := storage.ReviewPlanImportConflictInput{PlanImportHistoryInput: storage.PlanImportHistoryInput{Project: project.Project, Change: change},
+		ID: item.ID, RequestID: "review-original"}
+	before := mongoPlanControlCursor(t, &peer, project)
+	monitored, stop := losePlanControlCommitReply(t, &writer, func() {
+		if err := peer.ReviewRuntimePlanConflict(ctx, project, reconciliationOwner, review); err != nil {
+			t.Fatal(err)
+		}
+	})
+	err := monitored.RecordRuntimePlanConflict(ctx, project, reconciliationOwner, change, item)
+	stop()
+	if err != nil {
+		t.Fatalf("could not confirm the committed conflict after peer review: %v", err)
+	}
+	pending, err := peer.ListRuntimePlanConflicts(ctx, project, reconciliationOwner, change)
+	if err != nil || len(pending) != 0 || mongoPlanControlCursor(t, &peer, project) != before+1 {
+		t.Fatalf("recovery reopened the conflict or duplicated the review: pending=%d (%v)", len(pending), err)
+	}
+	stop = rejectPlanControlCommit(t, &writer)
+	err = writer.RecordRuntimePlanConflict(ctx, project, reconciliationOwner, change, item)
+	stop()
+	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	pending, err = peer.ListRuntimePlanConflicts(ctx, project, reconciliationOwner, change)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("an unconfirmed observation reopened the reviewed item: pending=%d (%v)", len(pending), err)
+	}
+	monitored, stop = losePlanControlCommitReply(t, &writer, func() {
+		if err := peer.RecordRuntimePlanConflict(ctx, project, reconciliationOwner, change, item); err != nil {
+			t.Fatal(err)
+		}
+	})
+	err = monitored.RecordRuntimePlanConflict(ctx, project, reconciliationOwner, change, item)
+	stop()
+	assertClaimFault(t, err, "COMMIT_UNKNOWN")
+	if err := peer.ReviewRuntimePlanConflict(ctx, project, reconciliationOwner, review); err != nil {
+		t.Fatal(err)
+	}
+	changed := item
+	changed.SourceID = "other-preview"
+	assertClaimFault(t, peer.RecordRuntimePlanConflict(ctx, project, reconciliationOwner, change, changed), "CONFLICT")
+	pending, err = peer.ListRuntimePlanConflicts(ctx, project, reconciliationOwner, change)
+	if err != nil || len(pending) != 1 || pending[0].ID != item.ID || pending[0].SourceID != item.SourceID ||
+		pending[0].Message != item.Message || mongoPlanControlCursor(t, &peer, project) != before+1 {
+		t.Fatalf("recovery or old review affected the newer observation: pending=%d (%v)", len(pending), err)
+	}
+	t.Log("MongoDB confirmed the original conflict after review and distinguished a rejected commit and a newer observation")
+}
+
 func mongoPlanControlCursor(t *testing.T, store *Store, key storage.ProjectKey) int64 {
 	t.Helper()
 	project, err := store.readProject(t.Context(), keyForProject(key))

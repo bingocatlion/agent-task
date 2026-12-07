@@ -38,13 +38,17 @@ func TestMongoPlanConflictReopensWithoutExposingContent(t *testing.T) {
 	}
 	command := (*seen)[5].Command
 	update := mongoUpdateFields(t, command)
-	immutable := update.Lookup("$setOnInsert").Document()
-	if bytes.Contains(command, []byte(in.Message)) || immutable.Lookup("phase").StringValue() != in.Phase ||
-		immutable.Lookup("code").StringValue() != in.Code || !update.Lookup("$set", "last_seen").Time().Equal(claimTime) ||
+	writes, err := command.Lookup("updates").Array().Values()
+	if err != nil || len(writes) != 1 {
+		t.Fatal("expected one conflict observation")
+	}
+	coordinates := writes[0].Document().Lookup("q").Document()
+	if bytes.Contains(command, []byte(in.Message)) || coordinates.Lookup("phase").StringValue() != in.Phase ||
+		coordinates.Lookup("code").StringValue() != in.Code || !update.Lookup("$set", "last_seen").Time().Equal(claimTime) ||
 		update.Lookup("$unset", "reviewed_at").Type == 0 || update.Lookup("$unset", "reviewed_by").Type == 0 {
 		t.Fatal("conflict reporting failed to protect the message and reopen a previously reviewed conflict")
 	}
-	_, sealed := immutable.Lookup("content").Binary()
+	_, sealed := update.Lookup("$set", "content").Binary()
 	scope := planResourceID{Plan: planID{Scope: project, Change: change}, Reference: in.ID}
 	row := bson.M{"_id": scope, "phase": in.Phase, "source_id": in.SourceID, "code": in.Code,
 		"last_seen": claimTime, "content": sealed}
@@ -69,7 +73,7 @@ func TestMongoPlanConflictReopensWithoutExposingContent(t *testing.T) {
 	if err := reviewer.ReviewRuntimePlanConflict(t.Context(), claimProject, owner, storage.ReviewPlanImportConflictInput{PlanImportHistoryInput: storage.PlanImportHistoryInput{Change: change}, ID: in.ID}); err != nil {
 		t.Fatal(err)
 	}
-	writes, err := (*reviewed)[3].Command.Lookup("updates").Array().Values()
+	writes, err = (*reviewed)[3].Command.Lookup("updates").Array().Values()
 	if err != nil || len(writes) != 1 {
 		t.Fatal("expected one scoped review")
 	}

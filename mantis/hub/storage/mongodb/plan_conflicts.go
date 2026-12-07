@@ -35,22 +35,39 @@ func (s *Store) RecordRuntimePlanConflict(ctx context.Context, key storage.Proje
 		!validConflictDetails(in.Phase, in.SourceID, in.Code) || !validConflictMessage(in.Message) {
 		return fault("VALIDATION", "Supply a valid change and OpenSpec import conflict.")
 	}
-	_, err := planDraftCommand(ctx, s, key, token, "", func(ctx context.Context, _ storage.RuntimeActor, project projectState) (bool, error) {
+	var sealed []byte
+	_, err := runPlanCommandWithRecovery(ctx, s, key, token, in.ID, func(ctx context.Context, _ storage.RuntimeActor, project projectState, replayOnly bool) (struct{}, error) {
+		var result struct{}
 		id := planResourceID{Plan: planID{Scope: project.ID, Change: change}, Reference: in.ID}
+		collection := s.db.Collection(planConflictCollection)
+		filter := bson.D{{Key: "_id", Value: id}}
+		if replayOnly {
+			// An audit decision retains the envelope. A new observation replaces it.
+			err := collection.FindOne(ctx, append(filter, bson.E{Key: "content", Value: sealed}),
+				options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Err()
+			if errors.Is(err, mongo.ErrNoDocuments) {
+				err = errMutationReceiptUnconfirmed
+			}
+			return result, err
+		}
 		binding := conflictContentBinding(in.Phase, in.SourceID, in.Code)
-		sealed, err := s.sealPlanBytes(id, planConflictContent, binding, []byte(in.Message))
+		var err error
+		sealed, err = s.sealPlanBytes(id, planConflictContent, binding, []byte(in.Message))
 		if err != nil {
-			return false, err
+			return result, err
 		}
 		update := bson.D{
-			{Key: "$setOnInsert", Value: bson.D{{Key: "phase", Value: in.Phase}, {Key: "source_id", Value: in.SourceID},
-				{Key: "code", Value: in.Code}, {Key: "content", Value: sealed}}},
-			{Key: "$set", Value: bson.D{{Key: "last_seen", Value: project.LeaseClock}}},
+			{Key: "$set", Value: bson.D{{Key: "content", Value: sealed}, {Key: "last_seen", Value: project.LeaseClock}}},
 			{Key: "$unset", Value: bson.D{{Key: "reviewed_at", Value: ""}, {Key: "reviewed_by", Value: ""},
 				{Key: planLastSeenSubmillisField, Value: ""}, {Key: planReviewedSubmillisField, Value: ""}}},
 		}
-		_, err = s.db.Collection(planConflictCollection).UpdateByID(ctx, id, update, options.UpdateOne().SetUpsert(true))
-		return err == nil, err
+		coordinates := append(filter, bson.E{Key: "phase", Value: in.Phase},
+			bson.E{Key: "source_id", Value: in.SourceID}, bson.E{Key: "code", Value: in.Code})
+		_, err = collection.UpdateOne(ctx, coordinates, update, options.UpdateOne().SetUpsert(true))
+		if mongo.IsDuplicateKeyError(err) && !hasMongoLabel(err, transientTransaction) {
+			return result, fault("CONFLICT", "The OpenSpec conflict ID already identifies a different observation.")
+		}
+		return result, err
 	})
 	return err
 }

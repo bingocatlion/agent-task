@@ -46,7 +46,7 @@ func (s *Store) Review(ctx context.Context, in storage.TaskReview) (storage.Task
 	if err != nil {
 		return empty, err
 	}
-	return runTenantMutationWithReceipt(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.TaskReviewResult, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.TaskReviewResult, error) {
 		actor, project, err := s.fenceReviewProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return empty, err

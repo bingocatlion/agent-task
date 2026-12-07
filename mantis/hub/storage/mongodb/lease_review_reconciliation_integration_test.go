@@ -16,6 +16,9 @@ func verifyMongoLeaseReviewReceipts(t *testing.T, writer, peer *Store) {
 	t.Run("claim replays only the original result while project writes are locked", func(t *testing.T) {
 		verifyMongoContendedClaimReceipts(t, writer, peer)
 	})
+	t.Run("handoff and review receipts survive project write locks", func(t *testing.T) {
+		verifyMongoContendedHandoffAndReview(t, writer, peer)
+	})
 	t.Run("claim restores the still active original lease", func(t *testing.T) {
 		key, rows, credential := mongoWorkerWriteFixture(t, writer, "claim-recover")
 		before := mongoPlanControlCursor(t, peer, key)
@@ -177,17 +180,8 @@ func verifyMongoContendedClaimReceipts(t *testing.T, writer, peer *Store) {
 		t.Fatal(err)
 	}
 	before := mongoPlanControlCursor(t, peer, key)
-	lockProject := func(t *testing.T) func() {
-		return lockMongoReceiptMutation(t, writer, func(tx context.Context) error {
-			if err := writer.admitTenantWrite(tx, tenantWriteLane(keyForProject(key))); err != nil {
-				return err
-			}
-			_, err := writer.loadLeaseProject(tx, key, false)
-			return err
-		})
-	}
 	t.Run("active lease and empty queue stay fixed", func(t *testing.T) {
-		defer lockProject(t)()
+		defer lockMongoProjectMutation(t, writer, key)()
 		for _, scenario := range []struct {
 			in   storage.TaskClaimCommand
 			want *storage.TaskLease
@@ -226,7 +220,7 @@ func verifyMongoContendedClaimReceipts(t *testing.T, writer, peer *Store) {
 		t.Fatalf("issue a successor lease: %v", err)
 	}
 	t.Run("a later lease generation invalidates the old receipt", func(t *testing.T) {
-		defer lockProject(t)()
+		defer lockMongoProjectMutation(t, writer, key)()
 		limited, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		got, err := peer.Claim(limited, in)
@@ -240,4 +234,90 @@ func verifyMongoContendedClaimReceipts(t *testing.T, writer, peer *Store) {
 		}
 	})
 	assertMongoWorkerEventDelta(t, peer, key, before, 2)
+}
+
+func lockMongoProjectMutation(t *testing.T, writer *Store, key storage.ProjectKey) func() {
+	t.Helper()
+	return lockMongoReceiptMutation(t, writer, func(tx context.Context) error {
+		if err := writer.admitTenantWrite(tx, tenantWriteLane(keyForProject(key))); err != nil {
+			return err
+		}
+		_, err := writer.loadLeaseProject(tx, key, false)
+		return err
+	})
+}
+
+func verifyMongoContendedHandoffAndReview(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	lease := mongoWorkerWriteLease(t, writer, "handoff-review-lock")
+	key := lease.ProjectKey
+	handoff := storage.TaskHandoff{ActiveTaskLease: lease, ToStatus: "review", ClaimNext: true, Note: "First revision",
+		RequestID: "handoff-first", Snapshot: &storage.TaskSnapshot{NextStep: "Review the first change"}}
+	first, err := writer.Handoff(ctx, handoff)
+	if err != nil || first.Next == nil || first.Next.TaskID == lease.TaskID || first.Checkpoint == nil {
+		t.Fatalf("seed handoff and continuation: %v", err)
+	}
+	review := storage.TaskReview{TaskAccess: lease.TaskAccess, Verdict: "reject", Note: "Rework this revision",
+		Revision: first.SubmissionRevision, RequestID: "review-first"}
+	review.Credential = reconciliationOwner
+	rejected, err := peer.Review(ctx, review)
+	if err != nil || rejected.Task == nil || rejected.Status != "todo" {
+		t.Fatalf("seed original review: %v", err)
+	}
+	rework, err := writer.Claim(ctx, storage.TaskClaimCommand{ProjectKey: key, TaskID: lease.TaskID, Credential: lease.Credential, RequestID: "claim-rework"})
+	if err != nil || rework == nil {
+		t.Fatalf("claim the rework: %v", err)
+	}
+	second := handoff
+	second.ClaimToken, second.LeaseGeneration, second.ClaimNext = rework.Token, rework.LeaseGeneration, false
+	second.RequestID, second.Note = "handoff-second", "Second revision"
+	reworked, err := writer.Handoff(ctx, second)
+	if err != nil || reworked.SubmissionRevision <= first.SubmissionRevision {
+		t.Fatalf("submit the later revision: %v", err)
+	}
+	approve := review
+	approve.RequestID, approve.Revision, approve.Verdict = "review-second", reworked.SubmissionRevision, "approve"
+	if _, err := peer.Review(ctx, approve); err != nil {
+		t.Fatal(err)
+	}
+	before := mongoPlanControlCursor(t, peer, key)
+	t.Run("handoff and continuation", func(t *testing.T) {
+		defer lockMongoProjectMutation(t, writer, key)()
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		got, err := peer.Handoff(limited, handoff)
+		if err != nil || !reflect.DeepEqual(got, first) {
+			t.Fatalf("handoff replay under project lock: %v", err)
+		}
+		changed := handoff
+		changed.Note = "Changed handoff note"
+		_, err = peer.Handoff(limited, changed)
+		assertClaimFault(t, err, "CONFLICT")
+	})
+	t.Run("single and batch review", func(t *testing.T) {
+		defer lockMongoProjectMutation(t, writer, key)()
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		got, err := peer.Review(limited, review)
+		if err != nil || !reflect.DeepEqual(got, rejected) {
+			t.Errorf("review replay under project lock: %v", err)
+		}
+		limitedBatch, cancelBatch := context.WithTimeout(ctx, time.Second)
+		defer cancelBatch()
+		batch, err := peer.ReviewBatch(limitedBatch, storage.TaskReviewBatch{ProjectKey: key, Credential: review.Credential,
+			Items: []storage.TaskReviewItem{{TaskID: review.TaskID, Verdict: review.Verdict, Revision: review.Revision,
+				RequestID: review.RequestID, Note: review.Note}}})
+		if err != nil || len(batch) != 1 || batch[0].Error != nil || batch[0].Decision == nil || !reflect.DeepEqual(*batch[0].Decision, rejected) {
+			t.Fatalf("review batch did not recover the original item: %v", err)
+		}
+		review.Note = "Changed review note"
+		_, err = peer.Review(limitedBatch, review)
+		assertClaimFault(t, err, "CONFLICT")
+	})
+	current, err := peer.ReadRuntimeTask(ctx, review.TaskAccess)
+	if err != nil || current.Status != "done" || current.Revision != reworked.SubmissionRevision {
+		t.Fatalf("replay changed the later approval: %s (%v)", current.Status, err)
+	}
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
 }

@@ -8687,3 +8687,11 @@ CLI、图谱存储和四个数据库适配器通过相关 Go 竞态回归。文�
 真库对账套件通过 148 个子项。强制终止主节点并重选后，两个 Hub 的存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `c4834e12a916e382bf69fa541a2ee632e80463eb5d7f6d82f723671563d56a7c`。可用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 和 `e2e/mantis/mongodb-tls-fault.mjs` 复验。MongoDB 存储与 Hub CLI 竞态测试、`go vet`、变更行 lint 和 OpenSpec 严格校验通过。
 
 同一构建在独立的标准容量夹具中切主后完成 1,280 笔混合写入，混合写入 p95 为 113.1 ms，指定领单 p95 为 146.6 ms。两个看板的首屏 p95 为 169 和 167 ms，并通过翻页和全量搜索。测试设置 `MANTIS_MONGO_CAPACITY_JOURNAL_MS=5` 且核对多数派日志确认。该轮用于确认当前构建的容量状态，50 ms 写入门槛仍待验收。
+
+## MongoDB 项目写锁下的交接与审核
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS，两个独立连接池。先提交首版任务、保存检查点并续领另一项任务。随后打回首版，返工并批准新版。另一连接持有租户写入记录及项目写锁时，基线中原交接与原单项审核均在一秒预算内返回 `STORAGE_UNAVAILABLE`，批量审核未能恢复原审核项。
+
+写入竞争中止后，交接与审核以只读快照核对当前调用权限、原请求键和输入摘要。原交接保留检查点和续领结果，单项及批量审核均返回首版的原打回决定。更改同键说明返回 `CONFLICT`。新版任务仍为已批准，审核版本及项目事件游标保持原值。
+
+真库对账套件通过 151 个子项。强制终止主节点并重选后，双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `a8d184b4546a0b4004a128091d85ad878fa124c69f57c20ece864b60c1879cbd`。可用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 和 `e2e/mantis/mongodb-tls-fault.mjs` 复验。相同构建用 `MANTIS_MONGO_CHECKLIST_ONLY=1 MANTIS_MONGODB_VERIFY_REAL_RUNNER=1` 通过七项真实 Runner 场景和实际 CLI 清单回写。MongoDB 存储与 Hub CLI 竞态测试、`go vet`、变更行 lint 和 OpenSpec 严格校验通过。

@@ -66,8 +66,8 @@ func (s *Schema) ReadRunnerTaskDispatch(ctx context.Context, in storage.TaskAcce
 
 func (s *Schema) ListRuntimeDispatches(ctx context.Context, key storage.ProjectKey, credential string) ([]storage.RuntimeProjectDispatch, error) {
 	var out []storage.RuntimeProjectDispatch
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := runtimeReadAccess(ctx, tx, key, credential); err != nil {
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		if _, err := readProjectSnapshotCursor(ctx, tx, key, credential); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT t.id,t.title,t.spec_key,d.request_id,d.attempt,d.status,d.run_id,

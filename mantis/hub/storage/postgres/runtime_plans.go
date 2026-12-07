@@ -81,8 +81,8 @@ func (s *Schema) ListRuntimeRepositories(ctx context.Context, key storage.Projec
 
 func (s *Schema) ListRuntimePlans(ctx context.Context, key storage.ProjectKey, credential, change string) ([]storage.RuntimePlan, error) {
 	var out []storage.RuntimePlan
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := runtimeReadAccess(ctx, tx, key, credential); err != nil {
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		if _, err := readProjectSnapshotCursor(ctx, tx, key, credential); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT p.change_key,p.goal,p.updated_at,

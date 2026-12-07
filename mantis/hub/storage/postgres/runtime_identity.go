@@ -366,8 +366,8 @@ func insertRuntimeAgent(ctx context.Context, tx pgx.Tx, in storage.RuntimeAgentD
 
 func (s *Schema) ListRuntimeAgents(ctx context.Context, key storage.ProjectKey, credential string) ([]storage.RuntimeProjectAgent, error) {
 	var out []storage.RuntimeProjectAgent
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := runtimeReadAccess(ctx, tx, key, credential); err != nil {
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		if _, err := readProjectSnapshotCursor(ctx, tx, key, credential); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at)

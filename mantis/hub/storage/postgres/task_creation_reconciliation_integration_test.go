@@ -19,6 +19,9 @@ func verifyPostgresTaskCreationReadback(t *testing.T, writer, peer *Schema) {
 	if err := writer.BootstrapRuntimeOwner(t.Context(), taskCreationTenant, taskCreationOwner); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("board panels read the committed version during a project write", func(t *testing.T) {
+		verifyPostgresBoardPanelsReadUnderWriter(t, writer, peer)
+	})
 	t.Run("project reads use one committed snapshot while a writer holds the cursor", func(t *testing.T) {
 		ctx := t.Context()
 		key := postgresTaskCreationProject(t, writer, "project-snapshot")

@@ -8404,6 +8404,8 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 
 `1ecb1211` 的 GitHub 托管三成员作业已通过。下载真实报告后以同一提交及运行 ID 核验，7 项通过、0 失败、0 跳过。 [托管作业](https://github.com/bingocatlion/agent-task/actions/runs/47807737285/job/146589922912)
 
+从同一次托管运行下载 SQLite、PostgreSQL TLS、MongoDB TLS 故障恢复、MongoDB X.509/SCRAM 多数派恢复、ScyllaDB 单节点和 ScyllaDB 三成员六份报告。以提交 `1ecb12116d992db2f767f5a499687df3d2afad8b` 及运行 `47807737285` 执行 `scripts/verify-mantis-storage-contract.sh`，42 项通过、0 失败、0 跳过。验证的是已下载的合同报告，托管汇总作业记录时仍在排队。 [托管运行](https://github.com/bingocatlion/agent-task/actions/runs/47807737285)
+
 该证据覆盖同机三成员功能合同。跨主机故障域与团队容量门槛继续验收。
 
 ## MongoDB 指定领单查询容量对照
@@ -8426,3 +8428,12 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 真库夹具在写事务内同时修改任务标题、前置任务完成状态及项目事件游标。写锁持有期间，三个读取入口均返回上一版已提交状态。写事务提交后，重读可见新标题、已满足的依赖和新增事件，游标仅推进一次。撤销的读者凭证返回 `UNAUTHORIZED`。定向子用例通过，测试主体 0.01 秒。
 
 复验使用 `bash e2e/mantis/postgres-schema.sh --go-only` 的 PostgreSQL TLS 竞态套件。Mantis Go 全量测试、构建、`go vet` 和 OpenSpec 严格校验通过。团队跨主机和 50 ms 混合写入门槛继续验收。
+
+
+## PostgreSQL 看板辅助面板写锁复验
+
+2026-12-07（北京时间）。PostgreSQL 16.15、SQL 058、TLS，使用两个独立连接池。基线在一方持有项目行写锁时，另一方读取 Agent 列表在一秒内超时。Agent 列表、计划列表和 Runner 派发历史现在使用可重复读快照，同时保留当前凭证和项目授权校验。
+
+写事务修改 Agent 名称、计划目标和关联任务标题。持锁期间用独立连接读回三个面板的原版本，提交后均读到新值。撤销凭证后，三个入口均返回 `UNAUTHORIZED`。新增真库子用例通过，用时 0.01 秒。
+
+`bash e2e/mantis/postgres-schema.sh --go-only` 的 PostgreSQL TLS 竞态套件及 SQLite 双向切换通过。Mantis Go 全量测试、构建、`go vet` 和 OpenSpec 严格校验通过。团队跨主机与混合写入容量继续验收。

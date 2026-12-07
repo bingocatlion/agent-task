@@ -5990,6 +5990,14 @@ HTTP 协调器计数覆盖整个采样窗口。原生夹具另按提交头、保
 
 两个独立 Hub 进程在同一三成员拓扑上通过 7 项共享 HTTP 合同，0 失败、0 跳过。Mantis 全量 Go 测试、构建、vet、存储竞态及带集成标签的变更 lint 通过。真库用例由 `TestLiveScyllaTenantTaskCloseoutReplaysAfterEachLostReply` 与 `TestLiveScyllaTenantRecoveryPreparationChecksCurrentTicketAfterReplyLoss` 复现。
 
+## ScyllaDB 清单回写冻结复验
+
+ScyllaDB 2025.1.17、CQL 004。同机三成员 TLS、RF3 和两个独立 CQL 会话。真实 CRLF 清单被本地修改后，回写检查返回冲突。条件写发出前模拟断连，原调用返回 `COMMIT_UNKNOWN`，批准任务仍待回写，原确认 ID 查不到回执且项目游标保持。随后提交同一报告并在应答返回前取消调用，另一会话查到原冲突回执、一次项目事件和任务冲突状态。待回写项继续保留，磁盘清单字节保持。
+
+修正清单后只修改获批项的勾选状态。最终确认提交后由另一会话查询原文件摘要和确认时间，任务进入 `done/synced`，待回写项清空。源库在仍有条件写登记时拒绝冻结。逐项按租户、写入登记 ID 和代次复核并结束原登记后冻结。冻结后原冲突与确认均可重放，原 ID 改参返回 `CONFLICT`，无 Owner 权限返回 `FORBIDDEN`，新确认 ID 被停写栅栏拒绝且没有回执。冻结归档读回两份脱敏回执和空待回写队列。原项目只有七条预期事件。
+
+`e2e/mantis/scylladb-team-atomicity.sh --protection-receipts` 将完整交接、审核和回写用例纳入 GitHub ScyllaDB 作业。跨物理主机和容量继续由 7.6 验收。
+
 ## MongoDB 认证与多数派恢复发布门禁
 
 2026-12-06（北京时间）。回归先复现只有四份基础报告时汇总仍成功。平台数据库矩阵、`platform-required` 和发布前置校验现在共同要求四库基础报告及额外的 MongoDB 认证与多数派恢复报告。在托管运行中，所有报告仍绑定预期提交和运行 ID。MongoDB 两份报告需显示同一构建摘要和各自的夹具 ID。

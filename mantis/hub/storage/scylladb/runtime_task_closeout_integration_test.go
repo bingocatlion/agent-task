@@ -5,6 +5,7 @@ package scylladb
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -128,6 +129,63 @@ func TestLiveScyllaTenantTaskCloseoutReplaysAfterEachLostReply(t *testing.T) {
 		t.Fatalf("expected one writeback intent for the approved checklist item: %+v (%v)", pending, err)
 	}
 	path := filepath.Join(t.TempDir(), "tasks.md")
+	changedChecklist := strings.Replace(initial, "Verify the build", "Edited locally", 1)
+	if err := os.WriteFile(path, []byte(changedChecklist), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = openspecfile.PreviewWriteback(path, storage.PendingChecklistTasks(pending))
+	var mismatch *openspecfile.Conflict
+	if !errors.As(err, &mismatch) || len(mismatch.Mismatches) != 1 {
+		t.Fatalf("expected the real checklist edit to be rejected: %v", err)
+	}
+	conflict := storage.TaskWritebackReport{TaskWritebackAccess: writeback, ConfirmationID: "conflict-closeout", Outcome: "conflict",
+		FileSHA256: mismatch.Fingerprint, RepositoryID: repo.ID, Path: pending[0].Source.Path, Tasks: pending, Mismatches: mismatch.Mismatches}
+	beforeConflict := liveProjectCursor(t, second, project)
+	faults.failBefore = context.DeadlineExceeded
+	unconfirmed, err := first.RecordWriteback(ctx, conflict)
+	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+	if unconfirmed != (storage.TaskWritebackReceipt{}) || liveProjectCursor(t, second, project) != beforeConflict {
+		t.Fatal("pre-commit interruption left a confirmation or project event")
+	}
+	_, err = second.ReadWritebackReceipt(ctx, writeback, conflict.ConfirmationID)
+	assertRuntimeFault(t, err, "NOT_FOUND")
+	unchanged, err := second.PendingWriteback(ctx, writeback)
+	if err != nil || !reflect.DeepEqual(unchanged, pending) {
+		t.Fatalf("pre-commit interruption changed the pending writeback: %+v (%v)", unchanged, err)
+	}
+	readTask := storage.TaskAccess{ProjectKey: project, TaskID: access.TaskID, Credential: testOwnerBearer}
+	row, err := second.ReadRuntimeTask(ctx, readTask)
+	if err != nil || row.SyncStatus != "pending" {
+		t.Fatalf("pre-commit interruption changed task sync status: %+v (%v)", row, err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	faults.interruptResult = func() error {
+		cancel()
+		return drop("writeback-conflict")
+	}
+	unconfirmed, err = first.RecordWriteback(canceled, conflict)
+	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+	if unconfirmed != (storage.TaskWritebackReceipt{}) {
+		t.Fatal("canceled caller obtained an unconfirmed checklist result")
+	}
+	committedConflict, err := second.ReadWritebackReceipt(ctx, writeback, conflict.ConfirmationID)
+	if err != nil || committedConflict.Receipt.Outcome != "conflict" || committedConflict.Receipt.Acknowledged != 1 ||
+		!reflect.DeepEqual(committedConflict.Report.Mismatches, mismatch.Mismatches) {
+		t.Fatalf("peer could not read the actual committed checklist conflict: %+v (%v)", committedConflict, err)
+	}
+	row, err = second.ReadRuntimeTask(ctx, readTask)
+	if err != nil || row.SyncStatus != "conflict" || liveProjectCursor(t, second, project) != beforeConflict+1 {
+		t.Fatalf("conflict receipt, task and event did not commit together: %+v (%v)", row, err)
+	}
+	pendingConflict, err := second.PendingWriteback(ctx, writeback)
+	if err != nil || !reflect.DeepEqual(pendingConflict, pending) {
+		t.Fatalf("committed conflict removed the pending writeback: %+v (%v)", pendingConflict, err)
+	}
+	if content, err := os.ReadFile(path); err != nil || string(content) != changedChecklist {
+		t.Fatalf("conflict processing altered tasks.md: %v", err)
+	}
 	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -152,13 +210,71 @@ func TestLiveScyllaTenantTaskCloseoutReplaysAfterEachLostReply(t *testing.T) {
 	if replay, err := second.RecordWriteback(ctx, report); err != nil || replay != confirmed {
 		t.Fatalf("explicit writeback replay did not return the same receipt: %v", err)
 	}
-	report.FileSHA256 = codec.Digest("changed confirmation")
-	_, err = second.RecordWriteback(ctx, report)
+	const operation = "freeze-closeout-receipts"
+	if _, err := second.BeginTenantWriteFreeze(ctx, project.Tenant, operation); !errors.Is(err, ErrTenantWritesInFlight) {
+		t.Fatalf("source freeze did not fence ambiguous publications: %v", err)
+	}
+	witnesses, err := second.ListTenantPublications(ctx, project.Tenant)
+	if err != nil || len(witnesses) < 2 {
+		t.Fatalf("expected durable publication witnesses: count=%d error=%v", len(witnesses), err)
+	}
+	for _, witness := range witnesses {
+		pin := witness.Pin
+		recovered, err := second.RecoverTenantPublicationByID(ctx, pin.Tenant, pin.ID, pin.Generation)
+		if err != nil || recovered.Pin != pin {
+			t.Fatalf("could not recover the original publication generation %d: %v", pin.Generation, err)
+		}
+	}
+	freeze, err := second.BeginTenantWriteFreeze(ctx, project.Tenant, operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := second.EndTenantWriteFreeze(context.Background(), freeze); err != nil {
+			t.Error(err)
+		}
+	})
+	if replay, err := second.RecordWriteback(ctx, report); err != nil || replay != confirmed {
+		t.Fatalf("source freeze lost the original checklist confirmation: %v", err)
+	}
+	if replay, err := first.RecordWriteback(ctx, conflict); err != nil || replay != committedConflict.Receipt {
+		t.Fatalf("source freeze lost the original checklist conflict: %v", err)
+	}
+	different := report
+	different.FileSHA256 = codec.Digest("changed confirmation")
+	_, err = second.RecordWriteback(ctx, different)
 	assertRuntimeFault(t, err, "CONFLICT")
+	different = report
+	different.Credential = testAgentBearer
+	_, err = second.RecordWriteback(ctx, different)
+	assertRuntimeFault(t, err, "FORBIDDEN")
+	different = report
+	different.ConfirmationID = "fresh-while-frozen"
+	if _, err = second.RecordWriteback(ctx, different); !errors.Is(err, ErrTenantWriteFrozen) {
+		t.Fatalf("fresh report bypassed the source freeze: %v", err)
+	}
+	_, err = second.ReadWritebackReceipt(ctx, writeback, different.ConfirmationID)
+	assertRuntimeFault(t, err, "NOT_FOUND")
+	archive, err := second.ExportFrozenTenantArchive(ctx, freeze)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := ProjectRuntimeArchive(ctx, archive)
+	if err != nil || len(projection.Execution.Writebacks) != 2 || len(projection.Execution.PendingWritebacks) != 0 {
+		t.Fatalf("frozen archive changed writeback receipts or restored the queue: %v", err)
+	}
+	expectedReceipts := map[string]storage.TaskWritebackReceipt{report.ConfirmationID: confirmed, conflict.ConfirmationID: committedConflict.Receipt}
+	for _, exported := range projection.Execution.Writebacks {
+		expected, found := expectedReceipts[exported.ConfirmationID]
+		if !found || exported.Record.Report.Credential != "" || exported.Record.Receipt != expected {
+			t.Fatalf("frozen archive changed checklist receipt %q", exported.ConfirmationID)
+		}
+		delete(expectedReceipts, exported.ConfirmationID)
+	}
 	if stillPending, err := second.PendingWriteback(ctx, writeback); err != nil || len(stillPending) != 0 {
 		t.Fatalf("confirmed item remains in the writeback queue: %v", err)
 	}
-	row, err := second.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: project, TaskID: access.TaskID, Credential: testOwnerBearer})
+	row, err = second.ReadRuntimeTask(ctx, readTask)
 	if err != nil || row.Status != "done" || row.SyncStatus != "synced" || row.Revision != submitted.SubmissionRevision {
 		t.Fatalf("task is out of sync with its writeback receipt: %+v (%v)", row, err)
 	}
@@ -175,13 +291,14 @@ func TestLiveScyllaTenantTaskCloseoutReplaysAfterEachLostReply(t *testing.T) {
 	for _, item := range page.Items {
 		kinds = append(kinds, item.Kind)
 	}
-	wantEvents := []string{storage.TaskRecoveryPreparedEvent, "task_resumed", "task_handoff", "task_claimed", "review_approve", "spec_synced"}
+	wantEvents := []string{storage.TaskRecoveryPreparedEvent, "task_resumed", "task_handoff", "task_claimed", "review_approve", "spec_sync_conflict", "spec_synced"}
 	if !slices.Equal(kinds, wantEvents) || page.Next != cursor+int64(len(wantEvents)) {
 		t.Fatalf("completion events were duplicated or reordered: %v", kinds)
 	}
-	if want := []string{"prepare", "resume", "handoff", "continue", "review", "writeback"}; !slices.Equal(dropped, want) {
+	if want := []string{"prepare", "resume", "handoff", "continue", "review", "writeback-conflict", "writeback"}; !slices.Equal(dropped, want) {
 		t.Fatalf("did not interrupt every expected CQL acknowledgment: %v", dropped)
 	}
+	t.Log("Canceled conflict and confirmation retained their exact receipts across sessions and a source freeze")
 }
 
 func TestLiveScyllaTenantRecoveryPreparationChecksCurrentTicketAfterReplyLoss(t *testing.T) {

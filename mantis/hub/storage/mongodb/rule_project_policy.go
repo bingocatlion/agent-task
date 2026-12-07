@@ -91,7 +91,7 @@ func (s *Store) WriteRuntimeRuleVariables(ctx context.Context, key storage.Proje
 		return empty, fault("VALIDATION", "Supply project variables as a JSON object up to 32 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	apply := func(ctx context.Context) (storage.ProjectRuleVariables, error) {
+	return runCredentialMutationWithReceiptLookup(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.ProjectRuleVariables, error) {
 		actor, p, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
 			return empty, err
@@ -122,24 +122,7 @@ func (s *Store) WriteRuntimeRuleVariables(ctx context.Context, key storage.Proje
 			}
 			return out, s.appendLeaseEvent(ctx, &p, "", actor.ID, "project.rules_changed", "variables")
 		})
-	}
-	if in.RequestID != "" {
-		// A committed acknowledgement can be read without taking the project fence.
-		// The receipt guard stops a missing key before the mutation callback runs.
-		var missing bool
-		prior, err := runReceiptSnapshot(ctx, s.db.Client(), func(ctx context.Context) (storage.ProjectRuleVariables, error) {
-			out, err := apply(ctx)
-			missing = errors.Is(err, errMutationReceiptUnconfirmed)
-			if missing {
-				return empty, nil
-			}
-			return out, err
-		})
-		if err != nil || !missing {
-			return prior, err
-		}
-	}
-	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", apply)
+	})
 }
 
 // ReadRuntimeRuleOverride resolves the current version with Owner or delegated access.
@@ -186,7 +169,7 @@ func (s *Store) WriteRuntimeRuleOverride(ctx context.Context, key storage.Projec
 		return empty, fault("VALIDATION", "Supply a rule override, expected version and valid body.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", func(ctx context.Context) (storage.RuleOverride, error) {
+	return runCredentialMutationWithReceiptLookup(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context) (storage.RuleOverride, error) {
 		actor, err := s.authorizeRuleDelegate(ctx, key, token, storage.ProjectRuleResource, key.Project, storage.EditRuleOverride)
 		if err != nil {
 			return empty, err

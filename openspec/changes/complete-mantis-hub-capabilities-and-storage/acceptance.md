@@ -8562,3 +8562,11 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 真库复验写锁持有时能回读第一份回执，现行第二版和项目游标均保持不变。一个新请求在锁持有期间超时，解锁后用相同 ID 写出第三版，项目游标只增加一次。
 
 同一构建的提交应答丢失用例可读回原规则变量，并保留对端已写入的新版本。完整对账套件通过 124 个子项，三成员实际切主后双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `a1435eabb19cbaba5cf74295b2fd650d62d5185919c230821d37fb186e6ece6b`。设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 运行 `e2e/mantis/mongodb-tls-fault.mjs` 可复验。
+
+## MongoDB 委托规则覆盖回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030、同机三成员 TLS，两个独立连接池。带 MCP 委托的 Agent 保存仓库规则覆盖首版，Owner 保存第二版。项目写锁持有期间，基线重放 Agent 原请求在一秒预算内返回 `STORAGE_UNAVAILABLE`。
+
+项目和仓库规则覆盖接入与规则变量共用的只读回执查询。读取前核验当前凭证、仓库归属、委托作用域及调用通道。真库复验锁持有期间可返回 Agent 原版本，保留 Owner 的后续版本及原项目事件游标。异参返回 `CONFLICT`，改用 REST 通道返回 `FORBIDDEN`。撤销委托后，同一 Agent 重新请求仍返回 `FORBIDDEN`，没有返回原正文或原版本，也没有发布额外事件。
+
+完整对账套件通过 125 个子项，其中包括规则变量回放及规则覆盖在提交应答丢失后的恢复。三成员实际切主后双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `3731ae260b5e77132b4d490f76fe443f040bf59dad9ba48c5d476f6e0ab6d57f`。设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 运行 `e2e/mantis/mongodb-tls-fault.mjs` 可复验。

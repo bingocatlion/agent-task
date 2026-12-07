@@ -245,6 +245,9 @@ func verifyMongoRuleWorkspaceReadback(t *testing.T, writer, peer *Store) {
 		}
 		assertMongoWorkerEventDelta(t, peer, key, before, 2)
 	})
+	t.Run("delegated repository override replays under write lock and respects revocation", func(t *testing.T) {
+		verifyMongoLockedOverrideReceipt(t, writer, peer)
+	})
 	t.Run("workspace recovery returns the original report without rerendering", func(t *testing.T) {
 		ctx := t.Context()
 		key, _, worker := mongoWorkerWriteFixture(t, writer, "rule-sync")
@@ -363,6 +366,86 @@ func mongoReadDraftForRecovery(t *testing.T, store *Store, tenant, slug string) 
 		t.Fatal(err)
 	}
 	return draft
+}
+
+func verifyMongoLockedOverrideReceipt(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	key := reconciliationProject(t, writer, "locked-override-replay")
+	const agent = "locked-override-agent"
+	worker := createReconciliationAgent(t, writer, key, agent)
+	repo, err := writer.LinkRuntimeRepository(ctx, key, reconciliationOwner, storage.RuntimeRepository{
+		ID: "locked-override-repo", Project: key.Project, Remote: "example.test/mantis/locked-override", OpenSpecRoot: "openspec",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := storage.RuleGrantInput{RuleGrantActor: storage.RuleGrantActor{Project: key.Project, AgentID: agent},
+		Resource: storage.ProjectRuleResource, ResourceID: key.Project, Action: storage.EditRuleOverride,
+		Channel: storage.CredentialChannelMCP, ExpectedVersion: new(int64(0)), Enabled: new(true), RequestID: "grant-locked-override"}
+	granted, err := writer.WriteRuntimeRuleGrant(ctx, key.Tenant, reconciliationOwner, grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelMCP)
+	input := storage.RuleOverrideInput{Project: key.Project, RepositoryID: repo.ID, LogicalPath: "checks.md", Target: "codex",
+		MergeMode: "append", Body: "Original delegated override.", ExpectedVersion: new(0), RequestID: "locked-override-original"}
+	first, err := writer.WriteRuntimeRuleOverride(mcp, key, worker, input, false)
+	if err != nil || first.Version != 1 {
+		t.Fatalf("seed original override: %+v (%v)", first, err)
+	}
+	newer := input
+	newer.Body, newer.RequestID, newer.ExpectedVersion = "Current owner override.", "locked-override-newer", &first.Version
+	second, err := peer.WriteRuntimeRuleOverride(ctx, key, reconciliationOwner, newer, false)
+	if err != nil || second.Version != 2 {
+		t.Fatalf("seed newer override: %+v (%v)", second, err)
+	}
+	before := mongoPlanControlCursor(t, writer, key)
+	session, err := writer.db.Client().StartSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.EndSession(ctx)
+	if err := session.StartTransaction(snapshotTransaction()); err != nil {
+		t.Fatal(err)
+	}
+	tx := mongo.NewSessionContext(ctx, session)
+	if _, err := writer.loadLeaseProject(tx, key, false); err != nil {
+		t.Fatal(err)
+	}
+	limited, cancel := context.WithTimeout(mcp, time.Second)
+	defer cancel()
+	replay, err := peer.WriteRuntimeRuleOverride(limited, key, worker, input, false)
+	if err != nil || replay.Version != first.Version || replay.Body != first.Body || replay.RepositoryID != repo.ID {
+		t.Fatalf("delegated override replay under project write lock: %+v (%v)", replay, err)
+	}
+	changed := input
+	changed.Body = "Changed replay input."
+	_, err = peer.WriteRuntimeRuleOverride(limited, key, worker, changed, false)
+	assertClaimFault(t, err, "CONFLICT")
+	_, err = peer.WriteRuntimeRuleOverride(storage.WithCredentialRequestChannel(limited, storage.CredentialChannelREST), key, worker, input, false)
+	assertClaimFault(t, err, "FORBIDDEN")
+	if err := session.AbortTransaction(tx); err != nil {
+		t.Fatal(err)
+	}
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
+	grant.ExpectedVersion, grant.Enabled, grant.RequestID = &granted.Version, new(false), "revoke-locked-override"
+	if _, err := writer.WriteRuntimeRuleGrant(ctx, key.Tenant, reconciliationOwner, grant); err != nil {
+		t.Fatal(err)
+	}
+	before = mongoPlanControlCursor(t, writer, key)
+	denied, err := peer.WriteRuntimeRuleOverride(mcp, key, worker, input, false)
+	assertClaimFault(t, err, "FORBIDDEN")
+	if denied.Version != 0 || denied.Body != "" {
+		t.Fatal("revoked delegate received the original override response")
+	}
+	current, err := peer.ReadRuntimeRuleOverride(ctx, key, reconciliationOwner, storage.RuleOverrideQuery{
+		Project: key.Project, RepositoryID: repo.ID, LogicalPath: input.LogicalPath, Target: input.Target,
+	})
+	if err != nil || current.Version != second.Version || current.Body != second.Body {
+		t.Fatalf("replay changed the newer override: %+v (%v)", current, err)
+	}
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
 }
 
 func mongoDraftGrantForRecovery(key storage.ProjectKey, agent, slug string) storage.RuleGrantInput {

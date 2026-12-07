@@ -3,6 +3,7 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"mantis.local/mantis/hub/storage"
@@ -23,6 +24,30 @@ func runCredentialMutation[T any](ctx context.Context, s *Store, scope projectID
 	return runTenantMutationWithReceipt(ctx, s, scope, requestID, func(ctx context.Context, _ bool) (T, error) {
 		return apply(ctx)
 	})
+}
+
+// runCredentialMutationWithReceiptLookup checks committed acknowledgements without write fences.
+// Apply must authorize before it looks up a receipt and perform writes only when the lookup permits it.
+func runCredentialMutationWithReceiptLookup[T any](ctx context.Context, s *Store, scope projectID, requestID string,
+	apply func(context.Context) (T, error),
+) (T, error) {
+	if requestID != "" {
+		type lookupResult struct {
+			value T
+			found bool
+		}
+		prior, err := runReceiptSnapshot(ctx, s.db.Client(), func(ctx context.Context) (lookupResult, error) {
+			value, err := apply(ctx)
+			if errors.Is(err, errMutationReceiptUnconfirmed) {
+				return lookupResult{}, nil
+			}
+			return lookupResult{value: value, found: true}, err
+		})
+		if err != nil || prior.found {
+			return prior.value, err
+		}
+	}
+	return runCredentialMutation(ctx, s, scope, requestID, "", apply)
 }
 
 func (r credentialReceipts) coordinates(key storage.CommandKey) receiptID {

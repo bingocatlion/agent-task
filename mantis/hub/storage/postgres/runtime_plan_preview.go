@@ -21,7 +21,7 @@ func (s *Schema) previewRuntimePlanStageOn(ctx context.Context, database transac
 	ref storage.PlanStageRef, compile storage.CompilePlanBundle,
 ) (storage.PlanImportPreview, error) {
 	var out storage.PlanImportPreview
-	err := s.runPlanCommandWithRecovery(ctx, database, key, token, ref.StageID, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time, replayOnly bool) error {
+	err := s.runPlanCommandWithRecovery(ctx, database, key, token, ref.StageID, true, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time, replayOnly bool) error {
 		stage, err := getRuntimePlanStage(ctx, tx, key, keys, ref)
 		if err != nil {
 			return err
@@ -78,7 +78,7 @@ func (s *Schema) previewRuntimePlanBundleOn(ctx context.Context, database transa
 		return out, claimFault("VALIDATION", "Supply the project for this OpenSpec preview.")
 	}
 	command := storage.InlinePlanPreviewCommand{Input: in}
-	err := s.runPlanCommandWithRecovery(ctx, database, key, token, cmp.Or(in.RequestID, in.Change), func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time, replayOnly bool) error {
+	err := s.runPlanCommandWithRecovery(ctx, database, key, token, cmp.Or(in.RequestID, in.Change), in.RequestID != "", func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time, replayOnly bool) error {
 		var err error
 		out, err = command.Record(ctx, commandReceipts{tx, key.Tenant}, replayOnly, func(input storage.PlanBundleInput) (storage.PlanImportPreview, error) {
 			version, err := runtimePlanVersion(ctx, tx, key, input.Change)

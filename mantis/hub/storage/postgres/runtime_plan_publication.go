@@ -19,7 +19,7 @@ func (s *Schema) applyRuntimePlanBundleOn(ctx context.Context, db transactionSta
 	in storage.ApplyPlanBundleInput, compile storage.CompilePlanBundle,
 ) (storage.RuntimePlanPublication, error) {
 	var out storage.RuntimePlanPublication
-	err := s.runPlanCommandWithRecovery(ctx, db, key, token, in.ImportID, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time, replayOnly bool) error {
+	err := s.runPlanCommandWithRecovery(ctx, db, key, token, in.ImportID, true, func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time, replayOnly bool) error {
 		var sealed, saved []byte
 		var fingerprint string
 		var expected int64

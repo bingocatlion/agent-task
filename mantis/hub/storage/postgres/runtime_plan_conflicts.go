@@ -35,7 +35,7 @@ func (s *Schema) recordRuntimePlanConflictOn(ctx context.Context, database trans
 	in storage.PlanImportConflict,
 ) error {
 	var ciphertext []byte
-	return s.runPlanCommandWithRecovery(ctx, database, key, token, in.ID, func(tx pgx.Tx, keys runtimePlanKeys, _ string, now time.Time, replayOnly bool) error {
+	return s.runPlanCommandWithRecovery(ctx, database, key, token, in.ID, false, func(tx pgx.Tx, keys runtimePlanKeys, _ string, now time.Time, replayOnly bool) error {
 		if replayOnly {
 			// Review retains the envelope. Every new observation replaces it.
 			var confirmed bool

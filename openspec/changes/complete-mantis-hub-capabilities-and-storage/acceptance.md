@@ -8449,3 +8449,11 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 ## Windows 托管安装 SQL 060 复验
 
 2026-12-07（北京时间）。提交 `8def2747` 的 Windows x64 托管 NSIS 作业成功。下载的报告与提交、运行 `47810799268` 和安装包 SHA-256 关联。空库初始化到 SQL 060，SQL 009 升级保留 9 条旧账本、2 条旧任务及 Owner 凭证。安装后的 WebView 选中迁移项目，匿名 API 请求被拒绝，重启后数据保持，校验值不符的账本被拒绝，夹具已清理。 [Windows 托管作业](https://github.com/bingocatlion/agent-task/actions/runs/47810799268/job/146600364045)
+
+## PostgreSQL 导入与发布回执并发复验
+
+2026-12-07（北京时间）。PostgreSQL 16.15、TLS、SQL 058，两个独立连接池。项目行被另一事务锁定时，已提交的分段上传、分段预览、带请求 ID 的直接预览和计划发布，基线重试均在一秒内超时。
+
+修复后先在可重复读快照核对 Owner 权限和已提交证据。上传重放核对清单摘要与已上传内容，预览重放返回原候选，发布重放返回原计划、任务和文档版本。存储层对改动的上传内容、直接预览参数和发布摘要返回 `CONFLICT`。原版直接预览在对端发布两个版本后仍可取得，计划发布重放保持较新文档版本和任务身份，无重复编译、文件行或发布事件。
+
+缺少已提交证据时走原写事务。真库覆盖提交前回滚、提交应答丢失后的对账、冻结源上的提交边界，以及对端收回 Owner 权限后拒绝恢复。兼容无请求 ID 的直接预览及独立冲突观察的原有处理方式。`bash e2e/mantis/postgres-schema.sh --go-only` 的 PostgreSQL TLS 竞态与 SQLite 双向切换通过。Go 全量测试、构建、`go vet`、变更范围 lint 和 OpenSpec 严格校验通过。

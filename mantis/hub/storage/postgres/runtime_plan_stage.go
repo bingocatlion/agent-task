@@ -30,9 +30,13 @@ func runtimePlanVersion(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, 
 }
 
 func (s *Schema) runPlanCommandWithRecovery(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, requestID string,
-	apply func(pgx.Tx, runtimePlanKeys, string, time.Time, bool) error,
+	replayFirst bool, apply func(pgx.Tx, runtimePlanKeys, string, time.Time, bool) error,
 ) error {
-	return s.runOwnerPlanCommandWithRecovery(ctx, database, key, token, requestID, func(tx pgx.Tx, actor reviewActor, now time.Time, replayOnly bool) error {
+	run := s.runOwnerPlanCommandWithRecovery
+	if replayFirst {
+		run = s.runOwnerPlanReceipt
+	}
+	return run(ctx, database, key, token, requestID, func(tx pgx.Tx, actor reviewActor, now time.Time, replayOnly bool) error {
 		keys, err := s.runtimePlanKeys(ctx, tx, key, !replayOnly)
 		if err != nil {
 			return err
@@ -182,7 +186,7 @@ func (s *Schema) PutRuntimePlanStageFile(ctx context.Context, key storage.Projec
 func (s *Schema) putRuntimePlanStageFileOn(ctx context.Context, database transactionStarter, key storage.ProjectKey, token string,
 	ref storage.PlanStageRef, path string, body []byte, proof storage.PlanStageFileProof,
 ) error {
-	return s.runPlanCommandWithRecovery(ctx, database, key, token, ref.StageID, func(tx pgx.Tx, keys runtimePlanKeys, _ string, _ time.Time, replayOnly bool) error {
+	return s.runPlanCommandWithRecovery(ctx, database, key, token, ref.StageID, true, func(tx pgx.Tx, keys runtimePlanKeys, _ string, _ time.Time, replayOnly bool) error {
 		stage, err := getRuntimePlanStage(ctx, tx, key, keys, ref)
 		if err != nil {
 			return err

@@ -4,11 +4,13 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/openspecfile"
@@ -75,6 +77,17 @@ func verifyPostgresStageCommitRecovery(t *testing.T, writer, peer *Schema, proje
 		t.Fatalf("committed PostgreSQL stage file did not recover after reply loss: %v", err)
 	}
 	fileCount(1)
+	t.Run("uploaded bytes can be confirmed while another transaction holds the project lock", func(t *testing.T) {
+		release := holdProjectDuringLeaseReadback(t, peer, project)
+		defer release()
+		replayCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := writer.PutRuntimePlanStageFile(replayCtx, project, owner, ref, "tasks.md", []byte(checklist), proof); err != nil {
+			t.Fatalf("committed upload waited on the project writer: %v", err)
+		}
+		assertPostgresReviewFault(t, writer.PutRuntimePlanStageFile(replayCtx, project, owner, ref, "tasks.md", []byte("changed"), proof), "CONFLICT")
+		fileCount(1)
+	})
 	unconfirmed, err := writer.previewRuntimePlanStageOn(ctx, noPublish, project, owner, ref, compile)
 	wantFault(err, "COMMIT_UNKNOWN")
 	if unconfirmed.ImportID != "" || compileCount != 1 {
@@ -86,15 +99,19 @@ func verifyPostgresStageCommitRecovery(t *testing.T, writer, peer *Schema, proje
 		t.Fatalf("original PostgreSQL preview reply not recovered: id=%q compilations=%d (%v)", preview.ImportID, compileCount, err)
 	}
 	fileCount(0)
-	replay, err := peer.PreviewRuntimePlanStage(ctx, project, owner, ref, compile)
+	release := holdProjectDuringLeaseReadback(t, writer, project)
+	defer release()
+	replayCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	replay, err := peer.PreviewRuntimePlanStage(replayCtx, project, owner, ref, compile)
 	if err != nil || !reflect.DeepEqual(preview, replay) || compileCount != 2 {
 		t.Fatalf("peer replay changed the original preview: %v", err)
 	}
-	if err := peer.PutRuntimePlanStageFile(ctx, project, owner, ref, "tasks.md", []byte(checklist), proof); err != nil {
+	if err := peer.PutRuntimePlanStageFile(replayCtx, project, owner, ref, "tasks.md", []byte(checklist), proof); err != nil {
 		t.Fatal(err)
 	}
 	fileCount(0)
-	wantFault(peer.PutRuntimePlanStageFile(ctx, project, owner, ref, "tasks.md", []byte("changed"), proof), "CONFLICT")
+	wantFault(peer.PutRuntimePlanStageFile(replayCtx, project, owner, ref, "tasks.md", []byte("changed"), proof), "CONFLICT")
 	t.Log("PostgreSQL recovered the immutable upload and original staged preview after real commit reply loss")
 }
 
@@ -161,12 +178,16 @@ func verifyPostgresInlinePreviewRecovery(t *testing.T, writer, peer *Schema, key
 	if err != nil || !reflect.DeepEqual(got, original) || got.ImportID == "" || got.ExpectedPlanVersion != 0 {
 		t.Fatalf("live reconciliation did not return the original preview: %+v (%v)", got, err)
 	}
-	replay, err := peer.PreviewRuntimePlanBundle(ctx, key, owner, input, compile)
+	release := holdProjectDuringLeaseReadback(t, writer, key)
+	defer release()
+	replayCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	replay, err := peer.PreviewRuntimePlanBundle(replayCtx, key, owner, input, compile)
 	if err != nil || !reflect.DeepEqual(replay, original) || compilations != compiled {
 		t.Fatalf("peer replay changed or recompiled the version-zero preview: %+v (%v)", replay, err)
 	}
 	input.Goal = "Invalid reuse"
-	_, err = peer.PreviewRuntimePlanBundle(ctx, key, owner, input, compile)
+	_, err = peer.PreviewRuntimePlanBundle(replayCtx, key, owner, input, compile)
 	assertFault(err, "CONFLICT")
 	t.Log("PostgreSQL recovered the original keyed inline preview after two peer publications")
 }

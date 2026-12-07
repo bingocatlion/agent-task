@@ -99,6 +99,16 @@ func verifyPostgresPublicationRecovery(t *testing.T, writer, peer *Schema, key s
 	if err != nil || !reflect.DeepEqual(recovered, original) || compilations != atRecovery {
 		t.Fatalf("lost publication reply did not recover the original result while the peer held the project write lock: %+v (%d compilations, %v)", recovered, compilations, err)
 	}
+	replayCtx, cancelReplay := context.WithTimeout(ctx, time.Second)
+	defer cancelReplay()
+	replayed, err := writer.ApplyRuntimePlanBundle(replayCtx, key, owner, request, compile)
+	if err != nil || !reflect.DeepEqual(replayed, original) || compilations != atRecovery {
+		t.Fatalf("explicit publication replay waited on the project writer or rebuilt the plan: %+v (%v)", replayed, err)
+	}
+	changed := request
+	changed.ManifestSHA256 = credentialDigest("different manifest")
+	_, err = writer.ApplyRuntimePlanBundle(replayCtx, key, owner, changed, compile)
+	assertPostgresReviewFault(t, err, "CONFLICT")
 	if err := projectWriter.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}

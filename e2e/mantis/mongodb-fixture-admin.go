@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +71,12 @@ func main() {
 		fmt.Println(awaitPrimary(ctx, replica, ""))
 	case "after-loss":
 		fmt.Println(awaitPrimary(ctx, replica, os.Getenv("MANTIS_FIXTURE_OLD_PRIMARY")))
+	case "prefer-upgraded-member":
+		preferUpgradedMember(ctx, replica, addresses)
+	case "mixed-primary-status":
+		printMixedPrimaryStatus(ctx, replica)
+	case "mixed-legacy-command":
+		printLegacyBulkRejection(ctx, replica)
 	case "capacity-write-counters":
 		printCapacityWriteCounters(ctx, replica)
 	case "capacity-journal-settings":
@@ -2282,6 +2289,89 @@ func awaitPrimary(ctx context.Context, client *mongo.Client, exclude string) str
 		time.Sleep(200 * time.Millisecond)
 	}
 	panic(ctx.Err())
+}
+
+func preferUpgradedMember(ctx context.Context, client *mongo.Client, addresses []string) {
+	target := os.Getenv("MANTIS_FIXTURE_UPGRADED_MEMBER")
+	primary := awaitPrimary(ctx, client, "")
+	if !slices.Contains(addresses, target) || target == primary {
+		panic("expected the upgraded fixture member to be a secondary")
+	}
+	admin := client.Database("admin")
+	var response struct {
+		Config struct {
+			Version int32
+			Members []struct {
+				Host     string
+				Priority float64
+				Extra    bson.M `bson:",inline"`
+			}
+			Extra bson.M `bson:",inline"`
+		}
+	}
+	if err := admin.RunCommand(ctx, bson.D{{Key: "replSetGetConfig", Value: 1}}).Decode(&response); err != nil {
+		panic(err)
+	}
+	updated := false
+	for i, member := range response.Config.Members {
+		if !slices.Contains(addresses, member.Host) {
+			panic("reconfiguration requires an isolated fixture replica set")
+		}
+		if member.Host == target {
+			response.Config.Members[i].Priority = 2
+			updated = true
+		}
+	}
+	if !updated {
+		panic("could not find the upgraded member in the fixture configuration")
+	}
+	response.Config.Version++
+	if err := admin.RunCommand(ctx, bson.D{{Key: "replSetReconfig", Value: response.Config}}).Err(); err != nil {
+		panic(err)
+	}
+	if awaitPrimary(ctx, client, primary) != target {
+		panic("the upgraded member did not become primary")
+	}
+}
+
+func printMixedPrimaryStatus(ctx context.Context, client *mongo.Client) {
+	admin := client.Database("admin")
+	version, err := admin.RunCommand(ctx, bson.D{{Key: "buildInfo", Value: 1}}).Raw()
+	if err != nil {
+		panic(err)
+	}
+	fcv, err := admin.RunCommand(ctx, bson.D{{Key: "getParameter", Value: 1}, {Key: "featureCompatibilityVersion", Value: 1}}).Raw()
+	if err != nil {
+		panic(err)
+	}
+	status, err := admin.RunCommand(ctx, bson.D{{Key: "serverStatus", Value: 1}}).Raw()
+	if err != nil {
+		panic(err)
+	}
+	bulk, _ := status.Lookup("metrics", "commands", "bulkWrite", "total").AsInt64OK()
+	failed, _ := status.Lookup("metrics", "commands", "bulkWrite", "failed").AsInt64OK()
+	aborted, ok := status.Lookup("transactions", "totalAborted").AsInt64OK()
+	if !ok {
+		panic("expected the transaction abort counter on the mixed fixture primary")
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
+		"version": version.Lookup("version").StringValue(), "feature_compatibility": fcv.Lookup("featureCompatibilityVersion", "version").StringValue(),
+		"bulk_writes": bulk, "bulk_write_failures": failed, "transactions_aborted": aborted,
+	}); err != nil {
+		panic(err)
+	}
+}
+
+func printLegacyBulkRejection(ctx context.Context, client *mongo.Client) {
+	command := bson.D{{Key: "bulkWrite", Value: 1}, {Key: "ordered", Value: true}, {Key: "errorsOnly", Value: true},
+		{Key: "ops", Value: bson.A{}}, {Key: "nsInfo", Value: bson.A{}}}
+	var rejected mongo.CommandError
+	if err := client.Database("admin").RunCommand(ctx, command).Err(); !errors.As(err, &rejected) {
+		panic(fmt.Sprintf("expected the legacy command parser to reject the request: %v", err))
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"code": rejected.Code, "message": rejected.Message}); err != nil {
+		panic(err)
+	}
 }
 
 // printCapacityWriteCounters reports only aggregate counters from the isolated fixture.

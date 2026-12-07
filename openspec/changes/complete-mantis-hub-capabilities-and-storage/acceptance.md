@@ -8541,4 +8541,14 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 
 同一二进制按 5 ms 日志刷盘间隔独立切主复验。新主接任后，20 个 Agent 对 10,000 项任务完成 1,280 笔混合写入，服务端记录 960 次 `bulkWrite`。写入 p95 为 109.6 ms，双 Hub 的浏览器看板首屏 p95 为 176 和 163 ms，均通过翻页和全量搜索。50 ms 写入门槛仍未通过。
 
-复验入口为 `e2e/mantis/mongodb-tls-fault.mjs`。MongoDB 8 分别设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 和 `MANTIS_MONGO_AUTH_QUORUM=1`，MongoDB 7 设置 `MANTIS_MONGO_CHECKLIST_ONLY=1`。命令拒绝由真实 MongoDB 8 故障注入复现。实际混合版本选举及跨主机团队拓扑继续由 6.1、6.5 验收。
+复验入口为 `e2e/mantis/mongodb-tls-fault.mjs`。MongoDB 8 分别设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 和 `MANTIS_MONGO_AUTH_QUORUM=1`，MongoDB 7 设置 `MANTIS_MONGO_CHECKLIST_ONLY=1`。此轮在真实 MongoDB 8 注入命令拒绝，混合版本选举另行复验。
+
+## MongoDB 混合版本切主后的领单回退
+
+2026-12-07（北京时间）。三个同机 TLS 成员从 MongoDB 7.0.24 启动。在 FCV 7.0 下将一个从节点替换为 8.0.32 并选为主节点。两个 Hub 在主节点报告 Wire 25 时启动。首笔领单由 8.0.32 完成，新增一条成功的 `bulkWrite`。随后以 `SIGKILL` 终止该主节点，由其余 7.0.24 成员选出 Wire 21 的主节点。 [MongoDB 8.0 副本集滚动升级](https://www.mongodb.com/docs/manual/release-notes/8.0-upgrade-replica-set/)
+
+修复前，同一个 Hub 在真实切主后的第一笔领单返回 HTTP 500。独立探针确认 7.0.24 会解析实验命令，并在执行前以 `IDLUnknownField`（40415）拒绝 `bulkWrite.errorsOnly`。修复仅将这一字段的解析拒绝归入合批兼容回退。重新运行时，7.0 新主节点上的第一次领单恰好中止一笔事务，随后重跑成功。下一笔领单中止数为零。另一 Hub 重放同一个请求取得原租约，项目只推进三个游标位置，每次领单对应一条 `task_claimed`。
+
+混合版本切主后的双 Hub 存储合同 7 项通过、0 失败、0 跳过。相同构建在独立的 MongoDB 8.0.32 三成员 TLS 上复验，123 个对账子项和切主后的 7 项存储合同通过。Hub SHA-256 为 `80d9064e3197bae8a05923d428614ef8599e99a6ea907ef066da46b852a45ad9`。
+
+通过 `MANTIS_MONGO_MIXED_LEGACY_BINARY` 指定 7.0 的 `mongod`，以 `e2e/mantis/mongodb-tls-fault.mjs` 运行，指定 8.0 的二进制及本次 Hub 构建。跨物理主机部署和 50 ms 团队写入门槛仍需验收。

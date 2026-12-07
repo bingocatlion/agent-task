@@ -4,7 +4,7 @@
 
 连接读取 `MANTIS_MONGODB_URI` 与可选的 `MANTIS_MONGODB_DATABASE`。目标库默认为 `mantis`。远程地址须使用验证证书和主机名的 TLS。未加密连接仅适用于环回测试，发现的成员也必须通过环回地址连接。探测使用现有应用库的迁移集合名称进行读取。它可以查空库，不创建集合或记录。业务运行需要后续的集合、事务和迁移验收。
 
-Hub 启动时若探测到主节点支持 MongoDB 8.0 的跨集合 `bulkWrite`，可在允许整笔重试的任务租约事务中合并项目游标更新和事件插入。若主节点返回命令不存在或不受支持，Hub 会中止本次事务，关闭当前存储实例的合批，并以两条原写入命令重跑整笔事务。进程重启时会重新探测。合批复用当前 BSON 迁移版本和存储凭证。 [MongoDB 8.0 事务操作](https://www.mongodb.com/docs/v8.0/core/transactions-operations/)
+Hub 启动时若探测到主节点支持 MongoDB 8.0 的跨集合 `bulkWrite`，可在允许整笔重试的任务租约事务中合并项目游标更新和事件插入。若主节点返回命令不存在、不受支持，或旧版解析器拒绝 `bulkWrite.errorsOnly` 字段，Hub 会中止本次事务，关闭当前存储实例的合批，并以两条原写入命令重跑整笔事务。进程重启时会重新探测。合批复用当前 BSON 迁移版本和存储凭证。 [MongoDB 8.0 事务操作](https://www.mongodb.com/docs/v8.0/core/transactions-operations/)
 
 ## 版本初始化与审计
 
@@ -124,6 +124,16 @@ MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-tls-failover.json \
 ```
 
 该验收覆盖同主机成员进程故障及 TLS 服务端证书验证。分布式团队部署另需在目标多主机拓扑验证故障域及数据库账号权限。[MongoDB 8.0 TLS 配置](https://www.mongodb.com/docs/v8.0/tutorial/configure-ssl/)
+
+## 7.0 与 8.0 混合版本切主
+
+提供 MongoDB 7.0 和 8.0 的 `mongod`。夹具从三个 7.0 成员开始，滚动替换一个从节点并将其选为主节点，保持功能兼容版本（FCV）为 7.0。两个 Hub 连到 8.0 主节点后，夹具验证合批领单，再强制终止这个 8.0 成员。原 Hub 连接到当选的 7.0 主节点，验证事务回退、后续领单以及对端 Hub 的回执重放。 [MongoDB 副本集滚动升级](https://www.mongodb.com/docs/manual/release-notes/8.0-upgrade-replica-set/)
+
+```sh
+MANTIS_MONGO_MIXED_LEGACY_BINARY=/path/to/mongodb-7.0/bin/mongod \
+MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-mixed-failover.json \
+  node e2e/mantis/mongodb-tls-fault.mjs /path/to/mongodb-8.0/bin/mongod bin/mantis/mantis-hub
+```
 
 ## 双 Hub 容量基线
 

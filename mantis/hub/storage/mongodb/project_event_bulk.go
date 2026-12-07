@@ -4,6 +4,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -14,6 +15,7 @@ const (
 	mongoProjectEventBulkWireVersion = 25 // MongoDB 8.0 introduced cross-collection bulkWrite.
 	mongoCommandNotFound             = 59
 	mongoCommandNotSupported         = 115
+	mongoIDLUnknownField             = 40415
 )
 
 var errRetryProjectEventWithoutBulk = errors.New("MongoDB primary does not support the batched project event command")
@@ -56,7 +58,7 @@ func (s *Store) writeCombinedProjectEvent(ctx context.Context, project projectID
 	}
 	if err := s.db.Client().Database("admin").RunCommand(ctx, command).Decode(&result); err != nil {
 		var rejected mongo.CommandError
-		if errors.As(err, &rejected) && (rejected.Code == mongoCommandNotFound || rejected.Code == mongoCommandNotSupported) {
+		if errors.As(err, &rejected) && projectEventBulkUnsupported(rejected) {
 			// A new primary may have a lower wire version than the one seen
 			// at startup. Abort this transaction before using the legacy path.
 			s.bulkProjectEvents.Store(false)
@@ -72,4 +74,10 @@ func (s *Store) writeCombinedProjectEvent(ctx context.Context, project projectID
 		return errors.New("MongoDB did not publish the fenced project cursor and event")
 	}
 	return nil
+}
+
+func projectEventBulkUnsupported(err mongo.CommandError) bool {
+	// MongoDB 7 parses the experimental command before checking its feature flag.
+	return err.Code == mongoCommandNotFound || err.Code == mongoCommandNotSupported ||
+		(err.Code == mongoIDLUnknownField && strings.Contains(err.Message, "'bulkWrite.errorsOnly'"))
 }

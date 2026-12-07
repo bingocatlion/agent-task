@@ -23,6 +23,7 @@ const onlyReturnSeal = process.env.MANTIS_MONGO_RETURN_SEAL_ONLY === '1'
 const onlyReconciliation = process.env.MANTIS_MONGO_RECONCILIATION_ONLY === '1'
 const onlyAuthQuorum = process.env.MANTIS_MONGO_AUTH_QUORUM === '1'
 const onlyNotificationRelay = process.env.MANTIS_MONGO_NOTIFICATION_RELAY_ONLY === '1'
+const mixedLegacyMongo = process.env.MANTIS_MONGO_MIXED_LEGACY_BINARY
 const capacityReport = process.env.MANTIS_MONGO_CAPACITY_REPORT
 const capacityWeb = process.env.MANTIS_CAPACITY_WEB_DIR ?? join(root, 'mantis/web/dist')
 const journalOverride = process.env.MANTIS_MONGO_CAPACITY_JOURNAL_MS
@@ -30,11 +31,68 @@ if (journalOverride !== undefined) {
   assert.ok(capacityReport && /^[1-9]\d{0,2}$/.test(journalOverride) && Number(journalOverride) <= 500,
     'MANTIS_MONGO_CAPACITY_JOURNAL_MS must be 1–500 and requires a capacity report')
 }
-assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation, onlyAuthQuorum, onlyNotificationRelay, capacityReport].filter(Boolean).length <= 1, 'Select at most one focused fixture')
+assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation, onlyAuthQuorum, onlyNotificationRelay, mixedLegacyMongo, capacityReport].filter(Boolean).length <= 1, 'Select at most one focused fixture')
 if (capacityReport) assert.ok(!existsSync(capacityReport), 'Provide a new MongoDB capacity report path')
 const work = mkdtempSync(join(tmpdir(), 'mantis-mongodb-tls-'))
 let passed = false
 let runnerPlatform
+
+async function prepareMixedMongoClaims(first, second, owner, fixtureAdmin, evidence) {
+  const project = 'mixed-version-lease'
+  async function api(endpoint, route, bearer, body) {
+    const result = await fetch(endpoint + '/api/hub/v1' + route, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: {Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json'},
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(12_000),
+    })
+    const value = await result.json()
+    assert.equal(result.status, 200, `${route}: ${value.code ?? ''}`)
+    return value
+  }
+  await api(first, '/projects', owner, {id: project, deps_unblock_on: 'done'})
+  const agent = await api(first, '/agents', owner, {project, name: 'Mixed version Agent', scope: 'write'})
+  const targets = []
+  for (const step of ['before-election', 'after-election', 'after-fallback']) {
+    const task = await api(first, '/tasks/create', agent.token, {project, title: step, request_id: 'seed-' + step})
+    targets.push({project, task_id: task.id, request_id: 'claim-' + step})
+  }
+  const status = () => JSON.parse(fixtureAdmin('mixed-primary-status'))
+  const claim = (hub, command) => api(hub, '/tasks/claim', agent.token, command)
+  const eventsRoute = `/projects/${project}/events?after=`
+  const before = await api(first, eventsRoute + '0', owner)
+  const firstLease = await claim(first, targets[0])
+  assert.ok(firstLease.claim_token)
+  const afterFirst = status()
+  evidence.bulk_writes_on_8 = afterFirst.bulk_writes - evidence.upgraded.bulk_writes
+  assert.equal(evidence.bulk_writes_on_8, 1)
+  assert.equal(afterFirst.bulk_write_failures, evidence.upgraded.bulk_write_failures)
+  return async () => {
+    const legacy = status()
+    assert.match(legacy.version, /^7\.0\./)
+    assert.equal(legacy.feature_compatibility, '7.0')
+    evidence.replacement = legacy
+    evidence.legacy_rejection = JSON.parse(fixtureAdmin('mixed-legacy-command'))
+    assert.equal(evidence.legacy_rejection.code, 40415)
+    assert.match(evidence.legacy_rejection.message, /'bulkWrite\.errorsOnly'/)
+    const secondLease = await claim(first, targets[1])
+    assert.ok(secondLease.claim_token)
+    const afterRetry = status()
+    evidence.aborted_on_first_claim = afterRetry.transactions_aborted - legacy.transactions_aborted
+    assert.equal(evidence.aborted_on_first_claim, 1, 'the original Hub did not abort and retry after bulkWrite rejection')
+    const lastLease = await claim(first, targets[2])
+    assert.ok(lastLease.claim_token)
+    evidence.aborted_on_followup = status().transactions_aborted - afterRetry.transactions_aborted
+    assert.equal(evidence.aborted_on_followup, 0, 'the original Hub tried bulkWrite again after fallback')
+    assert.deepEqual(await claim(second, targets[1]), secondLease)
+    const events = await api(second, eventsRoute + before.next_cursor, owner)
+    assert.deepEqual(events.items.map(({kind, task_id}) => [kind, task_id]), targets.map(({task_id}) => ['task_claimed', task_id]))
+    assert.equal(events.next_cursor, before.next_cursor + 3)
+    evidence.claims = events.items.length
+    evidence.peer_replay = true
+    console.log('MongoDB mixed-version lease verified', JSON.stringify(evidence))
+  }
+}
 
 async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAdmin) {
   const tenant = env.MANTIS_TENANT_ID
@@ -4253,17 +4311,17 @@ fixture: try {
       socket.once('connect', () => { socket.end(); resolve(true) })
     })
   }
-  function startMember(id) {
+  function startMember(id, mongod = embedded) {
     const member = join(work, 'member-' + id)
     mkdirSync(member, { mode: 0o700, recursive: true })
-    return start(embedded, ['--dbpath', member, '--bind_ip', '127.0.0.1', '--port', String(ports[id]),
+    return start(mongod, ['--dbpath', member, '--bind_ip', '127.0.0.1', '--port', String(ports[id]),
       '--replSet', 'mantis-native', '--wiredTigerCacheSizeGB', '0.25',
       '--setParameter', 'enableTestCommands=1', '--logpath', member + '/mongod.log', '--tlsMode', 'requireTLS',
       ...(journalOverride === undefined ? [] : ['--journalCommitInterval', journalOverride]),
       '--tlsCertificateKeyFile', certificates[onlyAuthQuorum ? id : 0], '--tlsCAFile', ca, '--tlsAllowConnectionsWithoutCertificates',
       ...(onlyAuthQuorum ? ['--clusterAuthMode', 'x509'] : [])], { stdio: 'ignore' })
   }
-  const members = ports.map((_, id) => startMember(id))
+  const members = ports.map((_, id) => startMember(id, mixedLegacyMongo ? resolve(mixedLegacyMongo) : embedded))
   let ready = false
   for (let attempt = 0; attempt < 50; attempt++) {
     if ((await Promise.all(ports.map(canConnect))).every(Boolean)) {
@@ -4298,6 +4356,29 @@ fixture: try {
   } else {
     console.log(execFileSync(mongoInit, ['configure', ...addresses], {encoding: 'utf8', env}).trim())
   }
+  const fixtureAdmin = (action, overrides = {}) =>
+    execFileSync(mongoInit, [action, ...addresses], {env: {...env, ...overrides}, encoding: 'utf8', timeout: mixedLegacyMongo ? 50_000 : 15_000})
+  let upgradedMember
+  let mixedEvidence
+  if (mixedLegacyMongo) {
+    fixtureAdmin('members-ready')
+    const initialPrimary = fixtureAdmin('primary').trim()
+    const origin = JSON.parse(fixtureAdmin('mixed-primary-status'))
+    assert.match(origin.version, /^7\.0\./)
+    assert.equal(origin.feature_compatibility, '7.0')
+    const id = addresses.findIndex(address => address !== initialPrimary)
+    assert.ok(members[id].child.kill('SIGTERM'))
+    assert.equal((await members[id].exit).code, 0)
+    members[id] = startMember(id)
+    fixtureAdmin('members-ready')
+    upgradedMember = addresses[id]
+    fixtureAdmin('prefer-upgraded-member', {MANTIS_FIXTURE_UPGRADED_MEMBER: upgradedMember})
+    assert.equal(fixtureAdmin('primary').trim(), upgradedMember)
+    const upgraded = JSON.parse(fixtureAdmin('mixed-primary-status'))
+    assert.match(upgraded.version, /^8\.0\./)
+    assert.equal(upgraded.feature_compatibility, '7.0')
+    mixedEvidence = {origin, upgraded}
+  }
   console.log('Fixture directory', work)
   const probe = JSON.parse(execFileSync(binary, ['db-probe', '-driver', 'mongodb'], {env, encoding: 'utf8'}))
   assert.equal(probe.tls_verified, true)
@@ -4318,7 +4399,7 @@ fixture: try {
     rejectedProbes.push(label)
     console.log('Rejected:', label)
   }
-  if (!onlyChecklist && !onlyReturnSeal && !onlyAuthQuorum && !onlyNotificationRelay && !capacityReport) {
+  if (!onlyChecklist && !onlyReturnSeal && !onlyAuthQuorum && !onlyNotificationRelay && !mixedLegacyMongo && !capacityReport) {
     execFileSync('go', ['test', '-tags=mongodb_integration', '-count=1', '-timeout=2m', '-run', '^TestMongoLiveReconciliation$', '-v',
       './hub/storage/mongodb'], {
       cwd: join(root, 'mantis'),
@@ -4345,6 +4426,11 @@ fixture: try {
   })
   assert.equal(create.status, 200)
   assert.ok((await read(second, '/projects')).some(project => project.id === 'before-primary-change'))
+  let mixedClaim
+  if (mixedLegacyMongo) {
+    assert.equal(probe.max_wire_version, 25)
+    mixedClaim = await prepareMixedMongoClaims(first, second, owner, fixtureAdmin, mixedEvidence)
+  }
   const probeJournal = stopped => {
     const measured = JSON.parse(execFileSync(mongoInit, ['capacity-journal-settings', ...addresses], {
       encoding: 'utf8', env: {...env, MANTIS_FIXTURE_OLD_PRIMARY: stopped}, timeout: 10_000,
@@ -4356,6 +4442,7 @@ fixture: try {
   }
   const journalBefore = capacityReport ? probeJournal('') : undefined
   const oldPrimary = execFileSync(mongoInit, ['primary', ...addresses], {encoding: 'utf8', env}).trim()
+  if (mixedLegacyMongo) assert.equal(oldPrimary, upgradedMember)
   const id = addresses.indexOf(oldPrimary)
   assert.notEqual(id, -1)
   assert.ok(members[id].child.kill('SIGKILL'))
@@ -4367,6 +4454,7 @@ fixture: try {
   assert.ok(addresses.includes(newPrimary) && newPrimary !== oldPrimary)
   const mongoFault = {stopped_primary: id, replacement_primary: addresses.indexOf(newPrimary), termination}
   console.log('Abrupt primary loss and re-election verified:', oldPrimary, '→', newPrimary)
+  if (mixedClaim) await mixedClaim()
   if (capacityReport) {
     const finalProbe = JSON.parse(execProbe(env.MANTIS_MONGODB_URI).stdout)
     assert.deepEqual(finalProbe, probe)
@@ -4447,9 +4535,7 @@ fixture: try {
     console.log('The original keyed project write succeeded exactly once after quorum recovery')
     console.log('MongoDB restored three authenticated members and both original Hub processes recovered without a partial minority write')
   }
-  const fixtureAdmin = (action, overrides = {}) =>
-    execFileSync(mongoInit, [action, ...addresses], {env: {...env, ...overrides}, encoding: 'utf8', timeout: 15_000})
-  if (!onlyReturnSeal && !onlyReconciliation && !onlyAuthQuorum) {
+  if (!onlyReturnSeal && !onlyReconciliation && !onlyAuthQuorum && !mixedLegacyMongo) {
     const checklistEnv = {...env, MANTIS_MONGODB_DATABASE: 'mantis_checklist_fixture'}
     const checklistWriter = await boot('auto', 'mongo-checklist', 'mongodb', checklistEnv)
     const checklistPeer = await boot('audit', 'mongo-checklist', 'mongodb', checklistEnv)
@@ -4465,18 +4551,19 @@ fixture: try {
       stdio: 'inherit',
     })
   }
-  if (!onlyChecklist && !onlyReconciliation && !onlyAuthQuorum) {
+  if (!onlyChecklist && !onlyReconciliation && !onlyAuthQuorum && !mixedLegacyMongo) {
     await verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAdmin)
   }
   const finalProbe = JSON.parse(execProbe(env.MANTIS_MONGODB_URI).stdout)
-  assert.deepEqual(finalProbe, probe)
+  assert.deepEqual(finalProbe, mixedLegacyMongo ? {...probe, max_wire_version: 21} : probe)
   const contractReport = join(work, 'storage-contract.json')
   execFileSync(process.execPath, ['e2e/mantis/storage-contract.mjs', '--endpoints', first, second], {
     env: {
       ...env,
       MANTIS_CONTRACT_OWNER_TOKEN: owner,
       MANTIS_CONTRACT_ENGINE: 'mongodb',
-      MANTIS_CONTRACT_TOPOLOGY: onlyAuthQuorum ? 'mongodb-three-member-loopback-x509-scram-after-quorum-recovery' : 'mongodb-three-member-loopback-tls-after-loss',
+      MANTIS_CONTRACT_TOPOLOGY: mixedLegacyMongo ? 'mongodb-three-member-loopback-tls-mixed-v8-to-v7' :
+        onlyAuthQuorum ? 'mongodb-three-member-loopback-x509-scram-after-quorum-recovery' : 'mongodb-three-member-loopback-tls-after-loss',
       MANTIS_CONTRACT_BINARY_SHA256: createHash('sha256').update(readFileSync(binary)).digest('hex'),
       MANTIS_CONTRACT_REPORT: contractReport,
     },
@@ -4488,9 +4575,10 @@ fixture: try {
     const report = JSON.parse(readFileSync(contractReport, 'utf8'))
     report.storage_topology = finalProbe
     report.mongodb_fault = mongoFault
+    if (mixedEvidence) report.mongodb_mixed_version = mixedEvidence
     writeFileSync(resolve(process.env.MANTIS_CONTRACT_REPORT), JSON.stringify(report, null, 2) + '\n', {flag: 'wx', mode: 0o600})
   }
-  if (!onlyReturnSeal && !onlyChecklist && !onlyReconciliation && !onlyAuthQuorum) {
+  if (!onlyReturnSeal && !onlyChecklist && !onlyReconciliation && !onlyAuthQuorum && !mixedLegacyMongo) {
     const backup = join(work, 'preflight-backup')
     const backupKey = join(work, 'preflight-key.json')
     writeFileSync(backupKey, JSON.stringify({active: 'preflight', keys: {preflight: randomBytes(32).toString('base64')}}), {mode: 0o600})

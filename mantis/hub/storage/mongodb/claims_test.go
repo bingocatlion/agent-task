@@ -46,7 +46,25 @@ func TestMongoCombinedEventUsesOneCommandAndPreservesRetryLabels(t *testing.T) {
 }
 
 func TestMongoCombinedEventRestartsTransactionWhenPrimaryDoesNotSupportIt(t *testing.T) {
-	unsupported := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 59}, {Key: "errmsg", Value: "command not found"}}
+	cases := []struct {
+		name    string
+		code    int32
+		message string
+	}{
+		{"unknown command", 59, "command not found"},
+		{"disabled command", 115, "BulkWrite may not be run without featureFlagBulkWriteCommand enabled"},
+		{"legacy command parser", 40415, "BSON field 'bulkWrite.errorsOnly' is an unknown field."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			verifyMongoProjectEventRetry(t, tc.code, tc.message)
+		})
+	}
+}
+
+func verifyMongoProjectEventRetry(t *testing.T, code int32, message string) {
+	t.Helper()
+	unsupported := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: code}, {Key: "errmsg", Value: message}}
 	commit := bson.D{{Key: "ok", Value: 1}}
 	write := bson.D{{Key: "ok", Value: 1}, {Key: "n", Value: 1}}
 	store, commands := mockTaskStore(t, unsupported, commit, write, write, commit)

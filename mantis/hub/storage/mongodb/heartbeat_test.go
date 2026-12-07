@@ -121,3 +121,31 @@ func TestMongoHeartbeatRejectsOldLeaseAndPreservesProgressThrottle(t *testing.T)
 		t.Fatalf("heartbeat shortened the lease or repeated progress: %v", err)
 	}
 }
+
+func TestMongoQuietHeartbeatDoesNotWriteTheProjectOrItsAdmissionLane(t *testing.T) {
+	lease, row := leaseFixture()
+	project := projectState{ID: keyForProject(lease.ProjectKey), LeaseClock: claimTime}
+	fences := claimFenceReplies()
+	fences[3] = append(findTasksReply(projectCollection, project), bson.E{Key: "value", Value: project})
+	ok := mongoWriteAccepted()
+	replies := append([]bson.D{ok}, fences...)
+	store, commands := mockTaskStore(t, append(replies, findTasksReply(taskCollection, row), ok, ok, ok)...)
+	store.writeAdmission = true
+	out, err := store.Heartbeat(t.Context(), storage.TaskHeartbeat{ActiveTaskLease: lease})
+	if err != nil || out == nil || !out.LeaseUntil.Equal(claimTime.Add(storage.DefaultTaskLease)) {
+		t.Fatalf("ordinary heartbeat failed to renew: %+v %v", out, err)
+	}
+
+	admission := (*commands)[0].Command
+	lane := admission.Lookup("updates").Array().Index(0).Document().Lookup("q", "_id", "lane").AsInt64()
+	if lane == 0 || lane == int64(tenantWriteLane(project.ID).Lane) {
+		t.Fatalf("quiet heartbeat used the tenant-wide or project mutation lane: %d", lane)
+	}
+	if (*commands)[4].CommandName != "find" || (*commands)[4].Command.Lookup("find").StringValue() != projectCollection {
+		t.Fatal("quiet heartbeat wrote the project instead of reading the primary lease clock")
+	}
+	if (*commands)[9].CommandName != "commitTransaction" ||
+		(*commands)[9].Command.Lookup("txnNumber").AsInt64() != admission.Lookup("txnNumber").AsInt64() {
+		t.Fatal("lease renewal and its admission write did not commit together")
+	}
+}

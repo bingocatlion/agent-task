@@ -41,8 +41,10 @@ func (s *Store) heartbeat(ctx context.Context, in storage.RuntimeTaskHeartbeat) 
 		return storage.RuntimeTask{}, fault("VALIDATION", "Supply valid heartbeat text, with progress up to 500 characters and machine and model up to 128 bytes.")
 	}
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskHeartbeat)
-	return runTenantMutationWithReceipt(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context, replayOnly bool) (storage.RuntimeTask, error) {
-		actor, project, _, err := s.fenceWorkerProject(ctx, in.ProjectKey, in.Credential)
+	scope := keyForProject(in.ProjectKey)
+	quiet := s.writeAdmission && in.RequestID == "" && strings.TrimSpace(in.Progress) == ""
+	apply := func(ctx context.Context, replayOnly bool) (storage.RuntimeTask, error) {
+		actor, project, _, err := s.authorizeLeaseWorker(ctx, in.ProjectKey, in.Credential, quiet || s.readOnlyTransaction(ctx))
 		if err != nil {
 			return storage.RuntimeTask{}, err
 		}
@@ -72,7 +74,12 @@ func (s *Store) heartbeat(ctx context.Context, in storage.RuntimeTaskHeartbeat) 
 			return task.Value, saveTaskResultReceipt(ctx, s, key, in.InputSHA256, task.Value)
 		}
 		return task.Value, nil
-	})
+	}
+	if quiet {
+		renew := func(ctx context.Context) (storage.RuntimeTask, error) { return apply(ctx, false) }
+		return runTransaction(ctx, s.db.Client(), "", guardedTenantWrite(s, quietHeartbeatLane(scope, in.TaskID), renew))
+	}
+	return runTenantMutationWithReceipt(ctx, s, scope, in.RequestID, apply)
 }
 
 // renewTask applies a heartbeat and throttles progress notes per task and Agent.

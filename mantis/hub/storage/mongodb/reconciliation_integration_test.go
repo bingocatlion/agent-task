@@ -65,6 +65,9 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("quiet heartbeat commits beside project writes and stops at tenant freeze", func(t *testing.T) {
+		verifyMongoQuietHeartbeatAdmission(t, writer, reader)
+	})
 	t.Run("settled knowledge retention replays with graph storage offline", func(t *testing.T) {
 		verifyLiveKnowledgeRetentionReplay(t, writer, reader)
 	})
@@ -1039,4 +1042,66 @@ func enableReconciliationFault(t *testing.T, store *Store, target string, settin
 	}
 	t.Cleanup(stop)
 	return stop
+}
+
+func verifyMongoQuietHeartbeatAdmission(t *testing.T, writer, reader *Store) {
+	t.Helper()
+	ctx := t.Context()
+	lease := mongoWorkerWriteLease(t, writer, "quiet-heartbeat")
+	project := keyForProject(lease.ProjectKey)
+	input := storage.TaskHeartbeat{ActiveTaskLease: lease, Machine: "quiet-fixture"}
+
+	// Hold actual write locks on the project lane and row from a different connection.
+	session, err := writer.db.Client().StartSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.EndSession(ctx)
+	if err := session.StartTransaction(snapshotTransaction()); err != nil {
+		t.Fatal(err)
+	}
+	tx := mongo.NewSessionContext(ctx, session)
+	if err := writer.admitTenantWrite(tx, tenantWriteLane(project)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.loadLeaseProject(tx, lease.ProjectKey, false); err != nil {
+		t.Fatal(err)
+	}
+
+	limited, cancel := context.WithTimeout(ctx, 3*time.Second)
+	out, err := reader.Heartbeat(limited, input)
+	cancel()
+	if err != nil || out == nil || out.LeaseGeneration != lease.LeaseGeneration {
+		t.Fatalf("independent heartbeat could not commit while the project was locked: %v", err)
+	}
+	if err := session.AbortTransaction(tx); err != nil {
+		t.Fatal(err)
+	}
+	task, err := writer.ReadRuntimeTask(ctx, storage.TaskAccess{
+		ProjectKey: lease.ProjectKey, TaskID: lease.TaskID, Credential: reconciliationOwner,
+	})
+	if err != nil || task.LeaseUntil == nil || !task.LeaseUntil.Equal(out.LeaseUntil) || len(task.Notes) != 0 {
+		t.Fatalf("peer did not observe the quiet renewal without a progress note: %v", err)
+	}
+
+	_, err = writer.BeginTenantWriteFreeze(ctx, lease.Tenant, reconciliationOwner, "quiet-heartbeat-freeze", 1)
+	assertClaimFault(t, err, "CONFLICT")
+	if _, err := reader.Heartbeat(ctx, input); err != nil {
+		t.Fatalf("refused freeze left the heartbeat lane fenced: %v", err)
+	}
+	if _, err := reader.Handoff(ctx, storage.TaskHandoff{ActiveTaskLease: lease, ToStatus: "todo",
+		Note: "Release before freezing the fixture", RequestID: "quiet-heartbeat-release"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = reader.Heartbeat(ctx, input)
+	assertClaimFault(t, err, "LEASE_LOST")
+	frozen, err := writer.BeginTenantWriteFreeze(ctx, lease.Tenant, reconciliationOwner, "quiet-heartbeat-freeze", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = reader.Heartbeat(ctx, input)
+	assertClaimFault(t, err, "STORAGE_FROZEN")
+	if _, err := writer.CancelTenantWriteFreeze(ctx, lease.Tenant, reconciliationOwner, frozen.Operation, frozen.Epoch); err != nil {
+		t.Fatal(err)
+	}
 }

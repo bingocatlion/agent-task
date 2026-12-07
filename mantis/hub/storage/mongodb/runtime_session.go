@@ -60,7 +60,7 @@ func (s *Store) observeRuntimeIdentity(ctx context.Context, project projectID, a
 		if lane.Phase != tenantWriteOpen {
 			return nil
 		}
-		if err := s.admitTenantWrite(ctx, project); err != nil {
+		if err := s.admitTenantWrite(ctx, tenantWriteLane(project)); err != nil {
 			return err
 		}
 	}

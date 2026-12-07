@@ -14,6 +14,12 @@ import (
 
 // fenceWorkerProject locks authorization before the project and checks expiry at the project clock.
 func (s *Store) fenceWorkerProject(ctx context.Context, key storage.ProjectKey, credential string) (storage.RuntimeActor, projectState, time.Time, error) {
+	return s.authorizeLeaseWorker(ctx, key, credential, s.readOnlyTransaction(ctx))
+}
+
+// authorizeLeaseWorker always fences live credential, identity and grant for writes.
+// The project is read without an update when the operation cannot publish an event.
+func (s *Store) authorizeLeaseWorker(ctx context.Context, key storage.ProjectKey, credential string, readProjectOnly bool) (storage.RuntimeActor, projectState, time.Time, error) {
 	actor, err := s.fenceActor(ctx, key.Tenant, key.Project, credential)
 	if err != nil {
 		return actor, projectState{}, time.Time{}, err
@@ -21,7 +27,7 @@ func (s *Store) fenceWorkerProject(ctx context.Context, key storage.ProjectKey, 
 	if actor.Owner || actor.Reviewer || (actor.Scope != "write" && actor.Scope != "admin") {
 		return actor, projectState{}, time.Time{}, fault("FORBIDDEN", "Worker permission is required for this project.")
 	}
-	project, err := s.fenceLeaseProject(ctx, key)
+	project, err := s.loadLeaseProject(ctx, key, readProjectOnly)
 	if err != nil {
 		return actor, project, time.Time{}, err
 	}

@@ -42,6 +42,15 @@ func tenantWriteLane(scope projectID) mongoWriteLaneID {
 	return mongoWriteLaneID{Tenant: scope.Tenant, Lane: lane}
 }
 
+// quietHeartbeatLane avoids the project's mutation lane while remaining fenced by tenant freeze.
+func quietHeartbeatLane(project projectID, task string) mongoWriteLaneID {
+	lane := tenantWriteLane(project)
+	const projectLanes = tenantWriteLanes - 1
+	offset := 1 + int(crc32.ChecksumIEEE([]byte(task))%(projectLanes-1))
+	lane.Lane = 1 + (lane.Lane-1+offset)%projectLanes
+	return lane
+}
+
 func tenantWriteScope(tenant string) projectID { return projectID{Tenant: tenant} }
 
 func (s *Store) initializeTenantWriteLanes(ctx context.Context, tenant string) error {
@@ -64,8 +73,7 @@ func (row mongoWriteLane) valid(id mongoWriteLaneID) bool {
 		((row.Phase == tenantWriteFrozen || row.Phase == tenantWriteSealed) && identifier.MatchString(row.Operation) && row.LastCancelled == ""))
 }
 
-func (s *Store) admitTenantWrite(ctx context.Context, scope projectID) error {
-	id := tenantWriteLane(scope)
+func (s *Store) admitTenantWrite(ctx context.Context, id mongoWriteLaneID) error {
 	filter := bson.D{{Key: "_id", Value: id}, {Key: "phase", Value: tenantWriteOpen},
 		{Key: "operation", Value: ""}, {Key: "epoch", Value: bson.D{{Key: "$gt", Value: 0}}},
 		{Key: "revision", Value: bson.D{{Key: "$gte", Value: 0}, {Key: "$lt", Value: int64(math.MaxInt64)}}}}
@@ -102,7 +110,7 @@ func (s *Store) readTenantWriteLane(ctx context.Context, id mongoWriteLaneID) (m
 // runTenantMutation takes the admission write in the same transaction as the
 // domain changes. MongoDB retries the entire callback on a write conflict.
 func runTenantMutation[T any](ctx context.Context, s *Store, scope projectID, requestID string, apply func(context.Context) (T, error)) (T, error) {
-	return runTransaction(ctx, s.db.Client(), requestID, guardedTenantWrite(s, scope, apply))
+	return runTransaction(ctx, s.db.Client(), requestID, guardedTenantWrite(s, tenantWriteLane(scope), apply))
 }
 
 var errMutationReceiptUnconfirmed = errors.New("the original MongoDB mutation receipt could not be confirmed")
@@ -144,7 +152,7 @@ func recoverTenantMutationReceipt[T any](ctx context.Context, s *Store, requestI
 }
 
 func runSingleTenantMutation[T any](ctx context.Context, s *Store, scope projectID, requestID string, apply func(context.Context) (T, error)) (T, error) {
-	return runSingleTransaction(ctx, s.db.Client(), requestID, guardedTenantWrite(s, scope, apply))
+	return runSingleTransaction(ctx, s.db.Client(), requestID, guardedTenantWrite(s, tenantWriteLane(scope), apply))
 }
 
 type mongoMutationEntered struct{}
@@ -160,13 +168,13 @@ func (s *Store) readOnlyTransaction(ctx context.Context) bool {
 	return readingMongoReceipt(ctx) || (s.writeAdmission && !admitted)
 }
 
-func guardedTenantWrite[T any](s *Store, scope projectID, apply func(context.Context) (T, error)) func(context.Context) (T, error) {
+func guardedTenantWrite[T any](s *Store, lane mongoWriteLaneID, apply func(context.Context) (T, error)) func(context.Context) (T, error) {
 	if !s.writeAdmission {
 		return apply
 	}
 	return func(ctx context.Context) (T, error) {
 		var empty T
-		if err := s.admitTenantWrite(ctx, scope); err != nil {
+		if err := s.admitTenantWrite(ctx, lane); err != nil {
 			return empty, err
 		}
 		return apply(context.WithValue(ctx, mongoMutationEntered{}, true))

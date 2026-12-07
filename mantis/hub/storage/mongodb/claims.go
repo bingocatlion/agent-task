@@ -75,10 +75,14 @@ func normalizeClaim(cmd *storage.TaskClaimCommand) error {
 
 // fenceLeaseProject serializes task transitions and reads the primary's clock in that write.
 func (s *Store) fenceLeaseProject(ctx context.Context, key storage.ProjectKey) (projectState, error) {
+	return s.loadLeaseProject(ctx, key, s.readOnlyTransaction(ctx))
+}
+
+func (s *Store) loadLeaseProject(ctx context.Context, key storage.ProjectKey, readOnly bool) (projectState, error) {
 	var project projectState
 	var err error
 	filter := bson.D{{Key: "_id", Value: keyForProject(key)}}
-	if s.readOnlyTransaction(ctx) {
+	if readOnly {
 		fields := bson.D{{Key: "_id", Value: 1}, {Key: "event_cursor", Value: 1}, {Key: "unblock_on", Value: 1},
 			{Key: "rule_variables", Value: 1}, {Key: "runner_policy", Value: 1}, {Key: "lease_clock", Value: "$$NOW"}}
 		err = s.db.Collection(projectCollection).FindOne(ctx, filter, options.FindOne().SetProjection(fields)).Decode(&project)

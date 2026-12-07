@@ -8251,3 +8251,20 @@ PostgreSQL 真库验收分为 `--go-only` 与 `--cli-only`，使用独立的临�
 使用 `bash e2e/mantis/scylladb-team-atomicity.sh --compare-hotspot BASELINE_BINARY REPORT_DIRECTORY` 复现。基线 Hub SHA-256 为 `19e8a63251fc92edc7c907aa3c4342a470347b36181c2f985fa3fefa9ded8e5b`，候选为 `38f86eb11d7f3fd438c99dc4b48af63b8d49a25300b078f8e080b9239ebbefbd`。
 
 候选本机三成员真库的原生套件 53 项全部通过。提交 `9866bfe7` 的托管 ScyllaDB 作业也复验建单保护切换、两个副本分别停机后重新加入集群，以及单节点 HTTP 的七项合同。 [托管 ScyllaDB 作业](https://github.com/bingocatlion/agent-task/actions/runs/47743514350/job/146379944327)
+
+## MongoDB 心跳事务内详情容量对照
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030、同机三成员 TLS 及两个 Hub 进程。候选在普通心跳的续租事务中返回任务详情，省去提交后的独立读取事务。只有心跳权限的凭证继续使用租约续期，直接请求任务详情会在续期前被拒绝。回归覆盖事务边界、续租时间、最近 100 条笔记和依赖状态。Mantis Go 全量和 MongoDB 适配器套件通过。
+
+运行顺序为候选 A、基线 A、基线 B、候选 B。各轮重新建立集群，实际停止主节点，新主当选后以 20 个 Agent 和 10,000 条任务运行混合负载。首轮后清理了闲置 Go 构建缓存，再运行后三轮。
+
+| 样本 | 心跳 p95（ms） | 混合写入 p95（ms） | 双 Hub 看板首屏 p95（ms） | 写入成功 / 尝试 |
+| --- | ---: | ---: | ---: | ---: |
+| 基线 A | 326.2 | 357.0 | 178 / 162 | 1,280 / 1,280 |
+| 候选 A | 407.0 | 407.0 | 195 / 168 | 1,280 / 1,280 |
+| 基线 B | 405.2 | 374.7 | 177 / 182 | 1,280 / 1,280 |
+| 候选 B | 452.2 | 412.9 | 167 / 163 | 1,280 / 1,280 |
+
+混合写入两组均变慢，分别为 357.0 → 407.0 ms 和 374.7 → 412.9 ms。四轮均超过 50 ms 写入门槛，看板首屏均低于 500 ms 门槛。发布继续使用基线，候选保留在本地分支 `codex/mantis-mongo-heartbeat-detail`。项目写入准入争用、跨主机故障域及团队负载继续由 6.1 和 6.5 跟踪。
+
+用 `MANTIS_MONGO_CAPACITY_REPORT=REPORT.json node e2e/mantis/mongodb-tls-fault.mjs MONGOD HUB_BINARY` 复跑。基线 Hub SHA-256 为 `fb8d280d2f85cafe7627e7d50df5796c2d271c28eff382605607fe8e361db43b`。候选 Hub SHA-256 为 `725d942e10c8eed0754111eae600e15067e0ce63a51142a469aec4bdaaef4650`。

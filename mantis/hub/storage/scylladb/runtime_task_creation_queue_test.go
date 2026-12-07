@@ -30,9 +30,25 @@ func testQueuedTaskCreation(t *testing.T, ctx context.Context, input storage.Run
 		command: newTaskCreationCommand(input, taskReceipt{Fingerprint: fingerprint, ContentDigest: digest, Count: len(input.Drafts)})}
 }
 
+type forbiddenTaskCreationContextKey struct{}
+
+type observedTaskCreationReads struct {
+	*observedBatchReadBackend
+	forbiddenDirect map[string]int
+}
+
+func (db *observedTaskCreationReads) readNode(ctx context.Context, tenant, ref string) ([]byte, error) {
+	if ctx.Value(forbiddenTaskCreationContextKey{}) == true {
+		db.forbiddenDirect[ref]++
+	}
+	return db.observedBatchReadBackend.readNode(ctx, tenant, ref)
+}
+
 func TestScyllaGroupedTaskPlanningBatchesVerifiedPathsAndPreservesAuthority(t *testing.T) {
 	ctx := t.Context()
-	db := &observedBatchReadBackend{memoryTenantBackend: newMemoryTenantBackend()}
+	db := &observedTaskCreationReads{
+		observedBatchReadBackend: &observedBatchReadBackend{memoryTenantBackend: newMemoryTenantBackend()},
+	}
 	store := &TenantStore{db: db}
 	key, neighbor := setupRuntimeFixture(t, store)
 	replay := taskBatch(key, testAgentBearer, "original-task")
@@ -42,9 +58,10 @@ func TestScyllaGroupedTaskPlanningBatchesVerifiedPathsAndPreservesAuthority(t *t
 	}
 	create := taskBatch(key, testOwnerBearer, "new-task")
 	create.Drafts[0].DependsOn = []string{stored[0].ID}
+	forbiddenCtx := context.WithValue(ctx, forbiddenTaskCreationContextKey{}, true)
 	calls := []*queuedTaskCreation{
 		testQueuedTaskCreation(t, ctx, replay),
-		testQueuedTaskCreation(t, ctx, taskBatch(neighbor, testAgentBearer, "outside-project")),
+		testQueuedTaskCreation(t, forbiddenCtx, taskBatch(neighbor, testAgentBearer, "outside-project")),
 		testQueuedTaskCreation(t, ctx, create),
 	}
 	view, err := store.OpenSnapshot(ctx, key.Tenant)
@@ -75,6 +92,7 @@ func TestScyllaGroupedTaskPlanningBatchesVerifiedPathsAndPreservesAuthority(t *t
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			db.batched, db.direct, db.omit = make(map[string]int), make(map[string]int), sample.omit
+			db.forbiddenDirect = make(map[string]int)
 			tx := &runtimeMutation{snapshot: view}
 			tx.snapshot.verifiedNodes = make(map[string]treeNode)
 			out, err := planTaskCreations(ctx, tx, calls)
@@ -95,8 +113,13 @@ func TestScyllaGroupedTaskPlanningBatchesVerifiedPathsAndPreservesAuthority(t *t
 						t.Errorf("expected one batched and zero individual reads for %q, got %d/%d", recordKey, db.batched[ref], db.direct[ref])
 					}
 				}
-			} else if db.batched[sample.omit] != 1 || db.direct[sample.omit] != 0 {
-				t.Error("the incomplete speculative read changed the unauthorized command's lookup")
+			} else {
+				// A permitted absent-key lookup can terminate at the omitted leaf
+				// in the compressed tree. Count fallback reads by the denied call.
+				if db.batched[sample.omit] != 1 || db.forbiddenDirect[sample.omit] != 0 {
+					t.Errorf("omitted project leaf: batched reads=%d, denied command reads=%d",
+						db.batched[sample.omit], db.forbiddenDirect[sample.omit])
+				}
 			}
 		})
 	}

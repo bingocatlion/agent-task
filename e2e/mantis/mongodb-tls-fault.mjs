@@ -2125,6 +2125,16 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const returnApproved = await reviewReturnedTask(reviewReturnTasks[0], 'approve')
     const returnRejected = await reviewReturnedTask(reviewReturnTasks[1], 'reject')
     const returnHistoryKey = {project: readyProject, task_id: reviewReturnTasks[0].id}
+    // Seed a known microsecond remainder so precision loss cannot pass on a millisecond boundary.
+    const submillisecond = column => `date_trunc('milliseconds', ${column}) + interval '347 microseconds'`
+    const seededTimestamp = /\.\d{3}347Z$/
+    const returnHistoryFilter = `tenant_id='${readyTenant}' AND project_id='${readyProject}' AND task_id='${returnHistoryKey.task_id}'`
+    winnerSQL(`BEGIN;
+      ALTER TABLE mantis.task_checkpoints DISABLE TRIGGER task_checkpoint_history;
+      UPDATE mantis.task_checkpoints SET saved_at=${submillisecond('saved_at')} WHERE ${returnHistoryFilter};
+      UPDATE mantis.task_checkpoint_versions SET saved_at=${submillisecond('saved_at')} WHERE ${returnHistoryFilter};
+      ALTER TABLE mantis.task_checkpoints ENABLE TRIGGER task_checkpoint_history;
+      COMMIT`)
     const originalReturnLatest = await mcpTool(freshHub, worker.token, 'get_latest_snapshot', returnHistoryKey)
     const originalReturnHistory = await mcpTool(freshHub, worker.token, 'list_snapshots', {...returnHistoryKey, before_version: 2, limit: 1})
     assert.equal(originalReturnLatest.version, 2)
@@ -2208,6 +2218,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       expected_version: 0, request_id: 'return-catalog-pending-search'})
     const sourceAuthorizationVersion = 7
     winnerSQL(`UPDATE mantis.tenants SET authorization_version=${sourceAuthorizationVersion} WHERE id='${readyTenant}'`)
+    winnerSQL(`UPDATE mantis.agent_tokens SET expires_at=${submillisecond('expires_at')},
+      revoked_at=${submillisecond('revoked_at')}
+      WHERE tenant_id='${readyTenant}' AND token_id='${authorityTimeProbe.token_id}';
+      UPDATE mantis.agent_token_activity SET last_used_at=${submillisecond('last_used_at')}
+      WHERE tenant_id='${readyTenant}' AND token_id='${authorityTimeProbe.token_id}';
+      UPDATE mantis.agent_presence SET last_heartbeat_at=${submillisecond('last_heartbeat_at')}
+      WHERE tenant_id='${readyTenant}' AND agent_id='${worker.agent_id}'`)
     const graphBeforeReturn = await queryCutoverGraph(freshHub, owner, refs, 'default')
     const returnFrozen = await changeReturn('freeze-return', seal.sealed_epoch)
     assert.equal(returnFrozen.phase, 'return-frozen')
@@ -2387,11 +2404,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       heartbeat: utcExact((await api(freshHub, `/projects/${readyProject}/agents`, owner))
         .find(agent => agent.agent_id === worker.agent_id).last_heartbeat_at),
     }
-    assert.match(expectedAuthorityTimes.tokens[nativeReturnCredential.token_id].expires_at, /\.\d{4,6}Z$/)
-    for (const field of ['revoked_at', 'last_used_at']) {
-      assert.match(expectedAuthorityTimes.tokens[authorityTimeProbe.token_id][field], /\.\d{4,6}Z$/)
+    for (const field of ['expires_at', 'revoked_at', 'last_used_at']) {
+      assert.match(expectedAuthorityTimes.tokens[authorityTimeProbe.token_id][field], seededTimestamp)
     }
-    assert.match(expectedAuthorityTimes.heartbeat, /\.\d{4,6}Z$/)
+    assert.match(expectedAuthorityTimes.heartbeat, seededTimestamp)
     const restoredAuthorityTimes = authorityTimes()
     assert.deepEqual(credentialTimes(restoredAuthorityTimes.tokens), expectedAuthorityTimes.tokens)
     assert.equal(restoredAuthorityTimes.heartbeat, expectedAuthorityTimes.heartbeat)
@@ -2456,7 +2472,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       MANTIS_FIXTURE_RETURN_CREDENTIAL: worker.token,
     }))
     const migratedHistory = probeReturnHistory()
-    assert.match(originalReturnLatest.saved_at, /\.\d{4,6}Z$/)
+    assert.match(originalReturnLatest.saved_at, seededTimestamp)
     assert.deepEqual({task_id: migratedHistory.task_id, ...migratedHistory.latest}, originalReturnLatest)
     assert.deepEqual(migratedHistory.prior_versions.map(({Version, Author, SavedAt, Branch, Commit}) => ({
       task_id: migratedHistory.task_id, version: Version, author: Author, saved_at: SavedAt,
@@ -2505,7 +2521,6 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
         MANTIS_FIXTURE_RETURN_CONTENT_KEY_FILE: returnDocumentKey, MANTIS_FIXTURE_RETURN_DOCUMENT_REQUEST: request}))
     const migratedDocument = probeReturnDocument(ref, worker.token, nativeDocumentInput.request_id)
     const exactDocumentDate = ({created_at, ...rest}) => ({created_at: utcExact(created_at), ...rest})
-    assert.match(utcExact(nativeReturnDocument.created_at), /\.\d{4,6}Z$/)
     assert.deepEqual(exactDocumentDate(migratedDocument.document), exactDocumentDate({...nativeReturnDocument, content: nativeDocumentInput.content}))
     assert.equal(returnDocuments.deferred['plan_documents.timestamp_precision'], undefined)
     assert.deepEqual(migratedDocument.receipt, nativeReturnDocument)
@@ -2695,7 +2710,6 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual(migratedHistoricalGraph.receipt.Result, refs.historicalGraph.result)
     const migratedNativeGraph = probeReturnGraph(owner, nativeBranch.name, '', nativeGraphInput.request_id)
     assert.equal(migratedNativeGraph.status.snapshot.id, nativeGraph.snapshot.id)
-    assert.match(utcExact(nativeGraph.snapshot.created_at), /\.\d{4,6}Z$/)
     assert.equal(utcExact(migratedNativeGraph.status.snapshot.created_at), utcExact(nativeGraph.snapshot.created_at))
     assert.deepEqual(migratedNativeGraph.artifact, nativeGraphArtifact)
     assert.deepEqual(migratedNativeGraph.receipt.Result, nativeGraph)

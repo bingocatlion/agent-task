@@ -25,14 +25,24 @@ async function legacyWorkspaceReady(page){
 }
 export async function openLegacyWorkspace(page,hash='#/collaboration'){
   const target='/?mantisLegacy=1'+hash;
+  const wasInterrupted=error=>/is interrupted by another navigation|net::ERR_ABORTED/.test(error.message);
+  const waitForRedirect=allowExecution=>page.waitForFunction(({target,allowExecution})=>{
+    const route=location.pathname+location.search+location.hash;
+    return document.readyState!=='loading'&&(route===target||(allowExecution&&location.pathname==='/execution/'));
+  },{target,allowExecution},{timeout:5000})
+    .then(()=>true,()=>false);
+  try{
+    await page.goto(target);
+    return;
+  }catch(error){
+    if(!wasInterrupted(error)||!await waitForRedirect(true))throw error;
+  }
+  const current=new URL(page.url());
+  if(current.pathname+current.search+current.hash===target)return;
   try{
     await page.goto(target);
   }catch(error){
-    if(!/is interrupted by another navigation|net::ERR_ABORTED/.test(error.message))throw error;
-    const redirected=await page.waitForURL(url=>url.pathname==='/execution/',{waitUntil:'commit',timeout:5000})
-      .then(()=>true,()=>false);
-    if(!redirected)throw error;
-    await page.goto(target);
+    if(!wasInterrupted(error)||!await waitForRedirect(false))throw error;
   }
 }
 

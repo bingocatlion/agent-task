@@ -7471,6 +7471,8 @@ GitHub Actions 的通知作业使用固定镜像摘要的 MySQL 服务，每次�
 
 本机 Chromium 通过回环 HTTP 夹具保持第一次兼容页请求未完成，并从旧文档触发执行页重定向。修复前复现 `ERR_ABORTED`。当前辅助函数仅在确认中断后进入执行页时再请求一次原兼容路由。连续 10 轮校验路由片段及页面内容，均准确访问了两次目标地址。 [导航复现用例](../../../e2e/public/legacy-navigation.spec.mjs)
 
+提交 `9866bfe7` 的首次安装浏览器作业中，脚本产物与人工审批用例在登录后的第二次导航发生中断。回环 Chromium 增加第二条竞争导航到相同兼容路由，在原实现稳定复现重试请求报 `ERR_ABORTED`。修正后，只有实际目标路由的文档就绪才确认第二次中断已恢复，随后按原用例验证页面内容。单次、两次中断各连续 10 轮全部通过。 [首次安装失败日志](https://github.com/bingocatlion/agent-task/actions/runs/47743514350/job/146379944152)
+
 ## 聊天澄清取消复验
 
 2026-12-07。提交 `4b7e1c36` 的托管平台核心作业在 `TestChatClarificationEdgePaths` 的分析取消断言失败。本机以单执行线程复跑 10 轮，其中 4 轮复现。分析任务成功入队后，测试立即发出结束命令。当后台任务尚未取得执行配额时，服务可以直接取消任务。此时模拟分析回调没有启动，测试原来等待的信号也不会发出。 [托管失败记录](https://github.com/bingocatlion/agent-task/actions/runs/47726410927/job/146325602966)
@@ -8079,3 +8081,5 @@ PostgreSQL 真库验收分为 `--go-only` 与 `--cli-only`，使用独立的临�
 同一三成员集群交替跑基线 A、候选 A、候选 B、基线 B，使用独立 keyspace。每轮七项 HTTP 合同通过，20 个 Agent 的 80 笔均确认、持久化并可跨 Hub 重放。两组 p95 分别下降 8.9% 和 12.4%。协调器总 CAS 读写在候选两轮均增加。50 ms 门槛仍未达到，跨物理主机继续验收。
 
 使用 `bash e2e/mantis/scylladb-team-atomicity.sh --compare-hotspot BASELINE_BINARY REPORT_DIRECTORY` 复现。基线 Hub SHA-256 为 `19e8a63251fc92edc7c907aa3c4342a470347b36181c2f985fa3fefa9ded8e5b`，候选为 `38f86eb11d7f3fd438c99dc4b48af63b8d49a25300b078f8e080b9239ebbefbd`。
+
+候选本机三成员真库的原生套件 53 项全部通过。提交 `9866bfe7` 的托管 ScyllaDB 作业也复验建单保护切换、两个副本分别停机后重新加入集群，以及单节点 HTTP 的七项合同。 [托管 ScyllaDB 作业](https://github.com/bingocatlion/agent-task/actions/runs/47743514350/job/146379944327)

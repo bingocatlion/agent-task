@@ -4,12 +4,20 @@
 package mongodb
 
 import (
+	"context"
+	"reflect"
 	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"mantis.local/mantis/hub/storage"
 )
 
 func verifyMongoRecoveryReceiptReadback(t *testing.T, writer, peer *Store) {
+	t.Run("ticket receipts are fenced during project write contention", func(t *testing.T) {
+		verifyMongoContendedTicketReceipts(t, writer, peer)
+	})
 	t.Run("preparation recovers the original live ticket", func(t *testing.T) {
 		ctx := t.Context()
 		lease := mongoWorkerWriteLease(t, writer, "ticket-prepare")
@@ -134,6 +142,83 @@ func verifyMongoRecoveryReceiptReadback(t *testing.T, writer, peer *Store) {
 		}
 		assertMongoWorkerEventDelta(t, peer, lease.ProjectKey, before, 2)
 	})
+}
+
+func verifyMongoContendedTicketReceipts(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	lease := mongoWorkerWriteLease(t, writer, "ticket-contention")
+	key := lease.ProjectKey
+	in := storage.TaskRecoveryPreparation{TaskAccess: lease.TaskAccess, LeaseGeneration: lease.LeaseGeneration, RequestID: "prepare-original"}
+	first, err := writer.PrepareResumeWithReceipt(ctx, in)
+	if err != nil || first.Token == "" {
+		t.Fatalf("prepare original ticket: %v", err)
+	}
+	before := mongoPlanControlCursor(t, peer, key)
+	t.Run("live ticket is returned without issuing a second ticket", func(t *testing.T) {
+		defer lockMongoProjectMutation(t, writer, key)()
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		got, err := peer.PrepareResumeWithReceipt(limited, in)
+		if err != nil || got != first {
+			t.Fatalf("original ticket replay under write lock: %v", err)
+		}
+		changed := in
+		changed.LeaseGeneration++
+		_, err = peer.PrepareResumeWithReceipt(limited, changed)
+		assertClaimFault(t, err, "CONFLICT")
+		rotated, err := peer.Resume(limited, lease.TaskAccess, first.Token)
+		assertClaimFault(t, err, "STORAGE_UNAVAILABLE")
+		if rotated != nil {
+			t.Fatal("unconsumed ticket started a new rotation while locked")
+		}
+	})
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
+
+	// Set only the fixture ticket's deadline to a time on the database clock in the past.
+	update := bson.D{{Key: "$set", Value: bson.D{{Key: "recovery.expires_at", Value: bson.D{{Key: "$subtract", Value: bson.A{"$$NOW", 1000}}}}}}}
+	result, err := writer.db.Collection(taskCollection).UpdateByID(ctx, taskID{Scope: keyForProject(key), Task: lease.TaskID}, bson.A{update})
+	if err != nil || result.MatchedCount != 1 {
+		t.Fatalf("expire fixture ticket: %v", err)
+	}
+	t.Run("expired preparation does not disclose its ticket", func(t *testing.T) {
+		defer lockMongoProjectMutation(t, writer, key)()
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		got, err := peer.PrepareResumeWithReceipt(limited, in)
+		assertClaimFault(t, err, "LEASE_LOST")
+		if got.Token != "" {
+			t.Fatal("returned the expired ticket")
+		}
+	})
+
+	newRequest := in
+	newRequest.RequestID = "prepare-current"
+	ticket, err := writer.PrepareResumeWithReceipt(ctx, newRequest)
+	if err != nil || ticket.Token == "" || ticket.Token == first.Token {
+		t.Fatalf("prepare a replacement ticket: %v", err)
+	}
+	rotated, err := peer.Resume(ctx, lease.TaskAccess, ticket.Token)
+	if err != nil || rotated == nil || rotated.LeaseGeneration != lease.LeaseGeneration+1 {
+		t.Fatalf("consume the replacement ticket: %v", err)
+	}
+	t.Run("redeemed ticket returns its lease but not a replacement preparation", func(t *testing.T) {
+		defer lockMongoProjectMutation(t, writer, key)()
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		got, err := peer.Resume(limited, lease.TaskAccess, ticket.Token)
+		if err != nil || !reflect.DeepEqual(got, rotated) {
+			t.Fatalf("redemption replay under write lock did not match the original rotated lease: %v", err)
+		}
+		for _, retired := range []storage.TaskRecoveryPreparation{in, newRequest} {
+			prepared, err := peer.PrepareResumeWithReceipt(limited, retired)
+			assertClaimFault(t, err, "LEASE_LOST")
+			if prepared.Token != "" {
+				t.Fatal("preparation replay returned a replaced or consumed ticket")
+			}
+		}
+	})
+	assertMongoWorkerEventDelta(t, peer, key, before, 2)
 }
 
 func saveRecoveryTestCheckpoint(t *testing.T, store *Store, lease storage.ActiveTaskLease) {

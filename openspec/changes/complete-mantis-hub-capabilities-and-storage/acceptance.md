@@ -8695,3 +8695,11 @@ CLI、图谱存储和四个数据库适配器通过相关 Go 竞态回归。文�
 写入竞争中止后，交接与审核以只读快照核对当前调用权限、原请求键和输入摘要。原交接保留检查点和续领结果，单项及批量审核均返回首版的原打回决定。更改同键说明返回 `CONFLICT`。新版任务仍为已批准，审核版本及项目事件游标保持原值。
 
 真库对账套件通过 151 个子项。强制终止主节点并重选后，双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `a8d184b4546a0b4004a128091d85ad878fa124c69f57c20ece864b60c1879cbd`。可用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 和 `e2e/mantis/mongodb-tls-fault.mjs` 复验。相同构建用 `MANTIS_MONGO_CHECKLIST_ONLY=1 MANTIS_MONGODB_VERIFY_REAL_RUNNER=1` 通过七项真实 Runner 场景和实际 CLI 清单回写。MongoDB 存储与 Hub CLI 竞态测试、`go vet`、变更行 lint 和 OpenSpec 严格校验通过。
+
+## MongoDB 项目写锁下的恢复票据回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS，两个独立连接池。另一连接持有租户写入记录和项目写锁时，基线的有效票据重放、过期票据重放及已兑换票据取回原租约均在一秒预算内返回 `STORAGE_UNAVAILABLE`。
+
+写入竞争中止后，Hub 通过只读快照核对原请求、当前凭证及租约代次。有效签发重放取回原票和到期时间。同键更改代次返回 `CONFLICT`，过期、被替换或已消费的签发回执返回 `LEASE_LOST`。仍有效的原兑换回执返回已轮换的同一租约，首次兑换仍等待写锁。回放保持项目事件游标，只有后续的真实签发和兑换各增加一条事件。
+
+真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过，包含票据提交应答丢失、跨 Hub 回执重放和失效拒绝。Hub SHA-256 为 `9da446a68efe2021f136da15e2b06812c8497268f54c3a710291cbd074bffd27`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。MongoDB 存储与 Hub CLI 竞态测试、`go vet`、变更行 lint 和六项 OpenSpec 严格校验通过。

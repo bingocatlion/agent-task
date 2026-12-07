@@ -56,7 +56,7 @@ func (s *Store) PrepareResumeWithReceipt(ctx context.Context, in storage.TaskRec
 			})
 	}
 	if in.RequestID != "" {
-		return runTenantMutationWithReceipt(ctx, s, scope, in.RequestID, prepare)
+		return runTenantMutationWithContendedReceipt(ctx, s, scope, in.RequestID, prepare)
 	}
 	out, err := runTenantMutation(ctx, s, scope, "prepare-resume", func(ctx context.Context) (storage.TaskRecoveryTicket, error) {
 		return prepare(ctx, false)
@@ -136,7 +136,7 @@ func (s *Store) Resume(ctx context.Context, in storage.TaskAccess, bearer string
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskResume)
 	digest := digestCredential(bearer)
 	replacement := storage.ResumeTaskToken(bearer)
-	return runTenantMutationWithReceipt(ctx, s, keyForProject(in.ProjectKey), digest, func(ctx context.Context, recoveryOnly bool) (*storage.TaskLease, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(in.ProjectKey), digest, func(ctx context.Context, recoveryOnly bool) (*storage.TaskLease, error) {
 		actor, project, _, err := s.fenceWorkerProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return nil, err

@@ -53,10 +53,18 @@ func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimComma
 
 func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, key storage.CommandKey,
 	digest, fingerprint string, expires time.Time, requireImported, readbackOnly bool) (*storage.TaskLease, error) {
-	policy, now, prior, err := lockTaskProjectAndClaimReceipt(ctx, tx, cmd.ProjectKey, key, expires)
+	point := cmd.TaskID != "" && !requireImported && !readbackOnly
+	var current lockedPointClaim
+	var err error
+	if point {
+		current, err = lockAndTryKeyedPointClaim(ctx, tx, cmd, key.Principal, expires)
+	} else {
+		current.policy, current.now, current.receipt, err = lockTaskProjectAndClaimReceipt(ctx, tx, cmd.ProjectKey, key, expires)
+	}
 	if err != nil {
 		return nil, err
 	}
+	prior := current.receipt
 	if requireImported && (prior == nil || !prior.imported) {
 		return nil, errors.New("the imported handoff is missing its sealed continuation receipt")
 	}
@@ -83,9 +91,14 @@ func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCo
 		if err != nil {
 			return nil, err
 		}
-		return replayTaskLease(ctx, tx, cmd.ProjectKey, raw, now)
+		return replayTaskLease(ctx, tx, cmd.ProjectKey, raw, current.now)
 	}
-	lease, err := selectClaim(ctx, tx, cmd, key.Principal, policy, now)
+	lease := current.lease
+	if !point {
+		lease, err = selectClaim(ctx, tx, cmd, key.Principal, current.policy, current.now)
+	} else if lease == nil {
+		lease, err = reapAndClaimPointTask(ctx, tx, cmd, key.Principal, current.policy, current.now)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -98,12 +111,19 @@ func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCo
 		Body: aead.Seal(nil, nil, raw, associated)})
 }
 
-const findClaimReceiptSQL = `SELECT fingerprint,credential_fingerprint,body,false AS imported FROM mantis.command_receipts
-		WHERE tenant_id=$1 AND project_id=$2 AND principal_id=$3 AND kind=$4 AND request_id=$5
-		UNION ALL
-		SELECT fingerprint,credential_fingerprint,body,true FROM mantis.cutover_claim_receipts
-		WHERE tenant_id=$1 AND project_id=$2 AND principal_id=$3 AND kind=$4 AND request_id=$5
-		ORDER BY imported LIMIT 1`
+const claimReceiptKeyPredicate = `(tenant_id,project_id,principal_id,kind,request_id) =
+	(SELECT tenant_id,project_id,principal_id,kind,request_id FROM claim_receipt_key)`
+
+const claimReceiptSelectSQL = `SELECT fingerprint,credential_fingerprint,body,false AS imported
+	FROM mantis.command_receipts WHERE ` + claimReceiptKeyPredicate + `
+	UNION ALL
+	SELECT fingerprint,credential_fingerprint,body,true
+	FROM mantis.cutover_claim_receipts WHERE ` + claimReceiptKeyPredicate + `
+	ORDER BY imported LIMIT 1`
+
+const findClaimReceiptSQL = `WITH claim_receipt_key(tenant_id,project_id,principal_id,kind,request_id) AS (
+	VALUES ($1::text,$2::text,$3::text,$4::text,$5::text)
+) ` + claimReceiptSelectSQL
 
 type claimReceipt struct {
 	storage.Receipt

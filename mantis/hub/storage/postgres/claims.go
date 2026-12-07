@@ -111,17 +111,32 @@ func (p *taskStore) claimOn(ctx context.Context, writer transactionStarter, cmd 
 		lease, err = claimInTx(ctx, tx, cmd)
 		return err
 	})
-	if err != nil && (cmd.RequestID == "" || !errors.Is(err, errUnknownTaskCommit)) {
-		return nil, err
-	}
-	return recoverTaskCommandReceipt(ctx, p.pool, cmd.RequestID, lease, err, func(tx pgx.Tx) (*storage.TaskLease, error) {
+	readReceipt := func(tx pgx.Tx) (*storage.TaskLease, error) {
 		digest := credentialDigest(cmd.Credential)
 		agent, expires, err := lockClaimActor(ctx, tx, cmd.ProjectKey, digest)
 		if err != nil {
 			return nil, err
 		}
 		return claimWithReceipt(ctx, tx, cmd, agent, digest, expires, true)
-	})
+	}
+	var frozen *storage.TaskClaimError
+	if cmd.RequestID != "" && cmd.TaskID != "" && errors.As(err, &frozen) && frozen.Code == "STORAGE_FROZEN" {
+		// The statement-level fence also rejects an update with no candidate.
+		// Recheck the receipt without issuing SQL that could change a lease.
+		readErr := taskCommandWithIsolation(ctx, p.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+			var err error
+			lease, err = readReceipt(tx)
+			return err
+		})
+		if errors.Is(readErr, errUnknownTaskCommit) {
+			return nil, err
+		}
+		return lease, readErr
+	}
+	if err != nil && (cmd.RequestID == "" || !errors.Is(err, errUnknownTaskCommit)) {
+		return nil, err
+	}
+	return recoverTaskCommandReceipt(ctx, p.pool, cmd.RequestID, lease, err, readReceipt)
 }
 
 func keyedCommandError(requestID string, err error) error {
@@ -311,42 +326,53 @@ const noOccupation = `NOT EXISTS (
 	SELECT 1 FROM mantis.task_dispatch_occupancy o
 	WHERE o.tenant_id=t.tenant_id AND o.project_id=t.project_id AND o.task_id=t.id AND o.attempt=t.attempt)`
 
-const depsUnmet = `EXISTS (
+const claimDependencyPredicate = `EXISTS (
 	SELECT 1 FROM mantis.task_dependencies d JOIN mantis.tasks dep
 		ON dep.tenant_id=d.tenant_id AND dep.project_id=d.project_id AND dep.id=d.prerequisite_id
 	WHERE d.tenant_id=t.tenant_id AND d.project_id=t.project_id AND d.task_id=t.id AND d.enabled
-		AND NOT (dep.status='done' OR ($4='review' AND dep.status='review')))`
+		AND NOT (dep.status='done' OR (`
+
+const claimDependencyStatus = `='review' AND dep.status='review')))`
+const depsUnmet = claimDependencyPredicate + `$4` + claimDependencyStatus
+
+const claimEligibilitySQL = ` AND t.status='todo' AND NOT t.human_only
+	AND ($5='' OR t.change_key=$5) AND t.labels @> $6::text[]
+	AND ` + noOccupation + ` AND NOT ` + claimDependencyPredicate + `w.policy` + claimDependencyStatus + `
+	AND (t.preferred_agent_id IS NULL OR t.preferred_agent_id=$7 OR t.preferred_until<=w.at OR NOT EXISTS (
+		SELECT 1 FROM mantis.agents a JOIN mantis.agent_tokens token
+			ON token.tenant_id=a.tenant_id AND token.agent_id=a.id
+		JOIN mantis.project_grants g ON g.tenant_id=a.tenant_id AND g.agent_id=a.id AND g.project_id=t.project_id
+		WHERE a.tenant_id=t.tenant_id AND a.id=t.preferred_agent_id AND a.disabled_at IS NULL
+			AND COALESCE(token.project_id,a.home_project)=t.project_id AND g.enabled
+			AND (token.permission_policy='' OR NULLIF(token.permission_policy,'')::jsonb @> jsonb_build_array(
+				jsonb_build_object('resource','task','resource_id',t.id,'action','claim')))
+			AND token.revoked_at IS NULL AND token.expires_at>w.at AND g.scope IN ('write','admin') AND NOT g.reviewer))`
+
+const claimCandidateSQL = `SELECT t.id FROM mantis.tasks t CROSS JOIN claim_window w WHERE `
+const pointClaimCandidateSQL = claimCandidateSQL + taskPointPredicate + claimEligibilitySQL + ` FOR UPDATE OF t`
 
 func selectClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, policy string, now time.Time) (*storage.TaskLease, error) {
-	const eligibility = ` AND t.status='todo' AND NOT t.human_only
-		AND ($5='' OR t.change_key=$5) AND t.labels @> $6::text[]
-		AND ` + noOccupation + ` AND NOT ` + depsUnmet + `
-		AND (t.preferred_agent_id IS NULL OR t.preferred_agent_id=$7 OR t.preferred_until<=$8 OR NOT EXISTS (
-			SELECT 1 FROM mantis.agents a JOIN mantis.agent_tokens token
-				ON token.tenant_id=a.tenant_id AND token.agent_id=a.id
-			JOIN mantis.project_grants g ON g.tenant_id=a.tenant_id AND g.agent_id=a.id AND g.project_id=t.project_id
-			WHERE a.tenant_id=t.tenant_id AND a.id=t.preferred_agent_id AND a.disabled_at IS NULL
-				AND COALESCE(token.project_id,a.home_project)=t.project_id AND g.enabled
-				AND (token.permission_policy='' OR NULLIF(token.permission_policy,'')::jsonb @> jsonb_build_array(
-					jsonb_build_object('resource','task','resource_id',t.id,'action','claim')))
-				AND token.revoked_at IS NULL AND token.expires_at>$8 AND g.scope IN ('write','admin') AND NOT g.reviewer))`
-	const selectTask = `SELECT t.id FROM mantis.tasks t WHERE `
-	query := selectTask + taskPointPredicate + eligibility + " FOR UPDATE OF t"
 	if cmd.TaskID == "" {
 		if _, err := reapLeases(ctx, tx, cmd.ProjectKey, "", now, maxReapBatch); err != nil {
 			return nil, err
 		}
-		query = selectTask + `t.tenant_id=$1 AND t.project_id=$2 AND $3::text=''` + eligibility + `
-			ORDER BY CASE WHEN t.preferred_agent_id=$7 AND t.preferred_until>$8 THEN 0 ELSE 1 END,
+		query := claimCandidateSQL + `t.tenant_id=$1 AND t.project_id=$2 AND $3::text=''` + claimEligibilitySQL + `
+			ORDER BY CASE WHEN t.preferred_agent_id=$7 AND t.preferred_until>w.at THEN 0 ELSE 1 END,
 				t.priority DESC,(t.attempt>0) DESC,t.position,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED`
+		lease, err := issueLease(ctx, tx, cmd, query, agent, policy, now)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return lease, err
 	}
-	lease, err := issueLease(ctx, tx, cmd, query, agent, policy, now)
+	lease, err := issueLease(ctx, tx, cmd, pointClaimCandidateSQL, agent, policy, now)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return lease, err
 	}
-	if cmd.TaskID == "" {
-		return nil, nil
-	}
+	return reapAndClaimPointTask(ctx, tx, cmd, agent, policy, now)
+}
+
+func reapAndClaimPointTask(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, policy string, now time.Time) (*storage.TaskLease, error) {
 	// A locked eligible point task is already todo. Only an unavailable point
 	// task needs an expiration check and can become eligible because of reaping.
 	released, err := reapLeases(ctx, tx, cmd.ProjectKey, cmd.TaskID, now, 1)
@@ -356,7 +382,7 @@ func selectClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, a
 	if released == 0 {
 		return nil, explainUnavailableTask(ctx, tx, cmd, policy)
 	}
-	lease, err = issueLease(ctx, tx, cmd, query, agent, policy, now)
+	lease, err := issueLease(ctx, tx, cmd, pointClaimCandidateSQL, agent, policy, now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, explainUnavailableTask(ctx, tx, cmd, policy)
 	}
@@ -386,30 +412,36 @@ func generateTaskToken(prefix string) string {
 	return fmt.Sprintf("%s%x", prefix, random)
 }
 
-// issueLease selects and locks the candidate inside the issuing statement.
-// Every write depends on an issued row, so an empty candidate leaves no event
+// All writes depend on an issued row. An empty candidate produces no event
 // or presence update. The caller holds the project lock before this statement.
+const issueClaimSQL = `issued AS (
+	UPDATE mantis.tasks t SET status='doing',attempt=attempt+1,version=version+1,
+		lease_generation=lease_generation+1,holder_id=$7,claim_digest=$9,lease_until=w.deadline,
+		preferred_agent_id=NULL,preferred_until=NULL
+	FROM candidate CROSS JOIN claim_window w
+	WHERE (t.tenant_id,t.project_id,t.id)=($1,$2,candidate.id) AND t.status='todo'
+	RETURNING t.id,t.holder_id,t.attempt,t.version,t.lease_generation,t.lease_until,w.at
+), advanced AS (
+	UPDATE mantis.projects SET event_cursor=event_cursor+1
+	WHERE tenant_id=$1 AND id=$2 AND EXISTS (SELECT 1 FROM issued) RETURNING event_cursor
+), event AS (
+	INSERT INTO mantis.project_events(tenant_id,project_id,cursor,task_id,actor,kind,status,created_at)
+	SELECT $1,$2,event_cursor,issued.id,$7,'task_claimed','doing',issued.at FROM advanced CROSS JOIN issued
+), presence AS (
+	INSERT INTO mantis.agent_presence AS p(tenant_id,agent_id,last_heartbeat_at,machine,model)
+	SELECT $1,$7,issued.at,'','' FROM issued ` + updateAgentPresenceConflictSQL + `
+)`
+
+const claimCheckpointJoinSQL = ` LEFT JOIN mantis.task_checkpoints c
+	ON (c.tenant_id,c.project_id,c.task_id)=($1,$2,issued.id)`
+
 func issueLease(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, candidate, agent, policy string, now time.Time) (*storage.TaskLease, error) {
 	token := generateTaskToken("claim_")
-	query := `WITH candidate AS MATERIALIZED (` + candidate + `), issued AS (
-		UPDATE mantis.tasks t SET status='doing',attempt=attempt+1,version=version+1,
-			lease_generation=lease_generation+1,holder_id=$7,claim_digest=$9,lease_until=$10,
-			preferred_agent_id=NULL,preferred_until=NULL
-		FROM candidate WHERE (t.tenant_id,t.project_id,t.id)=($1,$2,candidate.id) AND t.status='todo'
-		RETURNING t.id,t.holder_id,t.attempt,t.version,t.lease_generation,t.lease_until
-	), advanced AS (
-		UPDATE mantis.projects SET event_cursor=event_cursor+1
-		WHERE tenant_id=$1 AND id=$2 AND EXISTS (SELECT 1 FROM issued) RETURNING event_cursor
-	), event AS (
-		INSERT INTO mantis.project_events(tenant_id,project_id,cursor,task_id,actor,kind,status,created_at)
-		SELECT $1,$2,event_cursor,issued.id,$7,'task_claimed','doing',$8 FROM advanced CROSS JOIN issued
-	), presence AS (
-		INSERT INTO mantis.agent_presence AS p(tenant_id,agent_id,last_heartbeat_at,machine,model)
-		SELECT $1,$7,$8,'','' FROM issued ` + updateAgentPresenceConflictSQL + `
-	)
+	query := `WITH claim_window AS MATERIALIZED (
+		SELECT $4::text AS policy,$8::timestamptz AS at,$10::timestamptz AS deadline
+	), candidate AS MATERIALIZED (` + candidate + `), ` + issueClaimSQL + `
 	SELECT issued.id,issued.holder_id,issued.attempt,issued.version,issued.lease_generation,issued.lease_until,
-		c.author_id,c.saved_at,c.payload FROM issued LEFT JOIN mantis.task_checkpoints c
-		ON (c.tenant_id,c.project_id,c.task_id)=($1,$2,issued.id)`
+		c.author_id,c.saved_at,c.payload FROM issued` + claimCheckpointJoinSQL
 	var id string
 	row := tx.QueryRow(ctx, query, cmd.Tenant, cmd.Project, cmd.TaskID, policy, cmd.Change, cmd.Labels, agent, now,
 		credentialDigest(token), now.Add(storage.DefaultTaskLease))

@@ -336,6 +336,9 @@ func TestPostgresTaskClaims_AuthorityAndReceiptsAcrossTwoPools(t *testing.T) {
 	t.Run("project lock precedes the batched receipt snapshot", func(t *testing.T) {
 		verifyClaimReceiptBatch(t, ctx, db, a, b, key, bearerA)
 	})
+	t.Run("keyed point claim checks expiry after the project lock", func(t *testing.T) {
+		verifyKeyedPointClaimExpiry(t, ctx, db, a, b, key)
+	})
 }
 
 func waitForPostgresLock(t *testing.T, ctx context.Context, pool *pgxpool.Pool, pattern string) {

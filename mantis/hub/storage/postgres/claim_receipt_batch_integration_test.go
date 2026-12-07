@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -87,8 +88,66 @@ func verifyClaimReceiptBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a,
 		key.Tenant, key.Project, taskID, requestID).Scan(&events, &receipts); err != nil || events != 1 || receipts != 1 {
 		t.Fatalf("claim and its replay committed %d events and %d receipts: %v", events, receipts, err)
 	}
-	if queries := tracer.count.Load(); queries != 6 {
-		t.Fatalf("keyed point claim used %d database operations, expected six including begin and commit", queries)
+	if queries := tracer.count.Load(); queries != 5 {
+		t.Fatalf("keyed point claim used %d database operations, expected five including begin and commit", queries)
 	}
 	t.Log("Waiting claim observed the committed receipt after the project lock and published one lease, event and receipt")
+}
+
+func verifyKeyedPointClaimExpiry(t *testing.T, ctx context.Context, db *pgx.Conn, a, b *Schema, key storage.ProjectKey) {
+	t.Helper()
+	const taskID, credential = "point-claim-expiry", "postgres-expiring-claim-fixture"
+	if _, err := db.Exec(ctx, `INSERT INTO mantis.tasks(tenant_id,project_id,id,change_key,spec_key,title,fingerprint,source,position,status)
+		VALUES ($1,$2,$3,'claim-batch','2','Expiring claim','fixture','manual',10,'todo')`, key.Tenant, key.Project, taskID); err != nil {
+		t.Fatal(err)
+	}
+	// A database error would expose an attempted write before the Go callback
+	// returned UNAUTHORIZED, even if the transaction eventually rolled back.
+	if _, err := db.Exec(ctx, `ALTER TABLE mantis.tasks ADD CONSTRAINT reject_expired_fixture_claim
+		CHECK (id<>'point-claim-expiry' OR status='todo')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `WITH enrolled AS (
+			INSERT INTO mantis.agents(tenant_id,id,name,home_project)
+			VALUES ($1,'point-claim-expiry','Point claim expiry',$2) RETURNING tenant_id,id
+		)
+		INSERT INTO mantis.project_grants(tenant_id,project_id,agent_id,scope)
+		SELECT tenant_id,$2,id,'write' FROM enrolled`, key.Tenant, key.Project); err != nil {
+		t.Fatal(err)
+	}
+	var expires time.Time
+	if err := db.QueryRow(ctx, `INSERT INTO mantis.agent_tokens(tenant_id,token_id,agent_id,token_hash,expires_at,project_id)
+		VALUES ($1,'point-claim-expiry','point-claim-expiry',$2,clock_timestamp()+interval '2 seconds',$3) RETURNING expires_at`,
+		key.Tenant, credentialDigest(credential), key.Project).Scan(&expires); err != nil {
+		t.Fatal(err)
+	}
+	barrier, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = barrier.Rollback(context.Background()) }()
+	if _, _, err := lockTaskProject(ctx, barrier, key); err != nil {
+		t.Fatal(err)
+	}
+	request := storage.TaskClaimCommand{ProjectKey: key, TaskID: taskID, Credential: credential, RequestID: "point-expiry"}
+	result := make(chan error, 1)
+	go func() {
+		_, err := b.TaskClaims().Claim(ctx, request)
+		result <- err
+	}()
+	waitForPostgresLock(t, ctx, a.pool, "%SELECT deps_unblock_on FROM mantis.projects%")
+	deadline := time.NewTimer(time.Until(expires))
+	defer deadline.Stop()
+	select {
+	case <-deadline.C:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := barrier.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var fault *storage.TaskClaimError
+	if err := <-result; !errors.As(err, &fault) || fault.Code != "UNAUTHORIZED" {
+		t.Fatalf("expired waiting credential was not rejected before issuing the lease: %v", err)
+	}
 }

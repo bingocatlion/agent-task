@@ -1332,6 +1332,10 @@ SQLite 与 PostgreSQL TLS 的 Hub 进程各提交一次任务送审。平台端�
 
 Codex、Claude Code 和已登录的 Cursor CLI 分别通过 HTTP 和 stdio。每组读回本项目任务和规则，并确认跨项目调用返回 `FORBIDDEN`。Cursor 实际模型对话的工具调用由 Hub 响应核验。六份发现列表一致，包含 26 个只读工具。测试入口、版本、权限和工具清单见 [OpenSpec 3.8 验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#三种-mcp-客户端验收签收)。
 
+## PostgreSQL 指定领单批次
+
+带请求 ID 的指定领单在同一批次获得项目锁、读取回执并尝试签发。锁后语句使用新快照，检查当前凭证到期时间和任务资格。真库追踪包含开始、提交共 5 次驱动调用。并发重放只产生一次状态转移，数据库停写时原迁移回执仍可读取。八轮容量对照保留加延迟和同机直连的原始测量。 [OpenSpec 指定领单批次复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-指定领单批次复验)
+
 ## PostgreSQL 心跳详情合批
 
 心跳在同一事务校验读权限并读回任务、检查点、依赖和进度笔记。PG 驱动追踪测得返回详情的续租由 8 次操作降至 4 次。限制为仅心跳的凭证通过续租，要求详情时被拒且保留原租约。同机双 Hub 完成四轮容量样本，每轮 1,280 笔写入。50 ms 写入目标继续验收。 [OpenSpec 心跳详情合批验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-心跳详情合批复验)

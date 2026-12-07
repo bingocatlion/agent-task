@@ -82,7 +82,7 @@ func (s *Store) CreateRuntimeRuleSet(ctx context.Context, tenant, token string, 
 		return empty, fault("VALIDATION", "Supply a defaults JSON object up to 32 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runCredentialMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, "", func(ctx context.Context) (storage.RuleSet, error) {
+	return runCredentialMutationWithReceiptLookup(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.RuleSet, error) {
 		actor, err := s.fenceRuleOwner(ctx, tenant, token)
 		if err != nil {
 			return empty, err
@@ -123,7 +123,7 @@ func (s *Store) WriteRuntimeRuleFile(ctx context.Context, tenant, token string, 
 		return empty, fault("VALIDATION", "Supply a normalized rule file, expected version and a UTF-8 body up to 64 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runCredentialMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, "", func(ctx context.Context) (storage.RuleFileVersion, error) {
+	return runCredentialMutationWithReceiptLookup(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.RuleFileVersion, error) {
 		actor, err := s.authorizeRuleDelegate(ctx, storage.ProjectKey{Tenant: tenant}, token, storage.RuleSetResource, id.Set.Slug, storage.EditRuleDraft)
 		if err != nil {
 			return empty, err

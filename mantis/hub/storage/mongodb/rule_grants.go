@@ -56,7 +56,7 @@ func (s *Store) WriteRuntimeRuleGrant(ctx context.Context, tenant, token string,
 		return empty, fault("VALIDATION", "Supply an Agent, rule resource, channel, enabled flag and expected grant version.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runCredentialMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, "", func(ctx context.Context) (storage.RuleGrant, error) {
+	return runCredentialMutationWithReceiptLookup(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.RuleGrant, error) {
 		if in.RequestID != "" {
 			actor, err := s.fenceActor(ctx, tenant, "", token)
 			if err != nil {

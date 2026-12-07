@@ -13,6 +13,9 @@ import (
 )
 
 func verifyMongoRuleCatalogReadback(t *testing.T, writer, peer *Store) {
+	t.Run("committed rule catalog and grant receipts do not wait for the tenant writer", func(t *testing.T) {
+		verifyMongoRuleReceiptsUnderTenantWriteLock(t, writer, peer)
+	})
 	t.Run("creation restores the original rule set", func(t *testing.T) {
 		ctx := t.Context()
 		const tenant = "reconciliation"
@@ -151,6 +154,131 @@ func verifyMongoRuleCatalogReadback(t *testing.T, writer, peer *Store) {
 		}
 		assertMongoWorkerEventDelta(t, peer, key, before, 2)
 	})
+}
+
+func verifyMongoRuleReceiptsUnderTenantWriteLock(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	key := reconciliationProject(t, writer, "rule-catalog-locked-replay")
+	const agent = "rule-catalog-locked-agent"
+	worker := createReconciliationAgent(t, writer, key, agent)
+	creation := storage.RuleSetInput{Slug: "locked-rule-catalog", Name: "Rules before edits", RequestID: "locked-catalog-create"}
+	created, err := writer.CreateRuntimeRuleSet(ctx, key.Tenant, reconciliationOwner, creation, "{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftGrant := mongoDraftDelegate(t, writer, key, agent, creation.Slug)
+	mcp := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelMCP)
+	draft := mongoRuleDraftForRecovery(creation.Slug)
+	firstDraft, err := writer.WriteRuntimeRuleFile(mcp, key.Tenant, worker, draft, "[]", false)
+	if err != nil || firstDraft.Version != 1 {
+		t.Fatalf("seed delegated draft: %+v (%v)", firstDraft, err)
+	}
+	newer := draft
+	newer.Body, newer.ExpectedVersion, newer.RequestID = "Current Owner draft.", &firstDraft.Version, "locked-draft-newer"
+	if _, err := peer.WriteRuntimeRuleFile(ctx, key.Tenant, reconciliationOwner, newer, "[]", false); err != nil {
+		t.Fatal(err)
+	}
+	grant := storage.RuleGrantInput{RuleGrantActor: storage.RuleGrantActor{Project: key.Project, AgentID: agent},
+		Resource: storage.ProjectRuleResource, ResourceID: key.Project, Action: storage.EditRuleOverride,
+		Channel: storage.CredentialChannelMCP, ExpectedVersion: new(int64(0)), Enabled: new(true), RequestID: "locked-grant"}
+	granted, err := writer.WriteRuntimeRuleGrant(ctx, key.Tenant, reconciliationOwner, grant)
+	if err != nil || granted.Version != 1 {
+		t.Fatalf("seed rule grant: %+v (%v)", granted, err)
+	}
+	revoke := grant
+	revoke.ExpectedVersion, revoke.Enabled, revoke.RequestID = &granted.Version, new(false), "locked-revoke"
+	if _, err := peer.WriteRuntimeRuleGrant(ctx, key.Tenant, reconciliationOwner, revoke); err != nil {
+		t.Fatal(err)
+	}
+	legacy := storage.RuleInput{Slug: "locked-legacy-receipt", Body: "Original legacy rule.", RequestID: "locked-legacy-first"}
+	if _, err := writer.PublishRuntimeLegacyRule(ctx, key.Tenant, reconciliationOwner, legacy); err != nil {
+		t.Fatal(err)
+	}
+	latestLegacy := legacy
+	latestLegacy.Body, latestLegacy.RequestID = "Current legacy rule.", "locked-legacy-newer"
+	if _, err := peer.PublishRuntimeLegacyRule(ctx, key.Tenant, reconciliationOwner, latestLegacy); err != nil {
+		t.Fatal(err)
+	}
+	before := mongoPlanControlCursor(t, peer, key)
+	unlock := lockMongoRuleMutation(t, writer, func(tx context.Context) error {
+		return writer.admitTenantWrite(tx, tenantWriteLane(tenantWriteScope(key.Tenant)))
+	})
+	t.Run("rule set creation", func(t *testing.T) {
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		out, err := peer.CreateRuntimeRuleSet(limited, key.Tenant, reconciliationOwner, creation, "{}")
+		if err != nil || out.Name != created.Name || !out.CreatedAt.Equal(created.CreatedAt) {
+			t.Fatalf("creation replay under tenant write lock: %+v (%v)", out, err)
+		}
+		_, err = peer.CreateRuntimeRuleSet(limited, key.Tenant, reconciliationOwner, creation, `{"different":true}`)
+		assertClaimFault(t, err, "CONFLICT")
+	})
+	t.Run("delegated draft edit", func(t *testing.T) {
+		limited, cancel := context.WithTimeout(mcp, time.Second)
+		defer cancel()
+		out, err := peer.WriteRuntimeRuleFile(limited, key.Tenant, worker, draft, "[]", false)
+		if err != nil || out.Version != 1 || out.Body != firstDraft.Body || out.Author != agent {
+			t.Fatalf("draft replay under tenant write lock: %+v (%v)", out, err)
+		}
+		_, err = peer.WriteRuntimeRuleFile(storage.WithCredentialRequestChannel(limited, storage.CredentialChannelREST), key.Tenant, worker, draft, "[]", false)
+		assertClaimFault(t, err, "FORBIDDEN")
+	})
+	t.Run("grant and revocation", func(t *testing.T) {
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		out, err := peer.WriteRuntimeRuleGrant(limited, key.Tenant, reconciliationOwner, grant)
+		if err != nil || out.Version != 1 || !out.Enabled {
+			t.Fatalf("grant replay under tenant write lock: %+v (%v)", out, err)
+		}
+		out, err = peer.WriteRuntimeRuleGrant(limited, key.Tenant, reconciliationOwner, revoke)
+		if err != nil || out.Version != 2 || out.Enabled {
+			t.Fatalf("revocation replay under tenant write lock: %+v (%v)", out, err)
+		}
+		changed := grant
+		changed.Enabled = new(false)
+		_, err = peer.WriteRuntimeRuleGrant(limited, key.Tenant, reconciliationOwner, changed)
+		assertClaimFault(t, err, "CONFLICT")
+	})
+	t.Run("legacy publication", func(t *testing.T) {
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		out, err := peer.PublishRuntimeLegacyRule(limited, key.Tenant, reconciliationOwner, legacy)
+		if err != nil || out.Version != 1 || out.Body != legacy.Body {
+			t.Fatalf("legacy publication replay under tenant write lock: %+v (%v)", out, err)
+		}
+		latestLegacy.RequestID = legacy.RequestID
+		_, err = peer.PublishRuntimeLegacyRule(limited, key.Tenant, reconciliationOwner, latestLegacy)
+		assertClaimFault(t, err, "CONFLICT")
+	})
+	unlock()
+	current := mongoReadDraftForRecovery(t, peer, key.Tenant, creation.Slug)
+	if len(current.Files) != 1 || current.Files[0].Version != 2 || current.Files[0].Body != newer.Body {
+		t.Fatalf("receipt replay changed the newer draft: %+v", current.Files)
+	}
+	grants, err := peer.ListRuntimeRuleGrants(ctx, key.Tenant, reconciliationOwner, grant.RuleGrantActor)
+	if err != nil || len(grants) != 2 {
+		t.Fatalf("unexpected current rule grants: %+v (%v)", grants, err)
+	}
+	for _, row := range grants {
+		if row.Action == grant.Action && (row.Enabled || row.Version != 2) {
+			t.Fatalf("grant replay changed the later revocation: %+v", row)
+		}
+	}
+	legacyHead, err := peer.readLegacyRuleVersion(ctx, legacyRuleID{Tenant: key.Tenant, Slug: legacy.Slug}, nil, true)
+	if err != nil || legacyHead.ID.Version != 2 || legacyHead.Body != latestLegacy.Body {
+		t.Fatalf("legacy replay changed the later publication: %+v (%v)", legacyHead, err)
+	}
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
+	draftGrant.ExpectedVersion, draftGrant.Enabled, draftGrant.RequestID = new(int64(1)), new(false), "locked-draft-revoke"
+	if _, err := writer.WriteRuntimeRuleGrant(ctx, key.Tenant, reconciliationOwner, draftGrant); err != nil {
+		t.Fatal(err)
+	}
+	denied, err := peer.WriteRuntimeRuleFile(mcp, key.Tenant, worker, draft, "[]", false)
+	assertClaimFault(t, err, "FORBIDDEN")
+	if denied.Version != 0 || denied.Body != "" {
+		t.Fatal("revoked draft editor received the original response")
+	}
 }
 
 func verifyMongoRuleWorkspaceReadback(t *testing.T, writer, peer *Store) {
@@ -545,6 +673,19 @@ func verifyMongoLockedLegacyBindingReceipt(t *testing.T, writer, peer *Store) {
 
 func lockMongoRuleBinding(t *testing.T, writer *Store, key storage.ProjectKey, slug string) func() {
 	t.Helper()
+	return lockMongoRuleMutation(t, writer, func(tx context.Context) error {
+		if slug != "" {
+			if _, err := writer.fenceRuleSet(tx, ruleSetID{Tenant: key.Tenant, Slug: slug}); err != nil {
+				return err
+			}
+		}
+		_, err := writer.loadLeaseProject(tx, key, false)
+		return err
+	})
+}
+
+func lockMongoRuleMutation(t *testing.T, writer *Store, lock func(context.Context) error) func() {
+	t.Helper()
 	ctx := t.Context()
 	session, err := writer.db.Client().StartSession()
 	if err != nil {
@@ -559,12 +700,7 @@ func lockMongoRuleBinding(t *testing.T, writer *Store, key storage.ProjectKey, s
 		t.Fatal(err)
 	}
 	tx := mongo.NewSessionContext(ctx, session)
-	if slug != "" {
-		if _, err := writer.fenceRuleSet(tx, ruleSetID{Tenant: key.Tenant, Slug: slug}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := writer.loadLeaseProject(tx, key, false); err != nil {
+	if err := lock(tx); err != nil {
 		t.Fatal(err)
 	}
 	return func() {

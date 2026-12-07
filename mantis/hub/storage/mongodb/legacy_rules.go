@@ -62,7 +62,7 @@ func (s *Store) PublishRuntimeLegacyRule(ctx context.Context, tenant, token stri
 		return storage.Rule{}, fault("VALIDATION", "Supply a tenant, rule slug and a body up to 64 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runCredentialMutation(ctx, s, tenantWriteScope(tenant), in.RequestID, "", func(ctx context.Context) (storage.Rule, error) {
+	return runCredentialMutationWithReceiptLookup(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context) (storage.Rule, error) {
 		actor, err := s.fenceActor(ctx, tenant, "", token)
 		if err != nil {
 			return storage.Rule{}, err

@@ -245,6 +245,15 @@ type taskCreationRetryFixture struct {
 	beforeCompare func(tenantHead, tenantHead)
 	mu            sync.Mutex
 	inserts       map[string]int
+	protection    int
+}
+
+func (db *taskCreationRetryFixture) compareProtection(ctx context.Context, tenant string, previous int64, next tenantProtectionState) (bool, error) {
+	applied, err := db.protectionTestBackend.compareProtection(ctx, tenant, previous, next)
+	if applied && err == nil {
+		db.protection++
+	}
+	return applied, err
 }
 
 func (db *taskCreationRetryFixture) compareHead(ctx context.Context, tenant string, previous, next tenantHead) (bool, error) {
@@ -311,6 +320,9 @@ func TestScyllaGroupedTaskCreationRetainsStagedIDsAfterHeadLoss(t *testing.T) {
 	writer.publishTaskCreations(project.Tenant, calls)
 	if len(submitted) != 2 {
 		t.Fatalf("expected a conflicting proposal and one retry, got %d proposals", len(submitted))
+	}
+	if fixture.protection != 5 {
+		t.Errorf("writer used %d protection commits, want reservation, two witnesses, exchange and cleanup", fixture.protection)
 	}
 	if !reflect.DeepEqual(submitted[0], submitted[1]) {
 		t.Error("replanning assigned new task coordinates to the same admitted calls")

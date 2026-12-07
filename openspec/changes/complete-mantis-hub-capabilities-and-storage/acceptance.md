@@ -8062,3 +8062,20 @@ PostgreSQL 真库验收分为 `--go-only` 与 `--cli-only`，使用独立的临�
 基线 Hub SHA-256 为 `5720abeac631c2caec4504889e02bce1f4b7d640716a677453b124e3fc82863b`，最终候选为 `3b2db91746656afabc0826790e466c256b5e8ca757e9956f40a270160ecf6faf`。复现使用 `bash e2e/mantis/scylladb-team-atomicity.sh --compare-hotspot BASELINE_BINARY REPORT_DIRECTORY`。
 
 真实 CQL 两会话用例让另一项目先提交并推进提交头。建单重试发布原任务 ID，复用原不可变任务节点，第二个会话可按原键取回同一任务。用例已加入 `bash e2e/mantis/scylladb-team-atomicity.sh --protection-receipts` 的健康集群场景。
+
+## ScyllaDB 建单保护切换复验
+
+2026-12-07（北京时间）。以 `b46811bc` 的生产路径运行隔离的分段计时构建。ScyllaDB 2025.1.17、CQL 004、同机三成员 TLS、RF3，两个独立 Hub。20 个 Agent 的 80 笔建单全部确认、持久化并跨 Hub 重放。22 个建单批次共尝试 42 次，其中 14 次在暂存前发现头已前进，6 次失去最终条件提交。该轮未观测到预读头过时。按批计算的排队 p95 为 389.06 ms，保护登记为 69.21 ms，释放保护为 56.43 ms。该轮 HTTP p95 为 465.72 ms。批次和 HTTP 分位数分别统计。
+
+对明确失效的建单保护，在下一次登记的 CQL 条件提交中交换旧保护与新保护。下一次读取业务前仍要确认新根。有旧发布见证时，以更新的串行头确认旧见证无法再发布。定向测试覆盖预读头过时、交换已提交但应答丢失、交换前取消和重试耗尽。三成员真库两会话复现另一项目先提交，写入方的保护提交由 6 次变为 5 次。任务 ID、原暂存节点与跨会话重放保持一致。
+
+| 样本 | HTTP 写入 p95（ms） | 协调器 CAS 读 | 协调器 CAS 写 |
+| --- | ---: | ---: | ---: |
+| 基线 A | 587.32 | 280 | 3,284 |
+| 候选 A | 534.85 | 310 | 3,317 |
+| 候选 B | 515.91 | 297 | 3,574 |
+| 基线 B | 588.79 | 280 | 2,830 |
+
+同一三成员集群交替跑基线 A、候选 A、候选 B、基线 B，使用独立 keyspace。每轮七项 HTTP 合同通过，20 个 Agent 的 80 笔均确认、持久化并可跨 Hub 重放。两组 p95 分别下降 8.9% 和 12.4%。协调器总 CAS 读写在候选两轮均增加。50 ms 门槛仍未达到，跨物理主机继续验收。
+
+使用 `bash e2e/mantis/scylladb-team-atomicity.sh --compare-hotspot BASELINE_BINARY REPORT_DIRECTORY` 复现。基线 Hub SHA-256 为 `19e8a63251fc92edc7c907aa3c4342a470347b36181c2f985fa3fefa9ded8e5b`，候选为 `38f86eb11d7f3fd438c99dc4b48af63b8d49a25300b078f8e080b9239ebbefbd`。

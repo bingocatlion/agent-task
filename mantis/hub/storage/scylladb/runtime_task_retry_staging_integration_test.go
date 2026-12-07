@@ -15,6 +15,15 @@ type taskRetryObservation struct {
 	*stagedHeadBackend
 	mu      sync.Mutex
 	inserts map[string]int
+	changes int
+}
+
+func (db *taskRetryObservation) compareProtection(ctx context.Context, tenant string, previous int64, next tenantProtectionState) (bool, error) {
+	applied, err := db.cqlCatalog.compareProtection(ctx, tenant, previous, next)
+	if applied && err == nil {
+		db.changes++
+	}
+	return applied, err
 }
 
 func (db *taskRetryObservation) insertNode(ctx context.Context, tenant, ref string, body []byte) error {
@@ -66,6 +75,9 @@ func TestLiveScyllaTenantRetriesTaskCreationUsingVerifiedStage(t *testing.T) {
 	}
 	if attemptsBeforeRetry < 1 || observed.inserts[originalRef] != attemptsBeforeRetry {
 		t.Fatal("the retry repeated conditional staging for the original immutable task node")
+	}
+	if observed.changes != 5 {
+		t.Errorf("writer used %d protection commits, want reservation, two witnesses, exchange and cleanup", observed.changes)
 	}
 	replay, err := peer.CreateRuntimeTasks(ctx, input)
 	if err != nil || len(replay) != 1 || replay[0].ID != originalID {

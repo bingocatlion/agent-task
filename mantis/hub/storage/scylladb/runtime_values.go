@@ -69,7 +69,7 @@ var nativeMutationQueue tenantOperationQueue
 
 func runRuntimeMutationWithStage[T any](ctx context.Context, s *TenantStore, tenant string, reserveStage bool,
 	plan func(*runtimeMutation) (T, error),
-) (T, error) {
+) (_ T, resultErr error) {
 	var empty T
 	if db, native := s.db.(nativeTenantProtection); native {
 		// Sessions targeting the same backend share admission before reading the root.
@@ -84,8 +84,12 @@ func runRuntimeMutationWithStage[T any](ctx context.Context, s *TenantStore, ten
 	if _, batchReads := s.db.(batchNodeReader); reserveStage && batchReads {
 		staged = make(map[string]struct{})
 	}
+	var retained runtimeMutationPins
+	if reserveStage {
+		defer s.finishRetainedMutationPins(ctx, tenant, &retained, &resultErr)
+	}
 	for range runtimeCASAttempts {
-		out, err := runtimeMutationAttempt(ctx, s, tenant, reserveStage, plan, staged)
+		out, err := runtimeMutationAttempt(ctx, s, tenant, reserveStage, plan, staged, &retained)
 		if errors.Is(err, ErrHeadChanged) && !errors.Is(err, ErrCommitUnknown) {
 			continue
 		}
@@ -98,22 +102,30 @@ func runRuntimeMutationWithStage[T any](ctx context.Context, s *TenantStore, ten
 }
 
 func runtimeMutationAttempt[T any](ctx context.Context, s *TenantStore, tenant string, reserveStage bool,
-	plan func(*runtimeMutation) (T, error), staged map[string]struct{},
+	plan func(*runtimeMutation) (T, error), staged map[string]struct{}, retained *runtimeMutationPins,
 ) (_ T, resultErr error) {
 	var empty T
 	var snapshot Snapshot
 	var stage TenantPin
 	var err error
 	if reserveStage {
-		snapshot, stage, err = s.openRuntimeMutationSnapshot(ctx, tenant)
+		snapshot, stage, err = s.openRuntimeMutationSnapshot(ctx, tenant, retained)
 	} else {
 		snapshot, err = s.OpenSnapshot(ctx, tenant)
 	}
 	if err != nil {
 		return empty, err
 	}
-	committed := false
+	committed, keepForRetry := false, false
 	defer func() {
+		if keepForRetry {
+			scope := snapshot.readScope
+			scope.mu.Lock()
+			scope.closed = true
+			*retained = runtimeMutationPins{read: scope.pin, stage: stage}
+			scope.mu.Unlock()
+			return
+		}
 		var cleanupErr error
 		snapshot.finishRuntimeMutationSnapshot(ctx, stage, errors.Is(resultErr, ErrCommitUnknown), &cleanupErr)
 		if cleanupErr != nil && committed {
@@ -137,6 +149,7 @@ func runtimeMutationAttempt[T any](ctx context.Context, s *TenantStore, tenant s
 		return out, nil
 	}
 	if _, err := snapshot.applyWithStage(ctx, tx.changes, tx.deadline, tx.checkPublication, stage); err != nil {
+		keepForRetry = stage.ID != "" && retained != nil && ctx.Err() == nil && errors.Is(err, ErrHeadChanged) && !errors.Is(err, ErrCommitUnknown)
 		return empty, err
 	}
 	committed = true

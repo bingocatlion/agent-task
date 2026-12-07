@@ -52,7 +52,7 @@ func TestScyllaProtectionHints_PublishAndRetireThroughRevisionCAS(t *testing.T) 
 	}
 
 	// when
-	view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant)
+	view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestScyllaProtectionHints_ConfirmStaleRejectionsAndCASConflictsSerially(t *
 			t.Fatal(err)
 		}
 		db.staleHint, db.serialReads = &old, 0
-		view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant)
+		view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
 		if err != nil || stage.ID == "" || db.hintReads != 1 || db.serialReads != 1 {
 			t.Fatalf("an expired collection from the hint blocked admission: %+v, %d/%d reads, %v", stage, db.hintReads, db.serialReads, err)
 		}
@@ -117,7 +117,7 @@ func TestScyllaProtectionHints_ConfirmStaleRejectionsAndCASConflictsSerially(t *
 			t.Fatal(err)
 		}
 		db.staleHint, db.serialReads = &old, 0
-		view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant)
+		view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
 		if err != nil || stage.ID != "" || view.readScope.pin.ID == "" || db.hintReads != 1 || db.serialReads != 1 {
 			t.Fatalf("stale protection hint bypassed the current freeze: %+v, %d/%d reads, %v", stage, db.hintReads, db.serialReads, err)
 		}
@@ -139,7 +139,7 @@ func TestScyllaProtectionHints_ReconcileLostAdmissionAndStaleCleanupSerially(t *
 		t.Fatal(err)
 	}
 	db.loseReply = true
-	view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant)
+	view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
 	if err != nil || stage.ID == "" || db.hintReads != 1 || db.serialReads != 1 {
 		t.Fatalf("lost admission response was not confirmed serially: %+v, %d/%d reads, %v", stage, db.hintReads, db.serialReads, err)
 	}

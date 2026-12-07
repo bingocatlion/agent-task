@@ -34,7 +34,7 @@ func TestScyllaRuntimeMutationPairsPinsAndReconcilesAdmissionReply(t *testing.T)
 		t.Fatal(err)
 	}
 	db.loseReply = true
-	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant)
+	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
 	if err != nil {
 		t.Fatalf("lost admission reply: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestScyllaRuntimeMutationReleasesPinsAfterCanceledAdmission(t *testing.T) {
 	s.db = &canceledMutationAdmissionFixture{nativeMutationProtectionFixture: nativeMutationProtectionFixture{
 		protectionTestBackend: db, group: t.Name(),
 	}, cancel: cancel}
-	if _, _, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant); !errors.Is(err, ErrCommitUnknown) {
+	if _, _, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant, nil); !errors.Is(err, ErrCommitUnknown) {
 		t.Fatalf("unconfirmed registration error = %v", err)
 	}
 	state, err := s.tenantProtection(t.Context(), key.Tenant)
@@ -147,7 +147,7 @@ func TestScyllaRuntimeMutationLeavesCollectionAvailableDuringReadOnlyPolling(t *
 func TestScyllaRuntimeMutationKeepsReadPinDuringStageRecovery(t *testing.T) {
 	s, _, key := runtimeMutationScopeFixture(t)
 	ctx := t.Context()
-	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant)
+	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestScyllaRuntimeMutationLeavesWitnessAfterUnknownCommit(t *testing.T) {
 	db.beforeCAS, db.loseCASReply = cancel, true
 	_, err := runtimeMutationAttempt(ctx, s, key.Tenant, true, func(tx *runtimeMutation) (bool, error) {
 		return true, tx.put("ambiguous-fixture", "published")
-	}, nil)
+	}, nil, nil)
 	if !errors.Is(err, ErrCommitUnknown) {
 		t.Fatalf("publication timeout was not retained: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestScyllaRuntimeMutationReplaysFrozenSourceWithoutWritePin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant)
+	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
 	if err != nil || stage.ID != "" || view.readScope.pin.ID == "" {
 		t.Fatalf("frozen source did not open a read-only scope: %+v, %v", stage, err)
 	}
@@ -242,6 +242,7 @@ type mutationHeadHintFixture struct {
 	nativeMutationProtectionFixture
 	hint                   tenantHead
 	hintReads, serialReads int
+	afterHeadRead          func()
 }
 
 func (db *mutationHeadHintFixture) readHeadHint(context.Context, string) (tenantHead, error) {
@@ -251,7 +252,12 @@ func (db *mutationHeadHintFixture) readHeadHint(context.Context, string) (tenant
 
 func (db *mutationHeadHintFixture) readHead(ctx context.Context, tenant string) (tenantHead, error) {
 	db.serialReads++
-	return db.protectionTestBackend.readHead(ctx, tenant)
+	head, err := db.protectionTestBackend.readHead(ctx, tenant)
+	if callback := db.afterHeadRead; callback != nil {
+		db.afterHeadRead = nil
+		callback()
+	}
+	return head, err
 }
 
 func TestScyllaRuntimeMutation_ConfirmsPinnedHead_WhenQuorumHintLags(t *testing.T) {
@@ -271,9 +277,13 @@ func TestScyllaRuntimeMutation_ConfirmsPinnedHead_WhenQuorumHintLags(t *testing.
 		hint:                            stale.head,
 	}
 	s.db = backend
+	prior, err := s.tenantProtection(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// when
-	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant)
+	view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,6 +303,98 @@ func TestScyllaRuntimeMutation_ConfirmsPinnedHead_WhenQuorumHintLags(t *testing.
 	}
 	if backend.hintReads != 1 || backend.serialReads != 2 {
 		t.Fatalf("admission used %d quorum hints and %d serial confirmations, want 1 and 2", backend.hintReads, backend.serialReads)
+	}
+	if changes := state.Revision - prior.Revision; changes != 2 {
+		t.Fatalf("stale admission used %d protection commits, want initial reservation and one exchange", changes)
+	}
+}
+
+func TestScyllaRuntimeMutationExchangesStalePinsAcrossInterruptedResponse(t *testing.T) {
+	for _, sample := range []struct {
+		name   string
+		cancel bool
+	}{
+		{name: "reply lost after exchange commits"},
+		{name: "request canceled before exchange", cancel: true},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			s, db, key := runtimeMutationScopeFixture(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			stale, err := s.Read(ctx, key.Tenant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current, err := stale.Apply(ctx, []Mutation{{Key: "exchange-fixture", Value: []byte("new head")}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			prior, err := s.tenantProtection(ctx, key.Tenant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.db = &mutationHeadHintFixture{
+				nativeMutationProtectionFixture: nativeMutationProtectionFixture{protectionTestBackend: db, group: t.Name()},
+				hint:                            stale.head,
+				afterHeadRead: func() {
+					if sample.cancel {
+						cancel()
+					} else {
+						db.loseReply = true
+					}
+				},
+			}
+			view, stage, err := s.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
+			state, readErr := s.tenantProtection(t.Context(), key.Tenant)
+			if readErr != nil || state.Revision != prior.Revision+2 || len(state.Publications) != 0 {
+				t.Fatalf("unexpected protection after the interrupted exchange: %+v, %v", state, readErr)
+			}
+			if sample.cancel {
+				if !errors.Is(err, context.Canceled) || len(state.Pins) != 0 {
+					t.Fatalf("cancel did not retire the unused prior reservation: %v, %+v", err, state.Pins)
+				}
+				return
+			}
+			if err != nil || view.head != current.head || len(state.Pins) != 2 || state.Pins[stage.ID] != stage ||
+				state.Pins[view.readScope.pin.ID].Root != current.head.root {
+				t.Fatalf("response recovery did not return the exchanged reservation: %v, %+v", err, state.Pins)
+			}
+			view.finishRuntimeMutationSnapshot(t.Context(), stage, false, &err)
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestScyllaRuntimeMutationRetiresReservationAfterKnownRetriesAreExhausted(t *testing.T) {
+	writer, memory, key := runtimeMutationScopeFixture(t)
+	peer := &TenantStore{db: nativeMutationProtectionFixture{protectionTestBackend: memory, group: t.Name() + "-peer"}}
+	ctx := t.Context()
+	fixture := &taskCreationRetryFixture{nativeMutationProtectionFixture: writer.db.(nativeMutationProtectionFixture), inserts: make(map[string]int)}
+	var attempts byte
+	fixture.beforeCompare = func(previous, _ tenantHead) {
+		attempts++
+		view := Snapshot{store: peer, tenant: key.Tenant, head: previous}
+		if _, err := view.Apply(ctx, []Mutation{{Key: "peer-update", Value: []byte{attempts}}}); err != nil {
+			t.Fatalf("peer did not advance the committed head: %v", err)
+		}
+	}
+	writer.db = fixture
+	_, err := runRuntimeMutationWithStage(ctx, writer, key.Tenant, true, func(tx *runtimeMutation) (bool, error) {
+		return true, tx.put("stale-update", "unpublished")
+	})
+	assertRuntimeFault(t, err, "CONFLICT")
+	state, err := writer.tenantProtection(ctx, key.Tenant)
+	if err != nil || attempts != runtimeCASAttempts || len(state.Pins) != 0 || len(state.Publications) != 0 {
+		t.Fatalf("known retry limit left a reservation: attempts=%d state=%+v, %v", attempts, state, err)
+	}
+	view, err := peer.Read(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := view.Get(ctx, "stale-update"); err != nil || found {
+		t.Fatalf("the exhausted request published a stale mutation: %v", err)
 	}
 }
 
@@ -342,7 +444,7 @@ func TestScyllaMutationUsesLateHeadHintOnlyToDiscardObsoleteStaging(t *testing.T
 				hint:                            current.head,
 			}}
 			store.db = backend
-			view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant)
+			view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

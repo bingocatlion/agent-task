@@ -14,13 +14,21 @@ type runtimeMutationPins struct {
 	stage TenantPin
 }
 
-func (s *TenantStore) openRuntimeMutationSnapshot(ctx context.Context, tenant string) (Snapshot, TenantPin, error) {
+func (s *TenantStore) openRuntimeMutationSnapshot(ctx context.Context, tenant string, replacing *runtimeMutationPins) (_ Snapshot, _ TenantPin, resultErr error) {
 	if _, native := s.db.(nativeTenantProtection); !native {
 		view, err := s.OpenSnapshot(ctx, tenant)
 		return view, TenantPin{}, err
 	}
+	if replacing == nil {
+		replacing = new(runtimeMutationPins)
+	}
+	defer func() {
+		if resultErr != nil {
+			s.finishRetainedMutationPins(ctx, tenant, replacing, &resultErr)
+		}
+	}()
 	readHint := s.db.readHead
-	if backend, ok := s.db.(tenantHeadHintReader); ok {
+	if backend, ok := s.db.(tenantHeadHintReader); ok && *replacing == (runtimeMutationPins{}) {
 		readHint = backend.readHeadHint
 	}
 	view, err := s.readSnapshot(ctx, tenant, readHint)
@@ -28,29 +36,28 @@ func (s *TenantStore) openRuntimeMutationSnapshot(ctx context.Context, tenant st
 		return Snapshot{}, TenantPin{}, err
 	}
 	for range runtimeCASAttempts {
-		pins, err := s.acquireRuntimeMutationPins(ctx, view)
+		pins, err := s.acquireRuntimeMutationPins(ctx, view, *replacing)
 		if err != nil {
 			return Snapshot{}, TenantPin{}, err
 		}
-		view.readScope = &snapshotReadScope{pin: pins.read}
+		*replacing = pins
 		current, err := s.Read(ctx, tenant)
-		if err == nil && sameTenantHeadPosition(view.head, current.head) {
-			current.readScope = view.readScope
+		if err != nil {
+			return Snapshot{}, TenantPin{}, err
+		}
+		if sameTenantHeadPosition(view.head, current.head) {
+			current.readScope = &snapshotReadScope{pin: pins.read}
+			*replacing = runtimeMutationPins{}
 			return current, pins.stage, nil
 		}
-		// No command has used the speculative root or prepared a witness.
-		view.finishRuntimeMutationSnapshot(ctx, pins.stage, false, &err)
-		if err != nil {
-			return Snapshot{}, TenantPin{}, err
-		}
-		// Pin the root just observed by the serial read and confirm it after
-		// registration. The discarded root was never used to read business data.
+		// Replace the unused pair while pinning the head just observed. Confirm
+		// that head again before reading any business data.
 		view = current
 	}
 	return Snapshot{}, TenantPin{}, ErrHeadChanged
 }
 
-func (s *TenantStore) acquireRuntimeMutationPins(ctx context.Context, view Snapshot) (runtimeMutationPins, error) {
+func (s *TenantStore) acquireRuntimeMutationPins(ctx context.Context, view Snapshot, replacing runtimeMutationPins) (runtimeMutationPins, error) {
 	nonce := rand.Text()
 	readID, stageID := "read_"+nonce, "stage_"+nonce
 	register := func(state *tenantProtectionState) (runtimeMutationPins, bool, error) {
@@ -60,6 +67,16 @@ func (s *TenantStore) acquireRuntimeMutationPins(ctx context.Context, view Snaps
 		}
 		if state.Collection != nil {
 			return out, false, ErrCollectionActive
+		}
+		if witness, exists := state.Publications[replacing.stage.ID]; exists &&
+			view.head.revision <= witness.Before.Revision && view.head.epoch <= witness.Before.StorageEpoch {
+			// The new serial observation must fence a witnessed comparison
+			// before its stage can be retired in the same protection update.
+			return out, false, ErrHeadChanged
+		}
+		retired, err := retireRuntimeMutationPins(state, replacing.read, replacing.stage)
+		if err != nil {
+			return out, false, err
 		}
 		if state.Pins == nil {
 			state.Pins = make(map[string]TenantPin)
@@ -74,7 +91,7 @@ func (s *TenantStore) acquireRuntimeMutationPins(ctx context.Context, view Snaps
 			out.stage = TenantPin{Tenant: view.tenant, ID: stageID, Kind: tenantPinWitnessedStage, Generation: generation}
 			state.Pins[out.stage.ID] = out.stage
 		}
-		return out, out.read.ID != "" || out.stage.ID != "", nil
+		return out, retired || out.read.ID != "" || out.stage.ID != "", nil
 	}
 	pins, err := changeRuntimeMutationProtection(ctx, s, view.tenant, register)
 	if !errors.Is(err, ErrCommitUnknown) {
@@ -119,6 +136,36 @@ func existingRuntimeMutationPins(state tenantProtectionState, view Snapshot, rea
 
 }
 
+// finishRetainedMutationPins retires an unused pair after a failed exchange or
+// the last known retry. It uses the same generation checks as normal cleanup.
+func (s *TenantStore) finishRetainedMutationPins(ctx context.Context, tenant string, retained *runtimeMutationPins, resultErr *error) {
+	if *retained == (runtimeMutationPins{}) {
+		return
+	}
+	view := Snapshot{store: s, tenant: tenant, readScope: &snapshotReadScope{pin: retained.read}}
+	view.finishRuntimeMutationSnapshot(ctx, retained.stage, false, resultErr)
+	*retained = runtimeMutationPins{}
+}
+
+func retireRuntimeMutationPins(state *tenantProtectionState, pins ...TenantPin) (changed bool, err error) {
+	for _, pin := range pins {
+		if pin.ID == "" {
+			continue
+		}
+		current, exists := state.Pins[pin.ID]
+		if !exists {
+			continue
+		}
+		if current != pin {
+			return false, ErrTenantPinChanged
+		}
+		delete(state.Pins, pin.ID)
+		delete(state.Publications, pin.ID)
+		changed = true
+	}
+	return changed, nil
+}
+
 func (s Snapshot) finishRuntimeMutationSnapshot(ctx context.Context, stage TenantPin, keepStage bool, resultErr *error) {
 	if stage.ID == "" {
 		s.finishSnapshotRead(ctx, resultErr)
@@ -135,23 +182,8 @@ func (s Snapshot) finishRuntimeMutationSnapshot(ctx context.Context, stage Tenan
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaseClockMargin)
 	defer cancel()
 	_, err := changeRuntimeMutationProtection(cleanup, s.store, s.tenant, func(state *tenantProtectionState) (struct{}, bool, error) {
-		changed := false
-		for _, pin := range pins {
-			if pin.ID == "" {
-				continue
-			}
-			current, exists := state.Pins[pin.ID]
-			if !exists {
-				continue
-			}
-			if current != pin {
-				return struct{}{}, false, ErrTenantPinChanged
-			}
-			delete(state.Pins, pin.ID)
-			delete(state.Publications, pin.ID)
-			changed = true
-		}
-		return struct{}{}, changed, nil
+		changed, err := retireRuntimeMutationPins(state, pins...)
+		return struct{}{}, changed, err
 	})
 	if err != nil {
 		*resultErr = errors.Join(*resultErr, err)

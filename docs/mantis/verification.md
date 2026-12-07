@@ -1405,3 +1405,7 @@ PostgreSQL 封存后，MongoDB 目标接写失去提交应答时按原封存证�
 建单失去提交头比较后沿用原任务 ID。已暂存节点在新的保护期内重新以 quorum 核对。内容一致时复用，节点缺失时重新条件写入并核验，内容不匹配时停止发布。
 
 真实双 Hub 最终候选两组 p95 为 527.49 和 516.13 ms。四轮各确认并重放 80 笔。容量验收保留 50 ms 门槛。 [配对样本与真库复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-重试暂存复用对照)
+
+## ScyllaDB 建单保护切换复验
+
+在已知建单失去竞争时，下一次保护登记原子退休旧读根及暂存保护。受控的真库竞争中，写入方的保护提交由 6 次降为 5 次。旧头猜测过时、交换应答丢失、请求取消和重试耗尽均有定向回归。两个 Hub 的写入 p95 对照降到 534.85 和 515.91 ms，50 ms 容量门槛继续验收。 [分段计时与双 Hub 对照](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单保护切换复验)

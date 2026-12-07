@@ -165,6 +165,20 @@ func TestMCPSession_PromptsResourcesAndSnapshotHistory(t *testing.T) {
 		ExpectedPlanVersion: &preview.ExpectedPlanVersion,
 	})
 	requireNoError(t, err)
+	wrongVersion := preview.ExpectedPlanVersion + 1
+	_, err = call[hub.PlanImportResult](ctx, manager, "apply_openspec", hub.ApplyPlanBundleInput{
+		Project: "demo", Change: "mcp-guide", ImportID: preview.ImportID, ManifestSHA256: preview.ManifestSHA256,
+		ExpectedPlanVersion: &wrongVersion,
+	})
+	if hub.PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("MCP accepted changed publication replay: %v", err)
+	}
+	pending, err := call[[]hub.PlanImportConflict](ctx, manager, "list_openspec_import_conflicts", hub.PlanImportHistoryInput{
+		Project: "demo", Change: "mcp-guide",
+	})
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("MCP replay entered the OpenSpec review queue: %+v (%v)", pending, err)
+	}
 	replayed, err := call[hub.PlanImportPreview](ctx, manager, "preview_openspec", previewInput)
 	requireNoError(t, err)
 	if replayed.ImportID != preview.ImportID || replayed.ManifestSHA256 != preview.ManifestSHA256 || replayed.ExpectedPlanVersion != 0 {

@@ -167,8 +167,8 @@ func (s *Store) ApplyPlanBundle(ctx context.Context, actor Actor, in ApplyPlanBu
 		if err != nil {
 			return PlanImportResult{}, err
 		}
-		if candidate.Fingerprint != in.ManifestSHA256 || candidate.ExpectedVersion != *in.ExpectedPlanVersion {
-			return PlanImportResult{}, fault("CONFLICT", "Preview fingerprint or inspected plan version changed.")
+		if err := in.CheckPublicationBinding(candidate.Fingerprint, candidate.ExpectedVersion, candidate.Result != nil); err != nil {
+			return PlanImportResult{}, err
 		}
 		// Another Hub may publish after the first receipt lookup.
 		if candidate.Result != nil {

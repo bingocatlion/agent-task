@@ -108,7 +108,9 @@ func verifyPostgresPublicationRecovery(t *testing.T, writer, peer *Schema, key s
 	changed := request
 	changed.ManifestSHA256 = credentialDigest("different manifest")
 	_, err = writer.ApplyRuntimePlanBundle(replayCtx, key, owner, changed, compile)
-	assertPostgresReviewFault(t, err, "CONFLICT")
+	if !storage.IsReceiptParameterConflict(err) {
+		t.Fatalf("changed publication replay was not classified as a receipt conflict: %v", err)
+	}
 	if err := projectWriter.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}

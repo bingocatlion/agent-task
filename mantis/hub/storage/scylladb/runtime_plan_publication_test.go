@@ -64,6 +64,12 @@ func TestScyllaPlanPublicationReplaysOneAtomicImport(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(first, replayed) {
 		t.Fatalf("original publication changed after a later import: %+v, %v", replayed, err)
 	}
+	changed := apply
+	changed.ExpectedPlanVersion = &later.ExpectedPlanVersion
+	_, err = writer.ApplyRuntimePlanBundle(ctx, key, testOwnerBearer, changed, compile)
+	if !storage.IsReceiptParameterConflict(err) {
+		t.Fatalf("changed publication replay was not classified as a receipt conflict: %v", err)
+	}
 	board, err = peer.SnapshotRuntimeProject(ctx, key, testOwnerBearer)
 	if err != nil || len(board.Tasks) != 1 || board.Tasks[0].ID != first.Tasks[0].ID || board.Cursor != 2 {
 		t.Fatalf("retry created another task or event: %+v, %v", board, err)

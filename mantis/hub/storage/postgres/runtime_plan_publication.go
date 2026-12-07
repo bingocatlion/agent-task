@@ -33,8 +33,8 @@ func (s *Schema) applyRuntimePlanBundleOn(ctx context.Context, db transactionSta
 		if err != nil {
 			return err
 		}
-		if fingerprint != in.ManifestSHA256 || expected != *in.ExpectedPlanVersion {
-			return claimFault("CONFLICT", "Preview fingerprint or inspected plan version changed.")
+		if err := in.CheckPublicationBinding(fingerprint, expected, saved != nil); err != nil {
+			return err
 		}
 		if saved != nil {
 			body, err := keys.open(saved, "preview-result", in.Change, in.ImportID)

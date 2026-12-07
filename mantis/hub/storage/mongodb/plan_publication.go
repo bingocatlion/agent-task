@@ -28,8 +28,8 @@ func (s *Store) ApplyRuntimePlanBundle(ctx context.Context, key storage.ProjectK
 		if err != nil {
 			return empty, err
 		}
-		if preview.Digest != in.ManifestSHA256 || preview.ExpectedVersion != *in.ExpectedPlanVersion {
-			return empty, fault("CONFLICT", "Preview fingerprint or inspected plan version changed.")
+		if err := in.CheckPublicationBinding(preview.Digest, preview.ExpectedVersion, preview.PublishedVersion != 0); err != nil {
+			return empty, err
 		}
 		if preview.PublishedVersion != 0 {
 			return s.readPlanPublication(ctx, preview)

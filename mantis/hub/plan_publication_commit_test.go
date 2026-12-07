@@ -68,6 +68,10 @@ func TestPlanPublication_RecoversOriginalResultWhenReplyIsLostAfterCommit(t *tes
 	changed := apply
 	changed.ExpectedPlanVersion = &latest.PlanVersion
 	postPlanControl(t, peer, "/openspec/import/apply", changed, http.StatusConflict, "CONFLICT")
+	pending, err := peer.PlanImportConflicts(ctx, owner, PlanImportHistoryInput{Project: input.Project, Change: input.Change})
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("altered publication replay entered the OpenSpec review queue: %+v (%v)", pending, err)
+	}
 }
 
 func TestPlanPublication_ReplaysCommittedResultWhenRequestIsCanceled(t *testing.T) {

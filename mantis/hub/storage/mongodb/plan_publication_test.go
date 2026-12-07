@@ -101,6 +101,19 @@ func TestMongoPlanApplyCommitsTasksDocumentsAndReplayTogether(t *testing.T) {
 			t.Fatalf("failed to replay the original publication: %+v (%v)", got, err)
 		}
 	})
+	t.Run("published manifest mismatch is a receipt conflict", func(t *testing.T) {
+		published := preview
+		published.PublishedVersion = applied.PlanVersion
+		peer, _ := mockTaskStore(t, append(slices.Clone(ownerReads), findTasksReply(planPreviewCollection, published), ok)...)
+		peer.contentKeys = keyring
+		changed := in
+		mismatchedVersion := version + 1
+		changed.ExpectedPlanVersion = &mismatchedVersion
+		_, err := peer.ApplyRuntimePlanBundle(t.Context(), claimProject, owner, changed, planPreviewFixtureCompiler)
+		if !storage.IsReceiptParameterConflict(err) {
+			t.Fatalf("changed publication replay was not classified as a receipt conflict: %v", err)
+		}
+	})
 
 	t.Run("document insert failure aborts the whole publication", func(t *testing.T) {
 		fail := append(slices.Clone(replies[:14]), bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 2}}, ok)

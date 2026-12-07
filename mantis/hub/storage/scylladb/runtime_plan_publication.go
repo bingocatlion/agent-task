@@ -39,8 +39,8 @@ func (s *TenantStore) applyRuntimePlanPreview(ctx context.Context, tx *runtimeMu
 		return empty, runtimeFault("NOT_FOUND", "Plan preview not found in the selected project and change.")
 	}
 	history := row.History
-	if history.ManifestSHA256 != in.ManifestSHA256 || history.ExpectedPlanVersion != *in.ExpectedPlanVersion {
-		return empty, runtimeFault("CONFLICT", "Preview fingerprint or inspected plan version changed.")
+	if err := in.CheckPublicationBinding(history.ManifestSHA256, history.ExpectedPlanVersion, history.PublishedVersion != 0); err != nil {
+		return empty, err
 	}
 	resultKey := planPreviewPayloadKey(in.Project, in.Change, in.ImportID, "result")
 	if history.PublishedVersion != 0 {

@@ -90,10 +90,18 @@ func ReadPlanPreview(ctx context.Context, tx *sql.Tx, project, change, importID 
 // ReadPlanPublication retrieves an exact receipt through the WAL reader path.
 func ReadPlanPublication(ctx context.Context, db rowReader, in storage.ApplyPlanBundleInput) ([]byte, error) {
 	var body []byte
-	err := db.QueryRowContext(ctx, `SELECT result FROM bundle_imports WHERE id=? AND project=? AND change_key=?
-		AND fingerprint=? AND expected_version=? AND result IS NOT NULL`, in.ImportID, in.Project, in.Change,
-		in.ManifestSHA256, in.ExpectedPlanVersion).Scan(&body)
-	return body, err
+	var digest string
+	var version int64
+	err := db.QueryRowContext(ctx, `SELECT result,fingerprint,expected_version FROM bundle_imports
+		WHERE id=? AND project=? AND change_key=? AND result IS NOT NULL`,
+		in.ImportID, in.Project, in.Change).Scan(&body, &digest, &version)
+	if err != nil {
+		return nil, err
+	}
+	if err := in.CheckPublicationBinding(digest, version, true); err != nil {
+		return nil, err
+	}
+	return body, nil
 }
 
 type PlanCandidate struct {

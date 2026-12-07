@@ -8457,3 +8457,11 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 修复后先在可重复读快照核对 Owner 权限和已提交证据。上传重放核对清单摘要与已上传内容，预览重放返回原候选，发布重放返回原计划、任务和文档版本。存储层对改动的上传内容、直接预览参数和发布摘要返回 `CONFLICT`。原版直接预览在对端发布两个版本后仍可取得，计划发布重放保持较新文档版本和任务身份，无重复编译、文件行或发布事件。
 
 缺少已提交证据时走原写事务。真库覆盖提交前回滚、提交应答丢失后的对账、冻结源上的提交边界，以及对端收回 Owner 权限后拒绝恢复。兼容无请求 ID 的直接预览及独立冲突观察的原有处理方式。`bash e2e/mantis/postgres-schema.sh --go-only` 的 PostgreSQL TLS 竞态与 SQLite 双向切换通过。Go 全量测试、构建、`go vet`、变更范围 lint 和 OpenSpec 严格校验通过。
+
+## OpenSpec 发布异参重放与待审队列
+
+2026-12-07（北京时间）。基线使用两个 SQLite 连接通过 REST 和 MCP 重放已发布的导入，改动原版本。两个入口都返回 `CONFLICT`，但会产生额外的待审冲突。PostgreSQL TLS 真库、MongoDB 驱动夹具和 ScyllaDB 存储夹具也暴露相同的错误分类。
+
+SQLite、PostgreSQL、MongoDB 和 ScyllaDB 现在共用发布绑定校验。对已经提交的发布，摘要或版本不符时返回回执参数冲突，REST 和 MCP 拒绝请求且不产生新待审项。首次应用未发布候选时，原有参数冲突和真实的计划版本竞争仍可进入待审队列。
+
+SQLite 的 REST 与 MCP 竞态回归通过，SQLite 常规发布用例仍检查两条未发布冲突及审核。PostgreSQL 16.15、TLS、SQL 058 在另一连接持有项目行写锁时复验。MongoDB 使用驱动夹具，ScyllaDB 使用条件提交夹具完成定向竞态回归。`bash e2e/mantis/postgres-schema.sh --go-only` 的 PostgreSQL TLS 竞态与 SQLite 双向切换通过。Mantis Go 全量测试、构建、`go vet`、变更范围 lint 和 OpenSpec 严格校验通过。

@@ -87,6 +87,21 @@ type ApplyPlanBundleInput struct {
 	ExpectedPlanVersion *int64 `json:"expected_plan_version"`
 }
 
+// CheckPublicationBinding distinguishes misuse of a committed receipt from a
+// mismatched unpublished preview that can still be reported for review.
+func (in ApplyPlanBundleInput) CheckPublicationBinding(digest string, version int64, published bool) error {
+	if in.ExpectedPlanVersion == nil || *in.ExpectedPlanVersion < 0 {
+		return planFault("VALIDATION", "Supply the inspected plan version.")
+	}
+	if digest == in.ManifestSHA256 && version == *in.ExpectedPlanVersion {
+		return nil
+	}
+	if published {
+		return errReceiptParameterConflict
+	}
+	return planFault("CONFLICT", "Preview fingerprint or inspected plan version changed.")
+}
+
 type PlanImportHistoryInput struct {
 	Project string `json:"project"`
 	Change  string `json:"change"`

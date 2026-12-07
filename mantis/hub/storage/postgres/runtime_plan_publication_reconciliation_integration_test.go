@@ -4,9 +4,13 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/openspecfile/codec"
@@ -59,6 +63,7 @@ func verifyPostgresPublicationRecovery(t *testing.T, writer, peer *Schema, key s
 	}
 	var original, newer storage.RuntimePlanPublication
 	var atRecovery int
+	var projectWriter pgx.Tx
 	committed := runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
 		var err error
 		original, err = peer.ApplyRuntimePlanBundle(ctx, key, owner, request, compile)
@@ -71,14 +76,31 @@ func verifyPostgresPublicationRecovery(t *testing.T, writer, peer *Schema, key s
 			t.Fatalf("peer publication changed the task identity: %+v (%v)", newer, err)
 		}
 		atRecovery = compilations
+		projectWriter, err = peer.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			_ = projectWriter.Rollback(rollbackCtx)
+		})
+		if _, _, err := lockTaskProject(ctx, projectWriter, key); err != nil {
+			t.Fatal(err)
+		}
 	}}
 
 	// when
-	recovered, err := writer.applyRuntimePlanBundleOn(ctx, committed, key, owner, request, compile)
+	readbackCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	recovered, err := writer.applyRuntimePlanBundleOn(readbackCtx, committed, key, owner, request, compile)
 
 	// then
 	if err != nil || !reflect.DeepEqual(recovered, original) || compilations != atRecovery {
-		t.Fatalf("lost publication reply did not recover the original result: %+v (%d compilations, %v)", recovered, compilations, err)
+		t.Fatalf("lost publication reply did not recover the original result while the peer held the project write lock: %+v (%d compilations, %v)", recovered, compilations, err)
+	}
+	if err := projectWriter.Rollback(ctx); err != nil {
+		t.Fatal(err)
 	}
 	var eventCount, documentVersion int
 	err = peer.pool.QueryRow(ctx, `SELECT
@@ -88,7 +110,7 @@ func verifyPostgresPublicationRecovery(t *testing.T, writer, peer *Schema, key s
 	if err != nil || documentVersion != 2 || eventCount != eventsBefore+2 {
 		t.Fatalf("expected document version 2 and two publication events: %d, %d additional events (%v)", documentVersion, eventCount-eventsBefore, err)
 	}
-	t.Log("PostgreSQL recovered the original plan publication after a peer published the second version")
+	t.Log("PostgreSQL recovered the original plan publication while the peer held the project write lock after publishing the second version")
 
 	input.Files["design.md"] = "Third design.\n"
 	third := prepare(input)

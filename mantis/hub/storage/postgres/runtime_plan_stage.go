@@ -55,25 +55,35 @@ func (s *Schema) runPlanCommandWithRecovery(ctx context.Context, database transa
 	})
 }
 
-// runOwnerPlanCommandWithRecovery rechecks current Owner authority and asks
-// the operation to read its original evidence without repeating the mutation.
+// Recheck Owner authority and read the original evidence without waiting on
+// the project writer lock or repeating the mutation.
 func (s *Schema) runOwnerPlanCommandWithRecovery(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, requestID string,
 	apply func(pgx.Tx, reviewActor, time.Time, bool) error,
 ) error {
-	run := func(db transactionStarter, replayOnly bool) error {
-		return taskCommand(ctx, db, func(tx pgx.Tx) error {
-			actor, now, err := lockReviewActor(ctx, tx, key, token, true)
-			if err != nil {
-				return err
-			}
-			return apply(tx, actor, now, replayOnly)
-		})
-	}
-	err := run(database, false)
+	err := taskCommand(ctx, database, func(tx pgx.Tx) error {
+		actor, now, err := lockReviewActor(ctx, tx, key, token, true)
+		if err != nil {
+			return err
+		}
+		return apply(tx, actor, now, false)
+	})
 	if requestID == "" || !errors.Is(err, errUnknownTaskCommit) || ctx.Err() != nil {
 		return keyedCommandError(requestID, err)
 	}
-	readErr := run(s.pool, true)
+	readErr := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		actor, expires, err := lockReviewAuthority(ctx, tx, key, token, true)
+		if err != nil {
+			return err
+		}
+		var now time.Time
+		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+			return err
+		}
+		if !expires.After(now) {
+			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+		}
+		return apply(tx, actor, now, true)
+	})
 	if readErr == nil {
 		return nil
 	}

@@ -217,7 +217,7 @@ func (s *Store) PreviewPlanStage(ctx context.Context, actor Actor, ref PlanStage
 		return preview, sqlite.FinishPlanStage(ctx, tx, ref.StageID, preview.ImportID)
 	})
 	if evaluated {
-		err = s.reportPlanImportConflict(ctx, ref.Project, ref.Change, "preview", ref.StageID, err)
+		err = s.reportPlanImportConflict(ctx, actor, ref.Project, ref.Change, "preview", ref.StageID, err)
 	}
 	return preview, err
 }

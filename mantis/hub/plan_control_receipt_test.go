@@ -4,13 +4,68 @@ package hub
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestPlanConflictObservation_ConfirmsCommittedRecordAfterPeerReview(t *testing.T) {
+	ctx := t.Context()
+	writer, peer, loseCommitReply, owner := openProjectEnrollmentReceiptFixture(t)
+	const project, change = "conflict-observation", "verify-review"
+	if _, err := writer.CreateProject(ctx, owner, Project{ID: project}); err != nil {
+		t.Fatal(err)
+	}
+	scope := PlanImportHistoryInput{Project: project, Change: change}
+	original := fault("VERSION_CONFLICT", "Review the current plan before publishing.")
+	var peerWriter *sql.Tx
+	faulted := loseCommitReply(func() {
+		pending, err := peer.PlanImportConflicts(ctx, owner, scope)
+		if err != nil || len(pending) != 1 || pending[0].Message != PublicFault(original).Message {
+			t.Fatalf("peer did not read the recorded conflict: %d (%v)", len(pending), err)
+		}
+		if _, err := peer.ReviewPlanImportConflict(ctx, owner, ReviewPlanImportConflictInput{PlanImportHistoryInput: scope,
+			ID: pending[0].ID, RequestID: "review-recorded-conflict"}); err != nil {
+			t.Fatal(err)
+		}
+		peerWriter, err = peer.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = peerWriter.Rollback() })
+	})
+	result := faulted.reportPlanImportConflict(ctx, owner, project, change, "apply", "preview", original)
+	var causes interface{ Unwrap() []error }
+	if !errors.As(result, &causes) || len(causes.Unwrap()) != 1 || !errors.Is(result, original) {
+		t.Fatalf("a committed observation added an unknown write outcome to the original plan conflict: %v", result)
+	}
+	if err := peerWriter.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := peer.PlanImportConflicts(ctx, owner, scope)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("reconciliation reopened a reviewed conflict: %d (%v)", len(pending), err)
+	}
+
+	faulted = loseCommitReply(func() {
+		if err := peer.reportPlanImportConflict(ctx, owner, project, change, "apply", "preview", original); !errors.Is(err, original) {
+			t.Fatalf("could not record the newer occurrence: %v", err)
+		}
+	})
+	result = faulted.reportPlanImportConflict(ctx, owner, project, change, "apply", "preview", original)
+	if !errors.As(result, &causes) || len(causes.Unwrap()) != 2 || PublicFault(causes.Unwrap()[1]).Code != "COMMIT_UNKNOWN" {
+		t.Fatalf("a newer observation incorrectly confirmed the original write: %v", result)
+	}
+	pending, err = peer.PlanImportConflicts(ctx, owner, scope)
+	if err != nil || len(pending) != 1 || pending[0].Message != PublicFault(original).Message {
+		t.Fatalf("the newer observation is not pending: %d (%v)", len(pending), err)
+	}
+}
 
 func TestPlanStageCreation_RecoversOriginalStageAfterPlanPublishes(t *testing.T) {
 	ctx := t.Context()
@@ -137,7 +192,7 @@ func TestPlanImportReview_ReplaysOldConfirmationWithoutHidingRecurringConflict(t
 	scope := PlanImportHistoryInput{Project: project, Change: change}
 	record := func() PlanImportConflict {
 		t.Helper()
-		err := writer.reportPlanImportConflict(ctx, project, change, "apply", "example-preview", fault("VERSION_CONFLICT", "Inspect the updated plan."))
+		err := writer.reportPlanImportConflict(ctx, owner, project, change, "apply", "example-preview", fault("VERSION_CONFLICT", "Inspect the updated plan."))
 		if PublicFault(err).Code != "VERSION_CONFLICT" {
 			t.Fatalf("expected a reported import conflict: %v", err)
 		}
@@ -402,7 +457,7 @@ func TestPlanImportReview_ReconcilesLiveReplyWithoutHidingRecurringConflict(t *t
 	scope := PlanImportHistoryInput{Project: bundle.Project, Change: bundle.Change}
 	observe := func() PlanImportConflict {
 		t.Helper()
-		err := peer.reportPlanImportConflict(ctx, scope.Project, scope.Change, "apply", "original",
+		err := peer.reportPlanImportConflict(ctx, owner, scope.Project, scope.Change, "apply", "original",
 			fault("VERSION_CONFLICT", "Inspect the current plan."))
 		if PublicFault(err).Code != "VERSION_CONFLICT" {
 			t.Fatal(err)

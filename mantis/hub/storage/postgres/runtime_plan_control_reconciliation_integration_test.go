@@ -4,8 +4,10 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/openspecfile/codec"
@@ -112,6 +114,58 @@ func verifyPostgresConflictReviewRecovery(t *testing.T, writer, peer *Schema, ke
 		t.Fatalf("review recovery produced %d events", after-before)
 	}
 	t.Log("PostgreSQL acknowledged the original review and kept the recurring conflict pending")
+}
+
+func verifyPostgresConflictObservationRecovery(t *testing.T, writer, peer *Schema, key storage.ProjectKey, owner string) {
+	t.Helper()
+	ctx := t.Context()
+	const change = "conflict-observation-recovery"
+	conflict := storage.PlanImportConflict{ID: "recurring-conflict", Phase: "apply", SourceID: "preview", Code: "VERSION_CONFLICT", Message: "Inspect the current plan."}
+	review := storage.ReviewPlanImportConflictInput{PlanImportHistoryInput: storage.PlanImportHistoryInput{Project: key.Project, Change: change},
+		ID: conflict.ID, RequestID: "review-observed-conflict"}
+	before := postgresPlanControlEventCount(t, peer, key, storage.PlanConflictReviewEvent)
+	readbackCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var release func()
+	lost := runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+		if err := peer.ReviewRuntimePlanConflict(ctx, key, owner, review); err != nil {
+			t.Fatal(err)
+		}
+		release = holdProjectDuringLeaseReadback(t, peer, key)
+	}}
+	if err := writer.recordRuntimePlanConflictOn(readbackCtx, lost, key, owner, change, conflict); err != nil {
+		t.Fatalf("committed conflict observation was not confirmed after the peer reviewed it: %v", err)
+	}
+	release()
+	pending, err := peer.ListRuntimePlanConflicts(ctx, key, owner, change)
+	if err != nil || len(pending) != 0 || postgresPlanControlEventCount(t, peer, key, storage.PlanConflictReviewEvent) != before+1 {
+		t.Fatalf("reconciliation reopened the reviewed conflict or reproduced its event: pending=%d (%v)", len(pending), err)
+	}
+
+	rolledBack := runnerCommitLoss{transactionStarter: writer.pool}
+	err = writer.recordRuntimePlanConflictOn(ctx, rolledBack, key, owner, change, conflict)
+	assertPlanControlClaimFault(t, err, "COMMIT_UNKNOWN")
+	pending, err = peer.ListRuntimePlanConflicts(ctx, key, owner, change)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("a rolled-back observation reopened the original conflict: pending=%d (%v)", len(pending), err)
+	}
+
+	newer := runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+		if err := peer.RecordRuntimePlanConflict(ctx, key, owner, change, conflict); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	err = writer.recordRuntimePlanConflictOn(ctx, newer, key, owner, change, conflict)
+	assertPlanControlClaimFault(t, err, "COMMIT_UNKNOWN")
+	if err := peer.ReviewRuntimePlanConflict(ctx, key, owner, review); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = peer.ListRuntimePlanConflicts(ctx, key, owner, change)
+	if err != nil || len(pending) != 1 || pending[0].ID != conflict.ID || pending[0].Message != conflict.Message ||
+		postgresPlanControlEventCount(t, peer, key, storage.PlanConflictReviewEvent) != before+1 {
+		t.Fatalf("the original review or observation affected a newer observation: pending=%d (%v)", len(pending), err)
+	}
+	t.Log("PostgreSQL confirmed the original conflict under the project write lock and distinguished a rollback and a newer observation")
 }
 
 func postgresPlanControlEventCount(t *testing.T, peer *Schema, key storage.ProjectKey, kind string) int {

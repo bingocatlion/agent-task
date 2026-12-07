@@ -1952,7 +1952,7 @@ func sourcePlanControlFixture(t *testing.T, live *Store, owner Actor) planContro
 	scope := PlanImportHistoryInput{Project: file.Project, Change: file.Change}
 	observe := func() PlanImportConflict {
 		t.Helper()
-		err := live.reportPlanImportConflict(ctx, scope.Project, scope.Change, "apply", preview.ImportID, fault("VERSION_CONFLICT", "Inspect the current plan."))
+		err := live.reportPlanImportConflict(ctx, owner, scope.Project, scope.Change, "apply", preview.ImportID, fault("VERSION_CONFLICT", "Inspect the current plan."))
 		if PublicFault(err).Code != "VERSION_CONFLICT" {
 			t.Fatal(err)
 		}

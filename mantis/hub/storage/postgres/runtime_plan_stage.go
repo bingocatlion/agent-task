@@ -29,20 +29,6 @@ func runtimePlanVersion(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, 
 	return version, err
 }
 
-func (s *Schema) planDraftCommand(ctx context.Context, key storage.ProjectKey, token string, apply func(pgx.Tx, runtimePlanKeys, string, time.Time) error) error {
-	return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		actor, now, err := lockReviewActor(ctx, tx, key, token, true)
-		if err != nil {
-			return err
-		}
-		keys, err := s.runtimePlanKeys(ctx, tx, key, true)
-		if err != nil {
-			return err
-		}
-		return apply(tx, keys, actor.id, now)
-	})
-}
-
 func (s *Schema) runPlanCommandWithRecovery(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, requestID string,
 	apply func(pgx.Tx, runtimePlanKeys, string, time.Time, bool) error,
 ) error {

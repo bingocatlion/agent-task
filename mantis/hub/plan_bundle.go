@@ -80,7 +80,7 @@ func (s *Store) PreviewPlanBundle(ctx context.Context, actor Actor, in PlanBundl
 			return saved, err
 		})
 	})
-	return preview, s.reportPlanImportConflict(ctx, in.Project, in.Change, "preview", "", err)
+	return preview, s.reportPlanImportConflict(ctx, actor, in.Project, in.Change, "preview", "", err)
 }
 
 func (s *Store) previewPlanBundleInTx(ctx context.Context, tx *sql.Tx, actor Actor, in PlanBundleInput, stagedVersion *int64) (PlanImportPreview, error) {
@@ -220,7 +220,7 @@ func (s *Store) ApplyPlanBundle(ctx context.Context, actor Actor, in ApplyPlanBu
 		}
 		return report, sqlite.RecordPlanPublication(ctx, tx, in.ImportID, report.PlanVersion, encoded)
 	})
-	return applied, s.reportPlanImportConflict(ctx, in.Project, in.Change, "apply", in.ImportID, err)
+	return applied, s.reportPlanImportConflict(ctx, actor, in.Project, in.Change, "apply", in.ImportID, err)
 }
 
 func decodePlanPublication(body []byte) (PlanImportResult, error) {

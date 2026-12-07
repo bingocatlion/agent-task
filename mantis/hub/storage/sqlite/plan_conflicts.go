@@ -18,10 +18,27 @@ type PlanImportConflictRecord struct {
 }
 
 func RecordPlanImportConflict(ctx context.Context, tx *sql.Tx, project, change string, item storage.PlanImportConflict, ciphertext []byte) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO bundle_import_conflicts(id,project,change_key,phase,source_id,code,message,message_ciphertext,last_seen)
-		VALUES(?,?,?,?,?,?,'',?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,reviewed_at=NULL,reviewed_by=NULL`,
+	written, err := tx.ExecContext(ctx, `INSERT INTO bundle_import_conflicts(id,project,change_key,phase,source_id,code,message,message_ciphertext,last_seen)
+		VALUES(?,?,?,?,?,?,'',?,?) ON CONFLICT(id) DO UPDATE SET message='',message_ciphertext=excluded.message_ciphertext,
+			last_seen=excluded.last_seen,reviewed_at=NULL,reviewed_by=NULL
+		WHERE (bundle_import_conflicts.project,bundle_import_conflicts.change_key,bundle_import_conflicts.phase,bundle_import_conflicts.source_id,bundle_import_conflicts.code)
+			= (excluded.project,excluded.change_key,excluded.phase,excluded.source_id,excluded.code)`,
 		item.ID, project, change, item.Phase, item.SourceID, item.Code, ciphertext, item.LastSeen.UnixMilli())
+	if err != nil {
+		return err
+	}
+	count, err := written.RowsAffected()
+	if err == nil && count != 1 {
+		return &storage.TaskClaimError{Code: "CONFLICT", Message: "The OpenSpec conflict ID already identifies a different observation."}
+	}
 	return err
+}
+
+// ConfirmPlanImportConflict matches the envelope from this particular write.
+func ConfirmPlanImportConflict(ctx context.Context, tx *sql.Tx, project, change, id string, ciphertext []byte) error {
+	var exists int
+	return tx.QueryRowContext(ctx, `SELECT 1 FROM bundle_import_conflicts WHERE project=? AND change_key=? AND id=? AND message_ciphertext=?`,
+		project, change, id, ciphertext).Scan(&exists)
 }
 
 func ListPlanImportConflicts(ctx context.Context, tx *sql.Tx, scope storage.PlanImportHistoryInput) ([]PlanImportConflictRecord, error) {

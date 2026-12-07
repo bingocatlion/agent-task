@@ -12,7 +12,7 @@ import (
 type PlanImportConflict = storage.PlanImportConflict
 type ReviewPlanImportConflictInput = storage.ReviewPlanImportConflictInput
 
-func (s *Store) reportPlanImportConflict(ctx context.Context, project, change, phase, source string, err error) error {
+func (s *Store) reportPlanImportConflict(ctx context.Context, actor Actor, project, change, phase, source string, err error) error {
 	if err == nil || storage.IsReceiptParameterConflict(err) {
 		return err
 	}
@@ -21,7 +21,11 @@ func (s *Store) reportPlanImportConflict(ctx context.Context, project, change, p
 		return err
 	}
 	id := "import_conflict_" + hash(project+"\x00"+change+"\x00"+phase+"\x00"+source+"\x00"+f.Code+"\x00"+f.Message)
-	_, recordErr := inTx(ctx, s.db, func(tx *sql.Tx) (empty, error) {
+	var ciphertext []byte
+	_, recordErr := runPlanCommandWithRecovery(ctx, s, actor, id, func(tx *sql.Tx, replayOnly bool) (empty, error) {
+		if replayOnly {
+			return empty{}, sqlite.ConfirmPlanImportConflict(ctx, tx, project, change, id, ciphertext)
+		}
 		protection, err := s.planContentWriter(ctx, tx)
 		if err != nil {
 			return empty{}, err
@@ -30,7 +34,7 @@ func (s *Store) reportPlanImportConflict(ctx context.Context, project, change, p
 		if err != nil {
 			return empty{}, err
 		}
-		ciphertext, err := protection.keys.Seal(protection.namespace, project, binding, []byte(f.Message))
+		ciphertext, err = protection.keys.Seal(protection.namespace, project, binding, []byte(f.Message))
 		if err != nil {
 			return empty{}, err
 		}

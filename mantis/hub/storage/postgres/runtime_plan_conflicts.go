@@ -28,15 +28,38 @@ func checkPlanConflictProtection(ctx context.Context, db catalog) error {
 }
 
 func (s *Schema) RecordRuntimePlanConflict(ctx context.Context, key storage.ProjectKey, token, change string, in storage.PlanImportConflict) error {
-	return s.planDraftCommand(ctx, key, token, func(tx pgx.Tx, keys runtimePlanKeys, _ string, now time.Time) error {
-		ciphertext, err := keys.seal([]byte(in.Message), storage.PlanConflictMessageDomain, change, in.ID, in.Phase, in.SourceID, in.Code)
+	return s.recordRuntimePlanConflictOn(ctx, s.pool, key, token, change, in)
+}
+
+func (s *Schema) recordRuntimePlanConflictOn(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, change string,
+	in storage.PlanImportConflict,
+) error {
+	var ciphertext []byte
+	return s.runPlanCommandWithRecovery(ctx, database, key, token, in.ID, func(tx pgx.Tx, keys runtimePlanKeys, _ string, now time.Time, replayOnly bool) error {
+		if replayOnly {
+			// Review retains the envelope. Every new observation replaces it.
+			var confirmed bool
+			err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.plan_import_conflicts
+				WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3 AND id=$4 AND message_ciphertext=$5)`,
+				key.Tenant, key.Project, change, in.ID, ciphertext).Scan(&confirmed)
+			if err == nil && !confirmed {
+				return errUnknownTaskCommit
+			}
+			return err
+		}
+		var err error
+		ciphertext, err = keys.seal([]byte(in.Message), storage.PlanConflictMessageDomain, change, in.ID, in.Phase, in.SourceID, in.Code)
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO mantis.plan_import_conflicts(tenant_id,project_id,change_key,id,phase,source_id,code,message,message_ciphertext,last_seen)
+		written, err := tx.Exec(ctx, `INSERT INTO mantis.plan_import_conflicts AS prior(tenant_id,project_id,change_key,id,phase,source_id,code,message,message_ciphertext,last_seen)
 			VALUES($1,$2,$3,$4,$5,$6,$7,'',$8,$9) ON CONFLICT(tenant_id,project_id,change_key,id) DO UPDATE SET
-			last_seen=EXCLUDED.last_seen,reviewed_at=NULL,reviewed_by=NULL`, key.Tenant, key.Project, change, in.ID,
+			message='',message_ciphertext=EXCLUDED.message_ciphertext,last_seen=EXCLUDED.last_seen,reviewed_at=NULL,reviewed_by=NULL
+			WHERE (prior.phase,prior.source_id,prior.code)=(EXCLUDED.phase,EXCLUDED.source_id,EXCLUDED.code)`, key.Tenant, key.Project, change, in.ID,
 			in.Phase, in.SourceID, in.Code, ciphertext, now)
+		if err == nil && written.RowsAffected() != 1 {
+			return claimFault("CONFLICT", "The OpenSpec conflict ID already identifies a different observation.")
+		}
 		return err
 	})
 }

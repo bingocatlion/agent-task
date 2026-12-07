@@ -1,0 +1,189 @@
+//go:build scylladb_integration
+
+// SPDX-License-Identifier: GPL-3.0-only
+package scylladb
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"mantis.local/mantis/hub/storage"
+)
+
+type cutoverProtectionReplyFixture struct {
+	*cqlCatalog
+	failBefore  bool
+	afterCommit func()
+}
+
+func (db *cutoverProtectionReplyFixture) compareProtection(ctx context.Context, tenant string, before int64, after tenantProtectionState) (bool, error) {
+	if db.failBefore {
+		db.failBefore = false
+		return false, context.DeadlineExceeded
+	}
+	applied, err := db.cqlCatalog.compareProtection(ctx, tenant, before, after)
+	if applied && err == nil && db.afterCommit != nil {
+		interrupt := db.afterCommit
+		db.afterCommit = nil
+		interrupt()
+		return false, context.DeadlineExceeded
+	}
+	return applied, err
+}
+
+func TestLiveScyllaTenantReconcilesCutoverProtectionReplies(t *testing.T) {
+	catalog, writer, peer := liveRuntimeRaceStores(t)
+	project, _ := setupRuntimeFixture(t, writer)
+	ctx := t.Context()
+	tenant := project.Tenant
+	faults := &cutoverProtectionReplyFixture{cqlCatalog: catalog.cqlCatalog}
+	writer.db = faults
+	waitForFixtureReplicaStop(t)
+
+	readFreeze := func(t *testing.T) *TenantPin {
+		t.Helper()
+		pin, err := peer.CurrentTenantWriteFreeze(ctx, tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pin
+	}
+	expectUnknown := func(t *testing.T, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrCommitUnknown) {
+			t.Errorf("expected an unknown protection commit, got %v", err)
+		}
+	}
+	var freeze TenantPin
+	t.Run("freeze", func(t *testing.T) {
+		faults.failBefore = true
+		unconfirmed, err := writer.BeginTenantWriteFreeze(ctx, tenant, "original-freeze")
+		expectUnknown(t, err)
+		if unconfirmed != (TenantPin{}) || readFreeze(t) != nil {
+			t.Fatal("an uncommitted freeze changed the source")
+		}
+
+		faults.afterCommit = func() {}
+		freeze, err = writer.BeginTenantWriteFreeze(ctx, tenant, "original-freeze")
+		persisted := readFreeze(t)
+		if err != nil || faults.afterCommit != nil || persisted == nil || *persisted != freeze || !validTenantWriteFreeze(freeze) {
+			t.Fatalf("did not recover the original freeze: %v", err)
+		}
+		replay, err := peer.BeginTenantWriteFreeze(ctx, tenant, freeze.ID)
+		if err != nil || replay != freeze {
+			t.Fatalf("freeze replay changed the generation: %v", err)
+		}
+		if _, err := peer.CreateRuntimeTasks(ctx, taskBatch(project, testOwnerBearer, "while-frozen")); !errors.Is(err, ErrTenantWriteFrozen) {
+			t.Fatalf("a new task crossed the recovered freeze: %v", err)
+		}
+	})
+
+	t.Run("thaw", func(t *testing.T) {
+		faults.failBefore = true
+		expectUnknown(t, writer.EndTenantWriteFreeze(ctx, freeze))
+		if persisted := readFreeze(t); persisted == nil || *persisted != freeze {
+			t.Fatal("an uncommitted thaw released the freeze")
+		}
+
+		cursor := liveProjectCursor(t, peer, project)
+		faults.afterCommit = func() {
+			if tasks, err := peer.CreateRuntimeTasks(ctx, taskBatch(project, testOwnerBearer, "after-thaw")); err != nil || len(tasks) != 1 {
+				t.Fatalf("peer could not publish after the thaw: %v", err)
+			}
+		}
+		if err := writer.EndTenantWriteFreeze(ctx, freeze); err != nil || faults.afterCommit != nil || readFreeze(t) != nil {
+			t.Fatalf("did not confirm the thaw after the peer wrote: %v", err)
+		}
+		if err := peer.EndTenantWriteFreeze(ctx, freeze); err != nil || liveProjectCursor(t, peer, project) != cursor+1 {
+			t.Fatalf("thaw replay did not preserve the peer's single event: %v", err)
+		}
+	})
+
+	t.Run("caller canceled after commit", func(t *testing.T) {
+		request, cancel := context.WithCancel(ctx)
+		defer cancel()
+		faults.afterCommit = cancel
+		unconfirmed, err := writer.BeginTenantWriteFreeze(request, tenant, "canceled-request")
+		expectUnknown(t, err)
+		persisted := readFreeze(t)
+		if unconfirmed != (TenantPin{}) || faults.afterCommit != nil || persisted == nil || persisted.ID != "canceled-request" {
+			t.Fatal("the canceled call and the serial read did not report their distinct outcomes")
+		}
+		if err := peer.EndTenantWriteFreeze(ctx, *persisted); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	var replacement TenantPin
+	t.Run("superseded freeze with the same operation", func(t *testing.T) {
+		faults.afterCommit = func() {
+			attempted := readFreeze(t)
+			if attempted == nil {
+				t.Fatal("the peer did not witness the attempted freeze")
+			}
+			if err := peer.EndTenantWriteFreeze(ctx, *attempted); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			replacement, err = peer.BeginTenantWriteFreeze(ctx, tenant, attempted.ID)
+			if err != nil || replacement.Generation <= attempted.Generation {
+				t.Fatalf("peer did not publish a new freeze generation: %v", err)
+			}
+		}
+		unconfirmed, err := writer.BeginTenantWriteFreeze(ctx, tenant, "replaceable-freeze")
+		expectUnknown(t, err)
+		if unconfirmed != (TenantPin{}) {
+			t.Errorf("the old request returned a replacement freeze at generation %d", unconfirmed.Generation)
+		}
+		if persisted := readFreeze(t); faults.afterCommit != nil || persisted == nil || *persisted != replacement {
+			t.Fatal("reconciliation did not preserve the replacement")
+		}
+	})
+
+	t.Run("seal", func(t *testing.T) {
+		archive, err := peer.ExportFrozenTenantArchive(ctx, replacement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := storage.ScyllaCutoverTarget{Tenant: tenant, TargetID: "verified-target", Root: archive.Root,
+			ArchiveSHA256: archive.ManifestSHA256, Revision: archive.Revision, StorageEpoch: archive.StorageEpoch, CatalogVersion: archive.CatalogVersion}
+		faults.failBefore = true
+		unconfirmed, err := writer.SealTenantCutover(ctx, replacement, target)
+		expectUnknown(t, err)
+		stored, readErr := peer.CurrentTenantCutoverSeal(ctx, tenant)
+		if unconfirmed != (storage.ScyllaCutoverSeal{}) || readErr != nil || stored != nil {
+			t.Fatalf("an uncommitted seal recorded authority: %v", readErr)
+		}
+		if pin := readFreeze(t); pin == nil || *pin != replacement {
+			t.Fatal("failed sealing did not preserve the original write fence")
+		}
+
+		faults.afterCommit = func() {}
+		confirmed, err := writer.SealTenantCutover(ctx, replacement, target)
+		persisted, readErr := peer.CurrentTenantCutoverSeal(ctx, tenant)
+		if err != nil || faults.afterCommit != nil || readErr != nil || persisted == nil || confirmed != *persisted ||
+			confirmed.Target != target || confirmed.FreezeGeneration != replacement.Generation {
+			t.Fatalf("did not return the original persisted seal: %v, %v", err, readErr)
+		}
+		replay, err := peer.SealTenantCutover(ctx, replacement, target)
+		if err != nil || replay != confirmed {
+			t.Fatalf("a second session did not receive the same seal: %v", err)
+		}
+		otherTarget := target
+		otherTarget.TargetID = "different-target"
+		if _, err := peer.SealTenantCutover(ctx, replacement, otherTarget); !errors.Is(err, ErrTenantSourceSealed) {
+			t.Fatalf("the seal allowed a second target: %v", err)
+		}
+		if err := peer.EndTenantWriteFreeze(ctx, replacement); !errors.Is(err, ErrTenantSourceSealed) {
+			t.Fatalf("the sealed source could be thawed: %v", err)
+		}
+		if _, err := peer.CreateRuntimeTasks(ctx, taskBatch(project, testOwnerBearer, "after-seal")); !errors.Is(err, ErrTenantWriteFrozen) {
+			t.Fatalf("a new task crossed the seal: %v", err)
+		}
+		view, err := peer.Read(ctx, tenant)
+		if err != nil || view.head.root != archive.Root {
+			t.Fatalf("sealed source no longer reads the archived root: %v", err)
+		}
+	})
+}

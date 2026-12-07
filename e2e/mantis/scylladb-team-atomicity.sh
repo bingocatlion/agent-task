@@ -14,6 +14,13 @@ case "$mode" in
     fi
     native_pattern=${2:-$native_pattern}
     ;;
+  --cutover-receipts)
+    if [[ $# != 1 ]]; then
+      printf 'Usage: %s --cutover-receipts\n' "$0" >&2
+      exit 2
+    fi
+    native_pattern='^TestLiveScyllaTenantReconcilesCutoverProtectionReplies$'
+    ;;
   --compare-hotspot|--compare-native-hotspot)
     if [[ $# != 3 || ! -f "$2" || ! -x "$2" || ! -d "$3" ]]; then
       printf 'Usage: %s %s LINUX_BASELINE_BINARY REPORT_DIRECTORY\n' "$0" "$mode" >&2
@@ -41,12 +48,12 @@ case "$mode" in
     test -f "$web_dir/index.html"
     : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
     ;;
-  *) printf 'Usage: %s [--storage-contract|--native-contracts [TEST_REGEXP]|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--storage-contract|--native-contracts [TEST_REGEXP]|--cutover-receipts|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
 esac
 work=$(mktemp -d /tmp/mantis-scylla-atomicity.XXXXXX)
 work=$(cd "$work" && pwd -P)
 network=$(basename "$work")
-image=scylladb/scylla:2025.1.17
+image=${MANTIS_SCYLLADB_FIXTURE_IMAGE:-scylladb/scylla:2025.1.17}
 containers=()
 addresses=()
 network_created=false
@@ -76,7 +83,7 @@ case "$(docker info --format '{{.Architecture}}')" in
   x86_64|amd64) arch=amd64 ;;
   *) printf 'Unsupported Docker host architecture\n' >&2; exit 1 ;;
 esac
-if [[ -n "$mode" && "$mode" != --compare-native-hotspot && "$mode" != --native-contracts ]]; then
+if [[ -n "$mode" && "$mode" != --compare-native-hotspot && "$mode" != --native-contracts && "$mode" != --cutover-receipts ]]; then
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" build -o "$work/mantis-hub" ./cmd/mantis-hub
 else
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" test -c -tags=scylladb_integration \
@@ -351,6 +358,12 @@ run_with_replica_outage() {
   docker exec "${containers[0]}" touch "$gate/replica-rejoined"
   wait "$test_pid"
 }
+
+if [[ "$mode" == --cutover-receipts ]]; then
+  run_native_contracts
+  run_with_replica_outage TestLiveScyllaTenantReconcilesCutoverProtectionReplies source-cutover-receipts
+  exit
+fi
 
 if [[ "${MANTIS_SCYLLADB_TEST_FILE_RETENTION:-}" == only ]]; then
   run_with_replica_outage TestLiveScyllaTenantMemoryFileRetentionWithAvailableQuorum memory-file-retention

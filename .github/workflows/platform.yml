@@ -341,11 +341,13 @@ jobs:
           name: mantis-mongodb-auth-quorum-storage-contract
           path: ${{ runner.temp }}/mantis-mongodb-auth-quorum-storage-contract.json
           if-no-files-found: error
-      - name: Verify ScyllaDB single-node Hub storage contracts
+      - name: Verify ScyllaDB Hub storage and quorum source cutover contracts
         if: matrix.engine == 'scylladb'
         env:
           MANTIS_SCYLLADB_FIXTURE_IMAGE: scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
-        run: bash e2e/mantis/scylladb-runtime.sh --storage-contract
+        run: |
+          bash e2e/mantis/scylladb-runtime.sh --storage-contract
+          bash e2e/mantis/scylladb-team-atomicity.sh --cutover-receipts
       - name: Require a complete report from the expected backend
         if: matrix.postgres_part != 'go'
         env:

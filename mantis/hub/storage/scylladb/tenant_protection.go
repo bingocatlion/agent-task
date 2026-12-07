@@ -159,15 +159,15 @@ func readTenantProtectionAt(ctx context.Context, tenant string, read func(contex
 }
 
 func changeTenantProtection[T any](ctx context.Context, s *TenantStore, tenant string, edit func(*tenantProtectionState) (T, bool, error)) (T, error) {
-	return changeTenantProtectionUsing(ctx, s, tenant, false, edit)
+	return changeTenantProtectionUsing(ctx, s, tenant, false, edit, nil)
 }
 
 func changeRuntimeMutationProtection[T any](ctx context.Context, s *TenantStore, tenant string, edit func(*tenantProtectionState) (T, bool, error)) (T, error) {
-	return changeTenantProtectionUsing(ctx, s, tenant, true, edit)
+	return changeTenantProtectionUsing(ctx, s, tenant, true, edit, nil)
 }
 
 func changeTenantProtectionUsing[T any](ctx context.Context, s *TenantStore, tenant string, allowHint bool,
-	edit func(*tenantProtectionState) (T, bool, error),
+	edit func(*tenantProtectionState) (T, bool, error), matchesAttempt func(T, T) bool,
 ) (T, error) {
 	var empty T
 	db, ok := s.db.(tenantProtectionBackend)
@@ -222,7 +222,8 @@ func changeTenantProtectionUsing[T any](ctx context.Context, s *TenantStore, ten
 			// A serial read proves an idempotent result without issuing another write.
 			observed, readErr := readTenantProtection(ctx, db, tenant)
 			if readErr == nil {
-				if confirmed, pending, replayErr := edit(&observed); replayErr == nil && !pending {
+				confirmed, pending, replayErr := edit(&observed)
+				if replayErr == nil && !pending && (matchesAttempt == nil || matchesAttempt(result, confirmed)) {
 					return confirmed, nil
 				}
 			}

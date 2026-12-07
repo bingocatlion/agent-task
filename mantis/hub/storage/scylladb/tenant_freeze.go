@@ -29,7 +29,7 @@ func (s *TenantStore) BeginTenantWriteFreeze(ctx context.Context, tenant, id str
 	if !storage.ValidRuntimeIdentifier(tenant) || !storage.ValidRuntimeIdentifier(id) {
 		return empty, errors.New("ScyllaDB write freeze requires a tenant and operation identifier")
 	}
-	return changeTenantProtection(ctx, s, tenant, func(state *tenantProtectionState) (TenantPin, bool, error) {
+	return changeTenantProtectionUsing(ctx, s, tenant, false, func(state *tenantProtectionState) (TenantPin, bool, error) {
 		if state.SourceSeal != nil {
 			return empty, false, ErrTenantSourceSealed
 		}
@@ -56,6 +56,10 @@ func (s *TenantStore) BeginTenantWriteFreeze(ctx context.Context, tenant, id str
 		freeze := TenantPin{Tenant: tenant, ID: id, Generation: state.Revision + 1, Kind: tenantPinWriteFreeze}
 		state.Pins[id] = freeze
 		return freeze, true, nil
+	}, func(attempted, confirmed TenantPin) bool {
+		// An operator can reuse an ID after thawing. Its new generation
+		// cannot serve as the receipt for an earlier uncertain freeze.
+		return attempted == confirmed
 	})
 }
 

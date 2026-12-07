@@ -1381,3 +1381,9 @@ PostgreSQL 封存后，MongoDB 目标接写失去提交应答时按原封存证�
 ## SQLite 回迁目录持久化
 
 真库回迁导出实际 SQLite 数据库及图谱文件。注入目标目录重命名后的父目录同步故障，并核对仍处于暂存的原目标。同步失败返回 `COMMIT_UNKNOWN`。同源重试必须再次同步父目录，成功后返回首次暂存回执。 [OpenSpec 目录持久化验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-回迁目录持久化复验)
+
+## ScyllaDB 源库切换断连复验
+
+冻结请求在 CQL 提交应答丢失后必须回读原冻结令牌。同一操作 ID 在解冻后重新使用时会生成新的代次，旧请求保留 `COMMIT_UNKNOWN`。解冻回执允许另一连接随后写入，封存回执继续约束同一归档和目标。
+
+`bash e2e/mantis/scylladb-team-atomicity.sh --cutover-receipts` 在真实三成员 TLS、RF3 集群上分别验证健康及一员停机情形。故障注入位于 CQL 驱动调用边界，停机与重新加入由 Docker 实际执行。 [OpenSpec 验收记录](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-源库切换断连复验)

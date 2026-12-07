@@ -40,6 +40,8 @@ func runSingleTransaction[T any](ctx context.Context, client *mongo.Client, requ
 	return executeTransaction(ctx, client, requestID, false, apply)
 }
 
+type retryableMongoTransaction struct{}
+
 // executeTransaction uses one deadline for database commands and commit retries.
 // An uncommitted transaction gets a short, independent cleanup window.
 func executeTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, retry bool, apply func(context.Context) (T, error)) (T, error) {
@@ -57,7 +59,7 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 		defer stop()
 		session.EndSession(cleanup)
 	}()
-	tx := mongo.NewSessionContext(ctx, session)
+	tx := context.WithValue(mongo.NewSessionContext(ctx, session), retryableMongoTransaction{}, retry)
 	backoff := initialWriteConflictDelay
 	for ctx.Err() == nil {
 		if err := session.StartTransaction(snapshotTransaction()); err != nil {
@@ -71,6 +73,9 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 			abort, done := context.WithTimeout(context.WithoutCancel(tx), transactionAbortTimeout)
 			_ = session.AbortTransaction(abort)
 			done()
+			if retry && ctx.Err() == nil && errors.Is(err, errRetryProjectEventWithoutBulk) {
+				continue
+			}
 			if retry && ctx.Err() == nil && !mongo.IsTimeout(err) && hasMongoLabel(err, transientTransaction) {
 				waitAfterWriteConflict(ctx, err, &backoff)
 				continue

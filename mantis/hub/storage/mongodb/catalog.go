@@ -56,9 +56,12 @@ func OpenWithOptions(ctx context.Context, uri, database string, cfg Options) (*S
 		}
 		store.contentKeys = keys
 	}
-	client, _, err := connectMongo(ctx, uri, database)
+	client, probe, err := connectMongo(ctx, uri, database)
 	if err != nil {
 		return nil, err
+	}
+	if probe.MaxWireVersion >= mongoProjectEventBulkWireVersion {
+		store.enableProjectEventBulk()
 	}
 	store.db = client.Database(database, options.Database().SetReadConcern(readconcern.Majority()).SetWriteConcern(writeconcern.Majority()))
 	return &store, nil

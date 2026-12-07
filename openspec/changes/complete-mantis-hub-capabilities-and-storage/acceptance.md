@@ -8528,3 +8528,17 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 两组混合写入 p95 下降约 15% 和 8%，四轮均高于 50 ms。候选补丁保存在本机试验目录。旧版节点或混合版本切主下的命令兼容性仍需验证。二号主机 SSH 仍关闭连接，跨主机容量证据没有更新。
 
 复现使用 `MANTIS_MONGO_CAPACITY_JOURNAL_MS=5`、`MANTIS_MONGO_CAPACITY_REPORT` 与 `e2e/mantis/mongodb-tls-fault.mjs`。基线二进制 SHA-256 为 `582a7a9cf53e83f317c39aa77e63ffb8038f92f12aa555dc3bd4891022669b59`，候选为 `56f8de6db25bb7e3c4f47161d52e4d24674b80b2609e281ab955d846f1e783ee`，补丁为 `dcecb495181f175be8c1dffd43b242939c026dff0364fdc57562dcb8d0a0dbf8`。
+
+## MongoDB 项目事件合批兼容回退
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS。Hub 启动时由主节点的 `maxWireVersion` 决定是否启用跨集合合批。只在允许重跑的租约事务内合批。服务器拒绝不支持的命令时，Hub 先中止当前事务，再用原来的两条写命令从头重跑，并关闭本存储实例的合批能力。单次执行的事务和批量回收见证沿用原写入路径。 [MongoDB 8.0 跨集合事务写入](https://www.mongodb.com/docs/v8.0/core/transactions-operations/)
+
+在真实 MongoDB 8 主节点为 `bulkWrite` 注入一次 `CommandNotFound` 后，有请求 ID 的领单成功。第二个独立连接重放原租约，并且只读到一条新增的 `task_claimed` 事件。另一项真库用例预占下一个事件主键，令合批的第二条操作失败。任务状态、租约和项目游标均回滚，删除夹具冲突后以同一请求 ID 领单，在原游标位置写入唯一事件。两项用例隔离在各自的测试租户内。
+
+完整 `TestMongoLiveReconciliation` 的 123 个子项通过。三成员 TLS 夹具实际终止主节点，两 Hub 在选出新主后通过 7 项存储合同。独立 X.509 成员认证与 SCRAM 运行账号夹具也通过 7 项合同。该夹具失去多数派时返回 `503 STORAGE_UNAVAILABLE`，恢复后同一请求只创建一次项目。两份报告均为 0 失败、0 跳过，Hub SHA-256 为 `7ae1ebe8c1232ed0160632080cdb1cedf9ef4e44b72b1e75d7e7a9024822cd5c`。
+
+使用同一 Hub 构建另跑 MongoDB 7.0.24 三成员 TLS。主节点报告 `maxWireVersion=21`，走两条写命令的原路径。实际切主后，7 项存储合同全部通过，0 失败、0 跳过，并通过清单确认、回写和依赖竞争领单。MongoDB 安装包 SHA-256 为 `31854a6632332ac5fbac2b601ee46ca5af2937a84caa70b18c0d8436ce982c1f`，与官方校验文件一致。
+
+同一二进制按 5 ms 日志刷盘间隔独立切主复验。新主接任后，20 个 Agent 对 10,000 项任务完成 1,280 笔混合写入，服务端记录 960 次 `bulkWrite`。写入 p95 为 109.6 ms，双 Hub 的浏览器看板首屏 p95 为 176 和 163 ms，均通过翻页和全量搜索。50 ms 写入门槛仍未通过。
+
+复验入口为 `e2e/mantis/mongodb-tls-fault.mjs`。MongoDB 8 分别设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 和 `MANTIS_MONGO_AUTH_QUORUM=1`，MongoDB 7 设置 `MANTIS_MONGO_CHECKLIST_ONLY=1`。命令拒绝由真实 MongoDB 8 故障注入复现。实际混合版本选举及跨主机团队拓扑继续由 6.1、6.5 验收。

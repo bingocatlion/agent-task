@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -19,11 +20,12 @@ import (
 
 // Store owns a MongoDB database and its authoritative collections.
 type Store struct {
-	db             *mongo.Database
-	graphBlobs     graphblob.LockingStore
-	contentKeys    *storage.ContentKeyring
-	instanceID     string
-	writeAdmission bool
+	db                *mongo.Database
+	graphBlobs        graphblob.LockingStore
+	contentKeys       *storage.ContentKeyring
+	instanceID        string
+	writeAdmission    bool
+	bulkProjectEvents *atomic.Bool
 }
 
 const (

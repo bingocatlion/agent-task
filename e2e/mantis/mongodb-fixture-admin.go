@@ -2304,6 +2304,8 @@ func printCapacityWriteCounters(ctx context.Context, client *mongo.Client) {
 		}
 		counters[key] = count
 	}
+	bulkWrites, _ := result.Lookup("metrics", "commands", "bulkWrite", "total").AsInt64OK()
+	counters["client_bulk_write_commands"] = bulkWrites
 	if err := json.NewEncoder(os.Stdout).Encode(counters); err != nil {
 		panic(err)
 	}

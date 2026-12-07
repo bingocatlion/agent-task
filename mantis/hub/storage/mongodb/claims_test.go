@@ -3,6 +3,7 @@ package mongodb
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -13,6 +14,79 @@ import (
 
 var claimProject = storage.ProjectKey{Tenant: "team", Project: "demo"}
 var claimTime = time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+
+func TestMongoCombinedEventUsesOneCommandAndPreservesRetryLabels(t *testing.T) {
+	commit := bson.D{{Key: "ok", Value: 1}}
+	conflict := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 112},
+		{Key: "errmsg", Value: "fixture write conflict"}, {Key: "errorLabels", Value: bson.A{"TransientTransactionError"}}}
+	success := bson.D{{Key: "ok", Value: 1}, {Key: "nMatched", Value: 1}, {Key: "nInserted", Value: 1},
+		{Key: "cursor", Value: bson.D{{Key: "id", Value: int64(0)}, {Key: "firstBatch", Value: bson.A{}}}}}
+	store, commands := mockTaskStore(t, conflict, commit, success, commit, commit)
+	store.enableProjectEventBulk()
+	var callbacks int
+	cursor, err := runTransaction(t.Context(), store.db.Client(), "event", func(ctx context.Context) (int64, error) {
+		callbacks++
+		project := projectState{ID: keyForProject(claimProject), EventCursor: 7, LeaseClock: claimTime}
+		err := store.appendLeaseEvent(ctx, &project, "task", "agent", "task_claimed", "doing")
+		return project.EventCursor, err
+	})
+	if err != nil || cursor != 8 || callbacks != 2 || len(*commands) != 4 {
+		t.Fatalf("expected one ordered command per attempt, cursor=%d callbacks=%d commands=%d error=%v", cursor, callbacks, len(*commands), err)
+	}
+	if (*commands)[0].CommandName != "bulkWrite" || (*commands)[1].CommandName != "abortTransaction" ||
+		(*commands)[2].CommandName != "bulkWrite" || (*commands)[3].CommandName != "commitTransaction" {
+		t.Fatalf("event and cursor were not published in a single retryable command: %+v", *commands)
+	}
+	ops, err := (*commands)[2].Command.Lookup("ops").Array().Values()
+	if err != nil || len(ops) != 2 || ops[0].Document().Lookup("update").AsInt64() != 0 ||
+		ops[1].Document().Lookup("insert").AsInt64() != 1 ||
+		ops[1].Document().Lookup("document", "value", "cursor").AsInt64() != 8 {
+		t.Fatalf("unexpected event publication operations: %+v (%v)", ops, err)
+	}
+}
+
+func TestMongoCombinedEventRestartsTransactionWhenPrimaryDoesNotSupportIt(t *testing.T) {
+	unsupported := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 59}, {Key: "errmsg", Value: "command not found"}}
+	commit := bson.D{{Key: "ok", Value: 1}}
+	write := bson.D{{Key: "ok", Value: 1}, {Key: "n", Value: 1}}
+	store, commands := mockTaskStore(t, unsupported, commit, write, write, commit)
+	store.enableProjectEventBulk()
+	var callbacks int
+	cursor, err := runTransaction(t.Context(), store.db.Client(), "event", func(ctx context.Context) (int64, error) {
+		callbacks++
+		project := projectState{ID: keyForProject(claimProject), EventCursor: 7, LeaseClock: claimTime}
+		err := store.appendLeaseEvent(ctx, &project, "task", "agent", "task_claimed", "doing")
+		return project.EventCursor, err
+	})
+	if err != nil || cursor != 8 || callbacks != 2 || len(*commands) != 5 {
+		t.Fatalf("expected legacy retry, cursor=%d callbacks=%d commands=%d error=%v", cursor, callbacks, len(*commands), err)
+	}
+	for i, name := range []string{"bulkWrite", "abortTransaction", "update", "insert", "commitTransaction"} {
+		if (*commands)[i].CommandName != name {
+			t.Fatalf("command %d is %s, want %s", i, (*commands)[i].CommandName, name)
+		}
+	}
+	if (*commands)[0].Command.Lookup("txnNumber").AsInt64() == (*commands)[2].Command.Lookup("txnNumber").AsInt64() ||
+		(*commands)[2].Command.Lookup("txnNumber").AsInt64() != (*commands)[4].Command.Lookup("txnNumber").AsInt64() {
+		t.Fatal("legacy publication must use a fresh transaction")
+	}
+}
+
+func TestMongoCombinedEventPreservesSingleAttemptTransactions(t *testing.T) {
+	write := bson.D{{Key: "ok", Value: 1}, {Key: "n", Value: 1}}
+	commit := bson.D{{Key: "ok", Value: 1}}
+	store, commands := mockTaskStore(t, write, write, commit)
+	store.enableProjectEventBulk()
+	_, err := runSingleTransaction(t.Context(), store.db.Client(), "once", func(ctx context.Context) (int64, error) {
+		project := projectState{ID: keyForProject(claimProject), EventCursor: 7, LeaseClock: claimTime}
+		err := store.appendLeaseEvent(ctx, &project, "task", "agent", "task_claimed", "doing")
+		return project.EventCursor, err
+	})
+	if err != nil || len(*commands) != 3 || (*commands)[0].CommandName != "update" ||
+		(*commands)[1].CommandName != "insert" || (*commands)[2].CommandName != "commitTransaction" {
+		t.Fatalf("single-attempt callback must use the existing update and insert: %v (%d commands)", err, len(*commands))
+	}
+}
 
 // claimFenceReplies represents a valid worker and a snapshot obtained after the primary project fence.
 func claimFenceReplies() []bson.D {

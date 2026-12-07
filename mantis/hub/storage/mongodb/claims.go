@@ -337,12 +337,17 @@ func (s *Store) appendLeaseEventWithExpiryBatch(ctx context.Context, project *pr
 		return errors.New("MongoDB project event cursor is exhausted")
 	}
 	project.EventCursor++
-	_, err := s.db.Collection(projectCollection).UpdateByID(ctx, project.ID, bson.D{{Key: "$inc", Value: bson.D{{Key: "event_cursor", Value: int64(1)}}}})
+	event := storage.RuntimeProjectEvent{Cursor: project.EventCursor, TaskID: task, Actor: actor, Kind: kind, Status: status, At: project.LeaseClock}
+	id := eventID{Scope: project.ID, Cursor: event.Cursor}
+	row := eventDocument{ID: id, Value: event, ExpiryBatch: batch.witness(id)}
+	update := bson.D{{Key: "$inc", Value: bson.D{{Key: "event_cursor", Value: int64(1)}}}}
+	if batch == nil && s.canBulkWriteProjectEvent(ctx) {
+		return s.writeCombinedProjectEvent(ctx, project.ID, update, row)
+	}
+	_, err := s.db.Collection(projectCollection).UpdateByID(ctx, project.ID, update)
 	if err != nil {
 		return err
 	}
-	event := storage.RuntimeProjectEvent{Cursor: project.EventCursor, TaskID: task, Actor: actor, Kind: kind, Status: status, At: project.LeaseClock}
-	id := eventID{Scope: project.ID, Cursor: event.Cursor}
-	_, err = s.db.Collection(eventCollection).InsertOne(ctx, eventDocument{ID: id, Value: event, ExpiryBatch: batch.witness(id)})
+	_, err = s.db.Collection(eventCollection).InsertOne(ctx, row)
 	return err
 }

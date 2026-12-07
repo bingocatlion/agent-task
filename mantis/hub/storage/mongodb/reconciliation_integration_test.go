@@ -65,6 +65,15 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if writer.bulkProjectEvents != nil {
+		t.Run("project event bulk rejection restarts before publishing the original receipt", func(t *testing.T) {
+			verifyMongoProjectEventBulkFallback(t, writer, reader)
+		})
+		t.Run("event insert error rolls back project cursor and task", func(t *testing.T) {
+			verifyMongoProjectEventBulkRollback(t, writer, reader)
+		})
+	}
+
 	t.Run("quiet heartbeat commits beside project writes and stops at tenant freeze", func(t *testing.T) {
 		verifyMongoQuietHeartbeatAdmission(t, writer, reader)
 	})
@@ -541,6 +550,81 @@ func TestMongoLiveReconciliation(t *testing.T) {
 			t.Fatalf("rebuilding the projection changed the business event stream: %+v (%v)", tail, err)
 		}
 	})
+}
+
+func verifyMongoProjectEventBulkFallback(t *testing.T, writer, reader *Store) {
+	t.Helper()
+	ctx := t.Context()
+	claim, snapshot := seedMongoProjectEventClaim(t, writer, "bulk-fallback")
+	fallbackWriter := *writer
+	fallbackWriter.enableProjectEventBulk()
+	stop := enableReconciliationFault(t, &fallbackWriter, "bulkWrite", bson.D{{Key: "errorCode", Value: mongoCommandNotFound}})
+	lease, err := fallbackWriter.Claim(ctx, claim)
+	stop()
+	if err != nil || lease == nil || lease.TaskID != claim.TaskID || fallbackWriter.bulkProjectEvents.Load() {
+		t.Fatalf("legacy fallback did not commit the claim: %+v (%v)", lease, err)
+	}
+	replay, err := reader.Claim(ctx, claim)
+	if err != nil || !reflect.DeepEqual(replay, lease) {
+		t.Fatalf("fallback receipt differs across Hub connections: %+v (%v)", replay, err)
+	}
+	page, err := reader.ReadRuntimeProjectEvents(ctx, claim.ProjectKey, reconciliationOwner, snapshot.Cursor, true)
+	if err != nil || len(page.Items) != 1 || page.Next != snapshot.Cursor+1 || page.Items[0].Kind != "task_claimed" || page.Items[0].TaskID != lease.TaskID {
+		t.Fatalf("fallback published incomplete or repeated project events: %+v (%v)", page, err)
+	}
+}
+
+func verifyMongoProjectEventBulkRollback(t *testing.T, writer, reader *Store) {
+	t.Helper()
+	ctx := t.Context()
+	claim, before := seedMongoProjectEventClaim(t, writer, "bulk-partial-rollback")
+	events := writer.db.Collection(eventCollection)
+	occupied := eventID{Scope: keyForProject(claim.ProjectKey), Cursor: before.Cursor + 1}
+	if _, err := events.InsertOne(ctx, eventDocument{ID: occupied, Value: storage.RuntimeProjectEvent{Cursor: occupied.Cursor, Kind: "fixture"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Claim(ctx, claim); err == nil {
+		t.Fatal("an event ID conflict allowed the claim to commit")
+	}
+	snapshot, err := reader.SnapshotRuntimeProject(ctx, claim.ProjectKey, reconciliationOwner)
+	if err != nil || snapshot.Cursor != before.Cursor || !reflect.DeepEqual(snapshot.Tasks, before.Tasks) {
+		t.Fatalf("bulk write leaked the cursor or task before abort: %+v (%v)", snapshot, err)
+	}
+	if _, err := events.DeleteOne(ctx, bson.D{{Key: "_id", Value: occupied}}); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := reader.Claim(ctx, claim)
+	if err != nil || lease == nil || lease.TaskID != claim.TaskID {
+		t.Fatalf("the aborted transaction left a stale receipt: %+v (%v)", lease, err)
+	}
+	page, err := writer.ReadRuntimeProjectEvents(ctx, claim.ProjectKey, reconciliationOwner, before.Cursor, true)
+	if err != nil || len(page.Items) != 1 || page.Next != occupied.Cursor || page.Items[0].Kind != "task_claimed" || page.Items[0].TaskID != lease.TaskID {
+		t.Fatalf("retry did not publish the original event position: %+v (%v)", page, err)
+	}
+}
+
+func seedMongoProjectEventClaim(t *testing.T, store *Store, name string) (storage.TaskClaimCommand, storage.RuntimeProjectSnapshot) {
+	t.Helper()
+	ctx := t.Context()
+	key := storage.ProjectKey{Tenant: name, Project: name}
+	if err := store.BootstrapRuntimeOwner(ctx, key.Tenant, reconciliationOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateRuntimeProject(ctx, key, reconciliationOwner, "done"); err != nil {
+		t.Fatal(err)
+	}
+	credential := createReconciliationAgent(t, store, key, name+"-worker")
+	batch := reconciliationBatch(key, name+"-seed", reconciliationOwner, "Task for event claim")
+	fingerprintReconciliationBatch(t, &batch)
+	tasks, err := store.CreateRuntimeTasks(ctx, batch)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("seed the claim target: %+v (%v)", tasks, err)
+	}
+	before, err := store.SnapshotRuntimeProject(ctx, key, reconciliationOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return storage.TaskClaimCommand{ProjectKey: key, TaskID: tasks[0].ID, Credential: credential, RequestID: name + "-claim"}, before
 }
 
 // verifyAutomaticRunnerReservationReconciliation checks the reservation against the peer's persisted task and outbox.

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { arch, cpus, hostname, platform, release, tmpdir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -31,7 +31,7 @@ const owner = mongoCapacity ? process.env.MANTIS_CAPACITY_MONGO_OWNER : randomBy
 let mongoFixture;
 if (mongoCapacity) {
   assert.ok(!dsn && !sshPeer && owner?.length >= 32, 'MongoDB capacity requires the isolated loopback fixture');
-  const {endpoints, probe, fault} = JSON.parse(process.env.MANTIS_CAPACITY_MONGO_FIXTURE ?? 'null') ?? {};
+  const {endpoints, probe, fault, admin, addresses} = JSON.parse(process.env.MANTIS_CAPACITY_MONGO_FIXTURE ?? 'null') ?? {};
   assert.equal(endpoints?.length, 2);
   assert.notEqual(endpoints[0], endpoints[1]);
   for (const endpoint of endpoints) {
@@ -46,7 +46,8 @@ if (mongoCapacity) {
   assert.ok([0, 1, 2].includes(fault?.stopped_primary) && [0, 1, 2].includes(fault?.replacement_primary));
   assert.notEqual(fault.stopped_primary, fault.replacement_primary);
   assert.equal(fault.termination, 'SIGKILL');
-  mongoFixture = {endpoints, probe, fault};
+  assert.ok(admin && addresses?.length === 3);
+  mongoFixture = {endpoints, probe, fault, admin, addresses};
 }
 const directory = await mkdtemp(join(tmpdir(), 'mantis-capacity-'));
 const children = [];
@@ -274,6 +275,12 @@ async function verifyScyllaBoard() {
   assert.ok(board.p95_ms < ceilings.boardP95, 'Visible task board must have p95 below 500 ms');
 }
 
+function readMongoWriteCounters() {
+  return JSON.parse(execFileSync(mongoFixture.admin, ['capacity-write-counters', ...mongoFixture.addresses], {
+    encoding: 'utf8', timeout: 10_000,
+  }));
+}
+
 async function verifyHubCapacity() {
   // Start serially so SQLite's first initializer completes before its peer opens the file.
   const binarySHA = digest(await readFile(resolve(binary)));
@@ -288,7 +295,12 @@ async function verifyHubCapacity() {
   assert.deepEqual(await call(b, '/storage/identity'), identity);
   assert.equal(identity.engine, engine);
   const tasks = await seed(a);
+  const before = mongoFixture && readMongoWriteCounters();
   const writes = await measureWrites([a, b], tasks);
+  const counters = mongoFixture && Object.fromEntries(Object.entries(readMongoWriteCounters()).map(([key, value]) => {
+    assert.ok(Number.isSafeInteger(value) && Number.isSafeInteger(before[key]) && value >= before[key], `Invalid MongoDB counter ${key}`);
+    return [key, value - before[key]];
+  }));
   const snapshot = await call(b, `/projects/${project}/snapshot`);
   assert.equal(snapshot.tasks.length, taskCount);
   const statuses = Object.fromEntries(['todo', 'doing', 'review', 'done', 'blocked'].map(status =>
@@ -306,7 +318,7 @@ async function verifyHubCapacity() {
       nodes: [{ host_fingerprint: hostFingerprint, platform: platform(), architecture: arch() },
       { host_fingerprint: peerHub.host_fingerprint, platform: peerHub.platform, architecture: peerHub.architecture }] } : {}),
     ...(peerBoard ? { peer_board: peerBoard } : {}),
-    ...(mongoFixture ? { storage_topology: mongoFixture.probe, mongodb_fault: mongoFixture.fault } :
+    ...(mongoFixture ? { storage_topology: mongoFixture.probe, mongodb_fault: mongoFixture.fault, mongodb_write_counters: counters } :
       dsn ? { database_tls: new URL(dsn).searchParams.get('sslmode'), database_role: new URL(dsn).username, database_schema_mode: schemaMode,
       database_synchronous_commit: process.env.MANTIS_CAPACITY_POSTGRES_SYNCHRONOUS_COMMIT,
       pool_max_connections_per_hub: Number(new URL(dsn).searchParams.get('pool_max_conns')) }

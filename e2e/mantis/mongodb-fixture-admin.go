@@ -70,6 +70,8 @@ func main() {
 		fmt.Println(awaitPrimary(ctx, replica, ""))
 	case "after-loss":
 		fmt.Println(awaitPrimary(ctx, replica, os.Getenv("MANTIS_FIXTURE_OLD_PRIMARY")))
+	case "capacity-write-counters":
+		printCapacityWriteCounters(ctx, replica)
 	case "members-ready":
 		awaitFixtureMemberStates(ctx, addresses, tls, false)
 	case "minority":
@@ -2244,4 +2246,29 @@ func awaitPrimary(ctx context.Context, client *mongo.Client, exclude string) str
 		time.Sleep(200 * time.Millisecond)
 	}
 	panic(ctx.Err())
+}
+
+// printCapacityWriteCounters reports only aggregate counters from the isolated fixture.
+func printCapacityWriteCounters(ctx context.Context, client *mongo.Client) {
+	result, err := client.Database("admin").RunCommand(ctx, bson.D{{Key: "serverStatus", Value: 1}}).Raw()
+	if err != nil {
+		panic(err)
+	}
+	fields := map[string][]string{
+		"write_conflicts":        {"metrics", "operation", "writeConflicts"},
+		"transactions_aborted":   {"transactions", "totalAborted"},
+		"transactions_committed": {"transactions", "totalCommitted"},
+	}
+	counters := make(map[string]int64, len(fields))
+	for key, path := range fields {
+		value, err := result.LookupErr(path...)
+		count, valid := value.AsInt64OK()
+		if err != nil || !valid || count < 0 {
+			panic("MongoDB capacity fixture is missing counter " + key)
+		}
+		counters[key] = count
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(counters); err != nil {
+		panic(err)
+	}
 }

@@ -4,6 +4,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -15,10 +16,13 @@ import (
 )
 
 const (
-	taskTransactionTimeout   = 10 * time.Second
-	transactionAbortTimeout  = time.Second
-	transientTransaction     = "TransientTransactionError"
-	unknownTransactionCommit = "UnknownTransactionCommitResult"
+	taskTransactionTimeout    = 10 * time.Second
+	transactionAbortTimeout   = time.Second
+	transientTransaction      = "TransientTransactionError"
+	unknownTransactionCommit  = "UnknownTransactionCommitResult"
+	mongoWriteConflictCode    = 112
+	initialWriteConflictDelay = time.Millisecond
+	maxWriteConflictDelay     = 16 * time.Millisecond
 )
 
 func snapshotTransaction() *options.TransactionOptionsBuilder {
@@ -54,6 +58,7 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 		session.EndSession(cleanup)
 	}()
 	tx := mongo.NewSessionContext(ctx, session)
+	backoff := initialWriteConflictDelay
 	for ctx.Err() == nil {
 		if err := session.StartTransaction(snapshotTransaction()); err != nil {
 			return zero, publicTransactionError(ctx, err)
@@ -67,6 +72,7 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 			_ = session.AbortTransaction(abort)
 			done()
 			if retry && ctx.Err() == nil && !mongo.IsTimeout(err) && hasMongoLabel(err, transientTransaction) {
+				waitAfterWriteConflict(ctx, err, &backoff)
 				continue
 			}
 			return zero, publicTransactionError(ctx, err)
@@ -75,11 +81,28 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 			return result, nil
 		}
 		if retry && ctx.Err() == nil && !ambiguousMongoCommit(err) && hasMongoLabel(err, transientTransaction) {
+			waitAfterWriteConflict(ctx, err, &backoff)
 			continue
 		}
 		return zero, commitTransactionError(ctx, requestID, err)
 	}
 	return zero, publicTransactionError(ctx, ctx.Err())
+}
+
+// waitAfterWriteConflict spaces retries that would compete for the same hot records.
+func waitAfterWriteConflict(ctx context.Context, err error, backoff *time.Duration) {
+	var server mongo.ServerError
+	if !errors.As(err, &server) || !server.HasErrorCode(mongoWriteConflictCode) {
+		return
+	}
+	half := *backoff / 2
+	timer := time.NewTimer(half + rand.N(half))
+	defer timer.Stop()
+	*backoff = min(*backoff*2, maxWriteConflictDelay)
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
 }
 
 // commitTransaction retries only the commit after an uncertain reply.

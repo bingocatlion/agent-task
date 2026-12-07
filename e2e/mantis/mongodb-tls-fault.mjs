@@ -4335,7 +4335,7 @@ fixture: try {
     const result = spawnSync(process.execPath, ['e2e/mantis/hub-capacity.mjs', '--mongodb', binary, resolve(capacityWeb), resolve(capacityReport)], {
       cwd: root,
       env: {...env, MANTIS_CAPACITY_MONGO_OWNER: owner,
-        MANTIS_CAPACITY_MONGO_FIXTURE: JSON.stringify({endpoints: [first, second], probe: finalProbe, fault: mongoFault})},
+        MANTIS_CAPACITY_MONGO_FIXTURE: JSON.stringify({endpoints: [first, second], probe: finalProbe, fault: mongoFault, admin: mongoInit, addresses})},
       timeout: 240_000,
       stdio: 'inherit',
     })

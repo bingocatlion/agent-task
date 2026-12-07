@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -63,5 +65,25 @@ func TestMongoTransactionRetriesCommitWithoutReplayingTheCallback(t *testing.T) 
 		(*commands)[1].CommandName != "commitTransaction" || (*commands)[2].CommandName != "commitTransaction" {
 		t.Fatalf("expected one callback and two commits, got %d callbacks, %d commands and result %d: %v",
 			callbacks, len(*commands), out, err)
+	}
+}
+
+func TestMongoWriteConflictBacksOffBeforeReplaying(t *testing.T) {
+	store, _ := mockTaskStore(t)
+	conflict := mongo.CommandError{Code: 112, Labels: []string{transientTransaction}}
+	start := time.Now()
+	attempts := 0
+	value, err := runTransaction(t.Context(), store.db.Client(), "", func(context.Context) (int, error) {
+		attempts++
+		if attempts <= 6 {
+			return 0, conflict
+		}
+		return 42, nil
+	})
+	if err != nil || value != 42 || attempts != 7 {
+		t.Fatalf("write conflict did not replay successfully: value=%d attempts=%d err=%v", value, attempts, err)
+	}
+	if spent := time.Since(start); spent < 20*time.Millisecond {
+		t.Fatalf("six write conflicts replayed without backoff in %v", spent)
 	}
 }

@@ -114,6 +114,12 @@ func (q *tenantOperationQueue) releaseReference(key string, slot *tenantOperatio
 	}
 }
 
+func (q *tenantOperationQueue) occupied(key string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.slots[key] != nil
+}
+
 // Snapshot observes one published root. OpenSnapshot protects it until Close.
 type Snapshot struct {
 	store          *TenantStore

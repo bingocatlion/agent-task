@@ -20,7 +20,7 @@ case "$mode" in
       exit 2
     fi
     if [[ "$mode" == --protection-receipts ]]; then
-      native_pattern='^TestLiveScyllaTenant(Reconciles(Cutover|Maintenance)ProtectionReplies|RetriesTaskCreationUsingVerifiedStage|ConditionalNodeBatchRetainsExistingIncarnations|TaskCloseoutReplaysAfterEachLostReply)$'
+      native_pattern='^TestLiveScyllaTenant(Reconciles(Cutover|Maintenance)ProtectionReplies|RetriesTaskCreationUsingVerifiedStage|ConditionalNodeBatchRetainsExistingIncarnations|TaskCloseoutReplaysAfterEachLostReply|ReplaysFrozenKnowledgeWhileMutationQueueIsBusy)$'
     else
       native_pattern='^TestLiveScyllaTenantReconcilesCutoverProtectionReplies$'
     fi

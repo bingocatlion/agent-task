@@ -9,9 +9,104 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
+
+func TestLiveScyllaTenantReplaysFrozenKnowledgeWhileMutationQueueIsBusy(t *testing.T) {
+	_, writer, peer := liveRuntimeRaceStores(t)
+	_, keys := testGraphStorage(t)
+	writer.contentKeys, peer.contentKeys = keys, keys
+	project, _ := setupRuntimeFixture(t, writer)
+	ctx := t.Context()
+	doc := storage.RuntimeDocumentDraft{
+		DocumentRef: storage.DocumentRef{DocumentScope: storage.DocumentScope{Project: project.Project}, Name: "frozen-guide"},
+		Content:     []byte("Original guide"), RequestID: "first-guide",
+	}
+	memory := storage.RuntimeMemoryWrite{
+		MemoryRef: storage.MemoryRef{Project: project.Project, Scope: "project", Key: "repair/frozen"},
+		Body:      "Original repair", RequestID: "first-repair",
+	}
+	firstDoc, err := writer.PutRuntimeDocument(ctx, project, testOwnerBearer, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstMemory, err := writer.PutRuntimeMemory(ctx, project, testOwnerBearer, memory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextDoc := doc
+	nextDoc.RequestID, nextDoc.Content = "next-guide", []byte("Updated guide")
+	laterDoc, err := peer.PutRuntimeDocument(ctx, project, testOwnerBearer, nextDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextMemory := memory
+	nextMemory.RequestID, nextMemory.Body = "next-repair", "Updated repair"
+	laterMemory, err := peer.PutRuntimeMemory(ctx, project, testOwnerBearer, nextMemory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freeze, err := peer.BeginTenantWriteFreeze(ctx, project.Tenant, "freeze-knowledge-receipts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := peer.Read(ctx, project.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := liveProjectCursor(t, peer, project)
+	checkQueuedReplay := func() {
+		native := peer.db.(nativeTenantProtection)
+		leave, err := nativeMutationQueue.enter(ctx, native.protectionGroup()+"\x00"+project.Tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer leave()
+		deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		replayedDoc, err := peer.PutRuntimeDocument(deadline, project, testOwnerBearer, doc)
+		if err != nil || replayedDoc != firstDoc {
+			t.Fatalf("could not replay committed document while tenant admission is occupied: %v", err)
+		}
+		replayedMemory, err := peer.PutRuntimeMemory(deadline, project, testOwnerBearer, memory)
+		if err != nil || replayedMemory != firstMemory {
+			t.Fatalf("could not replay committed memory while tenant admission is occupied: %v", err)
+		}
+		conflict := doc
+		conflict.Content = nextDoc.Content
+		_, err = peer.PutRuntimeDocument(deadline, project, testOwnerBearer, conflict)
+		assertRuntimeFault(t, err, "CONFLICT")
+		_, err = peer.PutRuntimeMemory(deadline, project, "invalid-frozen-credential", memory)
+		assertRuntimeFault(t, err, "UNAUTHORIZED")
+	}
+	checkQueuedReplay()
+	nextDoc.RequestID = "new-frozen-guide"
+	if _, err := peer.PutRuntimeDocument(ctx, project, testOwnerBearer, nextDoc); !errors.Is(err, ErrTenantWriteFrozen) {
+		t.Fatalf("new document write bypassed the source freeze: %v", err)
+	}
+	nextMemory.RequestID, nextMemory.Body = "new-frozen-repair", "Must not be written"
+	if _, err := peer.PutRuntimeMemory(ctx, project, testOwnerBearer, nextMemory); !errors.Is(err, ErrTenantWriteFrozen) {
+		t.Fatalf("new memory write bypassed the source freeze: %v", err)
+	}
+	currentDoc, err := peer.ReadRuntimePlanDocument(ctx, project, testOwnerBearer, doc.DocumentRef)
+	if err != nil || currentDoc.DocumentMeta != laterDoc || string(currentDoc.Content) != string(nextDoc.Content) {
+		t.Fatalf("replay changed the newer document: %v", err)
+	}
+	currentMemory, err := peer.ReadRuntimeMemory(ctx, project, testOwnerBearer, memory.MemoryRef)
+	if err != nil || currentMemory != laterMemory {
+		t.Fatalf("replay changed the newer memory: %v", err)
+	}
+	after, err := peer.Read(ctx, project.Tenant)
+	if err != nil || !sameTenantHeadPosition(before.head, after.head) || liveProjectCursor(t, peer, project) != cursor {
+		t.Fatalf("replay changed the frozen root or event cursor: %v", err)
+	}
+	active, err := peer.CurrentTenantWriteFreeze(ctx, project.Tenant)
+	if err != nil || active == nil || *active != freeze {
+		t.Fatalf("replay changed the frozen write fence: %v", err)
+	}
+}
 
 func TestLiveScyllaTenantKnowledgeReconciliationDoesNotResubmitUnconfirmedWrite(t *testing.T) {
 	faults, writer, peer := liveRuntimeRaceStores(t)

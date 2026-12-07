@@ -67,14 +67,21 @@ func runRuntimeMutation[T any](ctx context.Context, s *TenantStore, tenant strin
 
 var nativeMutationQueue tenantOperationQueue
 
+func runtimeMutationQueueKey(s *TenantStore, tenant string) (string, bool) {
+	if db, native := s.db.(nativeTenantProtection); native {
+		return db.protectionGroup() + "\x00" + tenant, true
+	}
+	return "", false
+}
+
 func runRuntimeMutationWithStage[T any](ctx context.Context, s *TenantStore, tenant string, reserveStage bool,
 	plan func(*runtimeMutation) (T, error),
 ) (_ T, resultErr error) {
 	var empty T
-	if db, native := s.db.(nativeTenantProtection); native {
+	if queueKey, native := runtimeMutationQueueKey(s, tenant); native {
 		// Sessions targeting the same backend share admission before reading the root.
 		// Head CAS still orders publication across processes.
-		leave, err := nativeMutationQueue.enter(ctx, db.protectionGroup()+"\x00"+tenant)
+		leave, err := nativeMutationQueue.enter(ctx, queueKey)
 		if err != nil {
 			return empty, err
 		}

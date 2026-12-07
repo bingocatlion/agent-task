@@ -8387,3 +8387,11 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 重试先用可重复读快照核验权限、凭证时效、适用租约和原输入摘要，然后读回原回执。实际写入依旧经项目锁并在事务内复核。真库验证项目写锁持有期间可以取回第一版文档和记忆。异参、无效凭证和冻结后的新请求均被拒绝。第二版正文与事件游标保持稳定，回迁夹具继续完成封存与激活。
 
 使用 `bash e2e/mantis/postgres-schema.sh --go-only` 启用 Go 竞态检测。Mantis Go 全量测试、构建、`go vet` 及六项 OpenSpec 严格校验通过。
+
+## ScyllaDB 冻结队列繁忙时的知识回执
+
+2026-12-07（北京时间）。ScyllaDB 2025.1.17、CQL 004，同机三成员 TLS、RF3，两个独立 CQL 会话。写入两版文档和记忆后冻结租户，由测试占用该 Hub 进程的租户写入队列。基线重试已提交的文档在两秒内超时。
+
+队列繁忙时，带请求 ID 的命令先从固定快照核对原回执。真库复验文档和记忆均返回第一版原结果，并保留第二版。异参返回 `CONFLICT`，无效凭证返回 `UNAUTHORIZED`。新请求继续经过写入队列及冻结栅栏，收到 `STORAGE_FROZEN`。租户根、项目事件游标及原冻结凭据保持稳定。
+
+新增用例并入 `bash e2e/mantis/scylladb-team-atomicity.sh --protection-receipts`，本机 6 项真库合同均通过。知识命令回执、已退役记忆可见性、撤权和冻结后 OpenSpec 重放的 5 项定向真库回归通过。ScyllaDB 存储包 Go 竞态测试、Mantis Go 全量测试、构建、`go vet` 和 OpenSpec 严格校验通过。

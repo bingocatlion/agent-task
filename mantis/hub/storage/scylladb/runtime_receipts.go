@@ -44,9 +44,24 @@ func runRuntimeReceiptCommand[T any](ctx context.Context, s *TenantStore, tenant
 func runRuntimeKeyedCommand[T, K any](ctx context.Context, s *TenantStore, tenant, request string, coordinate func(K) string,
 	plan func(*runtimeMutation, runtimeKeyedReceipts[K]) (T, error),
 ) (T, error) {
-	return runRuntimeReconciledCommand(ctx, s, tenant, request != "", func(tx *runtimeMutation, replayOnly bool) (T, error) {
+	keyedPlan := func(tx *runtimeMutation, replayOnly bool) (T, error) {
 		return plan(tx, runtimeKeyedReceipts[K]{tx: tx, coordinate: coordinate, replayOnly: replayOnly})
-	})
+	}
+	if request != "" && ctx.Err() == nil {
+		if queueKey, native := runtimeMutationQueueKey(s, tenant); native && nativeMutationQueue.occupied(queueKey) {
+			// A published receipt can be read without waiting for a queued mutation.
+			replayed, err := readRuntimeReceiptSnapshot(ctx, s, tenant, keyedPlan)
+			if err == nil {
+				return replayed, nil
+			}
+			var fault *storage.TaskClaimError
+			if errors.As(err, &fault) {
+				var empty T
+				return empty, err
+			}
+		}
+	}
+	return runRuntimeReconciledCommand(ctx, s, tenant, request != "", keyedPlan)
 }
 
 // In replay mode the plan must use only previously published state and must
@@ -60,20 +75,28 @@ func runRuntimeReconciledCommand[T any](ctx context.Context, s *TenantStore, ten
 	if !reconcile || !errors.Is(err, ErrCommitUnknown) || ctx.Err() != nil {
 		return out, err
 	}
-	var empty T
-	view, readErr := s.OpenSnapshot(ctx, tenant)
-	if readErr != nil {
-		return empty, err
-	}
-	tx := &runtimeMutation{snapshot: view}
-	replay, readErr := plan(tx, true)
-	view.finishSnapshotRead(ctx, &readErr)
+	replay, readErr := readRuntimeReceiptSnapshot(ctx, s, tenant, plan)
 	if readErr == nil {
 		return replay, nil
 	}
+	var empty T
 	var fault *storage.TaskClaimError
 	if errors.As(readErr, &fault) {
 		return empty, readErr
 	}
 	return empty, err
+}
+
+func readRuntimeReceiptSnapshot[T any](ctx context.Context, s *TenantStore, tenant string,
+	plan func(*runtimeMutation, bool) (T, error),
+) (T, error) {
+	view, readErr := s.OpenSnapshot(ctx, tenant)
+	if readErr != nil {
+		var empty T
+		return empty, readErr
+	}
+	tx := &runtimeMutation{snapshot: view}
+	replay, readErr := plan(tx, true)
+	view.finishSnapshotRead(ctx, &readErr)
+	return replay, readErr
 }

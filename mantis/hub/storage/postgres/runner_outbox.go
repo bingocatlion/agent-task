@@ -45,20 +45,28 @@ func lockRunnerDispatch(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispat
 	}
 	// Follow the same credential-before-project lock order as normal claims.
 	// The credential digest is immutable, but run state must be read again under the project lock.
-	authority := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelREST)
-	agent, expires, authErr := lockClaimActor(authority, tx, ref.ProjectKey, d.credential)
-	if authErr != nil {
-		var known *storage.TaskClaimError
-		if !errors.As(authErr, &known) || (known.Code != "UNAUTHORIZED" && known.Code != "FORBIDDEN") {
-			return d, time.Time{}, false, authErr
-		}
+	agent, expires, err := lockRunnerCredential(ctx, tx, ref.ProjectKey, d)
+	if err != nil {
+		return d, time.Time{}, false, err
 	}
 	_, now, err := lockTaskProject(ctx, tx, ref.ProjectKey)
 	if err != nil {
 		return d, now, false, err
 	}
 	d, err = loadRunnerDispatch(ctx, tx, ref)
-	return d, now, authErr == nil && agent == d.agent && expires.After(now), err
+	return d, now, agent == d.agent && expires.After(now), err
+}
+
+// A worker can still reconcile a known run after the dispatch Agent loses
+// authority. Only the permission to advance the run is taken away.
+func lockRunnerCredential(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, d runtimeRunnerDispatch) (string, time.Time, error) {
+	authority := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelREST)
+	agent, expires, err := lockClaimActor(authority, tx, key, d.credential)
+	var known *storage.TaskClaimError
+	if errors.As(err, &known) && (known.Code == "UNAUTHORIZED" || known.Code == "FORBIDDEN") {
+		return "", time.Time{}, nil
+	}
+	return agent, expires, err
 }
 
 func runnerTaskAuthority(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, d runtimeRunnerDispatch, at time.Time) (current, live bool, err error) {
@@ -76,16 +84,13 @@ func (s *Schema) ClaimRunnerDispatch(ctx context.Context, platform string, ref s
 func (s *Schema) claimRunnerDispatch(ctx context.Context, writer transactionStarter, platform string, ref storage.RunnerDispatchRef) (storage.RunnerDispatchWork, error) {
 	claim := generateTaskToken("outbox_")
 	var out storage.RunnerDispatchWork
-	apply := func(tx pgx.Tx, recoverOnly bool) error {
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
 		d, now, authorized, err := lockRunnerDispatch(ctx, tx, ref)
 		out = storage.RunnerDispatchWork{Dispatch: d.Dispatch}
 		if err != nil {
 			return err
 		}
 		if d.Terminal() || d.Target == nil || d.Target.BaseURL != platform {
-			if recoverOnly {
-				return errUnknownTaskCommit
-			}
 			return nil
 		}
 		current, live, err := runnerTaskAuthority(ctx, tx, ref.ProjectKey, d, now)
@@ -93,17 +98,6 @@ func (s *Schema) claimRunnerDispatch(ctx context.Context, writer transactionStar
 			return err
 		}
 		out.CanAdvance = authorized && current && live && !d.CancelRequested
-		if recoverOnly {
-			var held bool
-			err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.runner_dispatch_outbox
-				WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND platform_url=$4 AND claim_id=$5 AND claim_until>clock_timestamp())`,
-				ref.Tenant, ref.Project, ref.RequestID, platform, claim).Scan(&held)
-			if err != nil || !held {
-				return errUnknownTaskCommit
-			}
-			out.ClaimID = claim
-			return nil
-		}
 		leased, err := tx.Exec(ctx, `UPDATE mantis.runner_dispatch_outbox SET claim_id=$5,claim_until=$6
 			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND platform_url=$4 AND claim_until<=$7`,
 			ref.Tenant, ref.Project, ref.RequestID, platform, claim, now.Add(runnerOutboxLease), now)
@@ -116,17 +110,50 @@ func (s *Schema) claimRunnerDispatch(ctx context.Context, writer transactionStar
 			out.Dispatch.Reconciling = true
 		}
 		return nil
-	}
-	err := taskCommand(ctx, writer, func(tx pgx.Tx) error { return apply(tx, false) })
+	})
 	if !errors.Is(err, errUnknownTaskCommit) {
 		return out, err
 	}
 	if ctx.Err() == nil {
-		if err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error { return apply(tx, true) }); err == nil {
-			return out, nil
+		if recovered, err := s.recoverRunnerClaim(ctx, platform, ref, claim); err == nil {
+			return recovered, nil
 		}
 	}
 	return storage.RunnerDispatchWork{}, keyedCommandError(ref.RequestID, errUnknownTaskCommit)
+}
+
+// Recover only the exact claim from a fresh snapshot. Keep the credential
+// fence without taking the project writer lock. MayStart checks live authority again.
+func (s *Schema) recoverRunnerClaim(ctx context.Context, platform string, ref storage.RunnerDispatchRef, claim string) (storage.RunnerDispatchWork, error) {
+	var out storage.RunnerDispatchWork
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		d, err := loadRunnerDispatch(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		if d.Terminal() || d.Target == nil || d.Target.BaseURL != platform {
+			return errUnknownTaskCommit
+		}
+		agent, expires, err := lockRunnerCredential(ctx, tx, ref.ProjectKey, d)
+		if err != nil {
+			return err
+		}
+		var now time.Time
+		err = tx.QueryRow(ctx, `SELECT clock_timestamp() FROM mantis.runner_dispatch_outbox
+			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3 AND platform_url=$4 AND claim_id=$5 AND claim_until>clock_timestamp()`,
+			ref.Tenant, ref.Project, ref.RequestID, platform, claim).Scan(&now)
+		if err != nil {
+			return err
+		}
+		current, live, err := runnerTaskAuthority(ctx, tx, ref.ProjectKey, d, now)
+		if err != nil {
+			return err
+		}
+		out = storage.RunnerDispatchWork{Dispatch: d.Dispatch, ClaimID: claim,
+			CanAdvance: agent == d.agent && expires.After(now) && current && live && !d.CancelRequested}
+		return nil
+	})
+	return out, err
 }
 
 func (s *Schema) ReleaseRunnerDispatch(ctx context.Context, ref storage.RunnerDispatchRef, claim string) error {

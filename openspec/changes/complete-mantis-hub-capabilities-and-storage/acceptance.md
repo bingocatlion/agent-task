@@ -6656,6 +6656,12 @@ PostgreSQL TLS 的完整迁移、跨库接写和双 Hub 合同也通过，合同
 
 Go 全量竞态测试、构建、静态检查和 OpenSpec 严格校验均通过。
 
+## PostgreSQL Runner 出站认领与项目锁复验
+
+真实 PostgreSQL TLS 双连接在出站租约提交后丢弃应答，另一连接保持项目写锁。原行为等待写锁并返回 `COMMIT_UNKNOWN`。恢复现在从新一致性快照核对原派发、平台地址、独占认领 ID 和数据库时间，并保留凭证及项目授权锁。对端仍持项目写锁时取回原认领 ID 和派发键。
+
+提交后、恢复前撤销 Agent 授权时，工作器可取回原出站租约以处理已知运行，`CanAdvance` 为 false，启动前复核也拒绝执行。原认领过期且由对端接手时返回 `COMMIT_UNKNOWN`，保留对端租约。提交前失败、后续释放及终态回传的原断言继续通过。
+
 ## 三库 Runner 出站租约断连复验
 
 2026-12-06（北京时间）。SQLite 3.51.2 WAL、PostgreSQL 16.15 TLS、MongoDB 8.0.32 同机三成员 TLS 分别以独立连接复验出站认领与释放。SQLite 和 PostgreSQL 在驱动返回处注入应答丢失，MongoDB 使用副本集故障注入。沿用 SQLite SQL 057、PostgreSQL SQL 057 和 MongoDB 目录 30。

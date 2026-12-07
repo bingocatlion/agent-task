@@ -295,12 +295,44 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 		t.Fatal("the superseded claim could be confused with the replacement")
 	}
 	check(b.ReleaseRunnerDispatch(ctx, ref, newer.ClaimID))
-	var publishedClaim string
-	leaseA, err := a.claimRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: a.pool, afterCommit: func() {
-		check(b.pool.QueryRow(ctx, `SELECT claim_id FROM mantis.runner_dispatch_outbox
-			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID).Scan(&publishedClaim))
+	restricted, err := a.claimRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: a.pool, afterCommit: func() {
+		exec(`UPDATE mantis.project_grants SET enabled=false WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3`,
+			ref.Tenant, ref.Project, "worker")
 	}}, put.BaseURL, ref)
 	check(err)
+	if restricted.ClaimID == "" || restricted.CanAdvance {
+		t.Fatal("recovery must preserve the claim while respecting revoked Agent authority")
+	}
+	restrictedCanStart, err := b.MayStartRunnerDispatch(ctx, put.BaseURL, ref, restricted.ClaimID)
+	check(err)
+	if restrictedCanStart {
+		t.Fatal("the dispatched Agent was no longer allowed to start execution")
+	}
+	check(b.ReleaseRunnerDispatch(ctx, ref, restricted.ClaimID))
+	exec(`UPDATE mantis.project_grants SET enabled=true WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3`,
+		ref.Tenant, ref.Project, "worker")
+	var publishedClaim string
+	var projectWriter pgx.Tx
+	defer func() {
+		if projectWriter != nil {
+			_ = projectWriter.Rollback(ctx)
+		}
+	}()
+	readbackCtx, cancelReadback := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelReadback()
+	leaseA, err := a.claimRunnerDispatch(readbackCtx, runnerCommitLoss{transactionStarter: a.pool, afterCommit: func() {
+		check(b.pool.QueryRow(ctx, `SELECT claim_id FROM mantis.runner_dispatch_outbox
+			WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID).Scan(&publishedClaim))
+		projectWriter, err = b.pool.Begin(ctx)
+		check(err)
+		_, _, err = lockTaskProject(ctx, projectWriter, ref.ProjectKey)
+		check(err)
+	}}, put.BaseURL, ref)
+	if err != nil {
+		t.Fatalf("a project writer blocked recovery of the committed outbox claim: %v", err)
+	}
+	check(projectWriter.Rollback(ctx))
+	projectWriter = nil
 	if leaseA.ClaimID == "" || leaseA.ClaimID != publishedClaim || !leaseA.CanAdvance {
 		t.Fatalf("could not recover the published outbox claim: %+v", leaseA)
 	}

@@ -65,6 +65,7 @@
   - SQLite 原响应及终态摘要经 PostgreSQL 往返后均可重放。原生 PostgreSQL 摘要回迁 SQLite 后同样拒绝异参证据。见 [SQLite 与 PostgreSQL Runner 终态回执往返](acceptance.md#sqlite-与-postgresql-runner-终态回执往返)。
   - ScyllaDB 归档将已核对的终态证据摘要带入 PostgreSQL。目标激活后复验手工、自动和迟到结果，三类均接受原证据并拒绝变更。见 [ScyllaDB 到 PostgreSQL 的 Runner 终态证据](acceptance.md#scylladb-到-postgresql-的-runner-终态证据)。
   - SQLite、PostgreSQL 和 MongoDB 的 Runner 出站认领可核对原租约凭证及期限。释放应答丢失后只确认原凭证已退出，保留后来工作者的租约。见 [三库 Runner 出站租约断连复验](acceptance.md#三库-runner-出站租约断连复验)。
+  - PostgreSQL Runner 出站认领提交后应答丢失时，在独立快照核对同一出站租约，对端持项目写锁时仍可回读。复验 Agent 被撤权时无法启动执行，已被接手时保留未知状态。见 [PostgreSQL Runner 出站认领与项目锁复验](acceptance.md#postgresql-runner-出站认领与项目锁复验)。
   - ScyllaDB Runner 出站认领和释放在提交应答丢失后只读确认原租约。取消、到期和被接手的场景验证旧认领无法启动执行或提交结果。见 [Runner 出站租约断连复验](acceptance.md#scylladb-runner-出站租约断连复验)。
   - SQLite SQL 057 按本次轮询标记恢复待确认和运行中状态。真库验证提交前断连、已提交应答丢失、同状态覆盖及旧工作者过期后的接手。见 [SQLite Runner 进度断连复验](acceptance.md#sqlite-runner-进度断连复验)。
   - MongoDB 的待确认和运行中进度使用本次轮询标记恢复。真库故障注入验证已提交应答丢失、提交前拒绝和新一轮相同状态覆盖时的处理。见 [MongoDB Runner 进度断连复验](acceptance.md#mongodb-runner-进度断连复验)。

@@ -154,9 +154,14 @@ func runPlanCommandWithRecovery[T any](ctx context.Context, s *Store, actor Acto
 	apply func(*sql.Tx, bool) (T, error),
 ) (T, error) {
 	out, err := commandTx(ctx, s.db, requestID, func(tx *sql.Tx) (T, error) { return apply(tx, false) })
-	if err == nil || PublicFault(err).Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+	if err == nil || requestID == "" || ctx.Err() != nil {
 		return out, err
 	}
+	code := PublicFault(err).Code
+	if code != "COMMIT_UNKNOWN" && code != "STORAGE_FROZEN" {
+		return out, err
+	}
+	// Reconfirm committed plan evidence without running the write callback on a frozen source.
 	recovered, readErr := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (T, error) { return apply(tx, true) })
 	if readErr == nil {
 		return recovered, nil

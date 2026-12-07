@@ -5,6 +5,7 @@ package scylladb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -376,4 +377,114 @@ func TestLiveScyllaTenantReconcilesConflictObservationAfterHeadAdvances(t *testi
 		t.Fatalf("reconciliation or repeated review published unexpected events: %+v (%v)", events.Items, err)
 	}
 	t.Log("Conflict observation recovered after a newer head and review; identical replacement retained without confirming the original write")
+}
+
+func TestLiveScyllaTenantReplaysOpenSpecAfterWriteFreeze(t *testing.T) {
+	faults, writer, peer := liveRuntimeRaceStores(t)
+	project, _ := setupRuntimeFixture(t, writer)
+	_, keys := testGraphStorage(t)
+	writer.contentKeys, peer.contentKeys = keys, keys
+	ctx := t.Context()
+	const tasks = "- [ ] 1.1 Replay the committed plan.\n"
+	const design = "An upload which was never committed.\n"
+	proof := func(text string) storage.PlanStageFileProof {
+		return storage.PlanStageFileProof{Size: len(text), SHA256: contentRef([]byte(text))}
+	}
+	manifest := storage.PlanStageInput{Bundle: storage.PlanBundleInput{Project: project.Project, Change: "pending-stage"},
+		FileProofs: map[string]storage.PlanStageFileProof{"tasks.md": proof(tasks), "design.md": proof(design)}, RequestID: "start-frozen-stage"}
+	stage, err := writer.StartRuntimePlanStage(ctx, project, testOwnerBearer, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := storage.PlanStageRef{Project: project.Project, Change: manifest.Bundle.Change, StageID: stage.StageID}
+	upload := func(s *TenantStore, token, name, body string) error {
+		return s.PutRuntimePlanStageFile(ctx, project, token, ref, name, []byte(body), proof(body))
+	}
+	if err := upload(writer, testOwnerBearer, "tasks.md", tasks); err != nil {
+		t.Fatal(err)
+	}
+
+	compile := fixturePlanCompiler(t, project)
+	compilations := 0
+	counted := func(in storage.PlanBundleInput) (storage.RuntimePlanImport, []storage.ImportFile, []storage.ImportTaskDiff, error) {
+		compilations++
+		return compile(in)
+	}
+	in := storage.PlanBundleInput{Project: project.Project, Change: "frozen-publication", RequestID: "preview-frozen-plan",
+		Files: map[string]string{"tasks.md": tasks}}
+	preview, err := writer.PreviewRuntimePlanBundle(ctx, project, testOwnerBearer, in, counted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := storage.ApplyPlanBundleInput{Project: project.Project, Change: in.Change, ImportID: preview.ImportID,
+		ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion}
+
+	// Lose the successful CAS reply and cancel before the original caller can reconcile.
+	call, cancel := context.WithCancel(ctx)
+	defer cancel()
+	faults.interruptResult = func() error {
+		cancel()
+		return context.Canceled
+	}
+	unconfirmed, err := writer.ApplyRuntimePlanBundle(call, project, testOwnerBearer, request, counted)
+	assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+	if unconfirmed.ImportID != "" || compilations != 2 {
+		t.Fatalf("canceled publication returned an unconfirmed result: %+v", unconfirmed)
+	}
+	if _, err := peer.BeginTenantWriteFreeze(ctx, project.Tenant, "freeze-after-publication"); !errors.Is(err, ErrTenantWritesInFlight) {
+		t.Fatalf("an unresolved write must prevent freezing: %v", err)
+	}
+	witnesses, err := peer.ListTenantPublications(ctx, project.Tenant)
+	if err != nil || len(witnesses) != 1 {
+		t.Fatalf("expected one pending publication witness: %+v %v", witnesses, err)
+	}
+	recovery, err := peer.RecoverTenantPublication(ctx, witnesses[0].Pin)
+	if err != nil || recovery.Outcome != publicationPublished {
+		t.Fatalf("the peer could not confirm the committed publication: %+v %v", recovery, err)
+	}
+	freeze, err := peer.BeginTenantWriteFreeze(ctx, project.Tenant, "freeze-after-publication")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := peer.Read(ctx, project.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := peer.StartRuntimePlanStage(ctx, project, testOwnerBearer, manifest)
+	if err != nil || restarted != stage {
+		t.Fatalf("frozen stage receipt failed to replay: %+v %v", restarted, err)
+	}
+	if err := upload(peer, testOwnerBearer, "tasks.md", tasks); err != nil {
+		t.Fatalf("frozen committed upload failed to replay: %v", err)
+	}
+	replayedPreview, err := peer.PreviewRuntimePlanBundle(ctx, project, testOwnerBearer, in, counted)
+	if err != nil || !reflect.DeepEqual(replayedPreview, preview) {
+		t.Fatalf("frozen preview did not return its original view: %v", err)
+	}
+	published, err := peer.ApplyRuntimePlanBundle(ctx, project, testOwnerBearer, request, counted)
+	if err != nil || published.ImportID != preview.ImportID || published.PlanVersion != 1 || len(published.Tasks) != 1 || compilations != 2 {
+		t.Fatalf("frozen publication did not return its original result: %+v %v", published, err)
+	}
+	replayedPublication, err := writer.ApplyRuntimePlanBundle(ctx, project, testOwnerBearer, request, counted)
+	if err != nil || !reflect.DeepEqual(replayedPublication, published) {
+		t.Fatalf("a second session did not return the same publication: %v", err)
+	}
+	assertRuntimeFault(t, upload(peer, testAgentBearer, "tasks.md", tasks), "FORBIDDEN")
+	assertRuntimeFault(t, upload(peer, testOwnerBearer, "tasks.md", design), "CONFLICT")
+	if err := upload(peer, testOwnerBearer, "design.md", design); !errors.Is(err, ErrTenantWriteFrozen) {
+		t.Fatalf("new upload should be frozen: %v", err)
+	}
+	manifest.RequestID = "new-stage-receipt"
+	if _, err := peer.StartRuntimePlanStage(ctx, project, testOwnerBearer, manifest); !errors.Is(err, ErrTenantWriteFrozen) {
+		t.Fatalf("new stage receipt should be frozen: %v", err)
+	}
+
+	after, err := peer.Read(ctx, project.Tenant)
+	if err != nil || !sameTenantHeadPosition(after.head, before.head) || compilations != 2 {
+		t.Fatalf("frozen retry moved the tenant head or reran the compiler: %v", err)
+	}
+	active, err := peer.CurrentTenantWriteFreeze(ctx, project.Tenant)
+	if err != nil || active == nil || *active != freeze {
+		t.Fatalf("frozen replay changed the stop-write fence: %v", err)
+	}
 }

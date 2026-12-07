@@ -8339,3 +8339,11 @@ Mantis Go 全量测试和 MongoDB 真库断线对账通过。停止主节点并�
 遇到 PostgreSQL 回迁源停写时，当前 Owner 在新的可重复读事务核对原请求或文件凭据。真库复验原暂存、已上传文件、预览和发布结果。未提交的上传、新请求、内容不一致及无效凭证仍被拒绝。回查没有重复执行编译器。含保护内容及发布回执的测试库继续完成 SQLite 暂存、封存与激活，源端保持停写。回迁使用存储测试提供的发布结果序列化回调。
 
 Mantis Go 全量及 e2e/mantis/postgres-schema.sh --go-only 通过；后者启用 Go 竞态检测，覆盖 PostgreSQL 集成、SQLite 与 PostgreSQL 双向回执及新冻结复验。六项 OpenSpec 严格校验通过。
+
+## SQLite 与 ScyllaDB 冻结后的 OpenSpec 回执复验
+
+2026-12-07（北京时间）。SQLite SQL 060、两个数据库连接和真实 Hub REST 处理器。基线在租户冻结后重试已提交的文件上传，返回 HTTP 409 STORAGE_FROZEN。修复后按当前 Owner 与原内容查回暂存、已上传文件、预览和发布结果。发布 HTTP 响应字节一致。新暂存、未上传的文件和异参均被拒绝，事件数和停写代次保持稳定。SQLite OpenSpec 定向 Go 竞态回归通过。
+
+ScyllaDB 2025.1.17、CQL 004、同机三成员 TLS、RF3、两个独立原生 CQL 会话。丢失提交应答且原调用取消后，未处理的发布保护先拒绝冻结。同行实例按原发布证据确认已提交并释放保护，再执行冻结。冻结后两会话取回原暂存、上传、预览和发布。非 Owner、异参、缺失或新请求仍被拒绝。编译次数、租户业务根和冻结代次在回放期间保持稳定。此场景沿用既有 ScyllaDB 运行逻辑，新增长期回归覆盖。
+
+SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 使用 e2e/mantis/scylladb-team-atomicity.sh --native-contracts 复验 TestLiveScyllaTenantReplaysOpenSpecAfterWriteFreeze 和 TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances，两项均通过。

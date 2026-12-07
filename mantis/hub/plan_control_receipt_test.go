@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"mantis.local/mantis/hub/storage/sqlite"
 )
 
 func TestPlanConflictObservation_ConfirmsCommittedRecordAfterPeerReview(t *testing.T) {
@@ -505,5 +507,65 @@ func assertPlanControlEventCount(t *testing.T, store *Store, owner Actor, projec
 	}
 	if count != want {
 		t.Fatalf("expected %d %s events, got %d", want, kind, count)
+	}
+}
+
+func TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze(t *testing.T) {
+	ctx := t.Context()
+	writer, peer, _, owner := openProjectEnrollmentReceiptFixture(t)
+	input := inlinePreviewFixture(t, writer, owner, "frozen-plan-receipts")
+	input.RequestID = "frozen-preview"
+	tasks, design := input.Files["tasks.md"], input.Files["design.md"]
+	proof := func(body string) PlanStageFileProof {
+		return PlanStageFileProof{SHA256: hash(body), Size: len(body)}
+	}
+	stageInput := PlanStageInput{Bundle: PlanBundleInput{Project: input.Project, Change: "pending-stage"},
+		FileProofs: map[string]PlanStageFileProof{"tasks.md": proof(tasks), "design.md": proof(design)}, RequestID: "frozen-stage"}
+	stage, err := writer.StartPlanStage(ctx, owner, stageInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := PlanStageRef{Project: input.Project, Change: stageInput.Bundle.Change, StageID: stage.StageID}
+	upload := func(path, content string) PutPlanStageFileInput {
+		return PutPlanStageFileInput{PlanStageRef: ref, Path: path, ContentBase64: base64.StdEncoding.EncodeToString([]byte(content))}
+	}
+	file := upload("tasks.md", tasks)
+	if _, err := writer.PutPlanStageFile(ctx, owner, file); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := writer.PreviewPlanBundle(ctx, owner, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := ApplyPlanBundleInput{Project: input.Project, Change: input.Change, ImportID: preview.ImportID,
+		ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion}
+	pub := postPlanControl(t, writer, "/openspec/import/apply", apply, http.StatusOK, preview.ImportID)
+	schema := sqlite.NewSchema(peer.db, nil)
+	freeze, err := schema.ChangeCutover(ctx, "freeze", "open-spec-receipts", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before int
+	if err := peer.db.QueryRowContext(ctx, "SELECT count(*) FROM events").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	postPlanControl(t, peer, "/openspec/stages", stageInput, http.StatusOK, stage.StageID)
+	postPlanControl(t, peer, "/openspec/stages/files", file, http.StatusOK, hash(tasks))
+	postPlanControl(t, peer, "/openspec/import/preview", input, http.StatusOK, preview.ImportID)
+	if replay := postPlanControl(t, peer, "/openspec/import/apply", apply, http.StatusOK, preview.ImportID); replay != pub {
+		t.Fatal("frozen publication changed its HTTP response")
+	}
+	postPlanControl(t, peer, "/openspec/stages/files", upload("design.md", design), http.StatusConflict, "STORAGE_FROZEN")
+	postPlanControl(t, peer, "/openspec/stages/files", upload("tasks.md", design), http.StatusConflict, "CONFLICT")
+	stageInput.RequestID = "new-frozen-stage"
+	postPlanControl(t, peer, "/openspec/stages", stageInput, http.StatusConflict, "STORAGE_FROZEN")
+
+	var after int
+	current, err := schema.Cutover(ctx)
+	if err != nil || current.Phase != freeze.Phase || current.Epoch != freeze.Epoch {
+		t.Fatalf("a retry moved the SQLite cutover state: %+v %v", current, err)
+	}
+	if err := peer.db.QueryRowContext(ctx, "SELECT count(*) FROM events").Scan(&after); err != nil || before != after {
+		t.Fatalf("a frozen replay changed the event count: %d → %d (%v)", before, after, err)
 	}
 }

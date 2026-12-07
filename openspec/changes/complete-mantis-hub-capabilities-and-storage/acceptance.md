@@ -8727,3 +8727,11 @@ Hub 在写入冲突后通过只读快照核对当前权限、原请求 ID 和输
 修复后，写入冲突触发只读回执核对。原写入返回仍可见的首版。同键更改记忆内容或删除预期版本返回 `CONFLICT`。已删除版本的写入回执返回 `NOT_FOUND`，响应中无原内容。重放删除回执保留删除边界和后来重建的第二版。项目游标只计算真实写入。首次记忆写入仍按原事务往返执行，单元测试保留原事务命令计数与回滚断言。
 
 真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `92c7399ee1deaf62a92c2bf9514e213b150bedc0f9b562a3a0e21f4f4100da29`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。
+
+## MongoDB 工作区文件写锁下的回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS，两个独立连接池。另一连接持有租户写入记录和项目写锁时，基线的文件同步、冲突处理、固定版本和应用清理策略均无法在一秒内取回原回执，返回 `STORAGE_UNAVAILABLE`。
+
+写入冲突后，Hub 在只读快照核对当前 Owner、原请求和输入摘要。四类操作均取回原结果，同键改参返回 `CONFLICT`。新版文件头、原冲突决议和后来解除固定的状态保持。清理预览确认第二版后来达到清理条件。重放只取回原删除数量，首版保持已删除，第二版仍存在，最新文件仍为第三版。对账前后项目游标一致。
+
+真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `72a1d5fa15c4fd3ad06220b2ab1535b40f62fe975224b8bafec84d3c191b2c4d`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。

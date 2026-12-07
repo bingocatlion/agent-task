@@ -73,7 +73,7 @@ func (s *Store) memoryFileCommand(ctx context.Context, key storage.ProjectKey, t
 	apply func(context.Context, *projectState, string) (storage.MemoryFileSyncResult, error)) (storage.MemoryFileSyncResult, error) {
 	var zero storage.MemoryFileSyncResult
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutationWithReceipt(ctx, s, keyForProject(key), request, func(ctx context.Context, recoveryOnly bool) (storage.MemoryFileSyncResult, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(key), request, func(ctx context.Context, recoveryOnly bool) (storage.MemoryFileSyncResult, error) {
 		actor, p, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
 			return zero, err

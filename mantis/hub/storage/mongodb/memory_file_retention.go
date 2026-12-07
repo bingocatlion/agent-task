@@ -30,7 +30,7 @@ func (s *Store) PinRuntimeMemoryFileWithReceipt(ctx context.Context, key storage
 		return storage.MemoryFilePin{}, fault("VALIDATION", "Supply a supported file path and an exact version.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", func(ctx context.Context) (storage.MemoryFilePin, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context, _ bool) (storage.MemoryFilePin, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
 			return storage.MemoryFilePin{}, err
@@ -102,7 +102,10 @@ func (s *Store) RetainRuntimeMemoryFiles(ctx context.Context, key storage.Projec
 	if !in.Apply {
 		return runTransaction(ctx, s.db.Client(), "", retain)
 	}
-	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", retain)
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(key), in.RequestID,
+		func(ctx context.Context, _ bool) (storage.MemoryFileRetentionReport, error) {
+			return retain(ctx)
+		})
 }
 
 // validMemoryFileRetention enforces the portable batch and age limits.

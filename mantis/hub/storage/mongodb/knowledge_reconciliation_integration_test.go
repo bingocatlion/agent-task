@@ -220,6 +220,14 @@ func verifyMongoKnowledgeFilesReadback(t *testing.T, writer, peer *Store) {
 		}, func(prior storage.MemoryFileSyncResult) {
 			mongoWriteRecoveryFile(t, peer, key, mongoRecoveryFile(key, "file-next", "New workspace file.", prior.Head.Version))
 		})
+		verifyMongoFileReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFileSyncResult, error) {
+			replay := in
+			if changed {
+				replay.Body = "Different submitted file."
+				replay.Fingerprint = digestCredential("different-file-sync-input")
+			}
+			return peer.SyncRuntimeMemoryFile(ctx, key, reconciliationOwner, replay)
+		})
 		now, err := peer.ReadRuntimeMemoryFileHead(ctx, key, reconciliationOwner, in.MemoryFileRef)
 		if err != nil || got.Head.Version != 1 || now.Version != 2 || now.Digest != digestCredential("New workspace file.") {
 			t.Fatalf("readback modified the later file head: %v", err)
@@ -240,6 +248,14 @@ func verifyMongoKnowledgeFilesReadback(t *testing.T, writer, peer *Store) {
 			return s.ResolveRuntimeMemoryFileConflict(ctx, key, reconciliationOwner, in)
 		}, func(prior storage.MemoryFileSyncResult) {
 			mongoWriteRecoveryFile(t, peer, key, mongoRecoveryFile(key, "file-after-resolution", "Later editable file.", prior.Head.Version))
+		})
+		verifyMongoFileReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFileSyncResult, error) {
+			replay := in
+			if changed {
+				replay.ExpectedVersion++
+				replay.Fingerprint = digestCredential("different-file-resolution-input")
+			}
+			return peer.ResolveRuntimeMemoryFileConflict(ctx, key, reconciliationOwner, replay)
 		})
 		now, err := peer.ReadRuntimeMemoryFileConflict(ctx, key, reconciliationOwner, conflict.ConflictID)
 		if err != nil || got.State != "resolved" || got.Head.Version != 2 || now.ResolvedVersion != 2 ||
@@ -264,6 +280,13 @@ func verifyMongoKnowledgeFilesReadback(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoFileReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFilePin, error) {
+			replay := in
+			if changed {
+				replay.Pinned = new(false)
+			}
+			return peer.PinRuntimeMemoryFileWithReceipt(ctx, key, reconciliationOwner, replay)
+		})
 		id := memoryRevisionID{Memory: memoryKey(keyForProject(key), in.Address()), Version: in.Version}
 		count, err := peer.db.Collection(memoryFilePinCollection).CountDocuments(ctx, bson.M{"_id": id})
 		if err != nil || count != 0 || got.Pinned == nil || !*got.Pinned {
@@ -286,10 +309,29 @@ func verifyMongoKnowledgeFilesReadback(t *testing.T, writer, peer *Store) {
 		before := mongoPlanControlCursor(t, peer, key)
 		in := storage.MemoryFileRetentionInput{Project: key.Project, FileKeepVersions: 1, FileMaxAgeHours: 24, Limit: 1,
 			Apply: true, RequestID: "retention-first"}
+		later := id
+		later.Version = 2
 		got := recoverMongoWorkerResult(t, writer, peer, "file retention", func(s *Store) (storage.MemoryFileRetentionReport, error) {
 			return s.RetainRuntimeMemoryFiles(ctx, key, reconciliationOwner, in)
 		}, func(_ storage.MemoryFileRetentionReport) {
 			mongoWriteRecoveryFile(t, peer, key, mongoRecoveryFile(key, "file-after-retention", "New retained file.", 2))
+			aged, err := peer.db.Collection(memoryRevisionCollection).UpdateByID(ctx, later, update)
+			if err != nil || aged.ModifiedCount != 1 {
+				t.Fatalf("could not age the newly eligible revision: %v", err)
+			}
+		})
+		preview := in
+		preview.Apply = false
+		eligible, err := peer.RetainRuntimeMemoryFiles(ctx, key, reconciliationOwner, preview)
+		if err != nil || eligible.Applied || eligible.FileVersions != 1 {
+			t.Fatalf("preview must identify the newly eligible revision: %v", err)
+		}
+		verifyMongoFileReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFileRetentionReport, error) {
+			replay := in
+			if changed {
+				replay.Limit++
+			}
+			return peer.RetainRuntimeMemoryFiles(ctx, key, reconciliationOwner, replay)
 		})
 		now, err := peer.ReadRuntimeMemoryFileHead(ctx, key, reconciliationOwner, first.MemoryFileRef)
 		if err != nil || !got.Applied || got.FileVersions != 1 || now.Version != 3 {
@@ -299,8 +341,31 @@ func verifyMongoKnowledgeFilesReadback(t *testing.T, writer, peer *Store) {
 		if err != nil || count != 0 {
 			t.Fatalf("the original old version was not deleted: %v", err)
 		}
+		count, err = peer.db.Collection(memoryRevisionCollection).CountDocuments(ctx, bson.M{"_id": later})
+		if err != nil || count != 1 {
+			t.Fatalf("replaying retention removed a newly eligible revision: %v", err)
+		}
 		assertMongoWorkerEventDelta(t, peer, key, before, 2)
 	})
+}
+
+func verifyMongoFileReceiptWhileLocked[T any](t *testing.T, writer, peer *Store, key storage.ProjectKey, original T,
+	replay func(context.Context, bool) (T, error),
+) {
+	t.Helper()
+	before := mongoPlanControlCursor(t, peer, key)
+	func() {
+		defer lockMongoProjectMutation(t, writer, key)()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		got, err := replay(ctx, false)
+		if err != nil || !reflect.DeepEqual(got, original) {
+			t.Fatalf("project lock prevented replay of the original file receipt: %v", err)
+		}
+		_, err = replay(ctx, true)
+		assertClaimFault(t, err, "CONFLICT")
+	}()
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
 }
 
 func mongoRecoveryMemory(key storage.ProjectKey, name string) storage.RuntimeMemoryWrite {

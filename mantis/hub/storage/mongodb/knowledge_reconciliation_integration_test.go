@@ -4,6 +4,8 @@
 package mongodb
 
 import (
+	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -92,6 +94,19 @@ func verifyMongoKnowledgeReadback(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		func() {
+			defer lockMongoProjectMutation(t, writer, key)()
+			replayCtx, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			prior, err := peer.PutRuntimeDocument(replayCtx, key, reconciliationOwner, in)
+			if err != nil || !reflect.DeepEqual(prior, got) {
+				t.Fatalf("project lock prevented replay of the original document metadata: %v", err)
+			}
+			changed := in
+			changed.Content = []byte("Different document input.")
+			_, err = peer.PutRuntimeDocument(replayCtx, key, reconciliationOwner, changed)
+			assertClaimFault(t, err, "CONFLICT")
+		}()
 		now, err := peer.ReadRuntimePlanDocument(ctx, key, reconciliationOwner, in.DocumentRef)
 		if err != nil || got.Version != 1 || now.Version != 2 || string(now.Content) != "New project handbook." {
 			t.Fatalf("document recovery changed the newer revision: %v", err)

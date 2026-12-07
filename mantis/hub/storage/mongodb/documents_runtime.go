@@ -55,7 +55,7 @@ func (s *Store) PutRuntimeDocument(ctx context.Context, key storage.ProjectKey, 
 		in.MediaType = "application/octet-stream"
 	}
 	ctx = storage.WithDocumentCredentialOperation(ctx, in.DocumentRef, storage.CredentialDocumentWrite)
-	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", func(ctx context.Context) (storage.DocumentMeta, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context, _ bool) (storage.DocumentMeta, error) {
 		actor, project, err := s.fenceContentWriter(ctx, key, token)
 		if err != nil {
 			return zero, err

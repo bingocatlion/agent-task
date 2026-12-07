@@ -8363,3 +8363,11 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 首次队列提交后断开 HTTP 应答。重放时错误回执被拒绝，收到原回执后才推进中继游标。第二个执行平台实例接手过期发送租约。受控钉钉适配器只发送一次，Hub CLI 查到同一条投递的待处理、已发送和归档记录。
 
 `bash e2e/mantis/scylladb-team-atomicity.sh --notification-relay` 通过，测试主体 7.03 秒。已加入 GitHub Actions 通知中继矩阵。真实企业通道送达与跨主机故障域仍待验收。
+
+## MongoDB 冻结后的任务写入回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030、同机三成员 TLS，测试使用两个独立连接池。基线在租户冻结后重试已提交的批量建单，返回 `STORAGE_FROZEN`。共享回执处理改用只读快照核对当前授权、原请求坐标和输入摘要。OpenSpec 计划命令复用该处理。
+
+真库复验取回原批量建单的任务顺序及 Agent 编辑的原版本，并保留另一连接提交的后续版本。原键异参返回 `CONFLICT`，撤销的 Agent 凭证返回 `UNAUTHORIZED`，新请求继续返回 `STORAGE_FROZEN`。停写代次、入口版本、项目记录和事件游标在查询前后一致。
+
+`MANTIS_MONGO_RECONCILIATION_ONLY=1 node e2e/mantis/mongodb-tls-fault.mjs MONGOD HUB_BINARY` 通过。真库对账套件通过，之后强制终止原主节点并确认重新选主。切主后共享存储合同 7 项通过，0 失败，0 跳过。Mantis Go 全量测试、构建、`go vet` 和六项 OpenSpec 严格校验通过。

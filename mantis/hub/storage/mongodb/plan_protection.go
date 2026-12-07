@@ -4,7 +4,6 @@ package mongodb
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"mantis.local/mantis/hub/storage"
 )
@@ -29,21 +28,13 @@ func runPlanCommandWithRecovery[T any](ctx context.Context, store *Store, key st
 func runOwnerPlanCommandWithRecovery[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, requestID string,
 	apply func(context.Context, storage.RuntimeActor, projectState, bool) (T, error),
 ) (T, error) {
-	execute := func(ctx context.Context, replayOnly bool) (T, error) {
+	return runTenantMutationWithReceipt(ctx, store, keyForProject(key), requestID, func(ctx context.Context, replayOnly bool) (T, error) {
 		actor, project, err := store.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
 			var empty T
 			return empty, err
 		}
 		return apply(ctx, actor, project, replayOnly)
-	}
-	out, err := runTenantMutationWithReceipt(ctx, store, keyForProject(key), requestID, execute)
-	var frozen *storage.TaskClaimError
-	if requestID == "" || ctx.Err() != nil || !errors.As(err, &frozen) || frozen.Code != "STORAGE_FROZEN" {
-		return out, err
-	}
-	return readTenantMutationReceipt(ctx, store, out, err, frozen.Code, func(ctx context.Context) (T, error) {
-		return execute(ctx, true)
 	})
 }
 

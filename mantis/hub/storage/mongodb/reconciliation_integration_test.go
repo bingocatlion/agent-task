@@ -109,6 +109,9 @@ func TestMongoLiveReconciliation(t *testing.T) {
 	t.Run("task and worker write receipts survive commit reply loss", func(t *testing.T) {
 		verifyMongoWorkerWriteReceipts(t, writer, reader)
 	})
+	t.Run("frozen tenant replays only committed task writes", func(t *testing.T) {
+		verifyMongoFrozenTaskReceipts(t, writer, reader)
+	})
 
 	t.Run("lease and review receipts survive commit reply loss", func(t *testing.T) {
 		verifyMongoLeaseReviewReceipts(t, writer, reader)

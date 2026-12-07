@@ -115,7 +115,8 @@ func runTenantMutation[T any](ctx context.Context, s *Store, scope projectID, re
 
 var errMutationReceiptUnconfirmed = errors.New("the original MongoDB mutation receipt could not be confirmed")
 
-// runTenantMutationWithReceipt gives an uncertain keyed commit a fresh snapshot.
+// runTenantMutationWithReceipt uses a fresh snapshot for uncertain keyed commits
+// and replays blocked by the cutover fence.
 // The recovery callback must only recheck authority and read committed evidence.
 func runTenantMutationWithReceipt[T any](ctx context.Context, s *Store, scope projectID, requestID string,
 	apply func(context.Context, bool) (T, error),
@@ -132,17 +133,13 @@ func runTenantMutationWithReceipt[T any](ctx context.Context, s *Store, scope pr
 func recoverTenantMutationReceipt[T any](ctx context.Context, s *Store, requestID string, out T, err error,
 	readback func(context.Context) (T, error),
 ) (T, error) {
-	var uncertain *storage.TaskClaimError
-	if requestID == "" || !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+	var rejectedWrite *storage.TaskClaimError
+	if requestID == "" || ctx.Err() != nil || !errors.As(err, &rejectedWrite) {
 		return out, err
 	}
-	return readTenantMutationReceipt(ctx, s, out, err, uncertain.Code, readback)
-}
-
-// readTenantMutationReceipt uses the existing committed evidence without acquiring a write fence.
-func readTenantMutationReceipt[T any](ctx context.Context, s *Store, out T, err error, originalCode string,
-	readback func(context.Context) (T, error),
-) (T, error) {
+	if rejectedWrite.Code != "COMMIT_UNKNOWN" && rejectedWrite.Code != "STORAGE_FROZEN" {
+		return out, err
+	}
 	snapshot := context.WithValue(ctx, mongoReceiptRecovery{}, true)
 	recovered, readErr := runTransaction(snapshot, s.db.Client(), "", readback)
 	if readErr == nil {
@@ -154,7 +151,7 @@ func readTenantMutationReceipt[T any](ctx context.Context, s *Store, out T, err 
 		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
 			return out, rejected
 		case "LEASE_LOST", "NOT_FOUND":
-			if originalCode == "COMMIT_UNKNOWN" {
+			if rejectedWrite.Code == "COMMIT_UNKNOWN" {
 				return out, rejected
 			}
 		}

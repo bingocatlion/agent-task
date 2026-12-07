@@ -11,6 +11,93 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
+func verifyMongoFrozenTaskReceipts(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	project := storage.ProjectKey{Tenant: "frozen-task-receipts", Project: "tasks"}
+	if err := writer.BootstrapRuntimeOwner(ctx, project.Tenant, reconciliationOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.CreateRuntimeProject(ctx, project, reconciliationOwner, "done"); err != nil {
+		t.Fatal(err)
+	}
+	batch := reconciliationBatch(project, "original-frozen-batch", reconciliationOwner, "First", "Second")
+	fingerprintReconciliationBatch(t, &batch)
+	created, err := writer.CreateRuntimeTasks(ctx, batch)
+	if err != nil || len(created) != 2 {
+		t.Fatalf("failed to prepare the original batch: %d tasks (%v)", len(created), err)
+	}
+	worker := createReconciliationAgent(t, writer, project, "receipt-worker")
+	revoked := createReconciliationAgent(t, writer, project, "receipt-revoked")
+	edit := func(task storage.RuntimeTask, credential, request, title string) storage.RuntimeTaskUpdate {
+		access := storage.TaskAccess{ProjectKey: project, TaskID: task.ID, Credential: credential}
+		return storage.RuntimeTaskUpdate{
+			RuntimeTaskEdit: mongoWriteEdit(access, task.Version, request), Title: &title,
+		}
+	}
+	first := edit(created[0], worker, "first-edit", "First revision")
+	original, err := writer.UpdateRuntimeTask(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later, err := peer.UpdateRuntimeTask(ctx, edit(original, worker, "later-edit", "Later revision"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedEdit := edit(created[1], revoked, "revoked-edit", "Revoked worker revision")
+	if _, err := writer.UpdateRuntimeTask(ctx, revokedEdit); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.RevokeRuntimeAgent(ctx, project.Tenant, reconciliationOwner, "receipt-revoked"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.BeginTenantWriteFreeze(ctx, project.Tenant, reconciliationOwner, "freeze-task-receipts", 1); err != nil {
+		t.Fatal(err)
+	}
+	scope := keyForProject(project)
+	laneID := tenantWriteLane(scope)
+	before, found, err := peer.readTenantWriteLane(ctx, laneID)
+	if err != nil || !found || before.Phase != tenantWriteFrozen {
+		t.Fatalf("expected frozen project lane: %+v (%v)", before, err)
+	}
+	projects := peer.db.Collection(projectCollection)
+	filter := bson.D{{Key: "_id", Value: scope}}
+	projectBefore, err := projects.FindOne(ctx, filter).Raw()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := mongoPlanControlCursor(t, peer, project)
+	batchReplay, err := peer.CreateRuntimeTasks(ctx, batch)
+	if err != nil || !reflect.DeepEqual(batchReplay, created) {
+		t.Fatalf("frozen batch did not return the original ordered response: %v", err)
+	}
+	replay, err := peer.UpdateRuntimeTask(ctx, first)
+	if err != nil || !reflect.DeepEqual(replay, original) {
+		t.Fatalf("frozen edit did not return the original response: %v", err)
+	}
+	conflict := first
+	conflict.InputSHA256 = digestCredential("different-edit")
+	_, err = peer.UpdateRuntimeTask(ctx, conflict)
+	assertClaimFault(t, err, "CONFLICT")
+	_, err = peer.UpdateRuntimeTask(ctx, edit(later, worker, "new-edit", "Must not commit"))
+	assertClaimFault(t, err, "STORAGE_FROZEN")
+	_, err = peer.UpdateRuntimeTask(ctx, revokedEdit)
+	assertClaimFault(t, err, "UNAUTHORIZED")
+	current, err := peer.ReadRuntimeTask(ctx, first.TaskAccess)
+	if err != nil || current.Title != later.Title || current.Version != later.Version {
+		t.Fatalf("replay altered the later revision: %q (%v)", current.Title, err)
+	}
+	after, found, err := peer.readTenantWriteLane(ctx, laneID)
+	if err != nil || !found || before != after {
+		t.Fatalf("replay changed frozen admission: %+v (%v)", after, err)
+	}
+	projectAfter, err := projects.FindOne(ctx, filter).Raw()
+	if err != nil || !reflect.DeepEqual(projectBefore, projectAfter) {
+		t.Fatalf("replay wrote the frozen project document: %v", err)
+	}
+	assertMongoWorkerEventDelta(t, peer, project, cursor, 0)
+}
+
 func verifyMongoWorkerWriteReceipts(t *testing.T, writer, peer *Store) {
 	t.Helper()
 	t.Run("batch creation keeps the original ordered result", func(t *testing.T) {

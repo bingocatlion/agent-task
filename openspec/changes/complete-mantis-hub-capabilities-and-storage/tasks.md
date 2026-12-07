@@ -44,6 +44,7 @@
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
+  - MongoDB 将冻结后的原回执查询接入共享对账。真库验证两连接池可重放批量建单及 Agent 编辑，保留后续任务版本并拒绝异参、撤销凭证和新写入。见 [MongoDB 冻结后的任务写入回执](acceptance.md#mongodb-冻结后的任务写入回执)。
   - SQLite 冻结后通过 HTTP 查回原 OpenSpec 暂存、上传、预览与发布。ScyllaDB 三成员真库在发布应答丢失后先完成证据对账，再冻结并重放原结果。两种引擎均拒绝新写入及异参。见 [SQLite 与 ScyllaDB 冻结后的 OpenSpec 回执复验](acceptance.md#sqlite-与-scylladb-冻结后的-openspec-回执复验)。
   - PostgreSQL 源库回迁冻结后，原 OpenSpec 暂存、上传、预览与发布可通过当前 Owner 授权重放。缺失及新写入、异参和无效凭证被拒绝。带保护内容继续完成 SQLite 独占接写。见 [PostgreSQL 回迁冻结后的 OpenSpec 回执复验](acceptance.md#postgresql-回迁冻结后的-openspec-回执复验)。
   - MongoDB 租户冻结后，Owner 可以按原请求取回已经提交的暂存、文件、预览和发布；新写入继续被停写，异参及非 Owner 调用被拒绝。见 [MongoDB 冻结后的 OpenSpec 回执复验](acceptance.md#mongodb-冻结后的-openspec-回执复验)。

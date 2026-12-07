@@ -3,6 +3,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
@@ -10,11 +11,10 @@ import (
 
 func (s *Schema) SnapshotRuntimeProject(ctx context.Context, key storage.ProjectKey, token string) (storage.RuntimeProjectSnapshot, error) {
 	var out storage.RuntimeProjectSnapshot
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		// The shared project lock holds the event cursor, tasks and dependencies
-		// at one committed version while the snapshot is assembled.
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		// The cursor, tasks and dependencies share one committed MVCC snapshot.
 		var err error
-		out.Cursor, err = runtimeReadAccess(ctx, tx, key, token)
+		out.Cursor, err = readProjectSnapshotCursor(ctx, tx, key, token)
 		if err != nil {
 			return err
 		}
@@ -25,6 +25,19 @@ func (s *Schema) SnapshotRuntimeProject(ctx context.Context, key storage.Project
 		return loadRuntimeProjectDependencies(ctx, tx, key, out.Tasks)
 	})
 	return out, err
+}
+
+func readProjectSnapshotCursor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) (int64, error) {
+	if err := authorizeProjectSnapshot(ctx, tx, key, token); err != nil {
+		return 0, err
+	}
+	var cursor int64
+	err := tx.QueryRow(ctx, `SELECT event_cursor FROM mantis.projects WHERE tenant_id=$1 AND id=$2`,
+		key.Tenant, key.Project).Scan(&cursor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, claimFault("NOT_FOUND", "Project not found.")
+	}
+	return cursor, err
 }
 
 func loadRuntimeProjectDependencies(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, tasks []storage.RuntimeTask) error {
@@ -60,8 +73,8 @@ func (s *Schema) ReadRuntimeProjectEvents(ctx context.Context, key storage.Proje
 		return storage.RuntimeProjectEventPage{}, claimFault("VALIDATION", "Invalid event cursor.")
 	}
 	var page storage.RuntimeProjectEventPage
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		head, err := runtimeReadAccess(ctx, tx, key, token)
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		head, err := readProjectSnapshotCursor(ctx, tx, key, token)
 		if err != nil {
 			return err
 		}

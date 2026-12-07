@@ -8402,6 +8402,8 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 
 本机 ScyllaDB 2025.1.17、CQL 004 使用同机三个机架和两个独立 Hub 进程，运行 `bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract`，7 项通过，0 失败，0 跳过。使用本地测试标识演练容器内的 GitHub CI 元数据传递及核验。报告门禁的 11 项回归通过，含三成员报告缺失、探测不符和 CI 来源不符。
 
+`1ecb1211` 的 GitHub 托管三成员作业已通过。下载真实报告后以同一提交及运行 ID 核验，7 项通过、0 失败、0 跳过。 [托管作业](https://github.com/bingocatlion/agent-task/actions/runs/47807737285/job/146589922912)
+
 该证据覆盖同机三成员功能合同。跨主机故障域与团队容量门槛继续验收。
 
 ## MongoDB 指定领单查询容量对照
@@ -8416,3 +8418,11 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 | 基线 B | 57.8 | 112.8 | 137.9 | 994 |
 
 候选 A 期间磁盘低于 5 GiB，清理了闲置 Go 构建缓存。B 组两轮均在清理后执行。两组混合写入和指定领单 p95 都上升，撤回候选实现。50 ms 写入门槛与跨主机验收仍开放。复验使用 `MANTIS_MONGO_CAPACITY_REPORT` 和 `e2e/mantis/mongodb-tls-fault.mjs`，每轮报告记录实际构建摘要、切主证据及四项操作的延迟。
+
+## PostgreSQL 项目看板写锁复验
+
+2026-12-07（北京时间）。PostgreSQL 16.15、SQL 058、TLS，使用两个独立连接池。基线在写事务持有项目行写锁时读取看板项目快照，一秒内超时。项目快照、任务列表和项目事件页改用可重复读快照，并复用单条凭证和授权检查。
+
+真库夹具在写事务内同时修改任务标题、前置任务完成状态及项目事件游标。写锁持有期间，三个读取入口均返回上一版已提交状态。写事务提交后，重读可见新标题、已满足的依赖和新增事件，游标仅推进一次。撤销的读者凭证返回 `UNAUTHORIZED`。定向子用例通过，测试主体 0.01 秒。
+
+复验使用 `bash e2e/mantis/postgres-schema.sh --go-only` 的 PostgreSQL TLS 竞态套件。Mantis Go 全量测试、构建、`go vet` 和 OpenSpec 严格校验通过。团队跨主机和 50 ms 混合写入门槛继续验收。

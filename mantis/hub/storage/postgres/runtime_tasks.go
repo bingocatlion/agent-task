@@ -86,7 +86,7 @@ func (s *Schema) ReadRuntimeTask(ctx context.Context, in storage.TaskAccess) (st
 	// The task, notes and dependencies share an MVCC snapshot. Keep the
 	// credential/grant locks, without waiting on the project's writer lock.
 	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
-		if err := authorizeTaskReadSnapshot(ctx, tx, in); err != nil {
+		if err := authorizeProjectSnapshot(ctx, tx, in.ProjectKey, in.Credential); err != nil {
 			return err
 		}
 		var err error
@@ -99,9 +99,9 @@ func (s *Schema) ReadRuntimeTask(ctx context.Context, in storage.TaskAccess) (st
 	return out, nil
 }
 
-// The credential and grant are locked in order in the task's repeatable-read
+// The credential and grant are locked in order in the repeatable-read
 // snapshot. Check the clock after waiting for both locks.
-const taskReadAuthorizationSQL = `WITH task_read_credential(id,expires_at,channel,project_id,permission_policy,is_owner) AS MATERIALIZED (
+const projectSnapshotAuthorizationSQL = `WITH task_read_credential(id,expires_at,channel,project_id,permission_policy,is_owner) AS MATERIALIZED (
 	SELECT ` + lockedAgentCredentialColumns + `,EXISTS (
 		SELECT 1 FROM mantis.runtime_owners o
 		WHERE (o.tenant_id,o.agent_id,o.token_id)=(t.tenant_id,t.agent_id,t.token_id)
@@ -115,10 +115,10 @@ const taskReadAuthorizationSQL = `WITH task_read_credential(id,expires_at,channe
 )
 SELECT project_id,channel,permission_policy,is_owner,has_grant,expires_at>clock_timestamp() FROM reader`
 
-func authorizeTaskReadSnapshot(ctx context.Context, tx pgx.Tx, in storage.TaskAccess) error {
+func authorizeProjectSnapshot(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) error {
 	var project, channel, policy string
 	var owner, hasGrant, active bool
-	err := tx.QueryRow(ctx, taskReadAuthorizationSQL, in.Tenant, credentialDigest(in.Credential)).
+	err := tx.QueryRow(ctx, projectSnapshotAuthorizationSQL, key.Tenant, credentialDigest(token)).
 		Scan(&project, &channel, &policy, &owner, &hasGrant, &active)
 	if err := checkLockedAgentCredential(ctx, err, channel, policy, project, false); err != nil {
 		return err
@@ -126,7 +126,7 @@ func authorizeTaskReadSnapshot(ctx context.Context, tx pgx.Tx, in storage.TaskAc
 	if !owner && !hasGrant {
 		return claimFault("UNAUTHORIZED", "An active project grant is required.")
 	}
-	if !owner && project != in.Project {
+	if !owner && project != key.Project {
 		return claimFault("FORBIDDEN", "Project access denied.")
 	}
 	if !active {
@@ -207,8 +207,8 @@ const runtimeDependencySource = ` FROM mantis.task_dependencies d
 
 func (s *Schema) ListRuntimeTasks(ctx context.Context, key storage.ProjectKey, token, change string) ([]storage.RuntimeTask, error) {
 	var out []storage.RuntimeTask
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := runtimeReadAccess(ctx, tx, key, token); err != nil {
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		if _, err := readProjectSnapshotCursor(ctx, tx, key, token); err != nil {
 			return err
 		}
 		var err error

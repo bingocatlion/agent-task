@@ -19,6 +19,82 @@ func verifyPostgresTaskCreationReadback(t *testing.T, writer, peer *Schema) {
 	if err := writer.BootstrapRuntimeOwner(t.Context(), taskCreationTenant, taskCreationOwner); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("project reads use one committed snapshot while a writer holds the cursor", func(t *testing.T) {
+		ctx := t.Context()
+		key := postgresTaskCreationProject(t, writer, "project-snapshot")
+		in := postgresTaskCreationInput(t, key, taskCreationOwner, "snapshot-seed",
+			storage.RuntimeTaskDraft{Ref: "task", Title: "First committed task", DependsRefs: []string{"before"}},
+			storage.RuntimeTaskDraft{Ref: "before", Title: "Preparation"})
+		tasks, err := writer.CreateRuntimeTasks(ctx, in)
+		if err != nil || len(tasks) != 2 {
+			t.Fatalf("create fixture tasks: %v", err)
+		}
+		const readerToken = "postgres-fixture-project-snapshot-reader"
+		const readerID = "snapshot-reader"
+		if _, _, err := writer.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{
+			ProjectKey: key, OwnerCredential: taskCreationOwner, ID: readerID, Credential: readerToken,
+			Name: "Snapshot reader", Scope: "read",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		before, err := peer.SnapshotRuntimeProject(ctx, key, readerToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := writer.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		_, now, err := lockTaskProject(ctx, tx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const updated = "Title committed later"
+		if _, err := tx.Exec(ctx, `UPDATE mantis.tasks SET title=$4,version=version+1
+			WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, key.Tenant, key.Project, tasks[0].ID, updated); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE mantis.tasks SET status='done',version=version+1
+			WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, key.Tenant, key.Project, tasks[1].ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := appendTaskEvent(ctx, tx, key, tasks[0].ID, "owner", "task_updated", "todo", now); err != nil {
+			t.Fatal(err)
+		}
+		deadline, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		old, err := peer.SnapshotRuntimeProject(deadline, key, readerToken)
+		if err != nil || old.Cursor != before.Cursor || len(old.Tasks) != 2 || old.Tasks[0].Title != tasks[0].Title ||
+			len(old.Tasks[0].Dependencies) != 1 || old.Tasks[0].Dependencies[0].Satisfied {
+			t.Fatalf("snapshot waited for the writer or exposed an uncommitted revision: %v", err)
+		}
+		list, err := peer.ListRuntimeTasks(deadline, key, readerToken, "")
+		if err != nil || len(list) != 2 || list[0].Title != tasks[0].Title {
+			t.Fatalf("list waited for the writer or exposed an uncommitted task: %v", err)
+		}
+		page, err := peer.ReadRuntimeProjectEvents(deadline, key, readerToken, before.Cursor, true)
+		if err != nil || len(page.Items) != 0 || page.Next != before.Cursor {
+			t.Fatalf("event page waited for the writer or exposed the uncommitted cursor: %+v (%v)", page, err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		current, err := peer.SnapshotRuntimeProject(ctx, key, readerToken)
+		if err != nil || current.Cursor != before.Cursor+1 || len(current.Tasks) != 2 || current.Tasks[0].Title != updated ||
+			len(current.Tasks[0].Dependencies) != 1 || !current.Tasks[0].Dependencies[0].Satisfied {
+			t.Fatalf("committed snapshot did not advance task, dependency and cursor together: %v", err)
+		}
+		page, err = peer.ReadRuntimeProjectEvents(ctx, key, readerToken, before.Cursor, true)
+		if err != nil || len(page.Items) != 1 || page.Items[0].TaskID != tasks[0].ID || page.Next != current.Cursor {
+			t.Fatalf("event page did not advance with the committed snapshot: %+v (%v)", page, err)
+		}
+		if err := writer.RevokeRuntimeAgent(ctx, key.Tenant, taskCreationOwner, readerID); err != nil {
+			t.Fatal(err)
+		}
+		_, err = peer.SnapshotRuntimeProject(ctx, key, readerToken)
+		assertPostgresReviewFault(t, err, "UNAUTHORIZED")
+	})
 	t.Run("batch recovers original order and dependencies after a peer edit", func(t *testing.T) {
 		ctx := t.Context()
 		key := postgresTaskCreationProject(t, writer, "batch")

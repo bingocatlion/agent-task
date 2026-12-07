@@ -11,25 +11,25 @@ import (
 
 // Reap is used by the trusted Hub recovery worker. Agent requests go through Claim.
 func (p *taskStore) Reap(ctx context.Context, key storage.ProjectKey, limit int) (int, error) {
+	return p.reapOn(ctx, p.pool, key, limit)
+}
+
+func (p *taskStore) reapOn(ctx context.Context, writer transactionStarter, key storage.ProjectKey, limit int) (int, error) {
 	if !validProjectKey(key) || limit < 1 || limit > maxReapBatch {
 		return 0, claimFault("VALIDATION", "Recovery requires a valid project and a batch size between 1 and 64.")
 	}
-	var released int
-	err := taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
+	released, err := runExpiryBatch(ctx, p.pool, writer, key, func(tx pgx.Tx, batch string) (int64, error) {
 		_, at, err := lockTaskProject(ctx, tx, key)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		released, err = reapLeases(ctx, tx, key, "", at, limit)
-		return err
+		count, err := reapLeases(ctx, tx, key, "", at, limit, batch)
+		return int64(count), err
 	})
-	if err != nil {
-		return 0, err
-	}
-	return released, nil
+	return int(released), err
 }
 
-func reapLeases(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, task string, now time.Time, limit int) (int, error) {
+func reapLeases(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, task string, now time.Time, limit int, batch string) (int, error) {
 	rows, err := tx.Query(ctx, `SELECT t.id,t.attempt FROM mantis.tasks t
 		WHERE t.tenant_id=$1 AND t.project_id=$2 AND t.status='doing' AND t.lease_until<=$3
 		AND ($4='' OR t.id=$4) AND `+noOccupation+`
@@ -56,7 +56,8 @@ func reapLeases(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, task str
 		if err != nil {
 			return 0, err
 		}
-		cursor, err := appendTaskEvent(ctx, tx, key, lease.ID, "system", "lease_expired", status, now)
+		cursor, err := appendExpiryEvent(ctx, tx, key, lease.ID, "system", "lease_expired", status, now, batch)
+		batch = ""
 		if err != nil {
 			return 0, err
 		}

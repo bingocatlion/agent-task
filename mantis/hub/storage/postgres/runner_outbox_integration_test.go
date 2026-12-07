@@ -150,7 +150,8 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 		!slices.Equal(prior.History, terminalSchema.History[:legacyRuleReceiptVersion]) {
 		t.Fatal("The terminal evidence migration changed the history through SQL 055")
 	}
-	current, err := a.Migrate(ctx)
+	previous.scripts = a.scripts[:runnerProgressObservationVersion]
+	current, err := previous.Migrate(ctx)
 	check(err)
 	if current.Version != runnerProgressObservationVersion || len(current.Recorded) != 1 ||
 		!slices.Equal(terminalSchema.History, current.History[:runnerTerminalEvidenceVersion]) {
@@ -174,9 +175,35 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	_, err = a.pool.Exec(ctx, `ALTER TABLE mantis.runner_dispatch_outbox DROP CONSTRAINT runner_progress_observation_size,
 		ADD CONSTRAINT runner_progress_observation_size CHECK (octet_length(progress_observation_id) = 32)`)
 	check(err)
+	eventDigest := func() mongoReturnRelationDigest {
+		t.Helper()
+		tx, err := a.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+		check(err)
+		defer func() { check(tx.Rollback(ctx)) }()
+		digest, err := fingerprintMongoReturnRelation(ctx, tx, "project_events", false)
+		check(err)
+		return digest
+	}
+	priorEvents := eventDigest()
+	latestSchema, err := a.Migrate(ctx)
+	check(err)
+	if latestSchema.Version != latestSchemaVersion || !slices.Equal(current.History, latestSchema.History[:runnerProgressObservationVersion]) {
+		t.Fatal("The upgrade changed the history through SQL 057")
+	}
+	if eventDigest() != priorEvents {
+		t.Fatal("SQL 058 changed the PostgreSQL-to-MongoDB project event fingerprint")
+	}
+	_, err = a.pool.Exec(ctx, `DROP INDEX mantis.project_events_expiry_batch`)
+	check(err)
+	if _, err := b.Audit(ctx); err == nil || !strings.Contains(err.Error(), "expiry batch witness differs from the migration catalog") {
+		t.Fatalf("audit accepted an incomplete expiry witness index: %v", err)
+	}
+	_, err = a.pool.Exec(ctx, `CREATE UNIQUE INDEX project_events_expiry_batch ON mantis.project_events(tenant_id,project_id,expiry_batch)
+		WHERE expiry_batch IS NOT NULL`)
+	check(err)
 	audited, err := b.Audit(ctx)
 	check(err)
-	if !slices.Equal(audited.History, current.History) {
+	if !slices.Equal(audited.History, latestSchema.History) {
 		t.Fatal("The migration audit changed the ledger")
 	}
 	put, err := a.RunnerDispatches().PutRunnerBinding(ctx, key, owner, storage.DispatchBinding{Project: key.Project,

@@ -82,7 +82,8 @@ const (
 	legacyRuleReceiptVersion          = 55
 	runnerTerminalEvidenceVersion     = 56
 	runnerProgressObservationVersion  = 57
-	latestSchemaVersion               = runnerProgressObservationVersion
+	expiryBatchVersion                = 58
+	latestSchemaVersion               = expiryBatchVersion
 )
 
 type Options struct {
@@ -405,6 +406,8 @@ func (s *Schema) applyTransactionalMigration(ctx context.Context, conn *pgx.Conn
 			check = checkRunnerTerminalEvidence
 		case runnerProgressObservationVersion:
 			check = checkRunnerProgressObservation
+		case expiryBatchVersion:
+			check = checkExpiryBatchCatalog
 		case cutoverNoteReceiptsVersion, cutoverCheckpointReceiptsVersion, cutoverHeartbeatReceiptsVersion:
 			check = func(ctx context.Context, db catalog) error { return checkCutoverTaskReceiptKinds(ctx, db, version) }
 		}

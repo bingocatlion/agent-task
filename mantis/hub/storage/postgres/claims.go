@@ -353,7 +353,7 @@ const pointClaimCandidateSQL = claimCandidateSQL + taskPointPredicate + claimEli
 
 func selectClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, policy string, now time.Time) (*storage.TaskLease, error) {
 	if cmd.TaskID == "" {
-		if _, err := reapLeases(ctx, tx, cmd.ProjectKey, "", now, maxReapBatch); err != nil {
+		if _, err := reapLeases(ctx, tx, cmd.ProjectKey, "", now, maxReapBatch, ""); err != nil {
 			return nil, err
 		}
 		query := claimCandidateSQL + `t.tenant_id=$1 AND t.project_id=$2 AND $3::text=''` + claimEligibilitySQL + `
@@ -375,7 +375,7 @@ func selectClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, a
 func reapAndClaimPointTask(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, policy string, now time.Time) (*storage.TaskLease, error) {
 	// A locked eligible point task is already todo. Only an unavailable point
 	// task needs an expiration check and can become eligible because of reaping.
-	released, err := reapLeases(ctx, tx, cmd.ProjectKey, cmd.TaskID, now, 1)
+	released, err := reapLeases(ctx, tx, cmd.ProjectKey, cmd.TaskID, now, 1, "")
 	if err != nil {
 		return nil, err
 	}

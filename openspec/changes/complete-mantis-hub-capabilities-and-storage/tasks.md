@@ -185,6 +185,7 @@
   - MongoDB 和 ScyllaDB 迁入 PostgreSQL 的暂存可在应答丢失后，只读核对原目标、归档坐标、复制统计和待转换清单。对端已激活时保留 `COMMIT_UNKNOWN`，拒绝发出过时的暂存回执。见 [PostgreSQL 正向暂存断连复验](acceptance.md#postgresql-正向暂存断连复验)。
   - PostgreSQL 回迁 MongoDB 的目标接写在提交应答丢失后，从原目标多数派回读接写回执。核对物理目标、原封存证明和写代次。提交前中断保留停写和不确定状态。见 [MongoDB 回迁接写断连复验](acceptance.md#mongodb-回迁接写断连复验)。
   - SQLite 后台租约回收和注册过期通过 SQL 060 的内部事件标记回读原批次。已提交应答丢失时核对原计数，同一动作由另一连接完成时仍保留原结果未知。见 [SQLite 后台过期批次断连复验](acceptance.md#sqlite-后台过期批次断连复验)。
+  - PostgreSQL 后台租约回收和注册过期使用 SQL 058 的原批次事件标记。真库覆盖应答丢失、并发接手、取消和 SQL 057 冻结源升级后保持摘要。见 [PostgreSQL 后台过期批次断连复验](acceptance.md#postgresql-后台过期批次断连复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
   - MongoDB 清单对账复验停写栅栏及项目文档原字节不变。保留其他待回写项。提交及冲突事件分别只记录一次。见 [MongoDB 停写后的清单回执](acceptance.md#mongodb-停写后的清单回执)。

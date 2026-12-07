@@ -3875,13 +3875,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     })
     if (previous) {
       const oldStatus = run(['db-status', '-driver', 'postgres'], config, previous)
-      assert.ok([52, 53, 54, 55, 56].includes(oldStatus.version))
+      assert.ok([52, 53, 54, 55, 56, 57].includes(oldStatus.version))
       assert.equal(oldStatus.version, original.schema_version)
       call(['init', '-driver', 'postgres'])
       const upgraded = run(['db-status', '-driver', 'postgres'])
       assert.equal(upgraded.version, expectedPostgresVersion)
       assert.deepEqual(upgraded.history.slice(0, oldStatus.version), oldStatus.history)
-      const verifySource = oldStatus.version === 56 ? [...inspect, '-expected-sha256', original.source_sha256] : inspect
+      const verifySource = oldStatus.version >= 56 ? [...inspect, '-expected-sha256', original.source_sha256] : inspect
       assert.deepEqual(run(verifySource), {...original, schema_version: expectedPostgresVersion})
       for (const [index, target] of targets.entries()) {
         assert.equal(readyReports[index].schema_version, oldStatus.version === 52 ? 29 : 30)

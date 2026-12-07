@@ -239,7 +239,7 @@ func mongoReturnFingerprintMetadata(report storage.MongoReturnSource) storage.Mo
 	switch report.SchemaVersion {
 	case mongoReturnSealVersion:
 		report.SchemaVersion = mongoReturnFreezeVersion
-	case runnerProgressObservationVersion:
+	case runnerProgressObservationVersion, expiryBatchVersion:
 		report.SchemaVersion = runnerTerminalEvidenceVersion
 	}
 	return report
@@ -249,7 +249,11 @@ func fingerprintMongoReturnRelation(ctx context.Context, tx pgx.Tx, name string,
 	summary := mongoReturnRelationDigest{Name: name}
 	relation := pgx.Identifier{"mantis", name}.Sanitize()
 	record := `to_jsonb(source_row)`
-	if omitRunnerEvidence {
+	switch {
+	case name == "project_events":
+		// Expiry markers confirm in-flight workers and do not change exported project history.
+		record = `(to_jsonb(source_row) - 'expiry_batch')`
+	case omitRunnerEvidence:
 		record = `(to_jsonb(source_row) - 'result_evidence_sha256')`
 	}
 	rows, err := tx.Query(ctx, `SELECT `+record+`::text COLLATE "C" FROM `+relation+` AS source_row ORDER BY 1`)

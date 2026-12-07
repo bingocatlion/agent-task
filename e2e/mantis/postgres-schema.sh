@@ -127,7 +127,7 @@ if [ -n "${MANTIS_CAPACITY_REPORT:-}" ]; then
   exit
 fi
 run_go_integration() (
-  for database in mantis_test_contract mantis_test_cutover_receipts mantis_test_claim mantis_test_lease mantis_test_review mantis_test_runner mantis_test_authorization mantis_test_graph_retention mantis_test_note_cutover mantis_test_task_write mantis_test_scylla_stage mantis_test_scylla_archive mantis_test_scylla_recovery mantis_test_scylla_provenance \
+  for database in mantis_test_contract mantis_test_cutover_receipts mantis_test_claim mantis_test_lease mantis_test_review mantis_test_runner mantis_test_authorization mantis_test_graph_retention mantis_test_note_cutover mantis_test_task_write mantis_test_expiry mantis_test_scylla_stage mantis_test_scylla_archive mantis_test_scylla_recovery mantis_test_scylla_provenance \
     mantis_test_forward_mongodb mantis_test_forward_scylladb mantis_test_mongo_return_receipts mantis_test_stage_mongodb mantis_test_stage_scylladb; do
     createdb -h "$work/socket" -p "$port" -U mantis_fixture "$database"
   done
@@ -140,6 +140,7 @@ run_go_integration() (
     MANTIS_POSTGRES_LEASE_TEST_DSN="$(url mantis_test_lease)" \
     MANTIS_POSTGRES_REVIEW_TEST_DSN="$(url mantis_test_review)" \
     MANTIS_POSTGRES_TASK_WRITE_TEST_DSN="$(url mantis_test_task_write)" \
+    MANTIS_POSTGRES_EXPIRY_TEST_DSN="$(url mantis_test_expiry)" \
     MANTIS_POSTGRES_RUNNER_TEST_DSN="$(url mantis_test_runner)" \
     MANTIS_POSTGRES_CUTOVER_RECEIPTS_TEST_DSN="$(url mantis_test_cutover_receipts)" \
     MANTIS_POSTGRES_FORWARD_MONGODB_TEST_DSN="$(url mantis_test_forward_mongodb)" \

@@ -462,6 +462,10 @@ func appendRegistrationEvent(ctx context.Context, tx pgx.Tx, key storage.Project
 
 // ExpireRuntimeRegistrations closes one bounded batch for the oldest pending project.
 func (s *Schema) ExpireRuntimeRegistrations(ctx context.Context, tenant string) (int64, error) {
+	return s.expireRuntimeRegistrationsOn(ctx, s.pool, tenant)
+}
+
+func (s *Schema) expireRuntimeRegistrationsOn(ctx context.Context, writer transactionStarter, tenant string) (int64, error) {
 	key := storage.ProjectKey{Tenant: tenant}
 	err := s.pool.QueryRow(ctx, `SELECT project_id FROM mantis.agent_registrations
 		WHERE tenant_id=$1 AND state IN ('pending','approved') AND expires_at<=clock_timestamp()
@@ -472,11 +476,10 @@ func (s *Schema) ExpireRuntimeRegistrations(ctx context.Context, tenant string) 
 	if err != nil {
 		return 0, err
 	}
-	var count int64
-	err = taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	return runExpiryBatch(ctx, s.pool, writer, key, func(tx pgx.Tx, batch string) (int64, error) {
 		_, now, err := lockTaskProject(ctx, tx, key)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		rows, err := tx.Query(ctx, `UPDATE mantis.agent_registrations SET state='expired',updated_at=$3
 			WHERE tenant_id=$1 AND project_id=$2 AND registration_id IN (
@@ -484,19 +487,18 @@ func (s *Schema) ExpireRuntimeRegistrations(ctx context.Context, tenant string) 
 				AND state IN ('pending','approved') AND expires_at<=$3 ORDER BY expires_at,registration_id LIMIT $4
 			) RETURNING registration_id`, key.Tenant, key.Project, now, storage.RegistrationPageSize)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		if err != nil {
-			return err
+			return 0, err
 		}
 		for _, id := range ids {
-			if err := appendRegistrationEvent(ctx, tx, key, id, registrationExpired, now); err != nil {
-				return err
+			if _, err := appendExpiryEvent(ctx, tx, key, "", id, "registration_"+registrationExpired, registrationExpired, now, batch); err != nil {
+				return 0, err
 			}
+			batch = "" // One event proves the entire committed batch.
 		}
-		count = int64(len(ids))
-		return nil
+		return int64(len(ids)), nil
 	})
-	return count, err
 }

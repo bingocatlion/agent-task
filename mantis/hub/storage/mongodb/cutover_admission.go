@@ -129,6 +129,44 @@ func runTenantMutationWithReceipt[T any](ctx context.Context, s *Store, scope pr
 	})
 }
 
+// runTenantMutationWithContendedReceipt checks the original receipt once if a
+// transient conflict aborts the write attempt. A new request keeps the ordinary retry path.
+func runTenantMutationWithContendedReceipt[T any](ctx context.Context, s *Store, scope projectID, requestID string,
+	apply func(context.Context, bool) (T, error),
+) (T, error) {
+	write := guardedTenantWrite(s, tenantWriteLane(scope), func(ctx context.Context) (T, error) {
+		return apply(ctx, false)
+	})
+	readback := func(ctx context.Context) (T, error) { return apply(ctx, true) }
+	out, err := executeTransaction(ctx, s.db.Client(), requestID, true, false, write, func(ctx context.Context) (T, bool, error) {
+		prior, found, readErr := lookupTenantMutationReceipt(ctx, s, readback)
+		var rejected *storage.TaskClaimError
+		if errors.As(readErr, &rejected) {
+			switch rejected.Code {
+			case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+				return prior, false, rejected
+			}
+		}
+		return prior, found, nil
+	})
+	return recoverTenantMutationReceipt(ctx, s, requestID, out, err, readback)
+}
+
+func lookupTenantMutationReceipt[T any](ctx context.Context, s *Store, readback func(context.Context) (T, error)) (T, bool, error) {
+	type lookupResult struct {
+		value T
+		found bool
+	}
+	prior, err := runReceiptSnapshot(ctx, s.db.Client(), func(ctx context.Context) (lookupResult, error) {
+		value, err := readback(ctx)
+		if errors.Is(err, errMutationReceiptUnconfirmed) {
+			return lookupResult{}, nil
+		}
+		return lookupResult{value: value, found: true}, err
+	})
+	return prior.value, prior.found, err
+}
+
 // recoverTenantMutationReceipt confirms the original write without repeating it.
 func recoverTenantMutationReceipt[T any](ctx context.Context, s *Store, requestID string, out T, err error,
 	readback func(context.Context) (T, error),

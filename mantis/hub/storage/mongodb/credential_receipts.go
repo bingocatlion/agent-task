@@ -3,7 +3,6 @@ package mongodb
 
 import (
 	"context"
-	"errors"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"mantis.local/mantis/hub/storage"
@@ -32,19 +31,9 @@ func runCredentialMutationWithReceiptLookup[T any](ctx context.Context, s *Store
 	apply func(context.Context) (T, error),
 ) (T, error) {
 	if requestID != "" {
-		type lookupResult struct {
-			value T
-			found bool
-		}
-		prior, err := runReceiptSnapshot(ctx, s.db.Client(), func(ctx context.Context) (lookupResult, error) {
-			value, err := apply(ctx)
-			if errors.Is(err, errMutationReceiptUnconfirmed) {
-				return lookupResult{}, nil
-			}
-			return lookupResult{value: value, found: true}, err
-		})
-		if err != nil || prior.found {
-			return prior.value, err
+		prior, found, err := lookupTenantMutationReceipt(ctx, s, apply)
+		if err != nil || found {
+			return prior, err
 		}
 	}
 	return runCredentialMutation(ctx, s, scope, requestID, "", apply)

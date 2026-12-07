@@ -32,25 +32,27 @@ func snapshotTransaction() *options.TransactionOptionsBuilder {
 
 // runTransaction can repeat the callback, which must perform only transactional database operations.
 func runTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, apply func(context.Context) (T, error)) (T, error) {
-	return executeTransaction(ctx, client, requestID, true, false, apply)
+	return executeTransaction(ctx, client, requestID, true, false, apply, nil)
 }
 
 // runSingleTransaction never replays callbacks that have external side effects.
 func runSingleTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, apply func(context.Context) (T, error)) (T, error) {
-	return executeTransaction(ctx, client, requestID, false, false, apply)
+	return executeTransaction(ctx, client, requestID, false, false, apply, nil)
 }
 
 // runReceiptSnapshot closes a read-only receipt check without a commit request.
 func runReceiptSnapshot[T any](ctx context.Context, client *mongo.Client, read func(context.Context) (T, error)) (T, error) {
 	ctx = context.WithValue(ctx, mongoReceiptRecovery{}, true)
-	return executeTransaction(ctx, client, "", true, true, read)
+	return executeTransaction(ctx, client, "", true, true, read, nil)
 }
 
 type retryableMongoTransaction struct{}
 
 // executeTransaction uses one deadline for database commands and commit retries.
 // An uncommitted transaction gets a short, independent cleanup window.
-func executeTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, retry, readOnly bool, apply func(context.Context) (T, error)) (T, error) {
+func executeTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, retry, readOnly bool,
+	apply func(context.Context) (T, error), readAfterConflict func(context.Context) (T, bool, error),
+) (T, error) {
 	var zero T
 	ctx, cancel := context.WithTimeout(ctx, taskTransactionTimeout)
 	defer cancel()
@@ -83,6 +85,13 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 				continue
 			}
 			if retry && ctx.Err() == nil && !mongo.IsTimeout(err) && hasMongoLabel(err, transientTransaction) {
+				if readAfterConflict != nil {
+					prior, found, readErr := readAfterConflict(ctx)
+					readAfterConflict = nil
+					if found || readErr != nil {
+						return prior, readErr
+					}
+				}
 				waitAfterWriteConflict(ctx, err, &backoff)
 				continue
 			}

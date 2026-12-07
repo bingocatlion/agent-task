@@ -68,7 +68,7 @@ func (s *Store) WriteRuntimeRuleSync(ctx context.Context, key storage.ProjectKey
 	}
 	fingerprint := digestCredential(string(raw))
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutationWithReceipt(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.RuleSyncReceipt, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.RuleSyncReceipt, error) {
 		actor, project, err := s.fenceRuleSyncReporter(ctx, key, token)
 		if err != nil {
 			return empty, err

@@ -63,7 +63,7 @@ func (s *Store) ReleaseRuntimeRuleSet(ctx context.Context, tenant, token string,
 		return empty, fault("VALIDATION", "Supply a defaults JSON object up to 32 KiB.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutationWithReceipt(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.RuleSetRelease, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, tenantWriteScope(tenant), in.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.RuleSetRelease, error) {
 		actor, err := s.fenceRuleOwner(ctx, tenant, token)
 		if err != nil {
 			return empty, err

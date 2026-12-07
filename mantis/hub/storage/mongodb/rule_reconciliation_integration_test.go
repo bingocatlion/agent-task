@@ -16,6 +16,9 @@ func verifyMongoRuleCatalogReadback(t *testing.T, writer, peer *Store) {
 	t.Run("committed rule catalog and grant receipts do not wait for the tenant writer", func(t *testing.T) {
 		verifyMongoRuleReceiptsUnderTenantWriteLock(t, writer, peer)
 	})
+	t.Run("publication receipt preserves the newer release under write locks", func(t *testing.T) {
+		verifyMongoLockedRuleReleaseReceipt(t, writer, peer)
+	})
 	t.Run("creation restores the original rule set", func(t *testing.T) {
 		ctx := t.Context()
 		const tenant = "reconciliation"
@@ -282,6 +285,9 @@ func verifyMongoRuleReceiptsUnderTenantWriteLock(t *testing.T, writer, peer *Sto
 }
 
 func verifyMongoRuleWorkspaceReadback(t *testing.T, writer, peer *Store) {
+	t.Run("workspace confirmation receipt replays under write locks without rendering", func(t *testing.T) {
+		verifyMongoLockedRuleSyncReceipt(t, writer, peer)
+	})
 	t.Run("committed project variables replay while a peer holds the write lock", func(t *testing.T) {
 		ctx := t.Context()
 		key := reconciliationProject(t, writer, "rule-vars-locked-replay")
@@ -667,6 +673,119 @@ func verifyMongoLockedLegacyBindingReceipt(t *testing.T, writer, peer *Store) {
 	current, err := peer.ReadRuntimeLegacyRules(ctx, key, reconciliationOwner)
 	if err != nil || len(current) != 1 || current[0].Version != 2 || current[0].Body != "Current legacy rule." {
 		t.Fatalf("legacy binding replay replaced the newer selection: %+v (%v)", current, err)
+	}
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
+}
+
+func verifyMongoLockedRuleReleaseReceipt(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	key := reconciliationProject(t, writer, "locked-rule-release")
+	slug := mongoRuleSetForRecovery(t, writer, "locked-rule-release")
+	draft := mongoRuleDraftForRecovery(slug)
+	if _, err := writer.WriteRuntimeRuleFile(ctx, key.Tenant, reconciliationOwner, draft, "[]", false); err != nil {
+		t.Fatal(err)
+	}
+	first := storage.RuleSetReleaseInput{RuleSet: slug, ExpectedRelease: new(0), RequestID: "locked-release-first", Notes: "Original release"}
+	fingerprint := digestCredential(first.Notes)
+	original, err := writer.ReleaseRuntimeRuleSet(ctx, key.Tenant, reconciliationOwner, first, "{}", fingerprint)
+	if err != nil || original.Release != 1 {
+		t.Fatalf("seed rule release: %+v (%v)", original, err)
+	}
+	if _, err := writer.SetRuntimeRuleBinding(ctx, key.Tenant, reconciliationOwner,
+		storage.RuleSetBinding{Project: key.Project, RuleSet: slug, RequestID: "locked-release-follow"}, false); err != nil {
+		t.Fatal(err)
+	}
+	draft.Body, draft.ExpectedVersion, draft.RequestID = "Current release body.", new(1), "locked-release-draft-newer"
+	if _, err := peer.WriteRuntimeRuleFile(ctx, key.Tenant, reconciliationOwner, draft, "[]", false); err != nil {
+		t.Fatal(err)
+	}
+	latest := first
+	latest.ExpectedRelease, latest.RequestID, latest.Notes = &original.Release, "locked-release-newer", "Current release"
+	if out, err := peer.ReleaseRuntimeRuleSet(ctx, key.Tenant, reconciliationOwner, latest, "{}", digestCredential(latest.Notes)); err != nil || out.Release != 2 {
+		t.Fatalf("seed newer release: %+v (%v)", out, err)
+	}
+	before := mongoPlanControlCursor(t, peer, key)
+	unlock := lockMongoRuleMutation(t, writer, func(tx context.Context) error {
+		if err := writer.admitTenantWrite(tx, tenantWriteLane(tenantWriteScope(key.Tenant))); err != nil {
+			return err
+		}
+		_, err := writer.fenceRuleSet(tx, ruleSetID{Tenant: key.Tenant, Slug: slug})
+		return err
+	})
+	limited, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	out, err := peer.ReleaseRuntimeRuleSet(limited, key.Tenant, reconciliationOwner, first, "{}", fingerprint)
+	if err != nil || out.Release != 1 || out.Notes != original.Notes || !out.CreatedAt.Equal(original.CreatedAt) {
+		t.Fatalf("release replay under the tenant write lock: %+v (%v)", out, err)
+	}
+	first.Notes = "Different release notes"
+	_, err = peer.ReleaseRuntimeRuleSet(limited, key.Tenant, reconciliationOwner, first, "{}", digestCredential(first.Notes))
+	assertClaimFault(t, err, "CONFLICT")
+	unlock()
+	current, err := peer.ReadRuntimeRuleRelease(ctx, key.Tenant, reconciliationOwner, slug, 0)
+	if err != nil || current.Release != 2 || len(current.Files) != 1 || current.Files[0].Version != 2 || current.Files[0].Body != draft.Body {
+		t.Fatalf("replay changed the newer release: %+v (%v)", current, err)
+	}
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
+}
+
+func verifyMongoLockedRuleSyncReceipt(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	key := reconciliationProject(t, writer, "locked-rule-sync")
+	const workerID = "locked-rule-sync-worker"
+	worker := createReconciliationAgent(t, writer, key, workerID)
+	scope := storage.RuleSyncScope{Project: key.Project, WorkspaceID: digestCredential("locked-rule-sync-workspace"), Machine: "Receipt test workspace", Target: "codex"}
+	first := storage.RuleSyncReport{RuleSyncScope: scope, ExpectedRevision: new(int64(0)), RequestID: "locked-sync-first", ManifestDigest: digestCredential("original manifest")}
+	manifest := first.ManifestDigest
+	var renders int
+	render := func(context.Context, storage.RuleSyncScope, storage.RuntimeRuleRendering) (string, error) {
+		renders++
+		return manifest, nil
+	}
+	original, err := writer.WriteRuntimeRuleSync(ctx, key, worker, first, render)
+	if err != nil || original.Revision != 1 {
+		t.Fatalf("seed workspace receipt: %+v (%v)", original, err)
+	}
+	latest := first
+	latest.ExpectedRevision, latest.RequestID, latest.ManifestDigest = &original.Revision, "locked-sync-newer", digestCredential("current manifest")
+	manifest = latest.ManifestDigest
+	if out, err := peer.WriteRuntimeRuleSync(ctx, key, worker, latest, render); err != nil || out.Revision != 2 {
+		t.Fatalf("seed newer workspace receipt: %+v (%v)", out, err)
+	}
+	before := mongoPlanControlCursor(t, peer, key)
+	unlock := lockMongoRuleMutation(t, writer, func(tx context.Context) error {
+		if err := writer.admitTenantWrite(tx, tenantWriteLane(keyForProject(key))); err != nil {
+			return err
+		}
+		_, err := writer.loadLeaseProject(tx, key, false)
+		return err
+	})
+	limited, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	replay, err := peer.WriteRuntimeRuleSync(limited, key, worker, first, render)
+	if err != nil || replay.Revision != 1 || replay.ManifestDigest != original.ManifestDigest || !replay.SyncedAt.Equal(original.SyncedAt) {
+		t.Fatalf("workspace replay under the project write lock: %+v (%v)", replay, err)
+	}
+	_, err = peer.WriteRuntimeRuleSync(limited, key, "invalid-workspace-credential", first, render)
+	assertClaimFault(t, err, "UNAUTHORIZED")
+	first.ManifestDigest = latest.ManifestDigest
+	_, err = peer.WriteRuntimeRuleSync(limited, key, worker, first, render)
+	assertClaimFault(t, err, "CONFLICT")
+	pending := latest
+	pending.RequestID, pending.ExpectedRevision = "locked-sync-pending", new(int64(2))
+	writeBudget, stop := context.WithTimeout(ctx, time.Second)
+	defer stop()
+	_, err = peer.WriteRuntimeRuleSync(writeBudget, key, worker, pending, render)
+	assertClaimFault(t, err, "STORAGE_UNAVAILABLE")
+	if renders != 2 {
+		t.Fatalf("requests under write lock rendered the manifest %d extra times", renders-2)
+	}
+	unlock()
+	current, err := peer.ReadRuntimeRuleSync(ctx, key, worker, scope, render)
+	if err != nil || current.Receipt == nil || current.Receipt.Revision != 2 || current.Receipt.ManifestDigest != latest.ManifestDigest {
+		t.Fatalf("replay changed the newer workspace receipt: %+v (%v)", current, err)
 	}
 	assertMongoWorkerEventDelta(t, peer, key, before, 0)
 }

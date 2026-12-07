@@ -56,7 +56,7 @@ func (s *Store) ApplyRuntimeRepositoryLink(ctx context.Context, key storage.Proj
 		!identifier.MatchString(binding.ID) || !repoidentity.OpenSpecRoot(binding.OpenSpecRoot) || !canonicalRemote(binding.Remote) {
 		return empty, fault("VALIDATION", "Supply valid repository binding coordinates and a canonical Git remote.")
 	}
-	return runCredentialMutation(ctx, s, keyForProject(key), cmd.RequestID, binding.ID, func(ctx context.Context) (storage.RuntimeRepository, error) {
+	apply := func(ctx context.Context) (storage.RuntimeRepository, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
 			return empty, err
@@ -68,6 +68,13 @@ func (s *Store) ApplyRuntimeRepositoryLink(ctx context.Context, key storage.Proj
 			}
 			return linked, err
 		})
+	}
+	scope := keyForProject(key)
+	if cmd.RequestID == "" {
+		return runTenantMutation(ctx, s, scope, binding.ID, apply)
+	}
+	return runTenantMutationWithContendedReceipt(ctx, s, scope, cmd.RequestID, func(ctx context.Context, _ bool) (storage.RuntimeRepository, error) {
+		return apply(ctx)
 	})
 }
 

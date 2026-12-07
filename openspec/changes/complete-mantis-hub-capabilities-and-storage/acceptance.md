@@ -8743,3 +8743,11 @@ Hub 在写入冲突后通过只读快照核对当前权限、原请求 ID 和输
 修复后，写入冲突触发只读回执核对。索引重建返回首轮生成号和计数，后续构建已纳入两条记忆。图谱构建准备返回原提交和构建 ID，失败回报返回原失败原因。更新后的分支目标与较新的构建尝试保留。同键更改构建配置或失败原因返回 `CONFLICT`。对已发布图谱，以原请求重放可取回原决定，异参返回 `CONFLICT`。默认分支仍指向新版图谱，按旧提交读取的历史图谱内容保持。回执重放未增加项目事件。
 
 真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `1fd3946257121bbf26ff2e664a48510386c72e8dea8d2262007fca64c9cd6490`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。
+
+## MongoDB 项目与仓库写锁下的回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS，两个独立连接池。对端持有租户级准入记录时，原项目创建回执在一秒内返回 `STORAGE_UNAVAILABLE`。对端持有项目准入和项目写锁时，仓库绑定、分支清单发布和分支授权变更的原回执重放同样超时。
+
+修复后，写入冲突触发只读快照核对。四类原回执恢复，同键更改项目依赖策略、仓库地址、清单预期版本或授权预期版本返回 `CONFLICT`。后来绑定的仓库持续可见。当前默认分支为第二版的 `trunk`，已删除分支保持移除，Agent 仍看不到已撤销授权的分支。项目游标只计算真实写入。
+
+真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `790f2711d60586a02b116ff42ad1069d5f4c7651fd26e7e03e31f269b56dbb9d`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。

@@ -46,7 +46,7 @@ func (s *Store) ApplyRuntimeRefPolicy(ctx context.Context, ref storage.RuntimeRe
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	id := runtimeRepositoryID(ref)
 	agents := slices.Sorted(maps.Keys(policy.Grants))
-	return runTenantMutationWithReceipt(ctx, s, keyForProject(ref.ProjectKey), command.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.RuntimeRefPolicy, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(ref.ProjectKey), command.RequestID, func(ctx context.Context, recoveryOnly bool) (storage.RuntimeRefPolicy, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err

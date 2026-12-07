@@ -4,8 +4,10 @@
 package mongodb
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
@@ -21,6 +23,21 @@ func verifyMongoRepositoryReadback(t *testing.T, writer, peer *Store) {
 		}, func(_ storage.RuntimeProject) {
 			mongoReconciliationLink(t, peer, key, binding)
 		})
+		func() {
+			defer lockMongoReceiptMutation(t, writer, func(ctx context.Context) error {
+				return writer.admitTenantWrite(ctx, tenantWriteLane(tenantWriteScope(key.Tenant)))
+			})()
+			limited, stop := context.WithTimeout(ctx, time.Second)
+			defer stop()
+			prior, err := peer.CreateRuntimeProjectWithReceipt(limited, key, reconciliationOwner, in)
+			if err != nil || prior != original {
+				t.Fatalf("tenant lock prevented replay of the original project receipt: %v", err)
+			}
+			changed := in
+			changed.Project.UnblockOn = "done"
+			_, err = peer.CreateRuntimeProjectWithReceipt(limited, key, reconciliationOwner, changed)
+			assertClaimFault(t, err, "CONFLICT")
+		}()
 		if original.ID != key.Project || original.UnblockOn != "review" {
 			t.Fatal("the original project and dependency policy were not restored")
 		}
@@ -40,6 +57,13 @@ func verifyMongoRepositoryReadback(t *testing.T, writer, peer *Store) {
 			return s.ApplyRuntimeRepositoryLink(ctx, key, reconciliationOwner, first)
 		}, func(_ storage.RuntimeRepository) {
 			mongoReconciliationLink(t, peer, key, second)
+		})
+		verifyMongoReceiptWhileLocked(t, writer, peer, key, original, func(ctx context.Context, changed bool) (storage.RuntimeRepository, error) {
+			replay := first
+			if changed {
+				replay.Binding.Remote = second.Binding.Remote
+			}
+			return peer.ApplyRuntimeRepositoryLink(ctx, key, reconciliationOwner, replay)
 		})
 		repos, err := peer.ListRuntimeRepositories(ctx, key, reconciliationOwner, "")
 		if err != nil || original != first.Binding || len(repos) != 2 || repos[0] != first.Binding || repos[1] != second.Binding {
@@ -62,6 +86,13 @@ func verifyMongoRepositoryReadback(t *testing.T, writer, peer *Store) {
 			if _, err := peer.PublishRuntimeBranchObservation(ctx, ref, reconciliationOwner, next); err != nil {
 				t.Fatal(err)
 			}
+		})
+		verifyMongoReceiptWhileLocked(t, writer, peer, key, original, func(ctx context.Context, changed bool) (storage.RuntimeBranchInventory, error) {
+			replay := in
+			if changed {
+				replay.ExpectedVersion++
+			}
+			return peer.PublishRuntimeBranchObservation(ctx, ref, reconciliationOwner, replay)
 		})
 		now, err := peer.ReadRuntimeBranchInventory(ctx, ref, reconciliationOwner)
 		if err != nil || original.Version != 1 || original.DefaultBranch != "main" || len(original.Branches) != 2 ||
@@ -89,6 +120,13 @@ func verifyMongoRepositoryReadback(t *testing.T, writer, peer *Store) {
 			if _, err := peer.ApplyRuntimeRefPolicy(ctx, ref, reconciliationOwner, next); err != nil {
 				t.Fatal(err)
 			}
+		})
+		verifyMongoReceiptWhileLocked(t, writer, peer, key, original, func(ctx context.Context, changed bool) (storage.RuntimeRefPolicy, error) {
+			replay := in
+			if changed {
+				replay.Policy.Version++
+			}
+			return peer.ApplyRuntimeRefPolicy(ctx, ref, reconciliationOwner, replay)
 		})
 		now, err := peer.ReadRuntimeRefPolicy(ctx, ref, reconciliationOwner)
 		if err != nil || original.Version != 1 || len(original.Grants[agent]) != 1 || now.Version != 2 || len(now.Grants) != 0 {

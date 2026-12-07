@@ -25,7 +25,10 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 	if !(storage.Dispatch{Status: in.Status}).Terminal() {
 		progressMarker = rand.Text()
 	}
-	result, err := runTenantMutation(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, func(ctx context.Context) (storage.Dispatch, error) {
+	apply := func(ctx context.Context, recoverOnly bool) (storage.Dispatch, error) {
+		if recoverOnly {
+			return s.readRunnerObservationReceipt(ctx, ref, in, progressMarker)
+		}
 		row, project, authorized, err := s.lockRunnerDispatch(ctx, ref)
 		if err != nil {
 			return empty, err
@@ -66,32 +69,30 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 			}
 		}
 		return row.Value, s.saveRunnerDispatch(ctx, row)
-	})
-	var uncertain *storage.TaskClaimError
-	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
-		return result, err
 	}
-	result, readErr := runTransaction(ctx, s.db.Client(), "", func(tx context.Context) (storage.Dispatch, error) {
-		row, err := s.readRunnerDispatch(tx, runnerRefID(ref))
-		if err != nil {
-			return empty, uncertain
-		}
-		if progressMarker != "" {
-			if row.Work == nil || row.Work.ProgressObservation != progressMarker || row.Value.Status != in.Status || row.Value.RunID != in.RunID {
-				return empty, uncertain
-			}
-			return row.Value, nil
-		}
-		if !row.Value.Terminal() || row.ResultDigest == "" {
-			return empty, uncertain
-		}
-		return replayRunnerTerminalObservation(row, in)
-	})
-	var conflict *storage.TaskClaimError
-	if readErr != nil && (!errors.As(readErr, &conflict) || conflict.Code != "CONFLICT") {
-		return empty, uncertain
+	if progressMarker == "" {
+		return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, apply)
 	}
-	return result, readErr
+	return runTenantMutationWithReceipt(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, apply)
+}
+
+func (s *Store) readRunnerObservationReceipt(ctx context.Context, ref storage.RunnerDispatchRef, in storage.RunnerObservation,
+	progressMarker string,
+) (storage.Dispatch, error) {
+	row, err := s.readRunnerDispatch(ctx, runnerRefID(ref))
+	if err != nil {
+		return storage.Dispatch{}, err
+	}
+	if progressMarker != "" {
+		if row.Work == nil || row.Work.ProgressObservation != progressMarker || row.Value.Status != in.Status || row.Value.RunID != in.RunID {
+			return storage.Dispatch{}, errMutationReceiptUnconfirmed
+		}
+		return row.Value, nil
+	}
+	if !row.Value.Terminal() || row.ResultDigest == "" {
+		return storage.Dispatch{}, errMutationReceiptUnconfirmed
+	}
+	return replayRunnerTerminalObservation(row, in)
 }
 
 func replayRunnerTerminalObservation(row runnerDispatch, in storage.RunnerObservation) (storage.Dispatch, error) {

@@ -183,8 +183,7 @@ func recoverTenantMutationReceipt[T any](ctx context.Context, s *Store, requestI
 	if rejectedWrite.Code != "COMMIT_UNKNOWN" && rejectedWrite.Code != "STORAGE_FROZEN" {
 		return out, err
 	}
-	snapshot := context.WithValue(ctx, mongoReceiptRecovery{}, true)
-	recovered, readErr := runTransaction(snapshot, s.db.Client(), "", readback)
+	recovered, readErr := runReceiptSnapshot(ctx, s.db.Client(), readback)
 	if readErr == nil {
 		return recovered, nil
 	}

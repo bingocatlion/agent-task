@@ -743,12 +743,9 @@ func verifyRunnerTerminalReconciliation(t *testing.T, writer, peer *Store) {
 	}
 
 	// when the server commits but returns a write concern error
-	stop = enableReconciliationFault(t, writer, "commitTransaction", bson.D{
-		{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the Runner commit result"}}},
-		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
-	})
-	settled, err := writer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observe)
-	stop()
+	monitored, verifySnapshot := monitorRunnerReceiptRecovery(t, writer, "terminal observation", func() {})
+	settled, err := monitored.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observe)
+	verifySnapshot()
 	if err != nil || settled.RunID != observe.RunID || settled.Status != observe.Status || settled.Key != reserved.Key {
 		t.Fatalf("Runner terminal reply was not recovered: %+v (%v)", settled, err)
 	}
@@ -756,6 +753,24 @@ func verifyRunnerTerminalReconciliation(t *testing.T, writer, peer *Store) {
 	// then
 	changed := observe
 	changed.Evidence = "Different artifact for the same run"
+	t.Run("committed terminal observation survives a peer write lock", func(t *testing.T) {
+		unlock := lockMongoReceiptMutation(t, writer, func(tx context.Context) error {
+			if err := writer.admitTenantWrite(tx, tenantWriteLane(keyForProject(project))); err != nil {
+				return err
+			}
+			_, err := writer.loadLeaseProject(tx, project, false)
+			return err
+		})
+		defer unlock()
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		replay, err := peer.ObserveRunnerDispatch(limited, ref, work.ClaimID, observe)
+		if err != nil || !reflect.DeepEqual(replay, settled) {
+			t.Fatalf("terminal observation replay under peer lock: %+v (%v)", replay, err)
+		}
+		_, err = peer.ObserveRunnerDispatch(limited, ref, work.ClaimID, changed)
+		assertClaimFault(t, err, "CONFLICT")
+	})
 	_, err = peer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, changed)
 	assertClaimFault(t, err, "CONFLICT")
 	replay, err := peer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observe)

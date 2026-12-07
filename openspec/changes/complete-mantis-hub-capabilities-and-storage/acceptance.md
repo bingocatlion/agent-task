@@ -8630,3 +8630,13 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 同一构建在独立的 `MANTIS_MONGO_CHECKLIST_ONLY=1` 切主夹具中执行真实 `mantis-hub sync`。代理丢弃首次确认的应答，第二次发送与首次字节一致的请求并取回原回执。文件只勾选已批准的一项，待回写队列清空，再次运行返回零改动，项目游标保持不变。两个 Agent 同时领取解锁的后续任务时只有一个成功。
 
 本机单批 `go test -race` 在 Hub 的 SQLite 切换测试中触及九分钟上限，其余包通过。按 CI 的分片规则执行 Hub 的 228 个顶层用例，六片均通过。`go vet`、含 `errcheck` 的变更行 lint 和六项 OpenSpec 严格校验通过。
+
+## MongoDB Runner 终态回传与写锁回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030、同机三成员 TLS，两个独立连接池。基线中，已提交的终态应答丢失会额外发出一次 `commitTransaction`。另一连接持有租户写入记录及项目写锁时，原结果重放在一秒预算内返回 `STORAGE_UNAVAILABLE`。
+
+终态回传遇到写冲突后，以只读快照核对原运行、终态和证据摘要。持锁期间相同回传取回原结果，替换证据返回 `CONFLICT`，任务仍处于待审，项目游标仅递增一次。被拒绝的提交保持原任务状态。已提交且应答丢失时，驱动仅观测到原写入的一次提交命令。进行中的回传继续按每次提交的标记对账，后来出现的相同状态不会替代原观察。
+
+完整真库对账套件通过 145 个子项。强制终止副本集主节点并完成重选后，双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `5ca11ed87236de31866121375e7f49cafe4d35d17664694b5a118561c58a5c32`。设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 运行 `e2e/mantis/mongodb-tls-fault.mjs` 可复验。
+
+同一构建用 `MANTIS_MONGODB_VERIFY_REAL_RUNNER=1 MANTIS_MONGO_CHECKLIST_ONLY=1` 复验实际终端 Runner 的七项场景。成功、回执丢失、失败、取消、执行 Agent 撤权、启动前封存及自动派发均通过。真实 CLI 清单回写也通过。228 个 Hub 顶层竞态用例分六片通过，其余 Go 包的竞态检查、`go vet`、含 `errcheck` 的变更行 lint 和六项 OpenSpec 严格校验通过。

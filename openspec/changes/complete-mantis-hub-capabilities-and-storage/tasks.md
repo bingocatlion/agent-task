@@ -46,6 +46,7 @@
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
+  - MongoDB Runner 终态回传在写锁下按原运行和证据摘要只读恢复。重放更改后的证据返回冲突。进行中回传继续核对本次提交的标记。见 [MongoDB Runner 终态回传与写锁回执](acceptance.md#mongodb-runner-终态回传与写锁回执)。
   - MongoDB `tasks.md` 回写可在项目写锁下按原确认 ID 恢复确认与冲突两类回执，继续检查输入摘要和当前 Owner 权限。见 [MongoDB 项目写锁下的清单回执](acceptance.md#mongodb-项目写锁下的清单回执)。
   - MongoDB 在自动预留、出站认领和出站释放的提交应答丢失后，以只读快照核对原结果。项目写锁持有时仍可恢复原认领。见 [MongoDB Runner 出站回执只读恢复](acceptance.md#mongodb-runner-出站回执只读恢复)。
   - MongoDB Runner 取消、释放及重试在写事务竞争后可回读原请求。释放和重试前的派发状态查询使用只读快照。同键更换派发返回冲突，普通 Agent 无法重放 Owner 的控制请求。见 [MongoDB Runner 控制回执与新尝试](acceptance.md#mongodb-runner-控制回执与新尝试)。
@@ -218,6 +219,7 @@
   - PostgreSQL 核对清单回执时保留当前凭证和 Owner 授权检查，对端项目行写锁不会阻塞原回执。SQLite 和 PostgreSQL 冻结源均复验原冲突与确认重放，拒绝新确认。见 [SQL 清单回执冻结与并发复验](acceptance.md#sql-清单回执冻结与并发复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
+  - MongoDB Runner 成功回传一次发布审核事件，持锁期间重试可取回已保存的终态。提交应答丢失后，只读核对不会发出第二次提交。见 [MongoDB Runner 终态回传与写锁回执](acceptance.md#mongodb-runner-终态回传与写锁回执)。
   - MongoDB 读取已有回写回执时不增补项目事件。缺少原回执的请求仍等待写锁，已有确认只消耗一次待回写记录。见 [MongoDB 项目写锁下的清单回执](acceptance.md#mongodb-项目写锁下的清单回执)。
   - MongoDB Runner 自动预留对账确认原派发与出站记录，另一个调度器无法再预留一次。迟到的释放确认保留已接手的出站认领。见 [MongoDB Runner 出站回执只读恢复](acceptance.md#mongodb-runner-出站回执只读恢复)。
   - MongoDB Runner 重放第一轮取消、释放和重试的回执后，第二轮成功的任务仍待审，尝试、审核版本和项目事件游标保持不变。见 [MongoDB Runner 控制回执与新尝试](acceptance.md#mongodb-runner-控制回执与新尝试)。

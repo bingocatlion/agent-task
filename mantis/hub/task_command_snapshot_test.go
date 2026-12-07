@@ -4,11 +4,86 @@ package hub
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"net/url"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"mantis.local/mantis/hub/storage/sqlite"
 )
+
+func TestSQLiteDocumentReceipt_ReplaysWhileFrozenPeerHoldsWriter(t *testing.T) {
+	ctx := t.Context()
+	writer, reader, loseReply, owner := openProjectEnrollmentReceiptFixture(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := reader.db.ExecContext(ctx, "PRAGMA busy_timeout=100")
+	check(err)
+	const project = "documents"
+	_, err = writer.CreateProject(ctx, owner, Project{ID: project})
+	check(err)
+	actor, err := writer.CreateAgent(ctx, owner, AgentInput{Project: project, Name: "Editor", Scope: "write"})
+	check(err)
+	auth, err := reader.Authenticate(ctx, actor.Token, "")
+	check(err)
+	input := DocumentInput{DocumentRef: DocumentRef{DocumentScope: DocumentScope{Project: project}, Name: "guide"},
+		Content: base64.StdEncoding.EncodeToString([]byte("Original document")), RequestID: "original-doc"}
+	cancelled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if _, err := loseReply(cancel).PutDocument(cancelled, owner, input); PublicFault(err).Code != "COMMIT_UNKNOWN" {
+		t.Fatalf("expected SQLite to lose the committed response: %v", err)
+	}
+	followup := input
+	followup.RequestID = "followup-doc"
+	followup.Content = base64.StdEncoding.EncodeToString([]byte("Later document"))
+	latest, err := writer.PutDocument(ctx, auth, followup)
+	check(err)
+	check(writer.RevokeAgent(ctx, owner, auth.ID))
+
+	schema := sqlite.NewSchema(writer.db, nil)
+	freeze, err := schema.ChangeCutover(ctx, "freeze", "document-receipt-test", 1)
+	check(err)
+	before, err := reader.Events(ctx, owner, project, 0)
+	check(err)
+	lock, err := writer.db.BeginTx(ctx, nil)
+	check(err)
+	defer func() { _ = lock.Rollback() }()
+	replay, err := reader.PutDocument(ctx, owner, input)
+	if err != nil || replay.Version != 1 || replay.Name != latest.Name {
+		t.Fatalf("expected original document receipt while peer holds the SQLite writer: %+v (%v)", replay, err)
+	}
+	changed := input
+	changed.Content = followup.Content
+	if _, err := reader.PutDocument(ctx, owner, changed); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("changed content reused a prior request ID: %v", err)
+	}
+	if _, err := reader.PutDocument(ctx, auth, followup); PublicFault(err).Code != "UNAUTHORIZED" {
+		t.Fatalf("revoked Agent could read an earlier write response: %v", err)
+	}
+	check(lock.Rollback())
+	changed.RequestID = "new-frozen-doc"
+	if _, err := reader.PutDocument(ctx, owner, changed); PublicFault(err).Code != "STORAGE_FROZEN" {
+		t.Fatalf("a new request was not blocked by SQLite cutover: %v", err)
+	}
+	docs, err := reader.ListDocuments(ctx, owner, input.DocumentScope)
+	check(err)
+	if len(docs) != 1 || docs[0] != latest {
+		t.Fatalf("receipt replay changed document state: %+v", docs)
+	}
+	after, err := reader.Events(ctx, owner, project, 0)
+	check(err)
+	state, err := schema.Cutover(ctx)
+	check(err)
+	if state.Phase != freeze.Phase || state.Epoch != freeze.Epoch || state.CutoverID != freeze.CutoverID ||
+		len(before.Items) != len(after.Items) {
+		t.Fatalf("receipt replay changed the cutover state or event log: %+v, %d → %d", state, len(before.Items), len(after.Items))
+	}
+}
 
 func TestSQLiteTaskReceipt_ReplaysCommittedEditWhilePeerHoldsWriter(t *testing.T) {
 	ctx := t.Context()

@@ -43,11 +43,31 @@ func runKeyedReceiptCommand[T any](ctx context.Context, s *Store, actor Actor, r
 	})
 }
 
-// runSQLiteReceiptCommand reconciles a lost commit reply using a fresh read-only
-// snapshot. Readback must authorize the request and validate the saved receipt.
+var errSQLiteReceiptMissing = errors.New("the original SQLite command receipt was not found")
+
+// runSQLiteReceiptCommand checks old requests without taking the writer slot.
+// On a miss, the write transaction must recheck authorization and the receipt.
 func runSQLiteReceiptCommand[T any](ctx context.Context, db *sql.DB, requestID string,
 	write, readback func(*sql.Tx, storage.ReceiptWriter) (T, error),
 ) (T, error) {
+	if requestID != "" {
+		found := false
+		saved, err := inTxOptions(ctx, db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (T, error) {
+			find := func(ctx context.Context, key storage.CommandKey) (storage.Receipt, bool, error) {
+				receipt, exists, err := sqlite.Receipts(tx).Find(ctx, key)
+				found = found || (exists && err == nil)
+				return receipt, exists, err
+			}
+			return readback(tx, requiredCommandReceipt[storage.CommandKey]{find: find, unknown: errSQLiteReceiptMissing})
+		})
+		if found && err == nil {
+			return saved, nil
+		}
+		if rejected := sqliteReceiptReadError(err); rejected != nil {
+			var zero T
+			return zero, rejected
+		}
+	}
 	result, err := commandTx(ctx, db, requestID, func(tx *sql.Tx) (T, error) {
 		return write(tx, sqlite.Receipts(tx))
 	})
@@ -69,15 +89,22 @@ func recoverSQLiteCommandReceipt[T any](ctx context.Context, db *sql.DB, request
 	if readErr == nil {
 		return recovered, nil
 	}
-	var confirmed receiptResultError
-	if errors.As(readErr, &confirmed) {
-		return result, confirmed.error
-	}
-	switch PublicFault(readErr).Code {
-	case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST":
-		return result, readErr
+	if rejected := sqliteReceiptReadError(readErr); rejected != nil {
+		return result, rejected
 	}
 	return result, err
+}
+
+func sqliteReceiptReadError(err error) error {
+	var confirmed receiptResultError
+	if errors.As(err, &confirmed) {
+		return confirmed.error
+	}
+	switch PublicFault(err).Code {
+	case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST":
+		return err
+	}
+	return nil
 }
 
 // receiptResultError signals that the matching receipt exists but its result

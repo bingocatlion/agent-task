@@ -8371,3 +8371,11 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 真库复验取回原批量建单的任务顺序及 Agent 编辑的原版本，并保留另一连接提交的后续版本。原键异参返回 `CONFLICT`，撤销的 Agent 凭证返回 `UNAUTHORIZED`，新请求继续返回 `STORAGE_FROZEN`。停写代次、入口版本、项目记录和事件游标在查询前后一致。
 
 `MANTIS_MONGO_RECONCILIATION_ONLY=1 node e2e/mantis/mongodb-tls-fault.mjs MONGOD HUB_BINARY` 通过。真库对账套件通过，之后强制终止原主节点并确认重新选主。切主后共享存储合同 7 项通过，0 失败，0 跳过。Mantis Go 全量测试、构建、`go vet` 和六项 OpenSpec 严格校验通过。
+
+## SQLite 冻结写锁下的文档回执
+
+2026-12-07（北京时间）。真实 SQLite SQL 060 使用同一 WAL 数据库的独立连接。首次文档写入在提交后断开应答，随后另一个 Agent 写入后续版本。源库冻结后持有另一连接的写事务，基线重试已提交请求返回 `SQLITE_BUSY`。
+
+共享回执命令先在只读快照核对当前授权、原请求坐标和摘要。没有原回执时仍由写事务重新核验并执行。复验在写锁持有期间读回第一版的原回执，拒绝异参和已撤销 Agent。释放写锁后，新请求仍返回 `STORAGE_FROZEN`。第二版、事件日志和切换代次保持稳定。
+
+文档及任务编辑的写锁回执用例启用 Go 竞态检测并通过。Mantis Go 全量测试、构建、`go vet` 和六项 OpenSpec 严格校验通过。

@@ -68,7 +68,7 @@ func (s *Store) RevokeRuntimeCredential(ctx context.Context, in storage.RuntimeC
 		(in.RequestID != "" && !identifier.MatchString(in.RequestID)) {
 		return fault("VALIDATION", "Supply a valid Agent and credential ID.")
 	}
-	_, err := runCredentialMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, in.TokenID, func(ctx context.Context) (struct{}, error) {
+	_, err := runCredentialMutationWithContendedReceipt(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, in.TokenID, func(ctx context.Context) (struct{}, error) {
 		agent, err := s.fenceManagedAgent(ctx, in)
 		if err != nil {
 			return struct{}{}, err
@@ -117,7 +117,7 @@ func (s *Store) DeactivateRuntimeAgent(ctx context.Context, cmd storage.RuntimeA
 	if !validCredentialTarget(in) {
 		return fault("VALIDATION", "Supply a valid non-Owner Agent.")
 	}
-	_, err := runCredentialMutation(ctx, s, tenantWriteScope(cmd.Tenant), cmd.RequestID, cmd.AgentID, func(ctx context.Context) (struct{}, error) {
+	_, err := runCredentialMutationWithContendedReceipt(ctx, s, tenantWriteScope(cmd.Tenant), cmd.RequestID, cmd.AgentID, func(ctx context.Context) (struct{}, error) {
 		agent, err := s.fenceManagedAgent(ctx, in)
 		if err != nil {
 			return struct{}{}, err

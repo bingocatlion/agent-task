@@ -77,7 +77,7 @@ func (s *Store) RotateRuntimeAgent(ctx context.Context, in storage.RuntimeCreden
 	if err := validateCredentialIssuance(in); err != nil {
 		return zero, err
 	}
-	return runCredentialMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, "", func(ctx context.Context) (storage.RuntimeCredentialRotation, error) {
+	return runCredentialMutationWithContendedReceipt(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, "", func(ctx context.Context) (storage.RuntimeCredentialRotation, error) {
 		target, err := s.fencePrimaryCredential(ctx, in)
 		if err != nil {
 			return zero, err
@@ -153,7 +153,7 @@ func (s *Store) RenewRuntimeAgent(ctx context.Context, in storage.RuntimeCredent
 		in.Lifetime < time.Second || in.Lifetime > storage.AgentCredentialMaxLifetime || in.Lifetime%time.Second != 0 {
 		return zero, fault("VALIDATION", "Supply a valid Agent, request ID and renewal lifetime in seconds.")
 	}
-	return runCredentialMutation(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, "", func(ctx context.Context) (storage.RuntimeCredentialMetadata, error) {
+	return runCredentialMutationWithContendedReceipt(ctx, s, tenantWriteScope(in.Tenant), in.RequestID, "", func(ctx context.Context) (storage.RuntimeCredentialMetadata, error) {
 		target, err := s.fencePrimaryCredential(ctx, in)
 		if err != nil {
 			return zero, err

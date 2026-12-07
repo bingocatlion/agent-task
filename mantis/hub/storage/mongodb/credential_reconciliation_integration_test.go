@@ -4,6 +4,7 @@
 package mongodb
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -26,6 +27,14 @@ func verifyMongoCredentialReadback(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoAdmissionReceiptWhileLocked(t, writer, keyForProject(key), created, "CONFLICT",
+			func(ctx context.Context, changed bool) (storage.RuntimeIssuedCredential, error) {
+				replay := in
+				if changed {
+					replay.Name = "Different Agent"
+				}
+				return peer.CreateRuntimeAgentWithReceipt(ctx, replay)
+			})
 		if created.Actor.ID != in.ID || created.Generation != 1 || created.Token != in.Credential {
 			t.Fatal("the original Agent credential was not restored")
 		}
@@ -44,6 +53,14 @@ func verifyMongoCredentialReadback(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoAdmissionReceiptWhileLocked(t, writer, tenantWriteScope(key.Tenant), issued, "CONFLICT",
+			func(ctx context.Context, changed bool) (storage.RuntimeIssuedCredential, error) {
+				replay := in
+				if changed {
+					replay.Lifetime += time.Hour
+				}
+				return peer.IssueRuntimeCredential(ctx, replay)
+			})
 		if issued.Token != in.NewCredential || issued.Generation != 2 {
 			t.Fatal("the original independent credential was not restored")
 		}
@@ -67,6 +84,13 @@ func verifyMongoCredentialReadback(t *testing.T, writer, peer *Store) {
 		defer stop()
 		got, err := monitored.IssueRuntimeCredential(ctx, in)
 		assertClaimFault(t, err, "CONFLICT")
+		checkMongoAdmissionWhileLocked(t, writer, tenantWriteScope(key.Tenant), func(ctx context.Context) {
+			refused, err := peer.IssueRuntimeCredential(ctx, in)
+			assertClaimFault(t, err, "CONFLICT")
+			if refused.Token != "" {
+				t.Fatal("contended replay returned a revoked credential")
+			}
+		})
 		if got.Token != "" {
 			t.Fatal("issuance returned a revoked credential")
 		}
@@ -79,6 +103,14 @@ func verifyMongoCredentialReadback(t *testing.T, writer, peer *Store) {
 		rotated := recoverMongoWorkerResult(t, writer, peer, "primary rotation", func(s *Store) (storage.RuntimeCredentialRotation, error) {
 			return s.RotateRuntimeAgent(ctx, in)
 		}, func(_ storage.RuntimeCredentialRotation) {})
+		verifyMongoAdmissionReceiptWhileLocked(t, writer, tenantWriteScope(key.Tenant), rotated, "CONFLICT",
+			func(ctx context.Context, changed bool) (storage.RuntimeCredentialRotation, error) {
+				replay := in
+				if changed {
+					replay.Grace = time.Minute
+				}
+				return peer.RotateRuntimeAgent(ctx, replay)
+			})
 		if rotated.Token != in.NewCredential || rotated.Generation != 2 {
 			t.Fatal("the original primary was not restored")
 		}
@@ -98,6 +130,13 @@ func verifyMongoCredentialReadback(t *testing.T, writer, peer *Store) {
 		defer stop()
 		got, err := monitored.RotateRuntimeAgent(ctx, in)
 		assertClaimFault(t, err, "CONFLICT")
+		checkMongoAdmissionWhileLocked(t, writer, tenantWriteScope(key.Tenant), func(ctx context.Context) {
+			refused, err := peer.RotateRuntimeAgent(ctx, in)
+			assertClaimFault(t, err, "CONFLICT")
+			if refused.Token != "" {
+				t.Fatal("contended replay returned a superseded primary")
+			}
+		})
 		if got.Token != "" {
 			t.Fatal("rotation returned a superseded primary")
 		}
@@ -128,6 +167,14 @@ func verifyMongoCredentialReadback(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoAdmissionReceiptWhileLocked(t, writer, tenantWriteScope(key.Tenant), renewed, "CONFLICT",
+			func(ctx context.Context, changed bool) (storage.RuntimeCredentialMetadata, error) {
+				replay := in
+				if changed {
+					replay.Lifetime += 30 * time.Minute
+				}
+				return peer.RenewRuntimeAgent(ctx, replay)
+			})
 		list, err := peer.ListRuntimeCredentials(ctx, in, 0)
 		if err != nil || len(list) < 1 || renewed.TokenID != primary.TokenID || !renewed.Expires.Before(later.Expires) ||
 			list[0].TokenID != primary.TokenID || !list[0].Expires.Equal(later.Expires) {
@@ -147,13 +194,24 @@ func verifyMongoCredentialReadback(t *testing.T, writer, peer *Store) {
 		revoke.RequestID, revoke.TokenID = "revoke-first", issued.TokenID
 		next := in
 		next.RequestID, next.NewCredential = "issue-after-revoke", "fixture-live-after-revocation"
+		var successor storage.RuntimeIssuedCredential
 		recoverMongoWorkerResult(t, writer, peer, "revocation", func(s *Store) (struct{}, error) {
 			return struct{}{}, s.RevokeRuntimeCredential(ctx, revoke)
 		}, func(_ struct{}) {
-			if _, err := peer.IssueRuntimeCredential(ctx, next); err != nil {
+			var err error
+			successor, err = peer.IssueRuntimeCredential(ctx, next)
+			if err != nil {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoAdmissionReceiptWhileLocked(t, writer, tenantWriteScope(key.Tenant), struct{}{}, "CONFLICT",
+			func(ctx context.Context, changed bool) (struct{}, error) {
+				replay := revoke
+				if changed {
+					replay.TokenID = successor.TokenID
+				}
+				return struct{}{}, peer.RevokeRuntimeCredential(ctx, replay)
+			})
 		_, err = peer.AuthenticateRuntime(ctx, key.Tenant, issued.Token)
 		assertClaimFault(t, err, "UNAUTHORIZED")
 		if _, err := peer.AuthenticateRuntime(ctx, key.Tenant, next.NewCredential); err != nil {
@@ -173,6 +231,14 @@ func verifyMongoCredentialReadback(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoAdmissionReceiptWhileLocked(t, writer, tenantWriteScope(key.Tenant), struct{}{}, "UNAUTHORIZED",
+			func(ctx context.Context, changed bool) (struct{}, error) {
+				replay := disable
+				if changed {
+					replay.OwnerCredential = "fixture-invalid-owner-credential"
+				}
+				return struct{}{}, peer.DeactivateRuntimeAgent(ctx, replay)
+			})
 		_, err := peer.AuthenticateRuntime(ctx, key.Tenant, original)
 		assertClaimFault(t, err, "UNAUTHORIZED")
 		if _, err := peer.AuthenticateRuntime(ctx, key.Tenant, in.NewCredential); err != nil {
@@ -199,6 +265,14 @@ func verifyMongoCredentialReadback(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoAdmissionReceiptWhileLocked(t, writer, tenantWriteScope(key.Tenant), got, "CONFLICT",
+			func(ctx context.Context, changed bool) (storage.AgentProjectGrant, error) {
+				replay := first
+				if changed {
+					replay.Scope = "write"
+				}
+				return peer.PutRuntimeProjectGrant(ctx, in, replay, 0)
+			})
 		grants, err := peer.ListRuntimeProjectGrants(ctx, in)
 		if err != nil || got.Scope != "read" || len(grants) != 2 {
 			t.Fatalf("could not inspect original and current grant: %v", err)

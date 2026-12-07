@@ -25,6 +25,19 @@ func runCredentialMutation[T any](ctx context.Context, s *Store, scope projectID
 	})
 }
 
+// runCredentialMutationWithContendedReceipt checks a keyed receipt after a write conflict.
+// Legacy calls retain their reconciliation identifier for uncertain commits.
+func runCredentialMutationWithContendedReceipt[T any](ctx context.Context, s *Store, scope projectID, requestID, legacyID string,
+	apply func(context.Context) (T, error),
+) (T, error) {
+	if requestID == "" {
+		return runTenantMutation(ctx, s, scope, legacyID, apply)
+	}
+	return runTenantMutationWithContendedReceipt(ctx, s, scope, requestID, func(ctx context.Context, _ bool) (T, error) {
+		return apply(ctx)
+	})
+}
+
 // runCredentialMutationWithReceiptLookup checks committed acknowledgements without write fences.
 // Apply must authorize before it looks up a receipt and perform writes only when the lookup permits it.
 func runCredentialMutationWithReceiptLookup[T any](ctx context.Context, s *Store, scope projectID, requestID string,

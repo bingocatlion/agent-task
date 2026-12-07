@@ -7842,6 +7842,20 @@ PostgreSQL TLS Go 与 CLI 全套夹具通过。Mantis 全量 Go、构建、vet�
 
 提交 `925b0cf0` 的托管校验、端到端及 Windows 安装通过。Windows 安装回执核对 SQL 059 首启、SQL 009 自动升级、原生 WebView、数据保留、重启与损坏账本拒绝。 [托管校验](https://github.com/bingocatlion/agent-task/actions/runs/47695977016) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47695977095) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47695977148)
 
+## MongoDB 正向切换源库断连复验
+
+2026-12-07。MongoDB 8.0.32 同机三成员 TLS、BSON 030 和 PostgreSQL 16.15 TLS、SQL 057。MongoDB 源库封存在 PostgreSQL 目标通过就绪核验后执行。冻结和取消使用独立 MongoDB 数据库与 Owner。真实驱动对三项事务分别注入提交前中断和提交后应答丢失。
+
+| 操作 | 提交前中断 | 多数派提交后丢失应答 |
+| --- | --- | --- |
+| 冻结 | 保留开启状态和原代次，原调用返回 `COMMIT_UNKNOWN`。 | 独立连接先看到冻结，原调用回读原物理库标识、操作 ID 和冻结代次。 |
+| 取消 | 保留冻结状态和原代次，原调用返回 `COMMIT_UNKNOWN`。 | 独立连接回读取消结果并成功创建新项目，原调用回读同一开放代次。 |
+| 封存 | 保留原冻结状态和代次，原调用返回 `COMMIT_UNKNOWN`。 | 另一连接读到对应 PostgreSQL 目标及原备份坐标，原调用返回同一封存时间和写入代次。 |
+
+修复前，三项已提交的操作均返回 `COMMIT_UNKNOWN`。修复后在原物理数据库开启只读快照，核验当前 Owner、全部写栅栏及原冻结见证，再比对操作 ID 与代次。封存额外核验目标、备份摘要及原来源。匹配失败或超过读取时限时保留原不确定结果。三项显式重试都返回原回执，源库代次仅推进一次。
+
+复验入口为 `MANTIS_MONGO_RETURN_SEAL_ONLY=1` 和 `e2e/mantis/postgres-schema.sh --mongodb-stage`，其中 `TestMongoSourceCutoverRecoversMajorityCommit` 以 Go 竞态检测运行。双库继续通过 PostgreSQL 接写、回迁预约和暂存、MongoDB 独占接写与恢复副本停写。MongoDB 三成员切主后的存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `3eb50854027fa3a460d0b1f142dc2975d0d0d81c6acb9593ca0625e7cd444cd9`。跨主机故障域和团队负载由 6.1、6.5 跟踪。
+
 ## MongoDB 回迁预约与暂存断连复验
 
 2026-12-07。PostgreSQL 16.15 TLS、SQL 057 与 MongoDB 8.0.32 同机三成员 TLS、BSON 030。定向用例从已冻结并验证的 PostgreSQL 快照读取项目、计划、任务和事件，在独立的 MongoDB 目标对预约和核心暂存分别注入两种提交故障。

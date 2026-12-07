@@ -1352,6 +1352,10 @@ Codex、Claude Code 和已登录的 Cursor CLI 分别通过 HTTP 和 stdio。每
 
 [OpenSpec 源库切换验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-源库写入权切换断连复验)
 
+## MongoDB 正向切换源库断连
+
+真实 MongoDB 三成员 TLS 到 PostgreSQL TLS 正向切换中，源库冻结、取消和封存分别通过提交前中断及提交后应答丢失。前者保留原状态和代次，后者由原物理数据库的只读快照确认。取消后独立连接可在原调用返回前写入新项目。封存继续绑定唯一 PostgreSQL 目标，并通过后续接写和回迁验证。 [OpenSpec 正向切换源库断连复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-正向切换源库断连复验)
+
 ## MongoDB 回迁预约与暂存断连
 
 在 PostgreSQL TLS 到 MongoDB 三成员 TLS 的回迁中，向目标预约、核心暂存分别注入提交前中断和提交后应答丢失。提交前中断保留 `COMMIT_UNKNOWN`，独立连接确认没有对应的回执或业务数据。提交后从原物理目标的只读快照恢复多数派回执，显式重试也取回同一结果。使用 `MANTIS_MONGO_RETURN_SEAL_ONLY=1` 运行双库夹具。 [OpenSpec 预约与暂存断连复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-回迁预约与暂存断连复验)

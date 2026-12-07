@@ -3736,6 +3736,23 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const forward = ['-tenant', tenant, '-operation', operation, '-backup', databaseBackup, '-backup-key-file', backupKey]
     const staged = run(['db-mongo-stage', ...forward], sourceConfig, previous)
     if (!previous) assert.ok(Object.keys(staged.deferred ?? {}).length === 0, JSON.stringify(staged.deferred));
+    if (onlyReturnSeal && !previous) {
+      const inspect = run(['db-mongo-inspect', '-tenant', tenant, '-backup', databaseBackup, '-backup-key-file', backupKey], sourceConfig)
+      const ready = run(['db-mongo-ready', ...forward, '-target-id', staged.target_id], sourceConfig)
+      assert.equal(ready.stage.target_id, staged.target_id)
+      const target = {tenant, operation, target_id: staged.target_id, manifest_sha256: inspect.manifest_sha256,
+        source: {source_id: inspect.write_freeze.source_id, tenant_sha256: inspect.tenant_sha256,
+          catalog_version: inspect.schema_version, epoch: inspect.write_freeze.epoch}}
+      const transitionDatabase = 'mantis_source_transition_fixture'
+      call(['init', '-driver', 'mongodb'], {...sourceConfig, MANTIS_MONGODB_DATABASE: transitionDatabase})
+      execFileSync('go', ['test', '-race', '-tags=mongodb_return_integration', '-count=1',
+        '-timeout=90s', '-run', '^TestMongoSourceCutoverRecoversMajorityCommit$', '-v', './hub/storage/mongodb'], {
+        cwd: join(root, 'mantis'),
+        env: {...sourceConfig, MANTIS_OWNER_TOKEN: owner, MANTIS_TEST_SOURCE_TRANSITION_DATABASE: transitionDatabase,
+          MANTIS_TEST_MONGO_CUTOVER_TARGET: JSON.stringify(target)},
+        stdio: 'inherit', timeout: 180_000,
+      })
+    }
     const sealForward = run(['db-mongo-seal', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     run(['db-mongo-activate', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     const postgres = await boot('audit', tenant, 'postgres', config, previous)

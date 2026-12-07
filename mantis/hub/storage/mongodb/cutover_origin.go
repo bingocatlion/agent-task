@@ -58,6 +58,21 @@ func (s *Store) recordFreezeOrigin(ctx context.Context, state TenantWriteFreeze)
 }
 
 func (s *Store) verifyFreezeOrigin(ctx, metadataCtx context.Context, state tenantWriteState) (string, error) {
+	originID, err := s.readFreezeOrigin(ctx, state)
+	if err != nil {
+		return "", err
+	}
+	id, err := s.freezeSourceID(metadataCtx)
+	if err != nil {
+		return "", err
+	}
+	if originID != id {
+		return "", fault("SOURCE_MISMATCH", "The MongoDB freeze belongs to a different source or epoch.")
+	}
+	return id, nil
+}
+
+func (s *Store) readFreezeOrigin(ctx context.Context, state tenantWriteState) (string, error) {
 	var origin mongoFreezeOrigin
 	filter := bson.D{{Key: "_id", Value: mongoFreezeOriginID{Tenant: state.Tenant}}}
 	err := s.db.Collection(tenantFreezeOriginCollection).FindOne(ctx, filter).Decode(&origin)
@@ -67,12 +82,8 @@ func (s *Store) verifyFreezeOrigin(ctx, metadataCtx context.Context, state tenan
 	if err != nil {
 		return "", err
 	}
-	id, err := s.freezeSourceID(metadataCtx)
-	if err != nil {
-		return "", err
-	}
-	if !origin.matches(state) || origin.SourceID != id {
+	if !origin.matches(state) {
 		return "", fault("SOURCE_MISMATCH", "The MongoDB freeze belongs to a different source or epoch.")
 	}
-	return id, nil
+	return origin.SourceID, nil
 }

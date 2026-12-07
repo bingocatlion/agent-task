@@ -76,7 +76,7 @@ func (s *Store) SealTenantCutover(ctx context.Context, owner string, target stor
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	metadataCtx := ctx
-	return runTransaction(ctx, s.db.Client(), target.Operation, func(ctx context.Context) (storage.MongoCutoverSeal, error) {
+	result, err := runTransaction(ctx, s.db.Client(), target.Operation, func(ctx context.Context) (storage.MongoCutoverSeal, error) {
 		if err := s.authorizeTenantFreeze(ctx, target.Tenant, owner); err != nil {
 			return empty, err
 		}
@@ -92,14 +92,7 @@ func (s *Store) SealTenantCutover(ctx context.Context, owner string, target stor
 			return empty, err
 		}
 		if prior.Phase == tenantWriteSealed {
-			seal, err := s.requireCutoverSeal(ctx, prior)
-			if err != nil {
-				return empty, err
-			}
-			if seal.MongoCutoverTarget != target {
-				return empty, fault("SOURCE_SEALED", "The MongoDB source is already sealed for different target coordinates.")
-			}
-			return seal, nil
+			return s.matchCutoverSeal(ctx, prior, target)
 		}
 		if prior.SourceID != target.Source.SourceID || prior.Operation != target.Operation || prior.Epoch != target.Source.Epoch {
 			return empty, fault("SOURCE_MISMATCH", "The MongoDB source freeze does not match the staged target.")
@@ -126,4 +119,33 @@ func (s *Store) SealTenantCutover(ctx context.Context, owner string, target stor
 		}
 		return seal, nil
 	})
+	return recoverMongoCutoverCommit(ctx, s, target.Source.SourceID, result, err, func(ctx context.Context) (storage.MongoCutoverSeal, error) {
+		if err := s.authorizeTenantFreeze(ctx, target.Tenant, owner); err != nil {
+			return empty, err
+		}
+		state, err := s.tenantWriteState(ctx, target.Tenant)
+		if err != nil {
+			return empty, err
+		}
+		id, err := s.readFreezeOrigin(ctx, state)
+		if err != nil {
+			return empty, err
+		}
+		if id != target.Source.SourceID {
+			return empty, fault("SOURCE_MISMATCH", "The MongoDB freeze belongs to a different source.")
+		}
+		state.SourceID = id
+		return s.matchCutoverSeal(ctx, state, target)
+	})
+}
+
+func (s *Store) matchCutoverSeal(ctx context.Context, state tenantWriteState, target storage.MongoCutoverTarget) (storage.MongoCutoverSeal, error) {
+	seal, err := s.requireCutoverSeal(ctx, state)
+	if err != nil {
+		return storage.MongoCutoverSeal{}, err
+	}
+	if seal.MongoCutoverTarget != target {
+		return storage.MongoCutoverSeal{}, fault("SOURCE_SEALED", "The MongoDB source is already sealed for different target coordinates.")
+	}
+	return seal, nil
 }

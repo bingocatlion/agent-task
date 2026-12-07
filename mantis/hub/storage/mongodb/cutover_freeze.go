@@ -67,7 +67,8 @@ func (s *Store) changeTenantWriteFreeze(ctx context.Context, tenant, credential,
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	metadataCtx := ctx // listCollections must run outside the transaction.
-	return runTransaction(ctx, s.db.Client(), operation, func(ctx context.Context) (TenantWriteFreeze, error) {
+	var originalSourceID string
+	result, err := runTransaction(ctx, s.db.Client(), operation, func(ctx context.Context) (TenantWriteFreeze, error) {
 		if err := s.authorizeTenantFreeze(ctx, tenant, credential); err != nil {
 			return empty, err
 		}
@@ -84,25 +85,50 @@ func (s *Store) changeTenantWriteFreeze(ctx context.Context, tenant, credential,
 				return empty, err
 			}
 		}
+		var sourceID string
 		if freeze && changed {
 			if err := s.requireQuiescentMongoTenant(ctx, tenant); err != nil {
 				return empty, err
 			}
-			next.SourceID, err = s.freezeSourceID(metadataCtx)
+			sourceID, err = s.freezeSourceID(metadataCtx)
 			if err == nil {
+				next.SourceID = sourceID
 				err = s.recordFreezeOrigin(ctx, next.TenantWriteFreeze)
 			}
 		} else {
-			var id string
-			id, err = s.verifyFreezeOrigin(ctx, metadataCtx, prior)
+			sourceID, err = s.verifyFreezeOrigin(ctx, metadataCtx, prior)
 			if freeze {
-				next.SourceID = id
+				next.SourceID = sourceID
 			}
 		}
 		if err != nil {
 			return empty, err
 		}
+		originalSourceID = sourceID
 		return next.TenantWriteFreeze, nil
+	})
+	return recoverMongoCutoverCommit(ctx, s, originalSourceID, result, err, func(ctx context.Context) (TenantWriteFreeze, error) {
+		if err := s.authorizeTenantFreeze(ctx, tenant, credential); err != nil {
+			return empty, err
+		}
+		state, err := s.tenantWriteState(ctx, tenant)
+		if err != nil {
+			return empty, err
+		}
+		if _, requiresWrite, err := nextTenantWriteState(state, operation, epoch, freeze); err != nil || requiresWrite {
+			return empty, fault("VERSION_CONFLICT", "The original MongoDB source transition could not be confirmed.")
+		}
+		id, err := s.readFreezeOrigin(ctx, state)
+		if err != nil {
+			return empty, err
+		}
+		if id != originalSourceID {
+			return empty, fault("SOURCE_MISMATCH", "The MongoDB freeze belongs to a different source.")
+		}
+		if freeze {
+			state.SourceID = id
+		}
+		return state.TenantWriteFreeze, nil
 	})
 }
 

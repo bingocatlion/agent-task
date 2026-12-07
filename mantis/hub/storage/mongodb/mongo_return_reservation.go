@@ -199,7 +199,7 @@ func (s *Store) ReservePostgresReturnTarget(ctx context.Context, source storage.
 		}
 		return s.recordMongoReturnReservation(ctx, gate, wanted)
 	})
-	return recoverMongoReturnCommit(ctx, s, wanted.TargetID, result, err, func(ctx context.Context) (storage.MongoReturnReservation, error) {
+	return recoverMongoCutoverCommit(ctx, s, wanted.TargetID, result, err, func(ctx context.Context) (storage.MongoReturnReservation, error) {
 		gate, err := s.readMongoReturnGate(ctx)
 		if err != nil {
 			return empty, err

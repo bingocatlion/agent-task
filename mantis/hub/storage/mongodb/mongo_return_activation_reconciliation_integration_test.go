@@ -164,7 +164,10 @@ func TestMongoReturnStagingRecoversMajorityCommit(t *testing.T) {
 	var witnessErr error
 	config.SetAppName(testApp).SetMonitor(&event.CommandMonitor{Succeeded: func(_ context.Context, cmd *event.CommandSucceededEvent) {
 		if cmd.CommandName == "commitTransaction" && cmd.Reply.Lookup("writeConcernError").Type != 0 {
-			witnessErr = waitForMongoReturnCommit(ctx, peer, priorRevision)
+			witnessErr = waitForMongoCommitWitness(ctx, func(ctx context.Context) (bool, error) {
+				gate, err := peer.readMongoReturnGate(ctx)
+				return gate.Revision > priorRevision, err
+			})
 		}
 	}})
 	client, err := mongo.Connect(config)
@@ -277,14 +280,14 @@ func TestMongoReturnStagingRecoversMajorityCommit(t *testing.T) {
 
 // Injected write-concern errors can skip the server's normal majority wait.
 // The peer independently witnesses replication before the writer gets that reply.
-func waitForMongoReturnCommit(ctx context.Context, peer *Store, oldRevision int64) error {
+func waitForMongoCommitWitness(ctx context.Context, confirmed func(context.Context) (bool, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	poll := time.NewTicker(10 * time.Millisecond)
 	defer poll.Stop()
 	for {
-		gate, err := peer.readMongoReturnGate(ctx)
-		if err != nil || gate.Revision > oldRevision {
+		visible, err := confirmed(ctx)
+		if err != nil || visible {
 			return err
 		}
 		select {

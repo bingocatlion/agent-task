@@ -217,6 +217,11 @@ func losePlanControlCommitReply(t *testing.T, store *Store, afterCommit func()) 
 
 func loseCommitReplyAfter(t *testing.T, store *Store, skip int, afterCommit func()) (*Store, func()) {
 	t.Helper()
+	return monitorCommitReplyLoss(t, store, skip, nil, afterCommit)
+}
+
+func monitorCommitReplyLoss(t *testing.T, store *Store, skip int, onStart func(context.Context, *event.CommandStartedEvent), afterCommit func()) (*Store, func()) {
+	t.Helper()
 	config, err := mongoClientOptions(os.Getenv("MANTIS_MONGODB_TEST_URI"))
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +236,7 @@ func loseCommitReplyAfter(t *testing.T, store *Store, skip int, afterCommit func
 	if skip == 0 {
 		arm()
 	}
-	config.SetMonitor(&event.CommandMonitor{Succeeded: func(_ context.Context, command *event.CommandSucceededEvent) {
+	config.SetMonitor(&event.CommandMonitor{Started: onStart, Succeeded: func(_ context.Context, command *event.CommandSucceededEvent) {
 		if command.CommandName != "commitTransaction" {
 			return
 		}

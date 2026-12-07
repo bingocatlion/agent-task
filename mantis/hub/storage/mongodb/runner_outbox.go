@@ -116,7 +116,7 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref st
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return out, err
 	}
-	recovered, readErr := runTransaction(ctx, s.db.Client(), "", func(tx context.Context) (storage.RunnerDispatchWork, error) {
+	recovered, readErr := runReceiptSnapshot(ctx, s.db.Client(), func(tx context.Context) (storage.RunnerDispatchWork, error) {
 		return apply(tx, true)
 	})
 	if readErr != nil || recovered.ClaimID == "" {
@@ -173,7 +173,7 @@ func (s *Store) ReleaseRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return err
 	}
-	released, readErr := runTransaction(ctx, s.db.Client(), "", func(tx context.Context) (bool, error) {
+	released, readErr := runReceiptSnapshot(ctx, s.db.Client(), func(tx context.Context) (bool, error) {
 		err := s.db.Collection(runnerDispatchCollection).FindOne(tx, filter).Err()
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return true, nil

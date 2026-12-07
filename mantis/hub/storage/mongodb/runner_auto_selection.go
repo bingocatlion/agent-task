@@ -150,7 +150,7 @@ func (s *Store) ReserveAutomaticRunnerDispatch(ctx context.Context, job storage.
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return out, err
 	}
-	confirmed, readErr := runTransaction(ctx, s.db.Client(), "", func(tx context.Context) (bool, error) {
+	confirmed, readErr := runReceiptSnapshot(ctx, s.db.Client(), func(tx context.Context) (bool, error) {
 		row, err := s.readRunnerDispatch(tx, runnerRefID(ref))
 		if err != nil {
 			return false, err

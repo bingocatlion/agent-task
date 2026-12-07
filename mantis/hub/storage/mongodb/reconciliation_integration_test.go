@@ -672,12 +672,9 @@ func verifyAutomaticRunnerReservationReconciliation(t *testing.T, writer, peer *
 	if err != nil || !reflect.DeepEqual(rolledBack, before) {
 		t.Fatalf("a rejected automatic reservation modified the project: %+v (%v)", rolledBack, err)
 	}
-	stop = enableReconciliationFault(t, writer, "commitTransaction", bson.D{
-		{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the automatic reservation reply"}}},
-		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
-	})
-	recovered, err := writer.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
-	stop()
+	monitored, verifySnapshot := monitorRunnerReceiptRecovery(t, writer, "automatic reservation", func() {})
+	recovered, err := monitored.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
+	verifySnapshot()
 	if err != nil || recovered.RequestID == "" || recovered.ProjectKey != project {
 		t.Fatalf("committed automatic Runner reservation was not recovered: %+v (%v)", recovered, err)
 	}
@@ -791,11 +788,23 @@ func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platfor
 	if unknown.ClaimID != "" || unknown.CanAdvance {
 		t.Fatal("rejected commit returned an unconfirmed outbox claim")
 	}
-	stop = enableReconciliationFault(t, writer, "commitTransaction", lostReply)
-	work, err := writer.ClaimRunnerDispatch(ctx, platform, ref)
-	stop()
+	var unlockProject func()
+	monitored, checkCommit := monitorRunnerReceiptRecovery(t, writer, "outbox claim", func() {
+		unlockProject = lockMongoReceiptMutation(t, peer, func(tx context.Context) error {
+			_, err := peer.loadLeaseProject(tx, ref.ProjectKey, false)
+			return err
+		})
+	})
+	claimCtx, cancel := context.WithTimeout(ctx, time.Second)
+	work, err := monitored.ClaimRunnerDispatch(claimCtx, platform, ref)
+	cancel()
+	checkCommit()
+	if unlockProject == nil {
+		t.Fatal("the peer never acquired the project write fence after the claim commit")
+	}
+	unlockProject()
 	if err != nil || work.ClaimID == "" || !work.CanAdvance {
-		t.Fatalf("committed Runner outbox claim was not recovered: %+v (%v)", work, err)
+		t.Fatalf("committed Runner outbox claim was not recovered while the peer held the project write fence: %+v (%v)", work, err)
 	}
 	busy, err := peer.ClaimRunnerDispatch(ctx, platform, ref)
 	if err != nil || busy.ClaimID != "" || !busy.Dispatch.Reconciling {
@@ -805,9 +814,9 @@ func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platfor
 	err = writer.ReleaseRunnerDispatch(ctx, ref, work.ClaimID)
 	stop()
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
-	stop = enableReconciliationFault(t, writer, "commitTransaction", lostReply)
-	err = writer.ReleaseRunnerDispatch(ctx, ref, work.ClaimID)
-	stop()
+	monitored, checkCommit = monitorRunnerReceiptRecovery(t, writer, "outbox release", func() {})
+	err = monitored.ReleaseRunnerDispatch(ctx, ref, work.ClaimID)
+	checkCommit()
 	if err != nil {
 		t.Fatalf("committed Runner outbox release was not recovered: %v", err)
 	}
@@ -827,6 +836,23 @@ func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platfor
 	}
 	t.Log("MongoDB recovered a committed Runner outbox claim and confirmed release without replacing a peer's lease")
 	return replacement
+}
+
+func monitorRunnerReceiptRecovery(t *testing.T, store *Store, operation string, afterCommit func()) (*Store, func()) {
+	t.Helper()
+	commits := 0
+	store, stop := monitorCommitReplyLoss(t, store, 0, func(_ context.Context, command *event.CommandStartedEvent) {
+		if command.CommandName == "commitTransaction" {
+			commits++
+		}
+	}, afterCommit)
+	return store, func() {
+		t.Helper()
+		stop()
+		if commits != 1 {
+			t.Errorf("%s recovery must only commit the original write, got %d commit commands", operation, commits)
+		}
+	}
 }
 
 func verifyRunnerProgressReconciliation(t *testing.T, writer, peer *Store, ref storage.RunnerDispatchRef,

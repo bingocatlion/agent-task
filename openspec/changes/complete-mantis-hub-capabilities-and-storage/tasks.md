@@ -126,6 +126,7 @@
   - SQLite、PostgreSQL 和 MongoDB 在自动预留提交后丢失应答时核对原派发记录。提交前失败保持 `COMMIT_UNKNOWN`，第二个调度器不消耗下一任务。SQLite 手工预留共用原请求和当前凭证的只读校验。见 [三库自动派发预留断连复验](acceptance.md#三库自动派发预留断连复验)。
   - SQLite 在扫描和预留时固定自动派发策略代次。停用后重新启用同一绑定，旧扫描无法创建新预留。见 [SQLite 自动派发策略代次复验](acceptance.md#sqlite-自动派发策略代次复验)。
   - 独立 SQLite Hub 的直连 Runner 接口按原派发、运行 ID、终态及证据核对回执。提交应答丢失时可恢复原结果，变更证据返回冲突。见 [独立 Hub 直连 Runner 终态回执](acceptance.md#独立-hub-直连-runner-终态回执)。
+  - 直连 Runner 终态提交后丢失应答，Agent 在回查前被撤权时，HTTP 返回 `401 UNAUTHORIZED`。已提交的原审核状态、证据、事件和回执保留。见 [直连 Runner 撤权复验](acceptance.md#独立-hub-直连-runner-终态回执)。
   - 直连 Runner 的首次运行关联及后续续租在应答丢失后核对本次观察标记。发现后续相同上报时保留 `COMMIT_UNKNOWN`，避免误确认。见 [直连 Runner 进度对账](acceptance.md#sqlite-sql-059-直连-runner-进度对账)。
   - ScyllaDB 自动 Runner 预留在提交结果不确定时按原请求 ID 读取已发布的派发记录。核对原 Agent、策略版本、目标绑定和请求摘要。故障注入复验暂存登记清理争用与提交前无回执两种结果。见 [ScyllaDB 自动派发预留对账](acceptance.md#scylladb-自动派发预留对账)。
   - 版本化文档上传在 REST、MCP 和 Rust SDK 支持稳定请求 ID。验证 SQLite 提交后断线、PostgreSQL 写回执失败回滚、两库并发去重、旧租约拒绝及双向切换重放。见 [文档上传回执](acceptance.md#文档上传回执)。

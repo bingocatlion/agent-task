@@ -340,10 +340,15 @@ func (s *Store) reconcileWorkerTerminalDispatch(ctx context.Context, actor Actor
 		}
 		return result, err
 	})
-	if err != nil && PublicFault(err).Code != "CONFLICT" {
+	if err == nil {
+		return original, nil
+	}
+	switch PublicFault(err).Code {
+	case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
+		return Dispatch{}, err
+	default:
 		return Dispatch{}, uncertain
 	}
-	return original, err
 }
 
 func requireDispatchLease(ctx context.Context, tx *sql.Tx, dispatch storedDispatch, now int64) error {

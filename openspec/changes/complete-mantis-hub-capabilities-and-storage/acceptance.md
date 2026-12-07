@@ -7842,6 +7842,21 @@ PostgreSQL TLS Go 与 CLI 全套夹具通过。Mantis 全量 Go、构建、vet�
 
 提交 `925b0cf0` 的托管校验、端到端及 Windows 安装通过。Windows 安装回执核对 SQL 059 首启、SQL 009 自动升级、原生 WebView、数据保留、重启与损坏账本拒绝。 [托管校验](https://github.com/bingocatlion/agent-task/actions/runs/47695977016) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/47695977095) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/47695977148)
 
+## MongoDB 回迁预约与暂存断连复验
+
+2026-12-07。PostgreSQL 16.15 TLS、SQL 057 与 MongoDB 8.0.32 同机三成员 TLS、BSON 030。定向用例从已冻结并验证的 PostgreSQL 快照读取项目、计划、任务和事件，在独立的 MongoDB 目标对预约和核心暂存分别注入两种提交故障。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 预约事务在提交前中断 | 返回 `COMMIT_UNKNOWN`。独立连接查询无预约、无停写栅栏。 |
+| 预约提交后丢失应答 | 另一连接先看到多数派预约。原调用从原物理目标回读同一预约时间和源摘要，九条栅栏处于冻结状态。 |
+| 核心暂存在提交前中断 | 返回 `COMMIT_UNKNOWN`。独立连接查询无核心阶段回执，项目行数为零。 |
+| 核心暂存提交后丢失应答 | 另一连接先看到多数派阶段回执。原调用返回同一预约、复制数和待复制数，显式重试得到同一回执，目标修订号只增加一次。 |
+
+修复前，两个已提交的场景仍返回 `COMMIT_UNKNOWN`。暂存命令共用只读快照回查入口。回查绑定物理目标和原预约，并执行各阶段已有的回执和数据校验。缺少对应阶段回执时，写入栅栏拒绝补写。读取超时、目标变化或回执无法核对时保留未知状态。
+
+真库实测包含定向注入的两种写入，以及全部 17 个暂存阶段的常规执行和只读核验、唯一封存、目标接写和恢复副本停写。切主后的存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `8e467e13ce730cc6da851f7cabeff8b54106e18dd222f749e282225daf1b0878`。复验使用 `MANTIS_MONGO_RETURN_SEAL_ONLY=1` 和 `e2e/mantis/postgres-schema.sh --mongodb-stage`，同一入口由 GitHub Actions 的 MongoDB 存储作业执行。跨主机故障域和团队负载继续由 6.1、6.5 跟踪。
+
 ## MongoDB 回迁接写断连复验
 
 2026-12-07。PostgreSQL 16.15 TLS、SQL 057 与 MongoDB 8.0.32 同机三成员 TLS、BSON 030。真实 PostgreSQL 源先冻结并只向一个物理 MongoDB 目标签发封存证明。定向夹具在已暂存目标的接写事务注入两种提交故障。

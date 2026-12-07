@@ -28,7 +28,7 @@ func (s *Store) StagePostgresReturnReviews(ctx context.Context, targetID string,
 	frozen := core.Source.PostgresReturn
 	wanted := storage.MongoReturnReservation{Phase: mongoReturnPhaseReserved, TargetID: targetID, Tenant: frozen.Tenant,
 		PostgresTargetID: frozen.TargetID, ReturnID: frozen.CutoverID, ReturnEpoch: frozen.Epoch, SourceSHA256: core.Source.SourceSHA256}
-	return s.runMongoReturnStage(ctx, frozen.CutoverID, func(ctx context.Context) (storage.MongoReturnDataStage, error) {
+	return s.runMongoReturnStage(ctx, wanted, func(ctx context.Context) (storage.MongoReturnDataStage, error) {
 		return s.stageMongoReturnReviews(ctx, wanted, documents, core)
 	})
 }

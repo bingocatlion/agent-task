@@ -57,7 +57,7 @@ func (s *Store) StagePostgresReturnGraphs(ctx context.Context, targetID string, 
 	if err != nil {
 		return empty, err
 	}
-	return s.runMongoReturnStage(ctx, wanted.ReturnID, func(ctx context.Context) (storage.MongoReturnDataStage, error) {
+	return s.runMongoReturnStage(ctx, wanted, func(ctx context.Context) (storage.MongoReturnDataStage, error) {
 		return s.commitMongoReturnGraphs(ctx, wanted, rows, source.Receipts, receipt)
 	})
 }

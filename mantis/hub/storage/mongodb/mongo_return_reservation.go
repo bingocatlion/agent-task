@@ -175,7 +175,7 @@ func (s *Store) ReservePostgresReturnTarget(ctx context.Context, source storage.
 	wanted := storage.MongoReturnReservation{Phase: mongoReturnPhaseReserved, TargetID: targetID, Tenant: frozen.Tenant,
 		PostgresTargetID: frozen.TargetID, ReturnID: frozen.CutoverID, ReturnEpoch: frozen.Epoch, SourceSHA256: source.SourceSHA256}
 	collections := catalogSnapshotCollections(plans)
-	return runTransaction(ctx, s.db.Client(), frozen.CutoverID, func(ctx context.Context) (storage.MongoReturnReservation, error) {
+	result, err := runTransaction(ctx, s.db.Client(), frozen.CutoverID, func(ctx context.Context) (storage.MongoReturnReservation, error) {
 		gate, err := s.readMongoReturnGate(ctx)
 		if err != nil {
 			return empty, err
@@ -198,6 +198,16 @@ func (s *Store) ReservePostgresReturnTarget(ctx context.Context, source storage.
 			return empty, err
 		}
 		return s.recordMongoReturnReservation(ctx, gate, wanted)
+	})
+	return recoverMongoReturnCommit(ctx, s, wanted.TargetID, result, err, func(ctx context.Context) (storage.MongoReturnReservation, error) {
+		gate, err := s.readMongoReturnGate(ctx)
+		if err != nil {
+			return empty, err
+		}
+		if gate.Reservation == nil {
+			return empty, fault("CUTOVER_INCOMPLETE", "The MongoDB return reservation is missing.")
+		}
+		return s.replayMongoReturnReservation(ctx, gate.Reservation, wanted)
 	})
 }
 

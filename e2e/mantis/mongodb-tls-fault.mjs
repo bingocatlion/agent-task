@@ -3810,6 +3810,15 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const targets = ['a', 'b'].map(suffix => ({...config, MANTIS_MONGODB_DATABASE: 'mantis_return_seal_' + suffix,
       MANTIS_GRAPH_BLOB_DIR: graphStore('return-seal-mongo-graphs-' + suffix)}))
     for (const target of targets) call(['init', '-driver', 'mongodb'], target, previous)
+    if (onlyReturnSeal && !previous) {
+      execFileSync('go', ['test', '-race', '-tags=mongodb_return_integration', '-count=1',
+        '-timeout=90s', '-run', '^TestMongoReturnStagingRecoversMajorityCommit$', '-v', './hub/storage/mongodb'], {
+        cwd: join(root, 'mantis'),
+        env: {...targets[0], MANTIS_OWNER_TOKEN: owner, MANTIS_TEST_MONGO_RETURN_SOURCE: JSON.stringify(original),
+          MANTIS_TEST_POSTGRES_GRAPH_BLOB_DIR: config.MANTIS_GRAPH_BLOB_DIR},
+        stdio: 'inherit', timeout: 180_000,
+      })
+    }
     const reservations = targets.map(target => run(reserve, target, previous))
     const stageCommands = ['stage', 'authority', 'reviews', 'history', 'documents', 'memory', 'files', 'refs', 'graphs',
       'plans', 'legacy-rules', 'rules', 'registrations', 'runner', 'control-receipts', 'task-receipts', 'catalog']

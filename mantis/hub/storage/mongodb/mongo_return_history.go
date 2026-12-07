@@ -31,7 +31,7 @@ func (s *Store) StagePostgresReturnHistory(ctx context.Context, targetID string,
 	if err != nil {
 		return empty, err
 	}
-	return s.runMongoReturnStage(ctx, frozen.CutoverID, func(ctx context.Context) (storage.MongoReturnDataStage, error) {
+	return s.runMongoReturnStage(ctx, wanted, func(ctx context.Context) (storage.MongoReturnDataStage, error) {
 		return s.stageMongoReturnHistory(ctx, wanted, base, documents, core, tasks)
 	})
 }

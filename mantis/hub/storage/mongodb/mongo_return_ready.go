@@ -25,7 +25,7 @@ func (s *Store) mongoReturnVerification(ctx context.Context) (mongoReturnVerific
 	return scope, ok && scope.store == s && mongo.SessionFromContext(ctx) == scope.session
 }
 
-func (s *Store) runMongoReturnStage(ctx context.Context, operation string,
+func (s *Store) runMongoReturnStage(ctx context.Context, wanted storage.MongoReturnReservation,
 	apply func(context.Context) (storage.MongoReturnDataStage, error)) (storage.MongoReturnDataStage, error) {
 	if _, ok := s.mongoReturnVerification(ctx); ok {
 		result, err := apply(ctx)
@@ -34,7 +34,46 @@ func (s *Store) runMongoReturnStage(ctx context.Context, operation string,
 		}
 		return result, nil
 	}
-	return runTransaction(ctx, s.db.Client(), operation, apply)
+	result, err := runTransaction(ctx, s.db.Client(), wanted.ReturnID, apply)
+	// The snapshot shares readiness verification's write guard. A missing
+	// receipt cannot advance the gate or repeat a staged write.
+	return recoverMongoReturnCommit(ctx, s, wanted.TargetID, result, err, apply)
+}
+
+// recoverMongoReturnCommit confirms the operation only on the original
+// physical database and only if its matching receipt is readable.
+func recoverMongoReturnCommit[T any](ctx context.Context, s *Store, targetID string, result T, commitErr error,
+	readReceipt func(context.Context) (T, error)) (T, error) {
+	var uncertain *storage.TaskClaimError
+	if !errors.As(commitErr, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+		return result, commitErr
+	}
+	ctx, cancel := context.WithTimeout(ctx, taskTransactionTimeout)
+	defer cancel()
+	physicalID, err := s.freezeSourceID(ctx)
+	if err != nil || physicalID != targetID {
+		return result, commitErr
+	}
+	ctx, end, err := s.startMongoReturnSnapshot(ctx, targetID)
+	if err != nil {
+		return result, commitErr
+	}
+	defer end()
+	confirmed, err := readReceipt(ctx)
+	if err != nil {
+		return result, commitErr
+	}
+	return confirmed, nil
+}
+
+func (s *Store) startMongoReturnSnapshot(ctx context.Context, targetID string) (context.Context, func(), error) {
+	session, err := s.db.Client().StartSession(options.Session().SetSnapshot(true))
+	if err != nil {
+		return nil, nil, probeError(ctx, "MongoDB return verification session could not be started")
+	}
+	scope := mongoReturnVerification{store: s, session: session, targetID: targetID}
+	scoped := context.WithValue(mongo.NewSessionContext(ctx, session), mongoReturnVerificationKey{}, scope)
+	return scoped, func() { session.EndSession(ctx) }, nil
 }
 
 func requireMongoReturnCoverage(gate mongoReturnGate) error {
@@ -56,13 +95,11 @@ func (s *Store) VerifyPostgresReturnTarget(ctx context.Context, targetID string,
 	if err != nil {
 		return empty, err
 	}
-	session, err := s.db.Client().StartSession(options.Session().SetSnapshot(true))
+	ctx, end, err := s.startMongoReturnSnapshot(ctx, targetID)
 	if err != nil {
-		return empty, probeError(ctx, "MongoDB return verification session could not be started")
+		return empty, err
 	}
-	defer session.EndSession(ctx)
-	scope := mongoReturnVerification{store: s, session: session, targetID: targetID}
-	ctx = context.WithValue(mongo.NewSessionContext(ctx, session), mongoReturnVerificationKey{}, scope)
+	defer end()
 	frozen := source.PostgresReturn
 	wanted := storage.MongoReturnReservation{Phase: mongoReturnPhaseReserved, TargetID: targetID, Tenant: frozen.Tenant,
 		PostgresTargetID: frozen.TargetID, ReturnID: frozen.CutoverID, ReturnEpoch: frozen.Epoch, SourceSHA256: source.SourceSHA256}

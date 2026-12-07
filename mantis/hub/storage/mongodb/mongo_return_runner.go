@@ -37,7 +37,7 @@ func (s *Store) StagePostgresReturnRunner(ctx context.Context, targetID string, 
 	if err != nil {
 		return empty, err
 	}
-	return s.runMongoReturnStage(ctx, wanted.ReturnID, func(ctx context.Context) (storage.MongoReturnDataStage, error) {
+	return s.runMongoReturnStage(ctx, wanted, func(ctx context.Context) (storage.MongoReturnDataStage, error) {
 		return s.stageMongoReturnRunner(ctx, wanted, core.Source.Rows, base, documents, &rows)
 	})
 }

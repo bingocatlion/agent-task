@@ -44,6 +44,7 @@
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
+  - PostgreSQL 回迁 MongoDB 的预约和核心暂存通过提交前中断、提交后应答丢失及原回执重放。共有暂存入口以只读快照核对原目标和阶段回执。见 [MongoDB 回迁预约与暂存断连复验](acceptance.md#mongodb-回迁预约与暂存断连复验)。
   - PostgreSQL 带请求 ID 的任务审核可在提交应答丢失后读取原决定。真库覆盖提交前回滚、旧驳回后的新版通过、Reviewer 撤权及取消后的显式重放。见 [PostgreSQL 审核断连复验](acceptance.md#postgresql-审核断连复验)。
   - PostgreSQL Runner 绑定、自动派发策略、手工派发、取消、释放和重试可在提交应答丢失后恢复原结果。提交前中断保留 `COMMIT_UNKNOWN`，同键改变绑定或目标请求返回 `CONFLICT`。见 [PostgreSQL 派发与控制断连复验](acceptance.md#postgresql-派发与控制断连复验)。
   - PostgreSQL 带键领单、空队列、交接、后续领单、恢复票据签发和兑换可核对已提交结果。接手后原凭证返回 `LEASE_LOST` 或交接的续领失效标记。见 [PostgreSQL 领单接力与恢复票据复验](acceptance.md#postgresql-领单接力与恢复票据复验)。
@@ -581,6 +582,7 @@
   - BSON 024 增加精确授权坐标、版本和当前凭证索引。模拟从 023 已确认、024 已准备状态续跑，保留原校验和及重复只读审计。见 [MongoDB Planner 规则委托](acceptance.md#mongodb-planner-规则委托)。
   - BSON 025 增加工作区规则回执及项目与主体目录索引，从 024 已确认、025 已准备状态模拟续跑。见 [MongoDB 工作区规则回执](acceptance.md#mongodb-工作区规则回执)。
 - [ ] 6.5 跑真库合同与迁移往返。通过单独标记的多成员拓扑和负载后再声明支持。
+  - PostgreSQL 回迁 MongoDB 的预约和核心暂存通过提交前中断、提交后应答丢失及原回执重放。共有暂存入口以只读快照核对原目标和阶段回执。见 [MongoDB 回迁预约与暂存断连复验](acceptance.md#mongodb-回迁预约与暂存断连复验)。
   - MongoDB 三成员 TLS 与 PostgreSQL TLS 复验 Runner 证据双向接写。SQL 055 冻结来源升级与早期 SQL 056 固定来源指纹也完成封存、激活复验。跨主机故障域与容量继续验收。见 [Runner 终态证据往返验收](acceptance.md#mongodb-与-postgresql-runner-终态证据往返验收)。
   - MongoDB 8.0.32 同机三成员 TLS 与 PostgreSQL SQL 055 复验往返，回迁恢复 11 项原生 PostgreSQL 任务响应。失去主节点后双 Hub 合同 7 项通过。团队跨主机拓扑与目标负载继续验收。见 [送审交接批次复验](acceptance.md#postgresql-送审交接批次复验)。
   - MongoDB 8.0.32 同机三成员 TLS 真库复验组合知识清理的中断、跨实例结算及离线回执。跨主机共享存储与容量继续验收。见 [MongoDB 图谱存储离线时的原回执](acceptance.md#mongodb-图谱存储离线时的原回执)。

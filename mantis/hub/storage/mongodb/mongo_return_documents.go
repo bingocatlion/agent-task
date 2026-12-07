@@ -36,7 +36,7 @@ func (s *Store) StagePostgresReturnDocuments(ctx context.Context, targetID strin
 	frozen := declared.Source.PostgresReturn
 	wanted := storage.MongoReturnReservation{Phase: mongoReturnPhaseReserved, TargetID: targetID, Tenant: frozen.Tenant,
 		PostgresTargetID: frozen.TargetID, ReturnID: frozen.CutoverID, ReturnEpoch: frozen.Epoch, SourceSHA256: declared.Source.SourceSHA256}
-	return s.runMongoReturnStage(ctx, frozen.CutoverID, func(ctx context.Context) (storage.MongoReturnDataStage, error) {
+	return s.runMongoReturnStage(ctx, wanted, func(ctx context.Context) (storage.MongoReturnDataStage, error) {
 		return s.stageMongoReturnDocuments(ctx, wanted, declared)
 	})
 }

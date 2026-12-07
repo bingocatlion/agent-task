@@ -1352,6 +1352,10 @@ Codex、Claude Code 和已登录的 Cursor CLI 分别通过 HTTP 和 stdio。每
 
 [OpenSpec 源库切换验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-源库写入权切换断连复验)
 
+## MongoDB 回迁预约与暂存断连
+
+在 PostgreSQL TLS 到 MongoDB 三成员 TLS 的回迁中，向目标预约、核心暂存分别注入提交前中断和提交后应答丢失。提交前中断保留 `COMMIT_UNKNOWN`，独立连接确认没有对应的回执或业务数据。提交后从原物理目标的只读快照恢复多数派回执，显式重试也取回同一结果。使用 `MANTIS_MONGO_RETURN_SEAL_ONLY=1` 运行双库夹具。 [OpenSpec 预约与暂存断连复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-回迁预约与暂存断连复验)
+
 ## MongoDB 回迁接写断连
 
 PostgreSQL 封存后，MongoDB 目标接写失去提交应答时按原封存证明和物理目标回读多数派接写回执。真实双库夹具复验提交前中断保持停写，提交后应答丢失可返回原确认，另一连接的新写入已生效。 [MongoDB 接写断连复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-回迁接写断连复验)

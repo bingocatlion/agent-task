@@ -369,7 +369,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [hub-0, hub-1, hub-2, hub-3, packages]
+        suite: [hub-0, hub-1, hub-2, hub-3, hub-4, hub-5, packages]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v6
@@ -384,10 +384,10 @@ jobs:
         run: |
           discovered=$(go test -race -list '^(Test|Example|Fuzz)' ./hub)
           pattern=$(LC_ALL=C sort <<< "$discovered" | awk -v shard="${SUITE#hub-}" '
-            /^(Test|Example|Fuzz)[[:alnum:]_]*$/ && nextTest++ % 4 == shard { print }
-          ' | paste -sd '|')
+            /^(Test|Example|Fuzz)[[:alnum:]_]*$/ && nextTest++ % 6 == shard { print }
+          ' | paste -sd '|' -)
           test -n "$pattern"
-          go test -race -count=1 -timeout=9m -run "^($pattern)$" ./hub
+          go test -race -count=1 -timeout=9m -v -run "^($pattern)$" ./hub
       - name: Run remaining Hub packages under the race detector
         if: matrix.suite == 'packages'
         working-directory: mantis

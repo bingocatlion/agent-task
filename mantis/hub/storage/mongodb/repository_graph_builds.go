@@ -26,7 +26,7 @@ func (s *Store) PrepareRuntimeGraph(ctx context.Context, ref storage.RuntimeRepo
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	buildID := graphBuildID{Repository: repo, Build: "graphjob_" + rand.Text()}
-	return runCredentialMutation(ctx, s, keyForProject(ref.ProjectKey), in.RequestID, "", func(ctx context.Context) (storage.GraphBuild, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(ref.ProjectKey), in.RequestID, func(ctx context.Context, _ bool) (storage.GraphBuild, error) {
 		owner, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err
@@ -133,7 +133,7 @@ func (s *Store) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeReposit
 		return empty, fault("VALIDATION", "Unknown graph build failure code.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runCredentialMutation(ctx, s, keyForProject(ref.ProjectKey), in.RequestID, "", func(ctx context.Context) (storage.GraphBuild, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(ref.ProjectKey), in.RequestID, func(ctx context.Context, _ bool) (storage.GraphBuild, error) {
 		owner, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err

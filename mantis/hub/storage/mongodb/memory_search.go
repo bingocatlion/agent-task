@@ -85,7 +85,7 @@ func (s *Store) RebuildRuntimeMemorySearchWithReceipt(ctx context.Context, key s
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
 	in := storage.MemorySearchRebuild{Project: key.Project, RequestID: request}
-	return runCredentialMutation(ctx, s, keyForProject(key), request, "", func(ctx context.Context) (storage.MemorySearchIndexReport, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(key), request, func(ctx context.Context, _ bool) (storage.MemorySearchIndexReport, error) {
 		actor, p, err := s.fenceOwnerProject(ctx, key, token)
 		if err != nil {
 			return zero, err

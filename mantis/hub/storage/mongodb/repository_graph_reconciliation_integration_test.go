@@ -5,6 +5,7 @@ package mongodb
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"reflect"
@@ -41,6 +42,13 @@ func verifyMongoGraphReadback(t *testing.T, writer, peer *Store) {
 			later.RequestID = "prepare-next"
 			next = prepareMongoGraphBuild(t, peer, ref, later)
 		})
+		verifyMongoReceiptWhileLocked(t, writer, peer, ref.ProjectKey, original, func(ctx context.Context, changed bool) (storage.GraphBuild, error) {
+			replay := input
+			if changed {
+				replay.IndexConfigSHA256 = strings.Repeat("d", 64)
+			}
+			return peer.PrepareRuntimeGraph(ctx, ref, reconciliationOwner, replay)
+		})
 		status, err = peer.RuntimeGraphStatus(ctx, ref, reconciliationOwner, "", "")
 		if err != nil || status.RemoteHead != next.Commit || status.State != "building" ||
 			original.Commit != strings.Repeat("a", 40) || original.ID == next.ID || original.State != "building" {
@@ -68,6 +76,13 @@ func verifyMongoGraphReadback(t *testing.T, writer, peer *Store) {
 			retry.ID == build.ID || status.State != "building" || status.FailureCode != "" {
 			t.Fatalf("recovering the first failure changed the replacement build: %+v, %+v (%v)", failed, status, err)
 		}
+		verifyMongoReceiptWhileLocked(t, writer, peer, ref.ProjectKey, failed, func(ctx context.Context, changed bool) (storage.GraphBuild, error) {
+			replay := failure
+			if changed {
+				replay.Code = "invalid_artifact"
+			}
+			return peer.FailRuntimeGraph(ctx, ref, reconciliationOwner, build.ID, replay)
+		})
 		failure.Code = "invalid_artifact"
 		_, err = fail(peer)
 		assertClaimFault(t, err, "CONFLICT")
@@ -108,6 +123,13 @@ func verifyMongoGraphReadback(t *testing.T, writer, peer *Store) {
 		if err != nil || !reflect.DeepEqual(out, original) || !out.Current || out.Snapshot.Commit != build.Commit {
 			t.Fatalf("lost publication reply did not restore the original decision: %+v (%v)", out, err)
 		}
+		verifyMongoReceiptWhileLocked(t, writer, peer, ref.ProjectKey, original, func(ctx context.Context, changed bool) (storage.GraphPublication, error) {
+			replay := artifact
+			if changed {
+				replay = mongoGraphReadbackArtifact(t, build, artifact.RequestID, "Different")
+			}
+			return peer.PublishRuntimeGraph(ctx, ref, reconciliationOwner, build, replay)
+		})
 		verifyMongoGraphObject(t, peer, ref, "", latest.Snapshot.ID, latestArtifact.Body)
 		verifyMongoGraphObject(t, peer, ref, build.Commit, original.Snapshot.ID, artifact.Body)
 		changed := mongoGraphReadbackArtifact(t, build, artifact.RequestID, "Different")

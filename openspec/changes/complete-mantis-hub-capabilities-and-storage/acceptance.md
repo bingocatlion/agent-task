@@ -8735,3 +8735,11 @@ Hub 在写入冲突后通过只读快照核对当前权限、原请求 ID 和输
 写入冲突后，Hub 在只读快照核对当前 Owner、原请求和输入摘要。四类操作均取回原结果，同键改参返回 `CONFLICT`。新版文件头、原冲突决议和后来解除固定的状态保持。清理预览确认第二版后来达到清理条件。重放只取回原删除数量，首版保持已删除，第二版仍存在，最新文件仍为第三版。对账前后项目游标一致。
 
 真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `72a1d5fa15c4fd3ad06220b2ab1535b40f62fe975224b8bafec84d3c191b2c4d`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。
+
+## MongoDB 搜索和图谱写锁下的回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS，两个独立连接池。另一连接持有租户写入记录和项目写锁时，基线的搜索索引重建、图谱构建准备和失败回报都在一秒预算内返回 `STORAGE_UNAVAILABLE`。图谱发布的既有只读路径通过同一持锁场景。
+
+修复后，写入冲突触发只读回执核对。索引重建返回首轮生成号和计数，后续构建已纳入两条记忆。图谱构建准备返回原提交和构建 ID，失败回报返回原失败原因。更新后的分支目标与较新的构建尝试保留。同键更改构建配置或失败原因返回 `CONFLICT`。对已发布图谱，以原请求重放可取回原决定，异参返回 `CONFLICT`。默认分支仍指向新版图谱，按旧提交读取的历史图谱内容保持。回执重放未增加项目事件。
+
+真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `1fd3946257121bbf26ff2e664a48510386c72e8dea8d2262007fca64c9cd6490`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。

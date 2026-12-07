@@ -181,6 +181,15 @@ func verifyMongoKnowledgeReadback(t *testing.T, writer, peer *Store) {
 				t.Fatalf("the later index build did not include both records: %v", err)
 			}
 		})
+		func() {
+			defer lockMongoProjectMutation(t, writer, key)()
+			limited, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			prior, err := peer.RebuildRuntimeMemorySearchWithReceipt(limited, key, reconciliationOwner, "index-first")
+			if err != nil || prior != got {
+				t.Fatalf("project lock prevented replay of the original search index receipt: %v", err)
+			}
+		}()
 		if got.Indexed != 1 || got.Generation != before {
 			t.Fatal("recovery did not return the original index generation and count")
 		}
@@ -220,7 +229,7 @@ func verifyMongoKnowledgeFilesReadback(t *testing.T, writer, peer *Store) {
 		}, func(prior storage.MemoryFileSyncResult) {
 			mongoWriteRecoveryFile(t, peer, key, mongoRecoveryFile(key, "file-next", "New workspace file.", prior.Head.Version))
 		})
-		verifyMongoFileReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFileSyncResult, error) {
+		verifyMongoReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFileSyncResult, error) {
 			replay := in
 			if changed {
 				replay.Body = "Different submitted file."
@@ -249,7 +258,7 @@ func verifyMongoKnowledgeFilesReadback(t *testing.T, writer, peer *Store) {
 		}, func(prior storage.MemoryFileSyncResult) {
 			mongoWriteRecoveryFile(t, peer, key, mongoRecoveryFile(key, "file-after-resolution", "Later editable file.", prior.Head.Version))
 		})
-		verifyMongoFileReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFileSyncResult, error) {
+		verifyMongoReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFileSyncResult, error) {
 			replay := in
 			if changed {
 				replay.ExpectedVersion++
@@ -280,7 +289,7 @@ func verifyMongoKnowledgeFilesReadback(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
-		verifyMongoFileReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFilePin, error) {
+		verifyMongoReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFilePin, error) {
 			replay := in
 			if changed {
 				replay.Pinned = new(false)
@@ -326,7 +335,7 @@ func verifyMongoKnowledgeFilesReadback(t *testing.T, writer, peer *Store) {
 		if err != nil || eligible.Applied || eligible.FileVersions != 1 {
 			t.Fatalf("preview must identify the newly eligible revision: %v", err)
 		}
-		verifyMongoFileReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFileRetentionReport, error) {
+		verifyMongoReceiptWhileLocked(t, writer, peer, key, got, func(ctx context.Context, changed bool) (storage.MemoryFileRetentionReport, error) {
 			replay := in
 			if changed {
 				replay.Limit++
@@ -349,7 +358,7 @@ func verifyMongoKnowledgeFilesReadback(t *testing.T, writer, peer *Store) {
 	})
 }
 
-func verifyMongoFileReceiptWhileLocked[T any](t *testing.T, writer, peer *Store, key storage.ProjectKey, original T,
+func verifyMongoReceiptWhileLocked[T any](t *testing.T, writer, peer *Store, key storage.ProjectKey, original T,
 	replay func(context.Context, bool) (T, error),
 ) {
 	t.Helper()
@@ -360,7 +369,7 @@ func verifyMongoFileReceiptWhileLocked[T any](t *testing.T, writer, peer *Store,
 		defer cancel()
 		got, err := replay(ctx, false)
 		if err != nil || !reflect.DeepEqual(got, original) {
-			t.Fatalf("project lock prevented replay of the original file receipt: %v", err)
+			t.Fatalf("project lock prevented replay of the original receipt: %v", err)
 		}
 		_, err = replay(ctx, true)
 		assertClaimFault(t, err, "CONFLICT")

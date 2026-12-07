@@ -425,7 +425,15 @@ jobs:
           MANTIS_EXPECTED_RUN_ID: ${{ github.run_id }}
         run: bash scripts/verify-mantis-storage-contract.sh "$RUNNER_TEMP/mantis-storage-contracts"
   mantis-notification-relay:
-    name: Mantis Hub notification relay
+    name: Mantis Hub notification relay (${{ matrix.source }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: SQLite and PostgreSQL
+          - source: MongoDB
+            mongo_version: '8.0.32'
+            mongo_package_sha256: a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -455,14 +463,34 @@ jobs:
       - name: Build the embedded chatbot frontend
         run: bash scripts/build-chatbot.sh
       - name: Install PostgreSQL 16 server and client tools
+        if: matrix.source != 'MongoDB'
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-16 postgresql-client-16
           echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
       - name: Verify notification receipts with SQLite, PostgreSQL TLS and MySQL
+        if: matrix.source != 'MongoDB'
         env:
           MANTIS_TEST_HUB_RELAY_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
         run: bash e2e/mantis/postgres-schema.sh --notification-relay
+
+      - name: Verify MongoDB TLS failover and MySQL notification receipts
+        if: matrix.source == 'MongoDB'
+        env:
+          MONGODB_VERSION: ${{ matrix.mongo_version }}
+          MONGODB_PACKAGE_SHA256: ${{ matrix.mongo_package_sha256 }}
+          MANTIS_TEST_HUB_RELAY_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
+        run: |
+          package="mongodb-org-server_${MONGODB_VERSION}_amd64.deb"
+          download="$RUNNER_TEMP/$package"
+          mongo_dir="$RUNNER_TEMP/mantis-notification-mongodb"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            --output "$download" "https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multiverse/binary-amd64/$package"
+          printf '%s  %s\n' "$MONGODB_PACKAGE_SHA256" "$download" | sha256sum --check
+          dpkg-deb --extract "$download" "$mongo_dir"
+          go -C mantis build -trimpath -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+          MANTIS_MONGO_NOTIFICATION_RELAY_ONLY=1 \
+            node e2e/mantis/mongodb-tls-fault.mjs "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
   platform-required:
     # Stable check name for branch protection. An admin marks this required
     # in GitHub; the workflow does not change repository settings.

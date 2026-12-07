@@ -23,9 +23,10 @@ const onlyChecklist = process.env.MANTIS_MONGO_CHECKLIST_ONLY === '1'
 const onlyReturnSeal = process.env.MANTIS_MONGO_RETURN_SEAL_ONLY === '1'
 const onlyReconciliation = process.env.MANTIS_MONGO_RECONCILIATION_ONLY === '1'
 const onlyAuthQuorum = process.env.MANTIS_MONGO_AUTH_QUORUM === '1'
+const onlyNotificationRelay = process.env.MANTIS_MONGO_NOTIFICATION_RELAY_ONLY === '1'
 const capacityReport = process.env.MANTIS_MONGO_CAPACITY_REPORT
 const capacityWeb = process.env.MANTIS_CAPACITY_WEB_DIR ?? join(root, 'mantis/web/dist')
-assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation, onlyAuthQuorum, capacityReport].filter(Boolean).length <= 1, 'Select at most one focused fixture')
+assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation, onlyAuthQuorum, onlyNotificationRelay, capacityReport].filter(Boolean).length <= 1, 'Select at most one focused fixture')
 if (capacityReport) assert.ok(!existsSync(capacityReport), 'Provide a new MongoDB capacity report path')
 let passed = false
 let runnerPlatform
@@ -4290,7 +4291,7 @@ fixture: try {
     rejectedProbes.push(label)
     console.log('Rejected:', label)
   }
-  if (!onlyChecklist && !onlyReturnSeal && !onlyAuthQuorum && !capacityReport) {
+  if (!onlyChecklist && !onlyReturnSeal && !onlyAuthQuorum && !onlyNotificationRelay && !capacityReport) {
     execFileSync('go', ['test', '-tags=mongodb_integration', '-count=1', '-timeout=2m', '-run', '^TestMongoLiveReconciliation$', '-v',
       './hub/storage/mongodb'], {
       cwd: join(root, 'mantis'),
@@ -4347,6 +4348,18 @@ fixture: try {
   }
   for (const endpoint of [first, second]) {
     assert.ok((await read(endpoint, '/projects')).some(project => project.id === 'before-primary-change'))
+  }
+  if (onlyNotificationRelay) {
+    execFileSync('go', ['test', '-p', '1', '-race', '-count=1', '-timeout', '4m', '-run',
+      '^TestHubNotificationRelay_MongoDBAfterFailover$', '-v', './internal/httpapi'], {
+      cwd: root,
+      env: {...env, MANTIS_TEST_HUB_BINARY: binary, MANTIS_TEST_HUB_RELAY_MONGODB_URI: env.MANTIS_MONGODB_URI,
+        MANTIS_TEST_HUB_RELAY_MYSQL_DSN: process.env.MANTIS_TEST_HUB_RELAY_MYSQL_DSN ?? ''},
+      timeout: 260_000,
+      stdio: 'inherit',
+    })
+    passed = true
+    break fixture
   }
   if (onlyAuthQuorum) {
     const write = (endpoint, id, deadline = 10_000, requestId) => fetch(endpoint + '/api/hub/v1/projects', {

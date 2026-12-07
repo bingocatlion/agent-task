@@ -5,12 +5,15 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -66,6 +69,36 @@ func TestHubNotificationRelay_RecoversFromReceiptLoss_AcrossRealHTTPServices(t *
 	}
 }
 
+func TestHubNotificationRelay_MongoDBAfterFailover(t *testing.T) {
+	dsn := os.Getenv("MANTIS_TEST_HUB_RELAY_MONGODB_URI")
+	if dsn == "" {
+		t.Skip("run the isolated MongoDB TLS failover fixture to test its notification relay")
+	}
+	binary := os.Getenv("MANTIS_TEST_HUB_BINARY")
+	if binary == "" {
+		t.Fatal("the MongoDB relay fixture requires the Hub CLI")
+	}
+	u, err := url.Parse(dsn)
+	if err != nil || u.Scheme != "mongodb" || u.User != nil || u.Path != "/" ||
+		u.Query().Get("replicaSet") != "mantis-native" || u.Query().Get("tls") != "true" || u.Query().Get("tlsCAFile") == "" {
+		t.Fatal("MongoDB relay requires an isolated TLS fixture with no external credentials")
+	}
+	hosts := strings.Split(u.Host, ",")
+	if len(hosts) != 3 {
+		t.Fatal("MongoDB relay fixture requires three member addresses")
+	}
+	for _, endpoint := range hosts {
+		host, port, err := net.SplitHostPort(endpoint)
+		if err != nil || host != "127.0.0.1" || port == "" {
+			t.Fatal("MongoDB notification relay requires loopback fixture members")
+		}
+	}
+	t.Setenv("MANTIS_MONGODB_URI", dsn)
+	t.Setenv("MANTIS_MONGODB_DATABASE", "mantis_test_notification_relay")
+	t.Setenv("MANTIS_MONGODB_SCHEMA_MODE", "auto")
+	testHubNotificationRelay(t, binary, "mongodb", "", os.Getenv("MANTIS_TEST_HUB_RELAY_MYSQL_DSN"))
+}
+
 func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string) {
 	t.Helper()
 	// given
@@ -99,7 +132,17 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	if driver == "sqlite" {
 		databaseFlags = append(databaseFlags, "-db", filepath.Join(dir, "hub.sqlite"))
 	} else {
-		t.Setenv("MANTIS_CONTENT_KEY_FILE", filepath.Join(dir, "content.key"))
+		keyFile := filepath.Join(dir, "content.key")
+		if driver == "mongodb" {
+			// MongoDB requires a pre-provisioned shared keyring even at init.
+			var secret [32]byte
+			rand.Read(secret[:])
+			config := fmt.Sprintf(`{"active":"relay-fixture","keys":{"relay-fixture":%q}}`, base64.StdEncoding.EncodeToString(secret[:]))
+			if err := os.WriteFile(keyFile, []byte(config), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("MANTIS_CONTENT_KEY_FILE", keyFile)
 		t.Setenv("MANTIS_GRAPH_BLOB_DIR", filepath.Join(dir, "graphs"))
 	}
 	runCLI := func(args ...string) error {

@@ -8347,3 +8347,11 @@ Mantis Go 全量及 e2e/mantis/postgres-schema.sh --go-only 通过；后者启�
 ScyllaDB 2025.1.17、CQL 004、同机三成员 TLS、RF3、两个独立原生 CQL 会话。丢失提交应答且原调用取消后，未处理的发布保护先拒绝冻结。同行实例按原发布证据确认已提交并释放保护，再执行冻结。冻结后两会话取回原暂存、上传、预览和发布。非 Owner、异参、缺失或新请求仍被拒绝。编译次数、租户业务根和冻结代次在回放期间保持稳定。此场景沿用既有 ScyllaDB 运行逻辑，新增长期回归覆盖。
 
 SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 使用 e2e/mantis/scylladb-team-atomicity.sh --native-contracts 复验 TestLiveScyllaTenantReplaysOpenSpecAfterWriteFreeze 和 TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances，两项均通过。
+
+## MongoDB 切主后的 Hub 通知中继
+
+2026-12-07（北京时间）。同机三成员 MongoDB 8.0.32 副本集启用 TLS。强制终止原主节点并确认新主节点选出，两个 Hub 均可读回切主前的项目。随后分别使用 SQLite 和 MySQL 8.4.13 作为执行平台数据库，通过实际 HTTP 演练任务审核事件进入通知队列。
+
+两轮均在首次入队提交后断开 HTTP 响应。重放返回错误回执时，Hub 拒绝确认该事件。返回原回执后确认项目游标和投递坐标一致，队列仍只有一条记录。第二个执行平台实例接手过期发送租约。受控钉钉适配器仅发送一次，Hub CLI 依次查到同一条投递的待处理、已发送和归档状态。
+
+两轮 `TestHubNotificationRelay_MongoDBAfterFailover` 均启用 Go 竞态检测并通过。复验命令为 `MANTIS_MONGO_NOTIFICATION_RELAY_ONLY=1 node e2e/mantis/mongodb-tls-fault.mjs MONGOD HUB_BINARY`。设置 `MANTIS_TEST_HUB_RELAY_MYSQL_DSN` 可选择隔离的 MySQL 执行库。GitHub Actions 的通知中继矩阵新增 MongoDB 切主加 MySQL。真实企业通道送达仍待验收。

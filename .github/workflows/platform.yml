@@ -259,7 +259,7 @@ jobs:
           path: e2e/test-results/
           if-no-files-found: ignore
   mantis-hub-storage:
-    name: Mantis Hub storage (${{ matrix.engine }}${{ matrix.postgres_part == 'go' && ' / Go' || '' }})
+    name: Mantis Hub storage (${{ matrix.profile || matrix.engine }}${{ matrix.postgres_part == 'go' && ' / Go' || '' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -275,6 +275,8 @@ jobs:
             engine_version: '8.0.32'
             package_sha256: a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
           - engine: scylladb
+          - engine: scylladb
+            profile: scylladb-team
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v6
@@ -287,8 +289,8 @@ jobs:
       - name: Set storage contract report path
         if: matrix.postgres_part != 'go'
         env:
-          MANTIS_EXPECTED_ENGINE: ${{ matrix.engine }}
-        run: printf 'MANTIS_CONTRACT_REPORT=%s/mantis-%s-storage-contract.json\n' "$RUNNER_TEMP" "$MANTIS_EXPECTED_ENGINE" >> "$GITHUB_ENV"
+          MANTIS_EXPECTED_PROFILE: ${{ matrix.profile || matrix.engine }}
+        run: printf 'MANTIS_CONTRACT_REPORT=%s/mantis-%s-storage-contract.json\n' "$RUNNER_TEMP" "$MANTIS_EXPECTED_PROFILE" >> "$GITHUB_ENV"
       - name: Verify SQLite Hub storage contracts
         if: matrix.engine == 'sqlite'
         run: |
@@ -342,23 +344,28 @@ jobs:
           path: ${{ runner.temp }}/mantis-mongodb-auth-quorum-storage-contract.json
           if-no-files-found: error
       - name: Verify ScyllaDB Hub storage and quorum protection contracts
-        if: matrix.engine == 'scylladb'
+        if: matrix.engine == 'scylladb' && matrix.profile != 'scylladb-team'
         env:
           MANTIS_SCYLLADB_FIXTURE_IMAGE: scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
         run: |
           bash e2e/mantis/scylladb-runtime.sh --storage-contract
           bash e2e/mantis/scylladb-team-atomicity.sh --protection-receipts
+      - name: Verify the ScyllaDB three-member TLS storage contract
+        if: matrix.profile == 'scylladb-team'
+        env:
+          MANTIS_SCYLLADB_FIXTURE_IMAGE: scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
+        run: bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract
       - name: Require a complete report from the expected backend
         if: matrix.postgres_part != 'go'
         env:
-          MANTIS_EXPECTED_ENGINE: ${{ matrix.engine }}
+          MANTIS_EXPECTED_PROFILE: ${{ matrix.profile || matrix.engine }}
           MANTIS_EXPECTED_SOURCE_SHA: ${{ github.sha }}
           MANTIS_EXPECTED_RUN_ID: ${{ github.run_id }}
-        run: bash scripts/verify-mantis-storage-contract.sh "$MANTIS_EXPECTED_ENGINE" "$MANTIS_CONTRACT_REPORT"
+        run: bash scripts/verify-mantis-storage-contract.sh "$MANTIS_EXPECTED_PROFILE" "$MANTIS_CONTRACT_REPORT"
       - uses: actions/upload-artifact@v7
         if: always() && matrix.postgres_part != 'go'
         with:
-          name: mantis-${{ matrix.engine }}-storage-contract
+          name: mantis-${{ matrix.profile || matrix.engine }}-storage-contract
           path: ${{ env.MANTIS_CONTRACT_REPORT }}
           if-no-files-found: error
           overwrite: true

@@ -14,6 +14,7 @@ ENGINES = {
     "mongodb": ("mongodb-three-member-loopback-tls-after-loss", "8.0.32"),
     "mongodb-auth-quorum": ("mongodb-three-member-loopback-x509-scram-after-quorum-recovery", "8.0.32"),
     "scylladb": ("scylladb-single-node-two-process-one-host", "2025.1.17-0.test"),
+    "scylladb-team": ("scylladb-three-rack-tls-rf3-two-process-one-host", "2025.1.17-0.test"),
 }
 CASES = [
     "same-task contention and lease-generation fencing",
@@ -42,7 +43,7 @@ class StorageContractGateTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.reports = {}
         for profile, (topology, version) in ENGINES.items():
-            engine = "mongodb" if profile == "mongodb-auth-quorum" else profile
+            engine = profile.split("-", 1)[0]
             artifact = f"mantis-{profile}-storage-contract"
             target = len(list(HUB.glob(MIGRATIONS[engine])))
             path = self.root / artifact / f"{artifact}.json"
@@ -78,6 +79,15 @@ class StorageContractGateTests(unittest.TestCase):
                     "rejected_probes": ["no runtime credential", "wrong SCRAM password", "wrong certificate name",
                                         "plaintext", "untrusted-CA", "skip-verification"],
                 }
+            if profile == "scylladb-team":
+                report["fixture"] = "a12345678902"
+                report["storage_topology"] = {
+                    "engine": "scylladb", "engine_version": version,
+                    "write_data_center": "mantis_dc", "development": False,
+                    "reported_members": 3, "reported_racks": 3, "replication_factor": 3,
+                    "tls_verified": True, "schema_agreement": True,
+                    "keyspace_replication_verified": True,
+                }
             path.write_text(json.dumps(report), encoding="utf-8")
             self.reports[profile] = path
 
@@ -95,7 +105,7 @@ class StorageContractGateTests(unittest.TestCase):
                 self.assertIn("7 passed, 0 failed, 0 skipped", result.stdout)
         result = self.verify(self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(result.stdout.splitlines()), 5)
+        self.assertEqual(len(result.stdout.splitlines()), 6)
 
     def test_rejects_missing_backend(self):
         self.reports["postgres"].unlink()
@@ -108,6 +118,31 @@ class StorageContractGateTests(unittest.TestCase):
         result = self.verify(self.root)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("Missing storage contract report for mongodb-auth-quorum", result.stderr)
+
+    def test_requires_scylladb_team_report_in_addition_to_development_report(self):
+        self.reports["scylladb-team"].unlink()
+        result = self.verify(self.root)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Missing storage contract report for scylladb-team", result.stderr)
+
+    def test_rejects_scylladb_team_labels_without_verified_topology(self):
+        path = self.reports["scylladb-team"]
+        original = json.loads(path.read_text(encoding="utf-8"))
+        invalid = {
+            "engine": "postgres", "engine_version": "2025.1.18",
+            "write_data_center": "", "development": True,
+            "reported_members": 2, "reported_racks": 1, "replication_factor": 1,
+            "tls_verified": False, "schema_agreement": False,
+            "keyspace_replication_verified": False,
+        }
+        for field, value in invalid.items():
+            with self.subTest(field=field):
+                topology = {**original["storage_topology"], field: value}
+                path.write_text(json.dumps({**original, "storage_topology": topology}), encoding="utf-8")
+                for args in [(self.root,), ("scylladb-team", path)]:
+                    result = self.verify(*args)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("Invalid storage contract report for scylladb-team", result.stderr)
 
     def test_rejects_mongodb_labels_without_observed_topology_and_fault_evidence(self):
         for profile, field, value in [

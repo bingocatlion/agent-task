@@ -169,6 +169,7 @@ run_storage_contract() {
   docker run --rm --network "$network" \
     -v "$binary:/fixture/mantis-hub:ro" -v "$work/ca.crt:/fixture/ca.crt:ro" \
     -v "$root/e2e/mantis/storage-contract.mjs:/fixture/storage-contract.mjs:ro" \
+    -e GITHUB_ACTIONS -e GITHUB_SHA -e GITHUB_RUN_ID \
     "${team_env[@]}" -e MANTIS_SCYLLADB_KEYSPACE="$keyspace" \
     -e MANTIS_SCYLLADB_HTTP_HOTSPOT="$hotspot" \
     -e MANTIS_SCYLLADB_METRICS_HOSTS="$metric_hosts" \

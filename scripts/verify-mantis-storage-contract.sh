@@ -32,9 +32,10 @@ schema_target() {
 
 verify_report() {
   local profile="$1" report="$2" engine="$1" topology version_pattern directory extension target
-  if [[ "$profile" == mongodb-auth-quorum ]]; then
-    engine=mongodb
-  fi
+  case "$profile" in
+    mongodb-auth-quorum) engine=mongodb ;;
+    scylladb-team) engine=scylladb ;;
+  esac
   directory="$repo_root/mantis/hub/storage/$engine/migrations"
   extension=sql
   case "$engine" in
@@ -57,6 +58,9 @@ verify_report() {
       ;;
     scylladb)
       topology=scylladb-single-node-two-process-one-host
+      if [[ "$profile" == scylladb-team ]]; then
+        topology=scylladb-three-rack-tls-rf3-two-process-one-host
+      fi
       version_pattern='^2025\.1\.17(-[A-Za-z0-9.-]+)?$'
       extension=cql
       ;;
@@ -92,6 +96,13 @@ verify_report() {
           "no runtime credential", "wrong SCRAM password", "wrong certificate name",
           "plaintext", "untrusted-CA", "skip-verification"
         ] | sort));
+    def scylla_team:
+      .storage.engine_version as $reported_version |
+      (.storage_topology |
+        .engine == "scylladb" and .engine_version == $reported_version and
+        .write_data_center == "mantis_dc" and .development == false and
+        .reported_members == 3 and .reported_racks == 3 and .replication_factor == 3 and
+        .tls_verified == true and .schema_agreement == true and .keyspace_replication_verified == true);
     length == 1 and (.[0] |
       (.schema == 1) and (.storage.engine == $engine) and (.topology == $topology) and
       (.fixture | type == "string" and test("^[a-f0-9]{12}$")) and
@@ -100,6 +111,7 @@ verify_report() {
       ($source_sha == "" or (.ci.source_sha == $source_sha and .ci.run_id == $run_id)) and
       ($engine != "mongodb" or mongo_failover) and
       ($profile != "mongodb-auth-quorum" or mongo_auth_quorum) and
+      ($profile != "scylladb-team" or scylla_team) and
       (.binary_sha256 | type == "string" and test("^[a-f0-9]{64}$")) and
       (.cases | type == "array") and
       (.passed == 7 and .passed == (.cases | length)) and (.failed == 0 and .skipped == 0) and
@@ -123,7 +135,7 @@ verify_report() {
 
 case "$#" in
   1)
-    for profile in sqlite postgres mongodb scylladb mongodb-auth-quorum; do
+    for profile in sqlite postgres mongodb scylladb mongodb-auth-quorum scylladb-team; do
       artifact="mantis-$profile-storage-contract"
       verify_report "$profile" "$1/$artifact/$artifact.json"
     done

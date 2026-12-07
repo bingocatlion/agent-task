@@ -8382,7 +8382,7 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 
 ## PostgreSQL 冻结写锁下的知识回执
 
-2026-12-07（北京时间）。PostgreSQL 16.15、TLS、SQL 060，两个独立连接池。SQLite 迁入 PostgreSQL 并激活后，各保存两版文档和记忆，随后为回迁冻结 PostgreSQL 源。在另一连接持有项目行写锁时，基线重试原文档回执在一秒内超时。
+2026-12-07（北京时间）。PostgreSQL 16.15、TLS、SQL 058，两个独立连接池。SQLite 迁入 PostgreSQL 并激活后，各保存两版文档和记忆，随后为回迁冻结 PostgreSQL 源。在另一连接持有项目行写锁时，基线重试原文档回执在一秒内超时。
 
 重试先用可重复读快照核验权限、凭证时效、适用租约和原输入摘要，然后读回原回执。实际写入依旧经项目锁并在事务内复核。真库验证项目写锁持有期间可以取回第一版文档和记忆。异参、无效凭证和冻结后的新请求均被拒绝。第二版正文与事件游标保持稳定，回迁夹具继续完成封存与激活。
 
@@ -8395,3 +8395,11 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 队列繁忙时，带请求 ID 的命令先从固定快照核对原回执。真库复验文档和记忆均返回第一版原结果，并保留第二版。异参返回 `CONFLICT`，无效凭证返回 `UNAUTHORIZED`。新请求继续经过写入队列及冻结栅栏，收到 `STORAGE_FROZEN`。租户根、项目事件游标及原冻结凭据保持稳定。
 
 新增用例并入 `bash e2e/mantis/scylladb-team-atomicity.sh --protection-receipts`，本机 6 项真库合同均通过。知识命令回执、已退役记忆可见性、撤权和冻结后 OpenSpec 重放的 5 项定向真库回归通过。ScyllaDB 存储包 Go 竞态测试、Mantis Go 全量测试、构建、`go vet` 和 OpenSpec 严格校验通过。
+
+## ScyllaDB 三成员存储报告门禁
+
+2026-12-07（北京时间）。原门禁只有 ScyllaDB 单节点报告时仍可通过。存储工作流新增独立三成员 TLS、RF3 作业，报告必须包含探测到的实际成员数和机架数、TLS、CQL 版本、模式一致性和 keyspace 副本因子。存储汇总和发布继续使用同一验证器，要求同一提交及工作流运行提交六份报告，共 42 项通过条件。
+
+本机 ScyllaDB 2025.1.17、CQL 004 使用同机三个机架和两个独立 Hub 进程，运行 `bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract`，7 项通过，0 失败，0 跳过。使用本地测试标识演练容器内的 GitHub CI 元数据传递及核验。报告门禁的 11 项回归通过，含三成员报告缺失、探测不符和 CI 来源不符。
+
+该证据覆盖同机三成员功能合同。跨主机故障域与团队容量门槛继续验收。

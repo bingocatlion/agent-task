@@ -56,9 +56,12 @@ func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCo
 	point := cmd.TaskID != "" && !requireImported && !readbackOnly
 	var current lockedPointClaim
 	var err error
-	if point {
+	switch {
+	case readbackOnly:
+		current.now, current.receipt, err = readClaimReceiptSnapshot(ctx, tx, cmd.ProjectKey, key, expires)
+	case point:
 		current, err = lockAndTryKeyedPointClaim(ctx, tx, cmd, key.Principal, expires)
-	} else {
+	default:
 		current.policy, current.now, current.receipt, err = lockTaskProjectAndClaimReceipt(ctx, tx, cmd.ProjectKey, key, expires)
 	}
 	if err != nil {
@@ -128,6 +131,24 @@ const findClaimReceiptSQL = `WITH claim_receipt_key(tenant_id,project_id,princip
 type claimReceipt struct {
 	storage.Receipt
 	imported bool
+}
+
+// Recovery already holds the credential and grant locks in a fresh repeatable
+// read transaction. Read the receipt and its lease without joining the project's write queue.
+func readClaimReceiptSnapshot(ctx context.Context, tx pgx.Tx, project storage.ProjectKey, key storage.CommandKey,
+	expires time.Time,
+) (time.Time, *claimReceipt, error) {
+	now, err := taskReadbackTime(ctx, tx, expires)
+	if err != nil {
+		return time.Time{}, nil, err
+	}
+	var prior claimReceipt
+	err = tx.QueryRow(ctx, findClaimReceiptSQL, project.Tenant, key.Project, key.Principal, key.Kind, key.RequestID).
+		Scan(&prior.Fingerprint, &prior.CredentialFingerprint, &prior.Body, &prior.imported)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return now, nil, nil
+	}
+	return now, &prior, err
 }
 
 // Keep the receipt lookup in a separate statement so it sees commits made

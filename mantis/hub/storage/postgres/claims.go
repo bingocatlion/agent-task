@@ -239,6 +239,17 @@ func lockAuthorizedTaskProject(ctx context.Context, tx pgx.Tx, key storage.Proje
 	return agent, policy, now, err
 }
 
+// A receipt read checks the active credential against the database clock after
+// locking authorization rows. It does not acquire the project's writer lock.
+func taskReadbackTime(ctx context.Context, tx pgx.Tx, expiry time.Time) (time.Time, error) {
+	var now time.Time
+	err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now)
+	if err == nil && !expiry.After(now) {
+		err = claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	return now, err
+}
+
 // Commands that observe or change eligibility lock authorization rows before
 // the project row. Dependency, lease and Runner writers share the project lock.
 func lockClaimActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, digest string) (string, time.Time, error) {

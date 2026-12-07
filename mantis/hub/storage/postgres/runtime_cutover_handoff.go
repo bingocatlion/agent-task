@@ -97,10 +97,10 @@ func executeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agen
 ) (handoffConfirmation, error) {
 	var out handoffConfirmation
 	var batch pgx.Batch
-	queueProjectRowLock(&batch, in.ProjectKey)
 	args := []any{in.Tenant, in.Project, in.TaskID, agent, credentialDigest(in.ClaimToken), in.LeaseGeneration, expiry, in.RequestID}
 	query := readHandoffSQL
 	if !readbackOnly {
+		queueProjectRowLock(&batch, in.ProjectKey)
 		query = applyHandoffSQL
 		args = append(args, fingerprint, in.ToStatus, snapshot, in.Note, digest)
 	}

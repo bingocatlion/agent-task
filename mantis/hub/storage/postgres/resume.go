@@ -33,7 +33,7 @@ func (p *taskStore) prepareResumeOn(ctx context.Context, writer transactionStart
 	}
 	digest := credentialDigest(in.Credential)
 	apply := func(tx pgx.Tx, readbackOnly bool) (storage.TaskRecoveryTicket, error) {
-		agent, _, now, err := lockAuthorizedTaskProject(ctx, tx, in.ProjectKey, digest)
+		agent, now, err := lockResumeActor(ctx, tx, in.ProjectKey, digest, readbackOnly)
 		if err != nil {
 			return storage.TaskRecoveryTicket{}, err
 		}
@@ -117,7 +117,7 @@ func (p *taskStore) resumeOn(ctx context.Context, writer transactionStarter, in 
 		return nil, claimFault("VALIDATION", "A valid recovery credential is required.")
 	}
 	apply := func(tx pgx.Tx, readbackOnly bool) (*storage.TaskLease, error) {
-		agent, _, now, err := lockAuthorizedTaskProject(ctx, tx, in.ProjectKey, credentialDigest(in.Credential))
+		agent, now, err := lockResumeActor(ctx, tx, in.ProjectKey, credentialDigest(in.Credential), readbackOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -141,6 +141,19 @@ func (p *taskStore) resumeOn(ctx context.Context, writer transactionStarter, in 
 		return nil, err
 	}
 	return lease, nil
+}
+
+func lockResumeActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, digest string, readbackOnly bool) (string, time.Time, error) {
+	if !readbackOnly {
+		agent, _, now, err := lockAuthorizedTaskProject(ctx, tx, key, digest)
+		return agent, now, err
+	}
+	agent, expiry, err := lockClaimActor(ctx, tx, key, digest)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	now, err := taskReadbackTime(ctx, tx, expiry)
+	return agent, now, err
 }
 
 // resumeTaskInTx advances a live lease or returns the authenticated recovery receipt.

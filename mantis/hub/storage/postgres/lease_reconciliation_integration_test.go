@@ -4,8 +4,10 @@
 package postgres
 
 import (
+	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
@@ -30,12 +32,17 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		}
 		fixture.assertEvents(t, peer, "task_claimed", 0)
 		var original *storage.TaskLease
-		got, err := store.claimOn(ctx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+		var release func()
+		readbackCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		got, err := store.claimOn(readbackCtx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
 			original = fixture.claim(t, peer, in)
+			release = holdProjectDuringLeaseReadback(t, peer, fixture.key)
 		}}, in)
 		if err != nil || !reflect.DeepEqual(got, original) || got == nil || got.Attempt != 1 {
-			t.Fatalf("original claim receipt could not be confirmed: %v", err)
+			t.Fatalf("original claim receipt could not be confirmed while a peer held the project write lock: %v", err)
 		}
+		release()
 		in.Labels = []string{"different"}
 		_, err = peer.TaskClaims().Claim(ctx, in)
 		assertPostgresReviewFault(t, err, "CONFLICT")
@@ -59,8 +66,11 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 	t.Run("empty claim receipt does not consume newly queued work", func(t *testing.T) {
 		fixture := newPostgresLeaseReadback(t, writer, "claim-empty-reply", 0)
 		in := fixture.claimInput("", 0, "empty-claim")
-		out, err := store.claimOn(t.Context(), runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+		readbackCtx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		out, err := store.claimOn(readbackCtx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
 			fixture.createTasks(t, peer, 1)
+			holdProjectDuringLeaseReadback(t, peer, fixture.key)
 		}}, in)
 		if err != nil || out != nil {
 			t.Fatalf("confirmed empty claim was not preserved: %v", err)
@@ -73,7 +83,9 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		fixture := newPostgresLeaseReadback(t, writer, "handoff-lost-reply", 1)
 		in := fixture.handoff(t, writer, false)
 		var original storage.TaskHandoffResult
-		out, err := store.handoffOn(ctx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+		readbackCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		out, err := store.handoffOn(readbackCtx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
 			var err error
 			original, err = peer.TaskLeases().Handoff(ctx, in)
 			if err != nil || original.Checkpoint == nil {
@@ -84,6 +96,7 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			holdProjectDuringLeaseReadback(t, peer, fixture.key)
 		}}, writer.pool, in)
 		if err != nil || !reflect.DeepEqual(out, original) || out.Status != "review" {
 			t.Fatalf("original handoff could not be confirmed: %v", err)
@@ -116,8 +129,11 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 	t.Run("lost continuation response reports that the next lease was taken over", func(t *testing.T) {
 		fixture := newPostgresLeaseReadback(t, writer, "handoff-next-taken", 2)
 		in := fixture.handoff(t, writer, true)
-		out, err := store.handoffOn(t.Context(), writer.pool, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+		readbackCtx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		out, err := store.handoffOn(readbackCtx, writer.pool, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
 			fixture.takeOver(t, peer, fixture.tasks[1])
+			holdProjectDuringLeaseReadback(t, peer, fixture.key)
 		}}, in)
 		if err != nil || !out.NextLeaseLost || out.Next != nil || out.Status != "review" || out.TaskID != in.TaskID {
 			t.Fatalf("superseded continuation lost the original handoff or exposed a token: %v", err)
@@ -133,12 +149,15 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		input := storage.TaskRecoveryPreparation{TaskAccess: storage.TaskAccess{ProjectKey: fixture.key, TaskID: lease.TaskID,
 			Credential: fixture.workers[0]}, LeaseGeneration: lease.LeaseGeneration, RequestID: "prepare-token"}
 		var original storage.TaskRecoveryTicket
-		ticket, err := store.prepareResumeOn(ctx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+		readbackCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		ticket, err := store.prepareResumeOn(readbackCtx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
 			var err error
 			original, err = peer.TaskLeases().PrepareResumeWithReceipt(ctx, input)
 			if err != nil || original.Token == "" {
 				t.Fatalf("peer could not read the committed ticket: %v", err)
 			}
+			holdProjectDuringLeaseReadback(t, peer, fixture.key)
 		}}, input)
 		if err != nil || !reflect.DeepEqual(ticket, original) {
 			t.Fatalf("original recovery ticket was not restored: %v", err)
@@ -157,21 +176,44 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 			t.Fatalf("setup could not issue the ticket: %v", err)
 		}
 		var rotated *storage.TaskLease
-		out, err := store.resumeOn(ctx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+		var release func()
+		readbackCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		out, err := store.resumeOn(readbackCtx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
 			var err error
 			rotated, err = peer.TaskLeases().Resume(ctx, input.TaskAccess, ticket.Token)
 			if err != nil || rotated == nil || rotated.LeaseGeneration != lease.LeaseGeneration+1 {
 				t.Fatalf("peer could not read the rotated lease: %v", err)
 			}
+			release = holdProjectDuringLeaseReadback(t, peer, fixture.key)
 		}}, input.TaskAccess, ticket.Token)
 		if err != nil || !reflect.DeepEqual(out, rotated) {
 			t.Fatalf("lost exchange response did not return the original rotation: %v", err)
 		}
+		release()
 		_, err = peer.TaskLeases().PrepareResumeWithReceipt(ctx, input)
 		assertPostgresReviewFault(t, err, "LEASE_LOST")
 		fixture.assertEvents(t, peer, storage.TaskRecoveryPreparedEvent, 1)
 		fixture.assertEvents(t, peer, "task_resumed", 1)
 	})
+}
+
+func holdProjectDuringLeaseReadback(t *testing.T, peer *Schema, key storage.ProjectKey) func() {
+	t.Helper()
+	tx, err := peer.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = tx.Rollback(ctx)
+	}
+	t.Cleanup(release)
+	if _, _, err := lockTaskProject(t.Context(), tx, key); err != nil {
+		t.Fatal(err)
+	}
+	return release
 }
 
 type postgresLeaseReadback struct {

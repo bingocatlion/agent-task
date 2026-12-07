@@ -2233,6 +2233,25 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.deepEqual(returnFrozen.mongo_seal, seal)
     assert.deepEqual(returnFrozen.activation, activation.activation)
     assert.deepEqual(await queryCutoverGraph(freshHub, owner, refs, 'default'), graphBeforeReturn)
+    for (const [path, input, saved] of [
+      ['/openspec/conflict', nativeWritebackConflict, nativeWritebackConflictRecord],
+      ['/openspec/ack', nativeWritebackConfirm, nativeWritebackConfirmRecord],
+    ]) {
+      const replay = await api(freshHub, path, owner, input)
+      assert.equal(replay.acknowledged, 1)
+      assert.deepEqual(await api(freshHub, `${nativeWritebackRoute}/${input.confirmation_id}`, owner), saved)
+    }
+    const changedWriteback = await api(freshHub, '/openspec/ack', owner,
+      {...nativeWritebackConfirm, file_sha256: reviewReturnDigest('different bytes after freeze')}, 409)
+    assert.equal(changedWriteback.code, 'CONFLICT')
+    const freshConfirmation = 'new-writeback-while-postgres-frozen'
+    const frozenWriteback = await api(freshHub, '/openspec/ack', owner,
+      {...nativeWritebackConfirm, confirmation_id: freshConfirmation}, 409)
+    assert.equal(frozenWriteback.code, 'STORAGE_FROZEN')
+    const absent = await api(freshHub, `${nativeWritebackRoute}/${freshConfirmation}`, owner, undefined, 404)
+    assert.equal(absent.code, 'NOT_FOUND')
+    assert.deepEqual(await api(freshHub, returnPendingPath, owner), originalReturnPending)
+    console.log('Frozen PostgreSQL source replayed both original writeback receipts and rejected a fresh confirmation')
     const inspectReturn = ['db-mongo-return-inspect', '-id', 'prepare-mongo-return', '-target-id', winner.target_id,
       '-expected-epoch', String(returnFrozen.postgres_return.epoch)]
     const inspect = (flags = inspectReturn, options = winnerOptions) => JSON.parse(execFileSync(binary, flags, options))

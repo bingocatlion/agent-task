@@ -285,15 +285,40 @@ func TestPostgresTaskReviews_ApprovalReworkAndWorkspaceWriteback(t *testing.T) {
 	if still, err := first.PendingWriteback(ctx, access); err != nil || len(still) != 1 {
 		t.Fatalf("uncommitted confirmation consumed pending work: %+v %v", still, err)
 	}
-	confirmed, err := writer.recordWritebackOn(ctx, runnerCommitLoss{transactionStarter: b.pool, afterCommit: func() {
-		peer, err := first.ReadWritebackReceipt(ctx, access, report.ConfirmationID)
-		if err != nil || peer.Receipt.FileSHA256 != report.FileSHA256 {
+	// After the real commit a peer can lock the same project before readback.
+	// The published receipt remains visible without taking the project writer lock.
+	readbackCtx, cancelReadback := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelReadback()
+	var projectWriter pgx.Tx
+	defer func() {
+		if projectWriter != nil {
+			_ = projectWriter.Rollback(ctx)
+		}
+	}()
+	confirmed, err := writer.recordWritebackOn(readbackCtx, runnerCommitLoss{transactionStarter: b.pool, afterCommit: func() {
+		saved, err := first.ReadWritebackReceipt(ctx, access, report.ConfirmationID)
+		if err != nil || saved.Receipt.FileSHA256 != report.FileSHA256 {
 			t.Fatalf("peer could not read the committed proof: %v", err)
+		}
+		projectWriter, err = a.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := lockTaskProject(ctx, projectWriter, key); err != nil {
+			t.Fatal(err)
 		}
 	}}, report)
 	if err != nil || confirmed.Acknowledged != 1 {
 		t.Fatalf("could not confirm written file: %+v %v", confirmed, err)
 	}
+	queried, err := first.ReadWritebackReceipt(readbackCtx, access, report.ConfirmationID)
+	if err != nil || queried.Receipt != confirmed {
+		t.Fatalf("receipt lookup waited on an unrelated project writer: %+v %v", queried.Receipt, err)
+	}
+	if err := projectWriter.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	projectWriter = nil
 	cached, err := first.RecordWriteback(ctx, report)
 	if err != nil || cached != confirmed {
 		t.Fatalf("writeback receipt changed: %+v %v", cached, err)

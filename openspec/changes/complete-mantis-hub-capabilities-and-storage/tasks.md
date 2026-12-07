@@ -187,6 +187,7 @@
   - SQLite 后台租约回收和注册过期通过 SQL 060 的内部事件标记回读原批次。已提交应答丢失时核对原计数，同一动作由另一连接完成时仍保留原结果未知。见 [SQLite 后台过期批次断连复验](acceptance.md#sqlite-后台过期批次断连复验)。
   - PostgreSQL 后台租约回收和注册过期使用 SQL 058 的原批次事件标记。真库覆盖应答丢失、并发接手、取消和 SQL 057 冻结源升级后保持摘要。见 [PostgreSQL 后台过期批次断连复验](acceptance.md#postgresql-后台过期批次断连复验)。
   - ScyllaDB 三成员复验清单冲突提交前不落库、提交后取消按原确认 ID 恢复，以及源库冻结后读回原冲突和确认。见 [ScyllaDB 清单回写冻结复验](acceptance.md#scylladb-清单回写冻结复验)。
+  - PostgreSQL 核对清单回执时保留当前凭证和 Owner 授权检查，对端项目行写锁不会阻塞原回执。SQLite 和 PostgreSQL 冻结源均复验原冲突与确认重放，拒绝新确认。见 [SQL 清单回执冻结与并发复验](acceptance.md#sql-清单回执冻结与并发复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
   - MongoDB 清单对账复验停写栅栏及项目文档原字节不变。保留其他待回写项。提交及冲突事件分别只记录一次。见 [MongoDB 停写后的清单回执](acceptance.md#mongodb-停写后的清单回执)。

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"mantis.local/mantis/hub/storage/sqlite"
 )
 
 func TestWritebackOutbox_ApprovalAndConfirmationCommitWithDelivery(t *testing.T) {
@@ -146,7 +148,28 @@ func TestWritebackOutbox_ApprovalAndConfirmationCommitWithDelivery(t *testing.T)
 		t.Fatalf("confirmation ID accepted a different file fingerprint: %v", err)
 	}
 	read("done", 0, "spec_synced", 1)
-	t.Log("SQLite reconciled conflict and confirmation commit replies and preserved the approval and event counts")
+	_, err = sqlite.NewSchema(second.db, nil).ChangeCutover(ctx, "freeze", "freeze-checklist-receipts", 1)
+	check(err)
+	if count, err := first.Acknowledge(ctx, owner, report); err != nil || count != 1 {
+		t.Fatalf("frozen source lost the original confirmation: count=%d, err=%v", count, err)
+	}
+	if count, err := second.RecordWritebackConflict(ctx, owner, conflict); err != nil || count != 1 {
+		t.Fatalf("frozen source lost the original conflict: count=%d, err=%v", count, err)
+	}
+	if _, err := first.Acknowledge(ctx, owner, changed); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("frozen source accepted different bytes for the same confirmation: %v", err)
+	}
+	fresh := report
+	fresh.ConfirmationID = "new-while-frozen"
+	if count, err := first.Acknowledge(ctx, owner, fresh); count != 0 || PublicFault(err).Code != "STORAGE_FROZEN" {
+		t.Fatalf("new report bypassed the frozen source: count=%d, err=%v", count, err)
+	}
+	if _, err := second.GetWritebackReceipt(ctx, owner, project, change, fresh.ConfirmationID); PublicFault(err).Code != "NOT_FOUND" {
+		t.Fatalf("new report left a receipt in the frozen source: %v", err)
+	}
+	read("done", 0, "spec_synced", 1)
+	read("done", 0, "spec_sync_conflict", 1)
+	t.Log("SQLite recovered both original writeback receipts after source freeze")
 }
 
 func TestWritebackOutbox_BackfillsOnlyPendingApprovals_WhenUpgradingSQL22(t *testing.T) {

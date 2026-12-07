@@ -99,8 +99,8 @@ func (p *taskStore) recordWritebackOn(ctx context.Context, database transactionS
 	// Revalidate current Owner authority in a new transaction before reading
 	// the original receipt. An unknown commit never resubmits the report.
 	var found bool
-	readErr := taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
-		if _, _, err := lockReviewActor(ctx, tx, in.ProjectKey, in.Credential, true); err != nil {
+	readErr := taskCommandWithIsolation(ctx, p.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		if err := authorizeWritebackReceipt(ctx, tx, in.TaskWritebackAccess); err != nil {
 			return err
 		}
 		var err error
@@ -188,13 +188,30 @@ func findWritebackCommandReceipt(ctx context.Context, receipts commandReceipts, 
 	return prior.Receipt, true, nil
 }
 
+// Hold the credential and project grant during readback. The append-only
+// receipt shares their snapshot and does not need the project's writer lock.
+func authorizeWritebackReceipt(ctx context.Context, tx pgx.Tx, in storage.TaskWritebackAccess) error {
+	_, expiry, err := lockReviewAuthority(ctx, tx, in.ProjectKey, in.Credential, true)
+	if err != nil {
+		return err
+	}
+	var active bool
+	if err := tx.QueryRow(ctx, "SELECT $1::timestamptz > clock_timestamp()", expiry).Scan(&active); err != nil {
+		return err
+	}
+	if !active {
+		return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	return nil
+}
+
 func (p *taskStore) ReadWritebackReceipt(ctx context.Context, in storage.TaskWritebackAccess, id string) (storage.TaskWritebackRecord, error) {
 	var record storage.TaskWritebackRecord
 	if !validWritebackAccess(in) || !identifier.MatchString(id) {
 		return record, claimFault("VALIDATION", "A valid project, change and confirmation ID are required.")
 	}
-	err := taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
-		if _, _, err := lockReviewActor(ctx, tx, in.ProjectKey, in.Credential, true); err != nil {
+	err := taskCommandWithIsolation(ctx, p.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		if err := authorizeWritebackReceipt(ctx, tx, in); err != nil {
 			return err
 		}
 		receipts := commandReceipts{tx: tx, tenant: in.Tenant}

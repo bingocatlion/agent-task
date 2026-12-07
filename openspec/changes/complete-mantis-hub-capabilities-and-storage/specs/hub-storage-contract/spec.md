@@ -196,6 +196,14 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **WHEN** a keyed command reaches commit and the database driver reports no definitive outcome
 - **THEN** Hub reports an unknown commit, and replay with the original key and input either returns the committed result or safely commits the command once
 
+#### Scenario: Recover committed OpenSpec writeback after another writer starts
+
+- **WHEN** a checklist confirmation or conflict report commits and the response is lost
+- **THEN** Hub can reconcile the original confirmation ID and input without acquiring the project write lock
+- **AND** an authorized Owner can read the recorded receipt during another project write
+- **AND** replay with changed input is rejected without creating another writeback event
+- **AND** a frozen source can return the original confirmation or conflict while continuing to reject a new report
+
 #### Scenario: Restart during external dispatch
 
 - **WHEN** a process terminates after the business commit and before it records the Runner response

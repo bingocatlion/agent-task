@@ -792,6 +792,7 @@
   - SQL 025 原生隔离恢复保留持久记忆投影，并通过授权查询回读原正文。见 [索引恢复验收](acceptance.md#postgresql-sql-025-持久记忆检索与重建)。
   - SQLite → PostgreSQL 暂存的记忆版本、权限、删除和检索均已在真实数据库对照。注入检索写入失败后，记忆与暂存回执整体回滚。正式接写和反向恢复仍待验收。见 [记忆跨库验收](acceptance.md#跨库记忆版本与文件冲突)。
 - [ ] 8.6 汇总真实客户端、双机、Runner、数据库、安装包的证据，更新 OpenSpec、HTML 验收页和数据库支持清单。SQLite 与 PostgreSQL 优先完成核心闭环，再执行 MongoDB 与 ScyllaDB 的最终真库验收。逐个引擎确认门禁再发布。
+  - 修正聊天澄清取消用例的执行时序，先确认模型分析已开始，再核对结束命令和取消信号。单执行线程连续 30 轮复验通过。见 [聊天澄清取消复验](acceptance.md#聊天澄清取消复验)。
   - macOS arm64 Release DMG 已挂载并复制到隔离安装位置验收。空库自动建到 SQL 056，SQL 009 升级保留全部旧账本、原任务和已迁移 Keychain 凭证。重启校验账本与数据。包内工具拒绝校验值不符的库。另核对独立 Hub 压缩包和包内管理界面。见 [当前安装包与启动迁移](acceptance.md#macos-release-安装包与启动迁移)。
   - 独立 Hub 的 Linux arm64、Linux amd64 和 macOS arm64 压缩包均通过解包、空库启动、SQL 009 自动升级至 SQL 056、重启和损坏账本拒绝检查。Linux 采用隔离环境中的非 root 账号，amd64 在 Apple Silicon 上仿真。见 [独立 Hub 跨平台安装复验](acceptance.md#独立-hub-跨平台安装复验)。
   - 当前 macOS arm64 Tauri Release 从只读 DMG 安装后，通过空库初始化、SQL 009 到 056 升级、Keychain 迁移和重启。Release 原生 WebView 登录并选中迁移项目。包内资源另通过 Chromium 管理台回归。见 [当前 Tauri Release 复验](acceptance.md#当前-macos-tauri-release-原生-webview-验收)。

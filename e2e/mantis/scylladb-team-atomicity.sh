@@ -6,7 +6,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 mode=${1:-}
 native_pattern='^TestLiveScyllaTenant'
 case "$mode" in
-  ''|--storage-contract) ;;
+  ''|--storage-contract|--notification-relay) ;;
   --native-contracts)
     if [[ $# -gt 2 || ( $# == 2 && -z "$2" ) ]]; then
       printf 'Usage: %s --native-contracts [TEST_REGEXP]\n' "$0" >&2
@@ -52,7 +52,7 @@ case "$mode" in
     test -f "$web_dir/index.html"
     : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
     ;;
-  *) printf 'Usage: %s [--storage-contract|--native-contracts [TEST_REGEXP]|--cutover-receipts|--protection-receipts|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--cutover-receipts|--protection-receipts|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
 esac
 work=$(mktemp -d /tmp/mantis-scylla-atomicity.XXXXXX)
 work=$(cd "$work" && pwd -P)
@@ -75,7 +75,7 @@ cleanup() {
   if [[ -n "$browser_network" ]]; then docker network rm "$browser_network" >/dev/null 2>&1 || true; fi
   if [[ "$network_created" == true ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
   local name
-  for name in atomicity.test mantis-hub storage-contract.json content-keys.json topology.json scylla.yaml ca.key ca.crt ca.srl node.key node.crt node.csr node.ext web.key web.crt web.csr web.ext rack-1 rack-2 rack-3; do
+  for name in atomicity.test notification-relay.test mantis-hub storage-contract.json content-keys.json topology.json scylla.yaml ca.key ca.crt ca.srl node.key node.crt node.csr node.ext web.key web.crt web.csr web.ext rack-1 rack-2 rack-3; do
     if [[ -f "$work/$name" ]]; then rm -- "$work/$name"; fi
   done
   rmdir "$work"
@@ -92,6 +92,10 @@ if [[ -n "$mode" && "$mode" != --compare-native-hotspot && "$mode" != --native-c
 else
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" test -c -tags=scylladb_integration \
     -o "$work/atomicity.test" ./hub/storage/scylladb
+fi
+if [[ "$mode" == --notification-relay ]]; then
+  GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root" test -c \
+    -o "$work/notification-relay.test" ./internal/httpapi
 fi
 docker run --rm --entrypoint cat "$image" /etc/scylla/scylla.yaml > "$work/scylla.yaml"
 
@@ -180,6 +184,16 @@ run_storage_contract() {
 if [[ "$mode" == --storage-contract ]]; then
   run_storage_contract "$work/mantis-hub" "mantis_test_team_$$" \
     "${MANTIS_CONTRACT_REPORT:-}" "${MANTIS_SCYLLADB_HTTP_HOTSPOT:-0}"
+  exit
+fi
+
+if [[ "$mode" == --notification-relay ]]; then
+  docker run --rm --network "$network" \
+    -v "$work/mantis-hub:/fixture/mantis-hub:ro" -v "$work/ca.crt:/fixture/ca.crt:ro" \
+    -v "$work/notification-relay.test:/fixture/notification-relay.test:ro" "${team_env[@]}" \
+    -e MANTIS_TEST_HUB_RELAY_SCYLLADB=1 -e MANTIS_TEST_HUB_BINARY=/fixture/mantis-hub \
+    node:22-bookworm-slim /fixture/notification-relay.test \
+    -test.v -test.timeout=3m -test.run '^TestHubNotificationRelay_ScyllaDBTeam$'
   exit
 fi
 

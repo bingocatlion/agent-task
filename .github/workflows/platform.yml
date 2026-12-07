@@ -434,6 +434,7 @@ jobs:
           - source: MongoDB
             mongo_version: '8.0.32'
             mongo_package_sha256: a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
+          - source: ScyllaDB
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -463,13 +464,13 @@ jobs:
       - name: Build the embedded chatbot frontend
         run: bash scripts/build-chatbot.sh
       - name: Install PostgreSQL 16 server and client tools
-        if: matrix.source != 'MongoDB'
+        if: matrix.source == 'SQLite and PostgreSQL'
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-16 postgresql-client-16
           echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
       - name: Verify notification receipts with SQLite, PostgreSQL TLS and MySQL
-        if: matrix.source != 'MongoDB'
+        if: matrix.source == 'SQLite and PostgreSQL'
         env:
           MANTIS_TEST_HUB_RELAY_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
         run: bash e2e/mantis/postgres-schema.sh --notification-relay
@@ -491,6 +492,11 @@ jobs:
           go -C mantis build -trimpath -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
           MANTIS_MONGO_NOTIFICATION_RELAY_ONLY=1 \
             node e2e/mantis/mongodb-tls-fault.mjs "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
+      - name: Verify ScyllaDB RF3 notification relay
+        if: matrix.source == 'ScyllaDB'
+        env:
+          MANTIS_SCYLLADB_FIXTURE_IMAGE: scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
+        run: bash e2e/mantis/scylladb-team-atomicity.sh --notification-relay
   platform-required:
     # Stable check name for branch protection. An admin marks this required
     # in GitHub; the workflow does not change repository settings.

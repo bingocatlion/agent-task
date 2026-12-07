@@ -8355,3 +8355,11 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 两轮均在首次入队提交后断开 HTTP 响应。重放返回错误回执时，Hub 拒绝确认该事件。返回原回执后确认项目游标和投递坐标一致，队列仍只有一条记录。第二个执行平台实例接手过期发送租约。受控钉钉适配器仅发送一次，Hub CLI 依次查到同一条投递的待处理、已发送和归档状态。
 
 两轮 `TestHubNotificationRelay_MongoDBAfterFailover` 均启用 Go 竞态检测并通过。复验命令为 `MANTIS_MONGO_NOTIFICATION_RELAY_ONLY=1 node e2e/mantis/mongodb-tls-fault.mjs MONGOD HUB_BINARY`。设置 `MANTIS_TEST_HUB_RELAY_MYSQL_DSN` 可选择隔离的 MySQL 执行库。GitHub Actions 的通知中继矩阵新增 MongoDB 切主加 MySQL。真实企业通道送达仍待验收。
+
+## ScyllaDB 三节点 Hub 通知中继
+
+2026-12-07（北京时间）。ScyllaDB 2025.1.17 在单台主机启动三个 TLS 节点并分配至三个逻辑机架。通过 Hub `db-probe` 校验实际成员数、机架数、RF3、模式一致性和证书。执行平台使用 SQLite。任务审核产生的项目事件经 Hub CLI 和实际 HTTP 进入执行平台队列。
+
+首次队列提交后断开 HTTP 应答。重放时错误回执被拒绝，收到原回执后才推进中继游标。第二个执行平台实例接手过期发送租约。受控钉钉适配器只发送一次，Hub CLI 查到同一条投递的待处理、已发送和归档记录。
+
+`bash e2e/mantis/scylladb-team-atomicity.sh --notification-relay` 通过，测试主体 7.03 秒。已加入 GitHub Actions 通知中继矩阵。真实企业通道送达与跨主机故障域仍待验收。

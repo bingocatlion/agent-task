@@ -99,6 +99,20 @@ func TestHubNotificationRelay_MongoDBAfterFailover(t *testing.T) {
 	testHubNotificationRelay(t, binary, "mongodb", "", os.Getenv("MANTIS_TEST_HUB_RELAY_MYSQL_DSN"))
 }
 
+func TestHubNotificationRelay_ScyllaDBTeam(t *testing.T) {
+	if os.Getenv("MANTIS_TEST_HUB_RELAY_SCYLLADB") != "1" {
+		t.Skip("run the isolated three-member ScyllaDB notification relay fixture")
+	}
+	binary := os.Getenv("MANTIS_TEST_HUB_BINARY")
+	if binary == "" || !strings.HasPrefix(os.Getenv("MANTIS_SCYLLADB_KEYSPACE"), "mantis_test_team_") ||
+		os.Getenv("MANTIS_SCYLLADB_DATACENTER") != "mantis_dc" ||
+		os.Getenv("MANTIS_SCYLLADB_TLS_SERVER_NAME") != "mantis-scylla-fixture" ||
+		os.Getenv("MANTIS_SCYLLADB_CA_FILE") == "" || os.Getenv("MANTIS_SCYLLADB_DEV_MODE") != "0" {
+		t.Fatal("ScyllaDB relay requires the isolated TLS team fixture")
+	}
+	testHubNotificationRelay(t, binary, "scylladb", "", "")
+}
+
 func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string) {
 	t.Helper()
 	// given
@@ -126,15 +140,19 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	timeout := 45 * time.Second
+	if driver == "scylladb" {
+		timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	t.Cleanup(cancel)
 	databaseFlags := []string{"-driver", driver}
 	if driver == "sqlite" {
 		databaseFlags = append(databaseFlags, "-db", filepath.Join(dir, "hub.sqlite"))
 	} else {
 		keyFile := filepath.Join(dir, "content.key")
-		if driver == "mongodb" {
-			// MongoDB requires a pre-provisioned shared keyring even at init.
+		if driver == "mongodb" || driver == "scylladb" {
+			// Native stores require a pre-provisioned shared content keyring.
 			var secret [32]byte
 			rand.Read(secret[:])
 			config := fmt.Sprintf(`{"active":"relay-fixture","keys":{"relay-fixture":%q}}`, base64.StdEncoding.EncodeToString(secret[:]))
@@ -156,6 +174,29 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	}
 	if err := runCLI(append([]string{"init"}, databaseFlags...)...); err != nil {
 		t.Fatal(err)
+	}
+	if driver == "scylladb" {
+		var topology struct {
+			Members             int  `json:"reported_members"`
+			Racks               int  `json:"reported_racks"`
+			ReplicationFactor   int  `json:"replication_factor"`
+			TLSVerified         bool `json:"tls_verified"`
+			SchemaAgreement     bool `json:"schema_agreement"`
+			ReplicationVerified bool `json:"keyspace_replication_verified"`
+		}
+		probe := exec.CommandContext(ctx, binary, "db-probe", "-driver", driver)
+		output, err := probe.Output()
+		if err != nil {
+			t.Fatalf("probe ScyllaDB relay topology: %v", err)
+		}
+		if err := json.Unmarshal(output, &topology); err != nil {
+			t.Fatalf("decode ScyllaDB relay topology: %v", err)
+		}
+		if topology.Members != 3 || topology.Racks != 3 || topology.ReplicationFactor != 3 ||
+			!topology.TLSVerified || !topology.SchemaAgreement || !topology.ReplicationVerified {
+			t.Fatalf("relay requires three TLS members in separate racks with verified RF3: %+v", topology)
+		}
+		t.Log("ScyllaDB probe verified three members, three racks, TLS, schema agreement and RF3")
 	}
 	server := exec.CommandContext(ctx, binary, append([]string{"serve", "-listen", "127.0.0.1:0", "-print-address"}, databaseFlags...)...)
 	var startupLog bytes.Buffer

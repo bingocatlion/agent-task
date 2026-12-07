@@ -8703,3 +8703,11 @@ CLI、图谱存储和四个数据库适配器通过相关 Go 竞态回归。文�
 写入竞争中止后，Hub 通过只读快照核对原请求、当前凭证及租约代次。有效签发重放取回原票和到期时间。同键更改代次返回 `CONFLICT`，过期、被替换或已消费的签发回执返回 `LEASE_LOST`。仍有效的原兑换回执返回已轮换的同一租约，首次兑换仍等待写锁。回放保持项目事件游标，只有后续的真实签发和兑换各增加一条事件。
 
 真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过，包含票据提交应答丢失、跨 Hub 回执重放和失效拒绝。Hub SHA-256 为 `9da446a68efe2021f136da15e2b06812c8497268f54c3a710291cbd074bffd27`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。MongoDB 存储与 Hub CLI 竞态测试、`go vet`、变更行 lint 和六项 OpenSpec 严格校验通过。
+
+## MongoDB 项目写锁下的 Worker 写入回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS，两个独立连接池。任务编辑、依赖添加、排序、备注、检查点、显式心跳和释放各先提交，再执行后续写入。另一连接持有租户写入记录和项目写锁时，基线的七种原请求重放均在一秒预算内返回 `STORAGE_UNAVAILABLE`。
+
+写入竞争中止后，Hub 通过只读快照核对当前授权、操作类型、请求 ID 和输入摘要。七种原请求均返回原响应。同一操作的同键改参返回 `CONFLICT`。最新标题、依赖关系、队列顺序、备注、检查点、模型状态和后继租约保持。在重放与冲突校验前后，项目事件及任务事件计数保持一致。
+
+真库对账通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `0c98971d54b98f860cdac8a3843eaf93cf6b0d9fbada8124cd7655d63cde8f94`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。MongoDB 存储与 Hub CLI 竞态测试以及 `go vet` 通过。

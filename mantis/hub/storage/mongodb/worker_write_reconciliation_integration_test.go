@@ -4,8 +4,10 @@
 package mongodb
 
 import (
+	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"mantis.local/mantis/hub/storage"
@@ -147,6 +149,13 @@ func verifyMongoWorkerWriteReceipts(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoTaskReceiptUnderProjectLock(t, writer, key, original, func(ctx context.Context, changed bool) (storage.RuntimeTask, error) {
+			input := in
+			if changed {
+				input.Title, input.InputSHA256 = &later, digestCredential("changed-edit")
+			}
+			return peer.UpdateRuntimeTask(ctx, input)
+		})
 		now, err := peer.ReadRuntimeTask(ctx, access)
 		if err != nil || original.Title != first || now.Title != later || now.Version != original.Version+1 {
 			t.Fatalf("recovery did not preserve both revisions: %q, %q (%v)", original.Title, now.Title, err)
@@ -173,6 +182,14 @@ func verifyMongoWorkerWriteReceipts(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoTaskReceiptUnderProjectLock(t, writer, key, original, func(ctx context.Context, changed bool) (storage.RuntimeTask, error) {
+			input := add
+			if changed {
+				input.ExpectedVersion++
+				input.InputSHA256 = digestCredential("changed-edge")
+			}
+			return peer.EditRuntimeTaskDependency(ctx, input)
+		})
 		now, err := peer.ReadRuntimeTask(ctx, access)
 		if err != nil || len(now.Dependencies) != 0 || len(original.Dependencies) != 1 || original.Dependencies[0].ID != rows[1].ID {
 			t.Fatalf("recovery changed the dependency history: %d, %d (%v)", len(original.Dependencies), len(now.Dependencies), err)
@@ -186,7 +203,7 @@ func verifyMongoWorkerWriteReceipts(t *testing.T, writer, peer *Store) {
 		before := mongoPlanControlCursor(t, peer, key)
 		move := storage.RuntimeTaskReorder{RuntimeTaskEdit: mongoWriteEdit(access, rows[0].Version, "move-after"),
 			AnchorID: rows[1].ID, ExpectedAnchorVersion: rows[1].Version, Side: "after"}
-		recoverMongoWorkerResult(t, writer, peer, "queue reorder", func(s *Store) (storage.RuntimeTask, error) {
+		original := recoverMongoWorkerResult(t, writer, peer, "queue reorder", func(s *Store) (storage.RuntimeTask, error) {
 			return s.ReorderRuntimeTask(ctx, move)
 		}, func(saved storage.RuntimeTask) {
 			anchor, err := peer.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: rows[1].ID, Credential: worker})
@@ -199,6 +216,13 @@ func verifyMongoWorkerWriteReceipts(t *testing.T, writer, peer *Store) {
 			if _, err := peer.ReorderRuntimeTask(ctx, undo); err != nil {
 				t.Fatal(err)
 			}
+		})
+		verifyMongoTaskReceiptUnderProjectLock(t, writer, key, original, func(ctx context.Context, changed bool) (storage.RuntimeTask, error) {
+			input := move
+			if changed {
+				input.Side, input.InputSHA256 = "before", digestCredential("changed-reorder")
+			}
+			return peer.ReorderRuntimeTask(ctx, input)
 		})
 		queue, err := peer.ListRuntimeTasks(ctx, key, worker, "")
 		if err != nil || len(queue) != 2 || queue[0].ID != rows[0].ID {
@@ -245,6 +269,13 @@ func verifyMongoLeasedWriteReceipts(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoTaskReceiptUnderProjectLock(t, writer, lease.ProjectKey, original, func(ctx context.Context, changed bool) (storage.RuntimeTask, error) {
+			input := in
+			if changed {
+				input.Body, input.InputSHA256 = "Changed note", digestCredential("changed-note")
+			}
+			return peer.AddRuntimeTaskNote(ctx, input)
+		})
 		now, err := peer.ReadRuntimeTask(ctx, lease.TaskAccess)
 		if err != nil || len(original.Notes) != 1 || original.Notes[0].Body != "First note" ||
 			len(now.Notes) != 2 || now.Notes[1].Body != "Later note" {
@@ -266,6 +297,13 @@ func verifyMongoLeasedWriteReceipts(t *testing.T, writer, peer *Store) {
 			if _, err := peer.SaveRuntimeTaskCheckpoint(ctx, next); err != nil {
 				t.Fatal(err)
 			}
+		})
+		verifyMongoTaskReceiptUnderProjectLock(t, writer, lease.ProjectKey, original, func(ctx context.Context, changed bool) (storage.RuntimeTask, error) {
+			input := in
+			if changed {
+				input.Snapshot.NextStep, input.InputSHA256 = "Changed checkpoint", digestCredential("changed-snapshot")
+			}
+			return peer.SaveRuntimeTaskCheckpoint(ctx, input)
 		})
 		now, err := peer.ReadRuntimeLatestCheckpoint(ctx, lease.TaskAccess)
 		if err != nil || original.Checkpoint == nil || original.Checkpoint.Version != 1 ||
@@ -290,6 +328,13 @@ func verifyMongoLeasedWriteReceipts(t *testing.T, writer, peer *Store) {
 				t.Fatal(err)
 			}
 		})
+		verifyMongoTaskReceiptUnderProjectLock(t, writer, lease.ProjectKey, original, func(ctx context.Context, changed bool) (storage.RuntimeTask, error) {
+			input := in
+			if changed {
+				input.Model, input.InputSHA256 = "changed-model", digestCredential("changed-heartbeat")
+			}
+			return peer.HeartbeatRuntimeTask(ctx, input)
+		})
 		var identity struct{ Model string }
 		err := peer.db.Collection(agentCollection).FindOne(ctx, bson.D{{Key: "_id", Value: agentID{Tenant: lease.Tenant, Actor: original.Holder}}}).Decode(&identity)
 		if err != nil || identity.Model != "model-later" || len(original.Notes) != 1 || original.Notes[0].Body != "First progress" {
@@ -310,12 +355,34 @@ func verifyMongoLeasedWriteReceipts(t *testing.T, writer, peer *Store) {
 				t.Fatalf("expected a successor lease: %v", err)
 			}
 		})
+		verifyMongoTaskReceiptUnderProjectLock(t, writer, lease.ProjectKey, original, func(ctx context.Context, changed bool) (storage.RuntimeTask, error) {
+			input := in
+			if changed {
+				input.Reason, input.InputSHA256 = "Changed release reason", digestCredential("changed-release")
+			}
+			return peer.ReleaseRuntimeTask(ctx, input)
+		})
 		now, err := peer.ReadRuntimeTask(ctx, lease.TaskAccess)
 		if err != nil || original.Status != "todo" || now.Status != "doing" || now.Generation <= lease.LeaseGeneration {
 			t.Fatalf("release recovery cleared the successor lease: %s, %s (%v)", original.Status, now.Status, err)
 		}
 		assertMongoWorkerEventDelta(t, peer, lease.ProjectKey, before, 2)
 	})
+}
+
+func verifyMongoTaskReceiptUnderProjectLock(t *testing.T, writer *Store, key storage.ProjectKey, wanted storage.RuntimeTask,
+	replay func(context.Context, bool) (storage.RuntimeTask, error),
+) {
+	t.Helper()
+	defer lockMongoProjectMutation(t, writer, key)()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	got, err := replay(ctx, false)
+	if err != nil || !reflect.DeepEqual(got, wanted) {
+		t.Fatalf("original task receipt did not replay under project lock: %v", err)
+	}
+	_, err = replay(ctx, true)
+	assertClaimFault(t, err, "CONFLICT")
 }
 
 func mongoWorkerWriteFixture(t *testing.T, store *Store, label string) (storage.ProjectKey, []storage.RuntimeTask, string) {

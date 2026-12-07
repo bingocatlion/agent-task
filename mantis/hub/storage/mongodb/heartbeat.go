@@ -79,7 +79,7 @@ func (s *Store) heartbeat(ctx context.Context, in storage.RuntimeTaskHeartbeat) 
 		renew := func(ctx context.Context) (storage.RuntimeTask, error) { return apply(ctx, false) }
 		return runTransaction(ctx, s.db.Client(), "", guardedTenantWrite(s, quietHeartbeatLane(scope, in.TaskID), renew))
 	}
-	return runTenantMutationWithReceipt(ctx, s, scope, in.RequestID, apply)
+	return runTenantMutationWithContendedReceipt(ctx, s, scope, in.RequestID, apply)
 }
 
 // renewTask applies a heartbeat and throttles progress notes per task and Agent.

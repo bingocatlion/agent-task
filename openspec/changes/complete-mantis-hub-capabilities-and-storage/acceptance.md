@@ -8618,3 +8618,15 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 另一连接在提交后锁住项目时，原认领仍在一秒请求预算内恢复，同一出站记录继续由一个工作进程持有。已确认的释放允许其他工作进程接手，迟到的释放保持接手方的认领。被拒绝的提交仍返回 `COMMIT_UNKNOWN`。自动预留恢复原任务、派发和目标，另一个调度器不会再生成一次派发。
 
 完整真库对账套件通过 143 个子项。强制终止副本集主节点并完成重选后，双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `1729b58abafb5e455e235f7a78fe93cb7187ba541393a5b80906b5b8f1865186`。设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 运行 `e2e/mantis/mongodb-tls-fault.mjs` 可复验。
+
+## MongoDB 项目写锁下的清单回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030、同机三成员 TLS。夹具导入 OpenSpec 清单，完成任务送审和批准，依次登记回写冲突与确认。两个写入均模拟丢失提交应答，再由另一连接保持租户写入记录和项目写锁。基线中，两次相同输入的重试均在一秒预算内返回 `STORAGE_UNAVAILABLE`。
+
+可重试的写冲突中止后，Hub 以只读快照按确认 ID、输入摘要和当前 Owner 权限查询。两类回执均保留原状态、文件摘要和记录时间。同键改参返回 `CONFLICT`，普通 Agent 返回 `FORBIDDEN`，新确认 ID 仍等待原写锁并按请求预算超时。拒绝提交保留待回写工作，成功确认消耗一次，冲突事件与确认事件各保留一条。冻结租户后的原回执读取继续通过，写入记录与项目文档保持原值。
+
+完整真库对账套件通过 144 个子项。强制终止副本集主节点并完成重选后，双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `3ef1e9ee47a11d08a94c053b13c9b8fcf38e9ce0def5efc51ce0a9c91af3f356`。设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 运行 `e2e/mantis/mongodb-tls-fault.mjs` 可复验。
+
+同一构建在独立的 `MANTIS_MONGO_CHECKLIST_ONLY=1` 切主夹具中执行真实 `mantis-hub sync`。代理丢弃首次确认的应答，第二次发送与首次字节一致的请求并取回原回执。文件只勾选已批准的一项，待回写队列清空，再次运行返回零改动，项目游标保持不变。两个 Agent 同时领取解锁的后续任务时只有一个成功。
+
+本机单批 `go test -race` 在 Hub 的 SQLite 切换测试中触及九分钟上限，其余包通过。按 CI 的分片规则执行 Hub 的 228 个顶层用例，六片均通过。`go vet`、含 `errcheck` 的变更行 lint 和六项 OpenSpec 严格校验通过。

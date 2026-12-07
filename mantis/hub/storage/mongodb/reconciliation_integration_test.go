@@ -1023,6 +1023,46 @@ func verifyMongoWritebackReconciliation(t *testing.T, writer, peer *Store) {
 	if items, err := peer.PendingWriteback(ctx, writeback); err != nil || len(items) != 0 {
 		t.Fatalf("confirmed checklist items remained pending: %+v (%v)", items, err)
 	}
+	t.Run("committed writeback receipts survive a peer write lock", func(t *testing.T) {
+		// given
+		unlock := lockMongoReceiptMutation(t, writer, func(tx context.Context) error {
+			if err := writer.admitTenantWrite(tx, tenantWriteLane(keyForProject(project))); err != nil {
+				return err
+			}
+			_, err := writer.loadLeaseProject(tx, project, false)
+			return err
+		})
+		defer unlock()
+
+		// when an Owner replays each recorded outcome or changes the original request
+		for _, test := range []struct {
+			in   storage.TaskWritebackReport
+			want storage.TaskWritebackReceipt
+		}{{conflict, originalConflict}, {confirm, originalConfirmation}} {
+			limited, cancel := context.WithTimeout(ctx, time.Second)
+			got, err := peer.RecordWriteback(limited, test.in)
+			cancel()
+			if err != nil || got != test.want {
+				t.Errorf("%s writeback replay under peer lock: %+v (%v)", test.in.Outcome, got, err)
+			}
+		}
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		changed := confirm
+		changed.FileSHA256 = digestCredential("changed file while locked")
+		_, err := peer.RecordWriteback(limited, changed)
+		assertClaimFault(t, err, "CONFLICT")
+		changed = confirm
+		changed.Credential = worker
+		_, err = peer.RecordWriteback(limited, changed)
+		assertClaimFault(t, err, "FORBIDDEN")
+
+		// then a new report still requires the write fences
+		missing := confirm
+		missing.ConfirmationID = "new-while-locked"
+		_, err = peer.RecordWriteback(limited, missing)
+		assertClaimFault(t, err, "STORAGE_UNAVAILABLE")
+	})
 	for _, in := range []storage.TaskWritebackReport{confirm, conflict} {
 		replayed, err := peer.RecordWriteback(ctx, in)
 		if err != nil || replayed.Outcome != in.Outcome || replayed.FileSHA256 != in.FileSHA256 {

@@ -147,7 +147,7 @@ func (s *Store) RecordWriteback(ctx context.Context, in storage.TaskWritebackRep
 	fingerprint := digestCredential(string(raw))
 	key := writebackPlanID(in.TaskWritebackAccess)
 	receiptKey := writebackReceiptID(key, in.ConfirmationID)
-	out, err := runTenantMutation(ctx, s, keyForProject(in.ProjectKey), in.ConfirmationID, func(ctx context.Context) (storage.TaskWritebackReceipt, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(in.ProjectKey), in.ConfirmationID, func(ctx context.Context, recoverOnly bool) (storage.TaskWritebackReceipt, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return empty, err
@@ -155,6 +155,9 @@ func (s *Store) RecordWriteback(ctx context.Context, in storage.TaskWritebackRep
 		prior, found, err := readTaskResultReceipt[storage.TaskWritebackRecord](ctx, s, receiptKey, fingerprint)
 		if err != nil || found {
 			return prior.Receipt, err
+		}
+		if recoverOnly {
+			return empty, errMutationReceiptUnconfirmed
 		}
 		source, found, err := s.readWritebackSource(ctx, key)
 		if err != nil {
@@ -178,39 +181,6 @@ func (s *Store) RecordWriteback(ctx context.Context, in storage.TaskWritebackRep
 		record := storage.TaskWritebackRecord{Report: in, Receipt: receipt}
 		return receipt, saveTaskResultReceipt(ctx, s, receiptKey, fingerprint, record)
 	})
-	var rejected *storage.TaskClaimError
-	if !errors.As(err, &rejected) || ctx.Err() != nil ||
-		(rejected.Code != "COMMIT_UNKNOWN" && rejected.Code != "STORAGE_FROZEN") {
-		return out, err
-	}
-
-	// A tenant can freeze after committing a report whose reply was lost.
-	// Read the existing receipt under current authority without taking write fences.
-	snapshot := context.WithValue(ctx, mongoReceiptRecovery{}, true)
-	recovered, readErr := runTransaction(snapshot, s.db.Client(), "", func(ctx context.Context) (storage.TaskWritebackReceipt, error) {
-		if _, _, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.Credential); err != nil {
-			return empty, err
-		}
-		prior, found, err := readTaskResultReceipt[storage.TaskWritebackRecord](ctx, s, receiptKey, fingerprint)
-		if err != nil {
-			return empty, err
-		}
-		if !found {
-			return empty, rejected
-		}
-		return prior.Receipt, nil
-	})
-	if readErr == nil {
-		return recovered, nil
-	}
-	var denied *storage.TaskClaimError
-	if errors.As(readErr, &denied) {
-		switch denied.Code {
-		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT":
-			return empty, denied
-		}
-	}
-	return empty, rejected
 }
 
 // matchWritebackReport reads all tasks and intents in two queries under the fenced snapshot.

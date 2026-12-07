@@ -780,22 +780,26 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
 
   async function seedPlanConflictCutover(source, owner, project, openSpec) {
     const pendingPath = `/projects/${project}/changes/${openSpec.partial.ref.change}/import-conflicts`
-    const reviewedPath = `/projects/${project}/changes/${openSpec.originalApply.change}/import-conflicts`
+    const reviewedPath = `/projects/${project}/changes/${openSpec.draft.change}/import-conflicts`
     const apply = '/openspec/import/apply', review = '/openspec/import/conflicts/review'
-    const badApply = {...openSpec.originalApply, manifest_sha256: '0'.repeat(64)}
+    const badReplay = {...openSpec.originalApply, manifest_sha256: '0'.repeat(64)}
+    const publishedPath = `/projects/${project}/changes/${badReplay.change}/import-conflicts`
+    const badApply = {...openSpec.applyInput(openSpec.draft.change, openSpec.draftView), manifest_sha256: '0'.repeat(64)}
+    assert.equal((await api(source, apply, owner, badReplay, 409)).code, 'CONFLICT')
+    assert.deepEqual(await api(source, publishedPath, owner), [])
     assert.equal((await api(source, '/openspec/stages/preview', owner, openSpec.partial.ref, 409)).code, 'CONFLICT')
     const [pending] = await api(source, pendingPath, owner)
     assert.equal(pending.source_id, openSpec.partial.ref.stage_id)
     assert.equal((await api(source, apply, owner, badApply, 409)).code, 'CONFLICT')
     const [reviewed] = await api(source, reviewedPath, owner)
-    assert.equal(reviewed.source_id, openSpec.originalApply.import_id)
-    const reviewInput = {project, change: openSpec.originalApply.change, id: reviewed.id}
+    assert.equal(reviewed.source_id, openSpec.draftView.import_id)
+    const reviewInput = {project, change: openSpec.draft.change, id: reviewed.id}
     await api(source, review, owner, reviewInput)
     assert.deepEqual(await api(source, reviewedPath, owner), [])
     const audit = JSON.parse(fixtureAdmin('read-fixture-conflict-review'))
     assert.equal(audit.reviewed_by, 'owner')
     assert.ok(Date.parse(audit.reviewed_at) >= Date.parse(reviewed.last_seen))
-    return {pendingPath, reviewedPath, apply, review, badApply, reviewInput, pending, reviewed, audit}
+    return {pendingPath, reviewedPath, publishedPath, apply, review, badApply, badReplay, reviewInput, pending, reviewed, audit}
   }
 
   async function seedRegistrationCutover(source, owner, project, prefix = '', unusedRequestID) {
@@ -1907,6 +1911,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       {project: readyProject, change: openSpec.partial.ref.change}), [planConflicts.pending])
     assert.equal((await api(freshHub, planConflicts.pendingPath, worker.token, undefined, 403)).code, 'FORBIDDEN')
     assert.deepEqual(await api(freshHub, planConflicts.reviewedPath, owner), [])
+    assert.equal((await api(freshHub, planConflicts.apply, owner, planConflicts.badReplay, 409)).code, 'CONFLICT')
+    assert.deepEqual(await api(freshHub, planConflicts.publishedPath, owner), [])
     assert.equal((await api(freshHub, planConflicts.apply, owner, planConflicts.badApply, 409)).code, 'CONFLICT')
     const [reopened] = await api(freshHub, planConflicts.reviewedPath, owner)
     assert.deepEqual({...reopened, last_seen: planConflicts.reviewed.last_seen}, planConflicts.reviewed)
@@ -2033,7 +2039,15 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     await api(freshHub, '/openspec/stages/preview', owner, nativePlan.partial.ref, 409)
     const [nativePendingConflict] = await api(freshHub, nativePendingConflictPath, owner)
     await api(freshHub, '/openspec/import/apply', owner, {...nativePlan.originalApply, manifest_sha256: '0'.repeat(64)}, 409)
+    assert.deepEqual(await api(freshHub, nativeReviewedConflictPath, owner), [])
+    const nativeReviewPreview = await api(freshHub, '/openspec/import/preview', owner, {
+      project: readyProject, change: nativePlan.originalApply.change, goal: 'Review a pending publication',
+      files: {'tasks.md': Buffer.from(nativePlan.completed.file('tasks.md').content_base64, 'base64').toString()},
+    })
+    const nativeReviewApply = nativePlan.applyInput(nativePlan.originalApply.change, nativeReviewPreview)
+    await api(freshHub, '/openspec/import/apply', owner, {...nativeReviewApply, manifest_sha256: '0'.repeat(64)}, 409)
     const [nativeReviewedConflict] = await api(freshHub, nativeReviewedConflictPath, owner)
+    assert.equal(nativeReviewedConflict.source_id, nativeReviewPreview.import_id)
     await api(freshHub, '/openspec/import/conflicts/review', owner,
       {project: readyProject, change: nativePlan.originalApply.change, id: nativeReviewedConflict.id})
     assert.deepEqual(await api(freshHub, nativeReviewedConflictPath, owner), [])
@@ -3702,20 +3716,25 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       const published = await api(root, '/openspec/import/apply', owner, apply);
       assert.equal(published.tasks.length, 1);
       const [task] = published.tasks;
-      const changed = {...apply, manifest_sha256: '0'.repeat(64)};
-      const report = () => api(root, '/openspec/import/apply', owner, changed, 409);
       const path = `/projects/${project}/changes/${change}/import-conflicts`;
-      assert.equal((await report()).code, 'CONFLICT');
+      const badReplay = {...apply, manifest_sha256: '0'.repeat(64)};
+      assert.equal((await api(root, '/openspec/import/apply', owner, badReplay, 409)).code, 'CONFLICT');
+      assert.deepEqual(await api(root, path, owner), []);
+      const staleApply = {...apply, import_id: draft.import_id, manifest_sha256: draft.manifest_sha256,
+        expected_plan_version: draft.expected_plan_version};
+      const report = () => api(root, '/openspec/import/apply', owner, staleApply, 409);
+      assert.equal((await report()).code, 'VERSION_CONFLICT');
       const [conflict] = await api(root, path, owner);
+      assert.equal(conflict.source_id, draft.import_id);
       const review = {project, change, id: conflict.id, request_id: label + '-plan-review'};
       const reviewed = await api(root, '/openspec/import/conflicts/review', owner, review);
       assert.deepEqual(await api(root, path, owner), []);
-      assert.equal((await report()).code, 'CONFLICT');
+      assert.equal((await report()).code, 'VERSION_CONFLICT');
       const [reopened] = await api(root, path, owner);
       assert.equal(reopened.id, conflict.id);
       const latest = await api(root, '/openspec/stages', owner, {...input, request_id: undefined});
       assert.notEqual(latest.stage_id, stage.stage_id);
-      return {input, stage, ref, preview, inline, draft, review, reviewed, path, latest, task};
+      return {input, stage, ref, preview, inline, draft, apply, published, badReplay, review, reviewed, path, latest, task};
     };
     const verifyPlanControlReceipts = async (root, fixture) => {
       const snapshot = `/projects/${project}/snapshot`;
@@ -3726,6 +3745,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.deepEqual(await api(root, '/openspec/stages', owner, fixture.input), fixture.stage);
       assert.deepEqual(await api(root, '/openspec/stages/preview', owner, fixture.ref), fixture.preview);
       assert.deepEqual(await api(root, '/openspec/import/preview', owner, fixture.inline), fixture.draft);
+      assert.deepEqual(await api(root, '/openspec/import/apply', owner, fixture.apply), fixture.published);
+      assert.equal((await api(root, '/openspec/import/apply', owner, fixture.badReplay, 409)).code, 'CONFLICT');
       assert.equal((await api(root, '/openspec/import/preview', owner, {...fixture.inline, goal: 'Different goal'}, 409)).code, 'CONFLICT');
       assert.deepEqual(await api(root, '/openspec/import/conflicts/review', owner, fixture.review), fixture.reviewed);
       assert.equal((await api(root, '/openspec/stages', owner, {...fixture.input, bundle: {...fixture.input.bundle, goal: 'Different goal'}}, 409)).code, 'CONFLICT');

@@ -588,12 +588,18 @@ async function verifySegmentedPlan(writer, peer) {
   const priorConflicts = (await request(peer, conflicts)).map(item => item.id);
   assert.equal(priorConflicts.length, 1);
   await request(writer, '/openspec/import/apply', invalid, owner, 409);
+  assert.deepEqual((await request(peer, conflicts)).map(item => item.id), priorConflicts);
+  const draft = await request(peer, '/openspec/import/preview', {project, change, goal: 'Unpublished review candidate',
+    files: {'tasks.md': files['tasks.md']}});
+  const invalidDraft = {...invalid, import_id: draft.import_id, expected_plan_version: draft.expected_plan_version};
+  assert.notEqual(draft.import_id, preview.import_id);
+  await request(writer, '/openspec/import/apply', invalidDraft, owner, 409);
   const conflict = (await request(peer, conflicts)).find(item => item.phase === 'apply');
-  assert.equal(conflict.source_id, preview.import_id);
+  assert.equal(conflict.source_id, draft.import_id);
   const review = {project, change, id: conflict.id, request_id: 'review-conflict'};
   const original = await loseResponse(writer, '/openspec/import/conflicts/review', review, value => value && Object.keys(value).length === 0);
   assert.deepEqual((await request(peer, conflicts)).map(item => item.id), priorConflicts);
-  await request(peer, '/openspec/import/apply', invalid, owner, 409);
+  await request(peer, '/openspec/import/apply', invalidDraft, owner, 409);
   assert.deepEqual(await tool(peer, owner, 'review_openspec_import_conflict', review), original);
   assert.deepEqual((await request(peer, conflicts)).map(item => item.id), [conflict.id, ...priorConflicts]);
   console.log('ScyllaDB segmented draft published once across two Hubs; stage and conflict receipts replayed.');

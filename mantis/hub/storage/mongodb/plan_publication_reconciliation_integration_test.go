@@ -95,6 +95,20 @@ func verifyMongoPublicationRecovery(t *testing.T, source, reader *Store) {
 	if err != nil || !reflect.DeepEqual(recovered, original) || atRecovery == 0 || compilations != atRecovery {
 		t.Fatalf("lost publication reply did not restore the original result: %+v (%d compilations, %v)", recovered, compilations, err)
 	}
+	before, err := peer.SnapshotRuntimeProject(ctx, project, reconciliationOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := request
+	changed.ExpectedPlanVersion = &newer.PlanVersion
+	_, err = peer.ApplyRuntimePlanBundle(ctx, project, reconciliationOwner, changed, compile)
+	if !storage.IsReceiptParameterConflict(err) || compilations != atRecovery {
+		t.Fatalf("altered replay was not rejected without recompiling: %v", err)
+	}
+	after, err := peer.SnapshotRuntimeProject(ctx, project, reconciliationOwner)
+	if err != nil || after.Cursor != before.Cursor {
+		t.Fatalf("altered replay advanced the project: %v", err)
+	}
 	history, err := peer.ListRuntimePlanImports(ctx, project, reconciliationOwner, input.Change)
 	if err != nil || len(history) != 2 || history[0].PublishedVersion != 2 || history[1].ImportID != recovered.ImportID {
 		t.Fatalf("recovery changed the published plan history: %+v (%v)", history, err)

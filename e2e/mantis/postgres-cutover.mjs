@@ -429,17 +429,26 @@ try {
   await writeback('cutover-writeback', 'conflict', '- [ ] 1.1 Edited\n',
     [{ task_id: approved.id, reason: 'edited', line: 1, observed_fingerprint: hash('edited') }]);
   await writeback(confirmedChange, 'confirmed', '- [x] 1.1 Already written\n', []);
-  const conflict = async input => {
-    const response = await fetch('http://' + address + '/api/hub/v1/openspec/import/apply', {
+  const conflict = async (route, input) => {
+    const response = await fetch('http://' + address + '/api/hub/v1' + route, {
       method: 'POST', headers: { Authorization: 'Bearer ' + env.MANTIS_OWNER_TOKEN, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...input, manifest_sha256: '0'.repeat(64) }), signal: AbortSignal.timeout(5000),
+      body: JSON.stringify(input), signal: AbortSignal.timeout(5000),
     });
     assert.equal(response.status, 409);
   };
-  await conflict(firstPlan.input);
+  const applyRoute = '/openspec/import/apply';
+  if (!previousBinary) {
+    await conflict(applyRoute, { ...publishedPlan.input, manifest_sha256: '0'.repeat(64) });
+    assert.deepEqual(await ownerRead(planPath + '/import-conflicts'), []);
+  }
+  await conflict(applyRoute, { project: 'demo', change: planChange, import_id: pendingPreview.import_id,
+    manifest_sha256: '0'.repeat(64), expected_plan_version: pendingPreview.expected_plan_version });
   const recordedConflict = (await ownerRead(planPath + '/import-conflicts'))[0];
   await api('/openspec/import/conflicts/review', { project: 'demo', change: planChange, id: recordedConflict.id });
-  await conflict(publishedPlan.input);
+  const secondCandidate = await api('/openspec/import/preview', { ...planBundle, goal: 'Second pending candidate for conflict review' });
+  assert.notEqual(secondCandidate.import_id, pendingPreview.import_id);
+  await conflict(applyRoute, { project: 'demo', change: planChange, import_id: secondCandidate.import_id,
+    manifest_sha256: '0'.repeat(64), expected_plan_version: secondCandidate.expected_plan_version });
   if (!previousBinary) {
     const conflictSource = new DatabaseSync(db, { readOnly: true });
     try {
@@ -647,7 +656,7 @@ try {
     assert.equal(prior.copied.runner_dispatches ?? prior.deferred.dispatches, 3);
     assert.equal(prior.copied.plan_documents ?? prior.deferred.documents, documentCount);
     assert.equal(prior.copied.repository_graph_snapshots ?? prior.deferred.repository_graph_snapshots, 3);
-    assert.equal(prior.copied.plan_previews ?? prior.deferred.bundle_imports, 3);
+    assert.equal(prior.copied.plan_previews ?? prior.deferred.bundle_imports, 4);
     assert.deepEqual(await cli('db-cutover', 'target-status'), prior);
   } else {
     await exec(binary, ['init', '-driver', 'postgres'], { env, timeout: 10000 });
@@ -875,7 +884,7 @@ try {
   assert.equal(await sql('SELECT memory_key,version FROM mantis.memory_file_pins'), 'fixture-workstation/AGENTS.md|1');
   for (const source of ['memories', 'memory_tombstones', 'memory_file_sync_conflicts', 'memory_file_retention_pins',
     'memory_search_clock', 'memory_search_outbox']) assert.ok(!Object.hasOwn(deferred, source), source);
-  assert.equal(staged.copied.plan_previews, 3);
+  assert.equal(staged.copied.plan_previews, 4);
   assert.equal(staged.copied.plan_stages, 2);
   assert.equal(staged.copied.plan_stage_files, 1);
   assert.equal(staged.copied.plan_import_conflicts, 2);

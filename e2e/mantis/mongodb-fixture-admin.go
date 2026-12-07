@@ -106,7 +106,7 @@ func main() {
 			ReviewedBy string    `bson:"reviewed_by" json:"reviewed_by"`
 		}{}
 		filter := bson.D{{Key: "_id.tenant", Value: "ready-check-team"}, {Key: "_id.project", Value: "ready-project"},
-			{Key: "_id.change", Value: "published-cutover-plan"}}
+			{Key: "_id.change", Value: "preview-cutover-plan"}}
 		if err := retentionFixtureCollection(replica, "plan_import_conflicts").FindOne(ctx, filter,
 			options.FindOne().SetProjection(bson.D{{Key: "reviewed_at", Value: 1}, {Key: "reviewed_by", Value: 1}})).Decode(&row); err != nil {
 			panic(err)

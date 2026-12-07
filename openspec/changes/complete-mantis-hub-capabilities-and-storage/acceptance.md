@@ -8465,3 +8465,11 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 SQLite、PostgreSQL、MongoDB 和 ScyllaDB 现在共用发布绑定校验。对已经提交的发布，摘要或版本不符时返回回执参数冲突，REST 和 MCP 拒绝请求且不产生新待审项。首次应用未发布候选时，原有参数冲突和真实的计划版本竞争仍可进入待审队列。
 
 SQLite 的 REST 与 MCP 竞态回归通过，SQLite 常规发布用例仍检查两条未发布冲突及审核。PostgreSQL 16.15、TLS、SQL 058 在另一连接持有项目行写锁时复验。MongoDB 使用驱动夹具，ScyllaDB 使用条件提交夹具完成定向竞态回归。`bash e2e/mantis/postgres-schema.sh --go-only` 的 PostgreSQL TLS 竞态与 SQLite 双向切换通过。Mantis Go 全量测试、构建、`go vet`、变更范围 lint 和 OpenSpec 严格校验通过。
+
+## OpenSpec 发布回执真库与迁移复验
+
+2026-12-07（北京时间）。MongoDB 8.0.32 BSON 030 三成员 TLS、ScyllaDB 2025.1.17 CQL 004 同机三成员 TLS、RF3。真库用独立连接重放前一版发布回执，随后使用相同导入 ID 与不同计划版本重试。均返回回执参数冲突，项目游标不推进，并保留后一版文档、原任务标识和发布历史。MongoDB 还核对编译次数未增加。
+
+迁移夹具使用未发布候选产生待审冲突，继续验证加密、审核及迁移。ScyllaDB 单机真库的两套 Hub 通过 REST 与 MCP 发布、重放、冲突审核和真实文件回写。SQLite SQL 060 与 PostgreSQL TLS SQL 058 往返保留两条独立冲突、审核状态及后续预览，SQLite 复核 5 个候选、3 个分段和 2 个分段文件。
+
+MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-schema.sh --mongodb-stage <mongod> <mantis-hub>` 通过双向迁移，覆盖 MongoDB 原生及 PostgreSQL 原生发布回执、未发布候选的审核与再次出现、转回后的异参拒绝以及已提交回执重放。共享 HTTP 存储合同 7 项通过、0 失败、0 跳过。三个 JavaScript 入口通过语法检查，六项 OpenSpec 通过严格校验。

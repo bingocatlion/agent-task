@@ -126,6 +126,13 @@ func TestLiveScyllaTenantReconcilesPlanImportAfterHeadAdvances(t *testing.T) {
 	if replay, err := peer.ApplyRuntimePlanBundle(ctx, project, testOwnerBearer, apply(preview), compile); err != nil || !reflect.DeepEqual(replay, first) {
 		t.Fatalf("peer replay changed the original publication: %v", err)
 	}
+	beforeMismatch := liveProjectCursor(t, peer, project)
+	changed := apply(preview)
+	changed.ExpectedPlanVersion = &second.PlanVersion
+	_, err = peer.ApplyRuntimePlanBundle(ctx, project, testOwnerBearer, changed, compile)
+	if !storage.IsReceiptParameterConflict(err) || liveProjectCursor(t, peer, project) != beforeMismatch {
+		t.Fatalf("altered replay was not rejected without advancing the project: %v", err)
+	}
 	for _, version := range []struct {
 		result storage.RuntimePlanPublication
 		body   string

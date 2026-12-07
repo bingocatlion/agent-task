@@ -44,6 +44,7 @@
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
+  - MongoDB 三成员 TLS 和 ScyllaDB 三成员 TLS、RF3 真库复验异参重放拒绝且项目游标不推进，原发布回执仍可重放。见 [发布回执真库与迁移复验](acceptance.md#openspec-发布回执真库与迁移复验)。
   - 四种后端统一判定已发布 OpenSpec 凭据的异参重放，校验原摘要和版本。SQLite 通过 REST/MCP 回归，PostgreSQL TLS 真库复验写锁下的异参拒绝，MongoDB 与 ScyllaDB 通过各自存储回归。见 [OpenSpec 发布异参重放](acceptance.md#openspec-发布异参重放与待审队列)。
   - PostgreSQL 分段上传、分段预览、带请求 ID 的直接预览和计划发布可在项目行被锁定时确认已提交响应。真库覆盖上传内容、请求参数、发布摘要以及当前 Owner 授权。见 [PostgreSQL 导入与发布回执并发复验](acceptance.md#postgresql-导入与发布回执并发复验)。
   - PostgreSQL 的分段导入创建、导入冲突审核及清单导入，按原请求 ID 在已提交快照中核对输入与回执。真库复验项目写锁下的原请求及异参重放，保留较新的计划与待审冲突。见 [OpenSpec 回执写锁复验](acceptance.md#postgresql-openspec-回执写锁复验)。
@@ -206,6 +207,7 @@
   - PostgreSQL 核对清单回执时保留当前凭证和 Owner 授权检查，对端项目行写锁不会阻塞原回执。SQLite 和 PostgreSQL 冻结源均复验原冲突与确认重放，拒绝新确认。见 [SQL 清单回执冻结与并发复验](acceptance.md#sql-清单回执冻结与并发复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
+  - SQLite 与 PostgreSQL 往返、MongoDB 与 PostgreSQL 迁移及 ScyllaDB REST/MCP 夹具保留两类证据。已发布请求异参重试不进入待审，未发布候选产生的待审冲突仍可审核和迁移。见 [发布回执真库与迁移复验](acceptance.md#openspec-发布回执真库与迁移复验)。
   - 已发布的 OpenSpec 结果遭遇异参重试时，拒绝请求且不新增或重开待审冲突。未发布候选的审核行为保持。见 [OpenSpec 发布异参重放](acceptance.md#openspec-发布异参重放与待审队列)。
   - PostgreSQL 的预览及发布重放保留原任务标识和已推进的文档版本。真库核对分段清理、编译次数和发布事件计数，回滚后未确认的请求不暴露结果。见 [PostgreSQL 导入与发布回执并发复验](acceptance.md#postgresql-导入与发布回执并发复验)。
   - 分段导入创建、冲突审核和清单导入缺少原回执时仍在写事务复核并提交。真库核对提交前回滚、原事件计数及重放后没有重复事件。见 [OpenSpec 回执写锁复验](acceptance.md#postgresql-openspec-回执写锁复验)。

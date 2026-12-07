@@ -95,6 +95,13 @@ func verifyMongoPublicationRecovery(t *testing.T, source, reader *Store) {
 	if err != nil || !reflect.DeepEqual(recovered, original) || atRecovery == 0 || compilations != atRecovery {
 		t.Fatalf("lost publication reply did not restore the original result: %+v (%d compilations, %v)", recovered, compilations, err)
 	}
+	verifyMongoReceiptWhileLocked(t, &writer, &peer, project, original, func(ctx context.Context, changed bool) (storage.RuntimePlanPublication, error) {
+		replay := request
+		if changed {
+			replay.ExpectedPlanVersion = &newer.PlanVersion
+		}
+		return peer.ApplyRuntimePlanBundle(ctx, project, reconciliationOwner, replay, compile)
+	})
 	before, err := peer.SnapshotRuntimeProject(ctx, project, reconciliationOwner)
 	if err != nil {
 		t.Fatal(err)

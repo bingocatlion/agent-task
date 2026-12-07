@@ -78,6 +78,15 @@ func verifyMongoStageStartRecovery(t *testing.T, source, reader *Store) {
 	if err != nil || got.StageID == "" || got != original {
 		t.Fatalf("lost stage reply did not restore the original stage: %+v (%v)", got, err)
 	}
+	verifyMongoReceiptWhileLocked(t, &writer, &peer, project, original, func(ctx context.Context, changed bool) (storage.PlanStage, error) {
+		replay := input
+		if changed {
+			replay.FileProofs = map[string]storage.PlanStageFileProof{
+				"tasks.md": {SHA256: digestCredential("Different checklist."), Size: len("Different checklist.")},
+			}
+		}
+		return peer.StartRuntimePlanStage(ctx, project, reconciliationOwner, replay)
+	})
 	countStages(1)
 	if after := mongoPlanControlCursor(t, &peer, project); after != before+2 {
 		t.Fatalf("expected one stage and one publication event, got %d events", after-before)
@@ -131,6 +140,13 @@ func verifyMongoConflictReviewRecovery(t *testing.T, source, reader *Store) {
 	if err != nil {
 		t.Fatalf("lost review reply did not restore the original acknowledgement: %v", err)
 	}
+	verifyMongoReceiptWhileLocked(t, &writer, &peer, project, struct{}{}, func(ctx context.Context, changed bool) (struct{}, error) {
+		replay := input
+		if changed {
+			replay.ID = "different-conflict"
+		}
+		return struct{}{}, peer.ReviewRuntimePlanConflict(ctx, project, reconciliationOwner, replay)
+	})
 	pending(1)
 	if after := mongoPlanControlCursor(t, &peer, project); after != before+1 {
 		t.Fatalf("expected one review event, got %d events", after-before)

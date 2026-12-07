@@ -103,7 +103,7 @@ func (s *Store) CreateRuntimeTasks(ctx context.Context, in storage.RuntimeTaskBa
 		return nil, err
 	}
 	key := keyForProject(in.ProjectKey)
-	return runTenantMutationWithReceipt(ctx, s, key, in.RequestID, func(ctx context.Context, replayOnly bool) ([]storage.RuntimeTask, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, key, in.RequestID, func(ctx context.Context, replayOnly bool) ([]storage.RuntimeTask, error) {
 		actor, err := s.fenceActor(ctx, key.Tenant, key.Project, in.Credential)
 		if err != nil {
 			return nil, err

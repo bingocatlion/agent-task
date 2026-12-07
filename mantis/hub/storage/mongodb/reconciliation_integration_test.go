@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -235,6 +236,15 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		if !tasks[original[0].ID] || !tasks[original[1].ID] {
 			t.Fatal("the replay returned different task identities")
 		}
+		verifyMongoReceiptWhileLocked(t, writer, reader, key, original, func(ctx context.Context, changed bool) ([]storage.RuntimeTask, error) {
+			replay := batch
+			if changed {
+				replay.Drafts = slices.Clone(batch.Drafts)
+				replay.Drafts[0].Title = "Conflicting title while project is locked"
+				fingerprintReconciliationBatch(t, &replay)
+			}
+			return reader.CreateRuntimeTasks(ctx, replay)
+		})
 		batch.Drafts[0].Title = "Conflicting title"
 		fingerprintReconciliationBatch(t, &batch)
 		_, err = reader.CreateRuntimeTasks(ctx, batch)

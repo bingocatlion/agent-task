@@ -23,12 +23,12 @@ func runPlanCommandWithRecovery[T any](ctx context.Context, store *Store, key st
 	})
 }
 
-// runOwnerPlanCommandWithRecovery reads original evidence after an uncertain
-// commit or a subsequent freeze, without entering the tenant write lane again.
+// runOwnerPlanCommandWithRecovery reads original evidence after a write conflict,
+// uncertain commit, or subsequent freeze without acquiring a write fence.
 func runOwnerPlanCommandWithRecovery[T any](ctx context.Context, store *Store, key storage.ProjectKey, credential, requestID string,
 	apply func(context.Context, storage.RuntimeActor, projectState, bool) (T, error),
 ) (T, error) {
-	return runTenantMutationWithReceipt(ctx, store, keyForProject(key), requestID, func(ctx context.Context, replayOnly bool) (T, error) {
+	return runTenantMutationWithContendedReceipt(ctx, store, keyForProject(key), requestID, func(ctx context.Context, replayOnly bool) (T, error) {
 		actor, project, err := store.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
 			var empty T

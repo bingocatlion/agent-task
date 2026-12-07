@@ -4,6 +4,7 @@
 package mongodb
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strings"
@@ -57,6 +58,13 @@ func verifyMongoChecklistImportReconciliation(t *testing.T, writer, peer *Store)
 	if err != nil || !reflect.DeepEqual(recovered, original) {
 		t.Fatalf("lost checklist reply did not restore the original response: %d tasks (%v)", len(recovered), err)
 	}
+	verifyMongoReceiptWhileLocked(t, writer, peer, project, original, func(ctx context.Context, changed bool) ([]storage.RuntimeTask, error) {
+		replay := input
+		if changed {
+			replay.Goal = "Different checklist goal"
+		}
+		return peer.ImportRuntimePlan(ctx, replay)
+	})
 	filter := append(projectTaskFilter(keyForProject(project)), bson.E{Key: "_id.request", Value: input.RequestID},
 		bson.E{Key: "_id.kind", Value: bson.Regex{Pattern: "^checklist-import-part:"}})
 	parts, err := peer.db.Collection(receiptCollection).CountDocuments(ctx, filter)

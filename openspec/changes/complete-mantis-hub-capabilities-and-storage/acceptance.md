@@ -8767,3 +8767,11 @@ Hub 在写入冲突后通过只读快照核对当前权限、原请求 ID 和输
 修复后，Agent 创建、独立凭证签发、主凭证轮换、续期、凭证撤销、Agent 停用和项目授权在写入冲突后以只读快照核对当前权限和原回执。已撤销的独立凭证与已置换的主凭证继续返回 `CONFLICT`，响应无旧凭证。同键改参返回 `CONFLICT`，凭证无效时返回 `UNAUTHORIZED`。后续续期时间、新签发凭证、重新启用的 Agent 和新版项目授权保持有效，项目游标只计算实际写入。
 
 真库对账套件通过 155 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `9e4a6ac62f8ba094efbfaa15747815feac5ab5ac35fef797a6e19b3b302bc036`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。
+
+## MongoDB 规划和建单写锁下的回执
+
+2026-12-08（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS，两个独立连接池。另一连接持有项目准入与项目写锁时，OpenSpec 暂存建立、已接收文件、暂存预览、内联预览、发布、冲突审核、分片清单导入和批量建单的原结果，在基线中均在一秒内返回 `STORAGE_UNAVAILABLE`。
+
+修复后，写入冲突触发只读快照核对，恢复八类原结果。修改上传内容、暂存证明、预览目标、发布预期版本、审核目标、导入目标或建单标题的适用同键请求返回 `CONFLICT`。旧预览和发布复验编译次数，历史发布保留第二版，分片清单保留第 49 项新增任务，原批量任务及依赖保持原结果，重放审核保留后来再次出现的待审冲突。项目事件游标未因回执查询或改参拒绝而推进。
+
+真库对账套件通过 158 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `be7d51ce39f5fb2078013a0c52442cfd1cba58bce8df07c45c9f56b27f63308c`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。

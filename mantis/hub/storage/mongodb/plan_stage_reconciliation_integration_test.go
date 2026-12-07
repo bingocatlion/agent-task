@@ -4,8 +4,10 @@
 package mongodb
 
 import (
+	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"mantis.local/mantis/hub/storage"
@@ -81,6 +83,25 @@ func verifyMongoStageCommitRecovery(t *testing.T, source, reader *Store) {
 	if err != nil || preview.ImportID == "" || len(preview.Files) != 2 || compileCount != 2 {
 		t.Fatalf("original MongoDB preview was not recovered: id=%q compilations=%d (%v)", preview.ImportID, compileCount, err)
 	}
+	t.Run("replays both the upload proof and preview while locked", func(t *testing.T) {
+		defer lockMongoProjectMutation(t, &writer, project)()
+		t.Run("accepted upload", func(t *testing.T) {
+			limited, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if err := peer.PutRuntimePlanStageFile(limited, project, reconciliationOwner, ref, "tasks.md", []byte(tasks), proof(tasks)); err != nil {
+				t.Fatalf("project lock prevented replay of an accepted stage file: %v", err)
+			}
+			assertClaimFault(t, peer.PutRuntimePlanStageFile(limited, project, reconciliationOwner, ref, "tasks.md", []byte("different"), proof(tasks)), "CONFLICT")
+		})
+		t.Run("completed preview", func(t *testing.T) {
+			limited, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			replayed, err := peer.PreviewRuntimePlanStage(limited, project, reconciliationOwner, ref, compile)
+			if err != nil || !reflect.DeepEqual(replayed, preview) || compileCount != 2 {
+				t.Fatalf("project lock prevented replay of the staged preview: %v", err)
+			}
+		})
+	})
 	fileCount(0)
 	actual, err := peer.PreviewRuntimePlanStage(ctx, project, reconciliationOwner, ref, compile)
 	if err != nil || !reflect.DeepEqual(actual, preview) || compileCount != 2 {
@@ -148,6 +169,13 @@ func verifyMongoInlinePreviewRecovery(t *testing.T, source, reader *Store) {
 	}
 	publish(next, 2)
 	compiled := compilations
+	verifyMongoReceiptWhileLocked(t, &writer, &peer, project, original, func(ctx context.Context, changed bool) (storage.PlanImportPreview, error) {
+		replay := input
+		if changed {
+			replay.Goal = "Different goal under write lock"
+		}
+		return peer.PreviewRuntimePlanBundle(ctx, project, reconciliationOwner, replay, compile)
+	})
 	replay, err := peer.PreviewRuntimePlanBundle(ctx, project, reconciliationOwner, input, compile)
 	if err != nil || !reflect.DeepEqual(replay, original) || compilations != compiled {
 		t.Fatalf("replay changed the original preview or compiled again: %+v (%v)", replay, err)

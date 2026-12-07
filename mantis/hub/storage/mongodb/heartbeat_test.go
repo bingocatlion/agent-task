@@ -3,6 +3,7 @@ package mongodb
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -127,8 +128,11 @@ func TestMongoQuietHeartbeatDoesNotWriteTheProjectOrItsAdmissionLane(t *testing.
 	project := projectState{ID: keyForProject(lease.ProjectKey), LeaseClock: claimTime}
 	fences := claimFenceReplies()
 	fences[3] = append(findTasksReply(projectCollection, project), bson.E{Key: "value", Value: project})
+	fences[0] = bson.D{{Key: "ok", Value: 1}, {Key: "value", Value: bson.M{
+		"actor": "agent", "project": "demo", "channel": "both", "expires_at": claimTime.Add(time.Hour),
+	}}}
 	ok := mongoWriteAccepted()
-	replies := append([]bson.D{ok}, fences...)
+	replies := append([]bson.D{ok}, fences[:4]...)
 	store, commands := mockTaskStore(t, append(replies, findTasksReply(taskCollection, row), ok, ok, ok)...)
 	store.writeAdmission = true
 	out, err := store.Heartbeat(t.Context(), storage.TaskHeartbeat{ActiveTaskLease: lease})
@@ -144,8 +148,40 @@ func TestMongoQuietHeartbeatDoesNotWriteTheProjectOrItsAdmissionLane(t *testing.
 	if (*commands)[4].CommandName != "find" || (*commands)[4].Command.Lookup("find").StringValue() != projectCollection {
 		t.Fatal("quiet heartbeat wrote the project instead of reading the primary lease clock")
 	}
-	if (*commands)[9].CommandName != "commitTransaction" ||
-		(*commands)[9].Command.Lookup("txnNumber").AsInt64() != admission.Lookup("txnNumber").AsInt64() {
+	if (*commands)[8].CommandName != "commitTransaction" ||
+		(*commands)[8].Command.Lookup("txnNumber").AsInt64() != admission.Lookup("txnNumber").AsInt64() {
 		t.Fatal("lease renewal and its admission write did not commit together")
+	}
+}
+
+func TestMongoWorkerReusesFencedExpiryAtTheProjectClock(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		expires time.Time
+		denied  bool
+	}{
+		{name: "valid with a sub-millisecond remainder", expires: claimTime.Add(time.Millisecond)},
+		{name: "expired while acquiring project authority", expires: claimTime, denied: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fences := claimFenceReplies()
+			fences[0] = bson.D{{Key: "ok", Value: 1}, {Key: "value", Value: bson.M{
+				"actor": "agent", "project": "demo", "channel": "both", "expires_at": tc.expires,
+				expiryBeforeMillisField: int(100 * time.Microsecond),
+			}}}
+			store, commands := mockTaskStore(t, append(fences[:4:4], mongoWriteAccepted())...)
+			expiry, err := runTransaction(t.Context(), store.db.Client(), "", func(ctx context.Context) (time.Time, error) {
+				_, _, expiry, err := store.fenceWorkerProject(ctx, claimProject, "fixture-worker")
+				return expiry, err
+			})
+			if tc.denied {
+				assertClaimFault(t, err, "UNAUTHORIZED")
+			} else if err != nil || !expiry.Equal(tc.expires.Add(-100*time.Microsecond)) {
+				t.Fatalf("did not return the exact fenced credential expiry: %v (%v)", expiry, err)
+			}
+			if len(*commands) != 5 {
+				t.Fatalf("expiry validation reread the credential inside the transaction: %d commands", len(*commands))
+			}
+		})
 	}
 }

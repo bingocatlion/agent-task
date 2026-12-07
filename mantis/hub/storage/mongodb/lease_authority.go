@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"mantis.local/mantis/hub/storage"
 )
@@ -20,7 +21,12 @@ func (s *Store) fenceWorkerProject(ctx context.Context, key storage.ProjectKey, 
 // authorizeLeaseWorker always fences live credential, identity and grant for writes.
 // The project is read without an update when the operation cannot publish an event.
 func (s *Store) authorizeLeaseWorker(ctx context.Context, key storage.ProjectKey, credential string, readProjectOnly bool) (storage.RuntimeActor, projectState, time.Time, error) {
-	actor, err := s.fenceActor(ctx, key.Tenant, key.Project, credential)
+	if credential == "" {
+		return storage.RuntimeActor{}, projectState{}, time.Time{}, fault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	var token credentialAuthority
+	id := credentialID{Tenant: key.Tenant, Digest: digestCredential(credential)}
+	actor, err := resolveRuntimeActorByDigest(ctx, id, key.Project, s.fence, false, &token)
 	if err != nil {
 		return actor, projectState{}, time.Time{}, err
 	}
@@ -31,7 +37,16 @@ func (s *Store) authorizeLeaseWorker(ctx context.Context, key storage.ProjectKey
 	if err != nil {
 		return actor, project, time.Time{}, err
 	}
-	expiry, err := s.workerCredentialDeadline(ctx, project, credential)
+	// The fenced token is already in this snapshot. Compare its BSON ceiling
+	// against the later project clock before restoring its exact expiry.
+	if !s.writeAdmission && token.Expires.IsZero() {
+		expiry, err := s.workerCredentialDeadlineDigest(ctx, project, id.Digest)
+		return actor, project, expiry, err
+	}
+	if !token.Expires.After(project.LeaseClock) {
+		return actor, project, time.Time{}, missingAuthority(mongo.ErrNoDocuments)
+	}
+	expiry, err := exactAuthorityTime(token.Expires, token.ExpiresBeforeMillisecond)
 	return actor, project, expiry, err
 }
 

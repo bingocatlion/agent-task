@@ -44,7 +44,9 @@ type grantID struct {
 
 type credentialAuthority struct {
 	Actor, Project, Channel, Policy string
-	GrantEpoch                      int64 `bson:"grant_epoch,omitempty"`
+	GrantEpoch                      int64     `bson:"grant_epoch,omitempty"`
+	Expires                         time.Time `bson:"expires_at,omitempty"`
+	ExpiresBeforeMillisecond        int       `bson:"expires_before_millisecond,omitempty"`
 }
 
 type authorityLookup func(context.Context, string, bson.D, any) error
@@ -86,14 +88,18 @@ func lookupRuntimeActor(ctx context.Context, tenant, project, credential string,
 }
 
 func lookupRuntimeActorByDigest(ctx context.Context, id credentialID, project string, lookup authorityLookup, discover bool) (storage.RuntimeActor, error) {
-	var actor storage.RuntimeActor
 	var token credentialAuthority
+	return resolveRuntimeActorByDigest(ctx, id, project, lookup, discover, &token)
+}
+
+func resolveRuntimeActorByDigest(ctx context.Context, id credentialID, project string, lookup authorityLookup, discover bool, token *credentialAuthority) (storage.RuntimeActor, error) {
+	var actor storage.RuntimeActor
 	filter := bson.D{{Key: "_id", Value: id}, {Key: "active", Value: true},
 		{Key: "$or", Value: bson.A{bson.D{{Key: "owner_key", Value: true}},
 			bson.D{{Key: "expires_at", Value: bson.D{{Key: "$type", Value: "date"}}},
 				{Key: "$expr", Value: bson.D{{Key: "$gt", Value: bson.A{"$expires_at", "$$NOW"}}}}}}},
 	}
-	if err := lookup(ctx, credentialCollection, filter, &token); err != nil {
+	if err := lookup(ctx, credentialCollection, filter, token); err != nil {
 		return actor, missingAuthority(err)
 	}
 	if !storage.AllowsCredentialChannel(ctx, token.Channel) || (!discover && !storage.AllowsCredentialOperation(ctx, token.Policy, project)) {

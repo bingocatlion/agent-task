@@ -68,6 +68,9 @@ func TestMongoLiveReconciliation(t *testing.T) {
 	t.Run("quiet heartbeat commits beside project writes and stops at tenant freeze", func(t *testing.T) {
 		verifyMongoQuietHeartbeatAdmission(t, writer, reader)
 	})
+	t.Run("credential that expires before the project clock cannot claim", func(t *testing.T) {
+		verifyMongoLeaseCredentialExpiry(t, uri, writer)
+	})
 	t.Run("settled knowledge retention replays with graph storage offline", func(t *testing.T) {
 		verifyLiveKnowledgeRetentionReplay(t, writer, reader)
 	})
@@ -1103,5 +1106,51 @@ func verifyMongoQuietHeartbeatAdmission(t *testing.T, writer, reader *Store) {
 	assertClaimFault(t, err, "STORAGE_FROZEN")
 	if _, err := writer.CancelTenantWriteFreeze(ctx, lease.Tenant, reconciliationOwner, frozen.Operation, frozen.Epoch); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func verifyMongoLeaseCredentialExpiry(t *testing.T, uri string, writer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	key, rows, worker := mongoWorkerWriteFixture(t, writer, "fenced-expiry")
+	config, err := mongoClientOptions(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expiry time.Time
+	checkedProject := false
+	config.SetMonitor(&event.CommandMonitor{Started: func(ctx context.Context, cmd *event.CommandStartedEvent) {
+		collection, _ := cmd.Command.Lookup("findAndModify").StringValueOK()
+		if collection == projectCollection {
+			checkedProject = true
+			timer := time.NewTimer(time.Until(expiry) + 10*time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+			case <-timer.C:
+			}
+		}
+	}})
+	client, err := mongo.Connect(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disconnectMongo(ctx, client)
+	reader := Store{db: client.Database(writer.db.Name()), writeAdmission: true}
+	expiry = time.Now().UTC().Add(2 * time.Second)
+	id := credentialID{Tenant: key.Tenant, Digest: digestCredential(worker)}
+	if _, err := writer.db.Collection(credentialCollection).UpdateByID(ctx, id,
+		authorityTimeUpdate("expires_at", expiryBeforeMillisField, expiry, nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	claim, err := reader.Claim(ctx, storage.TaskClaimCommand{ProjectKey: key, TaskID: rows[0].ID, Credential: worker})
+	assertClaimFault(t, err, "UNAUTHORIZED")
+	if !checkedProject || claim != nil {
+		t.Fatal("test did not exercise credential expiry between the credential fence and project clock")
+	}
+	task, err := writer.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: rows[0].ID, Credential: reconciliationOwner})
+	if err != nil || task.Status != "todo" || task.Generation != 0 {
+		t.Fatalf("an expired credential changed the task lease: %v", err)
 	}
 }

@@ -7465,6 +7465,12 @@ GitHub Actions 的通知作业使用固定镜像摘要的 MySQL 服务，每次�
 
 本机 Chrome Headless 用回环 HTTP 夹具让首次旧版导航进入新版项目页。原实现只有一次旧版导航并等待超时。修正后第二次请求进入旧版，选择器可用。该复现只覆盖 Playwright 测试的导航恢复。 [初次托管失败记录](https://github.com/bingocatlion/agent-task/actions/runs/47713312975/job/146283815952)
 
+## 兼容工作区导航中断复验
+
+2026-12-07。提交 `414f62dc` 的托管核心作业通过，公开浏览器作业的无凭证草稿用例遇到兼容工作区导航被 `/execution/#/projects` 中断。此时浏览器尚未进入旧版界面，之前的就绪等待来不及处理。 [托管浏览器失败日志](https://github.com/bingocatlion/agent-task/actions/runs/47727996667/job/146330606757)
+
+本机 Chromium 通过回环 HTTP 夹具保持第一次兼容页请求未完成，并从旧文档触发执行页重定向。修复前复现 `ERR_ABORTED`。当前辅助函数仅在确认中断后进入执行页时再请求一次原兼容路由。连续 10 轮校验路由片段及页面内容，均准确访问了两次目标地址。 [导航复现用例](../../../e2e/public/legacy-navigation.spec.mjs)
+
 ## 聊天澄清取消复验
 
 2026-12-07。提交 `4b7e1c36` 的托管平台核心作业在 `TestChatClarificationEdgePaths` 的分析取消断言失败。本机以单执行线程复跑 10 轮，其中 4 轮复现。分析任务成功入队后，测试立即发出结束命令。当后台任务尚未取得执行配额时，服务可以直接取消任务。此时模拟分析回调没有启动，测试原来等待的信号也不会发出。 [托管失败记录](https://github.com/bingocatlion/agent-task/actions/runs/47726410927/job/146325602966)

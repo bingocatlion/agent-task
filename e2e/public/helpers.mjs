@@ -24,7 +24,16 @@ async function legacyWorkspaceReady(page){
   await expect(option).toBeAttached({timeout:20_000});
 }
 export async function openLegacyWorkspace(page,hash='#/collaboration'){
-  await page.goto('/?mantisLegacy=1'+hash);
+  const target='/?mantisLegacy=1'+hash;
+  try{
+    await page.goto(target);
+  }catch(error){
+    if(!/is interrupted by another navigation|net::ERR_ABORTED/.test(error.message))throw error;
+    const redirected=await page.waitForURL(url=>url.pathname==='/execution/',{waitUntil:'commit',timeout:5000})
+      .then(()=>true,()=>false);
+    if(!redirected)throw error;
+    await page.goto(target);
+  }
 }
 
 export async function signInLegacy(page,login=process.env.LOOPFORGE_TEST_USER||'admin',secret=password()){

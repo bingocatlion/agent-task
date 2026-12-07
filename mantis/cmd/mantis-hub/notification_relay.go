@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/internal/filelock"
 )
 
 var hubNoticeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -62,7 +64,7 @@ func (b hubNoticeBinding) checkReceipt(cursor int64, receipt hubNoticeReceipt) e
 	return nil
 }
 
-func notificationRelayCommand(ctx context.Context, args []string) error {
+func notificationRelayCommand(ctx context.Context, args []string) (err error) {
 	binding := hubNoticeBinding{}
 	flags := flag.NewFlagSet("notification-relay", flag.ContinueOnError)
 	base := flags.String("url", "http://"+defaultAddr, "Hub base URL")
@@ -120,8 +122,22 @@ func notificationRelayCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	stateRoot, err := os.OpenRoot(filepath.Dir(*state))
+	if err != nil {
+		return fmt.Errorf("open notification checkpoint directory: %w", err)
+	}
+	defer func() { err = errors.Join(err, stateRoot.Close()) }()
+	stateName := filepath.Base(*state)
+	guard, err := filelock.Try(ctx, stateRoot, stateName+".lock", true)
+	if errors.Is(err, filelock.ErrBusy) {
+		return fmt.Errorf("notification checkpoint is in use by another relay: %w", err)
+	}
+	if err != nil {
+		return fmt.Errorf("lock notification checkpoint: %w", err)
+	}
+	defer func() { err = errors.Join(err, guard.Close()) }()
 	checkpoint := hubNoticeCheckpoint{Binding: binding, Cursor: *initial}
-	data, err := os.ReadFile(*state)
+	data, err := stateRoot.ReadFile(stateName)
 	missing := errors.Is(err, os.ErrNotExist)
 	switch {
 	case err == nil:
@@ -147,7 +163,7 @@ func notificationRelayCommand(ctx context.Context, args []string) error {
 		}
 		if after != before || missing {
 			next := hubNoticeCheckpoint{Binding: binding, Cursor: after}
-			if err := saveHubNoticeCheckpoint(*state, next); err != nil {
+			if err := saveHubNoticeCheckpoint(stateRoot, stateName, next); err != nil {
 				return err
 			}
 			checkpoint = next
@@ -193,12 +209,13 @@ func relayHubNotificationPage(ctx context.Context, hubClient, platform apiClient
 	return cursor, nil
 }
 
-func saveHubNoticeCheckpoint(path string, checkpoint hubNoticeCheckpoint) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".mantis-notification-*")
+func saveHubNoticeCheckpoint(root *os.Root, name string, checkpoint hubNoticeCheckpoint) error {
+	temp := ".mantis-notification-" + rand.Text()
+	file, err := root.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(file.Name()) }()
+	defer func() { _ = root.Remove(temp) }()
 	writeErr := json.NewEncoder(file).Encode(checkpoint)
 	if writeErr == nil {
 		writeErr = file.Sync()
@@ -206,5 +223,5 @@ func saveHubNoticeCheckpoint(path string, checkpoint hubNoticeCheckpoint) error 
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), path)
+	return root.Rename(temp, name)
 }

@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -302,6 +303,11 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	}
 	var requests atomic.Int32
 	var eventCursor atomic.Int64
+	firstCommitted := make(chan struct{})
+	releaseFirstReceipt := make(chan struct{})
+	var release sync.Once
+	unblock := func() { release.Do(func() { close(releaseFirstReceipt) }) }
+	defer unblock()
 	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var submitted int32
 		if r.Method == http.MethodPost {
@@ -323,6 +329,8 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 		handler.ServeHTTP(capture, r)
 		if submitted == 1 && capture.Code == http.StatusOK {
 			// Trigger a transport failure only after the real queue committed.
+			close(firstCommitted)
+			<-releaseFirstReceipt
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {
 				_ = conn.Close()
@@ -342,13 +350,28 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 		_, _ = w.Write(capture.Body.Bytes())
 	}))
 	t.Cleanup(destination.Close)
+	state := filepath.Join(dir, "relay.json")
 	relay := []string{"notification-relay", "-url", hubURL, "-platform-url", destination.URL, "-source", "fixture-hub",
 		"-project", "demo", "-platform-project", project.ID, "-bot", bot.ID, "-after", "0",
-		"-state", filepath.Join(dir, "relay.json"), "-watch", "0"}
+		"-state", state, "-watch", "0"}
 
 	// when
-	if err := runCLI(relay...); err == nil {
+	first := make(chan error, 1)
+	go func() { first <- runCLI(relay...) }()
+	select {
+	case <-firstCommitted:
+	case err := <-first:
+		t.Fatalf("first relay exited before the platform committed: %v", err)
+	case <-ctx.Done():
+		t.Fatal("first relay did not reach the platform")
+	}
+	output, competingErr := exec.CommandContext(ctx, binary, relay...).CombinedOutput()
+	unblock()
+	if err := <-first; err == nil {
 		t.Fatal("the first receipt must fail after commit")
+	}
+	if competingErr == nil || !bytes.Contains(output, []byte("notification checkpoint is in use by another relay")) {
+		t.Fatalf("another relay process was not rejected before posting: %v (%s)", competingErr, output)
 	}
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("expected one platform request, got %d", got)
@@ -444,6 +467,19 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	}
 	if processed, err := service.ProcessOne(ctx); processed || err != nil || requests.Load() != 3 {
 		t.Fatalf("read-only audit created outbound work: processed=%t, posts=%d, err=%v", processed, requests.Load(), err)
+	}
+	t.Setenv("MANTIS_TOKEN", ownerToken)
+	if err := os.Remove(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := runCLI(relay...); err != nil {
+		t.Fatal(err)
+	}
+	if processed, err := service.ProcessOne(ctx); processed || err != nil || requests.Load() != 4 {
+		t.Fatalf("replay after restoring the initial cursor created outbound work: processed=%t, posts=%d, err=%v", processed, requests.Load(), err)
+	}
+	if replay := readReceipt(); !replay.Archived || replay.ID != archived.ID || replay.Status != archived.Status {
+		t.Fatalf("replay from an old cursor changed the archived receipt: %+v", replay)
 	}
 	if len(channel.targets) != 1 || channel.targets[0] != recipient ||
 		!strings.Contains(sentText, "1 项任务待审核") || strings.Contains(sentText, "private") {

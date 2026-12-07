@@ -11,12 +11,94 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/internal/filelock"
 	"mantis.local/mantis/openspecfile"
 )
+
+func TestNotificationRelay_DoesNotOverwriteCheckpointFromAnotherProcess(t *testing.T) {
+	// given
+	var tip atomic.Int64
+	tip.Store(1)
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var after int64
+		if _, err := fmt.Sscan(r.URL.Query().Get("after"), &after); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		page := hub.EventPage{Next: after}
+		for cursor := after + 1; cursor <= tip.Load(); cursor++ {
+			page.Items = append(page.Items, hub.Event{Cursor: cursor, Kind: "task_handoff", Status: "review"})
+			page.Next = cursor
+		}
+		_ = json.NewEncoder(w).Encode(page)
+	}))
+	t.Cleanup(source.Close)
+	firstAccepted := make(chan struct{})
+	resumeFirst := make(chan struct{})
+	var resumeOnce sync.Once
+	release := func() { resumeOnce.Do(func() { close(resumeFirst) }) }
+	t.Cleanup(release)
+	var attempts atomic.Int32
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var event hubNoticePayload
+		if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if attempts.Add(1) == 1 {
+			close(firstAccepted)
+			<-resumeFirst
+		}
+		key := fmt.Sprintf("hub_event\x00platform\x00bot\x00fixture\x00demo\x00%d", event.Cursor)
+		_ = json.NewEncoder(w).Encode(hubNoticeReceipt{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Status: "sent"})
+	}))
+	t.Cleanup(platform.Close)
+	defer release()
+	t.Setenv("MANTIS_TOKEN", "fixture-hub-token")
+	t.Setenv("MANTIS_NOTIFICATION_PLATFORM_TOKEN", "fixture-platform-token")
+	state := filepath.Join(t.TempDir(), "relay.json")
+	args := []string{"notification-relay", "-url", source.URL, "-platform-url", platform.URL,
+		"-project", "demo", "-platform-project", "platform", "-bot", "bot", "-source", "fixture",
+		"-state", state, "-after", "0", "-watch", "0"}
+
+	// when the first relay holds a page and the source publishes another event
+	firstResult := make(chan error, 1)
+	go func() { firstResult <- run(t.Context(), args) }()
+	select {
+	case <-firstAccepted:
+	case err := <-firstResult:
+		t.Fatalf("first relay did not reach the platform: %v", err)
+	case <-t.Context().Done():
+		t.Fatal("first notification was not submitted")
+	}
+	tip.Store(2)
+	otherErr := run(t.Context(), args)
+	release()
+	if err := <-firstResult; err != nil {
+		t.Fatal(err)
+	}
+
+	// then another relay cannot write a competing checkpoint or repeat a post
+	if !errors.Is(otherErr, filelock.ErrBusy) || attempts.Load() != 1 {
+		t.Fatalf("competing relay was allowed to post: attempts=%d, error=%v", attempts.Load(), otherErr)
+	}
+	if err := run(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+	var checkpoint hubNoticeCheckpoint
+	data, err := os.ReadFile(state)
+	if err != nil || json.Unmarshal(data, &checkpoint) != nil || checkpoint.Cursor != 2 || attempts.Load() != 2 {
+		t.Fatalf("expected cursor 2 after exactly two posts: attempts=%d, cursor=%d, error=%v", attempts.Load(), checkpoint.Cursor, err)
+	}
+}
 
 func TestNotificationRelay_ReplaysCommittedReview_WhenFirstReceiptIsLost(t *testing.T) {
 	// given

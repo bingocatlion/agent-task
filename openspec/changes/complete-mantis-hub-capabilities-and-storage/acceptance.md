@@ -8667,3 +8667,13 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 MySQL 的持锁回放用例和现有通知状态及接力用例通过 Go 竞态测试。持锁用例加入 GitHub Actions 通知中继的 MySQL 验收步骤。
 
 `e2e/mantis/postgres-schema.sh --notification-relay` 在空库 MySQL 8.4.13 与 PostgreSQL 16.15 TLS 下通过。SQLite、PostgreSQL 和 PostgreSQL Hub 加 MySQL 执行平台三个 HTTP 场景均在丢应答和错误回执后恢复同一条投递，受控钉钉通道各调用一次。使用该轮写入后的 MySQL 再执行持锁用例，通过与 CI 相同的顺序。`go vet`、含 `errcheck` 的变更行 lint、工作流 YAML 检查与六项 OpenSpec 严格校验通过。
+
+## Hub 通知水位并发与归档重放
+
+2026-12-07（北京时间）。基线安排两个中继共用水位文件。第一个等候事件 1 的回执时，第二个读取并提交事件 1、2。两个事件累计提交三次，先启动的中继随后还可用旧页覆盖水位。
+
+中继在读写水位文件的同一目录持有进程间独占锁。另一进程在向平台发送前返回占用，原进程退出后按原水位接手。水位读取、临时文件写入和替换使用同一打开的目录。
+
+SQLite、PostgreSQL 16.15 TLS 和 PostgreSQL Hub 搭配 MySQL 8.4.13 执行平台的三个真实 HTTP 场景通过。两条实际 CLI 进程争用同一水位文件时，只有原进程提交。丢失原回执并退出后，替代进程恢复原投递。归档后恢复到初始游标再次运行中继，仍查询到相同投递 ID 和归档状态，受控钉钉通道每个场景各发送一次。复验使用 `e2e/mantis/postgres-schema.sh --notification-relay`。
+
+CLI、图谱存储和四个数据库适配器通过相关 Go 竞态回归。文件锁模块在 Linux 和 Windows x64 交叉编译通过，实测进程竞争在 macOS 执行。`go vet`、变更行 lint 和六项 OpenSpec 严格校验通过。

@@ -6,7 +6,8 @@ import (
 	"errors"
 	"io"
 	"os"
-	"runtime"
+
+	"mantis.local/mantis/internal/filelock"
 )
 
 // ErrLockBusy means a cooperating reader, publisher or collector holds an incompatible lock.
@@ -31,35 +32,9 @@ func (store Local) TryLock(ctx context.Context, namespace string, exclusive bool
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	name := ".graph-lock-" + namespace
-	file, err := root.OpenFile(name, os.O_RDWR|os.O_CREATE, 0600)
-	if err != nil {
-		return nil, err
+	guard, err := filelock.Try(ctx, root, ".graph-lock-"+namespace, exclusive)
+	if errors.Is(err, filelock.ErrBusy) {
+		return nil, ErrLockBusy
 	}
-	observed, err := root.Lstat(name)
-	if err != nil {
-		return nil, errors.Join(err, file.Close())
-	}
-	opened, err := file.Stat()
-	if err != nil {
-		return nil, errors.Join(err, file.Close())
-	}
-	if !observed.Mode().IsRegular() || !os.SameFile(observed, opened) ||
-		(runtime.GOOS != "windows" && opened.Mode().Perm()&0077 != 0) {
-		return nil, errors.Join(errors.New("graph lock must be a private regular file"), file.Close())
-	}
-	if err := tryGraphFileLock(file, exclusive); err != nil {
-		return nil, errors.Join(err, file.Close())
-	}
-	guard := localGraphLock{file: file}
-	if err := ctx.Err(); err != nil {
-		return nil, errors.Join(err, guard.Close())
-	}
-	return guard, nil
-}
-
-type localGraphLock struct{ file *os.File }
-
-func (lock localGraphLock) Close() error {
-	return errors.Join(unlockGraphFile(lock.file), lock.file.Close())
+	return guard, err
 }

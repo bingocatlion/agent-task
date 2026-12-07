@@ -8490,3 +8490,24 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 排队将两组写冲突各减少约 97%，但两组混合写入 p95 分别上升约 72% 和 69%。未达到 50 ms 写入门槛，撤回候选并保留原事务重试策略。二号主机的 SSH 连接仍被关闭，跨主机容量未复验。
 
 复现入口为 `MANTIS_MONGO_CAPACITY_REPORT` 与 `e2e/mantis/mongodb-tls-fault.mjs`。基线 Hub SHA-256 为 `582a7a9cf53e83f317c39aa77e63ffb8038f92f12aa555dc3bd4891022669b59`。候选 Hub SHA-256 为 `3700e692061588bbcbfa4479dc211b332492a790e681af3c1e25f35714a15b1b`。
+
+## 托管真库迁移门禁复验
+
+2026-12-07（北京时间）。GitHub 平台运行 `47816511056` 对应提交 `e4f74ce53e0428644ebaa8d7d95ff37b6bb798bc`，`platform-required` 与 `Mantis storage required` 均成功。从同一运行下载 SQLite、PostgreSQL TLS、MongoDB 切主、MongoDB X.509/SCRAM 多数派恢复、ScyllaDB 单节点和 ScyllaDB 三成员 TLS RF3 六份报告。使用 `scripts/verify-mantis-storage-contract.sh` 以原提交和运行 ID 复核，42 项通过、0 失败、0 跳过。证据覆盖声明的托管夹具，团队跨主机和真实外部送达继续验收。 [GitHub 平台运行](https://github.com/bingocatlion/agent-task/actions/runs/47816511056)
+
+同一提交的 Windows x64 托管 NSIS 验收也已通过。下载报告核对空库 SQL 060、SQL 009 升级至 060、实际 WebView 选择迁移项目、重启数据保留、损坏账本拒绝和夹具清理。 [Windows 安装验收](https://github.com/bingocatlion/agent-task/actions/runs/47816511396)
+
+## MongoDB 日志刷盘间隔容量对照
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030、TLS 同机三成员和两个 Hub。使用相同 Hub 二进制 `582a7a9cf53e83f317c39aa77e63ffb8038f92f12aa555dc3bd4891022669b59`，按 100、5、5、100 ms 的顺序重建四套副本集。切主前读取三成员的 `journalCommitInterval`，实际终止主节点后重新读取两个存活成员。四轮均核对 `writeConcernMajorityJournalDefault=true`，Hub 事务仍使用多数派确认。 [MongoDB 8.0 日志参数](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.journalCommitInterval) · [MongoDB 8.0 日志持久化](https://www.mongodb.com/docs/v8.0/core/journaling/)
+
+| 样本 | 混合写入 p50（ms） | 混合写入 p95（ms） | 写入阶段（ms） | 写冲突 | 两个看板首屏 p95（ms） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100 ms A | 73.2 | 244.3 | 6,770 | 2,535 | 178 / 194 |
+| 5 ms A | 58.6 | 117.5 | 4,468 | 1,210 | 165 / 295 |
+| 5 ms B | 50.9 | 95.1 | 4,046 | 810 | 262 / 196 |
+| 100 ms B | 56.9 | 116.0 | 4,286 | 927 | 176 / 169 |
+
+各轮完成 20 个 Agent 对 10,000 项任务的 1,280 笔混合写入。两个看板的浏览器首屏、翻页和全量搜索均通过。5 ms 的两轮写入 p95 分别为 117.5 和 95.1 ms，两轮低于对应的 100 ms 样本。默认样本波动明显，结果限于同机夹具。四轮均超过 50 ms 写入门槛，生产配置和跨主机容量仍需验证。
+
+通过 `MANTIS_MONGO_CAPACITY_REPORT` 和 `e2e/mantis/mongodb-tls-fault.mjs` 重放。容量夹具可用 `MANTIS_MONGO_CAPACITY_JOURNAL_MS=5` 指定短间隔。未提供报告路径以及设置 0、501 或非数字的配置均被拒绝。该变量仅影响夹具启动的临时成员。

@@ -31,7 +31,7 @@ const owner = mongoCapacity ? process.env.MANTIS_CAPACITY_MONGO_OWNER : randomBy
 let mongoFixture;
 if (mongoCapacity) {
   assert.ok(!dsn && !sshPeer && owner?.length >= 32, 'MongoDB capacity requires the isolated loopback fixture');
-  const {endpoints, probe, fault, admin, addresses} = JSON.parse(process.env.MANTIS_CAPACITY_MONGO_FIXTURE ?? 'null') ?? {};
+  const {endpoints, probe, fault, journal, admin, addresses} = JSON.parse(process.env.MANTIS_CAPACITY_MONGO_FIXTURE ?? 'null') ?? {};
   assert.equal(endpoints?.length, 2);
   assert.notEqual(endpoints[0], endpoints[1]);
   for (const endpoint of endpoints) {
@@ -47,7 +47,7 @@ if (mongoCapacity) {
   assert.notEqual(fault.stopped_primary, fault.replacement_primary);
   assert.equal(fault.termination, 'SIGKILL');
   assert.ok(admin && addresses?.length === 3);
-  mongoFixture = {endpoints, probe, fault, admin, addresses};
+  mongoFixture = {endpoints, probe, fault, journal, admin, addresses};
 }
 const directory = await mkdtemp(join(tmpdir(), 'mantis-capacity-'));
 const children = [];
@@ -318,7 +318,8 @@ async function verifyHubCapacity() {
       nodes: [{ host_fingerprint: hostFingerprint, platform: platform(), architecture: arch() },
       { host_fingerprint: peerHub.host_fingerprint, platform: peerHub.platform, architecture: peerHub.architecture }] } : {}),
     ...(peerBoard ? { peer_board: peerBoard } : {}),
-    ...(mongoFixture ? { storage_topology: mongoFixture.probe, mongodb_fault: mongoFixture.fault, mongodb_write_counters: counters } :
+    ...(mongoFixture ? { storage_topology: mongoFixture.probe, mongodb_fault: mongoFixture.fault,
+      mongodb_journal: mongoFixture.journal, mongodb_write_counters: counters } :
       dsn ? { database_tls: new URL(dsn).searchParams.get('sslmode'), database_role: new URL(dsn).username, database_schema_mode: schemaMode,
       database_synchronous_commit: process.env.MANTIS_CAPACITY_POSTGRES_SYNCHRONOUS_COMMIT,
       pool_max_connections_per_hub: Number(new URL(dsn).searchParams.get('pool_max_conns')) }

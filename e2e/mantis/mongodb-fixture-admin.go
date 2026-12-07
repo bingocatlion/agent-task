@@ -72,6 +72,8 @@ func main() {
 		fmt.Println(awaitPrimary(ctx, replica, os.Getenv("MANTIS_FIXTURE_OLD_PRIMARY")))
 	case "capacity-write-counters":
 		printCapacityWriteCounters(ctx, replica)
+	case "capacity-journal-settings":
+		printCapacityJournalSettings(ctx, replica, addresses, tls)
 	case "members-ready":
 		awaitFixtureMemberStates(ctx, addresses, tls, false)
 	case "minority":
@@ -195,6 +197,40 @@ func main() {
 		changeReturnFixtureGrant(ctx, replica, os.Args[1] == "reset-fixture-mongo-return-grant")
 	default:
 		panic("unknown fixture action")
+	}
+}
+
+func printCapacityJournalSettings(ctx context.Context, replica *mongo.Client, addresses []string, tls string) {
+	var config struct {
+		Config struct {
+			MajorityJournalDefault bool `bson:"writeConcernMajorityJournalDefault"`
+		} `bson:"config"`
+	}
+	if err := replica.Database("admin").RunCommand(ctx, bson.D{{Key: "replSetGetConfig", Value: 1}}).Decode(&config); err != nil {
+		panic(err)
+	}
+	intervals := make([]*int, len(addresses))
+	for i, address := range addresses {
+		if address == os.Getenv("MANTIS_FIXTURE_OLD_PRIMARY") {
+			continue
+		}
+		member := connection("mongodb://" + address + "/?directConnection=true" + tls)
+		var settings struct {
+			Interval int `bson:"journalCommitInterval"`
+		}
+		err := member.Database("admin").RunCommand(ctx,
+			bson.D{{Key: "getParameter", Value: 1}, {Key: "journalCommitInterval", Value: 1}}).Decode(&settings)
+		_ = member.Disconnect(ctx)
+		if err != nil {
+			panic(err)
+		}
+		intervals[i] = &settings.Interval
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(struct {
+		Intervals              []*int `json:"member_intervals_ms"`
+		MajorityJournalDefault bool   `json:"majority_journal_default"`
+	}{intervals, config.Config.MajorityJournalDefault}); err != nil {
+		panic(err)
 	}
 }
 

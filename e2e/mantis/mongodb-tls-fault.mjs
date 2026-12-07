@@ -18,7 +18,6 @@ const [embedded, binary] = process.argv.slice(2).map(path => resolve(path))
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const expectedPostgresVersion = readdirSync(join(root, 'mantis/hub/storage/postgres/migrations')).filter(name => /^\d{3}_.+\.sql$/.test(name)).length
 const childProcesses = []
-const work = mkdtempSync(join(tmpdir(), 'mantis-mongodb-tls-'))
 const onlyChecklist = process.env.MANTIS_MONGO_CHECKLIST_ONLY === '1'
 const onlyReturnSeal = process.env.MANTIS_MONGO_RETURN_SEAL_ONLY === '1'
 const onlyReconciliation = process.env.MANTIS_MONGO_RECONCILIATION_ONLY === '1'
@@ -26,8 +25,14 @@ const onlyAuthQuorum = process.env.MANTIS_MONGO_AUTH_QUORUM === '1'
 const onlyNotificationRelay = process.env.MANTIS_MONGO_NOTIFICATION_RELAY_ONLY === '1'
 const capacityReport = process.env.MANTIS_MONGO_CAPACITY_REPORT
 const capacityWeb = process.env.MANTIS_CAPACITY_WEB_DIR ?? join(root, 'mantis/web/dist')
+const journalOverride = process.env.MANTIS_MONGO_CAPACITY_JOURNAL_MS
+if (journalOverride !== undefined) {
+  assert.ok(capacityReport && /^[1-9]\d{0,2}$/.test(journalOverride) && Number(journalOverride) <= 500,
+    'MANTIS_MONGO_CAPACITY_JOURNAL_MS must be 1–500 and requires a capacity report')
+}
 assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation, onlyAuthQuorum, onlyNotificationRelay, capacityReport].filter(Boolean).length <= 1, 'Select at most one focused fixture')
 if (capacityReport) assert.ok(!existsSync(capacityReport), 'Provide a new MongoDB capacity report path')
+const work = mkdtempSync(join(tmpdir(), 'mantis-mongodb-tls-'))
 let passed = false
 let runnerPlatform
 
@@ -4254,6 +4259,7 @@ fixture: try {
     return start(embedded, ['--dbpath', member, '--bind_ip', '127.0.0.1', '--port', String(ports[id]),
       '--replSet', 'mantis-native', '--wiredTigerCacheSizeGB', '0.25',
       '--setParameter', 'enableTestCommands=1', '--logpath', member + '/mongod.log', '--tlsMode', 'requireTLS',
+      ...(journalOverride === undefined ? [] : ['--journalCommitInterval', journalOverride]),
       '--tlsCertificateKeyFile', certificates[onlyAuthQuorum ? id : 0], '--tlsCAFile', ca, '--tlsAllowConnectionsWithoutCertificates',
       ...(onlyAuthQuorum ? ['--clusterAuthMode', 'x509'] : [])], { stdio: 'ignore' })
   }
@@ -4339,6 +4345,16 @@ fixture: try {
   })
   assert.equal(create.status, 200)
   assert.ok((await read(second, '/projects')).some(project => project.id === 'before-primary-change'))
+  const probeJournal = stopped => {
+    const measured = JSON.parse(execFileSync(mongoInit, ['capacity-journal-settings', ...addresses], {
+      encoding: 'utf8', env: {...env, MANTIS_FIXTURE_OLD_PRIMARY: stopped}, timeout: 10_000,
+    }))
+    assert.deepEqual(measured.member_intervals_ms,
+      addresses.map(address => address === stopped ? null : Number(journalOverride ?? 100)))
+    assert.equal(measured.majority_journal_default, true)
+    return measured
+  }
+  const journalBefore = capacityReport ? probeJournal('') : undefined
   const oldPrimary = execFileSync(mongoInit, ['primary', ...addresses], {encoding: 'utf8', env}).trim()
   const id = addresses.indexOf(oldPrimary)
   assert.notEqual(id, -1)
@@ -4354,10 +4370,11 @@ fixture: try {
   if (capacityReport) {
     const finalProbe = JSON.parse(execProbe(env.MANTIS_MONGODB_URI).stdout)
     assert.deepEqual(finalProbe, probe)
+    const journal = {before_primary_loss: journalBefore, after_election: probeJournal(oldPrimary)}
     const result = spawnSync(process.execPath, ['e2e/mantis/hub-capacity.mjs', '--mongodb', binary, resolve(capacityWeb), resolve(capacityReport)], {
       cwd: root,
       env: {...env, MANTIS_CAPACITY_MONGO_OWNER: owner,
-        MANTIS_CAPACITY_MONGO_FIXTURE: JSON.stringify({endpoints: [first, second], probe: finalProbe, fault: mongoFault, admin: mongoInit, addresses})},
+        MANTIS_CAPACITY_MONGO_FIXTURE: JSON.stringify({endpoints: [first, second], probe: finalProbe, fault: mongoFault, journal, admin: mongoInit, addresses})},
       timeout: 240_000,
       stdio: 'inherit',
     })

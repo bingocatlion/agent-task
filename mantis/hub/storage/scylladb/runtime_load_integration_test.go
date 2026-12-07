@@ -218,6 +218,8 @@ func sampleHotTenantWrites(t *testing.T, backend *stagedHeadBackend, writer, pee
 		admission, agents, agents*writes, len(successful), committed, reconciled, p95, counters.heads.Load(), counters.conflicts.Load(),
 		counters.nodes.Load(), plan.Reachable, len(plan.Candidates), cutoff.Format(time.RFC3339Nano))
 	t.Logf("protection_cas=%d protection_conflicts=%d native_node_reads=%d batched_node_rounds=%d batched_nodes=%d", counters.protection.Load(), counters.protectionConflicts.Load(), counters.nodeReads.Load(), counters.nodeBatches.Load(), counters.batchedNodes.Load())
+	t.Logf("conditional_node_batches=%d applied_node_batches=%d rejected_node_batches=%d uncertain_node_batches=%d",
+		counters.nodeWritesBatched.Load(), counters.nodeBatchApplied.Load(), counters.nodeBatchRejected.Load(), counters.nodeBatchUncertain.Load())
 	t.Logf("same_bucket_insert_overlaps=%d", counters.bucketOverlaps.Load())
 	if len(failed) > 0 {
 		t.Logf("storage errors by category: %v", failed)
@@ -228,6 +230,8 @@ type hotTenantCounters struct {
 	heads, conflicts, nodes                    atomic.Int64
 	protection, protectionConflicts, nodeReads atomic.Int64
 	nodeBatches, batchedNodes                  atomic.Int64
+	nodeWritesBatched, nodeBatchApplied        atomic.Int64
+	nodeBatchRejected, nodeBatchUncertain      atomic.Int64
 	// The load fixture instruments creation in a single tenant.
 	bucketInFlight [256]atomic.Int64
 	bucketOverlaps atomic.Int64
@@ -259,6 +263,38 @@ func (db *observedLoadCatalog) insertNode(ctx context.Context, tenant, ref strin
 	defer inFlight.Add(-1)
 	db.counters.nodes.Add(1)
 	return db.cqlCatalog.insertNode(ctx, tenant, ref, body)
+}
+
+func (db *observedLoadCatalog) insertNodeGroup(ctx context.Context, tenant string, refs []string, bodies map[string][]byte) (bool, error) {
+	// The native adapter declines oversized groups before issuing CQL.
+	var total int
+	for _, ref := range refs {
+		total += len(bodies[ref])
+	}
+	if len(refs) < 2 || total > 32<<10 {
+		return db.cqlCatalog.insertNodeGroup(ctx, tenant, refs, bodies)
+	}
+	bucket, err := bucketFor(refs[0])
+	if err != nil {
+		return false, err
+	}
+	inFlight := &db.counters.bucketInFlight[bucket]
+	if inFlight.Add(1) > 1 {
+		db.counters.bucketOverlaps.Add(1)
+	}
+	defer inFlight.Add(-1)
+	db.counters.nodeWritesBatched.Add(1)
+	db.counters.nodes.Add(int64(len(refs)))
+	applied, err := db.cqlCatalog.insertNodeGroup(ctx, tenant, refs, bodies)
+	switch {
+	case err != nil:
+		db.counters.nodeBatchUncertain.Add(1)
+	case applied:
+		db.counters.nodeBatchApplied.Add(1)
+	default:
+		db.counters.nodeBatchRejected.Add(1)
+	}
+	return applied, err
 }
 
 func (db *observedLoadCatalog) compareProtection(ctx context.Context, tenant string, previous int64, next tenantProtectionState) (bool, error) {

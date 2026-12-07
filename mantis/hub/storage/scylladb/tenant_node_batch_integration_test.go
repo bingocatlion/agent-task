@@ -34,9 +34,18 @@ func TestLiveScyllaTenantConditionalNodeBatchRetainsExistingIncarnations(t *test
 	if unseen, err := backend.readNode(ctx, mixedTenant, refs[1]); err != nil || unseen != nil {
 		t.Fatalf("rejected conditional batch partially staged a row: %v", err)
 	}
+	counters := &hotTenantCounters{}
+	observed := &observedLoadCatalog{cqlCatalog: backend.cqlCatalog, counters: counters}
+	store.db = observed
 	tree := nodeTree{snapshot: Snapshot{store: store, tenant: mixedTenant}, staged: bodies}
-	if err := tree.persistQuorumBatch(ctx, refs, backend); err != nil {
+	if err := tree.persistQuorumBatch(ctx, refs, observed); err != nil {
 		t.Fatalf("individual fallback failed to supply the missing object: %v", err)
+	}
+	if got := counters.nodes.Load(); got != 4 {
+		t.Errorf("staging attempted two nodes in a rejected batch and two fallback inserts, measured %d", got)
+	}
+	if counters.nodeWritesBatched.Load() != 1 || counters.nodeBatchRejected.Load() != 1 {
+		t.Fatal("the staged fallback did not record its rejected native batch")
 	}
 	after, found, err := backend.readCollectionNode(ctx, mixedTenant, refs[0])
 	if err != nil || !found || after.Incarnation != before.Incarnation || !after.CreatedAt.Equal(before.CreatedAt) {

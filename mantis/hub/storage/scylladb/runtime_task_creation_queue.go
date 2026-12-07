@@ -3,7 +3,9 @@ package scylladb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	retryrand "math/rand/v2"
 	"slices"
 	"sync"
@@ -18,6 +20,8 @@ const (
 	maxGroupedTaskDrafts   = 64
 	taskCreationGatherTime = time.Millisecond
 	taskCreationTimeout    = 15 * time.Second
+	// Bound speculative planning I/O when a batch contains many dependencies.
+	taskCreationPrefetchKeyLimit = 64
 )
 
 type taskCreationCommand struct {
@@ -42,7 +46,7 @@ func (command taskCreationCommand) plan(ctx context.Context, tx *runtimeMutation
 	if err != nil {
 		return taskCreationOutcome{err: err}
 	}
-	key := "receipt/create-task/" + in.Project + "/" + actor.ID + "/" + in.RequestID
+	key := taskCreationReceiptKey(in, actor.ID)
 	rows, found, err := readTaskReceipt(ctx, tx.snapshot, key, command.receipt)
 	if err == nil && !found {
 		rows, err = createTaskBatch(ctx, tx, in, project, actor.ID, key, command.receipt)
@@ -223,6 +227,11 @@ func (s *TenantStore) publishTaskCreations(tenant string, calls []*queuedTaskCre
 }
 
 func planTaskCreations(ctx context.Context, tx *runtimeMutation, calls []*queuedTaskCreation) ([]taskCreationOutcome, error) {
+	// If speculative prefetch fails, ordinary lookups still check authority and
+	// surface faults for the paths each command actually uses.
+	if err := prefetchTaskCreationPaths(ctx, tx.snapshot, calls); err != nil && ctx.Err() != nil {
+		return nil, err
+	}
 	attempts := make([]taskCreationOutcome, len(calls))
 	pending := make(map[string]Mutation)
 	offsets := make(map[string]int)
@@ -241,6 +250,58 @@ func planTaskCreations(ctx context.Context, tx *runtimeMutation, calls []*queued
 		mergeTaskCreation(tx, &child, pending, offsets)
 	}
 	return attempts, nil
+}
+
+// prefetchTaskCreationPaths uses one pinned root. The planner continues to read
+// through the staged overlay and enforce each command's permissions and deadline.
+func prefetchTaskCreationPaths(ctx context.Context, snapshot Snapshot, calls []*queuedTaskCreation) error {
+	if _, ok := snapshot.store.db.(batchNodeReader); !ok || len(calls) < 2 {
+		return nil
+	}
+	keys := make(map[string]struct{})
+	credentials := make(map[string][]storage.RuntimeTaskBatch)
+	directories := make(map[string]string)
+	for _, call := range calls {
+		in := call.command.input
+		credential, directory := credentialKey(in.Credential), taskDirectoryKey(in.Project)
+		credentials[credential] = append(credentials[credential], in)
+		directories[directory] = in.Project
+		keys[credential], keys[directory], keys["project/"+in.Project] = struct{}{}, struct{}{}, struct{}{}
+		if in.Change != "" {
+			keys[runtimePlanKey(in.Project, in.Change)] = struct{}{}
+		}
+		for _, draft := range in.Drafts {
+			for _, dependency := range draft.DependsOn {
+				keys[taskRecordKey(in.Project, dependency)] = struct{}{}
+				if len(keys) > taskCreationPrefetchKeyLimit {
+					return nil
+				}
+			}
+		}
+	}
+	return snapshot.prefetchKeyPaths(ctx, slices.Sorted(maps.Keys(keys)), func(key string, body []byte) ([]string, error) {
+		if project, found := directories[key]; found {
+			var count int
+			if json.Unmarshal(body, &count) == nil && count > 0 && count%taskPositionPageSize != 0 {
+				return []string{taskDirectoryPageKey(project, count)}, nil
+			}
+			return nil, nil
+		}
+		inputs := credentials[key]
+		var token runtimeCredential
+		if len(inputs) == 0 || json.Unmarshal(body, &token) != nil || !storage.ValidRuntimeIdentifier(token.Agent) {
+			return nil, nil
+		}
+		paths := []string{"agent/" + token.Agent}
+		for _, in := range inputs {
+			if token.Agent == runtimeOwner {
+				paths = append(paths, taskCreationReceiptKey(in, token.Agent))
+			} else if token.Project == in.Project {
+				paths = append(paths, grantKey(in.Project, token.Agent), taskCreationReceiptKey(in, token.Agent))
+			}
+		}
+		return paths, nil
+	})
 }
 
 func mergeTaskCreation(tx, child *runtimeMutation, pending map[string]Mutation, offsets map[string]int) {

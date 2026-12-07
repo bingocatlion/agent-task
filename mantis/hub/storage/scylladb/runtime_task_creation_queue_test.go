@@ -30,6 +30,78 @@ func testQueuedTaskCreation(t *testing.T, ctx context.Context, input storage.Run
 		command: taskCreationCommand{input: input, receipt: taskReceipt{Fingerprint: fingerprint, ContentDigest: digest, Count: len(input.Drafts)}}}
 }
 
+func TestScyllaGroupedTaskPlanningBatchesVerifiedPathsAndPreservesAuthority(t *testing.T) {
+	ctx := t.Context()
+	db := &observedBatchReadBackend{memoryTenantBackend: newMemoryTenantBackend()}
+	store := &TenantStore{db: db}
+	key, neighbor := setupRuntimeFixture(t, store)
+	replay := taskBatch(key, testAgentBearer, "original-task")
+	stored, err := store.CreateRuntimeTasks(ctx, replay)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("seed the receipt and dependency: %v", err)
+	}
+	create := taskBatch(key, testOwnerBearer, "new-task")
+	create.Drafts[0].DependsOn = []string{stored[0].ID}
+	calls := []*queuedTaskCreation{
+		testQueuedTaskCreation(t, ctx, replay),
+		testQueuedTaskCreation(t, ctx, taskBatch(neighbor, testAgentBearer, "outside-project")),
+		testQueuedTaskCreation(t, ctx, create),
+	}
+	view, err := store.OpenSnapshot(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := view.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	refs := make(map[string]string)
+	for _, recordKey := range []string{
+		credentialKey(testAgentBearer), "agent/agent", grantKey(key.Project, "agent"),
+		"receipt/create-task/" + key.Project + "/agent/" + replay.RequestID,
+		taskDirectoryKey(key.Project), taskDirectoryPageKey(key.Project, 0),
+		taskRecordKey(key.Project, stored[0].ID), "project/" + neighbor.Project,
+	} {
+		_, ref, leaf, err := (nodeTree{snapshot: view}).walk(ctx, view.head.root, keyDigest(recordKey))
+		if err != nil || leaf.Key != recordKey {
+			t.Fatalf("read fixture record %q: %v", recordKey, err)
+		}
+		refs[recordKey] = ref
+	}
+	for _, sample := range []struct{ name, omit string }{
+		{name: "shared quorum paths"},
+		{name: "partial speculative read", omit: refs["project/"+neighbor.Project]},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			db.batched, db.direct, db.omit = make(map[string]int), make(map[string]int), sample.omit
+			tx := &runtimeMutation{snapshot: view}
+			tx.snapshot.verifiedNodes = make(map[string]treeNode)
+			out, err := planTaskCreations(ctx, tx, calls)
+			if err != nil || len(out) != len(calls) {
+				t.Fatalf("plan the grouped commands: %v", err)
+			}
+			if out[0].err != nil || !reflect.DeepEqual(out[0].tasks, stored) {
+				t.Fatalf("original receipt did not replay: %+v", out[0])
+			}
+			assertRuntimeFault(t, out[1].err, "FORBIDDEN")
+			if out[2].err != nil || len(out[2].tasks) != 1 || len(out[2].tasks[0].Dependencies) != 1 ||
+				out[2].tasks[0].Dependencies[0].ID != stored[0].ID {
+				t.Fatalf("creation lost its dependency: %+v", out[2])
+			}
+			if sample.omit == "" {
+				for recordKey, ref := range refs {
+					if db.batched[ref] != 1 || db.direct[ref] != 0 {
+						t.Errorf("expected one batched and zero individual reads for %q, got %d/%d", recordKey, db.batched[ref], db.direct[ref])
+					}
+				}
+			} else if db.batched[sample.omit] != 1 || db.direct[sample.omit] != 0 {
+				t.Error("the incomplete speculative read changed the unauthorized command's lookup")
+			}
+		})
+	}
+}
+
 func TestScyllaGroupedTaskCreationsKeepAuthorityReceiptsAndOrder(t *testing.T) {
 	ctx := t.Context()
 	db := newProtectionTestBackend()

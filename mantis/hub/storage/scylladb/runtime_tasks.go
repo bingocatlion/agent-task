@@ -20,6 +20,10 @@ type taskReceipt struct {
 
 func taskRecordKey(project, id string) string { return "task/" + project + "/" + id }
 
+func taskCreationReceiptKey(in storage.RuntimeTaskBatch, actor string) string {
+	return "receipt/create-task/" + in.Project + "/" + actor + "/" + in.RequestID
+}
+
 // CreateRuntimeTasks commits tasks, dependencies, events and their original response together.
 func (s *TenantStore) CreateRuntimeTasks(ctx context.Context, in storage.RuntimeTaskBatch) (result []storage.RuntimeTask, resultErr error) {
 	if err := storage.ValidateRuntimeTaskBatch(in); err != nil {
@@ -65,7 +69,7 @@ func (s *TenantStore) CreateRuntimeTasks(ctx context.Context, in storage.Runtime
 		}
 		return nil, unknown
 	}
-	if receiptKey != "receipt/create-task/"+in.Project+"/"+actor.ID+"/"+in.RequestID {
+	if receiptKey != taskCreationReceiptKey(in, actor.ID) {
 		return nil, unknown
 	}
 	rows, found, err := readTaskReceipt(ctx, snapshot, receiptKey, want)

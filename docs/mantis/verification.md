@@ -1393,3 +1393,9 @@ PostgreSQL 封存后，MongoDB 目标接写失去提交应答时按原封存证�
 快照固定和清理栅栏在提交应答丢失后只确认原代次。旧请求遇到同一 ID 的新代次时保留 `COMMIT_UNKNOWN`。新固定仍保护原根，新栅栏仍拦截运行时写入。显式重试可读回当前代次，持旧令牌的调用无法解除它。
 
 `bash e2e/mantis/scylladb-team-atomicity.sh --protection-receipts` 在真实三成员 TLS、RF3 环境复验维护和源库切换。两组用例均在健康及一员实际停机情形运行。 [OpenSpec 验收记录](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-维护保护代次断连复验)
+
+## ScyllaDB 建单规划预读对照
+
+同一受保护快照的建单准备阶段批量预读凭证、Agent、授权、回执、目录和依赖。实际规划使用原权限检查、批内暂存覆盖与提交期限。批量预读出现缺行时，逐条读取仍按原权限决定哪些记录需要验证。
+
+同机三成员 TLS、RF3 双 Hub 的两组 HTTP 写入 p95 分别下降 21.0% 和 31.7%，为 549.71 和 473.62 ms。四轮各确认并重放 80 笔。50 ms 容量门槛继续验收。 [样本与原生对照](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单规划预读对照)

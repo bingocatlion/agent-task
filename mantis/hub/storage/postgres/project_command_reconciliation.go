@@ -91,3 +91,51 @@ func (r requiredCommandReceipt) Find(ctx context.Context, key storage.CommandKey
 func (r requiredCommandReceipt) Save(context.Context, storage.CommandKey, storage.Receipt) error {
 	return errUnknownTaskCommit
 }
+
+// runKnowledgeReceiptCommand looks up committed evidence before taking the
+// project writer lock. The replay callback must stop on a missing receipt.
+func runKnowledgeReceiptCommand[T any](ctx context.Context, reader, writer transactionStarter, requestID string,
+	record func(pgx.Tx, bool) (T, error),
+) (T, error) {
+	readback := func(tx pgx.Tx) (T, error) { return record(tx, true) }
+	var result T
+	if requestID != "" {
+		err := taskCommandWithIsolation(ctx, reader, pgx.RepeatableRead, func(tx pgx.Tx) error {
+			var err error
+			result, err = readback(tx)
+			return err
+		})
+		if err == nil {
+			return result, nil
+		}
+		if rejected := taskReceiptReadError(err); rejected != nil {
+			var zero T
+			return zero, rejected
+		}
+	}
+	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
+		var err error
+		result, err = record(tx, false)
+		return err
+	})
+	if err != nil {
+		var zero T
+		result = zero
+	}
+	return recoverTaskCommandReceipt(ctx, reader, requestID, result, err, readback)
+}
+
+func knowledgeWriteClock(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, expires time.Time, replayOnly bool) (time.Time, error) {
+	var now time.Time
+	var err error
+	if replayOnly {
+		_, now, err = scanLockedTaskProject(tx.QueryRow(ctx, `SELECT deps_unblock_on,clock_timestamp()
+			FROM mantis.projects WHERE tenant_id=$1 AND id=$2`, key.Tenant, key.Project))
+	} else {
+		_, now, err = lockTaskProject(ctx, tx, key)
+	}
+	if err == nil && !expires.After(now) {
+		err = claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	return now, err
+}

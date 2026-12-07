@@ -68,6 +68,7 @@ func TestPostgresSQLiteCutoverReconcilesAuthority(t *testing.T) {
 
 	returnEpoch := verifyPostgresCutoverResumption(t, writer, peer, key, proof.TargetID, coordinate.Epoch)
 	verifyFrozenPlan, returnKeys := preparePostgresFrozenPlanReplay(t, writer, peer, key, sqliteCutoverFixtureOwner)
+	verifyFrozenKnowledge := preparePostgresFrozenKnowledgeReplay(t, writer, peer, key, sqliteCutoverFixtureOwner)
 
 	t.Run("return seal reconciles the committed destination and allows one writer", func(t *testing.T) {
 		ctx := t.Context()
@@ -88,6 +89,7 @@ func TestPostgresSQLiteCutoverReconcilesAuthority(t *testing.T) {
 			t.FailNow()
 		}
 		t.Run("frozen source replays only committed OpenSpec work", verifyFrozenPlan)
+		t.Run("frozen knowledge receipts ignore the project writer lock", verifyFrozenKnowledge)
 		dir := t.TempDir()
 		destination := openCutoverSQLiteDatabase(t, filepath.Join(dir, "return.sqlite"))
 		target := sqlite.NewSchema(destination, nil)

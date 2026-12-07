@@ -170,18 +170,25 @@ func recoverTaskCommandReceipt[T any](ctx context.Context, reader transactionSta
 	if readErr == nil {
 		return recovered, nil
 	}
-	var known taskReceiptResultError
-	if errors.As(readErr, &known) {
-		return zero, known.error
-	}
-	var fault *storage.TaskClaimError
-	if errors.As(readErr, &fault) {
-		switch fault.Code {
-		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST":
-			return zero, readErr
-		}
+	if rejected := taskReceiptReadError(readErr); rejected != nil {
+		return zero, rejected
 	}
 	return zero, keyedCommandError(id, err)
+}
+
+func taskReceiptReadError(err error) error {
+	var known taskReceiptResultError
+	if errors.As(err, &known) {
+		return known.error
+	}
+	var fault *storage.TaskClaimError
+	if errors.As(err, &fault) {
+		switch fault.Code {
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST":
+			return err
+		}
+	}
+	return nil
 }
 
 func normalizeTaskClaim(cmd *storage.TaskClaimCommand) error {

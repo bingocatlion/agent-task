@@ -8379,3 +8379,11 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 共享回执命令先在只读快照核对当前授权、原请求坐标和摘要。没有原回执时仍由写事务重新核验并执行。复验在写锁持有期间读回第一版的原回执，拒绝异参和已撤销 Agent。释放写锁后，新请求仍返回 `STORAGE_FROZEN`。第二版、事件日志和切换代次保持稳定。
 
 文档及任务编辑的写锁回执用例启用 Go 竞态检测并通过。Mantis Go 全量测试、构建、`go vet` 和六项 OpenSpec 严格校验通过。
+
+## PostgreSQL 冻结写锁下的知识回执
+
+2026-12-07（北京时间）。PostgreSQL 16.15、TLS、SQL 060，两个独立连接池。SQLite 迁入 PostgreSQL 并激活后，各保存两版文档和记忆，随后为回迁冻结 PostgreSQL 源。在另一连接持有项目行写锁时，基线重试原文档回执在一秒内超时。
+
+重试先用可重复读快照核验权限、凭证时效、适用租约和原输入摘要，然后读回原回执。实际写入依旧经项目锁并在事务内复核。真库验证项目写锁持有期间可以取回第一版文档和记忆。异参、无效凭证和冻结后的新请求均被拒绝。第二版正文与事件游标保持稳定，回迁夹具继续完成封存与激活。
+
+使用 `bash e2e/mantis/postgres-schema.sh --go-only` 启用 Go 竞态检测。Mantis Go 全量测试、构建、`go vet` 及六项 OpenSpec 严格校验通过。

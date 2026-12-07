@@ -151,6 +151,10 @@ func (s *Schema) ListRuntimeMemoryHistory(ctx context.Context, key storage.Proje
 }
 
 func lockRuntimeMemoryWrite(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string, ref storage.MemoryRef) (storage.RuntimeActor, time.Time, error) {
+	return authorizeRuntimeMemoryWrite(ctx, tx, key, token, ref, false)
+}
+
+func authorizeRuntimeMemoryWrite(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string, ref storage.MemoryRef, replayOnly bool) (storage.RuntimeActor, time.Time, error) {
 	actor, expiry, err := authorizedRuntimeReader(ctx, tx, key, token)
 	if err != nil {
 		return actor, time.Time{}, err
@@ -161,10 +165,7 @@ func lockRuntimeMemoryWrite(ctx context.Context, tx pgx.Tx, key storage.ProjectK
 	if err := checkRuntimeMemoryOwner(actor, ref); err != nil {
 		return actor, time.Time{}, err
 	}
-	_, now, err := lockTaskProject(ctx, tx, key)
-	if err == nil && !expiry.After(now) {
-		err = claimFault("UNAUTHORIZED", "An active Agent credential is required.")
-	}
+	now, err := knowledgeWriteClock(ctx, tx, key, expiry, replayOnly)
 	return actor, now, err
 }
 
@@ -220,40 +221,28 @@ func (s *Schema) putRuntimeMemoryOn(ctx context.Context, writer transactionStart
 		return out, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryWrite)
-	record := func(tx pgx.Tx, read func(storage.MemoryRef) (storage.RuntimeMemoryRecord, error),
-		apply func(storage.RuntimeActor, time.Time) (storage.RuntimeMemoryRecord, error)) (storage.RuntimeMemoryRecord, error) {
-		actor, now, err := lockRuntimeMemoryWrite(ctx, tx, key, token, in.MemoryRef)
+	return runKnowledgeReceiptCommand(ctx, s.pool, writer, in.RequestID, func(tx pgx.Tx, replayOnly bool) (storage.RuntimeMemoryRecord, error) {
+		actor, now, err := authorizeRuntimeMemoryWrite(ctx, tx, key, token, in.MemoryRef, replayOnly)
 		if err != nil {
 			return storage.RuntimeMemoryRecord{}, err
 		}
 		if err := checkRuntimeMemoryTask(ctx, tx, key, actor, in.MemoryRef, in.ClaimToken, 0, now); err != nil {
 			return storage.RuntimeMemoryRecord{}, err
 		}
-		return in.RecordRevision(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor.ID, actor.Owner, read,
-			func() (storage.RuntimeMemoryRecord, error) { return apply(actor, now) })
-	}
-	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
-		var err error
-		read := func(ref storage.MemoryRef) (storage.RuntimeMemoryRecord, error) {
-			return s.readRuntimeMemoryRevision(ctx, tx, key, ref)
-		}
-		out, err = record(tx, read, func(actor storage.RuntimeActor, now time.Time) (storage.RuntimeMemoryRecord, error) {
-			return s.writeRuntimeMemoryRevision(ctx, tx, key, actor, in, now)
-		})
-		return err
-	})
-	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (storage.RuntimeMemoryRecord, error) {
 		read := func(ref storage.MemoryRef) (storage.RuntimeMemoryRecord, error) {
 			result, err := s.readRuntimeMemoryRevision(ctx, tx, key, ref)
 			var fault *storage.TaskClaimError
-			if errors.As(err, &fault) && fault.Code == "NOT_FOUND" {
+			if replayOnly && errors.As(err, &fault) && fault.Code == "NOT_FOUND" {
 				// RecordRevision only reads a revision after matching its receipt.
 				return result, taskReceiptResultError{err}
 			}
 			return result, err
 		}
-		return record(tx, read, func(storage.RuntimeActor, time.Time) (storage.RuntimeMemoryRecord, error) {
-			return storage.RuntimeMemoryRecord{}, errUnknownTaskCommit
+		return in.RecordRevision(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor.ID, actor.Owner, read, func() (storage.RuntimeMemoryRecord, error) {
+			if replayOnly {
+				return storage.RuntimeMemoryRecord{}, errUnknownTaskCommit
+			}
+			return s.writeRuntimeMemoryRevision(ctx, tx, key, actor, in, now)
 		})
 	})
 }

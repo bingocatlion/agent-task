@@ -56,7 +56,7 @@ func (s *Schema) putRuntimeDocumentOn(ctx context.Context, writer transactionSta
 		return out, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
 	ctx = storage.WithDocumentCredentialOperation(ctx, in.DocumentRef, storage.CredentialDocumentWrite)
-	record := func(tx pgx.Tx, apply func(storage.RuntimeActor, storage.DocumentScope, time.Time) (storage.DocumentMeta, error)) (storage.DocumentMeta, error) {
+	return runKnowledgeReceiptCommand(ctx, s.pool, writer, in.RequestID, func(tx pgx.Tx, replayOnly bool) (storage.DocumentMeta, error) {
 		actor, expires, err := authorizedRuntimeReader(ctx, tx, key, token)
 		if err != nil {
 			return storage.DocumentMeta{}, err
@@ -64,12 +64,9 @@ func (s *Schema) putRuntimeDocumentOn(ctx context.Context, writer transactionSta
 		if !actor.Owner && actor.Scope != "write" && actor.Scope != "admin" {
 			return storage.DocumentMeta{}, claimFault("FORBIDDEN", "Write permission is required.")
 		}
-		_, now, err := lockTaskProject(ctx, tx, key)
+		now, err := knowledgeWriteClock(ctx, tx, key, expires, replayOnly)
 		if err != nil {
 			return storage.DocumentMeta{}, err
-		}
-		if !expires.After(now) {
-			return storage.DocumentMeta{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 		}
 		scope, err := resolveRuntimeDocumentScope(ctx, tx, key, in.DocumentScope)
 		if err != nil {
@@ -81,19 +78,10 @@ func (s *Schema) putRuntimeDocumentOn(ctx context.Context, writer transactionSta
 			}
 		}
 		return in.RecordRevision(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor.ID, actor.Owner, func() (storage.DocumentMeta, error) {
-			return apply(actor, scope, now)
-		})
-	}
-	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
-		var err error
-		out, err = record(tx, func(actor storage.RuntimeActor, scope storage.DocumentScope, now time.Time) (storage.DocumentMeta, error) {
+			if replayOnly {
+				return storage.DocumentMeta{}, errUnknownTaskCommit
+			}
 			return s.saveRuntimeDocumentRevision(ctx, tx, key, actor, scope, in, now)
-		})
-		return err
-	})
-	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (storage.DocumentMeta, error) {
-		return record(tx, func(storage.RuntimeActor, storage.DocumentScope, time.Time) (storage.DocumentMeta, error) {
-			return storage.DocumentMeta{}, errUnknownTaskCommit
 		})
 	})
 }

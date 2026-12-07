@@ -4,10 +4,95 @@
 package postgres
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
+
+func preparePostgresFrozenKnowledgeReplay(t *testing.T, writer, peer *Schema, key storage.ProjectKey, owner string) func(*testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	doc := postgresKnowledgeRecoveryDocument(key)
+	memory := storage.RuntimeMemoryWrite{
+		MemoryRef: storage.MemoryRef{Project: key.Project, Scope: "project", Key: "repairs/frozen"},
+		Body:      "Original repair", RequestID: "frozen-memory",
+	}
+	firstDoc, err := writer.PutRuntimeDocument(ctx, key, owner, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstMemory, err := writer.PutRuntimeMemory(ctx, key, owner, memory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	laterDoc := doc
+	laterDoc.RequestID, laterDoc.Content = "later-frozen-doc", []byte("Later document")
+	secondDoc, err := peer.PutRuntimeDocument(ctx, key, owner, laterDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	laterMemory := memory
+	laterMemory.RequestID, laterMemory.Body = "later-frozen-memory", "Later repair"
+	secondMemory, err := peer.PutRuntimeMemory(ctx, key, owner, laterMemory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(t *testing.T) {
+		ctx := t.Context()
+		eventCursor := func() int64 {
+			t.Helper()
+			var cursor int64
+			if err := peer.pool.QueryRow(ctx, "SELECT event_cursor FROM mantis.projects WHERE tenant_id=$1 AND id=$2", key.Tenant, key.Project).Scan(&cursor); err != nil {
+				t.Fatal(err)
+			}
+			return cursor
+		}
+		before := eventCursor()
+		lock, err := writer.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lock.Rollback(ctx) }()
+		if _, _, err := lockTaskProject(ctx, lock, key); err != nil {
+			t.Fatal(err)
+		}
+		replayCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		docReplay, err := peer.PutRuntimeDocument(replayCtx, key, owner, doc)
+		if err != nil || docReplay.Version != firstDoc.Version || !docReplay.Created.Equal(firstDoc.Created) {
+			t.Fatalf("could not replay the frozen document while the project writer is occupied: %v", err)
+		}
+		memoryReplay, err := peer.PutRuntimeMemory(replayCtx, key, owner, memory)
+		if err != nil || memoryReplay.Version != firstMemory.Version || memoryReplay.Body != memory.Body {
+			t.Fatalf("could not replay the frozen memory while the project writer is occupied: %v", err)
+		}
+		conflict := doc
+		conflict.Content = laterDoc.Content
+		_, err = peer.PutRuntimeDocument(replayCtx, key, owner, conflict)
+		assertPostgresReviewFault(t, err, "CONFLICT")
+		_, err = peer.PutRuntimeMemory(replayCtx, key, "unknown-frozen-writer", memory)
+		assertPostgresReviewFault(t, err, "UNAUTHORIZED")
+		if err := lock.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		conflict.RequestID = "new-frozen-document"
+		_, err = peer.PutRuntimeDocument(ctx, key, owner, conflict)
+		assertPostgresReviewFault(t, err, "STORAGE_FROZEN")
+		laterMemory.RequestID = "new-frozen-memory"
+		_, err = peer.PutRuntimeMemory(ctx, key, owner, laterMemory)
+		assertPostgresReviewFault(t, err, "STORAGE_FROZEN")
+		currentDoc, err := peer.ReadRuntimePlanDocument(ctx, key, owner, doc.DocumentRef)
+		if err != nil || currentDoc.Version != secondDoc.Version || string(currentDoc.Content) != string(laterDoc.Content) {
+			t.Fatalf("the frozen document changed after replay: %v", err)
+		}
+		currentMemory, err := peer.ReadRuntimeMemory(ctx, key, owner, memory.MemoryRef)
+		if err != nil || currentMemory.Version != secondMemory.Version || currentMemory.Body != laterMemory.Body || eventCursor() != before {
+			t.Fatalf("the frozen memory or event cursor changed after replay: %v", err)
+		}
+	}
+}
 
 func verifyPostgresKnowledgeCommandReadback(t *testing.T, writer, peer *Schema, tenant, owner string) {
 	t.Helper()

@@ -104,7 +104,7 @@ func (s *Schema) ImportRuntimePlan(ctx context.Context, in storage.RuntimePlanIm
 
 func (s *Schema) importRuntimePlanOn(ctx context.Context, database transactionStarter, in storage.RuntimePlanImport) ([]storage.RuntimeTask, error) {
 	var out []storage.RuntimeTask
-	err := s.runOwnerPlanCommandWithRecovery(ctx, database, in.ProjectKey, in.Credential, in.RequestID,
+	err := s.runOwnerPlanReceipt(ctx, database, in.ProjectKey, in.Credential, in.RequestID,
 		func(tx pgx.Tx, actor reviewActor, now time.Time, replayOnly bool) error {
 			var err error
 			out, err = in.RecordChecklistImport(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, replayOnly, func() ([]storage.RuntimeTask, error) {

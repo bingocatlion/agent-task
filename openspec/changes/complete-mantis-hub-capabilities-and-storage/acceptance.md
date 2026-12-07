@@ -8404,7 +8404,7 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 
 `1ecb1211` 的 GitHub 托管三成员作业已通过。下载真实报告后以同一提交及运行 ID 核验，7 项通过、0 失败、0 跳过。 [托管作业](https://github.com/bingocatlion/agent-task/actions/runs/47807737285/job/146589922912)
 
-从同一次托管运行下载 SQLite、PostgreSQL TLS、MongoDB TLS 故障恢复、MongoDB X.509/SCRAM 多数派恢复、ScyllaDB 单节点和 ScyllaDB 三成员六份报告。以提交 `1ecb12116d992db2f767f5a499687df3d2afad8b` 及运行 `47807737285` 执行 `scripts/verify-mantis-storage-contract.sh`，42 项通过、0 失败、0 跳过。验证的是已下载的合同报告，托管汇总作业记录时仍在排队。 [托管运行](https://github.com/bingocatlion/agent-task/actions/runs/47807737285)
+从同一次托管运行下载 SQLite、PostgreSQL TLS、MongoDB TLS 故障恢复、MongoDB X.509/SCRAM 多数派恢复、ScyllaDB 单节点和 ScyllaDB 三成员六份报告。以提交 `1ecb12116d992db2f767f5a499687df3d2afad8b` 及运行 `47807737285` 执行 `scripts/verify-mantis-storage-contract.sh`，42 项通过、0 失败、0 跳过。随后的托管 `Mantis storage required` 汇总作业也成功。整个平台的汇总作业仍待结束。 [存储门禁作业](https://github.com/bingocatlion/agent-task/actions/runs/47807737285/job/146601699908)
 
 该证据覆盖同机三成员功能合同。跨主机故障域与团队容量门槛继续验收。
 
@@ -8437,3 +8437,15 @@ SQLite 使用 TestPlanCommands_ReplayOpenSpecAfterSQLiteSourceFreeze。ScyllaDB 
 写事务修改 Agent 名称、计划目标和关联任务标题。持锁期间用独立连接读回三个面板的原版本，提交后均读到新值。撤销凭证后，三个入口均返回 `UNAUTHORIZED`。新增真库子用例通过，用时 0.01 秒。
 
 `bash e2e/mantis/postgres-schema.sh --go-only` 的 PostgreSQL TLS 竞态套件及 SQLite 双向切换通过。Mantis Go 全量测试、构建、`go vet` 和 OpenSpec 严格校验通过。团队跨主机与混合写入容量继续验收。
+
+## PostgreSQL OpenSpec 回执写锁复验
+
+2026-12-07（北京时间）。PostgreSQL 16.15、TLS、SQL 058，使用两个独立连接池。已经提交的分段导入创建、导入冲突审核和清单导入分别在另一连接持有项目写锁时重试。基线三条都超过一秒并报超时。
+
+带请求 ID 的三条命令先在可重复读快照重新校验当前 Owner 权限和凭证时效，然后核对原输入摘要和原回执。原请求在持锁时返回原分段 ID、原审核确认或原任务清单，异参重放返回 `CONFLICT`。缺少原回执时由原写事务重新核验并执行。提交应答丢失后的对账继续读取原回执。
+
+测试同时保留后续发布的计划、再次出现的待审冲突和后续导入新增的任务，确认事件没有因重放增加，提交前回滚保留原状态。三个子用例分别在 0.01、0.01 和 0.09 秒通过。`bash e2e/mantis/postgres-schema.sh --go-only` 的 PostgreSQL TLS 竞态套件通过，覆盖冻结源只重放已提交 OpenSpec 操作及 SQLite 双向切换。Mantis Go 全量测试、构建、`go vet`、变更范围 lint 和六项 OpenSpec 严格校验通过。
+
+## Windows 托管安装 SQL 060 复验
+
+2026-12-07（北京时间）。提交 `8def2747` 的 Windows x64 托管 NSIS 作业成功。下载的报告与提交、运行 `47810799268` 和安装包 SHA-256 关联。空库初始化到 SQL 060，SQL 009 升级保留 9 条旧账本、2 条旧任务及 Owner 凭证。安装后的 WebView 选中迁移项目，匿名 API 请求被拒绝，重启后数据保持，校验值不符的账本被拒绝，夹具已清理。 [Windows 托管作业](https://github.com/bingocatlion/agent-task/actions/runs/47810799268/job/146600364045)

@@ -67,6 +67,17 @@ func verifyPostgresStageStartRecovery(t *testing.T, writer, peer *Schema, key st
 	if after := postgresPlanControlEventCount(t, peer, key, storage.PlanStageStartedEvent); after != before+1 {
 		t.Fatalf("stage recovery produced %d events", after-before)
 	}
+	release := holdProjectDuringLeaseReadback(t, peer, key)
+	defer release()
+	replayCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	replayed, err := writer.StartRuntimePlanStage(replayCtx, key, owner, input)
+	if err != nil || replayed != original {
+		t.Fatalf("stage receipt was blocked by the project writer: %+v (%v)", replayed, err)
+	}
+	input.Bundle.Goal = "Changed goal"
+	_, err = writer.StartRuntimePlanStage(replayCtx, key, owner, input)
+	assertPlanControlClaimFault(t, err, "CONFLICT")
 	t.Log("PostgreSQL recovered the original stage after a peer advanced the plan")
 }
 
@@ -112,6 +123,20 @@ func verifyPostgresConflictReviewRecovery(t *testing.T, writer, peer *Schema, ke
 	pending(1)
 	if after := postgresPlanControlEventCount(t, peer, key, storage.PlanConflictReviewEvent); after != before+1 {
 		t.Fatalf("review recovery produced %d events", after-before)
+	}
+	release := holdProjectDuringLeaseReadback(t, peer, key)
+	defer release()
+	replayCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := writer.ReviewRuntimePlanConflict(replayCtx, key, owner, input); err != nil {
+		t.Fatalf("review receipt was blocked by the project writer: %v", err)
+	}
+	input.ID = "different-conflict"
+	assertPlanControlClaimFault(t, writer.ReviewRuntimePlanConflict(replayCtx, key, owner, input), "CONFLICT")
+	release()
+	pending(1)
+	if after := postgresPlanControlEventCount(t, peer, key, storage.PlanConflictReviewEvent); after != before+1 {
+		t.Fatalf("review replay produced %d events", after-before)
 	}
 	t.Log("PostgreSQL acknowledged the original review and kept the recurring conflict pending")
 }

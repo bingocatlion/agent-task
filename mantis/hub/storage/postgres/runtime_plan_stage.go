@@ -41,6 +41,23 @@ func (s *Schema) runPlanCommandWithRecovery(ctx context.Context, database transa
 	})
 }
 
+// runOwnerPlanReceipt checks for an exact committed receipt before queueing for
+// the writer lock. Its replay callback must return an error for missing evidence.
+func (s *Schema) runOwnerPlanReceipt(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, requestID string,
+	apply func(pgx.Tx, reviewActor, time.Time, bool) error,
+) error {
+	if requestID != "" {
+		err := s.readOwnerPlanReceipt(ctx, key, token, apply)
+		if err == nil {
+			return nil
+		}
+		if rejected := taskReceiptReadError(err); rejected != nil {
+			return rejected
+		}
+	}
+	return s.runOwnerPlanCommandWithRecovery(ctx, database, key, token, requestID, apply)
+}
+
 // Recheck Owner authority and read the original evidence after an uncertain
 // commit or source freeze, without acquiring the project writer lock.
 func (s *Schema) runOwnerPlanCommandWithRecovery(ctx context.Context, database transactionStarter, key storage.ProjectKey, token, requestID string,
@@ -56,20 +73,7 @@ func (s *Schema) runOwnerPlanCommandWithRecovery(ctx context.Context, database t
 	if requestID == "" || ctx.Err() != nil || (!errors.Is(err, errUnknownTaskCommit) && !returnIsFrozen(err)) {
 		return keyedCommandError(requestID, err)
 	}
-	readErr := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
-		actor, expires, err := lockReviewAuthority(ctx, tx, key, token, true)
-		if err != nil {
-			return err
-		}
-		var now time.Time
-		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
-			return err
-		}
-		if !expires.After(now) {
-			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
-		}
-		return apply(tx, actor, now, true)
-	})
+	readErr := s.readOwnerPlanReceipt(ctx, key, token, apply)
 	if readErr == nil {
 		return nil
 	}
@@ -83,6 +87,25 @@ func (s *Schema) runOwnerPlanCommandWithRecovery(ctx context.Context, database t
 	return keyedCommandError(requestID, err)
 }
 
+func (s *Schema) readOwnerPlanReceipt(ctx context.Context, key storage.ProjectKey, token string,
+	apply func(pgx.Tx, reviewActor, time.Time, bool) error,
+) error {
+	return taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		actor, expires, err := lockReviewAuthority(ctx, tx, key, token, true)
+		if err != nil {
+			return err
+		}
+		var now time.Time
+		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+			return err
+		}
+		if !expires.After(now) {
+			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+		}
+		return apply(tx, actor, now, true)
+	})
+}
+
 func (s *Schema) StartRuntimePlanStage(ctx context.Context, key storage.ProjectKey, token string, in storage.PlanStageInput) (storage.PlanStage, error) {
 	return s.startRuntimePlanStageOn(ctx, s.pool, key, token, in)
 }
@@ -94,7 +117,7 @@ func (s *Schema) startRuntimePlanStageOn(ctx context.Context, database transacti
 		return storage.PlanStage{}, claimFault("VALIDATION", "Supply the project for this OpenSpec stage.")
 	}
 	var out storage.PlanStage
-	err := s.runOwnerPlanCommandWithRecovery(ctx, database, key, token, in.RequestID, func(tx pgx.Tx, owner reviewActor, now time.Time, replayOnly bool) error {
+	err := s.runOwnerPlanReceipt(ctx, database, key, token, in.RequestID, func(tx pgx.Tx, owner reviewActor, now time.Time, replayOnly bool) error {
 		var err error
 		out, err = in.Record(ctx, commandReceipts{tx, key.Tenant}, replayOnly, func(input storage.PlanStageInput) (storage.PlanStage, error) {
 			body, err := json.Marshal(input)

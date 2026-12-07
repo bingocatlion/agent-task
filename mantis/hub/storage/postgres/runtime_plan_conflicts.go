@@ -125,7 +125,7 @@ func (s *Schema) reviewRuntimePlanConflictOn(ctx context.Context, database trans
 	if in.RequestID != "" && in.Project != key.Project {
 		return claimFault("VALIDATION", "Supply the project for this OpenSpec conflict.")
 	}
-	return s.runOwnerPlanCommandWithRecovery(ctx, database, key, token, in.RequestID, func(tx pgx.Tx, actor reviewActor, now time.Time, replayOnly bool) error {
+	return s.runOwnerPlanReceipt(ctx, database, key, token, in.RequestID, func(tx pgx.Tx, actor reviewActor, now time.Time, replayOnly bool) error {
 		return in.Record(ctx, commandReceipts{tx, key.Tenant}, replayOnly, func() error {
 			var pending bool
 			if in.RequestID != "" {

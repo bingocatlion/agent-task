@@ -4,10 +4,12 @@
 package postgres
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/openspecfile/codec"
@@ -53,6 +55,19 @@ func verifyPostgresChecklistImportReconciliation(t *testing.T, writer, peer *Sch
 	if err != nil || !reflect.DeepEqual(recovered, original) {
 		t.Fatalf("lost checklist reply did not restore the original response: %d tasks (%v)", len(recovered), err)
 	}
+	release := holdProjectDuringLeaseReadback(t, peer, key)
+	defer release()
+	replayCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	replayed, err := writer.ImportRuntimePlan(replayCtx, input)
+	if err != nil || !reflect.DeepEqual(replayed, original) {
+		t.Fatalf("checklist receipt was blocked by the project writer: %d tasks (%v)", len(replayed), err)
+	}
+	changed := input
+	changed.Goal = "Changed goal"
+	_, err = writer.ImportRuntimePlan(replayCtx, changed)
+	assertPlanControlClaimFault(t, err, "CONFLICT")
+	release()
 	var version, count, parts int
 	err = peer.pool.QueryRow(ctx, `SELECT import_version,
 		(SELECT count(*) FROM mantis.tasks WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3),

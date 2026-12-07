@@ -204,7 +204,7 @@ func verifyMongoRuleReceiptsUnderTenantWriteLock(t *testing.T, writer, peer *Sto
 		t.Fatal(err)
 	}
 	before := mongoPlanControlCursor(t, peer, key)
-	unlock := lockMongoRuleMutation(t, writer, func(tx context.Context) error {
+	unlock := lockMongoReceiptMutation(t, writer, func(tx context.Context) error {
 		return writer.admitTenantWrite(tx, tenantWriteLane(tenantWriteScope(key.Tenant)))
 	})
 	t.Run("rule set creation", func(t *testing.T) {
@@ -706,7 +706,7 @@ func verifyMongoLockedRuleReleaseReceipt(t *testing.T, writer, peer *Store) {
 		t.Fatalf("seed newer release: %+v (%v)", out, err)
 	}
 	before := mongoPlanControlCursor(t, peer, key)
-	unlock := lockMongoRuleMutation(t, writer, func(tx context.Context) error {
+	unlock := lockMongoReceiptMutation(t, writer, func(tx context.Context) error {
 		if err := writer.admitTenantWrite(tx, tenantWriteLane(tenantWriteScope(key.Tenant))); err != nil {
 			return err
 		}
@@ -755,7 +755,7 @@ func verifyMongoLockedRuleSyncReceipt(t *testing.T, writer, peer *Store) {
 		t.Fatalf("seed newer workspace receipt: %+v (%v)", out, err)
 	}
 	before := mongoPlanControlCursor(t, peer, key)
-	unlock := lockMongoRuleMutation(t, writer, func(tx context.Context) error {
+	unlock := lockMongoReceiptMutation(t, writer, func(tx context.Context) error {
 		if err := writer.admitTenantWrite(tx, tenantWriteLane(keyForProject(key))); err != nil {
 			return err
 		}
@@ -792,7 +792,7 @@ func verifyMongoLockedRuleSyncReceipt(t *testing.T, writer, peer *Store) {
 
 func lockMongoRuleBinding(t *testing.T, writer *Store, key storage.ProjectKey, slug string) func() {
 	t.Helper()
-	return lockMongoRuleMutation(t, writer, func(tx context.Context) error {
+	return lockMongoReceiptMutation(t, writer, func(tx context.Context) error {
 		if slug != "" {
 			if _, err := writer.fenceRuleSet(tx, ruleSetID{Tenant: key.Tenant, Slug: slug}); err != nil {
 				return err
@@ -803,7 +803,7 @@ func lockMongoRuleBinding(t *testing.T, writer *Store, key storage.ProjectKey, s
 	})
 }
 
-func lockMongoRuleMutation(t *testing.T, writer *Store, lock func(context.Context) error) func() {
+func lockMongoReceiptMutation(t *testing.T, writer *Store, lock func(context.Context) error) func() {
 	t.Helper()
 	ctx := t.Context()
 	session, err := writer.db.Client().StartSession()

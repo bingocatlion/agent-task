@@ -47,7 +47,7 @@ func (s *Store) PutRunnerAutoPolicy(ctx context.Context, key storage.ProjectKey,
 		return zero, fault("VALIDATION", "Supply a valid project and, when enabling, a Runner binding and Agent.")
 	}
 	input.Project = key.Project
-	return runCredentialMutation(ctx, s, keyForProject(key), input.RequestID, "", func(ctx context.Context) (storage.AutoDispatchPolicy, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(key), input.RequestID, func(ctx context.Context, _ bool) (storage.AutoDispatchPolicy, error) {
 		owner, err := s.fenceActor(ctx, key.Tenant, key.Project, credential)
 		if err != nil {
 			return zero, err

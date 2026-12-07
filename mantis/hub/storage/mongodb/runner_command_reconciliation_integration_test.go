@@ -4,6 +4,7 @@
 package mongodb
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -12,6 +13,9 @@ import (
 
 func verifyMongoRunnerReadback(t *testing.T, writer, peer *Store) {
 	t.Helper()
+	t.Run("Runner receipts under a write lock preserve the disabled target and original dispatch", func(t *testing.T) {
+		verifyMongoLockedRunnerReceipts(t, writer, peer)
+	})
 	t.Run("binding recovery leaves the newer binding active", func(t *testing.T) {
 		ctx := t.Context()
 		key, task, credential := mongoRunnerCommandFixture(t, writer, "binding-readback")
@@ -202,6 +206,97 @@ func verifyMongoRunnerReadback(t *testing.T, writer, peer *Store) {
 			assertMongoWorkerEventDelta(t, peer, key, before, want)
 		})
 	}
+}
+
+func verifyMongoLockedRunnerReceipts(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	key := storage.ProjectKey{Tenant: "runner-lock-receipts", Project: "runner-lock-receipts"}
+	if err := writer.BootstrapRuntimeOwner(ctx, key.Tenant, reconciliationOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.CreateRuntimeProject(ctx, key, reconciliationOwner, "done"); err != nil {
+		t.Fatal(err)
+	}
+	credential := createReconciliationAgent(t, writer, key, key.Project)
+	batch := reconciliationBatch(key, "runner-task", reconciliationOwner, "Verify Runner replay under contention")
+	fingerprintReconciliationBatch(t, &batch)
+	tasks, err := writer.CreateRuntimeTasks(ctx, batch)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("seed the Runner task: %+v (%v)", tasks, err)
+	}
+	bindingInput := mongoRunnerBindingInput(key)
+	binding := putMongoRunnerFixtureBinding(t, writer, key)
+	policyInput := storage.AutoDispatchPolicy{Project: key.Project, BindingID: binding.ID, AgentID: key.Project, Enabled: true, RequestID: "locked-policy"}
+	if _, err := writer.PutRunnerAutoPolicy(ctx, key, reconciliationOwner, policyInput); err != nil {
+		t.Fatal(err)
+	}
+	reservation := mongoRunnerReservation(key, tasks[0].ID, credential, binding, "locked-reservation")
+	ref, first := reserveMongoRunnerCommand(t, writer, reservation)
+	if _, err := peer.PutRunnerAutoPolicy(ctx, key, reconciliationOwner, storage.AutoDispatchPolicy{RequestID: "locked-disable-policy"}); err != nil {
+		t.Fatal(err)
+	}
+	next := bindingInput
+	next.Enabled, next.RunnerID, next.RequestID = false, "runner-newer", "locked-disable-binding"
+	if _, err := peer.PutRunnerBinding(ctx, key, reconciliationOwner, next); err != nil {
+		t.Fatal(err)
+	}
+	before := mongoPlanControlCursor(t, peer, key)
+	unlock := lockMongoReceiptMutation(t, writer, func(tx context.Context) error {
+		if err := writer.admitTenantWrite(tx, tenantWriteLane(keyForProject(key))); err != nil {
+			return err
+		}
+		_, err := writer.loadLeaseProject(tx, key, false)
+		return err
+	})
+	t.Run("binding", func(t *testing.T) {
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		out, err := peer.PutRunnerBinding(limited, key, reconciliationOwner, bindingInput)
+		if err != nil || out.Version != binding.Version || out.RunnerID != binding.RunnerID || !out.Enabled {
+			t.Fatalf("Runner binding replay under write lock: %+v (%v)", out, err)
+		}
+		_, err = peer.PutRunnerBinding(limited, key, credential, bindingInput)
+		assertClaimFault(t, err, "FORBIDDEN")
+	})
+	t.Run("automatic dispatch policy", func(t *testing.T) {
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		out, err := peer.PutRunnerAutoPolicy(limited, key, reconciliationOwner, policyInput)
+		if err != nil || !out.Enabled || out.BindingID != binding.ID || out.BindingVersion != binding.Version {
+			t.Fatalf("Runner auto policy replay under write lock: %+v (%v)", out, err)
+		}
+		changed := policyInput
+		changed.Enabled = false
+		_, err = peer.PutRunnerAutoPolicy(limited, key, reconciliationOwner, changed)
+		assertClaimFault(t, err, "CONFLICT")
+	})
+	t.Run("manual reservation", func(t *testing.T) {
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		out, err := peer.ReserveRunnerDispatch(limited, reservation)
+		if err != nil || out == nil || out.Key != first.Key || out.Attempt != first.Attempt || out.Start || out.Target == nil || out.Target.Version != binding.Version {
+			t.Fatalf("Runner reservation replay under write lock: %+v (%v)", out, err)
+		}
+		changed := reservation
+		changed.BindingVersion++
+		_, err = peer.ReserveRunnerDispatch(limited, changed)
+		assertClaimFault(t, err, "CONFLICT")
+	})
+	unlock()
+	currentBinding, err := peer.readRunnerBindingByID(ctx, keyForProject(key), binding.ID)
+	if err != nil || currentBinding.Version != 2 || currentBinding.Enabled || currentBinding.RunnerID != next.RunnerID {
+		t.Fatalf("receipt replay changed the newer binding: %+v (%v)", currentBinding, err)
+	}
+	currentPolicy, err := peer.ReadRunnerAutoPolicy(ctx, key, reconciliationOwner)
+	if err != nil || currentPolicy.Enabled {
+		t.Fatalf("receipt replay re-enabled automatic dispatch: %+v (%v)", currentPolicy, err)
+	}
+	pending, err := peer.PendingRunnerDispatches(ctx, key.Tenant, binding.BaseURL)
+	if err != nil || len(pending) != 1 || pending[0] != ref {
+		t.Fatalf("receipt replay changed the original pending dispatch: %+v (%v)", pending, err)
+	}
+	assertMongoWorkerEventDelta(t, peer, key, before, 0)
 }
 
 func mongoRunnerCommandFixture(t *testing.T, store *Store, label string) (storage.ProjectKey, string, string) {

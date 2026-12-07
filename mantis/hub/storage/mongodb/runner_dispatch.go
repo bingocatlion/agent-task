@@ -94,7 +94,7 @@ func (s *Store) PutRunnerBinding(ctx context.Context, key storage.ProjectKey, cr
 		!identifier.MatchString(in.PlatformProject) || !identifier.MatchString(in.WorkflowID) || !identifier.MatchString(in.RunnerID) {
 		return empty, fault("VALIDATION", "Use valid project, platform URL, workflow and Runner identifiers.")
 	}
-	return runCredentialMutation(ctx, s, keyForProject(key), in.RequestID, "", func(ctx context.Context) (storage.DispatchBinding, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(key), in.RequestID, func(ctx context.Context, _ bool) (storage.DispatchBinding, error) {
 		owner, project, err := s.fenceOwnerProject(ctx, key, credential)
 		if err != nil {
 			return empty, err
@@ -156,7 +156,7 @@ func (s *Store) ReserveRunnerDispatch(ctx context.Context, in storage.RunnerDisp
 		return nil, err
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTenantMutationWithReceipt(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context, recoverOnly bool) (*storage.Dispatch, error) {
+	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context, recoverOnly bool) (*storage.Dispatch, error) {
 		actor, project, _, err := s.fenceWorkerProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return nil, err

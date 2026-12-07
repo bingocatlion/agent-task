@@ -8594,3 +8594,11 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 这两种命令在遇到可重试的写事务冲突并中止之后，先以独立的只读快照查询已提交回执。缺少原回执时继续原写事务重试。锁持有期间可取回两个命令各自的首版，异参返回 `CONFLICT`，无效工作区凭证返回 `UNAUTHORIZED`。同步回放和缺少回执的超时请求均未触发渲染。最新版规则、安装回执及项目事件游标保持不变。
 
 完整真库对账套件通过 134 个子项，包括两种命令提交应答丢失后的恢复。三成员实际切主后双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `11def86699d430efd876cde301a5a5f1221a705635cbc7d05354bf626830e9a7`。设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 运行 `e2e/mantis/mongodb-tls-fault.mjs` 可复验。
+
+## MongoDB Runner 预留与配置回执
+
+2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030、同机三成员 TLS，两个独立连接池。创建 Runner 绑定、自动派发策略及手动派发预留后，从另一连接关闭策略并禁用新版绑定。保持项目写入记录和项目行锁时，基线重放三条请求均在一秒预算内返回 `STORAGE_UNAVAILABLE`。
+
+可重试的写冲突中止后，三条路径查询已提交回执。只读查询仍复核当前 Owner 或 Agent 权限。改参返回 `CONFLICT`，Agent 回读 Owner 绑定返回 `FORBIDDEN`。旧配置回执保持当时的响应，现行自动派发仍关闭，版本 2 的绑定仍禁用。手动预留回放返回原派发键、尝试和目标版本，不请求重新启动。库内保留唯一待派发记录，项目事件游标不变。
+
+完整真库对账套件通过 138 个子项，包含 Runner 写入提交应答丢失后的恢复。三成员实际切主后双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `c89ebde53f341cf811effc4f913040359d3c09bfd1ad9779e50390f5d815199d`。设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 运行 `e2e/mantis/mongodb-tls-fault.mjs` 可复验。

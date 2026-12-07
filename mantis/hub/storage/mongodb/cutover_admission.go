@@ -134,6 +134,11 @@ func runTenantMutationWithReceipt[T any](ctx context.Context, s *Store, scope pr
 func runTenantMutationWithContendedReceipt[T any](ctx context.Context, s *Store, scope projectID, requestID string,
 	apply func(context.Context, bool) (T, error),
 ) (T, error) {
+	if requestID == "" {
+		return runTenantMutation(ctx, s, scope, "", func(ctx context.Context) (T, error) {
+			return apply(ctx, false)
+		})
+	}
 	write := guardedTenantWrite(s, tenantWriteLane(scope), func(ctx context.Context) (T, error) {
 		return apply(ctx, false)
 	})

@@ -283,6 +283,107 @@ test("discovers versioned Hub capabilities and claims the selected task", async 
   assert.equal(claim.claim_token, "fixture-lease");
 });
 
+test("sends original request IDs and the active generation for recoverable Hub writes", async () => {
+  const calls = [];
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      const path = new URL(url).pathname;
+      calls.push([path, JSON.parse(options.body)]);
+      if (path.endsWith("/handoff")) {
+        return Response.json({ task: { id: "t_2" }, next: null, next_lease_lost: true });
+      }
+      return Response.json({ id: "t_2" });
+    },
+  });
+  const lease = { project: "demo", task_id: "t_2", claim_token: "fixture-claim", lease_generation: 7 };
+  const heartbeat = { ...lease, progress: "Verified the revision", request_id: "renew-7" };
+  const note = { ...lease, kind: "decision", body: "Record evidence", request_id: "note-7" };
+  const checkpoint = { ...lease, snapshot: { next_step: "Review the checkpoint" }, request_id: "snapshot-7" };
+  const handoff = { ...lease, to_status: "review", note: "Ready for review", request_id: "handoff-7" };
+  const memory = { project: "demo", key: "handoff-note", body: "Pending", request_id: "memory-7" };
+  const document = { project: "demo", name: "handoff.md", content: "b2s=", request_id: "document-7" };
+
+  await hub.claimTask("demo", "t_2", { requestId: "claim-7", timeoutMs: 500 });
+  await hub.heartbeat(heartbeat);
+  await hub.addTaskNote(note);
+  await hub.saveSnapshot(checkpoint);
+  assert.equal((await hub.handoff(handoff)).next_lease_lost, true);
+  await hub.putMemory(memory);
+  await hub.putDocument(document);
+  assert.deepEqual(calls, [
+    ["/api/hub/v1/tasks/claim", { project: "demo", task_id: "t_2", request_id: "claim-7" }],
+    ["/api/hub/v1/tasks/heartbeat", heartbeat],
+    ["/api/hub/v1/tasks/notes", note],
+    ["/api/hub/v1/tasks/snapshot", checkpoint],
+    ["/api/hub/v1/tasks/handoff", handoff],
+    ["/api/hub/v1/memory", memory],
+    ["/api/hub/v1/documents", document],
+  ]);
+});
+
+test("TypeScript SDK recovers committed Hub writes after lost responses", { skip: !process.env.MANTIS_WIRE_HUB_URL }, async () => {
+  const baseUrl = process.env.MANTIS_WIRE_HUB_URL;
+  const project = process.env.MANTIS_WIRE_HUB_PROJECT;
+  const owner = createMantisClient({ baseUrl, credentials: {
+    mode: "bearer", getToken: () => process.env.MANTIS_WIRE_OWNER_TOKEN,
+  } }).hub;
+  const first = await owner.createTask({ project, title: "Verify SDK lease receipts", request_id: "typescript-receipt-task" });
+  const second = await owner.createTask({ project, title: "Verify conflicting claim ID", request_id: "typescript-conflict-task" });
+  const agent = await owner.createAgent(project, "TypeScript receipt worker", "write", "typescript-receipt-worker");
+  const start = (await owner.events(project, 0)).next_cursor;
+  const pendingLosses = new Set([
+    "/tasks/claim", "/tasks/heartbeat", "/tasks/notes", "/tasks/snapshot", "/tasks/handoff", "/memory", "/documents",
+  ]);
+  const dropped = new Map();
+  const worker = createMantisClient({
+    baseUrl,
+    credentials: { mode: "bearer", getToken: () => agent.token },
+    fetch: async (url, init) => {
+      const response = await fetch(url, init);
+      const path = new URL(url).pathname.replace(/.*\/api\/hub\/v1/, "");
+      if (response.ok && init.method === "POST" && pendingLosses.delete(path)) {
+        dropped.set(path, await response.json());
+        throw new TypeError("fixture lost the committed HTTP response");
+      }
+      return response;
+    },
+  }).hub;
+  const recover = async (path, request) => {
+    await assert.rejects(request, error => error instanceof MantisSdkError && error.kind === "network");
+    const replayed = await request();
+    assert.deepEqual(replayed, dropped.get(path));
+    return replayed;
+  };
+
+  const claimOptions = { requestId: "typescript-claim" };
+  const claim = await recover("/tasks/claim", () => worker.claimTask(project, first.id, claimOptions));
+  await assert.rejects(worker.claimTask(project, second.id, claimOptions),
+    error => error instanceof MantisSdkError && error.status === 409 && error.code === "CONFLICT");
+  const lease = { project, task_id: first.id, claim_token: claim.claim_token, lease_generation: claim.lease_generation };
+  const heartbeat = { ...lease, progress: "Checked the revision", request_id: "typescript-heartbeat" };
+  await recover("/tasks/heartbeat", () => worker.heartbeat(heartbeat));
+  const note = { ...lease, kind: "decision", body: "Record the revision", request_id: "typescript-note" };
+  await recover("/tasks/notes", () => worker.addTaskNote(note));
+  const checkpoint = { ...lease, snapshot: { next_step: "Read the original checkpoint" }, request_id: "typescript-checkpoint" };
+  await recover("/tasks/snapshot", () => worker.saveSnapshot(checkpoint));
+  const handoff = { ...lease, to_status: "review", note: "Verify the original handoff", request_id: "typescript-handoff" };
+  const submitted = await recover("/tasks/handoff", () => worker.handoff(handoff));
+  assert.equal(submitted.task.status, "review");
+  assert.equal(submitted.task.snapshot.next_step, checkpoint.snapshot.next_step);
+  const memory = { project, scope: "project", key: "typescript-receipt-memory", body: "Reviewed", request_id: "typescript-memory" };
+  const document = {
+    project, name: "typescript-receipt.md", media_type: "text/markdown",
+    content: Buffer.from("Reviewed").toString("base64"), request_id: "typescript-document",
+  };
+  assert.equal((await recover("/memory", () => worker.putMemory(memory))).version, 1);
+  assert.equal((await recover("/documents", () => worker.putDocument(document))).version, 1);
+  assert.equal(pendingLosses.size, 0);
+  const events = (await owner.events(project, start)).items.filter(event => event.task_id === first.id);
+  assert.deepEqual(events.map(event => event.kind),
+    ["task_claimed", "task_note_added", "task_note_added", "snapshot_saved", "task_handoff"]);
+});
+
 test("preserves stable task creation IDs and optimistic dependency commands", async () => {
   const calls = [];
   const { hub } = createMantisClient({

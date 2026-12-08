@@ -180,6 +180,10 @@ export interface HubTaskCoordinates {
   project: string;
   task_id: string;
 }
+export interface HubClaimTaskOptions extends CallOptions {
+  /** Keep the same ID and task when retrying an uncertain claim. */
+  requestId?: string;
+}
 export interface HubTaskRuleBaseline {
   rules_target?: HubRuleTarget;
   known_rules_digest?: string;
@@ -201,15 +205,33 @@ export interface HubLeaseInput extends HubTaskCoordinates {
   lease_generation?: number;
 }
 export interface HubHeartbeatInput extends HubLeaseInput, HubTaskRuleBaseline {
+  request_id?: string;
   progress?: string;
   machine?: string;
   model?: string;
 }
 export interface HubTaskNoteInput extends HubTaskCoordinates {
+  request_id?: string;
   claim_token?: string;
   lease_generation?: number;
   kind: "progress" | "decision" | "question" | "review";
   body: string;
+}
+export interface HubSnapshotInput extends HubLeaseInput {
+  snapshot: NonNullable<HubTaskDetail["snapshot"]>;
+  request_id?: string;
+}
+export interface HubHandoffInput extends HubLeaseInput {
+  to_status: "review" | "blocked" | "todo";
+  note: string;
+  snapshot?: HubSnapshotInput["snapshot"];
+  claim_next?: boolean;
+  request_id: string;
+}
+export interface HubHandoffResult {
+  task: HubTaskDetail;
+  next: HubClaim | null;
+  next_lease_lost?: boolean;
 }
 export interface HubPrepareTaskResumeInput extends HubTaskCoordinates {
   lease_generation: number;
@@ -329,6 +351,7 @@ export interface HubMemoryRef extends HubMemoryKey {
   version?: number;
 }
 export interface HubMemoryWrite extends Omit<HubMemoryKey, "owner" | "scope"> {
+  request_id?: string;
   scope?: "project" | "task" | "agent";
   body: string;
   expected_version?: number;
@@ -458,6 +481,7 @@ export interface HubDocument extends HubDocumentScope {
   size: number;
 }
 export interface HubDocumentWrite extends HubDocumentScope {
+  request_id?: string;
   name: string;
   media_type?: string;
   content: string;
@@ -599,11 +623,11 @@ export function createHubApi(http: HttpClient) {
         `${projectPath(project)}/tasks/${encodePathSegment(id)}`,
         options,
       ),
-    claimTask: (project: string, id: string, options?: CallOptions) =>
+    claimTask: (project: string, id: string, options?: HubClaimTaskOptions) =>
       http.json<HubClaim>(`${api}/tasks/claim`, {
         ...options,
         method: "POST",
-        json: { project, task_id: id },
+        json: { project, task_id: id, request_id: options?.requestId },
       }),
     nextTask: (input: HubQueueInput, options?: CallOptions) =>
       http.json<HubClaim | null>(`${api}/tasks/next`, { ...options, method: "POST", json: input }),
@@ -611,6 +635,10 @@ export function createHubApi(http: HttpClient) {
       http.json<HubTaskDetail>(`${api}/tasks/heartbeat`, { ...options, method: "POST", json: input }),
     addTaskNote: (input: HubTaskNoteInput, options?: CallOptions) =>
       http.json<HubTaskDetail>(`${api}/tasks/notes`, { ...options, method: "POST", json: input }),
+    saveSnapshot: (input: HubSnapshotInput, options?: CallOptions) =>
+      http.json<HubTaskDetail>(`${api}/tasks/snapshot`, { ...options, method: "POST", json: input }),
+    handoff: (input: HubHandoffInput, options?: CallOptions) =>
+      http.json<HubHandoffResult>(`${api}/tasks/handoff`, { ...options, method: "POST", json: input }),
     prepareTaskResume: (input: HubPrepareTaskResumeInput, options?: CallOptions) =>
       http.json<HubResumeCredential>(`${api}/tasks/resume/prepare`, { ...options, method: "POST", json: input }),
     resumeTask: (input: HubResumeTaskInput, options?: CallOptions) =>

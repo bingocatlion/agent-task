@@ -18,6 +18,8 @@
 
 `hub.publishLegacyRule` 和 `hub.bindLegacyRule` 可以用原请求 ID 恢复旧式规则版本或固定版本确认。
 
+使用 `hub.claimTask(project, taskId, { requestId })` 为指定领单保留原请求键。调用 `heartbeat`、`addTaskNote`、`saveSnapshot`、`handoff`、`putMemory` 或 `putDocument` 时，将稳定的 `request_id` 与原输入一起保存。交接必须提供该字段。应答中断后，使用同一身份、原字段和原租约代次重试。交接回执的 `next_lease_lost` 表示原接续租约已失效。
+
 ## 接入浏览器
 
 ```ts

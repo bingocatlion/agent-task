@@ -9236,3 +9236,12 @@ PostgreSQL TLS 真库领取、租约交接与回执的竞态测试、Mantis Go �
 托管平台运行 `48010254843` 的 PostgreSQL Go 作业因看板用例要求重复使用的数据库为空而失败。该用例并入已迁移的租约真库套件，继续用独立项目核对批量读取、只读授权和撤权。CLI 作业在回迁演练中记录二次租约回收，随后接力 Agent 的交接返回 HTTP 409。修正后只有放弃的第一份租约使用 1.6 秒，过期回收后重启原 SQLite 目标，以正常租约继续执行并检查期限。原 Agent 的旧代次仍返回 `LEASE_LOST`。
 
 本地 PostgreSQL 16.15 TLS 的 `bash e2e/mantis/postgres-schema.sh --go-only` 和 `--cli-only` 均通过。回迁接写复验包含真实过期、接手检查点、审核、`tasks.md` 回写、备份以及恢复到原见证路径。 [托管失败记录](https://github.com/bingocatlion/agent-task/actions/runs/48010254843)
+
+
+## Hub SDK 写入回执与应答丢失复验
+
+2026-12-08（北京时间）。TypeScript 的 `claimTask` 接受可选 `requestId`，`saveSnapshot` 和 `handoff` 暴露检查点、交接及接续租约结果。续租、备注、记忆和文档输入向 TypeScript 调用方公开 `request_id`。Rust 增加 `claim_task_with_request_id`。原有无键领单的接口与请求保持兼容。
+
+实际启动 SQLite SQL 060 和 PostgreSQL 16.15 `verify-full` TLS SQL 058 Hub。TypeScript 测试在领单、续租、备注、检查点、交接、记忆和文档七类写入返回成功后丢弃首份 HTTP 应答，再按相同认证、请求 ID 和输入重试。原响应逐项一致。同键指定另一任务返回 HTTP 409 `CONFLICT`，项目事件只包含一次领单、一次续租进度、一次普通备注、一次检查点和一次交接。记忆和文档各保留首个版本。两库的 Rust SDK 指定领单重放保留同一 Token 与代次，每个任务只有一条领单事件。
+
+TypeScript SDK 常规测试、导出类型编译、MUI Web 类型检查，以及 Rust 测试与 Clippy 均通过。真实 SDK 合同按引擎单独起库，使用现有 `MANTIS_WIRE_HUB_*` 测试变量。综合通知与数据库容量继续在原验收条目跟踪。

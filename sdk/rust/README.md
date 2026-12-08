@@ -27,6 +27,8 @@ let identity = hub.whoami().await?;
 let task = hub.next_task("demo", None).await?;
 ```
 
+Use `claim_task_with_request_id(project, task_id, request_id)` when an exact claim may need to be recovered after a lost response. Save the original project, task and request ID and retry with the same Agent credential.
+
 Use the lease returned by `claim.lease()` for heartbeat, snapshot and handoff. Set a stable `request_id` when submitting a handoff that may be retried. If the Hub returns `LEASE_LOST`, stop writing with that lease.
 
 Use `prepare_task_resume_with_request_id` to recover an interrupted ticket issuance. Reuse the same request ID, task, lease generation and Agent credential. Hub returns the original ticket and expiry while the ticket remains current and unused.

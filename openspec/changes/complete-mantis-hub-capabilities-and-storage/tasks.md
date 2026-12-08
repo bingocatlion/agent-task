@@ -163,6 +163,7 @@
   - MongoDB 图谱准备、失败上报和发布在提交应答丢失后读取原结果。保留后续构建和最新默认分支图谱。准备提交被拒绝时仍返回 `COMMIT_UNKNOWN`，同键异参返回冲突。见 [MongoDB 图谱构建与发布断连复验](acceptance.md#mongodb-图谱构建与发布断连复验)。
   - MongoDB Runner 绑定、自动派发策略、手工派发、取消、释放和重试可在提交应答丢失后读取原结果。提交被拒绝时保留 `COMMIT_UNKNOWN`，异参返回冲突。见 [MongoDB 执行派发与控制断连复验](acceptance.md#mongodb-执行派发与控制断连复验)。
   - MongoDB Agent 机器和模型上报、组合知识清理准备与结算可在提交应答丢失后读取原确认。撤权后拒绝 Agent 恢复，未结算的外部清理只接受原请求续跑。见 [MongoDB 身份上报与知识清理断连复验](acceptance.md#mongodb-身份上报与知识清理断连复验)。
+  - TypeScript SDK 接通指定领单、续租、备注、检查点、交接、记忆和文档的稳定请求 ID。Rust SDK 增加带 ID 的指定领单。SQLite 与 PostgreSQL TLS 真库核对重放原回执和事件去重。见 [Hub SDK 写入回执](acceptance.md#hub-sdk-写入回执与应答丢失复验)。
   - Agent 机器与模型上报通过稳定请求 ID 保存首次确认。REST、MCP 和两个 SDK 可复用原请求 ID，重放保留后续机器和模型。见 [身份上报回执](acceptance.md#agent-身份上报回执)。
   - Agent 注册审批已接入统一回执，验证提交后断连、异参冲突、状态和事件回滚及双向切换。见 [注册审批回执](acceptance.md#agent-注册审批回执)。
   - 注册申请提交已接入回执，验证原证明对账、错误证明拒绝、一次性消费、PostgreSQL 并发回滚和回执双向切换。见 [注册申请提交回执](acceptance.md#agent-注册申请提交回执)。

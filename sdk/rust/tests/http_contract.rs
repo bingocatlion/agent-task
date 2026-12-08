@@ -8,6 +8,7 @@ use mantis_sdk::platform::{DispatchRequest, PlatformClient};
 use mantis_sdk::project_rules::{
     LegacyRuleBinding, LegacyRuleWrite, RuleDraftBlock, RuleDraftEdit, RuleSetCreation,
 };
+use mantis_sdk::task_commands::{TaskCreation, TaskDraft};
 use mantis_sdk::{Error, HubClient, MemoryQuery, SaveMemory};
 use std::env;
 use std::time::Duration;
@@ -24,6 +25,59 @@ fn fault(error: Error, expected_status: u16, expected_code: &str) {
         }
         other => panic!("expected HTTP {expected_status} with code {expected_code}, got {other}"),
     }
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated live Hub"]
+async fn rust_exact_claim_replays_on_a_live_hub() {
+    let base = setting("MANTIS_WIRE_HUB_URL");
+    let project = setting("MANTIS_WIRE_HUB_PROJECT");
+    let owner = HubClient::new(&base, setting("MANTIS_WIRE_OWNER_TOKEN")).unwrap();
+    let task = owner
+        .create_task(
+            &TaskCreation {
+                project: &project,
+                change: None,
+                request_id: "rust-receipt-task",
+            },
+            &TaskDraft {
+                title: "Verify Rust claim receipts",
+                ..TaskDraft::default()
+            },
+        )
+        .await
+        .unwrap();
+    let agent = owner
+        .create_agent(
+            &project,
+            "Rust receipt worker",
+            "write",
+            Some("rust-receipt-worker"),
+        )
+        .await
+        .unwrap();
+    let worker = HubClient::new(&base, agent.token).unwrap();
+    let start = owner.events(&project, 0).await.unwrap().next_cursor;
+    let first = worker
+        .claim_task_with_request_id(&project, &task.task.id, "rust-claim")
+        .await
+        .unwrap();
+    let replayed = worker
+        .claim_task_with_request_id(&project, &task.task.id, "rust-claim")
+        .await
+        .unwrap();
+    assert_eq!(first.lease().claim_token, replayed.lease().claim_token);
+    assert!(first.lease_generation().is_some());
+    assert_eq!(first.lease_generation(), replayed.lease_generation());
+    let page = owner.events(&project, start).await.unwrap();
+    assert_eq!(
+        page.items
+            .iter()
+            .filter(|event| event.kind == "task_claimed"
+                && event.task_id.as_deref() == Some(&task.task.id))
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]

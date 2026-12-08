@@ -400,9 +400,40 @@ impl HubClient {
 
     /// Claims an exact task ID within a project.
     pub async fn claim_task(&self, project: &str, task_id: &str) -> Result<Claim, Error> {
+        self.claim_task_request(project, task_id, None).await
+    }
+
+    /// Reuse the same task and request ID to recover an uncertain claim.
+    pub async fn claim_task_with_request_id(
+        &self,
+        project: &str,
+        task_id: &str,
+        request_id: &str,
+    ) -> Result<Claim, Error> {
+        self.claim_task_request(project, task_id, Some(request_id))
+            .await
+    }
+
+    async fn claim_task_request(
+        &self,
+        project: &str,
+        task_id: &str,
+        request_id: Option<&str>,
+    ) -> Result<Claim, Error> {
+        #[derive(Serialize)]
+        struct Input<'a> {
+            project: &'a str,
+            task_id: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_id: Option<&'a str>,
+        }
         self.post(
             &["tasks", "claim"],
-            &serde_json::json!({ "project": project, "task_id": task_id }),
+            &Input {
+                project,
+                task_id,
+                request_id,
+            },
         )
         .await
     }
@@ -679,6 +710,33 @@ mod tests {
         let claim = hub.claim_task("demo", "t_2").await.unwrap();
         server.join().unwrap();
         assert_eq!(claim.lease().task_id, "t_2");
+        assert_eq!(claim.lease().claim_token, "fixture-lease");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn exact_claim_can_reuse_a_request_id() {
+        use crate::test_support::serve_once;
+
+        let (base, server) = serve_once(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                r#"{"id":"t_2","project":"demo","change":"feature","spec_key":"1.2","title":"Task","status":"doing","attempt":1,"priority":0,"notes":[],"claim_token":"fixture-lease"}"#,
+            ),
+            |line, _, body| {
+                assert_eq!(line, "POST /api/hub/v1/tasks/claim HTTP/1.1");
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(body).unwrap(),
+                    serde_json::json!({"project": "demo", "task_id": "t_2", "request_id": "claim-7"}),
+                );
+            },
+        );
+        let hub = HubClient::new(&base, "hub-fixture-token").unwrap();
+        let claim = hub
+            .claim_task_with_request_id("demo", "t_2", "claim-7")
+            .await
+            .unwrap();
+        server.join().unwrap();
         assert_eq!(claim.lease().claim_token, "fixture-lease");
     }
 

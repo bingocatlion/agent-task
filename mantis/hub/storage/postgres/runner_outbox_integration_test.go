@@ -299,6 +299,51 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 			t.Fatal(err)
 		}
 	})
+	t.Run("cancellation while waiting for readback leaves work available to the peer", func(t *testing.T) {
+		claimCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		var blocker pgx.Tx
+		afterCommit := func() {
+			var err error
+			blocker, err = b.pool.Begin(ctx)
+			check(err)
+			t.Cleanup(func() { _ = blocker.Rollback(ctx) })
+			_, err = blocker.Exec(ctx, "SELECT id FROM mantis.agents WHERE tenant_id=$1 AND id='worker' FOR UPDATE", ref.Tenant)
+			check(err)
+		}
+		watchCtx, stopWatch := context.WithTimeout(ctx, 3*time.Second)
+		defer stopWatch()
+		waiting := make(chan error, 1)
+		go func() {
+			defer stop()
+			for watchCtx.Err() == nil {
+				var blocked bool
+				err := b.pool.QueryRow(watchCtx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+					WHERE datname=current_database() AND wait_event_type='Lock'
+					AND query LIKE 'WITH credential(id,expires_at,channel,project_id,permission_policy)%')`).Scan(&blocked)
+				if blocked || err != nil {
+					waiting <- err
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			waiting <- watchCtx.Err()
+		}()
+		unknown, err := a.claimRunnerDispatch(claimCtx, runnerCommitLoss{transactionStarter: a.pool, afterCommit: afterCommit}, put.BaseURL, ref)
+		if waitErr := <-waiting; waitErr != nil {
+			t.Fatalf("did not observe PostgreSQL waiting for credential readback: %v", waitErr)
+		}
+		check(blocker.Rollback(ctx))
+		want(err, "COMMIT_UNKNOWN")
+		if unknown.ClaimID != "" || unknown.CanAdvance {
+			t.Fatal("a cancelled readback returned a usable outbox claim")
+		}
+		work, err := b.ClaimRunnerDispatch(ctx, put.BaseURL, ref)
+		if err != nil || work.ClaimID == "" || !work.CanAdvance || work.Dispatch.Key != left.d.Key {
+			t.Fatalf("peer could not take over once the readback was cancelled: %+v (%v)", work, err)
+		}
+		check(b.ReleaseRunnerDispatch(ctx, ref, work.ClaimID))
+	})
 	var newer storage.RunnerDispatchWork
 	unconfirmedClaim, err = a.claimRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: a.pool, afterCommit: func() {
 		_, err := b.pool.Exec(ctx, `UPDATE mantis.runner_dispatch_outbox SET claim_until=clock_timestamp()-interval '1 second'

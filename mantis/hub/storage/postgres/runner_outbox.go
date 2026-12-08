@@ -121,13 +121,16 @@ func (s *Schema) claimRunnerDispatch(ctx context.Context, writer transactionStar
 		return out, err
 	}
 	uncertain := keyedCommandError(ref.RequestID, errUnknownTaskCommit)
+	if ctx.Err() == nil {
+		if recovered, err := s.recoverRunnerClaim(ctx, platform, ref, claim); err == nil {
+			return recovered, nil
+		}
+	}
+	// The request may also be cancelled while the snapshot waits for authority.
 	if ctx.Err() != nil {
 		return storage.RunnerDispatchWork{}, storage.ReleaseAbandonedRunnerClaim(ctx, uncertain, func(cleanup context.Context) error {
 			return s.ReleaseRunnerDispatch(cleanup, ref, claim)
 		})
-	}
-	if recovered, err := s.recoverRunnerClaim(ctx, platform, ref, claim); err == nil {
-		return recovered, nil
 	}
 	return storage.RunnerDispatchWork{}, uncertain
 }

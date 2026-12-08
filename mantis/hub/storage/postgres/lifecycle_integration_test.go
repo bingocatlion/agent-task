@@ -559,6 +559,61 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 		if err != nil || !reflect.DeepEqual(reloaded, again) {
 			t.Fatalf("claim projection lost task details, notes, dependencies, or checkpoint: %+v (%v)", reloaded, err)
 		}
+		checkpoint := storage.RuntimeTaskCheckpoint{ActiveTaskLease: input.ActiveTaskLease,
+			Snapshot:  storage.TaskSnapshot{NextStep: "Resume keyed checkpoint", Commit: "keyed-checkpoint"},
+			RequestID: "keyed-checkpoint", InputSHA256: credentialDigest("checkpoint-fingerprint")}
+		tracer.count.Store(0)
+		saved, err := traced.SaveRuntimeTaskCheckpoint(ctx, checkpoint)
+		if err != nil || saved.Checkpoint == nil || saved.Checkpoint.Snapshot.Commit != "keyed-checkpoint" ||
+			saved.LeaseUntil == nil || saved.LeaseUntil.Before(*again.LeaseUntil) {
+			t.Fatalf("keyed checkpoint did not save the active lease and snapshot: %v", err)
+		}
+		if operations := tracer.count.Load(); operations != 10 {
+			t.Errorf("fresh keyed checkpoint used %d driver operations, want ten", operations)
+		}
+		recovered, err := b.SaveRuntimeTaskCheckpoint(ctx, checkpoint)
+		if err != nil || recovered.Checkpoint == nil || !reflect.DeepEqual(recovered.Checkpoint, saved.Checkpoint) ||
+			recovered.LeaseUntil == nil || !recovered.LeaseUntil.Equal(*saved.LeaseUntil) {
+			t.Fatalf("keyed checkpoint did not return the committed receipt: %v", err)
+		}
+		// Age the previous progress entry outside the throttling window.
+		exec(`UPDATE mantis.task_notes SET created_at=clock_timestamp()-interval '2 hours'
+			WHERE tenant_id='team' AND project_id='heartbeat-detail' AND kind='progress'`)
+		heartbeat := storage.RuntimeTaskHeartbeat{TaskHeartbeat: input,
+			RequestID: "keyed-heartbeat", InputSHA256: credentialDigest("heartbeat-fingerprint")}
+		heartbeat.Progress, heartbeat.Machine, heartbeat.Model = "Keyed progress", "fixture-host", "fixture-model"
+		tracer.count.Store(0)
+		renewed, err := traced.HeartbeatRuntimeTask(ctx, heartbeat)
+		if err != nil || len(renewed.Notes) != 2 || renewed.Notes[1].Body != heartbeat.Progress ||
+			renewed.LeaseUntil == nil || renewed.LeaseUntil.Before(*saved.LeaseUntil) {
+			t.Fatalf("keyed heartbeat did not save one progress note: %+v (%v)", renewed.Notes, err)
+		}
+		if operations := tracer.count.Load(); operations != 10 {
+			t.Errorf("fresh keyed heartbeat used %d driver operations, want ten", operations)
+		}
+		replayed, err := b.HeartbeatRuntimeTask(ctx, heartbeat)
+		if err != nil || len(replayed.Notes) != 2 || !replayed.LeaseUntil.Equal(*renewed.LeaseUntil) {
+			t.Fatalf("keyed heartbeat did not return the committed receipt: %v", err)
+		}
+		heartbeat.RequestID = "keyed-heartbeat-throttled"
+		limited, err := b.HeartbeatRuntimeTask(ctx, heartbeat)
+		if err != nil || len(limited.Notes) != 2 || limited.LeaseUntil == nil {
+			t.Fatalf("new keyed heartbeat bypassed progress throttle: %v", err)
+		}
+		staleCheckpoint := checkpoint
+		staleCheckpoint.RequestID, staleCheckpoint.LeaseGeneration = "stale-checkpoint", checkpoint.LeaseGeneration-1
+		_, err = b.SaveRuntimeTaskCheckpoint(ctx, staleCheckpoint)
+		assertPostgresReviewFault(t, err, "LEASE_LOST")
+		staleHeartbeat := heartbeat
+		staleHeartbeat.RequestID, staleHeartbeat.LeaseGeneration = "stale-heartbeat", heartbeat.LeaseGeneration-1
+		_, err = b.HeartbeatRuntimeTask(ctx, staleHeartbeat)
+		assertPostgresReviewFault(t, err, "LEASE_LOST")
+		after, err := b.ReadRuntimeTask(ctx, input.TaskAccess)
+		if err != nil || !reflect.DeepEqual(after, limited) {
+			t.Fatalf("stale writes changed the last committed task view: %v", err)
+		}
+		t.Log("fresh keyed checkpoint and progress heartbeat each used ten driver operations")
+		again = limited
 		exec(`UPDATE mantis.agent_tokens SET independent=true,permission_policy=$1
 			WHERE tenant_id='team' AND token_id='detail-agent'`, `[{"resource":"task","resource_id":"detail-task","action":"heartbeat","channel":"both"}]`)
 		_, err = traced.ReadRuntimeClaimTask(ctx, input.TaskAccess)

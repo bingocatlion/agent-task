@@ -180,15 +180,21 @@ func renewHeartbeat(ctx context.Context, tx pgx.Tx, in storage.TaskHeartbeat, ag
 	return lease, err
 }
 
-const renewHeartbeatSQL = `WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at),
-	renewed AS (
+const leaseObservedNowSQL = `WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at)`
+const authorizedLeaseObservedSQL = `WITH observed AS (SELECT $7::timestamptz AS at)`
+const renewLeaseUpdateSQL = `, renewed AS (
 		UPDATE mantis.tasks t SET lease_until=GREATEST(t.lease_until,observed.at+$8::bigint*INTERVAL '1 millisecond')
-		FROM observed WHERE ` + activeLeasePredicate + ` AND t.lease_until>observed.at AND $7::timestamptz>observed.at
-		RETURNING t.holder_id,t.attempt,t.version,t.lease_generation,t.lease_until
-	), presence AS (
+		FROM observed WHERE ` + activeLeasePredicate + ` AND t.lease_until>observed.at`
+const observeCredentialExpirySQL = ` AND $7::timestamptz>observed.at`
+const renewedLeaseColumnsSQL = ` RETURNING t.holder_id,t.attempt,t.version,t.lease_generation,t.lease_until)`
+const renewUnkeyedLeaseSQL = leaseObservedNowSQL + renewLeaseUpdateSQL + observeCredentialExpirySQL + renewedLeaseColumnsSQL
+
+const heartbeatPresenceSQL = `, presence AS (
 		INSERT INTO mantis.agent_presence AS p(tenant_id,agent_id,last_heartbeat_at,machine,model)
 		SELECT $1,$4,observed.at,$9,$10 FROM renewed CROSS JOIN observed ` + updateAgentPresenceConflictSQL + `
 	)`
+
+const renewHeartbeatSQL = renewUnkeyedLeaseSQL + heartbeatPresenceSQL
 
 const findProgressNoteSQL = `SELECT 1 FROM mantis.task_note_timeline WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3
 	AND author=$4 AND kind='progress'`
@@ -214,19 +220,6 @@ const readRenewedHeartbeatSQL = ` SELECT $7::timestamptz>observed.at,COALESCE(re
 		c.author_id,c.saved_at,c.payload
 	FROM observed LEFT JOIN renewed ON true
 	LEFT JOIN mantis.task_checkpoints c ON renewed.holder_id IS NOT NULL AND (c.tenant_id,c.project_id,c.task_id)=($1,$2,$3)`
-
-func recordHeartbeatProgress(ctx context.Context, tx pgx.Tx, in storage.TaskAccess, agent, progress string, now time.Time) error {
-	if progress == "" {
-		return nil
-	}
-	var recent bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(`+findProgressNoteSQL+` AND created_at>$5)`,
-		in.Tenant, in.Project, in.TaskID, agent, now.Add(-storage.TaskProgressInterval)).Scan(&recent)
-	if err != nil || recent {
-		return err
-	}
-	return publishLifecycleNote(ctx, tx, in, agent, "task_note_added", "doing", "progress", progress, now)
-}
 
 func (p *taskStore) SaveCheckpoint(ctx context.Context, in storage.ActiveTaskLease, snapshot storage.TaskSnapshot) (*storage.TaskLease, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskSnapshot)
@@ -267,12 +260,7 @@ func (p *taskStore) SaveCheckpoint(ctx context.Context, in storage.ActiveTaskLea
 
 // Start a fresh statement after taking the project lock. Derive every
 // write, including the project event, from the successfully renewed row.
-const saveActiveCheckpointSQL = `WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at),
-	renewed AS (
-		UPDATE mantis.tasks t SET lease_until=GREATEST(t.lease_until,observed.at+$8::bigint*INTERVAL '1 millisecond')
-		FROM observed WHERE ` + activeLeasePredicate + ` AND t.lease_until>observed.at AND $7::timestamptz>observed.at
-		RETURNING t.holder_id,t.attempt,t.version,t.lease_generation,t.lease_until
-	), saved AS (
+const writeRenewedCheckpointSQL = `, saved AS (
 		INSERT INTO mantis.task_checkpoints(tenant_id,project_id,task_id,author_id,payload,saved_at)
 		SELECT $1,$2,$3,$4,$9::jsonb,observed.at FROM renewed CROSS JOIN observed ` + checkpointConflictSQL + `
 		RETURNING author_id,saved_at,payload
@@ -286,7 +274,9 @@ const saveActiveCheckpointSQL = `WITH observed AS MATERIALIZED (SELECT clock_tim
 	), published AS (
 		INSERT INTO mantis.project_events(tenant_id,project_id,cursor,task_id,actor,kind,status,created_at)
 		SELECT $1,$2,event_cursor,$3,$4,'snapshot_saved','doing',observed.at FROM advanced CROSS JOIN observed
-	)
+	)`
+
+const saveActiveCheckpointSQL = renewUnkeyedLeaseSQL + writeRenewedCheckpointSQL + `
 	SELECT $7::timestamptz>observed.at,COALESCE(renewed.holder_id,''),COALESCE(renewed.attempt,0),
 		COALESCE(renewed.version,0),COALESCE(renewed.lease_generation,0),COALESCE(renewed.lease_until,observed.at),
 		saved.author_id,saved.saved_at,saved.payload FROM observed LEFT JOIN renewed ON true LEFT JOIN saved ON true`
@@ -296,10 +286,6 @@ func encodeCheckpoint(snapshot storage.TaskSnapshot) ([]byte, error) {
 }
 
 func validTaskText(fields ...string) bool { return storage.ValidTaskText(fields...) }
-
-// saveTaskCheckpointSQL advances checkpoint history through the table trigger.
-const saveTaskCheckpointSQL = `INSERT INTO mantis.task_checkpoints(tenant_id,project_id,task_id,author_id,payload,saved_at)
-	VALUES($1,$2,$3,$4,$5::jsonb,$6) ` + checkpointConflictSQL
 
 const checkpointConflictSQL = `ON CONFLICT(tenant_id,project_id,task_id) DO UPDATE
 	SET author_id=excluded.author_id,payload=excluded.payload,saved_at=excluded.saved_at`

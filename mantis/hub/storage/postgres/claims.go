@@ -118,9 +118,18 @@ func (p *taskStore) claimOn(ctx context.Context, cmd storage.TaskClaimCommand, w
 	var lease *storage.TaskLease
 	err := retryTaskTransaction(ctx, func() error {
 		var err error
-		lease, err = taskReceiptTransaction(ctx, p.pool, wrapTx, func(tx pgx.Tx, receipt *pgx.Batch) (*storage.TaskLease, error) {
-			return claimInTx(ctx, tx, cmd, receipt)
-		})
+		if cmd.RequestID != "" {
+			lease, err = p.runKeyedClaim(ctx, cmd, wrapTx)
+		} else {
+			lease, err = taskReceiptTransaction(ctx, p.pool, wrapTx, func(tx pgx.Tx, _ *pgx.Batch) (*storage.TaskLease, error) {
+				digest := credentialDigest(cmd.Credential)
+				agent, policy, now, err := lockAuthorizedTaskProject(ctx, tx, cmd.ProjectKey, digest)
+				if err != nil {
+					return nil, err
+				}
+				return selectClaim(ctx, tx, cmd, agent, policy, now)
+			})
+		}
 		return err
 	})
 	readReceipt := func(tx pgx.Tx) (*storage.TaskLease, error) {
@@ -228,18 +237,6 @@ func normalizeTaskClaim(cmd *storage.TaskClaimCommand) error {
 
 func validProjectKey(key storage.ProjectKey) bool {
 	return identifier.MatchString(key.Tenant) && identifier.MatchString(key.Project)
-}
-
-func claimInTx(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, receipt *pgx.Batch) (*storage.TaskLease, error) {
-	digest := credentialDigest(cmd.Credential)
-	if cmd.RequestID == "" {
-		agent, policy, now, err := lockAuthorizedTaskProject(ctx, tx, cmd.ProjectKey, digest)
-		if err != nil {
-			return nil, err
-		}
-		return selectClaim(ctx, tx, cmd, agent, policy, now)
-	}
-	return applyKeyedClaim(ctx, tx, cmd, digest, receipt)
 }
 
 func lockAuthorizedTaskProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, digest string) (string, string, time.Time, error) {

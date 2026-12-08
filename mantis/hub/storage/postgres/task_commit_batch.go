@@ -15,13 +15,6 @@ import (
 func withTaskActorBatch[T any](ctx context.Context, pool *pgxpool.Pool, key storage.ProjectKey, digest string,
 	run func(pgx.Tx, string, time.Time, string) (T, error),
 ) (T, error) {
-	var zero T
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return zero, err
-	}
-	defer conn.Release()
-
 	var authority pgx.Batch
 	authority.BeginTx(pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	var agent, policy string
@@ -31,7 +24,22 @@ func withTaskActorBatch[T any](ctx context.Context, pool *pgxpool.Pool, key stor
 		agent, expiry, policy, err = scanClaimActor(ctx, key.Project, row)
 		return err
 	})
-	results := conn.SendBatch(ctx, &authority)
+	return withTaskBatchStart(ctx, pool, &authority, func(tx pgx.Tx) (T, error) {
+		return run(tx, agent, expiry, policy)
+	})
+}
+
+func withTaskBatchStart[T any](ctx context.Context, pool *pgxpool.Pool, batch *pgx.Batch,
+	run func(pgx.Tx) (T, error),
+) (T, error) {
+	var zero T
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return zero, err
+	}
+	defer conn.Release()
+
+	results := conn.SendBatch(ctx, batch)
 	tx := results.Tx()
 	defer func() {
 		if tx != nil && conn.Conn().PgConn().TxStatus() != 'I' {
@@ -44,7 +52,7 @@ func withTaskActorBatch[T any](ctx context.Context, pool *pgxpool.Pool, key stor
 		return zero, taskStatementError(err)
 	}
 
-	return run(tx, agent, expiry, policy)
+	return run(tx)
 }
 
 // Drain the commit in the same batch as the mutations, even if decoding a
@@ -103,16 +111,18 @@ func taskReceiptTransaction[T any](ctx context.Context, pool *pgxpool.Pool, wrap
 	if err != nil {
 		return zero, taskStatementError(err)
 	}
-	if receipt.Len() == 0 {
-		err = taskCommitError(tx.Commit(ctx))
-	} else {
-		receipt.Queue("commit")
-		results := tx.SendBatch(ctx, &receipt)
-		_, receiptErr := results.Exec()
-		err = finishTaskCommitBatch(results, receiptErr)
-	}
-	if err != nil {
+	if err := commitTaskReceipt(ctx, tx, &receipt); err != nil {
 		return zero, err
 	}
 	return out, nil
+}
+
+func commitTaskReceipt(ctx context.Context, tx pgx.Tx, receipt *pgx.Batch) error {
+	if receipt.Len() == 0 {
+		return taskCommitError(tx.Commit(ctx))
+	}
+	receipt.Queue("commit")
+	results := tx.SendBatch(ctx, receipt)
+	_, receiptErr := results.Exec()
+	return finishTaskCommitBatch(results, receiptErr)
 }

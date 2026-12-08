@@ -69,28 +69,50 @@ const claimActorReceiptSQL = `WITH actor AS MATERIALIZED (` + claimActorSQL + `)
 
 // Check for committed evidence in the authorization round trip. A miss still
 // takes the project lock and rechecks in a fresh statement before issuing work.
-func applyKeyedClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, digest string, receiptBatch *pgx.Batch) (*storage.TaskLease, error) {
+func (p *taskStore) runKeyedClaim(ctx context.Context, cmd storage.TaskClaimCommand, wrapTx func(pgx.Tx) pgx.Tx) (*storage.TaskLease, error) {
+	digest := credentialDigest(cmd.Credential)
 	kind := claimCommandKind(cmd)
-	var now time.Time
+	var agent string
+	var expiry, now time.Time
 	var found bool
 	var prior claimReceipt
-	row := tx.QueryRow(ctx, claimActorReceiptSQL, cmd.Tenant, digest, cmd.Project, kind, cmd.RequestID)
-	agent, expiry, _, err := scanClaimActor(ctx, cmd.Project, row, &now, &found, &prior.Fingerprint, &prior.CredentialFingerprint, &prior.Body, &prior.imported)
-	if err != nil {
-		return nil, err
-	}
-	if !expiry.After(now) {
-		return nil, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
-	}
-	if !found {
-		return claimWithReceipt(ctx, tx, cmd, agent, digest, expiry, false, receiptBatch)
-	}
-	key := storage.CommandKey{Project: cmd.Project, Principal: agent, Kind: kind, RequestID: cmd.RequestID}
-	query, err := json.Marshal(cmd)
-	if err != nil {
-		return nil, err
-	}
-	return replayClaimReceipt(ctx, tx, cmd, key, digest, credentialDigest(string(query)), now, prior)
+	var authority pgx.Batch
+	authority.BeginTx(pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	authority.Queue(claimActorReceiptSQL, cmd.Tenant, digest, cmd.Project, kind, cmd.RequestID).QueryRow(func(row pgx.Row) error {
+		var err error
+		agent, expiry, _, err = scanClaimActor(ctx, cmd.Project, row, &now, &found, &prior.Fingerprint,
+			&prior.CredentialFingerprint, &prior.Body, &prior.imported)
+		if err == nil && !expiry.After(now) {
+			err = claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+		}
+		return err
+	})
+
+	return withTaskBatchStart(ctx, p.pool, &authority, func(tx pgx.Tx) (*storage.TaskLease, error) {
+		if wrapTx != nil {
+			tx = wrapTx(tx)
+		}
+		query, err := json.Marshal(cmd)
+		if err != nil {
+			return nil, err
+		}
+		key := storage.CommandKey{Project: cmd.Project, Principal: agent, Kind: kind, RequestID: cmd.RequestID}
+		fingerprint := credentialDigest(string(query))
+		var receipt pgx.Batch
+		var lease *storage.TaskLease
+		if found {
+			lease, err = replayClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, now, prior)
+		} else {
+			lease, err = resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, expiry, false, false, &receipt)
+		}
+		if err != nil {
+			return nil, taskStatementError(err)
+		}
+		if err := commitTaskReceipt(ctx, tx, &receipt); err != nil {
+			return nil, err
+		}
+		return lease, nil
+	})
 }
 
 func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, key storage.CommandKey,

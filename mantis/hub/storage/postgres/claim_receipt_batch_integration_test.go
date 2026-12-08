@@ -88,10 +88,10 @@ func verifyClaimReceiptBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a,
 		key.Tenant, key.Project, taskID, requestID).Scan(&events, &receipts); err != nil || events != 1 || receipts != 1 {
 		t.Fatalf("claim and its replay committed %d events and %d receipts: %v", events, receipts, err)
 	}
-	if queries := tracer.count.Load(); queries != 4 {
-		t.Fatalf("keyed point claim used %d database operations, expected four including begin and commit", queries)
+	if queries := tracer.count.Load(); queries != 3 {
+		t.Fatalf("keyed point claim used %d database operations, expected three including begin and commit", queries)
 	}
-	t.Log("Waiting claim observed the committed receipt after the project lock and published one lease, event and receipt in four driver operations")
+	t.Log("Waiting claim observed the committed receipt after the project lock and published one lease, event and receipt in three driver operations")
 }
 
 func verifyKeyedPointClaimExpiry(t *testing.T, ctx context.Context, db *pgx.Conn, a, b *Schema, key storage.ProjectKey) {

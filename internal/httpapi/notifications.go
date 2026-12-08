@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -638,44 +639,58 @@ func (h *notificationHandlers) retry(c *gin.Context) {
 		return
 	}
 	// Only a Bot manager may resend to its configured recipient.
-	items, err := h.repo.NotificationDeliveries(projectID)
+	item, err := h.repo.NotificationDelivery(c.Param("deliveryId"))
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && item.ProjectID != projectID) {
+		c.JSON(404, gin.H{"error": "发送记录不存在"})
+		return
+	}
 	if err != nil {
 		respond(c, err)
 		return
 	}
-	for _, item := range items {
-		if item.ID == c.Param("deliveryId") {
-			bot, err := h.repo.NotificationBot(item.BotID)
-			if err != nil {
-				c.JSON(404, gin.H{"error": "机器人已删除"})
-				return
-			}
-			if !h.managed(c, bot) {
-				return
-			}
-			if c.Request.URL.Path == "/api/notification-deliveries/"+item.ID+"/confirm" {
-				actor := int64(0)
-				if user, ok := h.requestUser(c.Request, true); ok && user != nil {
-					actor = user.ID
-				}
-				err = h.repo.ConfirmNotificationReceived(projectID, item.ID, actor)
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					c.JSON(409, gin.H{"error": "只有送达结果未知的记录可以确认收到"})
-					return
-				}
-				respond(c, err)
-				return
-			}
-			err = h.repo.RetryNotification(projectID, item.ID)
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				c.JSON(409, gin.H{"error": "当前记录不可重试"})
-				return
-			}
-			respond(c, err)
+	bot, err := h.repo.NotificationBot(item.BotID)
+	if err != nil {
+		c.JSON(404, gin.H{"error": "机器人已删除"})
+		return
+	}
+	if !h.managed(c, bot) {
+		return
+	}
+	actor := int64(0)
+	if user, ok := h.requestUser(c.Request, true); ok && user != nil {
+		actor = user.ID
+	}
+	if strings.HasSuffix(c.FullPath(), "/confirm") {
+		err = h.repo.ConfirmNotificationReceived(projectID, item.ID, actor)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(409, gin.H{"error": "只有送达结果未知的记录可以确认收到"})
 			return
 		}
+		respond(c, err)
+		return
 	}
-	c.JSON(404, gin.H{"error": "发送记录不存在"})
+	requestID, keyed := c.GetQuery("requestId")
+	generation, fenced := c.GetQuery("expectedGeneration")
+	if keyed || fenced {
+		version, parseErr := strconv.ParseInt(generation, 10, 32)
+		if parseErr != nil || version < 0 || requestID == "" || len(requestID) > 128 || strings.TrimSpace(requestID) != requestID {
+			c.JSON(400, gin.H{"error": "请同时提供有效的 requestId 和 expectedGeneration"})
+			return
+		}
+		err = h.repo.RetryNotificationWithReceipt(c.Request.Context(), projectID, item.ID, actor, requestID, int(version))
+	} else {
+		err = h.repo.RetryNotification(projectID, item.ID)
+	}
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		c.JSON(409, gin.H{"error": "当前记录不可重试"})
+	case errors.Is(err, repo.ErrNotificationRetryConflict):
+		c.JSON(409, gin.H{"error": "该请求 ID 已用于其他重试参数", "code": "CONFLICT"})
+	case errors.Is(err, repo.ErrNotificationRetryUnknown):
+		c.JSON(503, gin.H{"error": "重试入队结果未知，请使用原请求 ID 重试", "code": "COMMIT_UNKNOWN"})
+	default:
+		respond(c, err)
+	}
 }
 
 func (h *notificationHandlers) preview(c *gin.Context) {

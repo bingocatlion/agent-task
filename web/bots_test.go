@@ -6,6 +6,46 @@ import (
 	"testing"
 )
 
+func TestBotRetryReusesRequestAfterDisconnect(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const calls=[];
+let sequence=0;
+const ctx={
+  state:{projectFilter:'fixture'},
+  crypto:{randomUUID:()=>String(++sequence)},
+  URLSearchParams,
+  toast(){},
+  api(path){
+    calls.push(new URL(path,'http://localhost').searchParams);
+    if(calls.length===1)throw new Error('response disconnected');
+  }
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('app/bots.js','utf8'),ctx);
+ctx.loadBots=async()=>{};
+vm.runInContext("botUI.deliveries=[{id:'delivery',deliveryGeneration:2}]",ctx);
+(async()=>{
+  await ctx.botRetryDelivery('delivery',{});
+  await ctx.botRetryDelivery('delivery',{});
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].get('requestId'),calls[1].get('requestId'));
+  assert.equal(calls[1].get('expectedGeneration'),'2');
+  vm.runInContext('botUI.deliveries[0].deliveryGeneration=3',ctx);
+  await ctx.botRetryDelivery('delivery',{});
+  assert.notEqual(calls[2].get('requestId'),calls[1].get('requestId'));
+  assert.equal(calls[2].get('expectedGeneration'),'3');
+})().catch(error=>{console.error(error);process.exitCode=1});
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("notification retry key: %v\n%s", err, out)
+	}
+}
+
 func TestDingTalkBotEnablesReceivingWithoutAConfiguredModel(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

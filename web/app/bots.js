@@ -528,13 +528,21 @@ async function botConfirmDelivery(id,button){
   const host=$('#botsContent');if(host&&item)botPatchDeliveryRow(host,item);
  }catch(e){toast(e.message,'err');button.disabled=false}
 }
+const botRetryRequests=new Map();
 async function botRetryDelivery(id,button){
+ const item=botUI.deliveries.find(d=>d.id===id),projectId=state.projectFilter;
+ if(!item||!projectId)return;
+ const expectedGeneration=item.deliveryGeneration??0;
+ const key=JSON.stringify([projectId,id,expectedGeneration]);
+ const requestId=botRetryRequests.get(key)||botNewKey();
+ botRetryRequests.set(key,requestId);
+ const query=new URLSearchParams({projectId,requestId,expectedGeneration});
  button.disabled=true;
  try{
-  await api(`/api/notification-deliveries/${encodeURIComponent(id)}/retry?projectId=${encodeURIComponent(state.projectFilter)}`,{method:'POST'});toast('已加入重试队列','ok');
-  const item=botUI.deliveries.find(d=>d.id===id);if(item){item.status='pending';item.lastError=''}
-  const host=$('#botsContent');if(host&&item)botPatchDeliveryRow(host,item);
-  botUI.watchCount=0;botWatchDeliveries();
+  await api(`/api/notification-deliveries/${encodeURIComponent(id)}/retry?${query}`,{method:'POST'});
+  botRetryRequests.delete(key);
+  toast('已加入重试队列','ok');
+  if(state.projectFilter===projectId){botUI.watchCount=0;await loadBots({silent:true})}
  }catch(e){toast(e.message,'err');button.disabled=false}
 }
 // Status changes patch the badge in place so its colour can transition instead of being replaced.

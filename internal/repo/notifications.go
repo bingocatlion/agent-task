@@ -542,21 +542,25 @@ func (r *NotificationsRepo) RetryNotification(projectID, id string) error {
 		if err != nil {
 			return err
 		}
-		result := tx.Model(&domain.NotificationDelivery{}).
-			Where("id = ? AND project_id = ? AND (content_source IS NULL OR content_source NOT IN ('invalid', 'purged')) AND status IN ?",
-				id, projectID, []string{"failed", "awaiting_authorization", "target_unavailable", "send_unknown"}).
-			Updates(map[string]any{
-				"status": "pending", "attempts": 0, "next_attempt_at": time.UnixMicro(nowUS).UTC(), "last_error": "",
-				"send_key": "", "delivery_generation": gorm.Expr("delivery_generation + 1"), "send_started_at_us": 0,
-			})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			return gorm.ErrRecordNotFound
-		}
-		return nil
+		return retryNotification(tx, projectID, id, time.UnixMicro(nowUS).UTC())
 	})
+}
+
+func retryNotification(tx *gorm.DB, projectID, id string, now time.Time) error {
+	result := tx.Model(&domain.NotificationDelivery{}).
+		Where("id = ? AND project_id = ? AND (content_source IS NULL OR content_source NOT IN ('invalid', 'purged')) AND status IN ?",
+			id, projectID, []string{"failed", "awaiting_authorization", "target_unavailable", "send_unknown"}).
+		Updates(map[string]any{
+			"status": "pending", "attempts": 0, "next_attempt_at": now, "last_error": "",
+			"send_key": "", "delivery_generation": gorm.Expr("delivery_generation + 1"), "send_started_at_us": 0,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 // enqueueRunNotifications shares the run write transaction and freezes rendered content.
@@ -1007,15 +1011,24 @@ func (r *NotificationsRepo) PurgeBotNotifications(ctx context.Context, now time.
 	}
 	if p.Record > 0 {
 		cut := now.Add(-p.Record)
-		ordinary := func() *gorm.DB {
-			return notificationsFinishedBefore(db, cut).Where("(source_type IS NULL OR source_type <> ?)", domain.NotificationSourceHub)
+		ordinary := func(session *gorm.DB) *gorm.DB {
+			return notificationsFinishedBefore(session, cut).Where("(source_type IS NULL OR source_type <> ?)", domain.NotificationSourceHub)
 		}
 		run.step(&out.Deliveries, func(limit int) ([]string, error) {
 			var ids []string
-			return ids, ordinary().Order("created_at").Limit(limit).Pluck("id", &ids).Error
+			return ids, ordinary(db).Order("created_at").Limit(limit).Pluck("id", &ids).Error
 		}, func(ids []string) (int64, error) {
-			res := ordinary().Where("id IN ?", ids).Delete(&domain.NotificationDelivery{})
-			return res.RowsAffected, res.Error
+			var deleted int64
+			err := db.Transaction(func(tx *gorm.DB) error {
+				res := ordinary(tx).Where("id IN ?", ids).Delete(&domain.NotificationDelivery{})
+				if res.Error != nil {
+					return res.Error
+				}
+				deleted = res.RowsAffected
+				remaining := tx.Model(&domain.NotificationDelivery{}).Select("id").Where("id IN ?", ids)
+				return tx.Where("delivery_id IN ? AND delivery_id NOT IN (?)", ids, remaining).Delete(&notificationRetryReceipt{}).Error
+			})
+			return deleted, err
 		})
 
 		// Keep the event receipt even if a Hub checkpoint is restored from

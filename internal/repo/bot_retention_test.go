@@ -54,6 +54,12 @@ func retentionCase(t *testing.T, s *Store, suffix string) {
 	if err := s.DB.Model(&domain.NotificationDelivery{}).Where("id = ?", id("d-retried")).UpdateColumn("next_attempt_at", now.Add(-day)).Error; err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"d-old", "d-retried"} {
+		receipt := notificationRetryReceipt{ID: id(name + "-retry"), DeliveryID: id(name), ActorID: 1, CreatedAt: now.Add(-day)}
+		if err := s.DB.Create(&receipt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	draft := func(name, status string, age time.Duration) {
 		at := now.Add(-age)
@@ -142,6 +148,12 @@ func retentionCase(t *testing.T, s *Store, suffix string) {
 	}
 	if _, ok := dget("d-old"); ok {
 		t.Fatal("old delivery kept")
+	}
+	for name, want := range map[string]int64{"d-old": 0, "d-retried": 1} {
+		var count int64
+		if err := s.DB.Model(&notificationRetryReceipt{}).Where("delivery_id = ?", id(name)).Count(&count).Error; err != nil || count != want {
+			t.Fatalf("%s retry receipt count = %d, want %d: %v", name, count, want, err)
+		}
 	}
 	for _, name := range []string{"d-unknown", "d-pending", "d-retried"} {
 		if d, ok := dget(name); !ok || d.Content == "" {

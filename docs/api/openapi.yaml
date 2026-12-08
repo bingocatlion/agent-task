@@ -4414,16 +4414,20 @@ paths:
   /api/notification-deliveries/{deliveryId}/retry:
     post:
       summary: Send a failed, unauthorized, unavailable-target or send_unknown delivery again
-      description: Starts a new delivery generation with a new send key. Deliveries with invalid or purged content are refused.
+      description: Starts a new delivery generation with a new send key. Supply both requestId and expectedGeneration to replay the accepted retry without changing a later delivery generation. Deliveries with invalid or purged content are refused for new retries.
       operationId: retryNotificationDelivery
       parameters:
         - {name: deliveryId, in: path, required: true, schema: {type: string}}
         - {name: projectId, in: query, required: true, schema: {type: string}}
+        - {name: requestId, in: query, schema: {type: string, maxLength: 128}}
+        - {name: expectedGeneration, in: query, schema: {type: integer, minimum: 0}}
       responses:
         "200":
-          description: Delivery back in `pending`
+          description: Retry accepted or the original acceptance replayed
         "409":
-          description: The delivery cannot be retried
+          description: The delivery cannot be retried, the generation changed, or the request ID was reused with different parameters
+        "503":
+          description: Commit result unknown. Retry with the same request ID and generation.
   /api/notification-deliveries/{deliveryId}/confirm:
     post:
       summary: Mark a send_unknown notification as received

@@ -169,6 +169,26 @@ func TestNotificationDeliveryRetryBranches(t *testing.T) {
 	if rec := cvBRequest(t, f, http.MethodPost, "/api/notification-deliveries/"+delivery.ID+"/retry?projectId="+projectID, nil, true); rec.Code != 409 {
 		t.Errorf("second retry = %d: %s", rec.Code, rec.Body.String())
 	}
+	if err := f.s.DB.Model(&delivery).Update("status", "failed").Error; err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/notification-deliveries/" + delivery.ID + "/retry?projectId=" + projectID + "&requestId=retry-once"
+	if rec := cvBRequest(t, f, http.MethodPost, path+"&expectedGeneration=1", nil, true); rec.Code != 200 {
+		t.Fatalf("keyed retry = %d: %s", rec.Code, rec.Body.String())
+	}
+	// The next attempt has already failed when the caller retries a lost response.
+	if err := f.s.DB.Model(&delivery).Update("status", "failed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if rec := cvBRequest(t, f, http.MethodPost, path+"&expectedGeneration=1", nil, true); rec.Code != 200 {
+		t.Fatalf("keyed replay = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := cvBRequest(t, f, http.MethodPost, path+"&expectedGeneration=2", nil, true); rec.Code != 409 {
+		t.Fatalf("reused key with a new generation = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got, err := f.s.NotificationDelivery(delivery.ID); err != nil || got.DeliveryGeneration != 2 || got.Status != "failed" {
+		t.Fatalf("previous retry touched the next generation: %#v, %v", got, err)
+	}
 }
 
 func cvBJSONReaderRound2(t *testing.T, body any) *bytes.Reader {

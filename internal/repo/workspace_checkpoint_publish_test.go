@@ -65,13 +65,15 @@ func checkpointPublishCommitError(t *testing.T, store *Store) {
 				t.Fatal(err)
 			}
 
-			pool := &checkpointCommitFaultPool{DB: db, committed: committed, inject: true}
+			pool := &commitReplyFaultPool{DB: db, committed: committed, inject: true, matches: func(query string) bool {
+				return strings.HasPrefix(query, "UPDATE") && strings.Contains(query, "run_workspace_checkpoints") && strings.Contains(query, "archive_id")
+			}}
 			oldStatementPool, oldConfigPool := store.DB.Statement.ConnPool, store.DB.Config.ConnPool
 			store.DB.Statement.ConnPool, store.DB.Config.ConnPool = pool, pool
 			defer func() {
 				store.DB.Statement.ConnPool, store.DB.Config.ConnPool = oldStatementPool, oldConfigPool
 			}()
-			if err := store.SaveWorkspaceCheckpointStream(runID, token, now, bytes.NewReader(newArchive)); !errors.Is(err, errCheckpointCommitReply) || pool.inject {
+			if err := store.SaveWorkspaceCheckpointStream(runID, token, now, bytes.NewReader(newArchive)); !errors.Is(err, errInjectedCommitReply) || pool.inject {
 				t.Fatalf("publish commit fault did not fire: %v", err)
 			}
 			want := oldArchive
@@ -92,38 +94,39 @@ func checkpointPublishCommitError(t *testing.T, store *Store) {
 	}
 }
 
-var errCheckpointCommitReply = errors.New("workspace checkpoint commit reply lost")
+var errInjectedCommitReply = errors.New("database commit reply lost")
 
-type checkpointCommitFaultPool struct {
+type commitReplyFaultPool struct {
 	*sql.DB
 	committed bool
 	inject    bool
+	matches   func(string) bool
 }
 
-func (p *checkpointCommitFaultPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+func (p *commitReplyFaultPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
 	tx, err := p.DB.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	return &checkpointCommitFaultTx{Tx: tx, pool: p}, nil
+	return &commitReplyFaultTx{Tx: tx, pool: p}, nil
 }
 
-type checkpointCommitFaultTx struct {
+type commitReplyFaultTx struct {
 	*sql.Tx
-	pool    *checkpointCommitFaultPool
-	publish bool
+	pool    *commitReplyFaultPool
+	matched bool
 }
 
-func (tx *checkpointCommitFaultTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+func (tx *commitReplyFaultTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	result, err := tx.Tx.ExecContext(ctx, query, args...)
-	if err == nil && strings.HasPrefix(query, "UPDATE") && strings.Contains(query, "run_workspace_checkpoints") && strings.Contains(query, "archive_id") {
-		tx.publish = true
+	if err == nil && tx.pool.matches(query) {
+		tx.matched = true
 	}
 	return result, err
 }
 
-func (tx *checkpointCommitFaultTx) Commit() error {
-	if !tx.publish || !tx.pool.inject {
+func (tx *commitReplyFaultTx) Commit() error {
+	if !tx.matched || !tx.pool.inject {
 		return tx.Tx.Commit()
 	}
 	tx.pool.inject = false
@@ -134,5 +137,5 @@ func (tx *checkpointCommitFaultTx) Commit() error {
 	if err := finish(); err != nil {
 		return err
 	}
-	return errCheckpointCommitReply
+	return errInjectedCommitReply
 }

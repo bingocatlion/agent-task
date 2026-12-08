@@ -183,6 +183,17 @@ func (f *fakeCDPTransport) close() error {
 	return nil
 }
 
+func TestBrowserNavigationReportsDevToolsFailure(t *testing.T) {
+	transport := newFakeCDPTransport()
+	transport.results = map[string]string{"Page.navigate": `{"frameId":"frame","errorText":"net::ERR_CONNECTION_REFUSED"}`}
+	view := &browserView{session: "page-1"}
+	view.client = newCDPClient(transport, view.onEvent)
+	defer view.client.close()
+	if err := view.navigate(t.Context(), "http://127.0.0.1:1/"); err == nil || !strings.Contains(err.Error(), "ERR_CONNECTION_REFUSED") {
+		t.Fatalf("navigate error = %v", err)
+	}
+}
+
 func TestBrowserViewInputMapsToCDP(t *testing.T) {
 	transport := newFakeCDPTransport()
 	view := &browserView{targets: map[string]*browserTarget{}, changed: make(chan struct{}), session: "page-1", active: "t1", width: 1000, height: 500}

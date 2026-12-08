@@ -660,13 +660,17 @@ func sortBrowserTabs(tabs []domain.BrowserTab, targets map[string]*browserTarget
 }
 
 func (v *browserView) pageCall(ctx context.Context, method string, params any) error {
+	return v.pageCallResult(ctx, method, params, nil)
+}
+
+func (v *browserView) pageCallResult(ctx context.Context, method string, params, result any) error {
 	v.mu.Lock()
 	session := v.session
 	v.mu.Unlock()
 	if session == "" {
 		return errors.New("没有可操作的标签页")
 	}
-	return v.client.call(ctx, session, method, params, nil)
+	return v.client.call(ctx, session, method, params, result)
 }
 
 func (v *browserView) navigate(ctx context.Context, raw string) error {
@@ -683,7 +687,16 @@ func (v *browserView) navigate(ctx context.Context, raw string) error {
 			target = "https://" + target
 		}
 	}
-	return v.pageCall(ctx, "Page.navigate", map[string]any{"url": target})
+	var result struct {
+		ErrorText string `json:"errorText"`
+	}
+	if err := v.pageCallResult(ctx, "Page.navigate", map[string]any{"url": target}, &result); err != nil {
+		return err
+	}
+	if result.ErrorText != "" {
+		return fmt.Errorf("导航失败：%s", result.ErrorText)
+	}
+	return nil
 }
 
 type cdpHistory struct {

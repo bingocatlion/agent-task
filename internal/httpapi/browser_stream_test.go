@@ -15,6 +15,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -38,7 +39,10 @@ func TestBrowserStreamPushesFramesAndRunsCommands(t *testing.T) {
 	a.deps.engine = en
 	h := &browserHandlers{deps: a.deps}
 	r, _ := a.repo.RunState("shared-run")
-	r.ID, r.Status, r.Nodes, r.WorkspaceCleanedAt = "stream-run-"+t.Name(), "succeeded", map[string]*domain.NodeRun{}, time.Time{}
+	r.ID = fmt.Sprintf("stream-run-%d", time.Now().UnixNano())
+	r.Status, r.Nodes, r.WorkspaceCleanedAt = "succeeded", map[string]*domain.NodeRun{}, time.Time{}
+	// The real browser needs to reach the page bound to the test host's loopback.
+	r.WorkflowSnapshot.SandboxProfileID = repo.TestNativeSandboxID
 	if err := a.repo.PutRun(r); err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +55,9 @@ func TestBrowserStreamPushesFramesAndRunsCommands(t *testing.T) {
 		}
 	}()
 	router := gin.New()
-	var viewer domain.User
+	viewers := map[string]domain.User{fmt.Sprint(owner.ID): owner, fmt.Sprint(outsider.ID): outsider}
 	router.GET("/runs/:id/browser/stream", func(c *gin.Context) {
+		viewer := viewers[c.Query("viewer")]
 		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), requestUserContextKey{}, domainUserToAuth(viewer)))
 		h.stream(c)
 	})
@@ -60,8 +65,8 @@ func TestBrowserStreamPushesFramesAndRunsCommands(t *testing.T) {
 	defer server.Close()
 	dial := func(u domain.User) *websocket.Conn {
 		t.Helper()
-		viewer = u
-		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/runs/"+r.ID+"/browser/stream", nil)
+		url := fmt.Sprintf("ws%s/runs/%s/browser/stream?viewer=%d", strings.TrimPrefix(server.URL, "http"), r.ID, u.ID)
+		ws, _, err := websocket.DefaultDialer.Dial(url, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,8 +99,10 @@ func TestBrowserStreamPushesFramesAndRunsCommands(t *testing.T) {
 	}
 	idle.Close()
 
-	if _, opErr := h.dispatch(context.Background(), r, domain.BrowserRequest{Operation: "navigate", URL: page.URL + "/first", Ensure: true}); opErr != "" {
-		t.Fatal(opErr)
+	payload, opErr := h.dispatch(context.Background(), r, domain.BrowserRequest{Operation: "navigate", URL: page.URL + "/first", Ensure: true})
+	var initial domain.BrowserState
+	if err := json.Unmarshal(payload, &initial); err != nil || opErr != "" || !initial.Available || initial.Kind != "local" {
+		t.Fatalf("start and navigate: kind=%q available=%t reason=%q operation=%q decode=%v", initial.Kind, initial.Available, initial.Reason, opErr, err)
 	}
 	ws := dial(owner)
 	defer ws.Close()
@@ -148,5 +155,12 @@ func TestBrowserStreamPushesFramesAndRunsCommands(t *testing.T) {
 	}
 	if msg, _ := next(watcher, func(m *browserStreamMessage) bool { return m.Type == "error" }); !strings.Contains(msg.Error, "无权") {
 		t.Fatalf("outsider control: %+v", msg)
+	}
+	page.Close()
+	if err := ws.WriteJSON(domain.BrowserRequest{Operation: "navigate", URL: page.URL + "/unavailable"}); err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := next(ws, func(m *browserStreamMessage) bool { return m.Type == "error" }); !strings.Contains(msg.Error, "ERR_CONNECTION_REFUSED") {
+		t.Fatalf("navigation error: %+v", msg)
 	}
 }

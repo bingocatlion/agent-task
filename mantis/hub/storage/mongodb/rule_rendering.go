@@ -22,7 +22,7 @@ func (s *Store) ReadRuntimeRuleRendering(ctx context.Context, key storage.Projec
 		return empty, fault("VALIDATION", "Supply a project, optional repository and task, and supported rule target.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (storage.RuntimeRuleRendering, error) {
+	return runReadSnapshot(ctx, s.db.Client(), func(ctx context.Context) (storage.RuntimeRuleRendering, error) {
 		actor, project, err := s.readAuthorizedProject(ctx, key, token)
 		if err != nil {
 			return empty, err

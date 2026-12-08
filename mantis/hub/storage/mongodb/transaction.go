@@ -40,6 +40,30 @@ func runSingleTransaction[T any](ctx context.Context, client *mongo.Client, requ
 	return executeTransaction(ctx, client, requestID, false, false, apply, nil)
 }
 
+type mongoSnapshotRead struct{}
+
+// runReadSnapshot pins a majority-committed timestamp outside a transaction.
+// Its callback must only read from the database.
+func runReadSnapshot[T any](ctx context.Context, client *mongo.Client, read func(context.Context) (T, error)) (T, error) {
+	var zero T
+	ctx, cancel := context.WithTimeout(ctx, taskTransactionTimeout)
+	defer cancel()
+	session, err := client.StartSession(options.Session().SetSnapshot(true))
+	if err != nil {
+		return zero, errors.New("could not start the MongoDB read snapshot")
+	}
+	defer session.EndSession(ctx)
+	snapshot := context.WithValue(mongo.NewSessionContext(ctx, session), mongoSnapshotRead{}, true)
+	out, err := read(snapshot)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return zero, publicTransactionError(ctx, err)
+	}
+	return out, nil
+}
+
 // runReceiptSnapshot closes a read-only receipt check without a commit request.
 func runReceiptSnapshot[T any](ctx context.Context, client *mongo.Client, read func(context.Context) (T, error)) (T, error) {
 	ctx = context.WithValue(ctx, mongoReceiptRecovery{}, true)

@@ -21,7 +21,7 @@ func TestMongoTeamRuntimeServesAuthenticatedRuleManagement(t *testing.T) {
 	replies := []bson.D{
 		reflectMongoValue(bson.M{"bootstrap_digest": digestCredential(token)}), ok, ok,
 		findTasksReply(credentialCollection, bson.M{"actor": "owner", "channel": "both"}),
-		findTasksReply(agentCollection, bson.M{"owner": true}), ok,
+		findTasksReply(agentCollection, bson.M{"owner": true}),
 	}
 	replies = append(replies, ownerReviewFence()[:2]...)
 	replies = append(replies, findTasksReply(projectCollection, projectState{ID: p}),

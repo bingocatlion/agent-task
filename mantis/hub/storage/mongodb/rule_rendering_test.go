@@ -39,20 +39,20 @@ func TestMongoRuleRenderingOrdersClientOverrideAndTaskLabelLayers(t *testing.T) 
 		Value: storage.RuleOverride{Version: 1, RuleOverrideInput: storage.RuleOverrideInput{Project: p.Project, RepositoryID: scope.RepositoryID,
 			LogicalPath: overrideID.Path, Target: overrideID.Target, MergeMode: "remove", Template: &template}}}
 	project := projectState{ID: p, RuleVars: &ruleVariableState{Raw: `{"mode":"project"}`, Name: "Review", Revision: 1}}
-	prefix := append(ruleCatalogReader(p)[:3:3], findTasksReply(projectCollection, project), findTasksReply(taskCollection, task),
+	prefix := append(runtimeReadReplies("", "both")[:3:3], findTasksReply(projectCollection, project), findTasksReply(taskCollection, task),
 		findTasksReply(planCollection, planBinding{RepositoryID: repo.ID.Repo, SourceSHA256: strings.Repeat("d", 64)}),
 		findTasksReply(repositoryCollection, repo))
 	replies := append(slices.Clone(prefix), findTasksReply(repositoryRefPolicyCollection, policy), findTasksReply(repositoryBranchCollection, inventory),
 		findTasksReply(legacyRuleBindingCollection), findTasksReply(ruleSetBindingCollection), findTasksReply(ruleSetCollection, set),
 		findTasksReply(ruleReleaseCollection, receipt), findTasksReply(ruleReleaseFileCollection, ref(plain), ref(label), ref(client)),
 		findTasksReply(ruleFileCollection, plain), findTasksReply(ruleFileCollection, label), findTasksReply(ruleFileCollection, client),
-		findTasksReply(ruleOverrideCollection, override), mongoWriteAccepted())
+		findTasksReply(ruleOverrideCollection, override))
 	store, seen := mockTaskStore(t, replies...)
 	got, err := store.ReadRuntimeRuleRendering(t.Context(), claimProject, "fixture-worker", "", task.ID.Task, "codex")
 	if err != nil || len(got.Blocks) != 4 || got.Blocks[0].File.Target != "all" || got.Blocks[1].File.Target != "codex" ||
 		got.Blocks[2].Layer != 3 || got.Blocks[2].File.MergeMode != "remove" || len(got.Blocks[3].File.AppliesToLabels) != 1 ||
 		got.DefaultBranch != "" || got.Variables.Name != "Review" || got.Variables.Variables["mode"] != "project" ||
-		len(*seen) != len(replies) || (*seen)[18].CommandName != "commitTransaction" {
+		len(*seen) != len(replies) || (*seen)[17].CommandName != "find" {
 		t.Fatalf("wrong rules for task and repository: %+v (%v), commands %d", got, err, len(*seen))
 	}
 	if got.Blocks[0].Defaults != receipt.Defaults || got.Blocks[0].Selection.Release != receipt.ID.Release ||
@@ -60,10 +60,10 @@ func TestMongoRuleRenderingOrdersClientOverrideAndTaskLabelLayers(t *testing.T) 
 		t.Fatal("rendering discarded frozen variables or source metadata")
 	}
 	t.Run("explicit unrelated repository cannot replace the task source", func(t *testing.T) {
-		peer, seen := mockTaskStore(t, append(slices.Clone(prefix), mongoWriteAccepted())...)
+		peer, seen := mockTaskStore(t, slices.Clone(prefix)...)
 		got, err := peer.ReadRuntimeRuleRendering(t.Context(), claimProject, "fixture-worker", "unrelated", task.ID.Task, "codex")
 		assertClaimFault(t, err, "VALIDATION")
-		if len(got.Blocks) != 0 || len(*seen) != 8 || (*seen)[7].CommandName != "abortTransaction" {
+		if len(got.Blocks) != 0 || len(*seen) != 7 || (*seen)[6].CommandName != "find" {
 			t.Fatal("unrelated repository fetched rule contents")
 		}
 	})
@@ -79,29 +79,29 @@ func TestMongoRuleRenderingOrdersClientOverrideAndTaskLabelLayers(t *testing.T) 
 		peer, seen := mockTaskStore(t, replies...)
 		got, err := peer.ReadRuntimeRuleRendering(t.Context(), claimProject, "fixture-worker", "", other.ID.Task, "claude")
 		if err != nil || got.DefaultBranch != "main" || len(got.Blocks) != 1 || got.Blocks[0].File.Target != "all" ||
-			len(*seen) != len(replies) || (*seen)[18].CommandName != "commitTransaction" {
+			len(*seen) != len(replies) || (*seen)[17].CommandName != "find" {
 			t.Fatalf("wrong rules or branch for a changed target: %+v (%v)", got, err)
 		}
 	})
 	t.Run("repository rule from another project fails the whole read", func(t *testing.T) {
 		foreign := override
 		foreign.ID.Scope.Tenant = "foreign"
-		replies := append(slices.Clone(replies[:17]), findTasksReply(ruleOverrideCollection, foreign), mongoWriteAccepted())
+		replies := append(slices.Clone(replies[:17]), findTasksReply(ruleOverrideCollection, foreign))
 		peer, seen := mockTaskStore(t, replies...)
 		got, err := peer.ReadRuntimeRuleRendering(t.Context(), claimProject, "fixture-worker", "", task.ID.Task, "codex")
 		if err == nil || got.Blocks != nil || got.DefaultBranch != "" || len(*seen) != len(replies) ||
-			(*seen)[18].CommandName != "abortTransaction" {
+			(*seen)[17].CommandName != "find" {
 			t.Fatal("invalid scope returned partial rule inputs")
 		}
 	})
 	t.Run("failed snapshot stages never expose partial rules", func(t *testing.T) {
 		fail := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 2}}
 		for _, i := range []int{3, 4, 5, 7, 8, 9, 10, 12, 13, 17} {
-			replies := append(slices.Clone(replies[:i]), fail, mongoWriteAccepted())
+			replies := append(slices.Clone(replies[:i]), fail)
 			peer, seen := mockTaskStore(t, replies...)
 			got, err := peer.ReadRuntimeRuleRendering(t.Context(), claimProject, "fixture-worker", "", task.ID.Task, "codex")
 			if err == nil || got.Blocks != nil || got.Variables.Project != "" || len(*seen) != len(replies) ||
-				(*seen)[len(*seen)-1].CommandName != "abortTransaction" {
+				(*seen)[len(*seen)-1].CommandName != "find" {
 				t.Fatalf("failed storage operation %d exposed data: %+v (%v)", i, got, err)
 			}
 		}
@@ -110,23 +110,22 @@ func TestMongoRuleRenderingOrdersClientOverrideAndTaskLabelLayers(t *testing.T) 
 
 func TestMongoRuleRenderingProjectOnlyAndUnboundRepository(t *testing.T) {
 	p, scope, _, _, _ := ruleCatalogFixture()
-	ok := mongoWriteAccepted()
 	t.Run("project only renders defaults without repository access", func(t *testing.T) {
-		replies := append(ruleCatalogReader(p), findTasksReply(legacyRuleBindingCollection),
-			findTasksReply(ruleSetBindingCollection), findTasksReply(ruleSetCollection), findTasksReply(ruleOverrideCollection), ok)
+		replies := append(runtimeReadReplies("", "both"), findTasksReply(legacyRuleBindingCollection),
+			findTasksReply(ruleSetBindingCollection), findTasksReply(ruleSetCollection), findTasksReply(ruleOverrideCollection))
 		peer, seen := mockTaskStore(t, replies...)
 		got, err := peer.ReadRuntimeRuleRendering(t.Context(), claimProject, "fixture-worker", "", "", "cursor")
 		if err != nil || len(got.Blocks) != 0 || got.DefaultBranch != "" || got.Variables.Name != p.Project ||
-			len(*seen) != len(replies) || (*seen)[8].CommandName != "commitTransaction" {
+			len(*seen) != len(replies) || (*seen)[7].CommandName != "find" {
 			t.Fatalf("failed to render project without a repository: %+v (%v)", got, err)
 		}
 	})
 	t.Run("unbound repository cannot render", func(t *testing.T) {
-		replies := append(ruleCatalogReader(p), findTasksReply(repositoryCollection), ok)
+		replies := append(runtimeReadReplies("", "both"), findTasksReply(repositoryCollection))
 		peer, seen := mockTaskStore(t, replies...)
 		_, err := peer.ReadRuntimeRuleRendering(t.Context(), claimProject, "fixture-worker", scope.RepositoryID, "", "codex")
 		assertClaimFault(t, err, "NOT_FOUND")
-		if len(*seen) != len(replies) || (*seen)[5].CommandName != "abortTransaction" {
+		if len(*seen) != len(replies) || (*seen)[4].CommandName != "find" {
 			t.Fatal("unbound repository reached rule rendering")
 		}
 	})

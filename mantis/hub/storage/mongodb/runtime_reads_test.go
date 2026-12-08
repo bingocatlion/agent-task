@@ -32,11 +32,14 @@ func TestMongoRuntimeAuthenticationPreservesScopedChannelAndTaskBoundary(t *test
 	const policy = `[{"resource":"task","resource_id":"task-a","action":"read","channel":"mcp"}]`
 	base := runtimeReadReplies(policy, "mcp")
 	ok := mongoWriteAccepted()
-	store, commands := mockTaskStore(t, append(base[:3:3], ok)...)
+	store, commands := mockTaskStore(t, base[:3]...)
 	identity, err := store.AuthenticateRuntime(ctx, claimProject.Tenant, bearer)
 	if err != nil || identity.ID != "agent" || identity.Scope != "write" || identity.Project != claimProject.Project ||
 		identity.CredentialPolicy != policy {
 		t.Fatalf("transport failed to resolve the scoped bearer: %+v (%v)", identity, err)
+	}
+	if len(*commands) != 3 {
+		t.Fatalf("authentication should only read the credential, identity and grant, got %d commands", len(*commands))
 	}
 	match := (*commands)[0].Command.Lookup("filter").Document()
 	key := match.Lookup("_id").Document()
@@ -45,10 +48,10 @@ func TestMongoRuntimeAuthenticationPreservesScopedChannelAndTaskBoundary(t *test
 		(*commands)[2].Command.Lookup("find").StringValue() != grantCollection {
 		t.Fatal("authentication did not use tenant-scoped read-only authority without exposing the bearer")
 	}
-	store, commands = mockTaskStore(t, base[0], ok)
+	store, commands = mockTaskStore(t, base[0])
 	_, err = store.AuthenticateRuntime(storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelREST), claimProject.Tenant, bearer)
 	assertClaimFault(t, err, "FORBIDDEN")
-	if (*commands)[1].CommandName != "abortTransaction" {
+	if len(*commands) != 1 {
 		t.Fatal("wrong channel advanced to identity lookup")
 	}
 	fences := runtimeProjectReadReplies(policy, "mcp")
@@ -68,10 +71,10 @@ func TestMongoRuntimeAuthenticationPreservesScopedChannelAndTaskBoundary(t *test
 	taskContext := storage.WithTaskCredentialOperation(ctx, claimProject.Project, row.ID.Task, storage.CredentialTaskRead)
 	_, err = store.SnapshotRuntimeProject(taskContext, claimProject, bearer)
 	assertClaimFault(t, err, "FORBIDDEN")
-	store, commands = mockTaskStore(t, append(base[:2:2], findTasksReply(grantCollection), ok)...)
+	store, commands = mockTaskStore(t, append(base[:2:2], findTasksReply(grantCollection))...)
 	_, err = store.AuthenticateRuntime(ctx, claimProject.Tenant, bearer)
 	assertClaimFault(t, err, "UNAUTHORIZED")
-	if (*commands)[3].CommandName != "abortTransaction" {
+	if len(*commands) != 3 {
 		t.Fatal("inactive grant reached a committed identity")
 	}
 }

@@ -221,7 +221,8 @@ func readingMongoReceipt(ctx context.Context) bool {
 
 func (s *Store) readOnlyTransaction(ctx context.Context) bool {
 	admitted, _ := ctx.Value(mongoMutationEntered{}).(bool)
-	return readingMongoReceipt(ctx) || (s.writeAdmission && !admitted)
+	snapshot, _ := ctx.Value(mongoSnapshotRead{}).(bool)
+	return snapshot || readingMongoReceipt(ctx) || (s.writeAdmission && !admitted)
 }
 
 func guardedTenantWrite[T any](s *Store, lane mongoWriteLaneID, apply func(context.Context) (T, error)) func(context.Context) (T, error) {

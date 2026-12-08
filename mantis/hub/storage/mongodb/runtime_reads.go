@@ -20,7 +20,7 @@ func (s *Store) AuthenticateRuntime(ctx context.Context, tenant, credential stri
 	if !identifier.MatchString(tenant) {
 		return storage.RuntimeActor{}, fault("VALIDATION", "Supply a valid tenant.")
 	}
-	return runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (storage.RuntimeActor, error) {
+	return runReadSnapshot(ctx, s.db.Client(), func(ctx context.Context) (storage.RuntimeActor, error) {
 		return lookupRuntimeActor(ctx, tenant, "", credential, s.readAuthority, true)
 	})
 }

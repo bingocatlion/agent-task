@@ -75,6 +75,9 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		})
 	}
 
+	t.Run("authentication holds one committed snapshot across a grant downgrade", func(t *testing.T) {
+		verifyMongoAuthenticationSnapshot(t, uri, writer, reader)
+	})
 	t.Run("quiet heartbeat commits beside project writes and stops at tenant freeze", func(t *testing.T) {
 		verifyMongoQuietHeartbeatAdmission(t, writer, reader)
 	})

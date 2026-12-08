@@ -78,13 +78,7 @@ const runtimeLegacyRuleBindings = ` FROM mantis.rule_bindings b
 		(SELECT MAX(x.version) FROM mantis.rules x WHERE x.tenant_id=b.tenant_id AND x.slug=b.slug))
 	WHERE b.tenant_id=$1 AND b.project_id=$2 ORDER BY b.position,r.slug COLLATE "C"`
 
-func readRuntimeLegacyRules(ctx context.Context, tx pgx.Tx, key storage.ProjectKey) ([]storage.Rule, error) {
-	rows, err := tx.Query(ctx, `SELECT r.slug,r.version,r.body,r.author,r.created_at`+runtimeLegacyRuleBindings, key.Tenant, key.Project)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, readRuntimeLegacyRuleRow)
-}
+const runtimeLegacyRulesSQL = `SELECT r.slug,r.version,r.body,r.author,r.created_at` + runtimeLegacyRuleBindings
 
 func readRuntimeLegacyRuleRow(row pgx.CollectableRow) (storage.Rule, error) {
 	var rule storage.Rule

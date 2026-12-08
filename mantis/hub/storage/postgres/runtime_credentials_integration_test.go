@@ -5,7 +5,9 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -85,14 +87,69 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		}
 	})
 
-	t.Run("rule rendering reads the project and expiry clock together", func(t *testing.T) {
-		before := tracer.count.Load()
-		view, err := traced.ReadRuntimeRuleRendering(ctx, key, bearer, "", "revocation-race-task", "codex")
-		if err != nil || view.Variables.Project != key.Project {
-			t.Fatalf("could not render the authorized rules: %+v (%v)", view.Variables, err)
+	t.Run("rule rendering batches inputs after checking project expiry", func(t *testing.T) {
+		assertRender := func(wantOperations int) storage.RuntimeRuleRendering {
+			t.Helper()
+			before := tracer.count.Load()
+			view, err := traced.ReadRuntimeRuleRendering(ctx, key, bearer, "", "revocation-race-task", "codex")
+			if err != nil || view.Variables.Project != key.Project {
+				t.Fatalf("could not render the authorized rules: %+v (%v)", view.Variables, err)
+			}
+			if operations := tracer.count.Load() - before; operations != int64(wantOperations) {
+				t.Errorf("rule rendering dispatched %d driver operations, want %d", operations, wantOperations)
+			}
+			return view
 		}
-		if operations := tracer.count.Load() - before; operations != 11 {
-			t.Fatalf("rule rendering dispatched %d driver operations, want 11", operations)
+		assertRender(8)
+
+		if _, err := db.Exec(ctx, `UPDATE mantis.tasks SET labels=ARRAY['fixture']
+			WHERE tenant_id=$1 AND project_id=$2 AND id='revocation-race-task'`, key.Tenant, key.Project); err != nil {
+			t.Fatal(err)
+		}
+		zero := 0
+		for _, slug := range []string{"batch-global-a", "batch-global-b"} {
+			if _, err := a.CreateRuntimeRuleSet(ctx, key.Tenant, owner, storage.RuleSetInput{Slug: slug, Name: slug, Global: true}, "{}"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.WriteRuntimeRuleFile(ctx, key.Tenant, owner, storage.RuleFileInput{
+				RuleSet: slug, LogicalPath: "policy.md", Target: "all", Body: slug, ExpectedVersion: &zero,
+			}, "[]", false); err != nil {
+				t.Fatal(err)
+			}
+			if slug == "batch-global-b" {
+				if _, err := a.WriteRuntimeRuleFile(ctx, key.Tenant, owner, storage.RuleFileInput{
+					RuleSet: slug, LogicalPath: "tagged.md", Target: "codex", Body: "label-specific",
+					ExpectedVersion: &zero, AppliesToLabels: []string{"fixture"},
+				}, `["fixture"]`, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := a.ReleaseRuntimeRuleSet(ctx, key.Tenant, owner, storage.RuleSetReleaseInput{
+				RuleSet: slug, ExpectedRelease: &zero, RequestID: "release-" + slug,
+				DefaultVars: map[string]any{"fixture": "published"},
+			}, `{"fixture":"published"}`, credentialDigest(slug)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := a.WriteRuntimeRuleOverride(ctx, key, owner, storage.RuleOverrideInput{
+			Project: key.Project, LogicalPath: "policy.md", Target: "all", Body: "project override", ExpectedVersion: &zero,
+		}, false); err != nil {
+			t.Fatal(err)
+		}
+		view := assertRender(9)
+		var bodies []string
+		for _, block := range view.Blocks {
+			bodies = append(bodies, block.File.Body)
+			if block.Layer != 3 {
+				var defaults map[string]string
+				if err := json.Unmarshal([]byte(block.Defaults), &defaults); err != nil ||
+					block.Selection.Release != 1 || block.Layer != 0 || defaults["fixture"] != "published" {
+					t.Fatalf("lost selected release, layer or defaults: %+v (%v)", block, err)
+				}
+			}
+		}
+		if !slices.Equal(bodies, []string{"batch-global-a", "batch-global-b", "project override", "label-specific"}) {
+			t.Fatalf("published rules, override and label blocks are missing or out of order: %v", bodies)
 		}
 	})
 

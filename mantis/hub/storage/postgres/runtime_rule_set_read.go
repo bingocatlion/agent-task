@@ -47,7 +47,7 @@ func authorizeRuntimeRuleScope(ctx context.Context, tx pgx.Tx, tenant, token str
 	return actor, requireRuntimeRuleRepository(ctx, tx, key, scope.RepositoryID)
 }
 
-func readRuntimeRuleSelections(ctx context.Context, tx pgx.Tx, tenant string, scope storage.RuleSetScope, slug string) ([]runtimeRuleSelection, error) {
+func runtimeRuleSelectionQuery(tenant string, scope storage.RuleSetScope, slug string) (string, []any) {
 	const latest = `(SELECT MAX(r.release) FROM mantis.rule_set_releases r WHERE r.tenant_id=s.tenant_id AND r.slug=s.slug)`
 	query := `SELECT s.slug,s.name,'',s.is_global,0,COALESCE(` + latest + `,0),0
 		FROM mantis.rule_sets s WHERE s.tenant_id=$1 AND ($2='' OR s.slug=$2) ORDER BY s.slug COLLATE "C"`
@@ -70,10 +70,19 @@ func readRuntimeRuleSelections(ctx context.Context, tx pgx.Tx, tenant string, sc
 			WHERE release IS NOT NULL ORDER BY layer,priority,slug COLLATE "C"`
 		args = []any{tenant, scope.Project, scope.RepositoryID, slug}
 	}
+	return query, args
+}
+
+func readRuntimeRuleSelections(ctx context.Context, tx pgx.Tx, tenant string, scope storage.RuleSetScope, slug string) ([]runtimeRuleSelection, error) {
+	query, args := runtimeRuleSelectionQuery(tenant, scope, slug)
 	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
+	return collectRuntimeRuleSelections(rows)
+}
+
+func collectRuntimeRuleSelections(rows pgx.Rows) ([]runtimeRuleSelection, error) {
 	defer rows.Close()
 	var out []runtimeRuleSelection
 	for rows.Next() {
@@ -102,10 +111,14 @@ func (s *Schema) ListRuntimeRuleSets(ctx context.Context, tenant, token string, 
 	return out, err
 }
 
+const runtimeReleaseRuleFilesSQL = `SELECT v.payload FROM mantis.rule_file_versions v
+	JOIN mantis.rule_set_release_files f USING(tenant_id,slug,logical_path,target,selector,version)
+	WHERE v.tenant_id=$1 AND v.slug=$2 AND ($3 OR v.selector='[]') AND f.release=$4`
+
+const runtimeRuleFileOrderSQL = ` ORDER BY v.logical_path COLLATE "C",v.target COLLATE "C",v.selector COLLATE "C"`
+
 func readRuntimeRuleFiles(ctx context.Context, tx pgx.Tx, tenant, slug string, release int, draft, includeLabels bool) ([]storage.RuleFileVersion, error) {
-	query := `SELECT v.payload FROM mantis.rule_file_versions v
-		JOIN mantis.rule_set_release_files f USING(tenant_id,slug,logical_path,target,selector,version)
-		WHERE v.tenant_id=$1 AND v.slug=$2 AND ($3 OR v.selector='[]') AND f.release=$4`
+	query := runtimeReleaseRuleFilesSQL
 	args := []any{tenant, slug, includeLabels, release}
 	if draft {
 		query = `SELECT v.payload FROM mantis.rule_file_versions v
@@ -114,10 +127,14 @@ func readRuntimeRuleFiles(ctx context.Context, tx pgx.Tx, tenant, slug string, r
 					(d.tenant_id,d.slug,d.logical_path,d.target,d.selector)=(v.tenant_id,v.slug,v.logical_path,v.target,v.selector))`
 		args = args[:3]
 	}
-	rows, err := tx.Query(ctx, query+` ORDER BY v.logical_path COLLATE "C",v.target COLLATE "C",v.selector COLLATE "C"`, args...)
+	rows, err := tx.Query(ctx, query+runtimeRuleFileOrderSQL, args...)
 	if err != nil {
 		return nil, err
 	}
+	return collectRuntimeRuleFiles(rows)
+}
+
+func collectRuntimeRuleFiles(rows pgx.Rows) ([]storage.RuleFileVersion, error) {
 	defer rows.Close()
 	out := []storage.RuleFileVersion{}
 	for rows.Next() {
@@ -134,11 +151,13 @@ func readRuntimeRuleFiles(ctx context.Context, tx pgx.Tx, tenant, slug string, r
 	return out, rows.Err()
 }
 
+const runtimeRuleDefaultsSQL = `SELECT COALESCE((SELECT default_vars FROM mantis.rule_set_releases r
+	WHERE r.tenant_id=s.tenant_id AND r.slug=s.slug AND r.release=$3),s.default_vars)
+	FROM mantis.rule_sets s WHERE s.tenant_id=$1 AND s.slug=$2`
+
 func readRuntimeRuleDefaults(ctx context.Context, tx pgx.Tx, tenant, slug string, release int) (string, error) {
 	var raw string
-	err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT default_vars FROM mantis.rule_set_releases r
-		WHERE r.tenant_id=s.tenant_id AND r.slug=s.slug AND r.release=$3),s.default_vars)
-		FROM mantis.rule_sets s WHERE s.tenant_id=$1 AND s.slug=$2`, tenant, slug, release).Scan(&raw)
+	err := tx.QueryRow(ctx, runtimeRuleDefaultsSQL, tenant, slug, release).Scan(&raw)
 	return raw, err
 }
 
@@ -226,19 +245,40 @@ func readRuntimeRuleRenderingInTx(ctx context.Context, tx pgx.Tx, key storage.Pr
 	if err := requireRuntimeRuleRepository(ctx, tx, key, selectedRepo); err != nil {
 		return out, err
 	}
-	out.LegacyRules, err = readRuntimeLegacyRules(ctx, tx, key)
-	if err != nil {
-		return out, err
-	}
-	out.Variables, err = readRuntimeRuleVariables(ctx, tx, key)
-	if err != nil {
-		return out, err
-	}
 	out.DefaultBranch, err = readRuntimeRuleDefaultBranch(ctx, tx, key, actor, selectedRepo)
 	if err != nil {
 		return out, err
 	}
-	out.Blocks, err = readRuntimeEffectiveRuleBlocks(ctx, tx, key, selectedRepo, target, labels)
+	// Batch the project and repository inputs inside the current transaction.
+	// The selected release files and defaults depend on the catalog result.
+	var batch pgx.Batch
+	batch.Queue(runtimeLegacyRulesSQL, key.Tenant, key.Project).Query(func(rows pgx.Rows) error {
+		var err error
+		out.LegacyRules, err = pgx.CollectRows(rows, readRuntimeLegacyRuleRow)
+		return err
+	})
+	batch.Queue(runtimeRuleVariablesSQL, key.Tenant, key.Project).QueryRow(func(row pgx.Row) error {
+		var err error
+		out.Variables, err = scanRuntimeRuleVariables(row, key)
+		return err
+	})
+	var catalog []runtimeRuleSelection
+	query, args := runtimeRuleSelectionQuery(key.Tenant, storage.RuleSetScope{Project: key.Project, RepositoryID: selectedRepo}, "")
+	batch.Queue(query, args...).Query(func(rows pgx.Rows) error {
+		var err error
+		catalog, err = collectRuntimeRuleSelections(rows)
+		return err
+	})
+	var overrides []storage.RuntimeRuleBlock
+	batch.Queue(runtimeRuleOverridesSQL, key.Tenant, key.Project, selectedRepo, target).Query(func(rows pgx.Rows) error {
+		var err error
+		overrides, err = collectRuntimeRuleOverrides(rows)
+		return err
+	})
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+		return out, err
+	}
+	out.Blocks, err = readRuntimeEffectiveRuleBlocks(ctx, tx, key.Tenant, target, labels, catalog, overrides)
 	return out, err
 }
 
@@ -279,22 +319,35 @@ func readRuntimeRuleDefaultBranch(ctx context.Context, tx pgx.Tx, key storage.Pr
 	return inventory.DefaultBranch, nil
 }
 
-func readRuntimeEffectiveRuleBlocks(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, repo, target string, labels []string) ([]storage.RuntimeRuleBlock, error) {
-	catalog, err := readRuntimeRuleSelections(ctx, tx, key.Tenant, storage.RuleSetScope{Project: key.Project, RepositoryID: repo}, "")
-	if err != nil {
+func readRuntimeEffectiveRuleBlocks(ctx context.Context, tx pgx.Tx, tenant, target string, labels []string,
+	catalog []runtimeRuleSelection, overrides []storage.RuntimeRuleBlock) ([]storage.RuntimeRuleBlock, error) {
+	if len(catalog) == 0 {
+		return overrides, nil
+	}
+	type releaseInputs struct {
+		files    []storage.RuleFileVersion
+		defaults string
+	}
+	inputs := make([]releaseInputs, len(catalog))
+	var batch pgx.Batch
+	for i, set := range catalog {
+		batch.Queue(runtimeReleaseRuleFilesSQL+runtimeRuleFileOrderSQL, tenant, set.RuleSet, len(labels) > 0, set.Release).
+			Query(func(rows pgx.Rows) error {
+				var err error
+				inputs[i].files, err = collectRuntimeRuleFiles(rows)
+				return err
+			})
+		batch.Queue(runtimeRuleDefaultsSQL, tenant, set.RuleSet, set.Release).
+			QueryRow(func(row pgx.Row) error { return row.Scan(&inputs[i].defaults) })
+	}
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
 		return nil, err
 	}
+
 	var phases [4][]storage.RuntimeRuleBlock
-	for _, set := range catalog {
-		files, err := readRuntimeRuleFiles(ctx, tx, key.Tenant, set.RuleSet, set.Release, false, len(labels) > 0)
-		if err != nil {
-			return nil, err
-		}
-		defaults, err := readRuntimeRuleDefaults(ctx, tx, key.Tenant, set.RuleSet, set.Release)
-		if err != nil {
-			return nil, err
-		}
-		for _, file := range files {
+	phases[2] = overrides
+	for i, set := range catalog {
+		for _, file := range inputs[i].files {
 			if file.Target != "all" && file.Target != target {
 				continue
 			}
@@ -307,12 +360,8 @@ func readRuntimeEffectiveRuleBlocks(ctx context.Context, tx pgx.Tx, key storage.
 			} else if file.Target != "all" {
 				phase = 1
 			}
-			phases[phase] = append(phases[phase], storage.RuntimeRuleBlock{File: file, Selection: set.RuleSetSelection, Layer: set.layer, Defaults: defaults})
+			phases[phase] = append(phases[phase], storage.RuntimeRuleBlock{File: file, Selection: set.RuleSetSelection, Layer: set.layer, Defaults: inputs[i].defaults})
 		}
-	}
-	phases[2], err = readRuntimeRuleOverrides(ctx, tx, key, repo, target)
-	if err != nil {
-		return nil, err
 	}
 	return slices.Concat(phases[:]...), nil
 }

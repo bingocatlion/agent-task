@@ -10,12 +10,18 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
+const runtimeRuleVariablesSQL = `SELECT rule_display_name,rule_variables,rule_variables_revision FROM mantis.projects
+	WHERE tenant_id=$1 AND id=$2`
+
 func readRuntimeRuleVariables(ctx context.Context, tx pgx.Tx, key storage.ProjectKey) (storage.ProjectRuleVariables, error) {
+	return scanRuntimeRuleVariables(tx.QueryRow(ctx, runtimeRuleVariablesSQL, key.Tenant, key.Project), key)
+}
+
+func scanRuntimeRuleVariables(row pgx.Row, key storage.ProjectKey) (storage.ProjectRuleVariables, error) {
 	out := storage.ProjectRuleVariables{Project: key.Project}
 	var name []byte
 	var raw string
-	err := tx.QueryRow(ctx, `SELECT rule_display_name,rule_variables,rule_variables_revision FROM mantis.projects
-		WHERE tenant_id=$1 AND id=$2`, key.Tenant, key.Project).Scan(&name, &raw, &out.Revision)
+	err := row.Scan(&name, &raw, &out.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = claimFault("NOT_FOUND", "Project not found.")
 	}
@@ -157,13 +163,11 @@ func (s *Schema) writeRuntimeRuleOverrideOn(ctx context.Context, writer transact
 	})
 }
 
-func readRuntimeRuleOverrides(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, repo, target string) ([]storage.RuntimeRuleBlock, error) {
-	rows, err := tx.Query(ctx, `SELECT payload FROM mantis.project_rule_overrides
-		WHERE tenant_id=$1 AND project_id=$2 AND repository_id IN ('',$3) AND target IN ('all',$4)
-		ORDER BY (repository_id<>''),logical_path COLLATE "C",(target<>'all')`, key.Tenant, key.Project, repo, target)
-	if err != nil {
-		return nil, err
-	}
+const runtimeRuleOverridesSQL = `SELECT payload FROM mantis.project_rule_overrides
+	WHERE tenant_id=$1 AND project_id=$2 AND repository_id IN ('',$3) AND target IN ('all',$4)
+	ORDER BY (repository_id<>''),logical_path COLLATE "C",(target<>'all')`
+
+func collectRuntimeRuleOverrides(rows pgx.Rows) ([]storage.RuntimeRuleBlock, error) {
 	defer rows.Close()
 	var out []storage.RuntimeRuleBlock
 	for rows.Next() {

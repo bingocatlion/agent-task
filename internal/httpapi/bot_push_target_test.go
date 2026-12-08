@@ -102,7 +102,7 @@ func TestPushTargetSelectionTrialSwitchAndConfirm(t *testing.T) {
 	}
 	// Switching with queued notifications needs an explicit choice.
 	now := time.Now().UTC()
-	queued := domain.NotificationDelivery{ID: "queued", ProjectID: "platform", BotID: id, EventType: "failed", TargetID: "staff-1", TargetType: "single", Content: "x", Status: "pending", CreatedAt: now, NextAttemptAt: now.Add(time.Hour)}
+	queued := domain.NotificationDelivery{ID: "queued", ProjectID: "platform", BotID: id, EventType: "failed", TargetID: "staff-1", TargetType: "single", Content: "x", Status: "pending", CreatedAt: now, NextAttemptAt: now.Add(time.Hour), DeliveryGeneration: 1}
 	if err := f.s.CreateNotificationDelivery(queued); err != nil {
 		t.Fatal(err)
 	}
@@ -118,8 +118,16 @@ func TestPushTargetSelectionTrialSwitchAndConfirm(t *testing.T) {
 		WHEN OLD.id = 'queued' BEGIN SELECT RAISE(ABORT, 'fixture queue failure'); END`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if out := put(map[string]any{"targetId": "staff-2", "pendingTargetAction": "migrate"}); out["_code"].(float64) != 400 {
-		t.Fatalf("queue write failure = %v", out)
+	switchPath := "/api/notification-bots/" + id + "?requestId=recover-target-switch"
+	keyedSwitch := func(action string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := map[string]any{"projectId": "platform", "name": bot.Name, "channel": "dingtalk", "botId": bot.BotID,
+			"enabled": true, "configVersion": beforeSwitch.ConfigVersion, "targetId": "staff-2", "pendingTargetAction": action}
+		return cvBDirectHandlerRequest(t, f, http.MethodPut, switchPath, req, nh.bot, map[string]string{"id": id}, true)
+	}
+	beforeTrial := len(push.targets)
+	if result := keyedSwitch("migrate"); result.Code != 400 {
+		t.Fatalf("queue write failure = %d %s", result.Code, result.Body)
 	}
 	afterFailure, err := f.s.NotificationBot(id)
 	if err != nil || afterFailure.Target == nil || afterFailure.Target.ID != "staff-1" || afterFailure.ConfigVersion != beforeSwitch.ConfigVersion {
@@ -131,11 +139,27 @@ func TestPushTargetSelectionTrialSwitchAndConfirm(t *testing.T) {
 	if err := f.s.DB.Exec("DROP TRIGGER fail_target_switch").Error; err != nil {
 		t.Fatal(err)
 	}
-	if out := put(map[string]any{"targetId": "staff-2", "pendingTargetAction": "migrate"}); out["_code"].(float64) != 200 {
-		t.Fatalf("migrate = %v", out)
+	accepted := keyedSwitch("migrate")
+	if accepted.Code != 200 || len(push.targets) != beforeTrial+1 {
+		t.Fatalf("migrate = %d %s, trial sends = %d", accepted.Code, accepted.Body, len(push.targets)-beforeTrial)
 	}
-	if item, _ := f.s.NotificationDelivery("queued"); item.TargetID != "staff-2" || item.Status != "pending" {
+	if item, _ := f.s.NotificationDelivery("queued"); item.TargetID != "staff-2" || item.Status != "pending" || item.DeliveryGeneration != 2 {
 		t.Fatalf("migrated = %+v", item)
+	}
+	if out := put(map[string]any{"name": "之后的新名称"}); out["_code"].(float64) != 200 {
+		t.Fatalf("later update = %v", out)
+	}
+	if replay := keyedSwitch("migrate"); replay.Code != 200 || replay.Body.String() != accepted.Body.String() {
+		t.Fatalf("replay = %d %s, original = %s", replay.Code, replay.Body, accepted.Body)
+	}
+	if conflict := keyedSwitch("cancel"); conflict.Code != 409 || !strings.Contains(conflict.Body.String(), `"code":"CONFLICT"`) {
+		t.Fatalf("changed policy = %d %s", conflict.Code, conflict.Body)
+	}
+	if b, _ := f.s.NotificationBot(id); b.Name != "之后的新名称" || b.ConfigVersion != beforeSwitch.ConfigVersion+2 {
+		t.Fatalf("replay changed later configuration: %+v", b)
+	}
+	if item, _ := f.s.NotificationDelivery("queued"); item.DeliveryGeneration != 2 || len(push.targets) != beforeTrial+1 {
+		t.Fatalf("replay changed delivery generation to %d or made %d sends", item.DeliveryGeneration, len(push.targets)-beforeTrial)
 	}
 	// Manual confirmation of an unknown outcome.
 	unknown := domain.NotificationDelivery{ID: "unknown", ProjectID: "platform", BotID: id, EventType: "failed", TargetID: "staff-2", Content: "x", Status: "send_unknown", CreatedAt: now, NextAttemptAt: now}
@@ -182,13 +206,29 @@ func TestPushTargetSelectionTrialSwitchAndConfirm(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if out := put(map[string]any{"targetId": "staff-3"}); out["code"] != "pending_deliveries" || out["pending"] != float64(1) {
+	lateSwitch := func(action string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := map[string]any{"projectId": "platform", "name": bot.Name, "channel": "dingtalk", "botId": bot.BotID,
+			"enabled": true, "configVersion": bot.ConfigVersion, "targetId": "staff-3", "pendingTargetAction": action}
+		path := "/api/notification-bots/" + id + "?requestId=target-switch-late-queue"
+		return cvBDirectHandlerRequest(t, f, http.MethodPut, path, req, nh.bot, map[string]string{"id": id}, true)
+	}
+	beforeTrial = len(push.targets)
+	result := lateSwitch("")
+	out := decode(result.Code, result.Body.Bytes())
+	if out["code"] != "pending_deliveries" || out["pending"] != float64(1) {
 		t.Fatalf("queued during trial = %v", out)
 	}
 	push.onPush = nil
 	queuedDuringTrial, err := f.s.QueueHubEventNotice(t.Context(), bot.ProjectID, id, event)
 	if err != nil || queuedDuringTrial.Status != "pending" || queuedDuringTrial.TargetID != "staff-2" {
 		t.Fatalf("notice queued during trial moved without approval: %q (%v)", queuedDuringTrial.TargetID, err)
+	}
+	if result := lateSwitch("cancel"); result.Code != 200 || len(push.targets) != beforeTrial+1 {
+		t.Fatalf("approved late queue cancellation = %d %s, trial sends = %d", result.Code, result.Body, len(push.targets)-beforeTrial)
+	}
+	if delivery, err := f.s.NotificationDelivery(queuedDuringTrial.ID); err != nil || delivery.Status != "cancelled" {
+		t.Fatalf("approved cancellation = %q (%v)", delivery.Status, err)
 	}
 }
 

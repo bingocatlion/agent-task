@@ -4164,12 +4164,17 @@ paths:
     put:
       summary: Update a notification Bot
       description: |
-        Channel, project and (for Feishu) the App ID are immutable. Send the
+        Channel, project, and the Feishu/DingTalk application ID are immutable. Send the
         `configVersion` read from the Bot; a concurrent change returns
-        `409 config_changed`.
+        `409 config_changed`. For a recipient update, send `requestId` with
+        `targetId` and `configVersion` and leave `secret` empty. Retrying the
+        original request returns the first saved configuration. If the server
+        asks for a pending delivery policy before saving, retain the request
+        ID when supplying `pendingTargetAction` so an accepted trial is reused.
       operationId: updateNotificationBot
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: requestId, in: query, schema: {type: string, minLength: 1, maxLength: 128}}
       requestBody:
         required: true
         content:
@@ -4181,9 +4186,11 @@ paths:
         "400":
           description: Invalid input or `immutable_field`
         "409":
-          description: "`config_changed`, `receive_slot_taken` or `channel_not_ready`"
+          description: "`config_changed`, `pending_deliveries`, `trial_pending`, `CONFLICT`, `receive_slot_taken` or `channel_not_ready`"
+        "502":
+          description: "`push_trial_failed`"
         "503":
-          description: "`credential_key_missing` or `bot_maintenance`"
+          description: "`COMMIT_UNKNOWN`, `credential_key_missing` or `bot_maintenance`"
     delete:
       summary: Delete a notification Bot
       description: |

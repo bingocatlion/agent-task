@@ -433,7 +433,7 @@ function bindBotEditor(host){
    botUI.busy=true;botUI.busyAction='save';renderBots();
    let saved=null;
    try{
-    saved=await api(bot.id?`/api/notification-bots/${encodeURIComponent(bot.id)}`:'/api/notification-bots',{method:bot.id?'PUT':'POST',body:JSON.stringify(payload)});
+    saved=payload.targetId!==undefined?await botSaveTargetRequest(bot.id,payload):await api(bot.id?`/api/notification-bots/${encodeURIComponent(bot.id)}`:'/api/notification-bots',{method:bot.id?'PUT':'POST',body:JSON.stringify(payload)});
     if(revision!==botUI.revision||projectId!==state.projectFilter){saved=null;return}
     botSaveSelected(saved);if(creating)botUI.flashId=saved.id;toast('机器人设置已保存','ok');
    }catch(e){if(revision===botUI.revision)botUI.error=e.message}
@@ -458,9 +458,9 @@ function bindBotEditor(host){
   if(botCredentialsDirty(bot)){toast('请先保存凭据，再刷新并选择目标','warn');return}
   botUI.busy=true;botUI.busyAction='target';renderBots();
   let saved=null;const wecom=botChannel(stored)==='wecom';
-  const put=pendingTargetAction=>api(`/api/notification-bots/${encodeURIComponent(bot.id)}`,{method:'PUT',body:JSON.stringify({projectId,name:stored.name,channel:botChannel(stored),botId:stored.botId,enabled:stored.enabled,model:stored.model,interactionEnabled:stored.interactionEnabled,writeApproval:botWriteApproval(stored),secret:'',targetId:bot.target?.id||'',configVersion:stored.configVersion,pendingTargetAction})});
+  const put=action=>botSaveTargetRequest(bot.id,{projectId,name:stored.name,channel:botChannel(stored),botId:stored.botId,enabled:stored.enabled,model:stored.model,interactionEnabled:stored.interactionEnabled,writeApproval:botWriteApproval(stored),secret:'',targetId:bot.target?.id||'',configVersion:stored.configVersion},action);
   try{
-   try{saved=await put('')}
+   try{saved=await put()}
    catch(e){
     if(e.code!=='pending_deliveries')throw e;
     // Queued notifications of the previous recipient need an explicit choice.
@@ -481,6 +481,23 @@ function bindBotEditor(host){
   try{const result=await botSendTrial(bot,projectId);toast(`测试通知已发送到 ${result.targetName}`,'ok');if(revision===botUI.revision&&botUI.selected?.id===id){botUI.testResult=result.targetName||bot.target?.name||'';botUI.error='';botMotion('result')}try{const records=await api(`/api/notification-deliveries?projectId=${encodeURIComponent(projectId)}`,{silent:true});if(revision===botUI.revision){botUI.deliveries=records;botUI.watchCount=0;botWatchDeliveries()}}catch{}}
   catch(e){if(revision===botUI.revision)botUI.error=e.message}finally{botUI.busy=false;botUI.busyAction='';renderBots()}
  });
+}
+const botTargetSaveRequests=new Map();
+async function botSaveTargetRequest(id,payload,action){
+ const key=JSON.stringify([id,Object.keys(payload).sort().map(field=>[field,payload[field]])]);
+ const request=botTargetSaveRequests.get(key)||{requestId:botNewKey(),action:''};
+ if(action!==undefined)request.action=action;
+ botTargetSaveRequests.set(key,request);
+ const clearRequest=()=>{if(botTargetSaveRequests.get(key)===request)botTargetSaveRequests.delete(key)};
+ const query=new URLSearchParams({requestId:request.requestId});
+ try{
+  const saved=await api(`/api/notification-bots/${encodeURIComponent(id)}?${query}`,{method:'PUT',body:JSON.stringify({...payload,pendingTargetAction:request.action})});
+  clearRequest();
+  return saved;
+ }catch(error){
+  if(['CONFLICT','config_changed','trial_request_invalid','push_trial_failed'].includes(error.code))clearRequest();
+  throw error;
+ }
 }
 const botTrialRequests=new Map();
 async function botSendTrial(bot,projectId,action='test',targetId=bot.target?.id){

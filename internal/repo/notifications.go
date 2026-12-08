@@ -153,101 +153,105 @@ func (r *NotificationsRepo) saveNotificationBotChecked(b domain.NotificationBot,
 }
 
 func (r *NotificationsRepo) saveNotificationBot(out *domain.NotificationBot, secret string, expectedVersion *int64, targetAction *string) error {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		return r.writeNotificationBot(tx, out, secret, expectedVersion, targetAction)
+	})
+}
+
+func (r *NotificationsRepo) writeNotificationBot(tx *gorm.DB, out *domain.NotificationBot, secret string, expectedVersion *int64, targetAction *string) error {
 	b := *out
 	defer func() { *out = b }()
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		var old notificationBotRow
-		err := r.locking(tx).Where("id = ?", b.ID).First(&old).Error
-		if err == nil {
-			prior, err := old.bot()
-			if err != nil {
-				return err
-			}
-			if expectedVersion != nil && *expectedVersion != old.ConfigVersion {
-				return ErrBotConfigChanged
-			}
-			if prior.ChannelKind() != b.ChannelKind() || (prior.ChannelKind() != domain.BotChannelWeCom && prior.BotID != b.BotID) {
-				return ErrBotImmutableField
-			}
-			b.CreatedAt = prior.CreatedAt
-			b.OwnerID = prior.OwnerID
-			b.ProjectID = prior.ProjectID
-			b.Channel = prior.Channel
-			expected, expectedBy := b.TenantExpected, b.TenantExpectedBy
-			b.TenantKey, b.TenantName, b.TenantState, b.TenantCandidate = prior.TenantKey, prior.TenantName, prior.TenantState, prior.TenantCandidate
-			b.TenantConfirmedBy, b.TenantConfirmedAt = prior.TenantConfirmedBy, prior.TenantConfirmedAt
-			b.TenantExpected, b.TenantExpectedBy = prior.TenantExpected, prior.TenantExpectedBy
-			// An administrator may correct the expected enterprise (for
-			// example after a conflict) until the scope is locked; the
-			// next trusted event is then checked afresh.
-			if expected != "" && expected != prior.TenantExpected && prior.TenantState != domain.BotTenantLocked {
-				b.TenantExpected, b.TenantExpectedBy = expected, expectedBy
-				b.TenantCandidate, b.TenantState = nil, domain.BotTenantAwaiting
-			}
-			b.ConfigVersion = old.ConfigVersion + 1
-			b.CredentialVersion = old.CredentialVersion
-			if prior.Enabled && prior.InteractionEnabled && !(b.Enabled && b.InteractionEnabled) {
-				if err := r.interactions.stopBotInteractions(tx, b.ID, prior.LeaseKey(), false); err != nil {
-					return err
-				}
-			}
-			if prior.Enabled && !b.Enabled {
-				if err := r.stopNotificationDeliveries(tx, b.ID, false); err != nil {
-					return err
-				}
-			}
-			if !(b.Enabled && b.InteractionEnabled) || b.EffectiveWriteApproval() != domain.BotWriteConfirm {
-				if err := cancelBotDraftsWhere(tx, "机器人已停用对话或不再使用网页确认", "config_id = ?", b.ID); err != nil {
-					return err
-				}
-			}
-		} else if err != gorm.ErrRecordNotFound {
-			return err
-		} else {
-			b.ConfigVersion = 1
-			b.CredentialVersion = 0
-			if b.ChannelKind() != domain.BotChannelWeCom && b.TenantState == "" {
-				b.TenantState = domain.BotTenantAwaiting
-			}
-		}
-		if secret != "" {
-			b.CredentialVersion++
-		}
-		if b.CreatedAt.IsZero() {
-			b.CreatedAt = time.Now().UTC()
-		}
-		if b.Enabled && b.InteractionEnabled {
-			// Serializes registering the same application; the receiver
-			// later claims this connection row.
-			if err := r.interactions.lockBotDefinition(tx, b.LeaseKey()); err != nil {
-				return err
-			}
-			var taken int64
-			if err := tx.Model(&notificationBotRow{}).Where("receive_slot = ? AND id <> ?", b.ReceiveSlot(), b.ID).Count(&taken).Error; err != nil {
-				return err
-			}
-			if taken > 0 || r.legacyInteractivePeer(tx, b) {
-				return ErrInteractiveBotAlreadyExists
-			}
-		}
-		b.UpdatedAt = time.Now().UTC()
-		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(ptr(botRow(b))).Error; err != nil {
-			if errors.Is(err, gorm.ErrDuplicatedKey) {
-				return ErrInteractiveBotAlreadyExists
-			}
+	var old notificationBotRow
+	err := r.locking(tx).Where("id = ?", b.ID).First(&old).Error
+	if err == nil {
+		prior, err := old.bot()
+		if err != nil {
 			return err
 		}
-		if secret != "" {
-			if err := r.users.putBotCredential(tx, b.ID, b.ChannelKind(), secret); err != nil {
+		if expectedVersion != nil && *expectedVersion != old.ConfigVersion {
+			return ErrBotConfigChanged
+		}
+		if prior.ChannelKind() != b.ChannelKind() || (prior.ChannelKind() != domain.BotChannelWeCom && prior.BotID != b.BotID) {
+			return ErrBotImmutableField
+		}
+		b.CreatedAt = prior.CreatedAt
+		b.OwnerID = prior.OwnerID
+		b.ProjectID = prior.ProjectID
+		b.Channel = prior.Channel
+		expected, expectedBy := b.TenantExpected, b.TenantExpectedBy
+		b.TenantKey, b.TenantName, b.TenantState, b.TenantCandidate = prior.TenantKey, prior.TenantName, prior.TenantState, prior.TenantCandidate
+		b.TenantConfirmedBy, b.TenantConfirmedAt = prior.TenantConfirmedBy, prior.TenantConfirmedAt
+		b.TenantExpected, b.TenantExpectedBy = prior.TenantExpected, prior.TenantExpectedBy
+		// An administrator may correct the expected enterprise (for
+		// example after a conflict) until the scope is locked; the
+		// next trusted event is then checked afresh.
+		if expected != "" && expected != prior.TenantExpected && prior.TenantState != domain.BotTenantLocked {
+			b.TenantExpected, b.TenantExpectedBy = expected, expectedBy
+			b.TenantCandidate, b.TenantState = nil, domain.BotTenantAwaiting
+		}
+		b.ConfigVersion = old.ConfigVersion + 1
+		b.CredentialVersion = old.CredentialVersion
+		if prior.Enabled && prior.InteractionEnabled && !(b.Enabled && b.InteractionEnabled) {
+			if err := r.interactions.stopBotInteractions(tx, b.ID, prior.LeaseKey(), false); err != nil {
 				return err
 			}
 		}
-		if targetAction != nil {
-			_, err := switchNotificationTarget(tx, b.ID, *b.Target, *targetAction)
+		if prior.Enabled && !b.Enabled {
+			if err := r.stopNotificationDeliveries(tx, b.ID, false); err != nil {
+				return err
+			}
+		}
+		if !(b.Enabled && b.InteractionEnabled) || b.EffectiveWriteApproval() != domain.BotWriteConfirm {
+			if err := cancelBotDraftsWhere(tx, "机器人已停用对话或不再使用网页确认", "config_id = ?", b.ID); err != nil {
+				return err
+			}
+		}
+	} else if err != gorm.ErrRecordNotFound {
+		return err
+	} else {
+		b.ConfigVersion = 1
+		b.CredentialVersion = 0
+		if b.ChannelKind() != domain.BotChannelWeCom && b.TenantState == "" {
+			b.TenantState = domain.BotTenantAwaiting
+		}
+	}
+	if secret != "" {
+		b.CredentialVersion++
+	}
+	if b.CreatedAt.IsZero() {
+		b.CreatedAt = time.Now().UTC()
+	}
+	if b.Enabled && b.InteractionEnabled {
+		// Serializes registering the same application; the receiver
+		// later claims this connection row.
+		if err := r.interactions.lockBotDefinition(tx, b.LeaseKey()); err != nil {
 			return err
 		}
-		return nil
-	})
+		var taken int64
+		if err := tx.Model(&notificationBotRow{}).Where("receive_slot = ? AND id <> ?", b.ReceiveSlot(), b.ID).Count(&taken).Error; err != nil {
+			return err
+		}
+		if taken > 0 || r.legacyInteractivePeer(tx, b) {
+			return ErrInteractiveBotAlreadyExists
+		}
+	}
+	b.UpdatedAt = time.Now().UTC()
+	if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(ptr(botRow(b))).Error; err != nil {
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			return ErrInteractiveBotAlreadyExists
+		}
+		return err
+	}
+	if secret != "" {
+		if err := r.users.putBotCredential(tx, b.ID, b.ChannelKind(), secret); err != nil {
+			return err
+		}
+	}
+	if targetAction != nil {
+		_, err := switchNotificationTarget(tx, b.ID, *b.Target, *targetAction)
+		return err
+	}
+	return nil
 }
 
 // legacyInteractivePeer covers rows not yet backfilled by migration 036
@@ -457,6 +461,9 @@ func (r *NotificationsRepo) deleteNotificationBot(id string) error {
 			return err
 		}
 		if err := r.users.revokeBotConfigIdentities(tx, b); err != nil {
+			return err
+		}
+		if err := tx.Where("bot_id = ?", id).Delete(&notificationBotTargetReceipt{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("id = ?", id).Delete(&notificationBotRow{}).Error; err != nil {

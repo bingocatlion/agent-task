@@ -5,6 +5,8 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/notification"
 	"agentflow/internal/repo"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
@@ -159,6 +161,39 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	req.Name = strings.TrimSpace(req.Name)
 	req.BotID = strings.TrimSpace(req.BotID)
 	req.Secret = strings.TrimSpace(req.Secret)
+	trialRequest, ok := h.pushTrialRequest(c, "save-target")
+	if !ok {
+		return
+	}
+	var targetSaveFingerprint string
+	if trialRequest.RequestID != "" {
+		if old == nil || req.ConfigVersion == nil || req.Secret != "" || req.TargetID == nil ||
+			(req.PendingTargetAction != "" && req.PendingTargetAction != "cancel" && req.PendingTargetAction != "migrate") {
+			c.JSON(400, gin.H{"error": "使用请求 ID 保存接收人时需要配置版本，且不能同时修改凭据", "code": "trial_request_invalid"})
+			return
+		}
+		input, _ := json.Marshal(req)
+		targetSaveFingerprint = fmt.Sprintf("%x", sha256.Sum256(input))
+		prior, found, err := h.repo.NotificationTargetReceipt(c.Request.Context(), *old, trialRequest, targetSaveFingerprint)
+		if err != nil {
+			botSaveError(c, err)
+			return
+		}
+		if found {
+			c.JSON(200, prior)
+			return
+		}
+		if *req.ConfigVersion != old.ConfigVersion {
+			botSaveError(c, repo.ErrBotConfigChanged)
+			return
+		}
+		// A queued delivery can arrive during a successful trial. If the
+		// administrator then approves a queue policy, reuse that trial.
+		trialInput := req
+		trialInput.PendingTargetAction = ""
+		input, _ = json.Marshal(trialInput)
+		trialRequest.Action += fmt.Sprintf(":%x", sha256.Sum256(input))
+	}
 	if req.Name == "" || len([]rune(req.Name)) > 80 || req.BotID == "" || len(req.BotID) > 191 || len(req.Secret) > 512 {
 		c.JSON(400, gin.H{"error": "请填写有效的名称、应用标识和 Secret"})
 		return
@@ -330,7 +365,10 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 					pendingNotificationTargetChange(c, pending)
 					return
 				}
-				target, err := h.service.VerifyPushTarget(c.Request.Context(), bot, *req.TargetID)
+				target, err := h.service.VerifyPushTargetForRequest(c.Request.Context(), bot, *req.TargetID, trialRequest)
+				if respondPushTrialReconciliation(c, err) {
+					return
+				}
 				if err != nil {
 					var failed *notification.PushTargetError
 					switch {
@@ -376,12 +414,25 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	}
 	var saved domain.NotificationBot
 	var err error
+	var switchAction *string
 	if switchedTarget {
 		action := req.PendingTargetAction
 		if action != "cancel" && action != "migrate" {
 			action = ""
 		}
-		saved, err = h.repo.SaveNotificationBotWithTargetChange(bot, req.Secret, req.ConfigVersion, action)
+		switchAction = &action
+	}
+	if trialRequest.RequestID != "" {
+		saved, err = h.repo.SaveNotificationTargetWithReceipt(c.Request.Context(), bot, *req.ConfigVersion, switchAction, trialRequest, targetSaveFingerprint)
+		if err != nil {
+			botSaveError(c, err)
+			return
+		}
+		c.JSON(200, saved)
+		return
+	}
+	if switchAction != nil {
+		saved, err = h.repo.SaveNotificationBotWithTargetChange(bot, req.Secret, req.ConfigVersion, *switchAction)
 	} else {
 		saved, err = h.repo.SaveNotificationBotChecked(bot, req.Secret, req.ConfigVersion)
 	}
@@ -405,6 +456,12 @@ func botChannelOpen(channel string) bool {
 func botSaveError(c *gin.Context, err error) {
 	var pending *repo.PendingNotificationTargetChange
 	switch {
+	case errors.Is(err, repo.ErrNotificationActionConflict):
+		c.JSON(409, gin.H{"error": err.Error(), "code": "CONFLICT"})
+	case errors.Is(err, repo.ErrNotificationActionUnknown):
+		c.JSON(503, gin.H{"error": "配置提交结果待核对，请使用原请求 ID 重试", "code": "COMMIT_UNKNOWN"})
+	case errors.Is(err, repo.ErrNotificationTargetUnverified):
+		c.JSON(409, gin.H{"error": err.Error(), "code": "push_target_unverified"})
 	case errors.As(err, &pending):
 		pendingNotificationTargetChange(c, pending.Count)
 	case errors.Is(err, repo.ErrInteractiveBotAlreadyExists):

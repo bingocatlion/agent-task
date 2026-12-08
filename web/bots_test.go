@@ -87,6 +87,43 @@ vm.runInContext("botUI.projectId='project';botUI.interactionBotId='bot'",ctx);
 	}
 }
 
+func TestBotTargetSaveReusesApprovedPolicyAfterDisconnect(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const calls=[];
+let sequence=0;
+const ctx={crypto:{randomUUID:()=>String(++sequence)},URLSearchParams,api(path,options){
+  const url=new URL(path,'http://localhost');
+  calls.push({key:url.searchParams.get('requestId'),body:JSON.parse(options.body)});
+  if(calls.length===1)throw Object.assign(new Error('queued deliveries'),{code:'pending_deliveries'});
+  if(calls.length===2)throw new Error('response disconnected');
+  return {target:{id:'target'}};
+}};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('app/bots.js','utf8'),ctx);
+(async()=>{
+  const input={projectId:'project',configVersion:2,targetId:'target'};
+  await assert.rejects(ctx.botSaveTargetRequest('bot',input),/queued deliveries/);
+  await assert.rejects(ctx.botSaveTargetRequest('bot',input,'migrate'),/disconnected/);
+  await ctx.botSaveTargetRequest('bot',input);
+  await ctx.botSaveTargetRequest('bot',input);
+  assert.ok(calls[0].key);
+  assert.equal(calls[0].key,calls[2].key);
+  assert.equal(calls[1].key,calls[2].key);
+  assert.equal(calls[1].body.pendingTargetAction,'migrate');
+  assert.deepEqual(calls[1].body,calls[2].body);
+  assert.notEqual(calls[2].key,calls[3].key);
+})().catch(error=>{console.error(error);process.exitCode=1});
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("target save request key: %v\n%s", err, out)
+	}
+}
+
 func TestBotDeliveryActionReusesRequestAfterDisconnect(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

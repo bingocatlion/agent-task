@@ -577,6 +577,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - PostgreSQL 直连双机复验完成 1,280 笔写入，写入 p95 547.1 ms、远端首屏 p95 846 ms，继续追踪容量。见 [双机接力与压缩后容量复验](acceptance.md#双机接力与压缩后容量复验)。
   - Chromium 实测正常任务列表刷新使用 gzip，PostgreSQL 与 SQLite 的传输正文分别减少 83.7% 和 83.2%。见 [看板正常刷新压缩](acceptance.md#看板正常刷新压缩复验)。
   - Chromium 验证看板补读历史时复用原项目快照，免去完整任务列表重复传输。同机 PostgreSQL 目标负载达标。见 [看板历史补读](acceptance.md#看板历史补读复用项目快照)。
   - PostgreSQL 两台物理 Mac 通过共享 SMB 卷发布、读取、清理和恢复图谱。数据库维护锁在双 Hub 间生效，远端读回备份恢复的四个提交。团队容量继续验收。见 [双 Hub 共享图谱](acceptance.md#postgresql-双-hub-共享图谱与恢复)。
@@ -971,6 +972,7 @@
   - SQL 025 原生隔离恢复保留持久记忆投影，并通过授权查询回读原正文。见 [索引恢复验收](acceptance.md#postgresql-sql-025-持久记忆检索与重建)。
   - SQLite → PostgreSQL 暂存的记忆版本、权限、删除和检索均已在真实数据库对照。注入检索写入失败后，记忆与暂存回执整体回滚。正式接写和反向恢复仍待验收。见 [记忆跨库验收](acceptance.md#跨库记忆版本与文件冲突)。
 - [ ] 8.6 汇总真实客户端、双机、Runner、数据库、安装包的证据，更新 OpenSpec、HTML 验收页和数据库支持清单。SQLite 与 PostgreSQL 优先完成核心闭环，再执行 MongoDB 与 ScyllaDB 的最终真库验收。逐个引擎确认门禁再发布。
+  - 复用原 SSH 会话完成两台真实 Agent 的并发领单、20.227 秒掉线接手、独立审核和单项 `tasks.md` 回写。见 [双机接力与压缩后容量复验](acceptance.md#双机接力与压缩后容量复验)。
   - macOS 的 HTTP、Runtime、Runner 和 Web 四包短回归全通过。试发真库合同的补验证据见 [企业微信试发原请求重放](acceptance.md#企业微信试发原请求重放)。
   - Apple Silicon 上复验 Python 3.9 用量报表、进程沙箱平台断言、父仓库隔离及 Runner 只读工作区。四处短回归失败均已修复。见 [平台短回归四处修复](acceptance.md#平台短回归四处修复)。
   - 真实 Chromium 复验浏览器面板流、工作台和 Runner 控制，包括画面推送、导航、缩放、权限和网络错误回传。见 [浏览器流复验与导航错误回传](acceptance.md#浏览器流复验与导航错误回传)。

@@ -4,7 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { arch, platform } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -22,17 +22,21 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 const owner = randomBytes(32).toString('hex');
 const canary = randomBytes(22).toString('hex');
+const reusedMaster = !localOnly && process.env.MANTIS_COLLABORATION_SSH_CONTROL_PATH;
+if (reusedMaster) assert.ok(isAbsolute(reusedMaster), 'SSH control socket must use an absolute path');
 const temporary = await mkdtemp('/tmp/mantis-hub-e2e.');
 const secrets = [owner, canary];
 const children = [];
 const askpass = env.SSH_ASKPASS && env.SSH_ASKPASS_REQUIRE === 'force';
-const sshOptions = ['-S', join(temporary, 'ssh'), '-o', askpass ? 'BatchMode=no' : 'BatchMode=yes',
+const controlPath = reusedMaster || join(temporary, 'ssh');
+const sshOptions = ['-S', controlPath, '-o', askpass && !reusedMaster ? 'BatchMode=no' : 'BatchMode=yes',
   '-o', 'NumberOfPasswordPrompts=1',
   '-o', 'ConnectTimeout=6', '-o', 'StrictHostKeyChecking=yes', '-o', 'ControlPersist=no'];
 const ssh = (...args) => run('ssh', [...sshOptions, ...args]);
 const remote = command => ssh('-T', target, command);
 let connected = false;
 let remoteDirectory;
+let remoteForward;
 
 function start(file, args, childEnv = env) {
   const child = spawn(file, args, { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -75,7 +79,11 @@ async function verifyMachines() {
   const localID = await run('sh', ['-c', identityCommand]);
   assert.match(localID, /^[\da-f-]{32,36}$/i);
   if (localOnly) return [digest(localID)];
-  await ssh('-M', '-N', '-f', '-o', 'ExitOnForwardFailure=yes', target);
+  if (reusedMaster) {
+    await ssh('-O', 'check', target);
+  } else {
+    await ssh('-M', '-N', '-f', '-o', 'ExitOnForwardFailure=yes', target);
+  }
   connected = true;
   const [remoteID, remoteSystem] = await Promise.all([remote(identityCommand), remote('uname -sm')]);
   assert.match(remoteID, /^[\da-f-]{32,36}$/i);
@@ -133,13 +141,14 @@ try {
   let launchPeer = launchLocal;
   if (!localOnly) {
     const remoteBin = join(remoteDirectory, 'mantis-hub');
-    await run('scp', ['-q', '-o', 'ControlPath=' + join(temporary, 'ssh'), ...sshOptions.slice(2),
+    await run('scp', ['-q', '-o', 'ControlPath=' + controlPath, ...sshOptions.slice(2),
       binary, target + ':' + remoteBin], { timeout: 30_000 });
     assert.equal((await remote('shasum -a 256 ' + quote(remoteBin))).split(/\s+/)[0], binaryHash);
     const port = await ssh('-o', 'ExitOnForwardFailure=yes', '-O', 'forward',
       '-R', '127.0.0.1:0:' + address, target);
     assert.match(port, /^\d{1,5}$/);
     assert.ok(Number(port) > 0 && Number(port) <= 65535);
+    remoteForward = `127.0.0.1:${port}:${address}`;
     launchPeer = (args, token) => {
       const command = [remoteBin, ...args, '-url', 'http://127.0.0.1:' + port].map(quote).join(' ');
       const peer = start('ssh', [...sshOptions, '-T', target,
@@ -271,7 +280,10 @@ try {
     if (remoteDirectory && connected) await remote('rm -rf -- ' + quote(remoteDirectory));
   } finally {
     try {
-      if (connected) await ssh('-O', 'exit', target);
+      if (connected && !reusedMaster) await ssh('-O', 'exit', target);
+      if (connected && reusedMaster && remoteForward) {
+        await ssh('-O', 'cancel', '-R', remoteForward, target);
+      }
     } finally {
       await rm(temporary, { recursive: true, force: true });
     }

@@ -520,28 +520,22 @@ async function botDeleteRequest(bot,row,projectId,revision){
  renderBots();loadBots({silent:true});
 }
 function bindBotRetry(host){host.querySelectorAll('[data-delivery-retry]').forEach(el=>el.onclick=()=>botRetryDelivery(el.dataset.deliveryRetry,el));host.querySelectorAll('[data-delivery-confirm]').forEach(el=>el.onclick=()=>botConfirmDelivery(el.dataset.deliveryConfirm,el))}
-async function botConfirmDelivery(id,button){
- button.disabled=true;
- try{
-  await api(`/api/notification-deliveries/${encodeURIComponent(id)}/confirm?projectId=${encodeURIComponent(state.projectFilter)}`,{method:'POST'});toast('已记录为收到','ok');
-  const item=botUI.deliveries.find(d=>d.id===id);if(item){item.status='sent';item.receiptSource='manual';item.lastError='管理员已确认收到'}
-  const host=$('#botsContent');if(host&&item)botPatchDeliveryRow(host,item);
- }catch(e){toast(e.message,'err');button.disabled=false}
-}
-const botRetryRequests=new Map();
-async function botRetryDelivery(id,button){
+function botConfirmDelivery(id,button){return botChangeDelivery(id,button,'confirm','已记录为收到')}
+function botRetryDelivery(id,button){return botChangeDelivery(id,button,'retry','已加入重试队列')}
+const botDeliveryRequests=new Map();
+async function botChangeDelivery(id,button,action,success){
  const item=botUI.deliveries.find(d=>d.id===id),projectId=state.projectFilter;
  if(!item||!projectId)return;
  const expectedGeneration=item.deliveryGeneration??0;
- const key=JSON.stringify([projectId,id,expectedGeneration]);
- const requestId=botRetryRequests.get(key)||botNewKey();
- botRetryRequests.set(key,requestId);
+ const key=JSON.stringify([projectId,id,expectedGeneration,action]);
+ const requestId=botDeliveryRequests.get(key)||botNewKey();
+ botDeliveryRequests.set(key,requestId);
  const query=new URLSearchParams({projectId,requestId,expectedGeneration});
  button.disabled=true;
  try{
-  await api(`/api/notification-deliveries/${encodeURIComponent(id)}/retry?${query}`,{method:'POST'});
-  botRetryRequests.delete(key);
-  toast('已加入重试队列','ok');
+  await api(`/api/notification-deliveries/${encodeURIComponent(id)}/${action}?${query}`,{method:'POST'});
+  botDeliveryRequests.delete(key);
+  toast(success,'ok');
   if(state.projectFilter===projectId){botUI.watchCount=0;await loadBots({silent:true})}
  }catch(e){toast(e.message,'err');button.disabled=false}
 }

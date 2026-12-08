@@ -1026,7 +1026,7 @@ func (r *NotificationsRepo) PurgeBotNotifications(ctx context.Context, now time.
 				}
 				deleted = res.RowsAffected
 				remaining := tx.Model(&domain.NotificationDelivery{}).Select("id").Where("id IN ?", ids)
-				return tx.Where("delivery_id IN ? AND delivery_id NOT IN (?)", ids, remaining).Delete(&notificationRetryReceipt{}).Error
+				return tx.Where("delivery_id IN ? AND delivery_id NOT IN (?)", ids, remaining).Delete(&notificationDeliveryReceipt{}).Error
 			})
 			return deleted, err
 		})

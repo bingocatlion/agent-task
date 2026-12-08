@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestBotRetryReusesRequestAfterDisconnect(t *testing.T) {
+func TestBotDeliveryActionReusesRequestAfterDisconnect(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
@@ -21,8 +21,8 @@ const ctx={
   URLSearchParams,
   toast(){},
   api(path){
-    calls.push(new URL(path,'http://localhost').searchParams);
-    if(calls.length===1)throw new Error('response disconnected');
+    calls.push(new URL(path,'http://localhost'));
+    if(calls.length===1||calls.length===4)throw new Error('response disconnected');
   }
 };
 vm.createContext(ctx);
@@ -33,12 +33,18 @@ vm.runInContext("botUI.deliveries=[{id:'delivery',deliveryGeneration:2}]",ctx);
   await ctx.botRetryDelivery('delivery',{});
   await ctx.botRetryDelivery('delivery',{});
   assert.equal(calls.length,2);
-  assert.equal(calls[0].get('requestId'),calls[1].get('requestId'));
-  assert.equal(calls[1].get('expectedGeneration'),'2');
+  assert.equal(calls[0].searchParams.get('requestId'),calls[1].searchParams.get('requestId'));
+  assert.equal(calls[1].searchParams.get('expectedGeneration'),'2');
   vm.runInContext('botUI.deliveries[0].deliveryGeneration=3',ctx);
   await ctx.botRetryDelivery('delivery',{});
-  assert.notEqual(calls[2].get('requestId'),calls[1].get('requestId'));
-  assert.equal(calls[2].get('expectedGeneration'),'3');
+  assert.notEqual(calls[2].searchParams.get('requestId'),calls[1].searchParams.get('requestId'));
+  assert.equal(calls[2].searchParams.get('expectedGeneration'),'3');
+  await ctx.botConfirmDelivery('delivery',{});
+  await ctx.botConfirmDelivery('delivery',{});
+  assert.equal(calls[4].pathname,'/api/notification-deliveries/delivery/confirm');
+  assert.equal(calls[4].searchParams.get('expectedGeneration'),'3');
+  assert.equal(calls[3].searchParams.get('requestId'),calls[4].searchParams.get('requestId'));
+  assert.notEqual(calls[2].searchParams.get('requestId'),calls[4].searchParams.get('requestId'));
 })().catch(error=>{console.error(error);process.exitCode=1});
 `
 	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {

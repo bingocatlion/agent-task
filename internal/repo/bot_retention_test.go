@@ -55,7 +55,7 @@ func retentionCase(t *testing.T, s *Store, suffix string) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"d-old", "d-retried"} {
-		receipt := notificationRetryReceipt{ID: id(name + "-retry"), DeliveryID: id(name), ActorID: 1, CreatedAt: now.Add(-day)}
+		receipt := notificationDeliveryReceipt{ID: id(name + "-retry"), DeliveryID: id(name), ActorID: 1, CreatedAt: now.Add(-day)}
 		if err := s.DB.Create(&receipt).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -151,7 +151,7 @@ func retentionCase(t *testing.T, s *Store, suffix string) {
 	}
 	for name, want := range map[string]int64{"d-old": 0, "d-retried": 1} {
 		var count int64
-		if err := s.DB.Model(&notificationRetryReceipt{}).Where("delivery_id = ?", id(name)).Count(&count).Error; err != nil || count != want {
+		if err := s.DB.Model(&notificationDeliveryReceipt{}).Where("delivery_id = ?", id(name)).Count(&count).Error; err != nil || count != want {
 			t.Fatalf("%s retry receipt count = %d, want %d: %v", name, count, want, err)
 		}
 	}

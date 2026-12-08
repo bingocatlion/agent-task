@@ -142,14 +142,14 @@ func TestPushTargetSelectionTrialSwitchAndConfirm(t *testing.T) {
 	if err := f.s.CreateNotificationDelivery(unknown); err != nil {
 		t.Fatal(err)
 	}
-	rec = cvBDirectHandlerRequest(t, f, http.MethodPost, "/api/notification-deliveries/unknown/confirm?projectId=platform", nil, nh.retry, map[string]string{"deliveryId": "unknown"}, true)
+	rec = cvBDirectHandlerRequest(t, f, http.MethodPost, "/api/notification-deliveries/unknown/confirm?projectId=platform", nil, nh.confirm, map[string]string{"deliveryId": "unknown"}, true)
 	if rec.Code >= 300 {
 		t.Fatalf("confirm = %d %s", rec.Code, rec.Body.String())
 	}
 	if item, _ := f.s.NotificationDelivery("unknown"); item.Status != "sent" || item.ReceiptSource != "manual" || item.ConfirmedBy != f.user.ID {
 		t.Fatalf("confirmed = %+v", item)
 	}
-	rec = cvBDirectHandlerRequest(t, f, http.MethodPost, "/api/notification-deliveries/queued/confirm?projectId=platform", nil, nh.retry, map[string]string{"deliveryId": "queued"}, true)
+	rec = cvBDirectHandlerRequest(t, f, http.MethodPost, "/api/notification-deliveries/queued/confirm?projectId=platform", nil, nh.confirm, map[string]string{"deliveryId": "queued"}, true)
 	if rec.Code != 409 {
 		t.Fatalf("confirm pending = %d", rec.Code)
 	}

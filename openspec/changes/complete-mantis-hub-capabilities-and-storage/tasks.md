@@ -46,6 +46,7 @@
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
+  - 人工确认收到与重试共用代次校验和持久回执。旧代次及跨操作改参被拒，已确认的请求可跨连接重放。见 [通知人工确认的发送代次](acceptance.md#通知人工确认的发送代次)。
   - 人工重试可按项目、操作者和请求 ID 回放原确认。原代次校验、重试入队与回执同事务，旧请求重放保留之后的发送状态。见 [通知人工重试代次与持久回执](acceptance.md#通知人工重试代次与持久回执)。
   - ScyllaDB Runner 终态回放返回首次响应，Owner 释放占用和再次派发后仍可取回原 `release_pending`。迁入 PostgreSQL 同时携带首次响应与证据摘要。见 [ScyllaDB Runner 首次响应与迁移复验](acceptance.md#scylladb-runner-首次响应与迁移复验)。
   - MongoDB 将 Runner 终态的首次响应持久化。在释放、重试及下一次尝试进入审核后，原终态仍回读原 `release_pending`。见 [MongoDB 与 PostgreSQL Runner 原响应往返](acceptance.md#mongodb-与-postgresql-runner-原响应往返)。
@@ -248,6 +249,7 @@
   - PostgreSQL 核对清单回执时保留当前凭证和 Owner 授权检查，对端项目行写锁不会阻塞原回执。SQLite 和 PostgreSQL 冻结源均复验原冲突与确认重放，拒绝新确认。见 [SQL 清单回执冻结与并发复验](acceptance.md#sql-清单回执冻结与并发复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
+  - 人工确认收到与重试共用代次校验和持久回执。旧代次及跨操作改参被拒，已确认的请求可跨连接重放。见 [通知人工确认的发送代次](acceptance.md#通知人工确认的发送代次)。
   - 人工重试可按项目、操作者和请求 ID 回放原确认。原代次校验、重试入队与回执同事务，旧请求重放保留之后的发送状态。见 [通知人工重试代次与持久回执](acceptance.md#通知人工重试代次与持久回执)。
   - ScyllaDB Runner 的首次响应、结果证据、审核状态及出站移除在同一根发布。原终态回执重放保留下一次尝试的待审结果。见 [ScyllaDB Runner 首次响应与迁移复验](acceptance.md#scylladb-runner-首次响应与迁移复验)。
   - MongoDB 的终态派发文档保存响应与证据摘要，task 审核、项目事件和出站结算继续共享原多数派事务。跨库回迁统计派发文档中的原回执。见 [MongoDB 与 PostgreSQL Runner 原响应往返](acceptance.md#mongodb-与-postgresql-runner-原响应往返)。

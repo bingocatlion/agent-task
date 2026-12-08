@@ -189,6 +189,32 @@ func TestNotificationDeliveryRetryBranches(t *testing.T) {
 	if got, err := f.s.NotificationDelivery(delivery.ID); err != nil || got.DeliveryGeneration != 2 || got.Status != "failed" {
 		t.Fatalf("previous retry touched the next generation: %#v, %v", got, err)
 	}
+	if err := f.s.DB.Model(&delivery).Update("status", "send_unknown").Error; err != nil {
+		t.Fatal(err)
+	}
+	deliveryPath := "/api/notification-deliveries/" + delivery.ID
+	if rec := cvBRequest(t, f, http.MethodPost, deliveryPath+"/retry?projectId="+projectID+"&requestId=third-generation&expectedGeneration=2", nil, true); rec.Code != 200 {
+		t.Fatalf("retry the unknown send = %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := f.s.DB.Model(&delivery).Update("status", "send_unknown").Error; err != nil {
+		t.Fatal(err)
+	}
+	confirm := deliveryPath + "/confirm?projectId=" + projectID
+	if rec := cvBRequest(t, f, http.MethodPost, confirm+"&requestId=stale-confirm&expectedGeneration=2", nil, true); rec.Code != 409 {
+		t.Fatalf("stale confirmation = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := cvBRequest(t, f, http.MethodPost, confirm+"&requestId=third-generation&expectedGeneration=3", nil, true); rec.Code != 409 {
+		t.Fatalf("retry key used to confirm = %d: %s", rec.Code, rec.Body.String())
+	}
+	for range 2 {
+		if rec := cvBRequest(t, f, http.MethodPost, confirm+"&requestId=confirm-third&expectedGeneration=3", nil, true); rec.Code != 200 {
+			t.Fatalf("confirmation or replay = %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	if got, err := f.s.NotificationDelivery(delivery.ID); err != nil || got.DeliveryGeneration != 3 ||
+		got.Status != "sent" || got.ReceiptSource != "manual" || got.ConfirmedBy != f.user.ID {
+		t.Fatalf("manual confirmation was not retained: %#v, %v", got, err)
+	}
 }
 
 func cvBJSONReaderRound2(t *testing.T, body any) *bytes.Reader {

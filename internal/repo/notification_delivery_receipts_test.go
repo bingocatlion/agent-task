@@ -32,7 +32,7 @@ func TestNotificationRetryReceiptRollsBackQueueUpdate(t *testing.T) {
 	delivery := retryReceiptFixture(t, s)
 	blocked := errors.New("refuse retry receipt insert")
 	if err := s.DB.Callback().Create().Before("gorm:create").Register("reject-retry-receipt", func(tx *gorm.DB) {
-		if tx.Statement.Table == (notificationRetryReceipt{}).TableName() {
+		if tx.Statement.Table == (notificationDeliveryReceipt{}).TableName() {
 			_ = tx.AddError(blocked)
 		}
 	}); err != nil {
@@ -81,7 +81,7 @@ func TestNotificationRetryReconcilesCommitReply(t *testing.T) {
 					t.Fatalf("committed retry did not recover its receipt: %v", err)
 				}
 			} else {
-				if !errors.Is(err, ErrNotificationRetryUnknown) {
+				if !errors.Is(err, ErrNotificationActionUnknown) {
 					t.Fatalf("unconfirmed retry = %v, want commit unknown", err)
 				}
 				if got, readErr := s.NotificationDelivery(delivery.ID); readErr != nil || got.DeliveryGeneration != 0 {
@@ -98,6 +98,30 @@ func TestNotificationRetryReconcilesCommitReply(t *testing.T) {
 	}
 }
 
+func TestNotificationOriginalRetryReceiptSurvivesActionSchemaUpgrade(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	delivery := retryReceiptFixture(t, s)
+	if err := s.RetryNotificationWithReceipt(t.Context(), delivery.ProjectID, delivery.ID, 1, "original-retry", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Exec("ALTER TABLE notification_retry_receipts DROP COLUMN action").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := autoMigrateIncremental(s.DB); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RetryNotificationWithReceipt(t.Context(), delivery.ProjectID, delivery.ID, 1, "original-retry", 0); err != nil {
+		t.Fatalf("prior receipt did not replay after startup migration: %v", err)
+	}
+	if err := s.ConfirmNotificationReceivedWithReceipt(t.Context(), delivery.ProjectID, delivery.ID, 1, "original-retry", 0); !errors.Is(err, ErrNotificationActionConflict) {
+		t.Fatalf("old retry key matched confirmation: %v", err)
+	}
+}
+
 func TestMySQLNotificationRetryReceiptSerializes(t *testing.T) {
 	dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -110,7 +134,7 @@ func TestMySQLNotificationRetryReceiptSerializes(t *testing.T) {
 	defer s.Close()
 	delivery := retryReceiptFixture(t, s)
 	defer s.DB.Where("id = ?", delivery.ID).Delete(&domain.NotificationDelivery{})
-	defer s.DB.Where("delivery_id = ?", delivery.ID).Delete(&notificationRetryReceipt{})
+	defer s.DB.Where("delivery_id = ?", delivery.ID).Delete(&notificationDeliveryReceipt{})
 	other, err := Open(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +158,25 @@ func TestMySQLNotificationRetryReceiptSerializes(t *testing.T) {
 		t.Fatalf("retry state: %s generation %d: %v", got.Status, got.DeliveryGeneration, err)
 	}
 	var count int64
-	if err := s.DB.Model(&notificationRetryReceipt{}).Where("delivery_id = ?", delivery.ID).Count(&count).Error; err != nil || count != 1 {
+	if err := s.DB.Model(&notificationDeliveryReceipt{}).Where("delivery_id = ?", delivery.ID).Count(&count).Error; err != nil || count != 1 {
 		t.Fatalf("receipt count = %d: %v", count, err)
+	}
+	if err := s.DB.Model(&delivery).Update("status", "send_unknown").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := other.ConfirmNotificationReceivedWithReceipt(t.Context(), delivery.ProjectID, delivery.ID, 1, "stale-"+delivery.ID, 0); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("stale confirmation = %v, want generation conflict", err)
+	}
+	for _, store := range []*Store{s, other} {
+		if err := store.ConfirmNotificationReceivedWithReceipt(t.Context(), delivery.ProjectID, delivery.ID, 1, "confirm-"+delivery.ID, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := other.NotificationDelivery(delivery.ID); err != nil || got.Status != "sent" ||
+		got.DeliveryGeneration != 1 || got.ConfirmedBy != 1 || got.ReceiptSource != "manual" || got.ConfirmedAt == nil {
+		t.Fatalf("confirmed state: %s generation %d, actor %d: %v", got.Status, got.DeliveryGeneration, got.ConfirmedBy, err)
+	}
+	if err := s.DB.Model(&notificationDeliveryReceipt{}).Where("delivery_id = ?", delivery.ID).Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("delivery action receipts = %d: %v", count, err)
 	}
 }

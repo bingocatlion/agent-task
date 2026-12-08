@@ -127,6 +127,9 @@ function useProject(api: HubApi | null, id: string) {
     let useRealtime = !desktop;
     let loadedBoard = false;
     let liveCursor: number | undefined;
+    let historyThrough: number | undefined;
+    let details: Omit<View, "events"> | undefined;
+    let boardSyncedAt: string | undefined;
     let cursor = 0;
     const events: HubEvent[] = [];
 
@@ -180,7 +183,7 @@ function useProject(api: HubApi | null, id: string) {
       void poll();
     }
 
-    async function poll() {
+    async function poll(historyOnly = false) {
       if (signal.aborted) return;
       if (!desktop && !navigator.onLine) {
         markOffline();
@@ -194,6 +197,7 @@ function useProject(api: HubApi | null, id: string) {
       pending = true;
       if (resetHistory) {
         cursor = 0;
+        historyThrough = undefined;
         events.length = 0;
         resetHistory = false;
       }
@@ -207,33 +211,58 @@ function useProject(api: HubApi | null, id: string) {
             error: "", denied: false, syncedAt: new Date().toISOString(), loadingDetails: true,
           });
         }
-        const [page, board, agents, plans, runs] = await Promise.all([
-          client.events(id, cursor, { signal }),
-          firstBoard ?? readBoard(),
-          client.agents(id, { signal }),
-          client.plans(id, { signal }),
-          client.projectDispatches(id, { signal }),
-        ]);
+        const readEvents = client.events(id, cursor, { signal });
+        const cached = historyOnly && historyThrough !== undefined ? details : undefined;
+        let page: Awaited<typeof readEvents>;
+        if (cached) {
+          // Historical events populate the audit view. The board already
+          // includes their changes through the initial snapshot's cursor.
+          page = await readEvents;
+        } else {
+          const [nextPage, board, agents, plans, runs] = await Promise.all([
+            readEvents,
+            firstBoard ?? readBoard(),
+            client.agents(id, { signal }),
+            client.plans(id, { signal }),
+            client.projectDispatches(id, { signal }),
+          ]);
+          page = nextPage;
+          details = { tasks: board.tasks, agents, plans, runs };
+          if (board.event_cursor !== undefined) {
+            historyThrough = board.event_cursor;
+            if (liveCursor === undefined) liveCursor = board.event_cursor;
+          }
+        }
         if (signal.aborted || (!desktop && !navigator.onLine)) return;
         events.push(...page.items);
         cursor = page.next_cursor;
+        if (!cached) boardSyncedAt = new Date().toISOString();
         setSnapshot({
           api: client,
           id,
-          view: { tasks: board.tasks, agents, plans, events: [...events], runs },
+          view: { ...(details ?? emptyView), events: [...events] },
           error: "",
           denied: false,
-          syncedAt: new Date().toISOString(),
+          syncedAt: boardSyncedAt,
         });
-        if (liveCursor === undefined) liveCursor = board.event_cursor;
         if (useRealtime) void listen();
-        timer = window.setTimeout(poll, page.items.length === 200 ? 0 : 2500);
+        const fullPage = page.items.length === 200;
+        const fillingHistory = historyThrough !== undefined && cursor < historyThrough && fullPage;
+        const reachedSnapshot = historyThrough !== undefined && cursor === historyThrough;
+        if (!fillingHistory && historyThrough !== undefined) {
+          if (cursor > historyThrough && (cached || firstBoard)) refreshRequested = true;
+          historyThrough = undefined;
+        }
+        timer = window.setTimeout(() => void poll(fillingHistory), fullPage && !reachedSnapshot ? 0 : 2500);
       } catch (err) {
         if (signal.aborted) return;
         const denied = err instanceof MantisSdkError && (err.status === 401 || err.status === 403);
         if (denied) {
           cursor = 0;
           liveCursor = undefined;
+          historyThrough = undefined;
+          details = undefined;
+          boardSyncedAt = undefined;
           loadedBoard = false;
           events.length = 0;
         }
@@ -255,16 +284,17 @@ function useProject(api: HubApi | null, id: string) {
         }
       }
     }
-    refreshRef.current = poll;
-    void poll();
-    window.addEventListener("online", poll);
+    const refreshBoard = () => void poll();
+    refreshRef.current = refreshBoard;
+    refreshBoard();
+    window.addEventListener("online", refreshBoard);
     if (!desktop) window.addEventListener("offline", markOffline);
     return () => {
       refreshRef.current = undefined;
       controller.abort();
       window.clearTimeout(timer);
       window.clearTimeout(streamTimer);
-      window.removeEventListener("online", poll);
+      window.removeEventListener("online", refreshBoard);
       if (!desktop) window.removeEventListener("offline", markOffline);
     };
   }, [api, id]);

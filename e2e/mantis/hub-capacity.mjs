@@ -192,7 +192,7 @@ async function verifyWriteEffects(root, taskIDs, head) {
   return { verified_tasks: history.size, project_events: counts };
 }
 
-async function measureBoard(root, token) {
+async function measureBoard(root, token, verifyHistory = false) {
   const spki = process.env.MANTIS_CAPACITY_TLS_SPKI;
   if (scyllaBoard) assert.match(spki ?? '', /^[A-Za-z0-9+/]{43}=$/, 'Expected the dedicated fixture certificate hash');
   const browser = await chromium.launch({ headless: true,
@@ -204,8 +204,19 @@ async function measureBoard(root, token) {
       const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
       try {
         const failures = [];
+        let fullTaskReads = 0;
+        let fullTaskReadsAtCatchup;
+        const isCatchup = response => {
+          const uri = new URL(response.url());
+          return response.ok() && uri.pathname === `/api/hub/v1/projects/${project}/events` &&
+            Number(uri.searchParams.get('after')) > 0;
+        };
+        page.on('request', request => {
+          if (new URL(request.url()).pathname === `/api/hub/v1/projects/${project}/tasks`) fullTaskReads++;
+        });
         page.on('response', response => {
           if (response.status() >= 400) failures.push(`${response.status()} ${new URL(response.url()).pathname}`);
+          if (fullTaskReadsAtCatchup === undefined && isCatchup(response)) fullTaskReadsAtCatchup = fullTaskReads;
         });
         page.on('requestfailed', request => {
           failures.push(`${request.failure()?.errorText} ${new URL(request.url()).pathname}`);
@@ -244,6 +255,10 @@ async function measureBoard(root, token) {
             }));
         }));
         if (sample === boardSamples - 1) {
+          if (verifyHistory) {
+            if (fullTaskReadsAtCatchup === undefined) await page.waitForResponse(isCatchup);
+            assert.equal(fullTaskReadsAtCatchup, 0, 'replaying historical events must reuse the initial task snapshot');
+          }
           await page.getByRole('combobox', { name: '计划筛选' }).waitFor({ state: 'visible' });
           const done = page.getByRole('region', { name: '已完成', exact: true });
           const cards = await done.getByRole('article').count();
@@ -257,7 +272,7 @@ async function measureBoard(root, token) {
           await search.fill('Capacity archived task 8000');
           await done.getByRole('article', { name: /Capacity archived task 8000/ }).waitFor({ state: 'visible' });
           return { samples, ...latency(samples), first_render_done_cards: cards, paging_verified: true, full_search_verified: true,
-            first_render_requests: requests };
+            first_render_requests: requests, full_task_reads_by_second_history_page: fullTaskReadsAtCatchup };
         }
       } finally {
         await page.close();
@@ -344,8 +359,8 @@ async function verifyHubCapacity() {
   const statuses = Object.fromEntries(['todo', 'doing', 'review', 'done', 'blocked'].map(status =>
     [status, snapshot.tasks.filter(task => task.status === status).length]));
   const reader = await call(a, '/agents', { project, name: 'Capacity board reader', scope: 'read' });
-  const board = await measureBoard(a, reader.token);
-  const peerBoard = peerHub || mongoFixture ? await measureBoard(b, reader.token) : undefined;
+  const board = await measureBoard(a, reader.token, true);
+  const peerBoard = peerHub || mongoFixture ? await measureBoard(b, reader.token, true) : undefined;
   const writeEffects = await verifyWriteEffects(b, measuredTasks, snapshot.event_cursor);
   const report = {
     engine, engine_version: identity.engine_version, schema_version: identity.schema_version,

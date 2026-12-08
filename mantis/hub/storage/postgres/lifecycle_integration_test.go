@@ -569,8 +569,8 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 			saved.LeaseUntil == nil || saved.LeaseUntil.Before(*again.LeaseUntil) {
 			t.Fatalf("keyed checkpoint did not save the active lease and snapshot: %v", err)
 		}
-		if operations := tracer.count.Load(); operations != 9 {
-			t.Errorf("fresh keyed checkpoint used %d driver operations, want nine", operations)
+		if operations := tracer.count.Load(); operations != 7 {
+			t.Errorf("fresh keyed checkpoint used %d driver operations, want seven", operations)
 		}
 		recovered, err := b.SaveRuntimeTaskCheckpoint(ctx, checkpoint)
 		if err != nil || recovered.Checkpoint == nil || !reflect.DeepEqual(recovered.Checkpoint, saved.Checkpoint) ||
@@ -589,8 +589,8 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 			renewed.LeaseUntil == nil || renewed.LeaseUntil.Before(*saved.LeaseUntil) {
 			t.Fatalf("keyed heartbeat did not save one progress note: %+v (%v)", renewed.Notes, err)
 		}
-		if operations := tracer.count.Load(); operations != 9 {
-			t.Errorf("fresh keyed heartbeat used %d driver operations, want nine", operations)
+		if operations := tracer.count.Load(); operations != 7 {
+			t.Errorf("fresh keyed heartbeat used %d driver operations, want seven", operations)
 		}
 		replayed, err := b.HeartbeatRuntimeTask(ctx, heartbeat)
 		if err != nil || len(replayed.Notes) != 2 || !replayed.LeaseUntil.Equal(*renewed.LeaseUntil) {
@@ -613,7 +613,7 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 		if err != nil || !reflect.DeepEqual(after, limited) {
 			t.Fatalf("stale writes changed the last committed task view: %v", err)
 		}
-		t.Log("fresh keyed checkpoint and progress heartbeat each used nine driver operations")
+		t.Log("fresh keyed checkpoint and progress heartbeat each used seven driver operations")
 		// The unkeyed path must commit in two batches and preserve its lease
 		// fences even when the command completion has already been dispatched.
 		tracer.count.Store(0)

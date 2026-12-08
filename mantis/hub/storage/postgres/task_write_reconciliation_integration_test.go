@@ -219,12 +219,74 @@ func TestPostgresTaskWriteRecoversPublishedReceiptWithoutRepeatingTheWrite(t *te
 			replayed.task.Version != out.task.Version || replayed.task.Title != "Concurrent revision" {
 			t.Fatalf("waiting write did not recover the newly committed receipt: %v, %v", out.err, replayed.err)
 		}
-		if operations := tracer.count.Load(); operations != 11 {
-			t.Fatalf("fresh keyed edit used %d driver operations, expected 11 including begin and commit", operations)
+		if operations := tracer.count.Load(); operations != 9 {
+			t.Fatalf("fresh keyed edit used %d driver operations, expected 9 including begin and commit", operations)
 		}
-		t.Log("fresh keyed edit used 11 driver operations including begin and commit")
+		t.Log("fresh keyed edit used 9 driver operations including begin and commit")
 		current = out.task
 	})
+	t.Run("waiting writer rechecks downgraded grant", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		defer cancel()
+		barrier, err := writer.pool.Begin(ctx)
+		check(err)
+		defer func() { _ = barrier.Rollback(context.Background()) }()
+		_, err = barrier.Exec(ctx, `UPDATE mantis.project_grants SET scope='read'
+			WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3`, project.Tenant, project.Project, actor.ID)
+		check(err)
+
+		in := original
+		in.requestID = "downgraded-grant"
+		attempt := make(chan error, 1)
+		go func() {
+			_, err := peer.writeRuntimeTask(ctx, in, func(pgx.Tx, storage.RuntimeActor, time.Time) error {
+				return errors.New("a downgraded writer reached the mutation")
+			})
+			attempt <- err
+		}()
+		waitForPostgresLock(t, ctx, writer.pool, "%FROM actor a LEFT JOIN LATERAL%")
+		check(barrier.Commit(ctx))
+		if err := <-attempt; faultCode(err) != "FORBIDDEN" {
+			t.Fatalf("the waiting writer kept outdated access: %v", err)
+		}
+		if _, err := peer.writeRuntimeTask(ctx, original, edit("Unexpected replay", current.Version)); faultCode(err) != "FORBIDDEN" {
+			t.Fatalf("the downgraded writer could replay a prior write: %v", err)
+		}
+		_, err = writer.pool.Exec(ctx, `UPDATE mantis.project_grants SET scope='write'
+			WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3`, project.Tenant, project.Project, actor.ID)
+		check(err)
+	})
+
+	t.Run("receipt replay still requires the scoped channel and task operation", func(t *testing.T) {
+		scoped, err := writer.IssueRuntimeCredential(ctx, storage.RuntimeCredentialChange{
+			Tenant: project.Tenant, Project: project.Project, AgentID: actor.ID, OwnerCredential: owner,
+			NewCredential: "fixture-exact-task-write-rest-credential", Lifetime: time.Hour, Channel: storage.CredentialChannelREST,
+			PermissionPolicy: `[{"resource":"task","resource_id":"` + task.ID + `","action":"update","channel":"rest"}]`,
+		})
+		check(err)
+		in := original
+		in.Credential = scoped.Token
+		neverWrite := func(pgx.Tx, storage.RuntimeActor, time.Time) error {
+			return errors.New("scoped receipt check reached the mutation")
+		}
+		rest := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelREST)
+		out, err := peer.writeRuntimeTask(rest, in, neverWrite)
+		if err != nil || out.Title != got.Title || out.Version != got.Version {
+			t.Fatalf("permitted scoped replay failed: %v", err)
+		}
+		mcp := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelMCP)
+		_, err = peer.writeRuntimeTask(mcp, in, neverWrite)
+		if faultCode(err) != "FORBIDDEN" {
+			t.Fatalf("cross-channel replay bypassed the credential restriction: %v", err)
+		}
+		otherTask := storage.WithTaskCredentialOperation(rest, project.Project, "another-task", storage.CredentialTaskUpdate)
+		in.TaskID = "another-task"
+		_, err = peer.writeRuntimeTask(otherTask, in, neverWrite)
+		if faultCode(err) != "FORBIDDEN" {
+			t.Fatalf("another task bypassed the credential restriction: %v", err)
+		}
+	})
+
 	original.requestID = "revoked-edit"
 	revoked, err := writer.writeRuntimeTaskOn(ctx, writer.pool, original, edit("After revoke fixture", current.Version),
 		func(tx pgx.Tx) pgx.Tx {

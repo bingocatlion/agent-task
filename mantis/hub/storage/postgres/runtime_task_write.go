@@ -81,12 +81,45 @@ func (in runtimeTaskWrite) apply(ctx context.Context, tx pgx.Tx, receipt *pgx.Ba
 	return out, nil
 }
 
+// Materialize the credential fence before looking up the project grant.
+// The lateral read takes the same grant lock used by other runtime commands.
+const runtimeTaskWriterSQL = `WITH credential(id,expires_at,channel,project_id,permission_policy,name,token_id) AS MATERIALIZED (
+	SELECT ` + lockedAgentCredentialColumns + `,a.name,t.token_id` + lockedAgentCredentialSource + `
+), actor AS MATERIALIZED (
+	SELECT c.*,EXISTS(SELECT 1 FROM mantis.runtime_owners o
+		WHERE (o.tenant_id,o.agent_id,o.token_id)=($1,c.id,c.token_id)) AS is_owner
+	FROM credential c
+)
+SELECT a.id,a.name,a.expires_at,a.channel,a.project_id,a.permission_policy,a.is_owner,g.scope,g.reviewer
+FROM actor a LEFT JOIN LATERAL (
+	SELECT g.scope,g.reviewer FROM mantis.project_grants g
+	WHERE NOT a.is_owner AND (g.tenant_id,g.agent_id,g.project_id)=($1,a.id,a.project_id)
+		AND g.enabled AND NOT g.is_owner FOR SHARE OF g
+) g ON true`
+
 func (in runtimeTaskWrite) authorize(ctx context.Context, tx pgx.Tx) (storage.RuntimeActor, time.Time, error) {
-	actor, expires, err := lookupRuntimeActor(ctx, tx, in.Tenant, in.Credential)
-	if err == nil && !actor.Owner && (in.ownerOnly || actor.Project != in.Project || actor.Scope == "read" || actor.Reviewer) {
-		err = claimFault("FORBIDDEN", "Write permission is required for this task command.")
+	var actor storage.RuntimeActor
+	var expires time.Time
+	var channel, project string
+	var scope *string
+	var reviewer *bool
+	err := tx.QueryRow(ctx, runtimeTaskWriterSQL, in.Tenant, credentialDigest(in.Credential)).Scan(
+		&actor.ID, &actor.Name, &expires, &channel, &project, &actor.CredentialPolicy, &actor.Owner, &scope, &reviewer)
+	if err := checkLockedAgentCredential(ctx, err, channel, actor.CredentialPolicy, project, false); err != nil {
+		return storage.RuntimeActor{}, time.Time{}, err
 	}
-	return actor, expires, err
+	if actor.Owner {
+		actor.Scope = "admin"
+		return actor, expires, nil
+	}
+	if scope == nil {
+		return storage.RuntimeActor{}, time.Time{}, claimFault("UNAUTHORIZED", "An active project grant is required.")
+	}
+	actor.Project, actor.Scope, actor.Reviewer = project, *scope, *reviewer
+	if in.ownerOnly || actor.Project != in.Project || actor.Scope == "read" || actor.Reviewer {
+		return storage.RuntimeActor{}, time.Time{}, claimFault("FORBIDDEN", "Write permission is required for this task command.")
+	}
+	return actor, expires, nil
 }
 
 func (in runtimeTaskWrite) lockOrReadReceipt(ctx context.Context, receipts commandReceipts, key storage.CommandKey, owner bool) (time.Time, *taskCommandReceipt, error) {

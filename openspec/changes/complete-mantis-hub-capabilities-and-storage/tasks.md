@@ -583,6 +583,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - PostgreSQL 无请求 ID 的检查点以两批完成事务，项目锁、检查点写入与提交一并发送。真库复验过期租约、语句拒绝回滚及提交应答丢失。见 [检查点提交批次复验](acceptance.md#postgresql-检查点提交批次复验)。
   - PostgreSQL 双机容量新增项目锁等待诊断。三轮采样中，远端事务的 `ClientRead` 占可追踪根阻塞关系的 49%–69%。见 [双机项目锁等待诊断](acceptance.md#postgresql-双机项目锁等待诊断)。
   - PostgreSQL 规则输入合批候选可减少一次驱动操作。两组真实双机续租及整体写入 p95 变差，保留原生产实现。见 [续租规则输入合批复验](acceptance.md#postgresql-续租规则输入合批复验)。
   - PostgreSQL REST 交接复用授权详情的单语句投影。包含鉴权在内的驱动操作从 9 次降至 6 次。见 [交接详情单语句复验](acceptance.md#postgresql-交接详情单语句复验)。

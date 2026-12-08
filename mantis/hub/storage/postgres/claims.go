@@ -46,8 +46,12 @@ func taskCommand(ctx context.Context, database transactionStarter, body func(pgx
 }
 
 func taskCommandWithIsolation(ctx context.Context, database transactionStarter, isolation pgx.TxIsoLevel, body func(pgx.Tx) error) error {
+	return retryTaskTransaction(ctx, func() error { return taskTransaction(ctx, database, isolation, body) })
+}
+
+func retryTaskTransaction(ctx context.Context, run func() error) error {
 	for attempt := 0; ; attempt++ {
-		err := taskTransaction(ctx, database, isolation, body)
+		err := run()
 		var pgErr *pgconn.PgError
 		if attempt == 2 || !errors.As(err, &pgErr) || (pgErr.Code != "40001" && pgErr.Code != "40P01") {
 			return err
@@ -77,23 +81,29 @@ func taskTransaction(ctx context.Context, database transactionStarter, isolation
 		_ = tx.Rollback(cleanupCtx)
 	}()
 	if err := body(tx); err != nil {
-		var database *pgconn.PgError
-		if errors.As(err, &database) && database.Code == "55000" {
-			switch database.Message {
-			case returnFrozenMessage, stagedTargetFrozenMessage:
-				return claimFault("STORAGE_FROZEN", database.Message)
-			}
+		return taskStatementError(err)
+	}
+	return taskCommitError(tx.Commit(ctx))
+}
+
+func taskStatementError(err error) error {
+	var database *pgconn.PgError
+	if errors.As(err, &database) && database.Code == "55000" {
+		switch database.Message {
+		case returnFrozenMessage, stagedTargetFrozenMessage:
+			return claimFault("STORAGE_FROZEN", database.Message)
 		}
+	}
+	return err
+}
+
+func taskCommitError(err error) error {
+	var pgErr *pgconn.PgError
+	if err == nil || (errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")) ||
+		errors.Is(err, pgx.ErrTxCommitRollback) {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		var pgErr *pgconn.PgError
-		if (errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")) || errors.Is(err, pgx.ErrTxCommitRollback) {
-			return err
-		}
-		return errUnknownTaskCommit
-	}
-	return nil
+	return errUnknownTaskCommit
 }
 
 func (p *taskStore) Claim(ctx context.Context, cmd storage.TaskClaimCommand) (*storage.TaskLease, error) {

@@ -60,8 +60,10 @@ func checkActiveLease(valid bool) error {
 	return nil
 }
 
+const projectRowWriteLockSQL = `SELECT id FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`
+
 func queueProjectRowLock(batch *pgx.Batch, key storage.ProjectKey) {
-	batch.Queue(`SELECT id FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`, key.Tenant, key.Project).
+	batch.Queue(projectRowWriteLockSQL, key.Tenant, key.Project).
 		QueryRow(func(row pgx.Row) error {
 			var project string
 			err := row.Scan(&project)
@@ -231,26 +233,10 @@ func (p *taskStore) SaveCheckpoint(ctx context.Context, in storage.ActiveTaskLea
 		return nil, err
 	}
 	var lease *storage.TaskLease
-	err = taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
-		agent, expiry, err := lockClaimActor(ctx, tx, in.ProjectKey, credentialDigest(in.Credential))
-		if err != nil {
-			return err
-		}
-		var batch pgx.Batch
-		queueProjectRowLock(&batch, in.ProjectKey)
-		batch.Queue(saveActiveCheckpointSQL, in.Tenant, in.Project, in.TaskID, agent, credentialDigest(in.ClaimToken),
-			in.LeaseGeneration, expiry, storage.DefaultTaskLease.Milliseconds(), payload).QueryRow(func(row pgx.Row) error {
-			var credentialActive bool
-			lease, err = scanIssuedLease(row, in.TaskID, in.ClaimToken, &credentialActive)
-			if err != nil {
-				return err
-			}
-			if !credentialActive {
-				return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
-			}
-			return checkActiveLease(lease.AgentID != "")
-		})
-		return tx.SendBatch(ctx, &batch).Close()
+	err = retryTaskTransaction(ctx, func() error {
+		var err error
+		lease, err = p.saveCheckpointTransaction(ctx, in, payload)
+		return err
 	})
 	if err != nil {
 		return nil, err

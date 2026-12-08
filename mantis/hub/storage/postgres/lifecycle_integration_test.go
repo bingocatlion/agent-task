@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -613,7 +614,65 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 			t.Fatalf("stale writes changed the last committed task view: %v", err)
 		}
 		t.Log("fresh keyed checkpoint and progress heartbeat each used ten driver operations")
-		again = limited
+		// The unkeyed path must commit in two batches and preserve its lease
+		// fences even when the command completion has already been dispatched.
+		tracer.count.Store(0)
+		original, err := traced.TaskLeases().SaveCheckpoint(ctx, input.ActiveTaskLease,
+			storage.TaskSnapshot{NextStep: "Verified batched commit"})
+		if err != nil || original.Checkpoint == nil || original.Checkpoint.Snapshot.NextStep != "Verified batched commit" {
+			t.Fatalf("unkeyed batched checkpoint changed the result: %v", err)
+		}
+		if operations := tracer.count.Load(); operations != 2 {
+			t.Errorf("unkeyed checkpoint used %d driver operations, want two", operations)
+		}
+		snapshotCount := func() int {
+			t.Helper()
+			var count int
+			if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events
+				WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3 AND kind='snapshot_saved'`,
+				input.Tenant, input.Project, input.TaskID).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			return count
+		}
+		previousCount := snapshotCount()
+		exec(`ALTER TABLE mantis.project_events ADD CONSTRAINT reject_pipelined_checkpoint
+			CHECK (project_id <> 'heartbeat-detail' OR kind <> 'snapshot_saved') NOT VALID`)
+		_, err = b.TaskLeases().SaveCheckpoint(ctx, input.ActiveTaskLease,
+			storage.TaskSnapshot{NextStep: "The entire rejected write must roll back"})
+		var rejected *pgconn.PgError
+		if !errors.As(err, &rejected) || rejected.ConstraintName != "reject_pipelined_checkpoint" {
+			t.Fatalf("checkpoint did not return the statement error: %v", err)
+		}
+		exec(`ALTER TABLE mantis.project_events DROP CONSTRAINT reject_pipelined_checkpoint`)
+		kept, err := b.ReadRuntimeTask(ctx, input.TaskAccess)
+		if err != nil || kept.Checkpoint == nil || !reflect.DeepEqual(kept.Checkpoint.Snapshot, original.Checkpoint.Snapshot) ||
+			!kept.LeaseUntil.Equal(original.LeaseUntil) || snapshotCount() != previousCount {
+			t.Fatalf("rejected checkpoint left task, lease or event changes: %v", err)
+		}
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		agent, expiry, err := lockClaimActor(ctx, tx, input.ProjectKey, credentialDigest(credential))
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, err := encodeCheckpoint(storage.TaskSnapshot{NextStep: "Commit reply was lost"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lost, err := commitCheckpointBatch(ctx, checkpointCommitReplyLoss{Tx: tx}, input.ActiveTaskLease, agent, expiry, payload)
+		if !errors.Is(err, errUnknownTaskCommit) || lost != nil {
+			t.Fatalf("lost commit had an unverified success or definitive failure: %v", err)
+		}
+		final, err := b.ReadRuntimeTask(ctx, input.TaskAccess)
+		if err != nil || final.Checkpoint == nil || final.Checkpoint.Snapshot.NextStep != "Commit reply was lost" ||
+			snapshotCount() != previousCount+1 {
+			t.Fatalf("lost response did not leave exactly one committed checkpoint: %v", err)
+		}
+		again = final
 		exec(`UPDATE mantis.agent_tokens SET independent=true,permission_policy=$1
 			WHERE tenant_id='team' AND token_id='detail-agent'`, `[{"resource":"task","resource_id":"detail-task","action":"heartbeat","channel":"both"}]`)
 		_, err = traced.ReadRuntimeTaskDetail(ctx, input.TaskAccess)
@@ -1050,4 +1109,21 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 	t.Run("task_creation_survives_commit_reply_loss", func(t *testing.T) {
 		verifyPostgresTaskCreationReadback(t, a, b)
 	})
+}
+
+// Drop the driver's acknowledgement after PostgreSQL has actually committed.
+type checkpointCommitReplyLoss struct{ pgx.Tx }
+
+func (t checkpointCommitReplyLoss) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return checkpointCommitResultLoss{BatchResults: t.Tx.SendBatch(ctx, batch)}
+}
+
+type checkpointCommitResultLoss struct{ pgx.BatchResults }
+
+func (r checkpointCommitResultLoss) Exec() (pgconn.CommandTag, error) {
+	tag, err := r.BatchResults.Exec()
+	if err == nil && tag.String() == "COMMIT" {
+		return pgconn.CommandTag{}, io.ErrUnexpectedEOF
+	}
+	return tag, err
 }

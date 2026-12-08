@@ -698,6 +698,7 @@
   - BSON 024 增加精确授权坐标、版本和当前凭证索引。模拟从 023 已确认、024 已准备状态续跑，保留原校验和及重复只读审计。见 [MongoDB Planner 规则委托](acceptance.md#mongodb-planner-规则委托)。
   - BSON 025 增加工作区规则回执及项目与主体目录索引，从 024 已确认、025 已准备状态模拟续跑。见 [MongoDB 工作区规则回执](acceptance.md#mongodb-工作区规则回执)。
 - [ ] 6.5 跑真库合同与迁移往返。通过单独标记的多成员拓扑和负载后再声明支持。
+  - MongoDB 8.0 将带请求 ID 的领单租约、项目游标、事件和加密回执合批。两组同机切主混合写入 p95 为 175.7 → 152.0 ms 和 116.0 → 106.7 ms。四轮核对全部 1,280 笔写入及 320 项任务的事件。100 ms 和跨主机门槛继续验收。见 [MongoDB 领单租约事件与回执合批](acceptance.md#mongodb-领单租约事件与回执合批)。
   - MongoDB 8.0 将检查点版本、任务、Agent 活动、项目游标和事件合并写入，回执保留原事务。一次同机切主对照完成 1,280 笔写入并核对 320 项任务。候选检查点 p95 为 119.8 ms，混合写入 p95 为 114.0 ms，容量门禁仍待通过。见 [MongoDB 检查点批量写入与事务回滚](acceptance.md#mongodb-检查点批量写入与事务回滚)。
   - MongoDB 传输鉴权与规则读取使用事务外多数派快照。两轮候选分别完成 1,280 笔写入并核对 320 项任务提交，混合写入 p95 为 106.1 / 105.3 ms。见 [MongoDB 请求鉴权与规则读取快照对照](acceptance.md#mongodb-请求鉴权与规则读取快照对照)。
   - MongoDB 与 PostgreSQL 双向传递 Runner 首次响应和证据摘要。资料兼容原来只有摘要的终态。见 [MongoDB 与 PostgreSQL Runner 原响应往返](acceptance.md#mongodb-与-postgresql-runner-原响应往返)。

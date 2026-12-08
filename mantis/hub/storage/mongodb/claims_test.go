@@ -124,6 +124,42 @@ func claimFixtureRow(id, status string) taskDocument {
 		Value: storage.RuntimeTask{ID: id, Project: claimProject.Project, Version: 4, Status: status}}
 }
 
+func TestMongoClaim_BatchesLeaseEventAndReceipt_WhenPrimarySupportsBulkWrite(t *testing.T) {
+	// given
+	cmd := storage.TaskClaimCommand{ProjectKey: claimProject, TaskID: "task-a", Credential: "fixture-worker", RequestID: "claim-a"}
+	write := mongoWriteAccepted()
+	bulk := bson.D{{Key: "ok", Value: 1}, {Key: "n", Value: 1}, {Key: "nMatched", Value: 2}, {Key: "nInserted", Value: 2},
+		{Key: "cursor", Value: bson.D{{Key: "id", Value: int64(0)}, {Key: "firstBatch", Value: bson.A{}}}}}
+	store, commands := mockTaskStore(t, append(claimFenceReplies(), findTasksReply(receiptCollection), findTasksReply(taskCollection),
+		findTasksReply(taskCollection, claimFixtureRow(cmd.TaskID, "todo")), findTasksReply(dependencyCollection), bulk, write, write, write)...)
+	store.enableProjectEventBulk()
+
+	// when
+	lease, err := store.Claim(t.Context(), cmd)
+
+	// then
+	if len(*commands) < 10 || (*commands)[9].CommandName != "bulkWrite" {
+		t.Fatalf("expected the first claim write to publish a single batch: %v", err)
+	}
+	if err != nil || lease == nil || lease.TaskID != cmd.TaskID || lease.Token == "" || lease.LeaseGeneration != 1 ||
+		len(*commands) != 11 || (*commands)[10].CommandName != "commitTransaction" {
+		t.Fatalf("expected one committed claim: %+v (%v)", lease, err)
+	}
+	command := (*commands)[9].Command
+	ops, err := command.Lookup("ops").Array().Values()
+	if err != nil || len(ops) != 4 || ops[2].Document().Lookup("document", "value", "cursor").AsInt64() != 8 {
+		t.Fatalf("invalid claim and event batch: %v", err)
+	}
+	var receipt claimReceipt
+	if err := bson.Unmarshal(ops[3].Document().Lookup("document").Document(), &receipt); err != nil ||
+		receipt.Count != 1 || receipt.ID.Request != cmd.RequestID || len(receipt.Body) == 0 || bytes.Contains(receipt.Body, []byte(lease.Token)) {
+		t.Fatal("the batch did not persist the encrypted receipt for the original request")
+	}
+	if command.Lookup("txnNumber").AsInt64() != (*commands)[10].Command.Lookup("txnNumber").AsInt64() {
+		t.Fatal("the claim state and receipt must commit in the same transaction")
+	}
+}
+
 // TestClaimCommitsEncryptedReceiptWithLease verifies all writes share the primary's transaction.
 func TestClaimCommitsEncryptedReceiptWithLease(t *testing.T) {
 	cmd := storage.TaskClaimCommand{ProjectKey: claimProject, TaskID: "task-a", Credential: "fixture-worker", RequestID: "claim-a"}

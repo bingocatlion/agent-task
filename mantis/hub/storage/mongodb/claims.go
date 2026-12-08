@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -254,12 +255,23 @@ func (s *Store) claimDependenciesReady(ctx context.Context, project projectState
 
 // issueLease allocates a new lease and advances the event cursor inside the project transaction.
 func (s *Store) issueLease(ctx context.Context, project *projectState, task taskDocument, agent, runnerRequest string) (*storage.TaskLease, error) {
+	lease, err := prepareTaskLease(&task, project.LeaseClock, agent, runnerRequest)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.publishTaskLease(ctx, project, task, agent); err != nil {
+		return nil, err
+	}
+	return lease, nil
+}
+
+func prepareTaskLease(task *taskDocument, now time.Time, agent, runnerRequest string) (*storage.TaskLease, error) {
 	row := &task.Value
 	if row.Version == math.MaxInt64 || row.Generation == math.MaxInt64 || row.Attempt == math.MaxInt64 {
 		return nil, errors.New("MongoDB task lease counters are exhausted")
 	}
 	token := "claim_" + rand.Text()
-	until := project.LeaseClock.Add(storage.DefaultTaskLease)
+	until := now.Add(storage.DefaultTaskLease)
 	row.Status, row.Holder, row.LeaseUntil = "doing", agent, &until
 	row.Version++
 	row.Generation++
@@ -270,13 +282,14 @@ func (s *Store) issueLease(ctx context.Context, project *projectState, task task
 	if runnerRequest != "" {
 		task.Runner = &runnerOccupation{Request: runnerRequest, Attempt: row.Attempt, Generation: row.Generation}
 	}
-	if err := s.writeLeaseTask(ctx, task); err != nil {
-		return nil, err
-	}
-	if err := s.appendLeaseEvent(ctx, project, row.ID, agent, "task_claimed", row.Status); err != nil {
-		return nil, err
-	}
 	return leaseResponse(*row, token), nil
+}
+
+func (s *Store) publishTaskLease(ctx context.Context, project *projectState, task taskDocument, agent string) error {
+	if err := s.writeLeaseTask(ctx, task); err != nil {
+		return err
+	}
+	return s.appendLeaseEvent(ctx, project, task.Value.ID, agent, "task_claimed", task.Value.Status)
 }
 
 // writeLeaseTask persists current task authority, keeping historical submission provenance.

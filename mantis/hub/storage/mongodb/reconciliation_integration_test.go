@@ -73,6 +73,9 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		t.Run("event insert error rolls back project cursor and task", func(t *testing.T) {
 			verifyMongoProjectEventBulkRollback(t, writer, reader)
 		})
+		t.Run("claim receipt insert error rolls back the lease and event", func(t *testing.T) {
+			verifyMongoClaimReceiptBulkRollback(t, writer, reader)
+		})
 		t.Run("checkpoint batch rolls back before replaying the original request", func(t *testing.T) {
 			verifyMongoCheckpointBulkRollback(t, writer, reader)
 		})
@@ -617,6 +620,59 @@ func verifyMongoProjectEventBulkRollback(t *testing.T, writer, reader *Store) {
 	if err != nil || len(page.Items) != 1 || page.Next != occupied.Cursor || page.Items[0].Kind != "task_claimed" || page.Items[0].TaskID != lease.TaskID {
 		t.Fatalf("retry did not publish the original event position: %+v (%v)", page, err)
 	}
+}
+
+func verifyMongoClaimReceiptBulkRollback(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	claim, before := seedMongoProjectEventClaim(t, writer, "claim-bulk-receipt-rollback")
+	if err := normalizeClaim(&claim); err != nil {
+		t.Fatal(err)
+	}
+	args, err := json.Marshal(claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipts := writer.db.Collection(receiptCollection)
+	fingerprint := digestCredential(string(args))
+	const index = "claim_fixture_unique_fingerprint"
+	_, err = receipts.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{Key: "fingerprint", Value: 1}},
+		Options: options.Index().SetName(index).SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "fingerprint", Value: fingerprint}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := receipts.Indexes().DropOne(ctx, index); err != nil {
+			t.Error(err)
+		}
+	}()
+	occupied := receiptID{Scope: keyForProject(claim.ProjectKey), Principal: "fixture", Kind: "claim-task", Request: "fixture-other"}
+	if _, err := receipts.InsertOne(ctx, claimReceipt{ID: occupied, Fingerprint: fingerprint}); err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := writer.Claim(ctx, claim); err == nil || lease != nil {
+		t.Fatal("a rejected receipt allowed the claim to commit")
+	}
+	after, err := peer.SnapshotRuntimeProject(ctx, claim.ProjectKey, reconciliationOwner)
+	if err != nil || after.Cursor != before.Cursor || !reflect.DeepEqual(after.Tasks, before.Tasks) {
+		t.Fatalf("claim receipt failure exposed a partial lease: %+v (%v)", after, err)
+	}
+	page, err := peer.ReadRuntimeProjectEvents(ctx, claim.ProjectKey, reconciliationOwner, before.Cursor, true)
+	if err != nil || len(page.Items) != 0 || page.Next != before.Cursor {
+		t.Fatalf("claim receipt failure left a partial event: %+v (%v)", page, err)
+	}
+	if _, err := receipts.DeleteOne(ctx, bson.D{{Key: "_id", Value: occupied}}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := peer.Claim(ctx, claim)
+	if err != nil || first == nil || first.LeaseGeneration != 1 {
+		t.Fatalf("retry after removing the receipt collision failed: %+v (%v)", first, err)
+	}
+	replay, err := writer.Claim(ctx, claim)
+	if err != nil || !reflect.DeepEqual(replay, first) {
+		t.Fatalf("peer could not replay the original claim: %+v (%v)", replay, err)
+	}
+	assertMongoWorkerEventDelta(t, peer, claim.ProjectKey, before.Cursor, 1)
 }
 
 func seedMongoProjectEventClaim(t *testing.T, store *Store, name string) (storage.TaskClaimCommand, storage.RuntimeProjectSnapshot) {

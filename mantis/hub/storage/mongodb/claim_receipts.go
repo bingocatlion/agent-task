@@ -54,9 +54,16 @@ func (s *Store) claimWithReceipt(ctx context.Context, cmd storage.TaskClaimComma
 	if recoveryOnly {
 		return nil, errMutationReceiptUnconfirmed
 	}
-	out, err := s.selectClaim(ctx, cmd, project, key.Principal)
+	task, err := s.selectClaimTask(ctx, cmd, &project, key.Principal)
 	if err != nil {
 		return nil, err
+	}
+	var out *storage.TaskLease
+	if task != nil {
+		out, err = prepareTaskLease(task, project.LeaseClock, key.Principal, "")
+		if err != nil {
+			return nil, err
+		}
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
@@ -66,9 +73,28 @@ func (s *Store) claimWithReceipt(ctx context.Context, cmd storage.TaskClaimComma
 	receipt := claimReceipt{ID: id, Fingerprint: fingerprint, Credential: credential, Body: cipher.Seal(nil, nil, raw, coordinates)}
 	if out != nil {
 		receipt.Count = 1
+		if s.canBulkWriteProjectEvent(ctx) {
+			return out, s.writeCombinedClaim(ctx, &project, *task, key.Principal, receipt)
+		}
+		if err := s.publishTaskLease(ctx, &project, *task, key.Principal); err != nil {
+			return nil, err
+		}
 	}
 	_, err = s.db.Collection(receiptCollection).InsertOne(ctx, receipt)
 	return out, err
+}
+
+func (s *Store) writeCombinedClaim(ctx context.Context, project *projectState, task taskDocument, agent string, receipt claimReceipt) error {
+	event, err := nextLeaseEvent(project, task.Value.ID, agent, "task_claimed", task.Value.Status, nil)
+	if err != nil {
+		return err
+	}
+	return s.writeProjectBulk(ctx, []string{taskCollection, projectCollection, eventCollection, receiptCollection}, bson.A{
+		bulkUpdateByID(0, task.ID, leaseTaskUpdate(task)),
+		bulkUpdateByID(1, project.ID, incrementProjectEventCursor()),
+		bulkInsert(2, event),
+		bulkInsert(3, receipt),
+	}, 2, 2)
 }
 
 // replayTaskLease returns the original response only for the still-current lease.

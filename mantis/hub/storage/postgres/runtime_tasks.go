@@ -54,14 +54,19 @@ func authorizedRuntimeReader(ctx context.Context, tx pgx.Tx, key storage.Project
 	return actor, expires, nil
 }
 
+// Read the wall clock only after the materialized CTE has locked the project.
+const lockRuntimeReadProjectSQL = `WITH runtime_read_project AS MATERIALIZED (
+	SELECT event_cursor FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR SHARE
+) SELECT event_cursor,clock_timestamp() FROM runtime_read_project`
+
 func lockRuntimeReadProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, expires time.Time) (int64, time.Time, error) {
+	return scanLockedRuntimeReadProject(tx.QueryRow(ctx, lockRuntimeReadProjectSQL, key.Tenant, key.Project), expires)
+}
+
+func scanLockedRuntimeReadProject(row pgx.Row, expires time.Time) (int64, time.Time, error) {
 	var cursor int64
 	var now time.Time
-	// Read the wall clock only after the materialized CTE has locked the project.
-	const query = `WITH runtime_read_project AS MATERIALIZED (
-		SELECT event_cursor FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR SHARE
-	) SELECT event_cursor,clock_timestamp() FROM runtime_read_project`
-	err := tx.QueryRow(ctx, query, key.Tenant, key.Project).Scan(&cursor, &now)
+	err := row.Scan(&cursor, &now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, time.Time{}, claimFault("NOT_FOUND", "Project not found.")
 	}
@@ -102,38 +107,50 @@ func (s *Schema) ReadRuntimeTask(ctx context.Context, in storage.TaskAccess) (st
 
 // The credential and grant are locked in order in the repeatable-read
 // snapshot. Check the clock after waiting for both locks.
-const projectSnapshotAuthorizationSQL = `WITH task_read_credential(id,expires_at,channel,project_id,permission_policy,is_owner) AS MATERIALIZED (
-	SELECT ` + lockedAgentCredentialColumns + `,EXISTS (
+const projectSnapshotAuthorizationSQL = `WITH task_read_credential(id,expires_at,channel,project_id,permission_policy,name,is_owner) AS MATERIALIZED (
+	SELECT ` + lockedAgentCredentialColumns + `,a.name,EXISTS (
 		SELECT 1 FROM mantis.runtime_owners o
 		WHERE (o.tenant_id,o.agent_id,o.token_id)=(t.tenant_id,t.agent_id,t.token_id)
 	)` + lockedAgentCredentialSource + `
 ), reader AS MATERIALIZED (
-	SELECT c.*,EXISTS (
-		SELECT 1 FROM mantis.project_grants g
+	SELECT c.*,g.scope,g.reviewer FROM task_read_credential c LEFT JOIN LATERAL (
+		SELECT g.scope,g.reviewer FROM mantis.project_grants g
 		WHERE g.tenant_id=$1 AND g.project_id=c.project_id AND g.agent_id=c.id
 			AND g.enabled AND NOT g.is_owner AND NOT c.is_owner FOR SHARE OF g
-	) AS has_grant FROM task_read_credential c
+	) g ON true
 )
-SELECT project_id,channel,permission_policy,is_owner,has_grant,expires_at>clock_timestamp() FROM reader`
+SELECT id,name,project_id,channel,permission_policy,is_owner,COALESCE(scope,''),COALESCE(reviewer,false),
+	expires_at,expires_at>clock_timestamp() FROM reader`
 
 func authorizeProjectSnapshot(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) error {
-	var project, channel, policy string
-	var owner, hasGrant, active bool
+	_, _, err := projectSnapshotActor(ctx, tx, key, token)
+	return err
+}
+
+func projectSnapshotActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) (storage.RuntimeActor, time.Time, error) {
+	var actor storage.RuntimeActor
+	var channel string
+	var expires time.Time
+	var active bool
 	err := tx.QueryRow(ctx, projectSnapshotAuthorizationSQL, key.Tenant, credentialDigest(token)).
-		Scan(&project, &channel, &policy, &owner, &hasGrant, &active)
-	if err := checkLockedAgentCredential(ctx, err, channel, policy, project, false); err != nil {
-		return err
+		Scan(&actor.ID, &actor.Name, &actor.Project, &channel, &actor.CredentialPolicy, &actor.Owner,
+			&actor.Scope, &actor.Reviewer, &expires, &active)
+	if err := checkLockedAgentCredential(ctx, err, channel, actor.CredentialPolicy, actor.Project, false); err != nil {
+		return storage.RuntimeActor{}, time.Time{}, err
 	}
-	if !owner && !hasGrant {
-		return claimFault("UNAUTHORIZED", "An active project grant is required.")
+	if !actor.Owner && actor.Scope == "" {
+		return storage.RuntimeActor{}, time.Time{}, claimFault("UNAUTHORIZED", "An active project grant is required.")
 	}
-	if !owner && project != key.Project {
-		return claimFault("FORBIDDEN", "Project access denied.")
+	if !actor.Owner && actor.Project != key.Project {
+		return storage.RuntimeActor{}, time.Time{}, claimFault("FORBIDDEN", "Project access denied.")
 	}
 	if !active {
-		return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+		return storage.RuntimeActor{}, time.Time{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 	}
-	return nil
+	if actor.Owner {
+		actor.Project, actor.Scope, actor.Reviewer = "", "admin", false
+	}
+	return actor, expires, nil
 }
 
 const readRuntimeTaskSQL = `SELECT ` + runtimeTaskColumns + ` FROM mantis.tasks t WHERE ` + taskPointPredicate

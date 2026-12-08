@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
@@ -226,29 +227,40 @@ func (s *Schema) ReadRuntimeRuleSet(ctx context.Context, tenant, token string, i
 func (s *Schema) ReadRuntimeRuleRendering(ctx context.Context, key storage.ProjectKey, token, repo, task, target string) (storage.RuntimeRuleRendering, error) {
 	var out storage.RuntimeRuleRendering
 	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
-		actor, _, err := runtimeProjectReader(ctx, tx, key, token)
+		actor, expires, err := projectSnapshotActor(ctx, tx, key, token)
 		if err != nil {
 			return err
 		}
-		out, err = readRuntimeRuleRenderingInTx(ctx, tx, key, actor, repo, task, target)
+		selectedRepo, labels, err := lockRuntimeRuleTaskContext(ctx, tx, key, expires, repo, task)
+		if err != nil {
+			return err
+		}
+		out, err = readRuntimeRuleRenderingForSource(ctx, tx, key, actor, selectedRepo, target, labels)
 		return err
 	})
 	return out, err
 }
 
 func readRuntimeRuleRenderingInTx(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, actor storage.RuntimeActor, repo, task, target string) (storage.RuntimeRuleRendering, error) {
-	var out storage.RuntimeRuleRendering
 	selectedRepo, labels, err := readRuntimeRuleTaskContext(ctx, tx, key, repo, task)
 	if err != nil {
-		return out, err
+		return storage.RuntimeRuleRendering{}, err
 	}
+	return readRuntimeRuleRenderingForSource(ctx, tx, key, actor, selectedRepo, target, labels)
+}
+
+func readRuntimeRuleRenderingForSource(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, actor storage.RuntimeActor,
+	selectedRepo, target string, labels []string,
+) (storage.RuntimeRuleRendering, error) {
+	var out storage.RuntimeRuleRendering
 	if err := requireRuntimeRuleRepository(ctx, tx, key, selectedRepo); err != nil {
 		return out, err
 	}
-	out.DefaultBranch, err = readRuntimeRuleDefaultBranch(ctx, tx, key, actor, selectedRepo)
+	defaultBranch, err := readRuntimeRuleDefaultBranch(ctx, tx, key, actor, selectedRepo)
 	if err != nil {
 		return out, err
 	}
+	out.DefaultBranch = defaultBranch
 	// Batch the project and repository inputs inside the current transaction.
 	// The selected release files and defaults depend on the catalog result.
 	var batch pgx.Batch
@@ -282,15 +294,44 @@ func readRuntimeRuleRenderingInTx(ctx context.Context, tx pgx.Tx, key storage.Pr
 	return out, err
 }
 
+const runtimeRuleTaskContextSQL = `SELECT t.labels,COALESCE(p.repository_id,'')
+	FROM mantis.tasks t LEFT JOIN mantis.plan_sources p USING(tenant_id,project_id,change_key)
+	WHERE t.tenant_id=$1 AND t.project_id=$2 AND t.id=$3`
+
+func lockRuntimeRuleTaskContext(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, expires time.Time, repo, task string) (string, []string, error) {
+	if task == "" {
+		_, _, err := lockRuntimeReadProject(ctx, tx, key, expires)
+		return repo, nil, err
+	}
+	// The project lock and its clock check still run before the task query.
+	// Batching them avoids holding the shared lock over a client round trip.
+	var batch pgx.Batch
+	batch.Queue(lockRuntimeReadProjectSQL, key.Tenant, key.Project).QueryRow(func(row pgx.Row) error {
+		_, _, err := scanLockedRuntimeReadProject(row, expires)
+		return err
+	})
+	var selectedRepo string
+	var labels []string
+	batch.Queue(runtimeRuleTaskContextSQL, key.Tenant, key.Project, task).QueryRow(func(row pgx.Row) error {
+		var err error
+		selectedRepo, labels, err = scanRuntimeRuleTaskContext(row, repo)
+		return err
+	})
+	err := tx.SendBatch(ctx, &batch).Close()
+	return selectedRepo, labels, err
+}
+
 func readRuntimeRuleTaskContext(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, repo, task string) (string, []string, error) {
 	if task == "" {
 		return repo, nil, nil
 	}
+	return scanRuntimeRuleTaskContext(tx.QueryRow(ctx, runtimeRuleTaskContextSQL, key.Tenant, key.Project, task), repo)
+}
+
+func scanRuntimeRuleTaskContext(row pgx.Row, repo string) (string, []string, error) {
 	var sourceRepo string
 	var labels []string
-	err := tx.QueryRow(ctx, `SELECT t.labels,COALESCE(p.repository_id,'')
-		FROM mantis.tasks t LEFT JOIN mantis.plan_sources p USING(tenant_id,project_id,change_key)
-		WHERE t.tenant_id=$1 AND t.project_id=$2 AND t.id=$3`, key.Tenant, key.Project, task).Scan(&labels, &sourceRepo)
+	err := row.Scan(&labels, &sourceRepo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil, claimFault("NOT_FOUND", "Task not found.")
 	}

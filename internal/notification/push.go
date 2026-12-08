@@ -112,24 +112,26 @@ func (s *Service) VerifyPushTarget(ctx context.Context, bot domain.NotificationB
 		return target, err
 	}
 	res := s.Interactions.Push(ctx, bot, botinteraction.OutboundMessage{InteractionID: item.ID, ChatID: target.ID, ChatType: "single", Text: content, SendKey: begun.SendKey})
+	if res.Outcome == botinteraction.Delivered {
+		// The provider already replied. Keep a bounded window for the receipt
+		// even if the HTTP client disconnected during the send.
+		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		verifiedAt, err := s.Store.RecordVerifiedPushTrial(finishCtx, begun, bot, binding, res.PlatformMessageID)
+		if err != nil {
+			return target, err
+		}
+		target.VerifiedAt = &verifiedAt
+		return target, nil
+	}
 	finish := repo.NotificationPushResult{Status: "failed", Detail: res.SafeDetail, Next: now}
-	switch res.Outcome {
-	case botinteraction.Delivered:
-		finish = repo.NotificationPushResult{Status: "sent", Next: now, PlatformMessageID: res.PlatformMessageID}
-	case botinteraction.Unknown:
+	if res.Outcome == botinteraction.Unknown {
 		finish.Status = "send_unknown"
 	}
 	if err := s.Store.FinishNotificationPush(item, finish); err != nil {
 		return target, err
 	}
-	if res.Outcome != botinteraction.Delivered {
-		return target, &PushTargetError{Result: res}
-	}
-	if err := s.Store.MarkBotPushTargetVerified(bot, sender, binding.UserID, now); err != nil {
-		return target, err
-	}
-	target.VerifiedAt = &now
-	return target, nil
+	return target, &PushTargetError{Result: res}
 }
 
 // processPush sends one claimed Feishu/DingTalk delivery.

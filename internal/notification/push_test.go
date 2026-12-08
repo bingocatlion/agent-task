@@ -14,10 +14,11 @@ import (
 
 // fakePushChannel is a Feishu or DingTalk adapter that only pushes.
 type fakePushChannel struct {
-	kind    string
-	mu      sync.Mutex
-	results []botinteraction.SendResult
-	sent    []botinteraction.OutboundMessage
+	kind        string
+	mu          sync.Mutex
+	results     []botinteraction.SendResult
+	sent        []botinteraction.OutboundMessage
+	beforeReply func(botinteraction.OutboundMessage)
 }
 
 func (f *fakePushChannel) Kind() string { return f.kind }
@@ -31,6 +32,9 @@ func (f *fakePushChannel) Push(_ context.Context, _ domain.NotificationBot, _ bo
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sent = append(f.sent, msg)
+	if f.beforeReply != nil {
+		f.beforeReply(msg)
+	}
 	if len(f.results) == 0 {
 		return botinteraction.SendResult{Outcome: botinteraction.Delivered, PlatformMessageID: "pm-" + msg.SendKey[:6]}
 	}
@@ -177,6 +181,89 @@ func TestPushTargetRequiresBindingAndSuccessfulTrial(t *testing.T) {
 	other.TenantState = domain.BotTenantAwaiting
 	if _, err := svc.Sessions(context.Background(), other); err == nil {
 		t.Fatal("unlocked tenant listed targets")
+	}
+}
+
+func TestPushTrialRollsBackDeliveryWhenVerificationWriteFails(t *testing.T) {
+	svc, fake, bot := pushFixture(t, domain.BotChannelDingTalk)
+	if err := svc.Store.DB.Exec(`CREATE TRIGGER reject_trial_verification
+		BEFORE UPDATE OF target_verified_at ON bot_user_bindings
+		WHEN NEW.target_verified_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'verification write failed'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.VerifyPushTarget(t.Context(), bot, "member-im"); err == nil {
+		t.Fatal("trial succeeded despite a failed verification write")
+	}
+	if fake.count() != 1 {
+		t.Fatalf("provider calls = %d, want one", fake.count())
+	}
+	row, err := svc.Store.NotificationDelivery(fake.sent[0].InteractionID)
+	if err != nil || row.Status != "sending" || row.SentAt != nil || row.SendStartedAtUS == 0 {
+		t.Fatalf("partial trial settlement: status %q, sent %v, intent %d, error %v", row.Status, row.SentAt, row.SendStartedAtUS, err)
+	}
+	binding, err := svc.Store.BotPushTarget(bot, "member-im")
+	if err != nil || binding.TargetVerifiedAt != nil {
+		t.Fatalf("failed trial verified the binding: %v, %v", binding.TargetVerifiedAt, err)
+	}
+}
+
+func TestPushTrialCannotVerifyAfterLeaseTakeover(t *testing.T) {
+	svc, fake, bot := pushFixture(t, domain.BotChannelDingTalk)
+	fake.beforeReply = func(msg botinteraction.OutboundMessage) {
+		if err := svc.Store.DB.Model(&domain.NotificationDelivery{}).Where("id = ?", msg.InteractionID).
+			Update("lease_until", time.Now().UTC().Add(-time.Hour)).Error; err != nil {
+			t.Fatal(err)
+		}
+		row, err := svc.Store.ClaimNotification("replacement-lease")
+		if err != nil || row == nil || row.ID != msg.InteractionID {
+			t.Fatalf("takeover = %+v, %v", row, err)
+		}
+	}
+	if _, err := svc.VerifyPushTarget(t.Context(), bot, "member-im"); err == nil {
+		t.Fatal("superseded trial was reported as verified")
+	}
+	row, err := svc.Store.NotificationDelivery(fake.sent[0].InteractionID)
+	if err != nil || row.Status != "sending" || row.LeaseToken != "replacement-lease" {
+		t.Fatalf("old result affected replacement: %s, %s, %v", row.Status, row.LeaseToken, err)
+	}
+	binding, err := svc.Store.BotPushTarget(bot, "member-im")
+	if err != nil || binding.TargetVerifiedAt != nil {
+		t.Fatalf("superseded trial verified the binding: %v, %v", binding.TargetVerifiedAt, err)
+	}
+}
+
+func TestPushTrialRecordsDeliveryWithoutVerifyingReboundTarget(t *testing.T) {
+	svc, fake, bot := pushFixture(t, domain.BotChannelDingTalk)
+	binding, err := svc.Store.BotPushTarget(bot, "member-im")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.beforeReply = func(_ botinteraction.OutboundMessage) {
+		now := time.Now().UTC().Add(2 * time.Minute)
+		if err := svc.Store.RevokeBotUserBinding(binding.ID, binding.UserID, now); err != nil {
+			t.Fatal(err)
+		}
+		link, err := svc.Store.NewBotBindingChallenge(bot, binding.SenderID, now, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, err := svc.Store.ClaimBotBindingChallenge(link, binding.UserID, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Store.ConfirmBotUserBinding(bot, binding.SenderID, code, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.VerifyPushTarget(t.Context(), bot, "member-im"); !errors.Is(err, ErrPushTargetUnverified) {
+		t.Fatalf("trial outcome after rebinding = %v", err)
+	}
+	row, err := svc.Store.NotificationDelivery(fake.sent[0].InteractionID)
+	if err != nil || row.Status != "sent" || row.ReceiptSource != "platform" {
+		t.Fatalf("provider receipt was not retained: %s, %s, %v", row.Status, row.ReceiptSource, err)
+	}
+	if current, err := svc.Store.BotPushTarget(bot, binding.SenderID); err != nil || current.TargetVerifiedAt != nil {
+		t.Fatalf("the replacement binding was verified: %v, %v", current.TargetVerifiedAt, err)
 	}
 }
 

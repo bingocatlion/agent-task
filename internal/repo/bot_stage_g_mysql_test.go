@@ -80,6 +80,69 @@ func TestMySQLHubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked(t *test
 	}
 }
 
+func TestMySQLPushTrialSettlement(t *testing.T) {
+	s := openBotMySQL(t)
+	suffix := fmt.Sprint(time.Now().UnixNano())
+	bot := domain.NotificationBot{ID: "trial-bot-" + suffix, ProjectID: "trial-project-" + suffix, OwnerID: 42,
+		Channel: domain.BotChannelDingTalk, BotID: "trial-app-" + suffix, Enabled: true,
+		TenantKey: "fixture-tenant", TenantState: domain.BotTenantLocked}
+	if err := s.PutUser(domain.User{ID: bot.OwnerID, LoginName: "trial-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutProject(domain.Project{ID: bot.ProjectID, OwnerID: bot.OwnerID}); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	bot, err = s.SaveNotificationBotChecked(bot, "fixture-secret", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	link, err := s.NewBotBindingChallenge(bot, "staff", now, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := s.ClaimBotBindingChallenge(link, bot.OwnerID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfirmBotUserBinding(bot, "staff", code, now); err != nil {
+		t.Fatal(err)
+	}
+	trialBinding, err := s.BotPushTarget(bot, "staff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trial, err := s.CreateImmediateNotificationDelivery(domain.NotificationDelivery{
+		ID: "trial-" + suffix, ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test",
+		TargetID: "staff", TargetType: "single", Status: "sending", LeaseToken: "current-trial-lease",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trial, _, _, err = s.BeginNotificationPush(trial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongLease := trial
+	wrongLease.LeaseToken = "old-trial-lease"
+	if _, err := s.RecordVerifiedPushTrial(t.Context(), wrongLease, bot, trialBinding, "trial-result"); !errors.Is(err, ErrNotificationTrialSuperseded) {
+		t.Fatalf("obsolete trial lease = %v", err)
+	}
+	if _, err := s.RecordVerifiedPushTrial(t.Context(), trial, bot, trialBinding, "trial-result"); err != nil {
+		t.Fatal(err)
+	}
+	settled, err := s.NotificationDelivery(trial.ID)
+	if err != nil || settled.Status != "sent" || settled.PlatformMessageID != "trial-result" || settled.SentAt == nil {
+		t.Fatalf("trial delivery = %s, %s, %v, error %v", settled.Status, settled.PlatformMessageID, settled.SentAt, err)
+	}
+	verified, err := s.BotPushTarget(bot, "staff")
+	if err != nil || verified.TargetVerifiedAt == nil || !verified.TargetVerifiedAt.Equal(*settled.SentAt) {
+		t.Fatalf("trial verification %v does not match the delivery %v: %v", verified.TargetVerifiedAt, settled.SentAt, err)
+	}
+
+}
+
 // Stage G statements on a real MySQL/MariaDB: push targets and their
 // verification, two-phase notification pushes, target switching, the
 // expired-reply push resend and pending draft confirmation under

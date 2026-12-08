@@ -470,11 +470,11 @@ jobs:
           MANTIS_TEST_HUB_RELAY_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
         run: bash e2e/mantis/postgres-schema.sh --notification-relay
 
-      - name: Verify MySQL notification receipt replay and retry generation
+      - name: Verify MySQL notification receipts and push trial settlement
         if: matrix.source == 'SQLite and PostgreSQL'
         env:
           AGENTFLOW_TEST_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
-        run: go test -race -count=1 -v ./internal/repo -run '^TestMySQL(HubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked|NotificationRetryReceiptSerializes|BotRetentionPurge)$'
+        run: go test -race -count=1 -v ./internal/repo -run '^TestMySQL(HubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked|NotificationRetryReceiptSerializes|BotRetentionPurge|PushTrialSettlement)$'
 
       - name: Verify MongoDB TLS failover and MySQL notification receipts
         if: matrix.source == 'MongoDB'

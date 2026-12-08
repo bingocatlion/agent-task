@@ -60,12 +60,16 @@ func (r *NotificationsRepo) lockHubPushRecipient(tx *gorm.DB, bot domain.Notific
 	if binding.ConfigID != bot.ID || binding.UserID <= 0 || binding.TargetVerifiedAt == nil {
 		return ErrHubNoticeTarget
 	}
+	return r.lockNotificationRecipientAccess(tx, bot.ProjectID, binding.UserID)
+}
+
+func (r *NotificationsRepo) lockNotificationRecipientAccess(tx *gorm.DB, projectID string, userID int64) error {
 	var user userRow
-	if err := r.locking(tx).Select("id", "login_name", "platform_role").Take(&user, "id = ?", binding.UserID).Error; err != nil {
+	if err := r.locking(tx).Select("id", "login_name", "platform_role").Take(&user, "id = ?", userID).Error; err != nil {
 		return hubRecipientLookupError(err)
 	}
 	var project projectRow
-	if err := r.locking(tx).Select("id", "owner_user_id").Take(&project, "id = ?", bot.ProjectID).Error; err != nil {
+	if err := r.locking(tx).Select("id", "owner_user_id").Take(&project, "id = ?", projectID).Error; err != nil {
 		return hubRecipientLookupError(err)
 	}
 	if (project.OwnerUserID != nil && *project.OwnerUserID == user.ID) || IsAllowlistedPlatformAdmin(user.LoginName) ||

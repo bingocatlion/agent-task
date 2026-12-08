@@ -122,8 +122,13 @@ if [ "${MANTIS_SCYLLA_KNOWLEDGE_CUTOVER:-}" = only ]; then
   exit
 fi
 if [ -n "${MANTIS_CAPACITY_REPORT:-}" ]; then
-  make -s -C "$repository" MANTIS_OUT="$work/bin" mantis-hub
-  bash "$repository/e2e/mantis/postgres-roles.sh" "$work/bin/mantis-hub" "$(url postgres)" "" ""
+  capacity_binary=${MANTIS_CAPACITY_PREBUILT_BINARY:-$work/bin/mantis-hub}
+  if [ -n "${MANTIS_CAPACITY_PREBUILT_BINARY:-}" ]; then
+    test -x "$capacity_binary"
+  else
+    make -s -C "$repository" MANTIS_OUT="$work/bin" mantis-hub
+  fi
+  bash "$repository/e2e/mantis/postgres-roles.sh" "$capacity_binary" "$(url postgres)" "" ""
   exit
 fi
 run_go_integration() (

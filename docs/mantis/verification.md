@@ -1305,6 +1305,8 @@ MANTIS_CAPACITY_REPORT="$REPORT_JSON" \
 bash e2e/mantis/postgres-schema.sh
 ```
 
+同一次验收可复用已上传的测试二进制。设置 `MANTIS_SSH_FIXTURE_BINARY` 指向远端绝对路径。该选项同时适用于双机协作脚本和容量夹具。容量脚本可设置 `MANTIS_CAPACITY_PREBUILT_BINARY` 选用本机已构建的对应二进制。两项测试执行前均核对双方的 SHA-256。验收后删除预上传文件。
+
 需要分析项目锁等待时，在同一命令前设置 `MANTIS_CAPACITY_SAMPLE_POSTGRES_WAITS=1`。诊断仅连接本机专用 PostgreSQL 验收库，使用低权限运行角色约每 20 ms 采样，并生成 `$REPORT_JSON.postgres-waits.json`。它记录查询类型、事务状态和阻塞 PID。常规容量轮次默认关闭此选项。
 
 局域网直连轮次成功后会独立校验保存的 JSON 报告。也可对留存报告直接执行校验。

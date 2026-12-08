@@ -4,10 +4,11 @@ import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
+const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 
 function portFrom(output) {
   assert.match(output.trim(), /^\d{1,5}$/);
@@ -68,8 +69,12 @@ export async function startCapacityPeer({ peer, controlPath, binary, web, dsn, d
     const rootCert = source.searchParams.get('sslrootcert');
     assert.ok(rootCert?.startsWith('/'), 'Cross-host capacity uses the TLS test CA');
     const copy = (from, name, recursive = false) => exec('scp', [...options, ...(recursive ? ['-r'] : []),
-      resolve(from), `${peer}:${directory}/${name}`], {timeout: 60_000});
-    await Promise.all([copy(binary, 'mantis-hub'), copy(rootCert, 'server.crt'), copy(web, 'web', true)]);
+      resolve(from), `${peer}:${directory}/${name}`], {timeout: 120_000});
+    const uploadedBinary = process.env.MANTIS_SSH_FIXTURE_BINARY;
+    if (uploadedBinary) assert.ok(isAbsolute(uploadedBinary), 'Use an absolute path for the uploaded fixture binary');
+    const placeBinary = uploadedBinary ?
+      remote(`cp -p ${quote(uploadedBinary)} ${directory}/mantis-hub`) : copy(binary, 'mantis-hub');
+    await Promise.all([placeBinary, copy(rootCert, 'server.crt'), copy(web, 'web', true)]);
     const remoteSHA = (await remote(`shasum -a 256 ${directory}/mantis-hub`)).stdout.split(/\s+/)[0];
     assert.equal(remoteSHA, binarySHA, 'The two Hubs must use the same binary');
 

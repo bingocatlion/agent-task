@@ -141,8 +141,14 @@ try {
   let launchPeer = launchLocal;
   if (!localOnly) {
     const remoteBin = join(remoteDirectory, 'mantis-hub');
-    await run('scp', ['-q', '-o', 'ControlPath=' + controlPath, ...sshOptions.slice(2),
-      binary, target + ':' + remoteBin], { timeout: 30_000 });
+    const uploadedBinary = process.env.MANTIS_SSH_FIXTURE_BINARY;
+    if (uploadedBinary) {
+      assert.ok(isAbsolute(uploadedBinary), 'Use an absolute path for the uploaded fixture binary');
+      await remote('cp -p ' + quote(uploadedBinary) + ' ' + quote(remoteBin));
+    } else {
+      await run('scp', ['-q', '-o', 'ControlPath=' + controlPath, ...sshOptions.slice(2),
+        binary, target + ':' + remoteBin], { timeout: 120_000 });
+    }
     assert.equal((await remote('shasum -a 256 ' + quote(remoteBin))).split(/\s+/)[0], binaryHash);
     const port = await ssh('-o', 'ExitOnForwardFailure=yes', '-O', 'forward',
       '-R', '127.0.0.1:0:' + address, target);

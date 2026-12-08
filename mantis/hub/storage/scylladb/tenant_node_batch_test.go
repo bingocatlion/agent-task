@@ -34,7 +34,7 @@ func (db *conditionalBucketFixture) insertNode(ctx context.Context, tenant, ref 
 	return db.quorumBatchFixture.insertNode(ctx, tenant, ref, body)
 }
 
-func (db *conditionalBucketFixture) readAvailableNodeGroup(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
+func (db *conditionalBucketFixture) readAvailableNodes(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
 	db.groupReads++
 	rows := make(map[string][]byte)
 	for _, ref := range refs {
@@ -50,6 +50,36 @@ func (db *conditionalBucketFixture) readAvailableNodeGroup(ctx context.Context, 
 		rows[refs[0]] = []byte("corrupt")
 	}
 	return rows, nil
+}
+
+func TestScyllaRetryStagingOnlyRecreatesMissingNodes(t *testing.T) {
+	ctx := t.Context()
+	refs, bodies := sameBucketFixtureNodes()
+	third := []byte("staged object in another bucket")
+	thirdRef := contentRef(third)
+	refs = append(refs, thirdRef)
+	bodies[thirdRef] = third
+	backend := newProtectionTestBackend()
+	for _, ref := range []string{refs[0], thirdRef} {
+		if err := backend.insertNode(ctx, "tenant", ref, bodies[ref]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db := &conditionalBucketFixture{quorumBatchFixture: &quorumBatchFixture{
+		nativeMutationProtectionFixture: nativeMutationProtectionFixture{protectionTestBackend: backend, group: t.Name()},
+	}}
+	verified := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		verified[ref] = struct{}{}
+	}
+	tree := nodeTree{snapshot: Snapshot{store: &TenantStore{db: db}, tenant: "tenant", verifiedStage: verified}, staged: bodies}
+	if err := tree.persistQuorumBatch(ctx, refs, db); err != nil {
+		t.Fatal(err)
+	}
+	if db.groupReads != 1 || db.batches != 0 || db.singles != 1 || db.reads != 1 {
+		t.Fatalf("expected one reconciliation read and one verified insert for the missing node: reads=%d batches=%d inserts=%d checks=%d",
+			db.groupReads, db.batches, db.singles, db.reads)
+	}
 }
 
 func sameBucketFixtureNodes() ([]string, map[string][]byte) {

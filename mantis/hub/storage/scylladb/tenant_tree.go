@@ -302,8 +302,8 @@ type conditionalNodeBatchWriter interface {
 
 const maxConditionalNodeGroupBytes = 32 << 10
 
-type availableNodeGroupReader interface {
-	readAvailableNodeGroup(context.Context, string, []string) (map[string][]byte, error)
+type availableNodeReader interface {
+	readAvailableNodes(context.Context, string, []string) (map[string][]byte, error)
 }
 
 // persistQuorumBatch checks previously staged addresses at quorum in parallel
@@ -323,11 +323,16 @@ func (t nodeTree) persistQuorumBatch(ctx context.Context, refs []string, reader 
 	if len(reused) == 0 {
 		return t.writeQuorumBatch(ctx, fresh, reader)
 	}
+	read := reader.readNodes
+	available, canReadMissing := reader.(availableNodeReader)
+	if canReadMissing {
+		read = available.readAvailableNodes
+	}
 	var checked sync.WaitGroup
 	var rows map[string][]byte
 	var readErr error
 	checked.Go(func() {
-		rows, readErr = reader.readNodes(ctx, t.snapshot.tenant, reused)
+		rows, readErr = read(ctx, t.snapshot.tenant, reused)
 	})
 	var writeErr error
 	if len(fresh) > 0 {
@@ -338,14 +343,26 @@ func (t nodeTree) persistQuorumBatch(ctx context.Context, refs []string, reader 
 		return writeErr
 	}
 	if readErr != nil {
-		// A prior pin may have been retired and an old row collected. Wait
-		// for the new writes before staging again in any shared partition.
+		if canReadMissing && errors.Is(readErr, ErrNodeIntegrity) {
+			return readErr
+		}
 		return t.writeQuorumBatch(ctx, reused, reader)
 	}
+	var missing []string
 	for _, ref := range reused {
-		if !bytes.Equal(rows[ref], t.staged[ref]) {
+		body, found := rows[ref]
+		if canReadMissing && !found {
+			missing = append(missing, ref)
+			continue
+		}
+		if !bytes.Equal(body, t.staged[ref]) {
 			return ErrNodeIntegrity
 		}
+	}
+	if len(missing) != 0 {
+		// Wait for fresh writes before restaging a missing row in any of
+		// their partitions, then require complete verification of that subset.
+		return t.writeQuorumBatch(ctx, missing, reader)
 	}
 	return nil
 }
@@ -354,7 +371,7 @@ func (t nodeTree) persistQuorumBatch(ctx context.Context, refs []string, reader 
 func (t nodeTree) writeQuorumBatch(ctx context.Context, refs []string, reader batchNodeReader) error {
 	db, tenant := t.snapshot.store.db, t.snapshot.tenant
 	batchWriter, _ := db.(conditionalNodeBatchWriter)
-	groupReader, _ := db.(availableNodeGroupReader)
+	groupReader, _ := db.(availableNodeReader)
 	partitions := make(map[int][]int, len(refs))
 	for i, ref := range refs {
 		bucket, err := bucketFor(ref)
@@ -386,7 +403,7 @@ func (t nodeTree) writeQuorumBatch(ctx context.Context, refs []string, reader ba
 					if err == nil && groupReader != nil && size <= maxConditionalNodeGroupBytes {
 						// A known rejection can mean some rows already exist. A
 						// quorum read avoids another CAS on exact existing rows.
-						existing, err = groupReader.readAvailableNodeGroup(ctx, tenant, groupedRefs)
+						existing, err = groupReader.readAvailableNodes(ctx, tenant, groupedRefs)
 						if errors.Is(err, ErrNodeIntegrity) {
 							groupFaults[group[0]] = err
 							return

@@ -317,8 +317,8 @@ func (db *observedLoadCatalog) readNodes(ctx context.Context, tenant string, ref
 	return db.cqlCatalog.readNodes(ctx, tenant, refs)
 }
 
-func (db *observedLoadCatalog) readAvailableNodeGroup(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
+func (db *observedLoadCatalog) readAvailableNodes(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
 	db.counters.nodeBatches.Add(1)
 	db.counters.batchedNodes.Add(int64(len(refs)))
-	return db.cqlCatalog.readAvailableNodeGroup(ctx, tenant, refs)
+	return db.cqlCatalog.readAvailableNodes(ctx, tenant, refs)
 }

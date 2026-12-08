@@ -56,3 +56,49 @@ func TestLiveScyllaTenantConditionalNodeBatchRetainsExistingIncarnations(t *test
 	}
 	t.Log("ScyllaDB committed a same-bucket conditional batch and preserved the original incarnation on fallback")
 }
+
+func TestLiveScyllaTenantReusesPresentStagedNodesWhenOneIsMissing(t *testing.T) {
+	backend, store, _ := liveRuntimeStores(t)
+	ctx := t.Context()
+	const tenant = "retry-with-missing"
+	refs, bodies := sameBucketFixtureNodes()
+	third := []byte("staged object in another bucket")
+	thirdRef := contentRef(third)
+	refs = append(refs, thirdRef)
+	bodies[thirdRef] = third
+	before := make(map[string]collectionNode)
+	for _, ref := range []string{refs[0], thirdRef} {
+		if err := backend.insertNode(ctx, tenant, ref, bodies[ref]); err != nil {
+			t.Fatal(err)
+		}
+		node, found, err := backend.readCollectionNode(ctx, tenant, ref)
+		if err != nil || !found {
+			t.Fatalf("fixture node %s was not found: %v", ref, err)
+		}
+		before[ref] = node
+	}
+	counters := &hotTenantCounters{}
+	observed := &observedLoadCatalog{cqlCatalog: backend.cqlCatalog, counters: counters}
+	store.db = observed
+	verified := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		verified[ref] = struct{}{}
+	}
+	tree := nodeTree{snapshot: Snapshot{store: store, tenant: tenant, verifiedStage: verified}, staged: bodies}
+	if err := tree.persistQuorumBatch(ctx, refs, observed); err != nil {
+		t.Fatal(err)
+	}
+	if attempts := counters.nodes.Load(); attempts != 1 {
+		t.Fatalf("expected one conditional insert for the missing node, got %d", attempts)
+	}
+	for ref, original := range before {
+		after, found, err := backend.readCollectionNode(ctx, tenant, ref)
+		if err != nil || !found || after.Incarnation != original.Incarnation || !after.CreatedAt.Equal(original.CreatedAt) {
+			t.Fatalf("retry changed existing node %s: %v", ref, err)
+		}
+	}
+	rows, err := backend.readNodes(ctx, tenant, refs)
+	if err != nil || !bytes.Equal(rows[refs[1]], bodies[refs[1]]) {
+		t.Fatalf("retry did not stage the missing object's exact bytes: %v", err)
+	}
+}

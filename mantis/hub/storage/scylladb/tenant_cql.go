@@ -122,6 +122,16 @@ const (
 // readNodes restricts each quorum read to one tenant/bucket partition.
 // The caller verifies the returned bodies by digest or against exact staged bytes.
 func (db *cqlCatalog) readNodes(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
+	return db.readNodeSet(ctx, tenant, refs, true)
+}
+
+// readAvailableNodes uses the same quorum reads, allowing absent objects
+// only when the caller is staging a write and can insert those objects.
+func (db *cqlCatalog) readAvailableNodes(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
+	return db.readNodeSet(ctx, tenant, refs, false)
+}
+
+func (db *cqlCatalog) readNodeSet(ctx context.Context, tenant string, refs []string, requireAll bool) (map[string][]byte, error) {
 	var partitions [256][]string
 	for _, ref := range refs {
 		bucket, err := bucketFor(ref)
@@ -136,6 +146,9 @@ func (db *cqlCatalog) readNodes(ctx context.Context, tenant string, refs []strin
 			reads = append(reads, nodeBucketRead{bucket: bucket, refs: part})
 		}
 	}
+	if len(reads) == 1 {
+		return db.readNodeBucket(ctx, tenant, reads[0], requireAll)
+	}
 	nodes := make(map[string][]byte, len(refs))
 	window := nodeReadWindow
 	if len(reads) >= wideNodeReadWindow {
@@ -146,7 +159,7 @@ func (db *cqlCatalog) readNodes(ctx context.Context, tenant string, refs []strin
 		results := make([]map[string][]byte, len(batch))
 		failures := make([]error, len(batch))
 		for i, read := range batch {
-			group.Go(func() { results[i], failures[i] = db.readNodeBucket(ctx, tenant, read, true) })
+			group.Go(func() { results[i], failures[i] = db.readNodeBucket(ctx, tenant, read, requireAll) })
 		}
 		group.Wait()
 		if err := errors.Join(failures...); err != nil {
@@ -157,16 +170,6 @@ func (db *cqlCatalog) readNodes(ctx context.Context, tenant string, refs []strin
 		}
 	}
 	return nodes, nil
-}
-
-// readAvailableNodeGroup is used only to reconcile a rejected conditional
-// batch. Missing rows are expected here and still need conditional inserts.
-func (db *cqlCatalog) readAvailableNodeGroup(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
-	bucket, err := bucketFor(refs[0])
-	if err != nil {
-		return nil, err
-	}
-	return db.readNodeBucket(ctx, tenant, nodeBucketRead{bucket: bucket, refs: refs}, false)
 }
 
 func (db *cqlCatalog) readNodeBucket(ctx context.Context, tenant string, read nodeBucketRead, requireAll bool) (map[string][]byte, error) {

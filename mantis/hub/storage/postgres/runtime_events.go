@@ -6,38 +6,56 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"mantis.local/mantis/hub/storage"
 )
 
 func (s *Schema) SnapshotRuntimeProject(ctx context.Context, key storage.ProjectKey, token string) (storage.RuntimeProjectSnapshot, error) {
 	var out storage.RuntimeProjectSnapshot
-	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
-		if err := authorizeProjectSnapshot(ctx, tx, key, token); err != nil {
-			return err
-		}
-		// The cursor, tasks and dependencies share one committed MVCC snapshot.
-		var batch pgx.Batch
-		batch.Queue(projectSnapshotCursorSQL, key.Tenant, key.Project).QueryRow(func(row pgx.Row) error {
-			var err error
-			out.Cursor, err = scanProjectSnapshotCursor(row)
+	err := retryTaskTransaction(ctx, func() error {
+		var authority pgx.Batch
+		authority.BeginTx(pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+		authority.Queue(projectSnapshotAuthorizationSQL, key.Tenant, credentialDigest(token)).QueryRow(func(row pgx.Row) error {
+			_, _, err := scanProjectSnapshotActor(ctx, key, row)
 			return err
 		})
-		batch.Queue(listRuntimeTasksSQL, key.Tenant, key.Project, "").Query(func(rows pgx.Rows) error {
-			var err error
-			out.Tasks, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (storage.RuntimeTask, error) {
-				return scanRuntimeTask(row)
+
+		var err error
+		out, err = withTaskBatchStart(ctx, s.pool, &authority, func(tx pgx.Tx) (storage.RuntimeProjectSnapshot, error) {
+			// The cursor, tasks and dependencies share the authorized MVCC snapshot.
+			var board storage.RuntimeProjectSnapshot
+			var batch pgx.Batch
+			batch.Queue(projectSnapshotCursorSQL, key.Tenant, key.Project).QueryRow(func(row pgx.Row) error {
+				var err error
+				board.Cursor, err = scanProjectSnapshotCursor(row)
+				return err
 			})
-			return err
+			batch.Queue(listRuntimeTasksSQL, key.Tenant, key.Project, "").Query(func(rows pgx.Rows) error {
+				var err error
+				board.Tasks, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (storage.RuntimeTask, error) {
+					return scanRuntimeTask(row)
+				})
+				return err
+			})
+			batch.Queue(projectDependencyRowsSQL+` ORDER BY d.task_id,t.position,t.id`, key.Tenant, key.Project).
+				Query(func(rows pgx.Rows) error {
+					return attachRuntimeProjectDependencies(rows, board.Tasks)
+				})
+			// This batch only reads. If decoding fails, draining COMMIT cannot
+			// persist a partial mutation and the caller receives no snapshot.
+			batch.Queue("commit").Exec(func(tag pgconn.CommandTag) error {
+				if tag.String() != "COMMIT" {
+					return pgx.ErrTxCommitRollback
+				}
+				return nil
+			})
+			if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+				return storage.RuntimeProjectSnapshot{}, taskStatementError(err)
+			}
+			return board, nil
 		})
-		batch.Queue(projectDependencyRowsSQL+` ORDER BY d.task_id,t.position,t.id`, key.Tenant, key.Project).
-			Query(func(rows pgx.Rows) error {
-				return attachRuntimeProjectDependencies(rows, out.Tasks)
-			})
-		return tx.SendBatch(ctx, &batch).Close()
+		return err
 	})
-	if err != nil {
-		return storage.RuntimeProjectSnapshot{}, err
-	}
 	return out, err
 }
 

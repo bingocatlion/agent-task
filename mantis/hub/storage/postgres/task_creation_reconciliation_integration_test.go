@@ -551,8 +551,8 @@ func verifyPostgresProjectSnapshotBatch(t *testing.T, writer *Schema) {
 		board.Tasks[0].Dependencies[0].Satisfied {
 		t.Fatalf("snapshot lost the task, prerequisite or cursor: %v", err)
 	}
-	if operations := tracer.count.Load(); operations != 4 {
-		t.Errorf("expected four driver operations including begin and commit, got %d", operations)
+	if operations := tracer.count.Load(); operations != 2 {
+		t.Errorf("expected two driver batches including begin and commit, got %d", operations)
 	}
 	if err := writer.RevokeRuntimeAgent(ctx, key.Tenant, taskCreationOwner, "batch-viewer"); err != nil {
 		t.Fatal(err)

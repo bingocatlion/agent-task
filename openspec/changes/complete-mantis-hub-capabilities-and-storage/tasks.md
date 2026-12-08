@@ -593,6 +593,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - PostgreSQL 看板快照的授权、任务视图和事务边界合为两批。真库核对权限与提交快照，同机首屏 p95 为 87 → 82 ms。跨机容量继续验收。见 [看板事务边界合批](acceptance.md#postgresql-看板事务边界合批)。
   - 新局域网双 Mac TLS 直连验收完成 1,280 笔写入。整体 p95 为 539.7 ms，远端写入为 621.3 ms，远端首屏为 5,077 ms。独立容量校验拒绝。见 [新地址双 Mac 复验](acceptance.md#新地址双-mac-协作与-postgresql-容量复验)。
   - PostgreSQL 局域网直连报告可独立核对双机写入、两个看板及已提交事件。此前两份真实双机报告均因写入 p95 超过门槛被拒绝。见 [双机容量报告独立校验](acceptance.md#postgresql-双机容量报告独立校验)。
   - PostgreSQL 指定领单合并事务启动与授权初查。首次指定领单降至三次驱动操作，并通过同机双 Hub 容量复验。见 [领单启动与授权合批](acceptance.md#postgresql-领单启动与授权合批)。

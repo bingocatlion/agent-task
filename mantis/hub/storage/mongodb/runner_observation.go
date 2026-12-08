@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -26,10 +27,7 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 	if !(storage.Dispatch{Status: in.Status}).Terminal() {
 		progressMarker = rand.Text()
 	}
-	apply := func(ctx context.Context, recoverOnly bool) (storage.Dispatch, error) {
-		if recoverOnly {
-			return s.readRunnerObservationReceipt(ctx, ref, in, progressMarker)
-		}
+	apply := func(ctx context.Context) (storage.Dispatch, error) {
 		row, project, authorized, err := s.lockRunnerDispatch(ctx, ref)
 		if err != nil {
 			return empty, err
@@ -75,29 +73,73 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 		}
 		return row.Value, s.saveRunnerDispatch(ctx, row)
 	}
-	if progressMarker == "" {
-		return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, apply)
+	read := func(ctx context.Context) (storage.Dispatch, bool, error) {
+		return s.readRunnerObservationReceipt(ctx, ref, in, progressMarker)
 	}
-	return runTenantMutationWithReceipt(ctx, s, keyForProject(ref.ProjectKey), ref.RequestID, apply)
+	return s.commitRunnerObservation(ctx, ref, progressMarker == "", apply, read)
+}
+
+func (s *Store) commitRunnerObservation(ctx context.Context, ref storage.RunnerDispatchRef, terminal bool,
+	apply func(context.Context) (storage.Dispatch, error), read func(context.Context) (storage.Dispatch, bool, error),
+) (storage.Dispatch, error) {
+	write := guardedTenantWrite(s, tenantWriteLane(keyForProject(ref.ProjectKey)), apply)
+	var onConflict func(context.Context) (storage.Dispatch, bool, error)
+	if terminal {
+		onConflict = func(ctx context.Context) (storage.Dispatch, bool, error) {
+			value, found, err := readRunnerCommitSnapshot(ctx, s, read)
+			var domain *storage.TaskClaimError
+			if errors.As(err, &domain) && domain.Code == "CONFLICT" {
+				return value, false, domain
+			}
+			return value, found, nil
+		}
+	}
+	value, err := executeTransaction(ctx, s.db.Client(), ref.RequestID, true, false, write, onConflict)
+	var domain *storage.TaskClaimError
+	if ctx.Err() != nil || !errors.As(err, &domain) {
+		return value, err
+	}
+	var recovered storage.Dispatch
+	var found bool
+	var readErr error
+	switch domain.Code {
+	case "COMMIT_UNKNOWN":
+		recovered, found, readErr = confirmRunnerCommit(ctx, s, read)
+	case "STORAGE_FROZEN":
+		recovered, found, readErr = readRunnerCommitSnapshot(ctx, s, read)
+	default:
+		return value, err
+	}
+	if found {
+		return recovered, nil
+	}
+	if errors.As(readErr, &domain) && domain.Code == "CONFLICT" {
+		return value, domain
+	}
+	return value, err
 }
 
 func (s *Store) readRunnerObservationReceipt(ctx context.Context, ref storage.RunnerDispatchRef, in storage.RunnerObservation,
 	progressMarker string,
-) (storage.Dispatch, error) {
+) (storage.Dispatch, bool, error) {
 	row, err := s.readRunnerDispatch(ctx, runnerRefID(ref))
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return storage.Dispatch{}, false, nil
+	}
 	if err != nil {
-		return storage.Dispatch{}, err
+		return storage.Dispatch{}, false, err
 	}
 	if progressMarker != "" {
 		if row.Work == nil || row.Work.ProgressObservation != progressMarker || row.Value.Status != in.Status || row.Value.RunID != in.RunID {
-			return storage.Dispatch{}, errMutationReceiptUnconfirmed
+			return storage.Dispatch{}, false, nil
 		}
-		return row.Value, nil
+		return row.Value, true, nil
 	}
 	if !row.Value.Terminal() || row.ResultDigest == "" {
-		return storage.Dispatch{}, errMutationReceiptUnconfirmed
+		return storage.Dispatch{}, false, nil
 	}
-	return replayRunnerTerminalObservation(row, in)
+	value, err := replayRunnerTerminalObservation(row, in)
+	return value, err == nil, err
 }
 
 func replayRunnerTerminalObservation(row runnerDispatch, in storage.RunnerObservation) (storage.Dispatch, error) {

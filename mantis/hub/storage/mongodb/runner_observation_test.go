@@ -5,8 +5,82 @@ import (
 	"strings"
 	"testing"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"mantis.local/mantis/hub/storage"
 )
+
+func TestMongoRunnerOutcome_ConfirmsFreshMajoritySnapshot_WhenCommitReplyIsLost(t *testing.T) {
+	// given
+	ref, row, _, task := runnerExecutionFixture()
+	const claim = "outbox_current"
+	row.Value.Status, row.Value.RunID = "running", "run-a"
+	row.Work = &runnerWork{ClaimDigest: digestCredential(claim), Until: claimTime.Add(runnerOutboxLease)}
+	in := storage.RunnerObservation{Status: "succeeded", RunID: row.Value.RunID, Evidence: "Verified output"}
+	settled := row
+	settled.Work, settled.Value.Status = nil, in.Status
+	settled.ResultDigest = digestCredential(in.Evidence)
+	ok := mongoWriteAccepted()
+	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "lost commit reply"},
+		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
+	first := findTasksReply(runnerDispatchCollection, row)
+	first[1].Value = append(first[1].Value.(bson.D), bson.E{Key: "atClusterTime", Value: bson.Timestamp{T: 123, I: 4}})
+	prefix := runnerAuthorizedReplies(row)
+	store, commands := mockTaskStore(t, append(prefix[:6:6], findTasksReply(taskCollection, task), ok, ok, ok, ok,
+		unknown, ok, first, findTasksReply(runnerDispatchCollection, settled), ok)...)
+
+	// when
+	out, err := store.ObserveRunnerDispatch(t.Context(), ref, claim, in)
+
+	// then
+	if err != nil || out.Status != in.Status || out.RunID != in.RunID {
+		t.Fatalf("the terminal receipt was not recovered after the majority snapshot advanced: %+v (%v)", out, err)
+	}
+	if len(*commands) != 15 || (*commands)[11].CommandName != "commitTransaction" {
+		t.Fatalf("expected one original commit and two recovery reads, got %d commands", len(*commands))
+	}
+	for _, command := range (*commands)[13:] {
+		level, _ := command.Command.Lookup("readConcern", "level").StringValueOK()
+		if command.CommandName != "find" || level != "snapshot" || command.Command.Lookup("autocommit").Type != 0 ||
+			command.Command.Lookup("readConcern", "atClusterTime").Type != 0 {
+			t.Fatalf("each recovery read must start a fresh majority snapshot, got %s", command.CommandName)
+		}
+	}
+}
+
+func TestMongoRunnerOutcome_ReadsOnlyExistingReceipt_WhenTenantIsFrozen(t *testing.T) {
+	ref, row, _, _ := runnerExecutionFixture()
+	in := storage.RunnerObservation{Status: "succeeded", RunID: "run-a", Evidence: "Verified output"}
+	row.Value.Status, row.Value.RunID = in.Status, in.RunID
+	row.Work, row.ResultDigest = nil, digestCredential(in.Evidence)
+	id := tenantWriteLane(keyForProject(ref.ProjectKey))
+	denied := bson.D{{Key: "ok", Value: 1}, {Key: "n", Value: 0}, {Key: "nModified", Value: 0}}
+	freeze := findTasksReply(tenantWriteCollection, mongoWriteLane{ID: id, Phase: tenantWriteFrozen, Epoch: 2, Operation: "freeze-runner", Revision: 1})
+	for _, tc := range []struct {
+		name  string
+		reply bson.D
+		found bool
+	}{
+		{name: "original terminal receipt", reply: findTasksReply(runnerDispatchCollection, row), found: true},
+		{name: "no committed receipt", reply: findTasksReply(runnerDispatchCollection)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, commands := mockTaskStore(t, denied, freeze, mongoWriteAccepted(), tc.reply)
+			store.writeAdmission = true
+			out, err := store.ObserveRunnerDispatch(t.Context(), ref, "outbox_previous", in)
+			if tc.found {
+				if err != nil || out.Status != in.Status || out.RunID != in.RunID {
+					t.Fatalf("frozen tenant could not return the original receipt: %+v (%v)", out, err)
+				}
+			} else {
+				assertClaimFault(t, err, "STORAGE_FROZEN")
+			}
+			if len(*commands) != 4 || (*commands)[2].CommandName != "abortTransaction" || (*commands)[3].CommandName != "find" ||
+				(*commands)[3].Command.Lookup("autocommit").Type != 0 {
+				t.Fatal("frozen tenant must use a single read-only snapshot after rejecting the write")
+			}
+		})
+	}
+}
 
 func TestMongoRunnerVerifiedSuccessPublishesOnlyTheMatchingAttempt(t *testing.T) {
 	ref, row, _, task := runnerExecutionFixture()

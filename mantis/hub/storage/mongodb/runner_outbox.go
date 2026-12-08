@@ -16,6 +16,7 @@ import (
 const (
 	runnerOutboxLease        = 15 * time.Second
 	runnerOutboxPage         = 64
+	runnerClaimCleanupBudget = 2 * time.Second
 	runnerCommitReadBudget   = 250 * time.Millisecond
 	runnerCommitReadInterval = 10 * time.Millisecond
 )
@@ -115,10 +116,20 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref st
 		return apply(ctx, false)
 	})
 	var uncertain *storage.TaskClaimError
-	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
+	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" {
 		return out, err
 	}
-	recovered, confirmed := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (storage.RunnerDispatchWork, bool, error) {
+	if ctx.Err() != nil {
+		// The caller will never take ownership of a claim returned after cancellation.
+		// Clear only this call's newly generated claim, even if its commit succeeded.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), runnerClaimCleanupBudget)
+		defer cancel()
+		if releaseErr := s.ReleaseRunnerDispatch(cleanup, ref, claim); releaseErr != nil {
+			return empty, errors.Join(uncertain, releaseErr)
+		}
+		return empty, uncertain
+	}
+	recovered, confirmed, _ := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (storage.RunnerDispatchWork, bool, error) {
 		work, err := apply(snapshot, true)
 		return work, work.ClaimID != "", err
 	})
@@ -176,7 +187,7 @@ func (s *Store) ReleaseRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return err
 	}
-	_, released := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (struct{}, bool, error) {
+	_, released, _ := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (struct{}, bool, error) {
 		err := s.db.Collection(runnerDispatchCollection).FindOne(snapshot, filter).Err()
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return struct{}{}, true, nil
@@ -191,34 +202,36 @@ func (s *Store) ReleaseRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 
 // An unknown commit reply can arrive before the original write becomes visible
 // to majority reads. Only retry the read, from a fresh snapshot each time.
-func confirmRunnerCommit[T any](ctx context.Context, s *Store, read func(context.Context) (T, bool, error)) (T, bool) {
-	type confirmation struct {
-		value T
-		found bool
-	}
+func confirmRunnerCommit[T any](ctx context.Context, s *Store, read func(context.Context) (T, bool, error)) (T, bool, error) {
 	var empty T
 	ctx, cancel := context.WithTimeout(ctx, runnerCommitReadBudget)
 	defer cancel()
 	ticker := time.NewTicker(runnerCommitReadInterval)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		result, err := runReadSnapshot(ctx, s.db.Client(), func(snapshot context.Context) (confirmation, error) {
-			value, found, err := read(snapshot)
-			return confirmation{value: value, found: found}, err
-		})
-		if err != nil {
-			return empty, false
-		}
-		if result.found {
-			return result.value, true
+		value, found, err := readRunnerCommitSnapshot(ctx, s, read)
+		if found || err != nil {
+			return value, found, err
 		}
 		select {
 		case <-ctx.Done():
-			return empty, false
+			return empty, false, ctx.Err()
 		case <-ticker.C:
 		}
 	}
-	return empty, false
+	return empty, false, ctx.Err()
+}
+
+func readRunnerCommitSnapshot[T any](ctx context.Context, s *Store, read func(context.Context) (T, bool, error)) (T, bool, error) {
+	type confirmation struct {
+		value T
+		found bool
+	}
+	result, err := runReadSnapshot(ctx, s.db.Client(), func(snapshot context.Context) (confirmation, error) {
+		value, found, err := read(snapshot)
+		return confirmation{value: value, found: found}, err
+	})
+	return result.value, result.found, err
 }
 
 func (s *Store) saveRunnerDispatch(ctx context.Context, row runnerDispatch) error {

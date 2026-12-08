@@ -688,7 +688,7 @@ func verifyAutomaticRunnerReservationReconciliation(t *testing.T, writer, peer *
 	if err != nil || !reflect.DeepEqual(rolledBack, before) {
 		t.Fatalf("a rejected automatic reservation modified the project: %+v (%v)", rolledBack, err)
 	}
-	monitored, verifySnapshot := monitorRunnerReceiptRecovery(t, writer, "automatic reservation", true, func() {})
+	monitored, verifySnapshot := monitorRunnerReceiptRecovery(t, writer, "automatic reservation", func() {})
 	recovered, err := monitored.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
 	verifySnapshot()
 	if err != nil || recovered.RequestID == "" || recovered.ProjectKey != project {
@@ -759,7 +759,7 @@ func verifyRunnerTerminalReconciliation(t *testing.T, writer, peer *Store) {
 	}
 
 	// when the server commits but returns a write concern error
-	monitored, verifySnapshot := monitorRunnerReceiptRecovery(t, writer, "terminal observation", false, func() {})
+	monitored, verifySnapshot := monitorRunnerReceiptRecovery(t, writer, "terminal observation", func() {})
 	settled, err := monitored.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observe)
 	verifySnapshot()
 	if err != nil || settled.RunID != observe.RunID || settled.Status != observe.Status || settled.Key != reserved.Key {
@@ -807,6 +807,24 @@ func verifyRunnerTerminalReconciliation(t *testing.T, writer, peer *Store) {
 func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platform string, ref storage.RunnerDispatchRef) storage.RunnerDispatchWork {
 	t.Helper()
 	ctx := t.Context()
+	t.Run("cancelled claim reply leaves work available to the peer", func(t *testing.T) {
+		claimCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		monitored, stop := monitorCommitReplyLoss(t, writer, 0, nil, cancel)
+		work, err := monitored.ClaimRunnerDispatch(claimCtx, platform, ref)
+		stop()
+		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		if work.ClaimID != "" || work.CanAdvance {
+			t.Fatal("the cancelled worker received an unconfirmed claim")
+		}
+		takeover, err := peer.ClaimRunnerDispatch(t.Context(), platform, ref)
+		if err != nil || takeover.ClaimID == "" || !takeover.CanAdvance {
+			t.Fatalf("the peer could not take over the cancelled claim before expiry: %+v (%v)", takeover, err)
+		}
+		if err := peer.ReleaseRunnerDispatch(t.Context(), ref, takeover.ClaimID); err != nil {
+			t.Fatal(err)
+		}
+	})
 	rejected := bson.D{{Key: "errorCode", Value: 50}, {Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
 	lostReply := bson.D{
 		{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the Runner outbox result"}}},
@@ -820,7 +838,7 @@ func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platfor
 		t.Fatal("rejected commit returned an unconfirmed outbox claim")
 	}
 	var unlockProject func()
-	monitored, checkCommit := monitorRunnerReceiptRecovery(t, writer, "outbox claim", true, func() {
+	monitored, checkCommit := monitorRunnerReceiptRecovery(t, writer, "outbox claim", func() {
 		unlockProject = lockMongoReceiptMutation(t, peer, func(tx context.Context) error {
 			_, err := peer.loadLeaseProject(tx, ref.ProjectKey, false)
 			return err
@@ -845,7 +863,7 @@ func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platfor
 	err = writer.ReleaseRunnerDispatch(ctx, ref, work.ClaimID)
 	stop()
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
-	monitored, checkCommit = monitorRunnerReceiptRecovery(t, writer, "outbox release", true, func() {})
+	monitored, checkCommit = monitorRunnerReceiptRecovery(t, writer, "outbox release", func() {})
 	err = monitored.ReleaseRunnerDispatch(ctx, ref, work.ClaimID)
 	checkCommit()
 	if err != nil {
@@ -869,7 +887,7 @@ func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platfor
 	return replacement
 }
 
-func monitorRunnerReceiptRecovery(t *testing.T, store *Store, operation string, majority bool, afterCommit func()) (*Store, func()) {
+func monitorRunnerReceiptRecovery(t *testing.T, store *Store, operation string, afterCommit func()) (*Store, func()) {
 	t.Helper()
 	commits := 0
 	reads := 0
@@ -878,7 +896,7 @@ func monitorRunnerReceiptRecovery(t *testing.T, store *Store, operation string, 
 			commits++
 			return
 		}
-		if !majority || commits == 0 || command.CommandName == "abortTransaction" || command.CommandName == "endSessions" {
+		if commits == 0 || command.CommandName == "abortTransaction" || command.CommandName == "endSessions" {
 			return
 		}
 		level, _ := command.Command.Lookup("readConcern", "level").StringValueOK()
@@ -894,7 +912,7 @@ func monitorRunnerReceiptRecovery(t *testing.T, store *Store, operation string, 
 		if commits != 1 {
 			t.Errorf("%s recovery must only commit the original write, got %d commit commands", operation, commits)
 		}
-		if majority && reads == 0 {
+		if reads == 0 {
 			t.Errorf("%s recovery did not read a majority-committed snapshot", operation)
 		}
 	}
@@ -921,9 +939,9 @@ func verifyRunnerProgressReconciliation(t *testing.T, writer, peer *Store, ref s
 		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}},
 	}
 	for _, observed := range []storage.RunnerObservation{unresolved, {Status: "running", RunID: "run-a"}} {
-		stop = enableReconciliationFault(t, writer, "commitTransaction", lostProgress)
-		result, err := writer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observed)
-		stop()
+		monitored, verifySnapshot := monitorRunnerReceiptRecovery(t, writer, "progress observation", func() {})
+		result, err := monitored.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observed)
+		verifySnapshot()
 		if err != nil || result.Status != observed.Status || result.RunID != observed.RunID || result.Key != dispatchKey {
 			t.Fatalf("Runner progress reply was not recovered: %+v (%v)", result, err)
 		}

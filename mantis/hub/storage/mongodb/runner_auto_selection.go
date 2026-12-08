@@ -150,7 +150,7 @@ func (s *Store) ReserveAutomaticRunnerDispatch(ctx context.Context, job storage.
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return out, err
 	}
-	confirmed, found := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (storage.RunnerDispatchRef, bool, error) {
+	confirmed, found, _ := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (storage.RunnerDispatchRef, bool, error) {
 		row, err := s.readRunnerDispatch(snapshot, runnerRefID(ref))
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return empty, false, nil

@@ -21,8 +21,8 @@ const (
 	transientTransaction      = "TransientTransactionError"
 	unknownTransactionCommit  = "UnknownTransactionCommitResult"
 	mongoWriteConflictCode    = 112
-	initialWriteConflictDelay = time.Millisecond
-	maxWriteConflictDelay     = 16 * time.Millisecond
+	initialWriteConflictDelay = 4 * time.Millisecond
+	maxWriteConflictDelay     = 32 * time.Millisecond
 )
 
 func snapshotTransaction() *options.TransactionOptionsBuilder {

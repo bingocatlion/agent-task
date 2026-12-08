@@ -562,6 +562,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - PostgreSQL 检查点与详情合批由 8 降至 4 次驱动操作。两组局域网对照中远端检查点 p50 降低，整体写入 p95 均升高，候选已撤回。双机检查未发现已挂载的 NFS 或 SMB 卷。见 [检查点写入与详情合批对照](acceptance.md#postgresql-检查点写入与详情合批对照)。
   - 已确认第二台 Mac 的已授权 SSH 主机密钥并复测最新构建。局域网直连 TLS 完成全部 1,280 笔写入，混合 p95 515.6 ms，远端首屏 777 ms。容量门槛仍未通过。见 [恢复连接后的双机复验](acceptance.md#恢复连接后的双机协作与容量复验)。
   - PostgreSQL 续租后读取规则上下文，空规则目录的驱动操作 11 → 8，两个已发布规则集 15 → 9。单机双 Hub 续租 p95 49.1 → 46.5 ms，跨机容量继续验收。见 [PostgreSQL 续租规则读取合批](acceptance.md#postgresql-续租规则读取合批)。
   - PostgreSQL Agent 身份检查通过后合批活动记录、规则引用和有权限的租约读取。TLS 真库写权限 Agent 9 → 7 次驱动操作，只读 Agent 8 → 7 次。跨机首屏和写入门槛继续验收。见 [PostgreSQL Agent 会话读取合批](acceptance.md#postgresql-agent-会话读取合批)。

@@ -198,23 +198,14 @@ func insertRuntimeTaskBatch(ctx context.Context, tx pgx.Tx, in storage.RuntimeTa
 	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
 		return nil, err
 	}
-	var addedDependencies bool
-	for _, draft := range in.Drafts {
-		id := ids[draft.Ref]
-		if len(draft.DependsOn)+len(draft.DependsRefs) > 0 {
-			if err := insertTaskBatchDependencies(ctx, tx, in.ProjectKey, id, draft, ids); err != nil {
-				return nil, err
-			}
-			addedDependencies = true
-		}
-		if _, err := appendTaskEvent(ctx, tx, in.ProjectKey, id, actor, "task_created", "todo", now); err != nil {
-			return nil, err
-		}
+	addedDependencies, err := insertTaskBatchDependencies(ctx, tx, in, ids)
+	if err != nil {
+		return nil, err
+	}
+	if err := appendTaskBatchEvents(ctx, tx, in.ProjectKey, rows, actor, now, addedDependencies); err != nil {
+		return nil, err
 	}
 	if addedDependencies {
-		if _, err := tx.Exec(ctx, `UPDATE mantis.projects SET dependency_version=dependency_version+1 WHERE tenant_id=$1 AND id=$2`, in.Tenant, in.Project); err != nil {
-			return nil, err
-		}
 		if err := loadRuntimeProjectDependencies(ctx, tx, in.ProjectKey, rows); err != nil {
 			return nil, err
 		}
@@ -222,18 +213,54 @@ func insertRuntimeTaskBatch(ctx context.Context, tx pgx.Tx, in storage.RuntimeTa
 	return rows, nil
 }
 
-func insertTaskBatchDependencies(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, id string, draft storage.RuntimeTaskDraft, ids map[string]string) error {
-	prerequisites := slices.Clone(draft.DependsOn)
-	for _, ref := range draft.DependsRefs {
-		prerequisites = append(prerequisites, ids[ref])
+func insertTaskBatchDependencies(ctx context.Context, tx pgx.Tx, in storage.RuntimeTaskBatch, ids map[string]string) (bool, error) {
+	var tasks, prerequisites []string
+	for _, draft := range in.Drafts {
+		links := slices.Clone(draft.DependsOn)
+		for _, ref := range draft.DependsRefs {
+			links = append(links, ids[ref])
+		}
+		slices.Sort(links)
+		for _, prerequisite := range slices.Compact(links) {
+			tasks = append(tasks, ids[draft.Ref])
+			prerequisites = append(prerequisites, prerequisite)
+		}
 	}
-	slices.Sort(prerequisites)
-	prerequisites = slices.Compact(prerequisites)
+	if len(prerequisites) == 0 {
+		return false, nil
+	}
 	inserted, err := tx.Exec(ctx, `INSERT INTO mantis.task_dependencies(tenant_id,project_id,task_id,prerequisite_id)
-		SELECT tenant_id,project_id,$3,id FROM mantis.tasks WHERE tenant_id=$1 AND project_id=$2 AND id=ANY($4::text[])`,
-		key.Tenant, key.Project, id, prerequisites)
+		SELECT prior.tenant_id,prior.project_id,link.task_id,prior.id
+		FROM unnest($3::text[],$4::text[]) AS link(task_id,prerequisite_id)
+		JOIN mantis.tasks prior ON prior.tenant_id=$1 AND prior.project_id=$2 AND prior.id=link.prerequisite_id`,
+		in.Tenant, in.Project, tasks, prerequisites)
 	if err == nil && inserted.RowsAffected() != int64(len(prerequisites)) {
-		return claimFault("NOT_FOUND", "A task prerequisite was not found in this project.")
+		return false, claimFault("NOT_FOUND", "A task prerequisite was not found in this project.")
+	}
+	return err == nil, err
+}
+
+// appendTaskBatchEvents allocates a contiguous event range under the project lock.
+func appendTaskBatchEvents(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, tasks []storage.RuntimeTask,
+	actor string, now time.Time, addedDependencies bool) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	ids := make([]string, len(tasks))
+	for i, task := range tasks {
+		ids[i] = task.ID
+	}
+	inserted, err := tx.Exec(ctx, `WITH advanced AS (
+		UPDATE mantis.projects SET event_cursor=event_cursor+cardinality($3::text[]),
+			dependency_version=dependency_version+CASE WHEN $6::boolean THEN 1 ELSE 0 END
+		WHERE tenant_id=$1 AND id=$2 RETURNING event_cursor
+	)
+	INSERT INTO mantis.project_events(tenant_id,project_id,cursor,task_id,actor,kind,status,created_at)
+	SELECT $1,$2,advanced.event_cursor-cardinality($3::text[])+pending.ordinality,pending.task_id,$4,'task_created','todo',$5
+	FROM advanced CROSS JOIN unnest($3::text[]) WITH ORDINALITY AS pending(task_id,ordinality)
+	ORDER BY pending.ordinality`, key.Tenant, key.Project, ids, actor, now, addedDependencies)
+	if err == nil && inserted.RowsAffected() != int64(len(ids)) {
+		return errors.New("PostgreSQL did not record all task creation events")
 	}
 	return err
 }

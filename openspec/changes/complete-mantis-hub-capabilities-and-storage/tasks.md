@@ -234,6 +234,7 @@
   - PostgreSQL 核对清单回执时保留当前凭证和 Owner 授权检查，对端项目行写锁不会阻塞原回执。SQLite 和 PostgreSQL 冻结源均复验原冲突与确认重放，拒绝新确认。见 [SQL 清单回执冻结与并发复验](acceptance.md#sql-清单回执冻结与并发复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
+  - PostgreSQL 批量建单一次写入全部依赖与按任务顺序分配的事件。事件写入失败时任务、依赖、事件游标、依赖版本和回执均回滚。见 [PostgreSQL 批量建单依赖与事件合批](acceptance.md#postgresql-批量建单依赖与事件合批)。
   - PostgreSQL 多任务插入在同一事务批量发送。中间一条插入被拒时，任务、事件和回执全部回滚，原请求 ID 可用于更正后提交。见 [PostgreSQL 批量建单回执与合批](acceptance.md#postgresql-批量建单回执与合批)。
   - PostgreSQL 两个连接池并发重放同一任务编辑后返回同一版本，只追加一次项目事件。独立回执仍与任务写入同事务提交。见 [PostgreSQL 任务写入锁外回执](acceptance.md#postgresql-任务写入锁外回执)。
   - MongoDB 并发图谱发布只推进一次项目事件。在线上报重放保留新机器和模型，知识保留重放返回原删除数量。见 [MongoDB 在线上报与图谱回执](acceptance.md#mongodb-在线上报与图谱回执)。
@@ -543,6 +544,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - PostgreSQL 三任务依赖链建单从 16 次驱动操作降至 12 次。500 项最大批次核对任务、事件顺序和重复依赖去重。见 [PostgreSQL 批量建单依赖与事件合批](acceptance.md#postgresql-批量建单依赖与事件合批)。
   - PostgreSQL 依赖链三任务建单从 18 次驱动操作降至 16 次。真库双连接池确认只创建一批任务并提交对应事件。见 [PostgreSQL 批量建单回执与合批](acceptance.md#postgresql-批量建单回执与合批)。
   - PostgreSQL TLS 真库的首次带键任务编辑在变更前后均为 12 次驱动操作。现有回执可直接读取，避开项目行锁。见 [PostgreSQL 任务写入锁外回执](acceptance.md#postgresql-任务写入锁外回执)。
   - PostgreSQL 看板的 Agent 列表、计划列表和 Runner 派发历史复用可重复读快照。写锁持有期间返回原提交，提交后可读到新版，撤权后拒绝访问。见 [PostgreSQL 看板辅助面板写锁复验](acceptance.md#postgresql-看板辅助面板写锁复验)。

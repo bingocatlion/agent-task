@@ -6,6 +6,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -160,6 +161,11 @@ func verifyPostgresTaskCreationReadback(t *testing.T, writer, peer *Schema) {
 		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 		defer cancel()
 		key := postgresTaskCreationProject(t, writer, "batch-first-write")
+		var priorDependencyVersion int64
+		if err := peer.pool.QueryRow(ctx, `SELECT dependency_version FROM mantis.projects WHERE tenant_id=$1 AND id=$2`,
+			key.Tenant, key.Project).Scan(&priorDependencyVersion); err != nil {
+			t.Fatal(err)
+		}
 		in := postgresTaskCreationInput(t, key, taskCreationOwner, "batch-concurrent",
 			storage.RuntimeTaskDraft{Ref: "work", Title: "Work", DependsRefs: []string{"prep"}},
 			storage.RuntimeTaskDraft{Ref: "prep", Title: "Preparation"},
@@ -218,10 +224,24 @@ func verifyPostgresTaskCreationReadback(t *testing.T, writer, peer *Schema) {
 			t.Fatal("batch replay lost its dependencies")
 		}
 		assertPostgresReadbackEvents(t, peer, key, "task_created", 3)
-		if operations := tracer.count.Load(); operations != 16 {
-			t.Fatalf("fresh three-task batch used %d driver operations, expected 16 including begin and commit", operations)
+		page, err := peer.ReadRuntimeProjectEvents(ctx, key, taskCreationOwner, 0, true)
+		if err != nil || len(page.Items) != len(created.tasks) || page.Next != 3 {
+			t.Fatalf("the batch did not allocate three contiguous cursors: %v", err)
 		}
-		t.Log("fresh three-task batch used 16 driver operations including begin and commit")
+		for i, event := range page.Items {
+			if event.Cursor != int64(i+1) || event.TaskID != created.tasks[i].ID || event.Kind != "task_created" {
+				t.Fatalf("cursor %d did not match the original task order", event.Cursor)
+			}
+		}
+		var dependencyVersion int64
+		if err := peer.pool.QueryRow(ctx, `SELECT dependency_version FROM mantis.projects WHERE tenant_id=$1 AND id=$2`,
+			key.Tenant, key.Project).Scan(&dependencyVersion); err != nil || dependencyVersion != priorDependencyVersion+1 {
+			t.Fatalf("the batch advanced the dependency version %d times: %v", dependencyVersion-priorDependencyVersion, err)
+		}
+		if operations := tracer.count.Load(); operations != 12 {
+			t.Fatalf("fresh three-task batch used %d driver operations, expected 12 including begin and commit", operations)
+		}
+		t.Log("fresh three-task batch used 12 driver operations including begin and commit")
 	})
 	t.Run("a rejected middle insert rolls back every task, event and receipt", func(t *testing.T) {
 		ctx := t.Context()
@@ -255,6 +275,83 @@ func verifyPostgresTaskCreationReadback(t *testing.T, writer, peer *Schema) {
 			t.Fatalf("rejected batch reserved its request ID: %v", err)
 		}
 		assertPostgresReadbackEvents(t, peer, key, "task_created", 3)
+	})
+	t.Run("a rejected project event rolls back dependencies and cursor allocation", func(t *testing.T) {
+		ctx := t.Context()
+		key := postgresTaskCreationProject(t, writer, "batch-event-rejected")
+		var priorDependencyVersion int64
+		if err := peer.pool.QueryRow(ctx, `SELECT dependency_version FROM mantis.projects WHERE tenant_id=$1 AND id=$2`,
+			key.Tenant, key.Project).Scan(&priorDependencyVersion); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.pool.Exec(ctx, `ALTER TABLE mantis.project_events ADD CONSTRAINT reject_fixture_batch_event
+			CHECK (project_id <> 'batch-event-rejected' OR cursor <> 2)`); err != nil {
+			t.Fatal(err)
+		}
+		in := postgresTaskCreationInput(t, key, taskCreationOwner, "rollback-on-event",
+			storage.RuntimeTaskDraft{Ref: "prep", Title: "First task"},
+			storage.RuntimeTaskDraft{Ref: "review", Title: "Second task", DependsRefs: []string{"prep"}})
+		result, err := writer.CreateRuntimeTasks(ctx, in)
+		var rejected *pgconn.PgError
+		if !errors.As(err, &rejected) || rejected.Code != "23514" || len(result) != 0 {
+			t.Fatalf("expected event insertion to reject the batch: %v", err)
+		}
+		var tasks, edges, receipts int
+		var cursor, dependencyVersion int64
+		if err := peer.pool.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM mantis.tasks WHERE tenant_id=$1 AND project_id=$2),
+			(SELECT count(*) FROM mantis.task_dependencies WHERE tenant_id=$1 AND project_id=$2),
+			(SELECT count(*) FROM mantis.command_receipts WHERE tenant_id=$1 AND project_id=$2),
+			event_cursor,dependency_version FROM mantis.projects WHERE tenant_id=$1 AND id=$2`,
+			key.Tenant, key.Project).Scan(&tasks, &edges, &receipts, &cursor, &dependencyVersion); err != nil ||
+			tasks != 0 || edges != 0 || receipts != 0 || cursor != 0 || dependencyVersion != priorDependencyVersion {
+			t.Fatalf("a rejected event left batch state: tasks=%d edges=%d receipts=%d cursor=%d dependency version=%d (%v)",
+				tasks, edges, receipts, cursor, dependencyVersion, err)
+		}
+		if _, err := writer.pool.Exec(ctx, "ALTER TABLE mantis.project_events DROP CONSTRAINT reject_fixture_batch_event"); err != nil {
+			t.Fatal(err)
+		}
+		retried, err := peer.CreateRuntimeTasks(ctx, in)
+		if err != nil || len(retried) != 2 || len(retried[1].Dependencies) != 1 || retried[1].Dependencies[0].ID != retried[0].ID {
+			t.Fatalf("retry did not commit the complete batch: %v", err)
+		}
+		assertPostgresReadbackEvents(t, peer, key, "task_created", 2)
+	})
+	t.Run("the maximum batch preserves task order and deduplicates edges", func(t *testing.T) {
+		ctx := t.Context()
+		key := postgresTaskCreationProject(t, writer, "batch-maximum")
+		drafts := make([]storage.RuntimeTaskDraft, storage.MaxTaskBatch)
+		for i := range drafts {
+			drafts[i] = storage.RuntimeTaskDraft{Ref: fmt.Sprintf("task-%d", i), Title: fmt.Sprintf("Task %d", i)}
+			if i > 0 {
+				previous := drafts[i-1].Ref
+				drafts[i].DependsRefs = []string{previous, previous}
+			}
+		}
+		in := postgresTaskCreationInput(t, key, taskCreationOwner, "batch-maximum", drafts...)
+		if err := storage.ValidateRuntimeTaskBatch(in); err != nil {
+			t.Fatal(err)
+		}
+		tasks, err := writer.CreateRuntimeTasks(ctx, in)
+		if err != nil || len(tasks) != len(drafts) {
+			t.Fatalf("could not write the maximum task batch: %v", err)
+		}
+		var events []string
+		var cursor int64
+		if err := peer.pool.QueryRow(ctx, `SELECT
+			(SELECT array_agg(task_id ORDER BY cursor) FROM mantis.project_events WHERE tenant_id=$1 AND project_id=$2),
+			event_cursor FROM mantis.projects WHERE tenant_id=$1 AND id=$2`,
+			key.Tenant, key.Project).Scan(&events, &cursor); err != nil || len(events) != len(tasks) || cursor != int64(len(tasks)) {
+			t.Fatalf("maximum batch events did not cover the entire cursor range: %v", err)
+		}
+		for i, task := range tasks {
+			if task.ID != events[i] || task.Title != drafts[i].Title {
+				t.Fatalf("maximum batch event %d did not match the task order", i+1)
+			}
+			if i > 0 && (len(task.Dependencies) != 1 || task.Dependencies[0].ID != tasks[i-1].ID) {
+				t.Fatalf("maximum batch task %d did not keep one prerequisite", i+1)
+			}
+		}
 	})
 	t.Run("single task recovers the original normalized receipt", func(t *testing.T) {
 		ctx := t.Context()

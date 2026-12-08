@@ -320,6 +320,46 @@ func verifyPostgresTaskCreationReadback(t *testing.T, writer, peer *Schema) {
 		}
 		assertPostgresReadbackEvents(t, peer, key, "task_created", 2)
 	})
+	t.Run("a rejected receipt returns no rolled back task IDs", func(t *testing.T) {
+		ctx := t.Context()
+		key := postgresTaskCreationProject(t, writer, "batch-receipt-rejected")
+		in := postgresTaskCreationInput(t, key, taskCreationOwner, "fixture-rejected-batch-receipt",
+			storage.RuntimeTaskDraft{Ref: "prep", Title: "First task"},
+			storage.RuntimeTaskDraft{Ref: "review", Title: "Second task", DependsRefs: []string{"prep"}})
+		before, err := peer.SnapshotRuntimeProject(ctx, key, taskCreationOwner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.pool.Exec(ctx, `ALTER TABLE mantis.command_receipts ADD CONSTRAINT reject_fixture_batch_receipt
+			CHECK (request_id <> 'fixture-rejected-batch-receipt')`); err != nil {
+			t.Fatal(err)
+		}
+		out, err := writer.CreateRuntimeTasks(ctx, in)
+		var rejected *pgconn.PgError
+		if !errors.As(err, &rejected) || rejected.ConstraintName != "reject_fixture_batch_receipt" {
+			t.Fatalf("expected the receipt insert to reject the batch: %v", err)
+		}
+		if len(out) != 0 {
+			t.Errorf("receipt rejection returned %d rolled-back task IDs", len(out))
+		}
+		after, err := peer.SnapshotRuntimeProject(ctx, key, taskCreationOwner)
+		if err != nil || len(after.Tasks) != 0 || after.Cursor != before.Cursor {
+			t.Fatalf("rejected receipt left a visible task or event: %v", err)
+		}
+		if _, err := writer.pool.Exec(ctx, "ALTER TABLE mantis.command_receipts DROP CONSTRAINT reject_fixture_batch_receipt"); err != nil {
+			t.Fatal(err)
+		}
+		first, err := peer.CreateRuntimeTasks(ctx, in)
+		if err != nil || len(first) != 2 || len(first[1].Dependencies) != 1 || first[1].Dependencies[0].ID != first[0].ID {
+			t.Fatalf("original request did not commit a complete batch on retry: %v", err)
+		}
+		again, err := writer.CreateRuntimeTasks(ctx, in)
+		if err != nil || len(again) != len(first) || again[0].ID != first[0].ID || again[1].ID != first[1].ID {
+			t.Fatalf("retry did not persist the original confirmed result: %v", err)
+		}
+		assertPostgresReadbackEvents(t, peer, key, "task_created", 2)
+	})
+
 	t.Run("the maximum batch preserves task order and deduplicates edges", func(t *testing.T) {
 		ctx := t.Context()
 		key := postgresTaskCreationProject(t, writer, "batch-maximum")

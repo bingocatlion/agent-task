@@ -8793,3 +8793,13 @@ Hub 在写入冲突后通过只读快照核对当前权限、原请求 ID 和输
 同一测试在基线和候选各跟踪一次首次带键任务编辑。pgx 驱动操作均为 12 次，包含开始事务和提交。该结果用于核对数据库往返次数。跨主机容量和 50 ms 门槛继续在 5.5 跟踪。
 
 `bash e2e/mantis/postgres-schema.sh --go-only` 通过 PostgreSQL TLS 真库竞态测试、ScyllaDB 到 PostgreSQL 的指定导入回归，以及 SQLite 与 PostgreSQL 双向任务回执切换。Go 全量测试、`go vet`、PostgreSQL 变更行 lint 与六项 OpenSpec 严格校验通过。
+
+## PostgreSQL 批量建单回执与合批
+
+2026-12-08（北京时间）。PostgreSQL 16.15、TLS `verify-full`，两个独立连接池。基线在项目行持锁时，已提交的批量建单回执在一秒内超时。
+
+批量建单现在复用普通任务写入的锁外回执查找。找到原回执时，先校验当前权限、凭证到期时间和输入摘要，再返回原任务 ID、顺序和依赖。同键改参返回 `CONFLICT`，对端后续的任务编辑保持有效。首次查询未命中时等项目锁，再用新快照检查回执。真库观察到第二笔同键请求确实等待首笔提交。两笔调用返回相同的三个任务和依赖链，项目只有三条创建事件。
+
+任务插入在一个驱动批次内执行，各条 `RETURNING` 按原顺序读取。包含开始事务和提交的三任务依赖链场景中，pgx 记录从 18 次驱动操作降至 16 次。中间一条插入因检查约束被拒时，任务和项目事件均回滚，原请求 ID 可在更正输入后再次提交。跨主机负载和 50 ms 容量门槛继续在 5.5 跟踪。
+
+`bash e2e/mantis/postgres-schema.sh --go-only` 通过 PostgreSQL TLS 真库竞态测试、指定 ScyllaDB 导入回归及 SQLite 与 PostgreSQL 双向任务回执切换。Go 全量测试、`go vet`、PostgreSQL 变更行 lint 与六项 OpenSpec 严格校验通过。

@@ -77,46 +77,13 @@ func (in runtimeTaskWrite) authorize(ctx context.Context, tx pgx.Tx) (storage.Ru
 	return actor, expires, err
 }
 
-// lockOrReadReceipt checks an existing receipt without waiting for project
-// writers. A miss locks the project and checks again with a fresh snapshot.
 func (in runtimeTaskWrite) lockOrReadReceipt(ctx context.Context, receipts commandReceipts, key storage.CommandKey, owner bool) (time.Time, *taskCommandReceipt, error) {
 	tx := receipts.tx
 	if in.requestID == "" {
 		_, now, err := lockTaskProject(ctx, tx, in.ProjectKey)
 		return now, nil, err
 	}
-	args := in.receiptArgs(receipts, key, owner)
-	var prior taskCommandReceipt
-	var now time.Time
-	err := tx.QueryRow(ctx, `SELECT prior.*,clock_timestamp() FROM (`+findTaskCommandSQL+`) prior
-		WHERE EXISTS (SELECT 1 FROM mantis.projects WHERE tenant_id=$1 AND id=$2)`, args...).
-		Scan(&prior.fingerprint, &prior.body, &prior.origin, &now)
-	if err == nil {
-		return now, &prior, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return time.Time{}, nil, err
-	}
-
-	var batch pgx.Batch
-	batch.Queue(lockTaskProjectSQL, in.Tenant, in.Project).QueryRow(func(row pgx.Row) error {
-		_, at, err := scanLockedTaskProject(row)
-		now = at
-		return err
-	})
-	var found bool
-	batch.Queue(findTaskCommandSQL, args...).QueryRow(func(row pgx.Row) error {
-		var err error
-		prior, found, err = scanTaskCommandReceipt(row)
-		return err
-	})
-	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
-		return time.Time{}, nil, err
-	}
-	if found {
-		return now, &prior, nil
-	}
-	return now, nil, nil
+	return lockTaskProjectOrReadReceipt(ctx, tx, in.ProjectKey, in.receiptArgs(receipts, key, owner))
 }
 
 func (in runtimeTaskWrite) receiptArgs(receipts commandReceipts, key storage.CommandKey, owner bool) []any {

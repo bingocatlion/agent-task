@@ -41,17 +41,18 @@ func (s *Schema) createRuntimeTasksOn(ctx context.Context, writer transactionSta
 		if err != nil {
 			return err
 		}
-		_, now, err := lockTaskProject(ctx, tx, in.ProjectKey)
+		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
+		key := receiptKey(actor)
+		args := receipts.taskCommandReceiptArgs(key, "create-tasks", scyllaCreateCommand, mongoCreateCommand, actor.Owner)
+		now, prior, err := lockTaskProjectOrReadReceipt(ctx, tx, in.ProjectKey, args)
 		if err != nil {
 			return err
 		}
 		if !expires.After(now) {
 			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 		}
-
-		prior, found, err := readReceipt(tx, actor)
-		if err != nil || found {
-			out = prior
+		if prior != nil {
+			out, err = decodeRuntimeTaskBatchReceipt(*prior, in, fingerprint, single)
 			return err
 		}
 		if err := requireTaskBatchPlan(ctx, tx, in); err != nil {
@@ -72,8 +73,7 @@ func (s *Schema) createRuntimeTasksOn(ctx context.Context, writer transactionSta
 		if err != nil {
 			return err
 		}
-		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
-		return receipts.Save(ctx, receiptKey(actor), storage.Receipt{Fingerprint: fingerprint, Body: body})
+		return receipts.Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, Body: body})
 	})
 	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) ([]storage.RuntimeTask, error) {
 		actor, expires, err := authorizeRuntimeTaskBatch(ctx, tx, in)
@@ -180,17 +180,23 @@ func insertRuntimeTaskBatch(ctx context.Context, tx pgx.Tx, in storage.RuntimeTa
 	}
 	rows := make([]storage.RuntimeTask, len(in.Drafts))
 	ids := make(map[string]string, len(in.Drafts))
+	var batch pgx.Batch
 	for i, draft := range in.Drafts {
 		position++
 		id := generateTaskToken("task_")
-		rows[i], err = scanRuntimeTask(tx.QueryRow(ctx, `INSERT INTO mantis.tasks
+		ids[draft.Ref] = id
+		batch.Queue(`INSERT INTO mantis.tasks
 			(tenant_id,project_id,id,change_key,spec_key,title,description,fingerprint,source,position,priority,human_only,status,labels,spec_synced)
 			VALUES($1,$2,$3,$4,$3,$5,$6,'','manual',$7,$8,$9,'todo',COALESCE($10,ARRAY[]::text[]),true)
-			RETURNING `+runtimeTaskColumns, in.Tenant, in.Project, id, in.Change, draft.Title, draft.Description, position, draft.Priority, draft.HumanOnly, draft.Labels))
-		if err != nil {
-			return nil, err
-		}
-		ids[draft.Ref] = id
+			RETURNING `+runtimeTaskColumns, in.Tenant, in.Project, id, in.Change, draft.Title, draft.Description, position, draft.Priority, draft.HumanOnly, draft.Labels).
+			QueryRow(func(row pgx.Row) error {
+				var err error
+				rows[i], err = scanRuntimeTask(row)
+				return err
+			})
+	}
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+		return nil, err
 	}
 	var addedDependencies bool
 	for _, draft := range in.Drafts {

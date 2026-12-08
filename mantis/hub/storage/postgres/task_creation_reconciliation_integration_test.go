@@ -5,9 +5,12 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -132,7 +135,126 @@ func verifyPostgresTaskCreationReadback(t *testing.T, writer, peer *Schema) {
 			storage.RuntimeTaskDraft{Ref: "write", Title: "Different input", DependsRefs: []string{"setup"}}, in.Drafts[1])
 		_, err = peer.CreateRuntimeTasks(ctx, next)
 		assertPostgresReviewFault(t, err, "CONFLICT")
+		t.Run("committed batch replays under a project write lock", func(t *testing.T) {
+			tx, err := writer.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, _, err := lockTaskProject(ctx, tx, key); err != nil {
+				t.Fatal(err)
+			}
+			limited, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			replay, err := peer.CreateRuntimeTasks(limited, in)
+			if err != nil || len(replay) != len(original) || replay[0].ID != original[0].ID ||
+				replay[0].Title != original[0].Title || len(replay[0].Dependencies) != 1 || replay[0].Dependencies[0].ID != original[1].ID {
+				t.Fatalf("project lock prevented the original batch receipt: %v", err)
+			}
+			_, err = peer.CreateRuntimeTasks(limited, next)
+			assertPostgresReviewFault(t, err, "CONFLICT")
+		})
 		assertPostgresReadbackEvents(t, peer, key, "task_created", 2)
+	})
+	t.Run("concurrent three-task batches share one committed result", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		defer cancel()
+		key := postgresTaskCreationProject(t, writer, "batch-first-write")
+		in := postgresTaskCreationInput(t, key, taskCreationOwner, "batch-concurrent",
+			storage.RuntimeTaskDraft{Ref: "work", Title: "Work", DependsRefs: []string{"prep"}},
+			storage.RuntimeTaskDraft{Ref: "prep", Title: "Preparation"},
+			storage.RuntimeTaskDraft{Ref: "review", Title: "Review", DependsRefs: []string{"work"}})
+		if _, err := writer.pool.Exec(ctx, `CREATE FUNCTION mantis.hold_fixture_batch_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN PERFORM pg_advisory_xact_lock(22916731); RETURN NEW; END $$;
+			CREATE TRIGGER fixture_hold_batch_receipt BEFORE INSERT ON mantis.command_receipts
+			FOR EACH ROW WHEN (NEW.request_id='batch-concurrent') EXECUTE FUNCTION mantis.hold_fixture_batch_receipt()`); err != nil {
+			t.Fatal(err)
+		}
+		tracer := &runtimeQueryCount{}
+		config := writer.pool.Config()
+		config.ConnConfig.Tracer = tracer
+		pool, err := pgxpool.NewWithConfig(ctx, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pool.Close()
+		barrier, err := writer.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = barrier.Rollback(context.Background()) }()
+		if _, err := barrier.Exec(ctx, "SELECT pg_advisory_xact_lock(22916731)"); err != nil {
+			t.Fatal(err)
+		}
+		type response struct {
+			tasks []storage.RuntimeTask
+			err   error
+		}
+		first, second := make(chan response, 1), make(chan response, 1)
+		go func() {
+			tasks, err := writer.createRuntimeTasksOn(ctx, pool, in)
+			first <- response{tasks, err}
+		}()
+		waitForPostgresLock(t, ctx, peer.pool, "INSERT INTO mantis.command_receipts%")
+		go func() {
+			tasks, err := peer.CreateRuntimeTasks(ctx, in)
+			second <- response{tasks, err}
+		}()
+		waitForPostgresLock(t, ctx, peer.pool, "%SELECT deps_unblock_on FROM mantis.projects%")
+		if err := barrier.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		created, replayed := <-first, <-second
+		if created.err != nil || replayed.err != nil || len(created.tasks) != 3 || len(replayed.tasks) != 3 {
+			t.Fatalf("concurrent batches failed to return their receipts: %v, %v", created.err, replayed.err)
+		}
+		for i, task := range created.tasks {
+			if task.ID != replayed.tasks[i].ID || task.Title != in.Drafts[i].Title {
+				t.Fatalf("task %d did not preserve the original ID and order", i)
+			}
+		}
+		if work, review := replayed.tasks[0].Dependencies, replayed.tasks[2].Dependencies; len(work) != 1 ||
+			work[0].ID != replayed.tasks[1].ID || len(review) != 1 || review[0].ID != replayed.tasks[0].ID {
+			t.Fatal("batch replay lost its dependencies")
+		}
+		assertPostgresReadbackEvents(t, peer, key, "task_created", 3)
+		if operations := tracer.count.Load(); operations != 16 {
+			t.Fatalf("fresh three-task batch used %d driver operations, expected 16 including begin and commit", operations)
+		}
+		t.Log("fresh three-task batch used 16 driver operations including begin and commit")
+	})
+	t.Run("a rejected middle insert rolls back every task, event and receipt", func(t *testing.T) {
+		ctx := t.Context()
+		key := postgresTaskCreationProject(t, writer, "batch-insert-rejected")
+		const rejectedTitle = "Reject this fixture task"
+		if _, err := writer.pool.Exec(ctx, `ALTER TABLE mantis.tasks ADD CONSTRAINT reject_fixture_middle_insert
+			CHECK (project_id <> 'batch-insert-rejected' OR title <> 'Reject this fixture task')`); err != nil {
+			t.Fatal(err)
+		}
+		before, err := peer.SnapshotRuntimeProject(ctx, key, taskCreationOwner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := postgresTaskCreationInput(t, key, taskCreationOwner, "rollback-on-insert",
+			storage.RuntimeTaskDraft{Ref: "one", Title: "First committed only as a batch"},
+			storage.RuntimeTaskDraft{Ref: "two", Title: rejectedTitle},
+			storage.RuntimeTaskDraft{Ref: "three", Title: "Last committed only as a batch"})
+		result, err := writer.CreateRuntimeTasks(ctx, in)
+		var rejected *pgconn.PgError
+		if !errors.As(err, &rejected) || rejected.Code != "23514" || len(result) != 0 {
+			t.Fatalf("middle task insert did not reject the batch: %v", err)
+		}
+		after, err := peer.SnapshotRuntimeProject(ctx, key, taskCreationOwner)
+		if err != nil || len(after.Tasks) != 0 || after.Cursor != before.Cursor {
+			t.Fatalf("a rejected batch published partial state: %v", err)
+		}
+		in = postgresTaskCreationInput(t, key, taskCreationOwner, in.RequestID, in.Drafts[0],
+			storage.RuntimeTaskDraft{Ref: "two", Title: "Corrected task"}, in.Drafts[2])
+		retried, err := peer.CreateRuntimeTasks(ctx, in)
+		if err != nil || len(retried) != 3 {
+			t.Fatalf("rejected batch reserved its request ID: %v", err)
+		}
+		assertPostgresReadbackEvents(t, peer, key, "task_created", 3)
 	})
 	t.Run("single task recovers the original normalized receipt", func(t *testing.T) {
 		ctx := t.Context()

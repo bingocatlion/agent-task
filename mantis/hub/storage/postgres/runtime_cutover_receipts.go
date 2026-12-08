@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
@@ -65,6 +66,42 @@ func (r commandReceipts) findTaskCommand(ctx context.Context, key storage.Comman
 	owner bool) (taskCommandReceipt, bool, error) {
 	args := r.taskCommandReceiptArgs(key, importedKind, scyllaKind, mongoKind, owner)
 	return scanTaskCommandReceipt(r.tx.QueryRow(ctx, findTaskCommandSQL, args...))
+}
+
+// lockTaskProjectOrReadReceipt checks a committed receipt without a project
+// write lock. A miss locks the project and rechecks in a fresh statement.
+func lockTaskProjectOrReadReceipt(ctx context.Context, tx pgx.Tx, project storage.ProjectKey, args []any) (time.Time, *taskCommandReceipt, error) {
+	var prior taskCommandReceipt
+	var now time.Time
+	err := tx.QueryRow(ctx, `SELECT prior.*,clock_timestamp() FROM (`+findTaskCommandSQL+`) prior
+		WHERE EXISTS (SELECT 1 FROM mantis.projects WHERE tenant_id=$1 AND id=$2)`, args...).
+		Scan(&prior.fingerprint, &prior.body, &prior.origin, &now)
+	if err == nil {
+		return now, &prior, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil, err
+	}
+
+	var batch pgx.Batch
+	batch.Queue(lockTaskProjectSQL, project.Tenant, project.Project).QueryRow(func(row pgx.Row) error {
+		_, at, err := scanLockedTaskProject(row)
+		now = at
+		return err
+	})
+	var found bool
+	batch.Queue(findTaskCommandSQL, args...).QueryRow(func(row pgx.Row) error {
+		var err error
+		prior, found, err = scanTaskCommandReceipt(row)
+		return err
+	})
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+		return time.Time{}, nil, err
+	}
+	if found {
+		return now, &prior, nil
+	}
+	return now, nil, nil
 }
 
 type cutoverTaskBatchReceipt struct {

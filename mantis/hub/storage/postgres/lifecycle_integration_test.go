@@ -732,6 +732,35 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 		if err != nil || ticket == nil || ticket.LeaseUntil.Before(*again.LeaseUntil) {
 			t.Fatalf("heartbeat-only credential could not renew the lease: %+v (%v)", ticket, err)
 		}
+		t.Run("checkpoint detail reads after commit in two driver operations", func(t *testing.T) {
+			exec(`UPDATE mantis.agent_tokens SET independent=false,permission_policy=''
+				WHERE tenant_id='team' AND token_id='detail-agent'`)
+			tracer.count.Store(0)
+			protected := storage.TaskSnapshot{NextStep: "Read back after commit"}
+			projected, saved, err := traced.SaveCheckpointAndReadTask(ctx, input.ActiveTaskLease, protected)
+			if err != nil || saved == nil || projected.Checkpoint == nil || !reflect.DeepEqual(projected.Checkpoint, saved.Checkpoint) ||
+				projected.Generation != saved.LeaseGeneration || len(projected.Dependencies) != 1 || len(projected.Notes) != 2 {
+				t.Fatalf("checkpoint did not return the committed task view: %+v (%v)", projected, err)
+			}
+			if operations := tracer.count.Load(); operations != 2 {
+				t.Fatalf("checkpoint write and detail read used %d driver operations, want two", operations)
+			}
+			exec(`UPDATE mantis.agent_tokens SET independent=true,permission_policy=$1
+				WHERE tenant_id='team' AND token_id='detail-agent'`, `[{"resource":"task","resource_id":"detail-task","action":"snapshot","channel":"both"}]`)
+			before := snapshotCount()
+			expected := storage.TaskSnapshot{NextStep: "Committed even when detail is forbidden"}
+			hidden, lease, err := traced.SaveCheckpointAndReadTask(ctx, input.ActiveTaskLease, expected)
+			assertPostgresReviewFault(t, err, "FORBIDDEN")
+			if hidden.ID != "" || lease != nil || snapshotCount() != before+1 {
+				t.Fatalf("detail rejection exposed content or changed the checkpoint event count: %s", hidden.ID)
+			}
+			exec(`UPDATE mantis.agent_tokens SET independent=false,permission_policy=''
+				WHERE tenant_id='team' AND token_id='detail-agent'`)
+			current, err := b.ReadRuntimeTask(ctx, input.TaskAccess)
+			if err != nil || current.Checkpoint == nil || current.Checkpoint.Snapshot.NextStep != expected.NextStep {
+				t.Fatalf("detail rejection did not preserve the committed checkpoint: %v", err)
+			}
+		})
 	})
 	t.Run("ordinary heartbeat needs one authority query and one renewal batch", func(t *testing.T) {
 		tracer := &runtimeQueryCount{}

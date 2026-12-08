@@ -24,13 +24,21 @@ func (s *PostgresRuntime) issuedClaim(ctx context.Context, actor Actor, project 
 		if err != nil {
 			return nil, err
 		}
-		if ticket.Checkpoint != nil {
-			detail.Snapshot, detail.SnapshotAuthor = &ticket.Checkpoint.Snapshot, ticket.Checkpoint.Author
-		}
+		setIssuedCheckpoint(&detail, ticket)
 	}
+	setIssuedLease(&detail, ticket)
+	return &Claim{TaskDetail: detail, Token: ticket.Token}, nil
+}
+
+func setIssuedCheckpoint(detail *TaskDetail, ticket *storage.TaskLease) {
+	if ticket.Checkpoint != nil {
+		detail.Snapshot, detail.SnapshotAuthor = &ticket.Checkpoint.Snapshot, ticket.Checkpoint.Author
+	}
+}
+
+func setIssuedLease(detail *TaskDetail, ticket *storage.TaskLease) {
 	detail.Status, detail.ClaimedBy, detail.LeaseUntil = "doing", ticket.AgentID, &ticket.LeaseUntil
 	detail.LeaseGeneration, detail.Attempt, detail.Version = ticket.LeaseGeneration, int(ticket.Attempt), ticket.Version
-	return &Claim{TaskDetail: detail, Token: ticket.Token}, nil
 }
 
 func (s *PostgresRuntime) nextTask(ctx context.Context, actor Actor, in nextTaskRuleInput) (*claimRuleResult, error) {
@@ -132,7 +140,18 @@ func (s *PostgresRuntime) saveSnapshot(ctx context.Context, actor Actor, in Snap
 		result, err := runtimeTaskCommandResult(out, err)
 		return filterTaskOutcome(ctx, actor, result), err
 	}
-	lease, err := s.schema.TaskLeases().SaveCheckpoint(ctx, s.activeLease(actor, in.LeaseInput), in.Snapshot)
+	active := s.activeLease(actor, in.LeaseInput)
+	if backend, ok := s.schema.(storage.RuntimeCheckpointDetail); ok && actor.credentialPolicy == "" {
+		row, ticket, err := backend.SaveCheckpointAndReadTask(ctx, active, in.Snapshot)
+		if err != nil {
+			return TaskDetail{}, err
+		}
+		detail := runtimeTaskDetail(row)
+		setIssuedCheckpoint(&detail, ticket)
+		setIssuedLease(&detail, ticket)
+		return detail, nil
+	}
+	lease, err := s.schema.TaskLeases().SaveCheckpoint(ctx, active, in.Snapshot)
 	claim, err := s.issuedClaim(ctx, actor, in.Project, lease, err)
 	if err != nil {
 		return TaskDetail{}, err

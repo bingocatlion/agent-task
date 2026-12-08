@@ -60,7 +60,16 @@ func withTaskBatchStart[T any](ctx context.Context, pool *pgxpool.Pool, batch *p
 func finishTaskCommitBatch(results pgx.BatchResults, statements ...error) error {
 	tag, commitErr := results.Exec()
 	closeErr := results.Close()
+	if err := checkTaskBatchCommit(tag, commitErr, statements...); err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return errUnknownTaskCommit
+	}
+	return nil
+}
 
+func checkTaskBatchCommit(tag pgconn.CommandTag, commitErr error, statements ...error) error {
 	for _, err := range statements {
 		var database *pgconn.PgError
 		if errors.As(err, &database) {
@@ -73,7 +82,7 @@ func finishTaskCommitBatch(results pgx.BatchResults, statements ...error) error 
 	if tag.String() == "ROLLBACK" {
 		return pgx.ErrTxCommitRollback
 	}
-	if tag.String() != "COMMIT" || closeErr != nil {
+	if tag.String() != "COMMIT" {
 		return errUnknownTaskCommit
 	}
 	return nil

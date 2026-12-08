@@ -602,6 +602,7 @@
   - PostgreSQL 普通续租合并事务启动和授权读取。两组同机标准对照均通过混合写入和首屏门槛，续租 p95 基本持平。见 [普通续租启动与授权合批](acceptance.md#postgresql-普通续租启动与授权合批)。
   - PostgreSQL 带请求 ID 的交接以两批完成首个提交。来源凭证、回执和审核状态的原子性通过断连及故障注入复验。见 [交接提交批次复验](acceptance.md#postgresql-交接提交批次复验)。
   - PostgreSQL 无请求 ID 的检查点以两批完成事务，项目锁、检查点写入与提交一并发送。真库复验过期租约、语句拒绝回滚及提交应答丢失。见 [检查点提交批次复验](acceptance.md#postgresql-检查点提交批次复验)。
+  - 普通 Agent 的检查点详情在 COMMIT 后授权读取，并与写入复用同一次发送。固定延迟对照中 Hub B 检查点 p95 两组均下降，混合写入仍超过 100 ms。见 [检查点提交后详情合批](acceptance.md#postgresql-检查点提交后详情合批)。
   - PostgreSQL 双机容量新增项目锁等待诊断。三轮采样中，远端事务的 `ClientRead` 占可追踪根阻塞关系的 49%–69%。见 [双机项目锁等待诊断](acceptance.md#postgresql-双机项目锁等待诊断)。
   - PostgreSQL 存储层带请求 ID 的续租和检查点各减为 5 次驱动操作，带请求 ID 的任务编辑减为 8 次。通过本机 TLS 真库的回执和回滚复验。见 [键控续租与检查点合批](acceptance.md#postgresql-键控续租与检查点合批)。
   - PostgreSQL 规则输入合批候选可减少一次驱动操作。两组真实双机续租及整体写入 p95 变差，保留原生产实现。见 [续租规则输入合批复验](acceptance.md#postgresql-续租规则输入合批复验)。

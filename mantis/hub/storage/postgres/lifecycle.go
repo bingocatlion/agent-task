@@ -230,24 +230,47 @@ const readRenewedHeartbeatSQL = ` SELECT $7::timestamptz>observed.at,COALESCE(re
 	LEFT JOIN mantis.task_checkpoints c ON renewed.holder_id IS NOT NULL AND (c.tenant_id,c.project_id,c.task_id)=($1,$2,$3)`
 
 func (p *taskStore) SaveCheckpoint(ctx context.Context, in storage.ActiveTaskLease, snapshot storage.TaskSnapshot) (*storage.TaskLease, error) {
+	result, err := p.saveCheckpoint(ctx, in, snapshot, false)
+	return result.lease, err
+}
+
+func (s *Schema) SaveCheckpointAndReadTask(ctx context.Context, in storage.ActiveTaskLease, snapshot storage.TaskSnapshot) (storage.RuntimeTask, *storage.TaskLease, error) {
+	tasks := taskStore{pool: s.pool}
+	result, err := tasks.saveCheckpoint(ctx, in, snapshot, true)
+	if err != nil {
+		return storage.RuntimeTask{}, nil, err
+	}
+	if result.detailErr != nil {
+		return storage.RuntimeTask{}, nil, result.detailErr
+	}
+	if result.scoped {
+		result.detail, err = s.ReadRuntimeTask(ctx, in.TaskAccess)
+		if err != nil {
+			return storage.RuntimeTask{}, nil, err
+		}
+	}
+	return result.detail, result.lease, nil
+}
+
+func (p *taskStore) saveCheckpoint(ctx context.Context, in storage.ActiveTaskLease, snapshot storage.TaskSnapshot, readDetail bool) (checkpointResult, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskSnapshot)
 	payload, err := encodeCheckpoint(snapshot)
 	if err != nil {
-		return nil, err
+		return checkpointResult{}, err
 	}
 	if err := validateActiveTask(in); err != nil {
-		return nil, err
+		return checkpointResult{}, err
 	}
-	var lease *storage.TaskLease
+	var result checkpointResult
 	err = retryTaskTransaction(ctx, func() error {
 		var err error
-		lease, err = p.saveCheckpointTransaction(ctx, in, payload)
+		result, err = p.saveCheckpointTransaction(ctx, in, payload, readDetail)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return checkpointResult{}, err
 	}
-	return lease, nil
+	return result, nil
 }
 
 // Start a fresh statement after taking the project lock. Derive every

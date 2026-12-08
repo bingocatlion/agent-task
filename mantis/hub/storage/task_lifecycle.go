@@ -156,6 +156,11 @@ type RuntimeHeartbeatDetail interface {
 	HeartbeatTaskDetail(context.Context, TaskHeartbeat) (RuntimeTask, error)
 }
 
+// RuntimeCheckpointDetail optionally reads the authorized task view after saving a checkpoint.
+type RuntimeCheckpointDetail interface {
+	SaveCheckpointAndReadTask(context.Context, ActiveTaskLease, TaskSnapshot) (RuntimeTask, *TaskLease, error)
+}
+
 // TaskLeases defines the atomic storage operations for claimed work.
 type TaskLeases interface {
 	Heartbeat(context.Context, TaskHeartbeat) (*TaskLease, error)

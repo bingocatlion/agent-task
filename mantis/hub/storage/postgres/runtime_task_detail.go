@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -27,18 +28,26 @@ SELECT ` + projectSnapshotActorColumns + `, CASE
 // taking the project writer lock.
 func (s *Schema) ReadRuntimeTaskDetail(ctx context.Context, in storage.TaskAccess) (storage.RuntimeTask, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskRead)
-	var body []byte
 	row := s.pool.QueryRow(ctx, readRuntimeTaskDetailWithAuthoritySQL, in.Tenant, in.Project, in.TaskID, 100,
 		credentialDigest(in.Credential), storage.CredentialRequestChannel(ctx))
-	actor, _, err := scanProjectSnapshotActor(ctx, in.ProjectKey, row, &body)
-	if err != nil {
-		return storage.RuntimeTask{}, err
-	}
-	if actor.CredentialPolicy != "" {
+	detail, scoped, err := scanRuntimeTaskDetailWithAuthority(ctx, in, row)
+	if scoped {
 		return s.ReadRuntimeTask(ctx, in)
 	}
+	return detail, err
+}
+
+func scanRuntimeTaskDetailWithAuthority(ctx context.Context, in storage.TaskAccess, row pgx.Row) (storage.RuntimeTask, bool, error) {
+	var body []byte
+	actor, _, err := scanProjectSnapshotActor(ctx, in.ProjectKey, row, &body)
+	if err != nil {
+		return storage.RuntimeTask{}, false, err
+	}
+	if actor.CredentialPolicy != "" {
+		return storage.RuntimeTask{}, true, nil
+	}
 	if len(body) == 0 {
-		return storage.RuntimeTask{}, claimFault("NOT_FOUND", "Task not found.")
+		return storage.RuntimeTask{}, false, claimFault("NOT_FOUND", "Task not found.")
 	}
 	var result struct {
 		storage.RuntimeTask
@@ -47,12 +56,13 @@ func (s *Schema) ReadRuntimeTaskDetail(ctx context.Context, in storage.TaskAcces
 		SavedAt *time.Time      `json:"checkpoint_saved_at"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
-		return storage.RuntimeTask{}, err
+		return storage.RuntimeTask{}, false, err
 	}
 	if result.LeaseUntil != nil {
 		// Match the default pgx binary timestamp projection.
 		until := result.LeaseUntil.In(time.Local)
 		result.LeaseUntil = &until
 	}
-	return hydrateRuntimeTaskDetail(result.RuntimeTask, result.Author, result.Payload, result.SavedAt)
+	detail, err := hydrateRuntimeTaskDetail(result.RuntimeTask, result.Author, result.Payload, result.SavedAt)
+	return detail, false, err
 }

@@ -84,7 +84,7 @@ func registerProjectEventRoutes(m *http.ServeMux,
 	stream projectEventPageReader,
 ) {
 	const projectRoute = "GET " + APIPrefix + "/projects/{project}/"
-	m.HandleFunc(projectRoute+"snapshot", compressProjectSnapshot(read(func(ctx context.Context, actor Actor, r *http.Request) (ProjectSnapshot, error) {
+	m.HandleFunc(projectRoute+"snapshot", compressProjectJSON(read(func(ctx context.Context, actor Actor, r *http.Request) (ProjectSnapshot, error) {
 		return snapshot(ctx, actor, r.PathValue("project"))
 	})))
 	m.HandleFunc(projectRoute+"events/stream", func(w http.ResponseWriter, r *http.Request) {
@@ -114,24 +114,24 @@ func registerProjectEventRoutes(m *http.ServeMux,
 	})
 }
 
-func compressProjectSnapshot(next http.HandlerFunc) http.HandlerFunc {
+func compressProjectJSON(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept-Encoding")
-		if r.Method == http.MethodHead || !acceptsSnapshotGzip(r.Header.Values("Accept-Encoding")) {
+		if r.Method == http.MethodHead || !acceptsProjectGzip(r.Header.Values("Accept-Encoding")) {
 			next(w, r)
 			return
 		}
-		writer := &snapshotGzipWriter{ResponseWriter: w}
+		writer := &projectGzipWriter{ResponseWriter: w}
 		next(writer, r)
 		if writer.compressed != nil {
 			if err := writer.compressed.Close(); err != nil {
-				slog.Debug("hub snapshot response closed", "error", err)
+				slog.Debug("hub compressed project response closed", "error", err)
 			}
 		}
 	}
 }
 
-func acceptsSnapshotGzip(fields []string) bool {
+func acceptsProjectGzip(fields []string) bool {
 	var wildcard bool
 	for _, field := range fields {
 		for _, item := range strings.Split(field, ",") {
@@ -155,14 +155,14 @@ func acceptsSnapshotGzip(fields []string) bool {
 	return wildcard
 }
 
-type snapshotGzipWriter struct {
+type projectGzipWriter struct {
 	http.ResponseWriter
 	compressed *gzip.Writer
 }
 
-func (w *snapshotGzipWriter) WriteHeader(status int) {
+func (w *projectGzipWriter) WriteHeader(status int) {
 	if status == http.StatusOK {
-		// BestSpeed keeps large snapshots inexpensive to encode.
+		// BestSpeed keeps large project responses inexpensive to encode.
 		if compressed, err := gzip.NewWriterLevel(w.ResponseWriter, gzip.BestSpeed); err == nil {
 			w.compressed = compressed
 			w.Header().Set("Content-Encoding", "gzip")
@@ -172,7 +172,7 @@ func (w *snapshotGzipWriter) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
-func (w *snapshotGzipWriter) Write(data []byte) (int, error) {
+func (w *projectGzipWriter) Write(data []byte) (int, error) {
 	if w.compressed != nil {
 		return w.compressed.Write(data)
 	}

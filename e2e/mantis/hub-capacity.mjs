@@ -271,8 +271,23 @@ async function measureBoard(root, token, verifyHistory = false) {
           const search = page.getByRole('textbox', { name: '搜索任务' });
           await search.fill('Capacity archived task 8000');
           await done.getByRole('article', { name: /Capacity archived task 8000/ }).waitFor({ state: 'visible' });
+          const refresh = await page.waitForResponse(response => response.ok() &&
+            new URL(response.url()).pathname === `/api/hub/v1/projects/${project}/tasks`);
+          assert.equal(await refresh.headerValue('content-encoding'), 'gzip', 'board refresh must negotiate gzip');
+          assert.equal((await refresh.json()).length, taskCount, 'compressed board refresh must return every task');
+          const timing = await page.waitForFunction(url => {
+            const entry = performance.getEntriesByName(url).at(-1);
+            if (entry?.decodedBodySize > 0) {
+              return { encoded_bytes: entry.encodedBodySize, decoded_bytes: entry.decodedBodySize };
+            }
+            return false;
+          }, refresh.url());
+          const taskRefresh = await timing.jsonValue();
+          await timing.dispose();
+          assert.ok(taskRefresh.encoded_bytes > 0 && taskRefresh.encoded_bytes < taskRefresh.decoded_bytes,
+            'compressed board refresh must transfer less than the decoded response');
           return { samples, ...latency(samples), first_render_done_cards: cards, paging_verified: true, full_search_verified: true,
-            first_render_requests: requests, full_task_reads_by_second_history_page: fullTaskReadsAtCatchup };
+            first_render_requests: requests, full_task_reads_by_second_history_page: fullTaskReadsAtCatchup, task_refresh: taskRefresh };
         }
       } finally {
         await page.close();

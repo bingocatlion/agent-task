@@ -575,6 +575,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - Chromium 实测正常任务列表刷新使用 gzip，PostgreSQL 与 SQLite 的传输正文分别减少 83.7% 和 83.2%。见 [看板正常刷新压缩](acceptance.md#看板正常刷新压缩复验)。
   - Chromium 验证看板补读历史时复用原项目快照，免去完整任务列表重复传输。同机 PostgreSQL 目标负载达标。见 [看板历史补读](acceptance.md#看板历史补读复用项目快照)。
   - PostgreSQL 两台物理 Mac 通过共享 SMB 卷发布、读取、清理和恢复图谱。数据库维护锁在双 Hub 间生效，远端读回备份恢复的四个提交。团队容量继续验收。见 [双 Hub 共享图谱](acceptance.md#postgresql-双-hub-共享图谱与恢复)。
   - PostgreSQL 检查点与详情合批由 8 降至 4 次驱动操作。两组局域网对照中远端检查点 p50 降低，整体写入 p95 均升高，候选已撤回。双机检查未发现已挂载的 NFS 或 SMB 卷。见 [检查点写入与详情合批对照](acceptance.md#postgresql-检查点写入与详情合批对照)。

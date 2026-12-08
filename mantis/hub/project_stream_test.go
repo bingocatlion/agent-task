@@ -204,3 +204,72 @@ func TestProjectSnapshotNegotiatesCompressionWithoutChangingJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectTasksCompressionKeepsAccessAndBody(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(filepath.Join(t.TempDir(), "hub.sqlite"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const ownerToken = "synthetic-project-task-list-owner-token"
+	owner, err := store.Authenticate(ctx, ownerToken, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, project := range []string{"demo", "other"} {
+		if _, err := store.CreateProject(ctx, owner, Project{ID: project}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tasks, err := store.Import(ctx, owner, ImportInput{Project: "demo", Change: "plan", Entries: []ImportEntry{
+		{Key: "1.1", Title: strings.Repeat("Fixture task ", 100), Fingerprint: strings.Repeat("a", 64)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := store.CreateAgent(ctx, owner, AgentInput{Project: "demo", Name: "Observer", Scope: "read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := NewHandler(store, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(project, accept string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, APIPrefix+"/projects/"+project+"/tasks", nil)
+		req.Header.Set("Authorization", "Bearer "+agent.Token)
+		req.Header.Set("Accept-Encoding", accept)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	plain := request("demo", "identity")
+	compressed := request("demo", "gzip")
+	if plain.Code != http.StatusOK || compressed.Code != http.StatusOK ||
+		plain.Header().Get("Content-Encoding") != "" || compressed.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("task list status or encoding: %d %v / %d %v", plain.Code, plain.Header(), compressed.Code, compressed.Header())
+	}
+	for _, response := range []*httptest.ResponseRecorder{plain, compressed} {
+		if response.Header().Get("Vary") != "Accept-Encoding" || response.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("task list lost cache controls: %v", response.Header())
+		}
+	}
+	reader, err := gzip.NewReader(compressed.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	body, err := io.ReadAll(reader)
+	if err != nil || string(body) != plain.Body.String() || !strings.Contains(string(body), tasks[0].ID) {
+		t.Fatalf("compressed list changed the response body: %v", err)
+	}
+	if denied := request("other", "gzip"); denied.Code != http.StatusForbidden || denied.Header().Get("Content-Encoding") != "" ||
+		strings.Contains(denied.Body.String(), tasks[0].ID) {
+		t.Fatalf("unauthorized project returned task data or compressed fault: %d %v", denied.Code, denied.Header())
+	}
+}

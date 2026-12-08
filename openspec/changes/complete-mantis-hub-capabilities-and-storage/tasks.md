@@ -544,6 +544,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - PostgreSQL 尝试在可重复读事务中合并普通凭证鉴权与任务详情查询，驱动操作从 4 次降至 3 次。直连结果有波动，加延迟的两组检查点 p95 均上升，保留现行实现并新增精确任务和通道凭证回归。见 [任务详情回读容量对照](acceptance.md#postgresql-任务详情回读容量对照)。
   - PostgreSQL 三任务依赖链建单从 16 次驱动操作降至 12 次。500 项最大批次核对任务、事件顺序和重复依赖去重。见 [PostgreSQL 批量建单依赖与事件合批](acceptance.md#postgresql-批量建单依赖与事件合批)。
   - PostgreSQL 依赖链三任务建单从 18 次驱动操作降至 16 次。真库双连接池确认只创建一批任务并提交对应事件。见 [PostgreSQL 批量建单回执与合批](acceptance.md#postgresql-批量建单回执与合批)。
   - PostgreSQL TLS 真库的首次带键任务编辑在变更前后均为 12 次驱动操作。现有回执可直接读取，避开项目行锁。见 [PostgreSQL 任务写入锁外回执](acceptance.md#postgresql-任务写入锁外回执)。

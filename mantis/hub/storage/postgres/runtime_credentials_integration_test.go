@@ -76,9 +76,35 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 				t.Fatalf("unexpected authorized task detail: %v", err)
 			}
 			if calls := tracer.count.Load() - before; calls != 4 {
-				t.Fatalf("task detail dispatched %d SQL calls or batches, expected four", calls)
+				t.Fatalf("task detail dispatched %d driver operations, expected begin, authorization, read, and commit", calls)
 			}
 		}
+	})
+
+	t.Run("task detail honors exact task and channel permissions", func(t *testing.T) {
+		issued, err := a.IssueRuntimeCredential(ctx, storage.RuntimeCredentialChange{
+			Tenant: key.Tenant, Project: key.Project, AgentID: agent, OwnerCredential: owner,
+			NewCredential: "fixture-task-detail-rest-credential", Lifetime: time.Hour, Channel: storage.CredentialChannelREST,
+			PermissionPolicy: `[{"resource":"task","resource_id":"revocation-race-task","action":"read","channel":"rest"}]`,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		access := storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: issued.Token}
+		rest := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelREST)
+		detail, err := traced.ReadRuntimeTask(rest, access)
+		if err != nil || detail.ID != access.TaskID {
+			t.Fatalf("scoped credential could not read the permitted task: %v", err)
+		}
+		mcp := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelMCP)
+		_, err = traced.ReadRuntimeTask(mcp, access)
+		assertPostgresReviewFault(t, err, "FORBIDDEN")
+		access.TaskID = "another-task"
+		_, err = traced.ReadRuntimeTask(rest, access)
+		assertPostgresReviewFault(t, err, "FORBIDDEN")
+		access.Credential = owner
+		_, err = traced.ReadRuntimeTask(rest, access)
+		assertPostgresReviewFault(t, err, "NOT_FOUND")
 	})
 
 	t.Run("task detail checks expiry after waiting for the grant", func(t *testing.T) {

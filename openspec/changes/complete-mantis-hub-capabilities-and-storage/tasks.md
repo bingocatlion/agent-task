@@ -562,6 +562,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - 已确认第二台 Mac 的已授权 SSH 主机密钥并复测最新构建。局域网直连 TLS 完成全部 1,280 笔写入，混合 p95 515.6 ms，远端首屏 777 ms。容量门槛仍未通过。见 [恢复连接后的双机复验](acceptance.md#恢复连接后的双机协作与容量复验)。
   - PostgreSQL 续租后读取规则上下文，空规则目录的驱动操作 11 → 8，两个已发布规则集 15 → 9。单机双 Hub 续租 p95 49.1 → 46.5 ms，跨机容量继续验收。见 [PostgreSQL 续租规则读取合批](acceptance.md#postgresql-续租规则读取合批)。
   - PostgreSQL Agent 身份检查通过后合批活动记录、规则引用和有权限的租约读取。TLS 真库写权限 Agent 9 → 7 次驱动操作，只读 Agent 8 → 7 次。跨机首屏和写入门槛继续验收。见 [PostgreSQL Agent 会话读取合批](acceptance.md#postgresql-agent-会话读取合批)。
   - PostgreSQL 项目快照鉴权后在同一 MVCC 事务批量读取游标、任务及依赖。TLS 真库的驱动操作数由 6 降至 4，跨机候选远端首屏 p95 为 795 ms，仍待通过 500 ms。见 [PostgreSQL 看板快照读取合批](acceptance.md#postgresql-看板快照读取合批)。
@@ -946,6 +947,7 @@
   - SQL 025 原生隔离恢复保留持久记忆投影，并通过授权查询回读原正文。见 [索引恢复验收](acceptance.md#postgresql-sql-025-持久记忆检索与重建)。
   - SQLite → PostgreSQL 暂存的记忆版本、权限、删除和检索均已在真实数据库对照。注入检索写入失败后，记忆与暂存回执整体回滚。正式接写和反向恢复仍待验收。见 [记忆跨库验收](acceptance.md#跨库记忆版本与文件冲突)。
 - [ ] 8.6 汇总真实客户端、双机、Runner、数据库、安装包的证据，更新 OpenSpec、HTML 验收页和数据库支持清单。SQLite 与 PostgreSQL 优先完成核心闭环，再执行 MongoDB 与 ScyllaDB 的最终真库验收。逐个引擎确认门禁再发布。
+  - 当前构建的两台真实 Agent 复验并发领单、20.254 秒接力、旧租约拒绝、独立审核及单项 `tasks.md` 回写。规则、记忆及远端备份也通过。见 [恢复连接后的双机复验](acceptance.md#恢复连接后的双机协作与容量复验)。
   - 更换地址后的第二台 Mac 已完成真实 stdio 双机复验。并发领单分配不同任务，原 Agent 掉线后 20.427 秒接力，旧租约被拒绝，审批后只回写原任务。见 [新地址双机接力实测](acceptance.md#新地址双机接力实测)。
   - 本地与 GitHub Actions 共用 Hub 六组及其余 Go 包的竞态入口。按测试清单核对每个 Hub 入口恰好执行一次。见 [Hub 竞态共用入口复验](acceptance.md#hub-竞态共用入口复验)。
   - 真库迁移夹具提交 `e4f74ce5` 的 GitHub 平台门禁与存储门禁均通过。下载四个引擎的六份报告按源提交和运行 ID 再核验，42 项通过、0 失败、0 跳过。见 [托管真库迁移门禁复验](acceptance.md#托管真库迁移门禁复验)。

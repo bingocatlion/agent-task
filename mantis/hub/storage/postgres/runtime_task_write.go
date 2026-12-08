@@ -34,22 +34,18 @@ func (s *Schema) writeRuntimeTaskOn(ctx context.Context, writer transactionStart
 		if err != nil {
 			return err
 		}
-		_, now, err := lockTaskProject(ctx, tx, in.ProjectKey)
+		key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: in.kind, RequestID: in.requestID}
+		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
+		now, prior, err := in.lockOrReadReceipt(ctx, receipts, key, actor.Owner)
 		if err != nil {
 			return err
 		}
 		if !expires.After(now) {
 			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 		}
-
-		key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: in.kind, RequestID: in.requestID}
-		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
-		if in.requestID != "" {
-			prior, found, err := in.readReceipt(ctx, receipts, key, actor.Owner)
-			if err != nil || found {
-				out = prior
-				return err
-			}
+		if prior != nil {
+			out, err = in.decodeReceipt(*prior)
+			return err
 		}
 		if err := apply(tx, actor, now); err != nil {
 			return err
@@ -81,29 +77,71 @@ func (in runtimeTaskWrite) authorize(ctx context.Context, tx pgx.Tx) (storage.Ru
 	return actor, expires, err
 }
 
-func (in runtimeTaskWrite) readReceipt(ctx context.Context, receipts commandReceipts, key storage.CommandKey, owner bool) (storage.RuntimeTask, bool, error) {
-	var out storage.RuntimeTask
+// lockOrReadReceipt checks an existing receipt without waiting for project
+// writers. A miss locks the project and checks again with a fresh snapshot.
+func (in runtimeTaskWrite) lockOrReadReceipt(ctx context.Context, receipts commandReceipts, key storage.CommandKey, owner bool) (time.Time, *taskCommandReceipt, error) {
+	tx := receipts.tx
+	if in.requestID == "" {
+		_, now, err := lockTaskProject(ctx, tx, in.ProjectKey)
+		return now, nil, err
+	}
+	args := in.receiptArgs(receipts, key, owner)
+	var prior taskCommandReceipt
+	var now time.Time
+	err := tx.QueryRow(ctx, `SELECT prior.*,clock_timestamp() FROM (`+findTaskCommandSQL+`) prior
+		WHERE EXISTS (SELECT 1 FROM mantis.projects WHERE tenant_id=$1 AND id=$2)`, args...).
+		Scan(&prior.fingerprint, &prior.body, &prior.origin, &now)
+	if err == nil {
+		return now, &prior, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil, err
+	}
+
+	var batch pgx.Batch
+	batch.Queue(lockTaskProjectSQL, in.Tenant, in.Project).QueryRow(func(row pgx.Row) error {
+		_, at, err := scanLockedTaskProject(row)
+		now = at
+		return err
+	})
+	var found bool
+	batch.Queue(findTaskCommandSQL, args...).QueryRow(func(row pgx.Row) error {
+		var err error
+		prior, found, err = scanTaskCommandReceipt(row)
+		return err
+	})
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+		return time.Time{}, nil, err
+	}
+	if found {
+		return now, &prior, nil
+	}
+	return now, nil, nil
+}
+
+func (in runtimeTaskWrite) receiptArgs(receipts commandReceipts, key storage.CommandKey, owner bool) []any {
 	var scyllaKind, mongoKind string
 	if in.leaseFingerprint != "" {
 		scyllaKind, mongoKind = scyllaCheckpointCommand, mongoCheckpointCommand
 	}
-	prior, found, err := receipts.findTaskCommand(ctx, key, in.kind, scyllaKind, mongoKind, owner)
-	if err != nil || !found {
-		return out, found, err
-	}
+	return receipts.taskCommandReceiptArgs(key, in.kind, scyllaKind, mongoKind, owner)
+}
+
+func (in runtimeTaskWrite) decodeReceipt(prior taskCommandReceipt) (storage.RuntimeTask, error) {
+	var out storage.RuntimeTask
 	expected := in.fingerprint
 	if prior.origin == taskReceiptScylla || prior.origin == taskReceiptMongo {
 		expected = in.leaseFingerprint
 	}
 	if prior.fingerprint != expected {
-		return out, false, claimFault("CONFLICT", "Request ID was already used with different command parameters.")
+		return out, claimFault("CONFLICT", "Request ID was already used with different command parameters.")
 	}
 	if prior.origin == taskReceiptSQLite {
 		out.ImportedResponse = prior.body
-		return out, true, nil
+		return out, nil
 	}
-	err = json.Unmarshal(prior.body, &out)
-	return out, true, err
+	err := json.Unmarshal(prior.body, &out)
+	return out, err
 }
 
 // Reconcile using the existing authorization fence and a fresh snapshot.
@@ -123,11 +161,15 @@ func (s *Schema) reconcileRuntimeTaskWrite(ctx context.Context, in runtimeTaskWr
 			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 		}
 		key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: in.kind, RequestID: in.requestID}
-		var found bool
-		out, found, err = in.readReceipt(ctx, commandReceipts{tx: tx, tenant: in.Tenant}, key, actor.Owner)
-		if err == nil && !found {
+		args := in.receiptArgs(commandReceipts{tx: tx, tenant: in.Tenant}, key, actor.Owner)
+		prior, found, err := scanTaskCommandReceipt(tx.QueryRow(ctx, findTaskCommandSQL, args...))
+		if err != nil {
+			return err
+		}
+		if !found {
 			return errUnknownTaskCommit
 		}
+		out, err = in.decodeReceipt(prior)
 		return err
 	})
 	if err == nil {

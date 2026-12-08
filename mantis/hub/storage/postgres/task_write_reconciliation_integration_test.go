@@ -4,13 +4,16 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -123,6 +126,85 @@ func TestPostgresTaskWriteRecoversPublishedReceiptWithoutRepeatingTheWrite(t *te
 	if _, err := peer.writeRuntimeTask(ctx, changed, edit("Different", current.Version)); faultCode(err) != "CONFLICT" {
 		t.Fatalf("changed command did not conflict: %v", err)
 	}
+	t.Run("committed edit replays while the project is write locked", func(t *testing.T) {
+		barrier, err := writer.pool.Begin(t.Context())
+		check(err)
+		defer func() { _ = barrier.Rollback(context.Background()) }()
+		_, _, err = lockTaskProject(t.Context(), barrier, project)
+		check(err)
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		replayed, err := peer.writeRuntimeTask(limited, original, func(pgx.Tx, storage.RuntimeActor, time.Time) error {
+			t.Fatal("committed edit tried to write again")
+			return nil
+		})
+		if err != nil || replayed.ID != got.ID || replayed.Version != got.Version || replayed.Title != got.Title {
+			t.Fatalf("committed PostgreSQL receipt was blocked by an unrelated project write: %v", err)
+		}
+		_, err = peer.writeRuntimeTask(limited, changed, edit("Different", current.Version))
+		if faultCode(err) != "CONFLICT" {
+			t.Fatalf("locked replay accepted a different input: %v", err)
+		}
+	})
+	t.Run("a receipt miss rechecks after waiting for the first writer", func(t *testing.T) {
+		limited, cancel := context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+		tracer := &runtimeQueryCount{}
+		config := writer.pool.Config()
+		config.ConnConfig.Tracer = tracer
+		pool, err := pgxpool.NewWithConfig(limited, config)
+		check(err)
+		defer pool.Close()
+		in := original
+		in.requestID, in.fingerprint = "concurrent-edit", credentialDigest("concurrent-input")
+		entered, release := make(chan struct{}), make(chan struct{})
+		signal := sync.OnceFunc(func() { close(entered) })
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		type result struct {
+			task storage.RuntimeTask
+			err  error
+		}
+		first, repeat := make(chan result, 1), make(chan result, 1)
+		change := edit("Concurrent revision", current.Version)
+		go func() {
+			out, err := writer.writeRuntimeTaskOn(limited, pool, in, func(tx pgx.Tx, actor storage.RuntimeActor, now time.Time) error {
+				signal()
+				select {
+				case <-release:
+					return change(tx, actor, now)
+				case <-limited.Done():
+					return limited.Err()
+				}
+			})
+			first <- result{out, err}
+		}()
+		select {
+		case <-entered:
+		case got := <-first:
+			t.Fatalf("first write never acquired the project: %v", got.err)
+		case <-limited.Done():
+			t.Fatal("first write did not enter its update")
+		}
+		go func() {
+			out, err := peer.writeRuntimeTask(limited, in, func(pgx.Tx, storage.RuntimeActor, time.Time) error {
+				return errors.New("the waiting duplicate tried to write")
+			})
+			repeat <- result{out, err}
+		}()
+		waitForPostgresLock(t, limited, peer.pool, "%SELECT deps_unblock_on FROM mantis.projects%")
+		unblock()
+		out, replayed := <-first, <-repeat
+		if out.err != nil || replayed.err != nil || out.task.ID != task.ID || replayed.task.ID != out.task.ID ||
+			replayed.task.Version != out.task.Version || replayed.task.Title != "Concurrent revision" {
+			t.Fatalf("waiting write did not recover the newly committed receipt: %v, %v", out.err, replayed.err)
+		}
+		if operations := tracer.count.Load(); operations != 12 {
+			t.Fatalf("fresh keyed edit used %d driver operations, expected 12 including begin and commit", operations)
+		}
+		t.Log("fresh keyed edit used 12 driver operations including begin and commit")
+		current = out.task
+	})
 	original.requestID = "revoked-edit"
 	revoked, err := writer.writeRuntimeTaskOn(ctx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
 		check(peer.RevokeRuntimeAgent(ctx, project.Tenant, owner, actor.ID))
@@ -135,8 +217,8 @@ func TestPostgresTaskWriteRecoversPublishedReceiptWithoutRepeatingTheWrite(t *te
 	check(peer.pool.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events
 		WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3 AND kind='task_updated'`,
 		project.Tenant, project.Project, task.ID).Scan(&events))
-	if events != 3 {
-		t.Fatalf("expected only the three committed PostgreSQL edits, got %d", events)
+	if events != 4 {
+		t.Fatalf("expected only the four committed PostgreSQL edits, got %d", events)
 	}
 	t.Log("Recovered the original PostgreSQL receipt after a later edit and rejected recovery after Agent revocation")
 }

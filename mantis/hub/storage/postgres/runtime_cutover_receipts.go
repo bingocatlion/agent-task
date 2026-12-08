@@ -29,16 +29,7 @@ type taskCommandReceipt struct {
 	origin      int
 }
 
-// findTaskCommand checks the native and imported receipt in the same round
-// trip, after current command authorization and the project lock.
-func (r commandReceipts) findTaskCommand(ctx context.Context, key storage.CommandKey, importedKind, scyllaKind, mongoKind string,
-	owner bool) (taskCommandReceipt, bool, error) {
-	principal := key.Principal
-	if owner {
-		principal = "owner"
-	}
-	var prior taskCommandReceipt
-	err := r.tx.QueryRow(ctx, `SELECT fingerprint,body,0 AS origin FROM mantis.command_receipts
+const findTaskCommandSQL = `SELECT fingerprint,body,0 AS origin FROM mantis.command_receipts
 		WHERE tenant_id=$1 AND project_id=$2 AND principal_id=$3 AND kind=$4 AND request_id=$5
 		UNION ALL
 		SELECT fingerprint,convert_to(body::text,'UTF8'),1 FROM mantis.cutover_task_receipts
@@ -49,12 +40,31 @@ func (r commandReceipts) findTaskCommand(ctx context.Context, key storage.Comman
 		UNION ALL
 		SELECT fingerprint,body,3 FROM mantis.command_receipts
 		WHERE $9<>'' AND tenant_id=$1 AND project_id=$2 AND principal_id=$3 AND kind=$9 AND request_id=$5
-		ORDER BY origin LIMIT 1`, r.tenant, key.Project, key.Principal, key.Kind, key.RequestID, principal, importedKind, scyllaKind, mongoKind).
-		Scan(&prior.fingerprint, &prior.body, &prior.origin)
+		ORDER BY origin LIMIT 1`
+
+// taskCommandReceiptArgs resolves the principal used by portable SQLite receipts.
+func (r commandReceipts) taskCommandReceiptArgs(key storage.CommandKey, importedKind, scyllaKind, mongoKind string, owner bool) []any {
+	principal := key.Principal
+	if owner {
+		principal = "owner"
+	}
+	return []any{r.tenant, key.Project, key.Principal, key.Kind, key.RequestID, principal, importedKind, scyllaKind, mongoKind}
+}
+
+func scanTaskCommandReceipt(row pgx.Row) (taskCommandReceipt, bool, error) {
+	var prior taskCommandReceipt
+	err := row.Scan(&prior.fingerprint, &prior.body, &prior.origin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return prior, false, nil
 	}
 	return prior, err == nil, err
+}
+
+// findTaskCommand checks native and imported receipts in one round trip.
+func (r commandReceipts) findTaskCommand(ctx context.Context, key storage.CommandKey, importedKind, scyllaKind, mongoKind string,
+	owner bool) (taskCommandReceipt, bool, error) {
+	args := r.taskCommandReceiptArgs(key, importedKind, scyllaKind, mongoKind, owner)
+	return scanTaskCommandReceipt(r.tx.QueryRow(ctx, findTaskCommandSQL, args...))
 }
 
 type cutoverTaskBatchReceipt struct {

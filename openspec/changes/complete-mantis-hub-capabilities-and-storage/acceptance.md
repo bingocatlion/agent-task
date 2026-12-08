@@ -8783,3 +8783,13 @@ Hub 在写入冲突后通过只读快照核对当前权限、原请求 ID 和输
 修复后，已提交的结果通过只读快照恢复。原在线上报回执保留首个响应，Agent 可见状态仍是较新机器和模型，改参返回 `CONFLICT`，被撤销的凭证收到 `UNAUTHORIZED`。纯文件清理返回原删除数，策略改参返回 `CONFLICT`，游标未增加。并发图谱发布只提交一次图谱状态和项目事件，默认分支可读取发布的图谱。并发暂存产生的未引用对象由既有保留流程回收。
 
 真库对账套件通过 160 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `c5159eb5abbd6547f3fed6022297f3586fb42c4d276286db6f8b1a7de12b8486`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。相同构建以 `MANTIS_MONGO_CHECKLIST_ONLY=1 MANTIS_MONGODB_VERIFY_REAL_RUNNER=1` 通过真实 Runner 的成功、回执丢失、失败、取消、凭证撤销、启动前封存和自动派发，以及真实 CLI 的 `tasks.md` 回写。Go 全量测试、`go vet` 和 MongoDB 变更行 lint 均通过。
+
+## PostgreSQL 任务写入锁外回执
+
+2026-12-08（北京时间）。PostgreSQL 16.15、TLS `verify-full`，两个独立连接池。对端持有项目行写锁时，基线中已提交的任务编辑重放在一秒内超时。
+
+修复后，任务写入通过当前授权校验后先查询回执。已有回执可在持锁期间返回原任务 ID、标题和版本，同键改参返回 `CONFLICT`。未命中时，项目加锁和回执查询作为两条独立语句同批发送。真库确认第二请求先等待项目锁，首个事务提交后，第二请求在新快照下读取原回执。事件计数只包含实际提交的编辑，后续版本和凭证撤销结果均保留。
+
+同一测试在基线和候选各跟踪一次首次带键任务编辑。pgx 驱动操作均为 12 次，包含开始事务和提交。该结果用于核对数据库往返次数。跨主机容量和 50 ms 门槛继续在 5.5 跟踪。
+
+`bash e2e/mantis/postgres-schema.sh --go-only` 通过 PostgreSQL TLS 真库竞态测试、ScyllaDB 到 PostgreSQL 的指定导入回归，以及 SQLite 与 PostgreSQL 双向任务回执切换。Go 全量测试、`go vet`、PostgreSQL 变更行 lint 与六项 OpenSpec 严格校验通过。

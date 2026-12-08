@@ -71,6 +71,7 @@
   - SQLite、PostgreSQL 和 ScyllaDB 补齐相同的取消认领清理，四个后端均通过独立连接接手复验。见 [跨存储 Runner 取消认领复验](acceptance.md#跨存储-runner-取消认领复验)。
   - PostgreSQL 覆盖原认领已提交且请求在回读等待凭证锁期间取消。另一 Hub 在原租约到期前接手同一派发。见 [PostgreSQL Runner 回读期间取消](acceptance.md#postgresql-runner-回读期间取消)。
   - SQLite 与 MongoDB 在成功提交、丢失应答并进入回读后取消原请求，对端立即领回同一派发。见 [SQLite 与 MongoDB Runner 快照回读取消](acceptance.md#sqlite-与-mongodb-runner-快照回读取消)。
+  - ScyllaDB 补齐同一回读取消路径的三成员 TLS 回归。原认领已提交，且另一连接推进租户头后，对端无需等待原租约到期。见 [ScyllaDB Runner 快照回读取消](acceptance.md#scylladb-runner-快照回读取消)。
   - MongoDB `tasks.md` 回写可在项目写锁下按原确认 ID 恢复确认与冲突两类回执，继续检查输入摘要和当前 Owner 权限。见 [MongoDB 项目写锁下的清单回执](acceptance.md#mongodb-项目写锁下的清单回执)。
   - MongoDB 在自动预留、出站认领和出站释放的提交应答丢失后，以事务外多数派快照核对原结果。项目写锁持有时仍可恢复原认领，原释放不会影响已接手的租约。见 [MongoDB Runner 出站回执多数派快照](acceptance.md#mongodb-runner-出站回执多数派快照)。
   - MongoDB Runner 取消、释放及重试在写事务竞争后可回读原请求。释放和重试前的派发状态查询使用只读快照。同键更换派发返回冲突，普通 Agent 无法重放 Owner 的控制请求。见 [MongoDB Runner 控制回执与新尝试](acceptance.md#mongodb-runner-控制回执与新尝试)。
@@ -935,6 +936,7 @@
   - 本地与 GitHub Actions 共用 Hub 六组及其余 Go 包的竞态入口。按测试清单核对每个 Hub 入口恰好执行一次。见 [Hub 竞态共用入口复验](acceptance.md#hub-竞态共用入口复验)。
   - 真库迁移夹具提交 `e4f74ce5` 的 GitHub 平台门禁与存储门禁均通过。下载四个引擎的六份报告按源提交和运行 ID 再核验，42 项通过、0 失败、0 跳过。见 [托管真库迁移门禁复验](acceptance.md#托管真库迁移门禁复验)。
   - Windows x64 托管 NSIS 复验空库 SQL 060、SQL 009 升级、实际安装 WebView 和重启。下载报告核对源提交与运行 ID。见 [Windows 托管安装 SQL 060 复验](acceptance.md#windows-托管安装-sql-060-复验)。
+  - 更新后的 Windows NSIS 安装报告核对源提交、SQL 009 至 060、重启与账本完整性。见 [Windows 安装回执复核](acceptance.md#windows-安装回执复核)。
   - 下载同一托管运行的六份真实存储报告，并按提交及运行 ID 重新核验，42 项通过、0 失败、0 跳过。托管存储汇总作业已通过，跨主机验收继续跟踪。见 [ScyllaDB 三成员存储报告门禁](acceptance.md#scylladb-三成员存储报告门禁)。
   - ScyllaDB 三成员托管作业 7 项通过，下载报告按提交和运行 ID 复验通过。见 [ScyllaDB 三成员存储报告门禁](acceptance.md#scylladb-三成员存储报告门禁)。
   - 存储汇总及发布共用的验证器新增 ScyllaDB 三成员拓扑报告。拒绝仅有单节点证据、RF 小于 3、TLS 未验证及模式未达一致的报告。见 [ScyllaDB 三成员存储报告门禁](acceptance.md#scylladb-三成员存储报告门禁)。

@@ -9039,3 +9039,15 @@ Mantis Go 全量测试、构建、vet，三个独立存储包的竞态检查、�
 两个后端在尝试回读后检查取消，使用独立的 2 秒清理预算和原认领凭证。原调用仍返回 `COMMIT_UNKNOWN` 且不给出可执行认领，对端直接领回同一派发。SQLite 真库竞态测试通过，原时钟保持不动。MongoDB 保留已提交认领快照回读、拒绝的提交、已提交释放、迟到释放和终态对账的场景。
 
 MongoDB 回执对账套件通过，新增子用例耗时 0.12 秒。实际结束主节点并重选后，独立 Hub 的 7 项存储合同通过，零失败、零跳过，报告验证器核对 BSON 030 和三成员 TLS 拓扑。Hub SHA-256 为 `57c310ada57e2bccbfdae22a76da0df59fe322cea61a22744ca667bc93918266`。Go 全模块测试、构建、vet、MongoDB 存储竞态检查、变更行 lint 和六项 OpenSpec 严格校验通过。
+
+## ScyllaDB Runner 快照回读取消
+
+2026-12-08（北京时间）。ScyllaDB 2025.1.17、三成员 TLS、RF3、两个独立 CQL 会话。同一租户先持久化认领，另一会话推进租户提交头，再让原 CAS 返回不确定结果。测试在针对新租户头的对账读取得真实头记录后取消原请求。
+
+原请求仍返回 `COMMIT_UNKNOWN`，无可执行凭证。另一会话不推进租约时钟即可接手原派发。新增子用例耗时 0.11 秒，所属 Runner 出站合同同时通过迟到凭证拒绝、有效接手及仅一次进入待审。此路径已有生产实现，本次增加长期回归覆盖。四个后端现均有回读开始之后取消的真库证据。
+
+同一工作区使用 `--native-contracts '^TestLiveScyllaTenant(Reconciles|KnowledgeReconciliation)'` 扩大复验，23 项原生真库合同全部通过。覆盖 Agent 凭证与注册、租约过期、图谱、知识保留、OpenSpec、发布保护、规则、Runner 命令与结果。Go 全量模块测试、构建、vet、真库标签的变更 lint 和六项 OpenSpec 严格校验通过。
+
+## Windows 安装回执复核
+
+2026-12-08（北京时间）。下载并核对托管报告中的源提交 `0f284b659a409161da3f8f88cefbb060a9848898` 与运行 ID `47999140670`。空库初始化至 SQL 060，旧库从 SQL 009 升级至 SQL 060，保留九条旧账本行与两条任务。真实安装的 WebView 进入已迁移项目并加载内置资源。匿名访问被拒绝，原 Owner 凭证和重启后的数据仍有效，迁移校验和篡改被拒绝。安装包 SHA-256 为 `a37df18068e2ceb8ba51ebf430cb3e19b1c578ecdf04ec3945c6e3fd01e5ebae`。[托管安装报告](https://github.com/bingocatlion/agent-task/actions/runs/47999140670)

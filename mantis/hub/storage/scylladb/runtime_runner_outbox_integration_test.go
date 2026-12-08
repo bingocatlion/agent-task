@@ -100,6 +100,42 @@ func TestLiveScyllaTenantReconcilesOutboxClaimAndReleaseAfterHeadAdvances(t *tes
 		}
 	})
 
+	t.Run("cancelled snapshot read leaves work available to the peer", func(t *testing.T) {
+		ref := reserveOutboxWorkFixture(t, writer, project, binding, "cancelled-claim-snapshot")
+		claimCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		recoveryRead := false
+		faults.interruptResult = func() error {
+			// A peer advances the published head before the lost CAS reply.
+			advance("after-worker-claim-before-snapshot")
+			faults.afterHeadRead = func(readCtx context.Context, _ tenantHead) {
+				// The CAS's local reply check uses its deadline context. The
+				// later command reconciliation starts with the original context.
+				if readCtx == claimCtx {
+					faults.afterHeadRead = nil
+					recoveryRead = true
+					cancel()
+				}
+			}
+			return context.DeadlineExceeded
+		}
+		defer func() { faults.afterHeadRead = nil }()
+		unknown, err := writer.ClaimRunnerDispatch(claimCtx, binding.BaseURL, ref)
+		if !recoveryRead {
+			t.Fatal("did not cancel after the reconciliation head read")
+		}
+		if !errors.Is(err, ErrCommitUnknown) || unknown.ClaimID != "" || unknown.CanAdvance {
+			t.Fatalf("cancelled snapshot returned executable work: %+v (%v)", unknown, err)
+		}
+		work, err := peer.ClaimRunnerDispatch(t.Context(), binding.BaseURL, ref)
+		if err != nil || work.ClaimID == "" || !work.CanAdvance {
+			t.Fatalf("peer could not take over after the ScyllaDB snapshot was cancelled: %+v (%v)", work, err)
+		}
+		if err := peer.ReleaseRunnerDispatch(t.Context(), ref, work.ClaimID); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	t.Run("cancellation before claim recovery", func(t *testing.T) {
 		ref := reserveOutboxWorkFixture(t, writer, project, binding, "cancel-before-worker-reply")
 		faults.interruptResult = func() error {

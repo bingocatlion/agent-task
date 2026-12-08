@@ -430,14 +430,23 @@ func TestLiveScyllaTenantRevocationFencesStagedCrossProjectWrite(t *testing.T) {
 	}
 }
 
-// Only publication timing is controlled. All reads, writes and LWT decisions use native CQL.
+// All reads, writes and LWT decisions use native CQL. Hooks control reply timing.
 type stagedHeadBackend struct {
 	*cqlCatalog
 	before          func(tenantHead, tenantHead)
 	failBefore      error
 	interruptResult func() error
+	afterHeadRead   func(context.Context, tenantHead)
 	compared        bool
 	applied         bool
+}
+
+func (db *stagedHeadBackend) readHead(ctx context.Context, tenant string) (tenantHead, error) {
+	head, err := db.cqlCatalog.readHead(ctx, tenant)
+	if hook := db.afterHeadRead; err == nil && hook != nil {
+		hook(ctx, head)
+	}
+	return head, err
 }
 
 func (db *stagedHeadBackend) compareHead(ctx context.Context, tenant string, previous, next tenantHead) (bool, error) {

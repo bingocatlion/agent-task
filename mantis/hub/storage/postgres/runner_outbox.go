@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -42,6 +43,11 @@ func lockRunnerDispatch(ctx context.Context, tx pgx.Tx, ref storage.RunnerDispat
 	}
 	if err != nil {
 		return d, time.Time{}, false, err
+	}
+	if d.Terminal() {
+		// A settled dispatch cannot be advanced or acquire another outbox
+		// claim. Its acknowledgement is independent of the project's next write.
+		return d, time.Time{}, false, nil
 	}
 	// Follow the same credential-before-project lock order as normal claims.
 	// The credential digest is immutable, but run state must be read again under the project lock.
@@ -351,7 +357,8 @@ func (s *Schema) reconcileRunnerTerminalEvidence(ctx context.Context, ref storag
 	in storage.RunnerObservation, digest []byte,
 ) (storage.Dispatch, error) {
 	var out storage.Dispatch
-	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	err := pgx.BeginTxFunc(ctx, s.pool, options, func(tx pgx.Tx) error {
 		d, err := loadRunnerDispatch(ctx, tx, ref)
 		if err != nil || !d.Terminal() || d.resultEvidenceDigest == nil {
 			return errUnknownTaskCommit
@@ -402,6 +409,17 @@ func persistRunnerObservation(ctx context.Context, tx pgx.Tx, ref storage.Runner
 	}
 	_, err = tx.Exec(ctx, `UPDATE mantis.runner_dispatches SET status=$4,run_id=$5,release_pending=$6,result_evidence_sha256=$7
 		WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3`, ref.Tenant, ref.Project, ref.RequestID, d.Status, d.RunID, d.ReleasePending, digest)
+	if err != nil || digest == nil {
+		return d.Dispatch, err
+	}
+	body, err := json.Marshal(d.Dispatch)
+	if err != nil {
+		return d.Dispatch, err
+	}
+	key := storage.RunnerTerminalReceiptKey(ref.Project, ref.RequestID)
+	err = (commandReceipts{tx: tx, tenant: ref.Tenant}).Save(ctx, key, storage.Receipt{
+		Fingerprint: hex.EncodeToString(digest), Body: body,
+	})
 	return d.Dispatch, err
 }
 

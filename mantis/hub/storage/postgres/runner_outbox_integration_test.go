@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -424,6 +425,12 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 		t.Fatal("Runner settlement survived the rejected digest")
 	}
 	exec(`ALTER TABLE mantis.runner_dispatches DROP CONSTRAINT reject_terminal_digest`)
+	exec(`ALTER TABLE mantis.command_receipts ADD CONSTRAINT reject_terminal_response
+		CHECK (kind <> 'runner-terminal' OR request_id <> 'one') NOT VALID`)
+	if _, err := b.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, result); err == nil {
+		t.Fatal("Runner settlement survived the rejected terminal receipt")
+	}
+	exec(`ALTER TABLE mantis.command_receipts DROP CONSTRAINT reject_terminal_response`)
 	unconfirmed, err := b.observeRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: b.pool}, ref, leaseB.ClaimID, result)
 	want(err, "COMMIT_UNKNOWN")
 	if unconfirmed.TaskID != "" {
@@ -437,23 +444,38 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	if after.Cursor != before.Cursor || !outbox {
 		t.Fatal("Rejected terminal settlements changed the cursor or consumed the outbox")
 	}
+	var unlockProject func()
 	settled, err := b.observeRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: b.pool, afterCommit: func() {
 		current, err := a.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: first, Credential: owner})
 		check(err)
 		if current.Status != "review" || len(current.Notes) != 1 || current.Notes[0].Body != result.Evidence {
 			t.Fatal("The peer did not observe the committed result before the reply was lost")
 		}
+		unlockProject = holdProjectDuringLeaseReadback(t, a, key)
 	}}, ref, leaseB.ClaimID, result)
 	check(err)
 	if settled.Status != "succeeded" || settled.ReleasePending {
 		t.Fatalf("execution did not settle: %+v", settled)
 	}
-	_, err = a.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, storage.RunnerObservation{RunID: "run-a", Status: "succeeded", Evidence: "Different execution result"})
-	want(err, "CONFLICT")
-	recovered, err := a.ObserveRunnerDispatch(ctx, ref, leaseB.ClaimID, result)
+	t.Run("terminal replay and altered evidence are resolved while the project is write locked", func(t *testing.T) {
+		replayCtx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		recovered, err := b.ObserveRunnerDispatch(replayCtx, ref, leaseB.ClaimID, result)
+		if err != nil || !reflect.DeepEqual(recovered, settled) {
+			t.Fatalf("terminal replay could not read the original committed result under the project lock: %v", err)
+		}
+		altered := result
+		altered.Evidence = "Different execution result"
+		_, err = b.ObserveRunnerDispatch(replayCtx, ref, leaseB.ClaimID, altered)
+		assertPostgresReviewFault(t, err, "CONFLICT")
+	})
+	unlockProject()
+	after, err = a.SnapshotRuntimeProject(ctx, key, owner)
 	check(err)
-	if recovered.Key != settled.Key || recovered.Status != settled.Status {
-		t.Fatal("Cross-pool replay did not recover the original result")
+	check(a.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mantis.runner_dispatch_outbox
+		WHERE tenant_id=$1 AND project_id=$2 AND request_id=$3)`, key.Tenant, key.Project, ref.RequestID).Scan(&outbox))
+	if after.Cursor != before.Cursor+1 || outbox {
+		t.Fatal("terminal settlement and replay did not publish exactly one event and settle the outbox")
 	}
 	t.Log("PostgreSQL recovered the committed terminal result after reply loss, rejected changed evidence and rolled back a rejected digest")
 	task, err := a.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: first, Credential: owner})
@@ -531,7 +553,8 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	if canStart {
 		t.Fatal("recovery may inspect but cannot create a run under stale task authority")
 	}
-	observed, err := b.ObserveRunnerDispatch(ctx, late, work.ClaimID, storage.RunnerObservation{RunID: "late-run", Status: "succeeded", Evidence: "Late verified evidence"})
+	lateEvidence := storage.RunnerObservation{RunID: "late-run", Status: "succeeded", Evidence: "Late verified evidence"}
+	observed, err := b.ObserveRunnerDispatch(ctx, late, work.ClaimID, lateEvidence)
 	check(err)
 	if !observed.ReleasePending {
 		t.Fatal("late evidence released the unresolved task attempt")
@@ -541,6 +564,22 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	if lateTask.Status != "doing" || lateTask.Revision != 0 || len(lateTask.Notes) != 1 || lateTask.Notes[0].Kind != "runner_result_stale" {
 		t.Fatalf("late evidence advanced a stale task: %+v", lateTask)
 	}
+	t.Run("terminal replay preserves the original response after occupancy release", func(t *testing.T) {
+		release := storage.RunnerControlCommand{Project: key.Project, RequestID: late.RequestID,
+			Action: "release", ControlRequestID: "release-after-late-result"}
+		cleared, err := a.ApplySettledRunnerControlWithReceipt(t.Context(), key.Tenant, owner, release, observed)
+		if err != nil || cleared.ReleasePending {
+			t.Fatalf("Owner did not release the settled occupancy: %v", err)
+		}
+		replayed, err := b.ObserveRunnerDispatch(t.Context(), late, work.ClaimID, lateEvidence)
+		if err != nil || !reflect.DeepEqual(replayed, observed) {
+			t.Fatalf("terminal replay changed the first release_pending from %t to %t: %v", observed.ReleasePending, replayed.ReleasePending, err)
+		}
+		task, err := a.ReadRuntimeTask(t.Context(), storage.TaskAccess{ProjectKey: key, TaskID: second, Credential: owner})
+		if err != nil || task.Status != "blocked" || task.Revision != 0 || len(task.Notes) != 1 {
+			t.Fatalf("replay changed the released task or its result history: %+v (%v)", task, err)
+		}
+	})
 
 	const schedulerToken = "fixture-agent-only-for-automatic-runner-12345"
 	_, _, err = a.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{ProjectKey: key, OwnerCredential: owner,

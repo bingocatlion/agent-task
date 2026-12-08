@@ -8854,3 +8854,15 @@ REST 和 MCP 的 `whoami` 在回执后继续读取当前 Agent、规则版本和
 旧式绑定在项目行锁持有期间返回原固定版本。规则引用使用同一已提交快照读取，仍反映后来设置的跟随模式。规则集绑定在项目与规则集写锁均持有时恢复原绑定，显式重放后来提交的解绑也返回原结果。用绑定请求 ID 切换为解绑返回 `CONFLICT`，最新绑定仍已移除，规则变更事件只计原绑定与解绑各一次。首次写入沿用各命令原有写锁顺序，在锁后重查回执，并按当前清单、规则及预期修订执行原写入事务。
 
 `bash e2e/mantis/postgres-schema.sh --go-only` 通过 PostgreSQL TLS 真库、ScyllaDB 导入回归和 SQLite 与 PostgreSQL 双向任务回执切换。Go 全量测试、构建、`go vet`、PostgreSQL 变更行 lint 和六项 OpenSpec 严格校验通过。
+
+## PostgreSQL Runner 原响应与终态写锁复验
+
+2026-12-08（北京时间）。PostgreSQL 16.15、SQL 058、TLS `verify-full`，两个独立连接池。基线在 Owner 释放迟到结果的占用后，重放同一终态会把首次响应的 `release_pending` 从 `true` 改为 `false`。项目行写锁持有期间，已结算结果的显式重放还会等待该锁并超时。
+
+新终态将首次响应保存在既有命令回执表，并与证据摘要、任务变化及审核代次、结果笔记、项目事件和 outbox 移除一并提交。强制拒绝写入终态摘要或回执后，任务事件游标和 outbox 均保持原值。提交前断连保留 `COMMIT_UNKNOWN`。提交后由对端锁住项目行，仍可在独立只读快照取回原结果，显式重放同样可取回完整响应。相同运行 ID 改换证据返回 `CONFLICT`。真库核对有效执行只提交审核一次、只写一条结果笔记，并由独立 Reviewer 审核通过。
+
+迟到结果先留存证据。Owner 随后释放占用后，原请求仍返回首次响应的 `release_pending: true`，当前任务维持已释放的阻塞状态及原结果笔记。只有摘要的历史记录仍可按证据核对重放，无摘要的旧记录沿用原先的状态和运行 ID 匹配。
+
+SQLite 与 PostgreSQL 的双向迁移回归返回 PostgreSQL 原生响应。夹具先在 PostgreSQL 接收迟到结果，再完成 Owner 释放和冻结切回。接写后的 SQLite 逐字段返回首次响应，并拒绝变更证据。PostgreSQL TLS 真库、指定 ScyllaDB 导入、Go 全量测试、构建、`go vet`、变更行 lint 和六项 OpenSpec 严格校验通过。
+
+同一 Hub 构建在隔离的 PostgreSQL TLS 库上运行六项真实 Runner 端到端用例，六项均通过。覆盖派发应答丢失后的恢复和审核回写、脚本失败、Agent 撤权后的迟到证据、重启恢复取消、启动前封存取消和双工作者自动派发。以 `MANTIS_HUB_BIN` 指向本次 CLI 构建，指定测试库 `MANTIS_POSTGRES_RUNNER_E2E_DSN`，执行 `go test -p 1 -race -count=1 -timeout 2m -run '^TestMantisPostgresDispatch' -v ./internal/runner`。

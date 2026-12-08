@@ -113,7 +113,7 @@ func verifyPostgresRunnerTerminalCutover(t *testing.T, db *pg.Schema, tenant str
 	}
 }
 
-func seedNativePostgresTerminal(t *testing.T, runtime *PostgresRuntime, db *pg.Schema, owner Actor, tenant string, source cutoverTerminalRunner) cutoverTerminalRunner {
+func seedNativePostgresTerminal(t *testing.T, runtime *PostgresRuntime, db *pg.Schema, pool *pgxpool.Pool, owner Actor, tenant string, source cutoverTerminalRunner) cutoverTerminalRunner {
 	t.Helper()
 	ctx := t.Context()
 	project := storage.ProjectKey{Tenant: tenant, Project: source.ref.Project}
@@ -136,10 +136,20 @@ func seedNativePostgresTerminal(t *testing.T, runtime *PostgresRuntime, db *pg.S
 	if err != nil || work.ClaimID == "" {
 		t.Fatalf("claim PostgreSQL Runner work: %v", err)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE mantis.tasks SET lease_until=clock_timestamp()-interval '1 second'
+		WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, tenant, project.Project, dispatch.TaskID); err != nil {
+		t.Fatal(err)
+	}
 	observed := DispatchUpdate{Status: "succeeded", RunID: "postgres-run", Result: "Original PostgreSQL evidence"}
 	original, err := db.ObserveRunnerDispatch(ctx, ref, work.ClaimID, VerifiedRunnerObservation(observed))
-	if err != nil || original.Status != observed.Status {
+	if err != nil || original.Status != observed.Status || !original.ReleasePending {
 		t.Fatalf("settle PostgreSQL Runner result: %+v (%v)", original, err)
+	}
+	released, err := db.ApplySettledRunnerControlWithReceipt(ctx, tenant, owner.runtimeCredential, storage.RunnerControlCommand{
+		Project: ref.Project, RequestID: ref.RequestID, Action: "release", ControlRequestID: "release-before-return",
+	}, original)
+	if err != nil || released.ReleasePending {
+		t.Fatalf("release PostgreSQL Runner occupancy before returning the database: %v", err)
 	}
 	return cutoverTerminalRunner{ref: RunnerDispatchRef{Project: ref.Project, RequestID: ref.RequestID}, observed: observed, original: original}
 }
@@ -1279,7 +1289,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatalf("expected two committed notes and events, got %d notes and %d events (%v)", notes, noteEvents, err)
 	}
 
-	nativeTerminal := seedNativePostgresTerminal(t, runtime, schema, pgOwner, tenant, sourceTerminal)
+	nativeTerminal := seedNativePostgresTerminal(t, runtime, schema, db, pgOwner, tenant, sourceTerminal)
 	back, err := schema.ChangeReturnCutover(ctx, tenant, stage.TargetID, "back-to-sqlite", stage.Source.Epoch, true)
 	if err != nil {
 		t.Fatal(err)
@@ -1297,7 +1307,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		t.Fatal(err)
 	}
 	if returned.Copied["runner_terminal_receipts"] != 3 {
-		t.Fatalf("expected both original SQLite receipts and native PostgreSQL digest in the return: %v", returned.Copied)
+		t.Fatalf("expected both original SQLite receipts and the native PostgreSQL receipt in the return: %v", returned.Copied)
 	}
 	if returned.Copied["identity_presence_receipts"] != 2 {
 		t.Fatalf("expected original and native presence receipts in the return: %v", returned.Copied["identity_presence_receipts"])
@@ -1324,7 +1334,7 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	verifyReturnedRunnerTerminalCutover(t, restored, legacyTerminal)
 	t.Log("The unmanaged SQLite Runner terminal receipt survived PostgreSQL and the return to SQLite")
 	verifyReturnedRunnerTerminalCutover(t, restored, nativeTerminal)
-	t.Log("SQLite and PostgreSQL preserved the original SQLite Runner response and the native PostgreSQL evidence digest")
+	t.Log("SQLite and PostgreSQL preserved the original Runner responses and evidence, including release_pending before the Owner released the native dispatch")
 	restoredOwner, err := restored.Authenticate(ctx, ownerToken, ownerToken)
 	if err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -19,46 +20,22 @@ type runtimeTaskWrite struct {
 }
 
 func (s *Schema) writeRuntimeTask(ctx context.Context, in runtimeTaskWrite, apply func(pgx.Tx, storage.RuntimeActor, time.Time) error) (storage.RuntimeTask, error) {
-	return s.writeRuntimeTaskOn(ctx, s.pool, in, apply)
+	return s.writeRuntimeTaskOn(ctx, s.pool, in, apply, nil)
 }
 
-func (s *Schema) writeRuntimeTaskOn(ctx context.Context, writer transactionStarter, in runtimeTaskWrite,
-	apply func(pgx.Tx, storage.RuntimeActor, time.Time) error,
+func (s *Schema) writeRuntimeTaskOn(ctx context.Context, writer *pgxpool.Pool, in runtimeTaskWrite,
+	apply func(pgx.Tx, storage.RuntimeActor, time.Time) error, wrapTx func(pgx.Tx) pgx.Tx,
 ) (storage.RuntimeTask, error) {
 	if err := validateTaskAccess(in.TaskAccess); err != nil {
 		return storage.RuntimeTask{}, err
 	}
 	var out storage.RuntimeTask
-	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
-		actor, expires, err := in.authorize(ctx, tx)
-		if err != nil {
-			return err
-		}
-		key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: in.kind, RequestID: in.requestID}
-		receipts := commandReceipts{tx: tx, tenant: in.Tenant}
-		now, prior, err := in.lockOrReadReceipt(ctx, receipts, key, actor.Owner)
-		if err != nil {
-			return err
-		}
-		if !expires.After(now) {
-			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
-		}
-		if prior != nil {
-			out, err = in.decodeReceipt(*prior)
-			return err
-		}
-		if err := apply(tx, actor, now); err != nil {
-			return err
-		}
-		out, err = readTaskInTx(ctx, tx, in.TaskAccess)
-		if err != nil || in.requestID == "" {
-			return err
-		}
-		body, err := json.Marshal(out)
-		if err != nil {
-			return err
-		}
-		return receipts.Save(ctx, key, storage.Receipt{Fingerprint: in.fingerprint, Body: body})
+	err := retryTaskTransaction(ctx, func() error {
+		var err error
+		out, err = taskReceiptTransaction(ctx, writer, wrapTx, func(tx pgx.Tx, receipt *pgx.Batch) (storage.RuntimeTask, error) {
+			return in.apply(ctx, tx, receipt, apply)
+		})
+		return err
 	})
 	if in.requestID == "" || !errors.Is(err, errUnknownTaskCommit) {
 		return out, err
@@ -67,6 +44,41 @@ func (s *Schema) writeRuntimeTaskOn(ctx context.Context, writer transactionStart
 		return storage.RuntimeTask{}, keyedCommandError(in.requestID, err)
 	}
 	return s.reconcileRuntimeTaskWrite(ctx, in)
+}
+
+func (in runtimeTaskWrite) apply(ctx context.Context, tx pgx.Tx, receipt *pgx.Batch,
+	mutate func(pgx.Tx, storage.RuntimeActor, time.Time) error,
+) (storage.RuntimeTask, error) {
+	actor, expires, err := in.authorize(ctx, tx)
+	if err != nil {
+		return storage.RuntimeTask{}, err
+	}
+	key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: in.kind, RequestID: in.requestID}
+	receipts := commandReceipts{tx: tx, tenant: in.Tenant}
+	now, prior, err := in.lockOrReadReceipt(ctx, receipts, key, actor.Owner)
+	if err != nil {
+		return storage.RuntimeTask{}, err
+	}
+	if !expires.After(now) {
+		return storage.RuntimeTask{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	if prior != nil {
+		return in.decodeReceipt(*prior)
+	}
+	if err := mutate(tx, actor, now); err != nil {
+		return storage.RuntimeTask{}, err
+	}
+	out, err := readTaskInTx(ctx, tx, in.TaskAccess)
+	if err != nil || in.requestID == "" {
+		return out, err
+	}
+	body, err := json.Marshal(out)
+	if err != nil {
+		return storage.RuntimeTask{}, err
+	}
+	record := storage.Receipt{Fingerprint: in.fingerprint, Body: body}
+	receipt.Queue(insertCommandReceiptSQL, commandReceiptArgs(in.Tenant, key, record)...)
+	return out, nil
 }
 
 func (in runtimeTaskWrite) authorize(ctx context.Context, tx pgx.Tx) (storage.RuntimeActor, time.Time, error) {

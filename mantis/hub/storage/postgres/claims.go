@@ -118,7 +118,9 @@ func (p *taskStore) claimOn(ctx context.Context, cmd storage.TaskClaimCommand, w
 	var lease *storage.TaskLease
 	err := retryTaskTransaction(ctx, func() error {
 		var err error
-		lease, err = p.runClaimTransaction(ctx, cmd, wrapTx)
+		lease, err = taskReceiptTransaction(ctx, p.pool, wrapTx, func(tx pgx.Tx, receipt *pgx.Batch) (*storage.TaskLease, error) {
+			return claimInTx(ctx, tx, cmd, receipt)
+		})
 		return err
 	})
 	readReceipt := func(tx pgx.Tx) (*storage.TaskLease, error) {
@@ -147,41 +149,6 @@ func (p *taskStore) claimOn(ctx context.Context, cmd storage.TaskClaimCommand, w
 		return nil, err
 	}
 	return recoverTaskCommandReceipt(ctx, p.pool, cmd.RequestID, lease, err, readReceipt)
-}
-
-func (p *taskStore) runClaimTransaction(ctx context.Context, cmd storage.TaskClaimCommand, wrapTx func(pgx.Tx) pgx.Tx) (*storage.TaskLease, error) {
-	conn, err := p.pool.Acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Release()
-	tx, err := conn.Conn().BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if conn.Conn().PgConn().TxStatus() != 'I' {
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-			defer cancel()
-			_ = tx.Rollback(cleanupCtx)
-		}
-	}()
-
-	if wrapTx != nil {
-		tx = wrapTx(tx)
-	}
-	var receipt pgx.Batch
-	lease, err := claimInTx(ctx, tx, cmd, &receipt)
-	if err != nil {
-		return nil, taskStatementError(err)
-	}
-	if receipt.Len() == 0 {
-		return lease, taskCommitError(tx.Commit(ctx))
-	}
-	receipt.Queue("commit")
-	results := tx.SendBatch(ctx, &receipt)
-	_, receiptErr := results.Exec()
-	return lease, finishTaskCommitBatch(results, receiptErr)
 }
 
 func keyedCommandError(requestID string, err error) error {

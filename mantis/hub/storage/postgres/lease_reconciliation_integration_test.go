@@ -21,20 +21,20 @@ const leaseReadbackOwner = "postgres-lease-readback-fixture-owner"
 
 // Replace the terminal COMMIT with a real ROLLBACK and drop its response
 // to simulate an uncertain write that did not commit.
-type claimCommitAborted struct{ pgx.Tx }
+type taskCommitAborted struct{ pgx.Tx }
 
-func (tx claimCommitAborted) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+func (tx taskCommitAborted) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
 	last := batch.QueuedQueries[batch.Len()-1]
 	if last.SQL != "commit" {
 		return tx.Tx.SendBatch(ctx, batch)
 	}
 	last.SQL = "rollback"
-	return claimRollbackReplyLoss{tx.Tx.SendBatch(ctx, batch)}
+	return taskRollbackReplyLoss{tx.Tx.SendBatch(ctx, batch)}
 }
 
-type claimRollbackReplyLoss struct{ pgx.BatchResults }
+type taskRollbackReplyLoss struct{ pgx.BatchResults }
 
-func (r claimRollbackReplyLoss) Exec() (pgconn.CommandTag, error) {
+func (r taskRollbackReplyLoss) Exec() (pgconn.CommandTag, error) {
 	tag, err := r.BatchResults.Exec()
 	if err == nil && tag.String() == "ROLLBACK" {
 		return pgconn.CommandTag{}, io.ErrUnexpectedEOF
@@ -52,7 +52,7 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		ctx := t.Context()
 		fixture := newPostgresLeaseReadback(t, writer, "claim-lost-reply", 1)
 		in := fixture.claimInput(fixture.tasks[0], 0, "first-claim")
-		out, err := store.claimOn(ctx, in, func(tx pgx.Tx) pgx.Tx { return claimCommitAborted{Tx: tx} })
+		out, err := store.claimOn(ctx, in, func(tx pgx.Tx) pgx.Tx { return taskCommitAborted{Tx: tx} })
 		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
 		if out != nil {
 			t.Fatal("rejected commit returned a lease")

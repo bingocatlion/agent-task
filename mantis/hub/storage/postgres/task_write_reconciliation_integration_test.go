@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"mantis.local/mantis/hub/storage"
 )
@@ -89,7 +90,8 @@ func TestPostgresTaskWriteRecoversPublishedReceiptWithoutRepeatingTheWrite(t *te
 			return err
 		}
 	}
-	unknown, err := writer.writeRuntimeTaskOn(ctx, runnerCommitLoss{transactionStarter: writer.pool}, original, edit("First revision", task.Version))
+	unknown, err := writer.writeRuntimeTaskOn(ctx, writer.pool, original, edit("First revision", task.Version),
+		func(tx pgx.Tx) pgx.Tx { return taskCommitAborted{Tx: tx} })
 	if faultCode(err) != "COMMIT_UNKNOWN" || unknown.ID != "" {
 		t.Errorf("uncommitted edit returned unverified state: task present=%v, code=%s", unknown.ID != "", faultCode(err))
 	}
@@ -99,6 +101,24 @@ func TestPostgresTaskWriteRecoversPublishedReceiptWithoutRepeatingTheWrite(t *te
 		t.Fatal("the rolled-back write changed the original revision")
 	}
 
+	t.Run("rejected receipt returns no uncommitted snapshot", func(t *testing.T) {
+		rejected := original
+		rejected.requestID = "fixture-rejected-edit"
+		_, err := writer.pool.Exec(ctx, `ALTER TABLE mantis.command_receipts
+			ADD CONSTRAINT fixture_reject_edit CHECK (request_id <> 'fixture-rejected-edit')`)
+		check(err)
+		out, err := writer.writeRuntimeTask(ctx, rejected, edit("Rejected revision", task.Version))
+		var database *pgconn.PgError
+		if out.ID != "" || !errors.As(err, &database) || database.ConstraintName != "fixture_reject_edit" {
+			t.Fatalf("expected a constraint error without an uncommitted task, got task=%v, err=%v", out.ID != "", err)
+		}
+		current, err := peer.ReadRuntimeTask(ctx, access)
+		check(err)
+		if current.Title != task.Title || current.Version != task.Version {
+			t.Fatal("receipt failure left an uncommitted task revision")
+		}
+	})
+
 	laterTitle := "Later revision"
 	afterCommit := func() {
 		later := original
@@ -106,8 +126,8 @@ func TestPostgresTaskWriteRecoversPublishedReceiptWithoutRepeatingTheWrite(t *te
 		_, err := peer.writeRuntimeTask(ctx, later, edit(laterTitle, task.Version+1))
 		check(err)
 	}
-	got, err := writer.writeRuntimeTaskOn(ctx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: afterCommit},
-		original, edit("First revision", task.Version))
+	got, err := writer.writeRuntimeTaskOn(ctx, writer.pool, original, edit("First revision", task.Version),
+		func(tx pgx.Tx) pgx.Tx { return taskCommitReplyLoss{Tx: tx, afterCommit: afterCommit} })
 	if err != nil || got.Title != "First revision" || got.Version != task.Version+1 {
 		t.Fatalf("expected first PostgreSQL receipt after lost reply, version %d (%v)", got.Version, err)
 	}
@@ -176,7 +196,7 @@ func TestPostgresTaskWriteRecoversPublishedReceiptWithoutRepeatingTheWrite(t *te
 				case <-limited.Done():
 					return limited.Err()
 				}
-			})
+			}, nil)
 			first <- result{out, err}
 		}()
 		select {
@@ -199,16 +219,19 @@ func TestPostgresTaskWriteRecoversPublishedReceiptWithoutRepeatingTheWrite(t *te
 			replayed.task.Version != out.task.Version || replayed.task.Title != "Concurrent revision" {
 			t.Fatalf("waiting write did not recover the newly committed receipt: %v, %v", out.err, replayed.err)
 		}
-		if operations := tracer.count.Load(); operations != 12 {
-			t.Fatalf("fresh keyed edit used %d driver operations, expected 12 including begin and commit", operations)
+		if operations := tracer.count.Load(); operations != 11 {
+			t.Fatalf("fresh keyed edit used %d driver operations, expected 11 including begin and commit", operations)
 		}
-		t.Log("fresh keyed edit used 12 driver operations including begin and commit")
+		t.Log("fresh keyed edit used 11 driver operations including begin and commit")
 		current = out.task
 	})
 	original.requestID = "revoked-edit"
-	revoked, err := writer.writeRuntimeTaskOn(ctx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
-		check(peer.RevokeRuntimeAgent(ctx, project.Tenant, owner, actor.ID))
-	}}, original, edit("After revoke fixture", current.Version))
+	revoked, err := writer.writeRuntimeTaskOn(ctx, writer.pool, original, edit("After revoke fixture", current.Version),
+		func(tx pgx.Tx) pgx.Tx {
+			return taskCommitReplyLoss{Tx: tx, afterCommit: func() {
+				check(peer.RevokeRuntimeAgent(ctx, project.Tenant, owner, actor.ID))
+			}}
+		})
 	if faultCode(err) != "UNAUTHORIZED" || revoked.ID != "" {
 		t.Fatalf("revoked worker recovered state: task present=%v, code=%s", revoked.ID != "", faultCode(err))
 	}

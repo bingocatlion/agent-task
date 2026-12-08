@@ -70,3 +70,49 @@ func finishTaskCommitBatch(results pgx.BatchResults, statements ...error) error 
 	}
 	return nil
 }
+
+// taskReceiptTransaction lets the final receipt insert share a batch with
+// COMMIT. Hold the connection directly so a successful batch does not send a
+// redundant rollback when releasing a pgxpool transaction.
+func taskReceiptTransaction[T any](ctx context.Context, pool *pgxpool.Pool, wrapTx func(pgx.Tx) pgx.Tx,
+	apply func(pgx.Tx, *pgx.Batch) (T, error),
+) (T, error) {
+	var zero T
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return zero, err
+	}
+	defer conn.Release()
+	tx, err := conn.Conn().BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return zero, err
+	}
+	defer func() {
+		if conn.Conn().PgConn().TxStatus() != 'I' {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			_ = tx.Rollback(cleanupCtx)
+		}
+	}()
+	if wrapTx != nil {
+		tx = wrapTx(tx)
+	}
+
+	var receipt pgx.Batch
+	out, err := apply(tx, &receipt)
+	if err != nil {
+		return zero, taskStatementError(err)
+	}
+	if receipt.Len() == 0 {
+		err = taskCommitError(tx.Commit(ctx))
+	} else {
+		receipt.Queue("commit")
+		results := tx.SendBatch(ctx, &receipt)
+		_, receiptErr := results.Exec()
+		err = finishTaskCommitBatch(results, receiptErr)
+	}
+	if err != nil {
+		return zero, err
+	}
+	return out, nil
+}

@@ -58,6 +58,8 @@ func (h *notificationHandlers) hubEvent(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "hub_event_conflict"})
 	case errors.Is(err, repo.ErrHubNoticeTarget):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "target_unavailable"})
+	case errors.Is(err, repo.ErrNotificationActionUnknown):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Repeat the original Hub event to reconcile its delivery receipt.", "code": "COMMIT_UNKNOWN"})
 	case err != nil:
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "notification receipt unavailable"})
 	default:

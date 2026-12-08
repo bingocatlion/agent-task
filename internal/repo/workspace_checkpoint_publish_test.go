@@ -98,9 +98,10 @@ var errInjectedCommitReply = errors.New("database commit reply lost")
 
 type commitReplyFaultPool struct {
 	*sql.DB
-	committed bool
-	inject    bool
-	matches   func(string) bool
+	committed  bool
+	inject     bool
+	matches    func(string) bool
+	afterFault func()
 }
 
 func (p *commitReplyFaultPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
@@ -125,6 +126,14 @@ func (tx *commitReplyFaultTx) ExecContext(ctx context.Context, query string, arg
 	return result, err
 }
 
+func (tx *commitReplyFaultTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	rows, err := tx.Tx.QueryContext(ctx, query, args...)
+	if err == nil && tx.pool.matches(query) {
+		tx.matched = true
+	}
+	return rows, err
+}
+
 func (tx *commitReplyFaultTx) Commit() error {
 	if !tx.matched || !tx.pool.inject {
 		return tx.Tx.Commit()
@@ -136,6 +145,9 @@ func (tx *commitReplyFaultTx) Commit() error {
 	}
 	if err := finish(); err != nil {
 		return err
+	}
+	if tx.pool.afterFault != nil {
+		tx.pool.afterFault()
 	}
 	return errInjectedCommitReply
 }

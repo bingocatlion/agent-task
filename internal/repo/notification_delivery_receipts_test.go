@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -93,6 +94,83 @@ func TestNotificationRetryReconcilesCommitReply(t *testing.T) {
 			}
 			if got, err := s.NotificationDelivery(delivery.ID); err != nil || got.DeliveryGeneration != 1 {
 				t.Fatalf("recovered generation = %d: %v", got.DeliveryGeneration, err)
+			}
+		})
+	}
+}
+
+func TestHubNoticeQueueReconcilesCommitReply(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	bot := domain.NotificationBot{ID: "hub-commit-bot", ProjectID: "hub-commit-project", BotID: "hub-commit-fixture",
+		Enabled: true, SecretConfigured: true, Target: &domain.BotChat{ID: "fixture-recipient", Type: "group"}}
+	if err := s.SaveNotificationBot(bot, "fixture-secret"); err != nil {
+		t.Fatal(err)
+	}
+	db, err := s.DB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct {
+		name      string
+		committed bool
+		cancel    bool
+	}{
+		{"committed", true, false},
+		{"rolled back", false, false},
+		{"canceled after commit", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			attemptCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			notice := domain.HubEventNotice{Source: "fixture-hub", Project: "demo", Cursor: int64(i + 1), Kind: "task_handoff", Status: "review"}
+			pool := &commitReplyFaultPool{DB: db, committed: tc.committed, inject: true, matches: func(query string) bool {
+				return strings.HasPrefix(query, "INSERT") && strings.Contains(query, "notification_deliveries")
+			}}
+			if tc.cancel {
+				pool.afterFault = cancel
+			}
+			statementPool, configPool := s.DB.Statement.ConnPool, s.DB.Config.ConnPool
+			s.DB.Statement.ConnPool, s.DB.Config.ConnPool = pool, pool
+			t.Cleanup(func() { s.DB.Statement.ConnPool, s.DB.Config.ConnPool = statementPool, configPool })
+
+			first, err := s.QueueHubEventNotice(attemptCtx, bot.ProjectID, bot.ID, notice)
+			if pool.inject {
+				t.Fatalf("commit fault did not fire: %v", err)
+			}
+			if tc.committed && !tc.cancel {
+				if err != nil || first.Status != "pending" || first.ID == "" {
+					t.Fatalf("committed event did not recover its delivery: %+v (%v)", first, err)
+				}
+			} else if !errors.Is(err, ErrNotificationActionUnknown) || first.ID != "" {
+				t.Fatalf("unconfirmed event returned a delivery: %+v (%v)", first, err)
+			}
+
+			stored, err := s.HubEventNoticeReceipt(ctx, bot.ProjectID, bot.ID, notice)
+			if tc.committed {
+				if err != nil || stored.ID == "" || (!tc.cancel && first.ID != stored.ID) {
+					t.Fatalf("committed event has no matching durable receipt: %+v (%v)", stored, err)
+				}
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("rolled-back notification left a receipt: %v", err)
+			}
+
+			retry, err := s.QueueHubEventNotice(ctx, bot.ProjectID, bot.ID, notice)
+			if err != nil || retry.Status != "pending" || (tc.committed && retry.ID != stored.ID) {
+				t.Fatalf("retry did not return the original delivery: %+v (%v)", retry, err)
+			}
+			changed := notice
+			changed.Kind, changed.Status = "lease_expired", "todo"
+			if _, err := s.QueueHubEventNotice(ctx, bot.ProjectID, bot.ID, changed); !errors.Is(err, ErrHubNoticeConflict) {
+				t.Fatalf("same cursor with a different notification = %v, want conflict", err)
+			}
+			var count int64
+			if err := s.DB.Model(&domain.NotificationDelivery{}).Where("project_id = ? AND bot_id = ?", bot.ProjectID, bot.ID).Count(&count).Error; err != nil || count != int64(i+1) {
+				t.Fatalf("outbox deliveries = %d, want %d: %v", count, i+1, err)
 			}
 		})
 	}

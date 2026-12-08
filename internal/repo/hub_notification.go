@@ -168,22 +168,25 @@ func (r *NotificationsRepo) QueueHubEventNotice(ctx context.Context, platformPro
 		return delivery, err
 	}
 	db := r.DB.WithContext(ctx)
-	// A committed receipt can be read while a target change holds the bot row.
-	// Require the bot and the delivery to belong to the same project snapshot.
-	botExists := db.Model(&notificationBotRow{}).Select("1").Where("id = ? AND project_id = ?", botID, platformProject)
-	err = db.Where("id = ? AND project_id = ? AND bot_id = ? AND source_type = ?",
-		deliveryID, platformProject, botID, domain.NotificationSourceHub).
-		Where("EXISTS (?)", botExists).Take(&delivery).Error
-	if err == nil {
-		if delivery.EventType != eventType {
-			return delivery, ErrHubNoticeConflict
+	// Read a committed receipt without taking the bot write lock. Use the
+	// same lookup to reconcile a lost commit acknowledgement.
+	lookup := func(db *gorm.DB) (domain.NotificationDelivery, error) {
+		var saved domain.NotificationDelivery
+		botExists := db.Model(&notificationBotRow{}).Select("1").Where("id = ? AND project_id = ?", botID, platformProject)
+		err := db.Where("id = ? AND project_id = ? AND bot_id = ? AND source_type = ?",
+			deliveryID, platformProject, botID, domain.NotificationSourceHub).
+			Where("EXISTS (?)", botExists).Take(&saved).Error
+		if err == nil && saved.EventType != eventType {
+			return domain.NotificationDelivery{}, ErrHubNoticeConflict
 		}
-		return delivery, nil
+		return saved, err
 	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return delivery, err
+	if saved, readErr := lookup(db); !errors.Is(readErr, gorm.ErrRecordNotFound) {
+		return saved, readErr
 	}
-	err = db.Transaction(func(tx *gorm.DB) error {
+	commitAttempted := false
+	err = db.Transaction(func(tx *gorm.DB) (writeErr error) {
+		defer func() { commitAttempted = writeErr == nil }()
 		var row notificationBotRow
 		if err := r.locking(tx).First(&row, "id = ? AND project_id = ?", botID, platformProject).Error; err != nil {
 			return err
@@ -238,5 +241,18 @@ func (r *NotificationsRepo) QueueHubEventNotice(ctx context.Context, platformPro
 		}
 		return nil
 	})
-	return delivery, err
+	if err == nil {
+		return delivery, nil
+	}
+	if !commitAttempted {
+		return domain.NotificationDelivery{}, err
+	}
+	if ctx.Err() == nil {
+		verifyCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if saved, readErr := lookup(r.DB.WithContext(verifyCtx)); readErr == nil || errors.Is(readErr, ErrHubNoticeConflict) {
+			return saved, readErr
+		}
+	}
+	return domain.NotificationDelivery{}, errors.Join(ErrNotificationActionUnknown, err)
 }

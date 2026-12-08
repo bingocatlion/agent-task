@@ -118,8 +118,8 @@ func (s *Schema) SaveRuntimeTaskCheckpoint(ctx context.Context, in storage.Runti
 	}
 	command := runtimeTaskWrite{TaskAccess: in.TaskAccess, requestID: in.RequestID, fingerprint: in.InputSHA256,
 		kind: storage.TaskCheckpointCommand, leaseFingerprint: leaseFingerprint}
-	return s.writeRuntimeTask(ctx, command, func(tx pgx.Tx, actor storage.RuntimeActor, now time.Time) error {
-		return applyRuntimeLeaseWrite(ctx, tx, in.ActiveTaskLease, actor.ID, now, writeRenewedCheckpointSQL, payload)
+	return s.writeRuntimeTaskWithProjection(ctx, s.pool, command, nil, func(tx pgx.Tx, actor storage.RuntimeActor, now time.Time) (storage.RuntimeTask, error) {
+		return applyRuntimeLeaseWriteAndRead(ctx, tx, in.ActiveTaskLease, actor.ID, now, writeRenewedCheckpointSQL, payload)
 	})
 }
 
@@ -137,25 +137,39 @@ func (s *Schema) HeartbeatRuntimeTask(ctx context.Context, in storage.RuntimeTas
 	}
 	progress := strings.TrimSpace(in.Progress)
 	command := runtimeTaskWrite{TaskAccess: in.TaskAccess, requestID: in.RequestID, fingerprint: in.InputSHA256, kind: storage.TaskHeartbeatCommand}
-	return s.writeRuntimeTask(ctx, command, func(tx pgx.Tx, actor storage.RuntimeActor, now time.Time) error {
+	return s.writeRuntimeTaskWithProjection(ctx, s.pool, command, nil, func(tx pgx.Tx, actor storage.RuntimeActor, now time.Time) (storage.RuntimeTask, error) {
 		if progress == "" {
-			return applyRuntimeLeaseWrite(ctx, tx, in.ActiveTaskLease, actor.ID, now, heartbeatPresenceSQL, in.Machine, in.Model)
+			return applyRuntimeLeaseWriteAndRead(ctx, tx, in.ActiveTaskLease, actor.ID, now, heartbeatPresenceSQL, in.Machine, in.Model)
 		}
-		return applyRuntimeLeaseWrite(ctx, tx, in.ActiveTaskLease, actor.ID, now, heartbeatPresenceSQL+appendHeartbeatProgressSQL,
+		return applyRuntimeLeaseWriteAndRead(ctx, tx, in.ActiveTaskLease, actor.ID, now, heartbeatPresenceSQL+appendHeartbeatProgressSQL,
 			in.Machine, in.Model, progress, storage.TaskProgressInterval.Milliseconds())
 	})
 }
 
 // The keyed writer already holds the project lock and checked credential expiry
 // at now. Derive every effect from the active lease updated by this statement.
-func applyRuntimeLeaseWrite(ctx context.Context, tx pgx.Tx, in storage.ActiveTaskLease, agent string, now time.Time, effects string, extra ...any) error {
+func applyRuntimeLeaseWriteAndRead(ctx context.Context, tx pgx.Tx, in storage.ActiveTaskLease, agent string, now time.Time, effects string, extra ...any) (storage.RuntimeTask, error) {
 	const active = authorizedLeaseObservedSQL + renewLeaseUpdateSQL + renewedLeaseColumnsSQL
 	args := []any{in.Tenant, in.Project, in.TaskID, agent, credentialDigest(in.ClaimToken),
 		in.LeaseGeneration, now, storage.DefaultTaskLease.Milliseconds()}
-	var renewed bool
-	err := tx.QueryRow(ctx, active+effects+` SELECT EXISTS(SELECT 1 FROM renewed)`, append(args, extra...)...).Scan(&renewed)
-	if err != nil {
+	var batch pgx.Batch
+	batch.Queue(active+effects+` SELECT EXISTS(SELECT 1 FROM renewed)`, append(args, extra...)...).QueryRow(func(row pgx.Row) error {
+		var renewed bool
+		if err := row.Scan(&renewed); err != nil {
+			return err
+		}
+		return checkActiveLease(renewed)
+	})
+	// A separate SQL statement keeps the projection on the updated lease
+	// and notes while sharing the same network round trip.
+	var out storage.RuntimeTask
+	batch.Queue(readRuntimeTaskDetailSQL, in.Tenant, in.Project, in.TaskID, 100).QueryRow(func(row pgx.Row) error {
+		var err error
+		out, err = scanRuntimeTaskDetail(row)
 		return err
+	})
+	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
+		return storage.RuntimeTask{}, err
 	}
-	return checkActiveLease(renewed)
+	return out, nil
 }

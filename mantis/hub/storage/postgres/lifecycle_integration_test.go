@@ -570,8 +570,8 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 			saved.LeaseUntil == nil || saved.LeaseUntil.Before(*again.LeaseUntil) {
 			t.Fatalf("keyed checkpoint did not save the active lease and snapshot: %v", err)
 		}
-		if operations := tracer.count.Load(); operations != 7 {
-			t.Errorf("fresh keyed checkpoint used %d driver operations, want seven", operations)
+		if operations := tracer.count.Load(); operations != 5 {
+			t.Errorf("fresh keyed checkpoint used %d driver operations, want five", operations)
 		}
 		recovered, err := b.SaveRuntimeTaskCheckpoint(ctx, checkpoint)
 		if err != nil || recovered.Checkpoint == nil || !reflect.DeepEqual(recovered.Checkpoint, saved.Checkpoint) ||
@@ -590,8 +590,8 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 			renewed.LeaseUntil == nil || renewed.LeaseUntil.Before(*saved.LeaseUntil) {
 			t.Fatalf("keyed heartbeat did not save one progress note: %+v (%v)", renewed.Notes, err)
 		}
-		if operations := tracer.count.Load(); operations != 7 {
-			t.Errorf("fresh keyed heartbeat used %d driver operations, want seven", operations)
+		if operations := tracer.count.Load(); operations != 5 {
+			t.Errorf("fresh keyed heartbeat used %d driver operations, want five", operations)
 		}
 		replayed, err := b.HeartbeatRuntimeTask(ctx, heartbeat)
 		if err != nil || len(replayed.Notes) != 2 || !replayed.LeaseUntil.Equal(*renewed.LeaseUntil) {
@@ -614,7 +614,7 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 		if err != nil || !reflect.DeepEqual(after, limited) {
 			t.Fatalf("stale writes changed the last committed task view: %v", err)
 		}
-		t.Log("fresh keyed checkpoint and progress heartbeat each used seven driver operations")
+		t.Log("fresh keyed checkpoint and progress heartbeat each used five driver operations")
 		// The unkeyed path must commit in two batches and preserve its lease
 		// fences even when the command completion has already been dispatched.
 		tracer.count.Store(0)
@@ -682,6 +682,18 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 			var malformed *json.UnmarshalTypeError
 			if detail.ID != "" || !errors.As(err, &malformed) {
 				t.Fatalf("expected a checkpoint decode error before commit: %v", err)
+			}
+			keyed := heartbeat
+			keyed.RequestID, keyed.Machine = "failed-heartbeat-projection", bad.Machine
+			result, err := traced.HeartbeatRuntimeTask(ctx, keyed)
+			if result.ID != "" || !errors.As(err, &malformed) {
+				t.Fatalf("expected a checkpoint decode error before keyed commit: %v", err)
+			}
+			var receipts int
+			if err := db.QueryRow(ctx, `SELECT count(*) FROM mantis.command_receipts
+				WHERE tenant_id='team' AND project_id='heartbeat-detail' AND request_id=$1`, keyed.RequestID).
+				Scan(&receipts); err != nil || receipts != 0 {
+				t.Fatalf("failed keyed projection published %d receipts: %v", receipts, err)
 			}
 			var leaseUntil time.Time
 			var machine string

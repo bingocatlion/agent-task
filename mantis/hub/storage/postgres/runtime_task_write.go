@@ -26,14 +26,46 @@ func (s *Schema) writeRuntimeTask(ctx context.Context, in runtimeTaskWrite, appl
 func (s *Schema) writeRuntimeTaskOn(ctx context.Context, writer *pgxpool.Pool, in runtimeTaskWrite,
 	apply func(pgx.Tx, storage.RuntimeActor, time.Time) error, wrapTx func(pgx.Tx) pgx.Tx,
 ) (storage.RuntimeTask, error) {
+	return s.writeRuntimeTaskWithProjection(ctx, writer, in, wrapTx,
+		func(tx pgx.Tx, actor storage.RuntimeActor, now time.Time) (storage.RuntimeTask, error) {
+			if err := apply(tx, actor, now); err != nil {
+				return storage.RuntimeTask{}, err
+			}
+			return readTaskInTx(ctx, tx, in.TaskAccess)
+		})
+}
+
+func (s *Schema) writeRuntimeTaskWithProjection(ctx context.Context, writer *pgxpool.Pool, in runtimeTaskWrite,
+	wrapTx func(pgx.Tx) pgx.Tx, mutate func(pgx.Tx, storage.RuntimeActor, time.Time) (storage.RuntimeTask, error),
+) (storage.RuntimeTask, error) {
 	if err := validateTaskAccess(in.TaskAccess); err != nil {
 		return storage.RuntimeTask{}, err
 	}
 	var out storage.RuntimeTask
 	err := retryTaskTransaction(ctx, func() error {
+		var authority pgx.Batch
+		var actor storage.RuntimeActor
+		var expires time.Time
+		authority.BeginTx(pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+		authority.Queue(runtimeTaskWriterSQL, in.Tenant, credentialDigest(in.Credential)).QueryRow(func(row pgx.Row) error {
+			var err error
+			actor, expires, err = in.scanAuthority(ctx, row)
+			return err
+		})
 		var err error
-		out, err = taskReceiptTransaction(ctx, writer, wrapTx, func(tx pgx.Tx, receipt *pgx.Batch) (storage.RuntimeTask, error) {
-			return in.apply(ctx, tx, receipt, apply)
+		out, err = withTaskBatchStart(ctx, writer, &authority, func(tx pgx.Tx) (storage.RuntimeTask, error) {
+			if wrapTx != nil {
+				tx = wrapTx(tx)
+			}
+			var receipt pgx.Batch
+			result, err := in.apply(ctx, tx, actor, expires, &receipt, mutate)
+			if err != nil {
+				return storage.RuntimeTask{}, taskStatementError(err)
+			}
+			if err := commitTaskReceipt(ctx, tx, &receipt); err != nil {
+				return storage.RuntimeTask{}, err
+			}
+			return result, nil
 		})
 		return err
 	})
@@ -46,13 +78,9 @@ func (s *Schema) writeRuntimeTaskOn(ctx context.Context, writer *pgxpool.Pool, i
 	return s.reconcileRuntimeTaskWrite(ctx, in)
 }
 
-func (in runtimeTaskWrite) apply(ctx context.Context, tx pgx.Tx, receipt *pgx.Batch,
-	mutate func(pgx.Tx, storage.RuntimeActor, time.Time) error,
+func (in runtimeTaskWrite) apply(ctx context.Context, tx pgx.Tx, actor storage.RuntimeActor, expires time.Time, receipt *pgx.Batch,
+	mutate func(pgx.Tx, storage.RuntimeActor, time.Time) (storage.RuntimeTask, error),
 ) (storage.RuntimeTask, error) {
-	actor, expires, err := in.authorize(ctx, tx)
-	if err != nil {
-		return storage.RuntimeTask{}, err
-	}
 	key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: in.kind, RequestID: in.requestID}
 	receipts := commandReceipts{tx: tx, tenant: in.Tenant}
 	now, prior, err := in.lockOrReadReceipt(ctx, receipts, key, actor.Owner)
@@ -65,10 +93,7 @@ func (in runtimeTaskWrite) apply(ctx context.Context, tx pgx.Tx, receipt *pgx.Ba
 	if prior != nil {
 		return in.decodeReceipt(*prior)
 	}
-	if err := mutate(tx, actor, now); err != nil {
-		return storage.RuntimeTask{}, err
-	}
-	out, err := readTaskInTx(ctx, tx, in.TaskAccess)
+	out, err := mutate(tx, actor, now)
 	if err != nil || in.requestID == "" {
 		return out, err
 	}
@@ -98,12 +123,16 @@ FROM actor a LEFT JOIN LATERAL (
 ) g ON true`
 
 func (in runtimeTaskWrite) authorize(ctx context.Context, tx pgx.Tx) (storage.RuntimeActor, time.Time, error) {
+	return in.scanAuthority(ctx, tx.QueryRow(ctx, runtimeTaskWriterSQL, in.Tenant, credentialDigest(in.Credential)))
+}
+
+func (in runtimeTaskWrite) scanAuthority(ctx context.Context, row pgx.Row) (storage.RuntimeActor, time.Time, error) {
 	var actor storage.RuntimeActor
 	var expires time.Time
 	var channel, project string
 	var scope *string
 	var reviewer *bool
-	err := tx.QueryRow(ctx, runtimeTaskWriterSQL, in.Tenant, credentialDigest(in.Credential)).Scan(
+	err := row.Scan(
 		&actor.ID, &actor.Name, &expires, &channel, &project, &actor.CredentialPolicy, &actor.Owner, &scope, &reviewer)
 	if err := checkLockedAgentCredential(ctx, err, channel, actor.CredentialPolicy, project, false); err != nil {
 		return storage.RuntimeActor{}, time.Time{}, err

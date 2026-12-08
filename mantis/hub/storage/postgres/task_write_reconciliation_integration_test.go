@@ -219,10 +219,10 @@ func TestPostgresTaskWriteRecoversPublishedReceiptWithoutRepeatingTheWrite(t *te
 			replayed.task.Version != out.task.Version || replayed.task.Title != "Concurrent revision" {
 			t.Fatalf("waiting write did not recover the newly committed receipt: %v, %v", out.err, replayed.err)
 		}
-		if operations := tracer.count.Load(); operations != 9 {
-			t.Fatalf("fresh keyed edit used %d driver operations, expected 9 including begin and commit", operations)
+		if operations := tracer.count.Load(); operations != 8 {
+			t.Fatalf("fresh keyed edit used %d driver operations, expected 8 including begin and commit", operations)
 		}
-		t.Log("fresh keyed edit used 9 driver operations including begin and commit")
+		t.Log("fresh keyed edit used 8 driver operations including begin and commit")
 		current = out.task
 	})
 	t.Run("waiting writer rechecks downgraded grant", func(t *testing.T) {

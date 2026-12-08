@@ -601,6 +601,7 @@
   - PostgreSQL 带请求 ID 的交接以两批完成首个提交。来源凭证、回执和审核状态的原子性通过断连及故障注入复验。见 [交接提交批次复验](acceptance.md#postgresql-交接提交批次复验)。
   - PostgreSQL 无请求 ID 的检查点以两批完成事务，项目锁、检查点写入与提交一并发送。真库复验过期租约、语句拒绝回滚及提交应答丢失。见 [检查点提交批次复验](acceptance.md#postgresql-检查点提交批次复验)。
   - PostgreSQL 双机容量新增项目锁等待诊断。三轮采样中，远端事务的 `ClientRead` 占可追踪根阻塞关系的 49%–69%。见 [双机项目锁等待诊断](acceptance.md#postgresql-双机项目锁等待诊断)。
+  - PostgreSQL 存储层带请求 ID 的续租和检查点各减为 5 次驱动操作，带请求 ID 的任务编辑减为 8 次。通过本机 TLS 真库的回执和回滚复验。见 [键控续租与检查点合批](acceptance.md#postgresql-键控续租与检查点合批)。
   - PostgreSQL 规则输入合批候选可减少一次驱动操作。两组真实双机续租及整体写入 p95 变差，保留原生产实现。见 [续租规则输入合批复验](acceptance.md#postgresql-续租规则输入合批复验)。
   - PostgreSQL REST 交接复用授权详情的单语句投影。包含鉴权在内的驱动操作从 9 次降至 6 次。见 [交接详情单语句复验](acceptance.md#postgresql-交接详情单语句复验)。
   - PostgreSQL 项目列表授权和读取合并。两轮足量双机复验的两端首屏均低于 500 ms，整体写入仍高于 100 ms。见 [项目列表单语句复验](acceptance.md#postgresql-项目列表单语句复验)。

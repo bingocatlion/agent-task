@@ -133,12 +133,7 @@ func (p *taskStore) claimOn(ctx context.Context, cmd storage.TaskClaimCommand, w
 		return err
 	})
 	readReceipt := func(tx pgx.Tx) (*storage.TaskLease, error) {
-		digest := credentialDigest(cmd.Credential)
-		agent, expires, err := lockClaimActor(ctx, tx, cmd.ProjectKey, digest)
-		if err != nil {
-			return nil, err
-		}
-		return claimWithReceipt(ctx, tx, cmd, agent, digest, expires, true, nil)
+		return recoverClaimReceipt(ctx, tx, cmd)
 	}
 	var frozen *storage.TaskClaimError
 	if cmd.RequestID != "" && cmd.TaskID != "" && errors.As(err, &frozen) && frozen.Code == "STORAGE_FROZEN" {

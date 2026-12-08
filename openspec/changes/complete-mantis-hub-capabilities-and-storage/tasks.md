@@ -251,6 +251,7 @@
   - SQLite Runner 绑定、自动策略、取消、占用释放和重试各自核对原回执。保留新的绑定版本、停用后的策略及后续执行尝试。见 [SQLite Runner 设置与控制提交回执复验](acceptance.md#sqlite-runner-设置与控制提交回执复验)。
   - SQLite 交接和续领各自核对原提交。恢复票据签发和兑换在新只读快照核验原证明与当前租约。已释放的租约和已替换的票据保持失效。见 [SQLite 交接和恢复票据断连复验](acceptance.md#sqlite-交接和恢复票据断连复验)。
   - SQLite 队列和指定领单从新只读事务确认加密回执。空回执在新增任务后仍返回空。原租约已释放时拒绝恢复，回滚时保留原任务待领取。见 [SQLite 领单断连复验](acceptance.md#sqlite-领单断连复验)。
+  - PostgreSQL 领单在提交应答丢失后，以一次授权和回执查询启动对账。真库验证持项目写锁时仍可恢复原租约，两连接回读后保留一条领单事件。见 [PostgreSQL 领单断连对账合并](acceptance.md#postgresql-领单断连对账合并)。
   - SQLite 组合知识清理在准备或结算提交应答丢失后核对原日志和最终回执。只续跑已提交的原批次，保留后来发现的图谱对象。见 [SQLite 知识清理断连复验](acceptance.md#sqlite-知识清理断连复验)。
   - ScyllaDB 组合知识清理确认原准备日志后，按本次提交的精确发布记录解除挂起，再续跑原图谱批次。提交前断连保持数据与发布凭据。见 [ScyllaDB 知识清理准备断连复验](acceptance.md#scylladb-知识清理准备断连复验)。
   - MongoDB 和 ScyllaDB 迁入 PostgreSQL 的激活可在应答丢失时核对原目标、原封存证明和当前 Owner。回滚保持待重试，收到前次封存证明的替换版时拒绝返回旧激活。见 [PostgreSQL 正向激活断连复验](acceptance.md#postgresql-正向激活断连复验)。

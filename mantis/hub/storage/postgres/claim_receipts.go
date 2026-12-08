@@ -50,13 +50,22 @@ func claimCommandKind(cmd storage.TaskClaimCommand) string {
 	return "claim-next"
 }
 
-func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, digest string, expires time.Time, readbackOnly bool, receiptBatch *pgx.Batch) (*storage.TaskLease, error) {
-	key := storage.CommandKey{Project: cmd.Project, Principal: agent, Kind: claimCommandKind(cmd), RequestID: cmd.RequestID}
+func recoverClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand) (*storage.TaskLease, error) {
+	digest, kind := credentialDigest(cmd.Credential), claimCommandKind(cmd)
+	row := tx.QueryRow(ctx, claimActorReceiptSQL, cmd.Tenant, digest, cmd.Project, kind, cmd.RequestID)
+	authority, err := scanClaimReceiptAuthority(ctx, cmd.Project, row)
+	if err != nil {
+		return nil, err
+	}
+	if authority.receipt == nil {
+		return nil, errUnknownTaskCommit
+	}
+	key := storage.CommandKey{Project: cmd.Project, Principal: authority.agent, Kind: kind, RequestID: cmd.RequestID}
 	query, err := json.Marshal(cmd)
 	if err != nil {
 		return nil, err
 	}
-	return resolveClaimReceipt(ctx, tx, cmd, key, digest, credentialDigest(string(query)), expires, false, readbackOnly, receiptBatch)
+	return replayClaimReceipt(ctx, tx, cmd, key, digest, credentialDigest(string(query)), authority.now, *authority.receipt)
 }
 
 const claimActorReceiptSQL = `WITH actor AS MATERIALIZED (` + claimActorSQL + `),
@@ -67,24 +76,42 @@ const claimActorReceiptSQL = `WITH actor AS MATERIALIZED (` + claimActorSQL + `)
 		COALESCE(prior.credential_fingerprint,''),prior.body,COALESCE(prior.imported,false)
 	FROM actor LEFT JOIN prior ON true`
 
+type claimReceiptAuthority struct {
+	agent       string
+	expiry, now time.Time
+	receipt     *claimReceipt
+}
+
+func scanClaimReceiptAuthority(ctx context.Context, project string, row pgx.Row) (claimReceiptAuthority, error) {
+	var authority claimReceiptAuthority
+	var found bool
+	var prior claimReceipt
+	var err error
+	authority.agent, authority.expiry, _, err = scanClaimActor(ctx, project, row, &authority.now, &found,
+		&prior.Fingerprint, &prior.CredentialFingerprint, &prior.Body, &prior.imported)
+	if err != nil {
+		return claimReceiptAuthority{}, err
+	}
+	if !authority.expiry.After(authority.now) {
+		return claimReceiptAuthority{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	if found {
+		authority.receipt = &prior
+	}
+	return authority, nil
+}
+
 // Check for committed evidence in the authorization round trip. A miss still
 // takes the project lock and rechecks in a fresh statement before issuing work.
 func (p *taskStore) runKeyedClaim(ctx context.Context, cmd storage.TaskClaimCommand, wrapTx func(pgx.Tx) pgx.Tx) (*storage.TaskLease, error) {
 	digest := credentialDigest(cmd.Credential)
 	kind := claimCommandKind(cmd)
-	var agent string
-	var expiry, now time.Time
-	var found bool
-	var prior claimReceipt
+	var authorized claimReceiptAuthority
 	var authority pgx.Batch
 	authority.BeginTx(pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	authority.Queue(claimActorReceiptSQL, cmd.Tenant, digest, cmd.Project, kind, cmd.RequestID).QueryRow(func(row pgx.Row) error {
 		var err error
-		agent, expiry, _, err = scanClaimActor(ctx, cmd.Project, row, &now, &found, &prior.Fingerprint,
-			&prior.CredentialFingerprint, &prior.Body, &prior.imported)
-		if err == nil && !expiry.After(now) {
-			err = claimFault("UNAUTHORIZED", "An active Agent credential is required.")
-		}
+		authorized, err = scanClaimReceiptAuthority(ctx, cmd.Project, row)
 		return err
 	})
 
@@ -96,14 +123,14 @@ func (p *taskStore) runKeyedClaim(ctx context.Context, cmd storage.TaskClaimComm
 		if err != nil {
 			return nil, err
 		}
-		key := storage.CommandKey{Project: cmd.Project, Principal: agent, Kind: kind, RequestID: cmd.RequestID}
+		key := storage.CommandKey{Project: cmd.Project, Principal: authorized.agent, Kind: kind, RequestID: cmd.RequestID}
 		fingerprint := credentialDigest(string(query))
 		var receipt pgx.Batch
 		var lease *storage.TaskLease
-		if found {
-			lease, err = replayClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, now, prior)
+		if authorized.receipt != nil {
+			lease, err = replayClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, authorized.now, *authorized.receipt)
 		} else {
-			lease, err = resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, expiry, false, false, &receipt)
+			lease, err = resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, authorized.expiry, false, false, &receipt)
 		}
 		if err != nil {
 			return nil, taskStatementError(err)

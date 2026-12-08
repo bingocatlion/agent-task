@@ -92,6 +92,49 @@ func verifyClaimReceiptBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a,
 		t.Fatalf("keyed point claim used %d database operations, expected three including begin and commit", queries)
 	}
 	t.Log("Waiting claim observed the committed receipt after the project lock and published one lease, event and receipt in three driver operations")
+
+	t.Run("lost commit reply recovers while the project is locked", func(t *testing.T) {
+		input.TaskID, input.RequestID = "claim-after-lost-reply", "claim-after-lost-reply"
+		if _, err := db.Exec(ctx, `INSERT INTO mantis.tasks(tenant_id,project_id,id,change_key,spec_key,title,fingerprint,source,position,status)
+			VALUES ($1,$2,$3,'claim-batch','3','Claim reply lost','fixture','manual',11,'todo')`, key.Tenant, key.Project, input.TaskID); err != nil {
+			t.Fatal(err)
+		}
+		tracer.count.Store(0)
+		var lock pgx.Tx
+		var lockErr error
+		defer func() {
+			if lock != nil {
+				_ = lock.Rollback(context.Background())
+			}
+		}()
+		lease, err := traced.claimOn(ctx, input, func(tx pgx.Tx) pgx.Tx {
+			return taskCommitReplyLoss{Tx: tx, afterCommit: func() {
+				lock, lockErr = db.Begin(ctx)
+				if lockErr == nil {
+					_, _, lockErr = lockTaskProject(ctx, lock, key)
+				}
+			}}
+		})
+		if lock == nil || lockErr != nil {
+			t.Fatalf("could not hold the project lock after commit: %v", lockErr)
+		}
+		if err != nil || lease == nil || lease.TaskID != input.TaskID || lease.Attempt != 1 {
+			t.Fatalf("commit reply loss did not recover the original lease: %+v (%v)", lease, err)
+		}
+		if calls := tracer.count.Load(); calls != 7 {
+			t.Fatalf("claim and recovery used %d driver operations, want three for the write and four for recovery", calls)
+		}
+		replay, err := b.TaskClaims().Claim(ctx, input)
+		if err != nil || replay == nil || replay.Token != lease.Token || replay.LeaseGeneration != lease.LeaseGeneration {
+			t.Fatalf("the other pool did not read back the same lease: %+v (%v)", replay, err)
+		}
+		var events int
+		if err := lock.QueryRow(ctx, `SELECT count(*) FROM mantis.project_events
+			WHERE tenant_id=$1 AND project_id=$2 AND task_id=$3 AND kind='task_claimed'`,
+			key.Tenant, key.Project, input.TaskID).Scan(&events); err != nil || events != 1 {
+			t.Fatalf("expected one committed claim event, got %d: %v", events, err)
+		}
+	})
 }
 
 func verifyKeyedPointClaimExpiry(t *testing.T, ctx context.Context, db *pgx.Conn, a, b *Schema, key storage.ProjectKey) {

@@ -56,15 +56,16 @@ func authorizedRuntimeReader(ctx context.Context, tx pgx.Tx, key storage.Project
 
 func lockRuntimeReadProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, expires time.Time) (int64, time.Time, error) {
 	var cursor int64
-	err := tx.QueryRow(ctx, `SELECT event_cursor FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR SHARE`, key.Tenant, key.Project).Scan(&cursor)
+	var now time.Time
+	// Read the wall clock only after the materialized CTE has locked the project.
+	const query = `WITH runtime_read_project AS MATERIALIZED (
+		SELECT event_cursor FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR SHARE
+	) SELECT event_cursor,clock_timestamp() FROM runtime_read_project`
+	err := tx.QueryRow(ctx, query, key.Tenant, key.Project).Scan(&cursor, &now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, time.Time{}, claimFault("NOT_FOUND", "Project not found.")
 	}
 	if err != nil {
-		return 0, time.Time{}, err
-	}
-	var now time.Time
-	if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
 		return 0, time.Time{}, err
 	}
 	if !expires.After(now) {

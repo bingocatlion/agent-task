@@ -81,6 +81,57 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		}
 	})
 
+	t.Run("rule rendering reads the project and expiry clock together", func(t *testing.T) {
+		before := tracer.count.Load()
+		view, err := traced.ReadRuntimeRuleRendering(ctx, key, bearer, "", "revocation-race-task", "codex")
+		if err != nil || view.Variables.Project != key.Project {
+			t.Fatalf("could not render the authorized rules: %+v (%v)", view.Variables, err)
+		}
+		if operations := tracer.count.Load() - before; operations != 11 {
+			t.Fatalf("rule rendering dispatched %d driver operations, want 11", operations)
+		}
+	})
+
+	t.Run("rule rendering checks expiry after waiting for the project", func(t *testing.T) {
+		// given
+		var expires time.Time
+		if err := db.QueryRow(ctx, `UPDATE mantis.agent_tokens SET expires_at=clock_timestamp()+interval '2 seconds'
+			WHERE tenant_id=$1 AND token_hash=$2 RETURNING expires_at`, key.Tenant, credentialDigest(bearer)).Scan(&expires); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := db.Exec(ctx, `UPDATE mantis.agent_tokens SET expires_at=clock_timestamp()+interval '1 hour'
+				WHERE tenant_id=$1 AND token_hash=$2`, key.Tenant, credentialDigest(bearer)); err != nil {
+				t.Error(err)
+			}
+		})
+		writer, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = writer.Rollback(context.Background()) }()
+		if _, _, err := lockTaskProject(ctx, writer, key); err != nil {
+			t.Fatal(err)
+		}
+
+		// when
+		pending := make(chan error, 1)
+		go func() {
+			_, err := traced.ReadRuntimeRuleRendering(ctx, key, bearer, "", "revocation-race-task", "codex")
+			pending <- err
+		}()
+		waitForPostgresLock(t, ctx, a.pool, "WITH runtime_read_project%")
+		if _, err := writer.Exec(ctx, "SELECT pg_sleep(GREATEST(EXTRACT(EPOCH FROM $1::timestamptz-clock_timestamp()),0))", expires); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		// then
+		assertPostgresReviewFault(t, <-pending, "UNAUTHORIZED")
+	})
+
 	t.Run("task detail honors exact task and channel permissions", func(t *testing.T) {
 		issued, err := a.IssueRuntimeCredential(ctx, storage.RuntimeCredentialChange{
 			Tenant: key.Tenant, Project: key.Project, AgentID: agent, OwnerCredential: owner,

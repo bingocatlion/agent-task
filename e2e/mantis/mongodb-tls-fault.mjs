@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import { spawn, execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { connect, createServer } from 'node:net'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
+import { connect as connectTLS } from 'node:tls'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { verifyMongoChecklist } from './mongo-checklist.mjs'
@@ -4305,12 +4306,13 @@ fixture: try {
       lines.close()
     }
   }
-  function canConnect(port) {
+  const trustedCA = readFileSync(ca)
+  function canConnectWithTLS(port) {
     return new Promise(resolve => {
-      const socket = connect({port, host: '127.0.0.1'})
+      const socket = connectTLS({port, host: '127.0.0.1', ca: trustedCA, rejectUnauthorized: true})
       socket.setTimeout(500, () => { socket.destroy(); resolve(false) })
       socket.once('error', () => resolve(false))
-      socket.once('connect', () => { socket.end(); resolve(true) })
+      socket.once('secureConnect', () => { socket.end(); resolve(true) })
     })
   }
   function startMember(id, mongod = embedded) {
@@ -4326,13 +4328,13 @@ fixture: try {
   const members = ports.map((_, id) => startMember(id, mixedLegacyMongo ? resolve(mixedLegacyMongo) : embedded))
   let ready = false
   for (let attempt = 0; attempt < 50; attempt++) {
-    if ((await Promise.all(ports.map(canConnect))).every(Boolean)) {
+    if ((await Promise.all(ports.map(canConnectWithTLS))).every(Boolean)) {
       ready = true
       break
     }
     await delay(200)
   }
-  assert.ok(ready, 'native MongoDB did not listen on loopback')
+  assert.ok(ready, 'native MongoDB did not complete a verified TLS handshake on loopback')
   const anonymousURI = env.MANTIS_MONGODB_URI
   const execProbe = uri => spawnSync(binary, ['db-probe', '-driver', 'mongodb'], {
     env: {...env, MANTIS_MONGODB_URI: uri}, encoding: 'utf8', timeout: 15_000,

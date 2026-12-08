@@ -22,9 +22,10 @@ type PushTrialRequest struct {
 }
 
 type PushTrialReceipt struct {
-	Outcome string          `json:"outcome"`
-	Detail  string          `json:"detail,omitempty"`
-	Target  *domain.BotChat `json:"target,omitempty"`
+	Outcome      string          `json:"outcome"`
+	Detail       string          `json:"detail,omitempty"`
+	ProviderCode int             `json:"providerCode,omitempty"`
+	Target       *domain.BotChat `json:"target,omitempty"`
 }
 
 // ReservePushTrial gives only the first committed request a provider call.
@@ -69,21 +70,37 @@ func isOriginalPushTrial(item domain.NotificationDelivery) bool {
 func (r *NotificationsRepo) FinishUnverifiedPushTrial(ctx context.Context, item domain.NotificationDelivery,
 	status, outcome, detail string,
 ) error {
+	_, err := r.FinishPushTrial(ctx, item, status, PushTrialReceipt{Outcome: outcome, Detail: detail})
+	return err
+}
+
+// FinishPushTrial settles the original claim with its replayable HTTP result.
+func (r *NotificationsRepo) FinishPushTrial(ctx context.Context, item domain.NotificationDelivery,
+	status string, receipt PushTrialReceipt,
+) (PushTrialReceipt, error) {
 	if !isOriginalPushTrial(item) {
-		return ErrNotificationTrialSuperseded
+		return PushTrialReceipt{}, ErrNotificationTrialSuperseded
 	}
-	updates := notificationPushUpdates(NotificationPushResult{Status: status, Detail: detail, Next: time.Now().UTC()}, time.Time{})
-	updates["trial_receipt"] = string(mustJSON(PushTrialReceipt{Outcome: outcome, Detail: truncateBotDetail(detail)}))
-	result := r.DB.WithContext(ctx).Model(&domain.NotificationDelivery{}).
+	db := r.DB.WithContext(ctx)
+	nowUS, err := r.dbNowUS(db)
+	if err != nil {
+		return PushTrialReceipt{}, err
+	}
+	now := time.UnixMicro(nowUS).UTC()
+	receipt.Detail = truncateBotDetail(receipt.Detail)
+	updates := notificationPushUpdates(NotificationPushResult{Status: status, Detail: receipt.Detail, Next: now}, now)
+	updates["trial_receipt"] = string(mustJSON(receipt))
+	result := db.Model(&domain.NotificationDelivery{}).
 		Where("id = ? AND source_type = ? AND status = ? AND lease_token = ? AND delivery_generation = ?",
-			item.ID, domain.NotificationSourcePushTrial, "sending", item.LeaseToken, item.DeliveryGeneration).Updates(updates)
+			item.ID, domain.NotificationSourcePushTrial, "sending", item.LeaseToken, item.DeliveryGeneration).
+		Where("send_key = ? AND send_started_at_us = ?", item.SendKey, item.SendStartedAtUS).Updates(updates)
 	if result.Error != nil {
-		return result.Error
+		return PushTrialReceipt{}, result.Error
 	}
 	if result.RowsAffected != 1 {
-		return ErrNotificationTrialSuperseded
+		return PushTrialReceipt{}, ErrNotificationTrialSuperseded
 	}
-	return nil
+	return receipt, nil
 }
 
 // RecordVerifiedPushTrial settles the exact provider attempt and verifies

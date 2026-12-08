@@ -485,7 +485,6 @@ function bindBotEditor(host){
 const botTrialRequests=new Map();
 async function botSendTrial(bot,projectId){
  const path=`/api/notification-bots/${encodeURIComponent(bot.id)}/test`;
- if(botChannel(bot)==='wecom')return api(path,{method:'POST'});
  const key=JSON.stringify([projectId,bot.id,bot.configVersion,bot.target?.id]);
  const requestId=botTrialRequests.get(key)||botNewKey();
  botTrialRequests.set(key,requestId);

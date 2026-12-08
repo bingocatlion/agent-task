@@ -578,11 +578,22 @@ func (h *notificationHandlers) test(c *gin.Context) {
 		}
 		return
 	}
+	content := "### 平台通知测试\n机器人：" + bot.Name + "\n这是一条测试通知，不代表实际任务状态。"
 	if request.RequestID != "" {
-		c.JSON(400, gin.H{"error": "此试发请求 ID 适用于飞书和钉钉", "code": "trial_request_unsupported"})
+		receipt, err := h.service.SendWeComTrial(c.Request.Context(), bot, content, request)
+		if respondPushTrialReconciliation(c, err) {
+			return
+		}
+		switch {
+		case err != nil:
+			c.JSON(503, gin.H{"error": "试发结果待核对，请使用原请求 ID 重试", "code": "COMMIT_UNKNOWN"})
+		case receipt.Target != nil:
+			c.JSON(200, gin.H{"success": true, "targetName": receipt.Target.Name})
+		default:
+			c.JSON(502, gin.H{"error": receipt.Detail, "code": "push_trial_failed", "outcome": receipt.Outcome, "providerCode": receipt.ProviderCode})
+		}
 		return
 	}
-	content := "### 平台通知测试\n机器人：" + bot.Name + "\n这是一条测试通知，不代表实际任务状态。"
 	item, err := h.repo.CreateImmediateNotificationDelivery(domain.NotificationDelivery{
 		ID: "test-" + randomID(), ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test",
 		TargetID: bot.Target.ID, TargetName: bot.Target.Name, Content: content,

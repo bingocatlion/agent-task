@@ -24,10 +24,14 @@ var (
 	hubNoticeCoordinate           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 )
 
-// lockHubNoticeTarget orders the send intent against changes to the bot configuration.
-func (r *NotificationsRepo) lockHubNoticeTarget(tx *gorm.DB, item domain.NotificationDelivery) error {
+// lockNotificationTarget orders the send intent against changes to the bot configuration.
+func (r *NotificationsRepo) lockNotificationTarget(tx *gorm.DB, item domain.NotificationDelivery, expectedVersion *int64) error {
 	var current notificationBotRow
-	err := r.locking(tx).First(&current, "id = ? AND project_id = ?", item.BotID, item.ProjectID).Error
+	query := r.locking(tx).Where("id = ? AND project_id = ?", item.BotID, item.ProjectID)
+	if expectedVersion != nil {
+		query = query.Where("config_version = ?", *expectedVersion)
+	}
+	err := query.First(&current).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrHubNoticeTarget
 	}

@@ -76,10 +76,21 @@ func (r *NotificationsRepo) MarkBotPushTargetVerified(bot domain.NotificationBot
 // once per generation. It returns the updated row and how long ago (database
 // clock) the generation started; resumed is true when an earlier attempt of
 // this generation may already have reached the platform.
-func (r *NotificationsRepo) BeginNotificationPush(item domain.NotificationDelivery) (out domain.NotificationDelivery, elapsedUS int64, resumed bool, err error) {
+func (r *NotificationsRepo) BeginNotificationPush(item domain.NotificationDelivery) (domain.NotificationDelivery, int64, bool, error) {
+	return r.beginNotificationPush(item, nil)
+}
+
+func (r *NotificationsRepo) BeginWeComTrial(item domain.NotificationDelivery, expectedVersion int64) (domain.NotificationDelivery, int64, bool, error) {
+	if !isOriginalPushTrial(item) {
+		return domain.NotificationDelivery{}, 0, false, ErrNotificationTrialSuperseded
+	}
+	return r.beginNotificationPush(item, &expectedVersion)
+}
+
+func (r *NotificationsRepo) beginNotificationPush(item domain.NotificationDelivery, expectedVersion *int64) (out domain.NotificationDelivery, elapsedUS int64, resumed bool, err error) {
 	err = r.DB.Transaction(func(tx *gorm.DB) error {
-		if item.SourceType == domain.NotificationSourceHub {
-			if err := r.lockHubNoticeTarget(tx, item); err != nil {
+		if item.SourceType == domain.NotificationSourceHub || expectedVersion != nil {
+			if err := r.lockNotificationTarget(tx, item, expectedVersion); err != nil {
 				return err
 			}
 		}

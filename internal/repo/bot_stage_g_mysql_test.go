@@ -112,6 +112,40 @@ func TestMySQLPushTrialReservation(t *testing.T) {
 	}
 }
 
+func TestMySQLWeComTrialReceipt(t *testing.T) {
+	s := openBotMySQL(t)
+	bot := domain.NotificationBot{ID: "wecom-trial-" + randomHex(12), ProjectID: "wecom-project",
+		BotID: "wecom-app", Channel: domain.BotChannelWeCom, Enabled: true,
+		Target: &domain.BotChat{ID: "wecom-target", Type: "group", Name: "fixture target"}}
+	var err error
+	bot, err = s.SaveNotificationBotChecked(bot, "fixture-secret", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := domain.NotificationDelivery{BotID: bot.ID, ProjectID: bot.ProjectID, EventType: "test",
+		TargetID: bot.Target.ID, TargetType: bot.Target.Type, Status: "sending", LeaseToken: "trial-lease"}
+	request := PushTrialRequest{RequestID: "wecom-once", Action: "test", ActorID: 42}
+	item, owned, err := s.ReservePushTrial(t.Context(), input, bot, domain.BotUserBinding{}, request)
+	if err != nil || !owned {
+		t.Fatalf("reserve WeCom trial: %t %v", owned, err)
+	}
+	if _, _, _, err := s.BeginWeComTrial(item, bot.ConfigVersion+1); !errors.Is(err, ErrHubNoticeTarget) {
+		t.Fatalf("wrong bot version: %v", err)
+	}
+	intent, _, resumed, err := s.BeginWeComTrial(item, bot.ConfigVersion)
+	if err != nil || resumed || intent.SendStartedAtUS == 0 {
+		t.Fatalf("WeCom send intent: %t %d %v", resumed, intent.SendStartedAtUS, err)
+	}
+	if _, err := s.FinishPushTrial(t.Context(), intent, "sent", PushTrialReceipt{Outcome: "delivered", Target: bot.Target}); err != nil {
+		t.Fatal(err)
+	}
+	input.LeaseToken = "replay-lease"
+	replay, owned, err := s.ReservePushTrial(t.Context(), input, bot, domain.BotUserBinding{}, request)
+	if err != nil || owned || replay.ID != item.ID || replay.Status != "sent" || replay.SentAt == nil || replay.TrialReceipt == "" {
+		t.Fatalf("replay WeCom trial: %t %q %v", owned, replay.Status, err)
+	}
+}
+
 func TestMySQLPushTrialSettlement(t *testing.T) {
 	s := openBotMySQL(t)
 	suffix := fmt.Sprint(time.Now().UnixNano())

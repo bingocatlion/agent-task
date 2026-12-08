@@ -4391,7 +4391,7 @@ paths:
   /api/notification-bots/{id}/test:
     post:
       summary: Send a test notification to the saved target
-      description: For Feishu and DingTalk a new request sends a trial and refreshes target verification. Reuse `requestId` after an interrupted HTTP response to retrieve the original result. WeCom uses the existing unkeyed request.
+      description: A new request sends a trial. Feishu and DingTalk also refresh target verification. Reuse `requestId` after an interrupted HTTP response to retrieve the original result for any channel.
       operationId: testNotificationBot
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
@@ -4402,7 +4402,9 @@ paths:
         "409":
           description: "`push_target_unavailable`, `trial_pending` or `CONFLICT`"
         "502":
-          description: "`push_trial_failed`"
+          description: "`push_trial_failed` for a keyed trial; WeCom also returns `providerCode` and `outcome`"
+        "503":
+          description: "The keyed WeCom trial result is uncertain. Repeat the request with the same ID."
   /api/notification-deliveries:
     get:
       summary: List notification deliveries of a project

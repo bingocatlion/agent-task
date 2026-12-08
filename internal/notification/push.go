@@ -149,7 +149,11 @@ func (s *Service) VerifyPushTargetForRequest(ctx context.Context, bot domain.Not
 			res.Outcome = botinteraction.Unknown
 			finish.Status = "send_unknown"
 		}
-		err = s.Store.FinishUnverifiedPushTrial(finishCtx, begun, finish.Status, string(res.Outcome), res.SafeDetail)
+		var receipt repo.PushTrialReceipt
+		receipt, err = s.Store.FinishPushTrial(finishCtx, begun, finish.Status, repo.PushTrialReceipt{
+			Outcome: string(res.Outcome), Detail: res.SafeDetail,
+		})
+		res.SafeDetail = receipt.Detail
 	} else {
 		err = s.Store.FinishNotificationPush(item, finish)
 	}
@@ -160,16 +164,8 @@ func (s *Service) VerifyPushTargetForRequest(ctx context.Context, bot domain.Not
 }
 
 func replayPushTrial(item domain.NotificationDelivery) (domain.BotChat, error) {
-	if item.TrialReceipt == "" {
-		if item.Status == "sending" && item.DeliveryGeneration == 1 {
-			return domain.BotChat{}, ErrPushTrialPending
-		}
-		return domain.BotChat{}, &PushTargetError{Result: botinteraction.SendResult{
-			Outcome: botinteraction.Unknown, SafeDetail: "原试发结果待核对",
-		}}
-	}
-	var receipt repo.PushTrialReceipt
-	if err := json.Unmarshal([]byte(item.TrialReceipt), &receipt); err != nil {
+	receipt, err := readPushTrialReceipt(item)
+	if err != nil {
 		return domain.BotChat{}, err
 	}
 	switch receipt.Outcome {
@@ -185,6 +181,18 @@ func replayPushTrial(item domain.NotificationDelivery) (domain.BotChat, error) {
 			Outcome: botinteraction.SendOutcome(receipt.Outcome), SafeDetail: receipt.Detail,
 		}}
 	}
+}
+
+func readPushTrialReceipt(item domain.NotificationDelivery) (repo.PushTrialReceipt, error) {
+	if item.TrialReceipt == "" {
+		if item.Status == "sending" && item.DeliveryGeneration == 1 {
+			return repo.PushTrialReceipt{}, ErrPushTrialPending
+		}
+		return repo.PushTrialReceipt{Outcome: string(botinteraction.Unknown), Detail: "原试发结果待核对"}, nil
+	}
+	var receipt repo.PushTrialReceipt
+	err := json.Unmarshal([]byte(item.TrialReceipt), &receipt)
+	return receipt, err
 }
 
 // processPush sends one claimed Feishu/DingTalk delivery.

@@ -230,6 +230,7 @@ type cvBNotificationProviderRound2 struct {
 	sessions []domain.BotChat
 	err      error
 	sendErr  error
+	sent     int
 }
 
 func (p *cvBNotificationProviderRound2) Sessions(context.Context, string, string) ([]domain.BotChat, error) {
@@ -237,6 +238,7 @@ func (p *cvBNotificationProviderRound2) Sessions(context.Context, string, string
 }
 
 func (p *cvBNotificationProviderRound2) Send(context.Context, string, string, string, string) error {
+	p.sent++
 	return p.sendErr
 }
 
@@ -282,6 +284,32 @@ func TestNotificationSessionsTargetAndSend(t *testing.T) {
 	}
 	if rec := request(http.MethodPost, "/bots/"+bot.ID+"/test", nil); rec.Code != http.StatusOK {
 		t.Fatalf("test send = %d: %s", rec.Code, rec.Body.String())
+	}
+	keyed := "/bots/" + bot.ID + "/test?requestId=lost-wecom-trial"
+	before := provider.sent
+	first := request(http.MethodPost, keyed, nil)
+	replay := request(http.MethodPost, keyed, nil)
+	if first.Code != 200 || replay.Code != 200 || first.Body.String() != replay.Body.String() || provider.sent != before+1 {
+		t.Fatalf("trial replay = %d %s, %d %s, provider calls = %d", first.Code, first.Body, replay.Code, replay.Body, provider.sent-before)
+	}
+	for _, outcome := range []struct {
+		requestID string
+		failure   error
+		want      string
+	}{
+		{"rejection", &notification.ProviderError{Code: 850003, Message: "expired"}, `"providerCode":850003`},
+		{"lost-provider-response", context.DeadlineExceeded, `"outcome":"unknown"`},
+	} {
+		provider.sendErr = outcome.failure
+		before := provider.sent
+		path := "/bots/" + bot.ID + "/test?requestId=" + outcome.requestID
+		first := request(http.MethodPost, path, nil)
+		provider.sendErr = nil
+		replay := request(http.MethodPost, path, nil)
+		if first.Code != 502 || replay.Code != 502 || !strings.Contains(first.Body.String(), outcome.want) ||
+			first.Body.String() != replay.Body.String() || provider.sent != before+1 {
+			t.Fatalf("trial %s = %d %s, replay %d %s, provider calls = %d", outcome.requestID, first.Code, first.Body, replay.Code, replay.Body, provider.sent-before)
+		}
 	}
 	provider.sendErr = &notification.ProviderError{Code: 850003, Message: "expired"}
 	if rec := request(http.MethodPost, "/bots/"+bot.ID+"/test", nil); rec.Code != http.StatusBadGateway {

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -554,8 +555,14 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 			len(again.Notes) != 1 || again.Notes[0].ID != detail.Notes[0].ID {
 			t.Fatalf("repeat heartbeat did not keep the renewal and progress throttle: %+v (%v)", again, err)
 		}
+		reloaded, err := traced.ReadRuntimeClaimTask(ctx, input.TaskAccess)
+		if err != nil || !reflect.DeepEqual(reloaded, again) {
+			t.Fatalf("claim projection lost task details, notes, dependencies, or checkpoint: %+v (%v)", reloaded, err)
+		}
 		exec(`UPDATE mantis.agent_tokens SET independent=true,permission_policy=$1
 			WHERE tenant_id='team' AND token_id='detail-agent'`, `[{"resource":"task","resource_id":"detail-task","action":"heartbeat","channel":"both"}]`)
+		_, err = traced.ReadRuntimeClaimTask(ctx, input.TaskAccess)
+		assertPostgresReviewFault(t, err, "FORBIDDEN")
 		denied, err := traced.HeartbeatTaskDetail(ctx, input)
 		var fault *storage.TaskClaimError
 		if !errors.As(err, &fault) || fault.Code != "FORBIDDEN" || denied.ID != "" {

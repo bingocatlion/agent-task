@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -83,6 +84,24 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 			}
 			if calls := tracer.count.Load() - before; calls != 4 {
 				t.Fatalf("task detail dispatched %d driver operations, expected begin, authorization, read, and commit", calls)
+			}
+		}
+	})
+
+	t.Run("claim detail checks authorization and reads its snapshot in one statement", func(t *testing.T) {
+		for _, token := range []string{bearer, owner} {
+			access := storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: token}
+			expected, err := traced.ReadRuntimeTask(ctx, access)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := tracer.count.Load()
+			actual, err := traced.ReadRuntimeClaimTask(ctx, access)
+			if err != nil || !reflect.DeepEqual(actual, expected) {
+				t.Fatalf("claim projection changed (%+v, %v)", actual, err)
+			}
+			if operations := tracer.count.Load() - before; operations != 1 {
+				t.Errorf("claim detail dispatched %d driver operations, want one", operations)
 			}
 		}
 	})
@@ -242,7 +261,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		}
 		pending := make(chan error, 1)
 		go func() {
-			_, err := traced.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
+			_, err := traced.ReadRuntimeClaimTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
 			pending <- err
 		}()
 		waitForPostgresLock(t, ctx, a.pool, "WITH task_read_credential%")
@@ -279,7 +298,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 
 	read := make(chan error, 1)
 	go func() {
-		_, err := b.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
+		_, err := b.ReadRuntimeClaimTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
 		read <- err
 	}()
 	waitForPostgresLock(t, ctx, a.pool, "WITH task_read_credential%")

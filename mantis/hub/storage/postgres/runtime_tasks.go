@@ -107,20 +107,28 @@ func (s *Schema) ReadRuntimeTask(ctx context.Context, in storage.TaskAccess) (st
 
 // The credential and grant are locked in order in the repeatable-read
 // snapshot. Check the clock after waiting for both locks.
-const projectSnapshotAuthorizationSQL = `WITH task_read_credential(id,expires_at,channel,project_id,permission_policy,name,is_owner) AS MATERIALIZED (
+const projectSnapshotCredentialSQL = `WITH task_read_credential(id,expires_at,channel,project_id,permission_policy,name,is_owner) AS MATERIALIZED (
 	SELECT ` + lockedAgentCredentialColumns + `,a.name,EXISTS (
 		SELECT 1 FROM mantis.runtime_owners o
 		WHERE (o.tenant_id,o.agent_id,o.token_id)=(t.tenant_id,t.agent_id,t.token_id)
-	)` + lockedAgentCredentialSource + `
+	)` + lockedAgentCredentialPrefix
+
+const projectSnapshotReaderSQL = lockedAgentCredentialSuffix + `
 ), reader AS MATERIALIZED (
 	SELECT c.*,g.scope,g.reviewer FROM task_read_credential c LEFT JOIN LATERAL (
 		SELECT g.scope,g.reviewer FROM mantis.project_grants g
 		WHERE g.tenant_id=$1 AND g.project_id=c.project_id AND g.agent_id=c.id
 			AND g.enabled AND NOT g.is_owner AND NOT c.is_owner FOR SHARE OF g
 	) g ON true
-)
-SELECT id,name,project_id,channel,permission_policy,is_owner,COALESCE(scope,''),COALESCE(reviewer,false),
-	expires_at,expires_at>clock_timestamp() FROM reader`
+), authorized AS MATERIALIZED (
+	SELECT *,expires_at>clock_timestamp() AS active FROM reader
+)`
+
+const projectSnapshotActorColumns = `id,name,project_id,channel,permission_policy,is_owner,
+	COALESCE(scope,''),COALESCE(reviewer,false),expires_at,active`
+
+const projectSnapshotAuthorizationSQL = projectSnapshotCredentialSQL + `$2` + projectSnapshotReaderSQL +
+	` SELECT ` + projectSnapshotActorColumns + ` FROM authorized`
 
 func authorizeProjectSnapshot(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) error {
 	_, _, err := projectSnapshotActor(ctx, tx, key, token)
@@ -128,13 +136,16 @@ func authorizeProjectSnapshot(ctx context.Context, tx pgx.Tx, key storage.Projec
 }
 
 func projectSnapshotActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) (storage.RuntimeActor, time.Time, error) {
+	return scanProjectSnapshotActor(ctx, key, tx.QueryRow(ctx, projectSnapshotAuthorizationSQL, key.Tenant, credentialDigest(token)))
+}
+
+func scanProjectSnapshotActor(ctx context.Context, key storage.ProjectKey, row pgx.Row, extra ...any) (storage.RuntimeActor, time.Time, error) {
 	var actor storage.RuntimeActor
 	var channel string
 	var expires time.Time
 	var active bool
-	err := tx.QueryRow(ctx, projectSnapshotAuthorizationSQL, key.Tenant, credentialDigest(token)).
-		Scan(&actor.ID, &actor.Name, &actor.Project, &channel, &actor.CredentialPolicy, &actor.Owner,
-			&actor.Scope, &actor.Reviewer, &expires, &active)
+	err := row.Scan(append([]any{&actor.ID, &actor.Name, &actor.Project, &channel, &actor.CredentialPolicy, &actor.Owner,
+		&actor.Scope, &actor.Reviewer, &expires, &active}, extra...)...)
 	if err := checkLockedAgentCredential(ctx, err, channel, actor.CredentialPolicy, actor.Project, false); err != nil {
 		return storage.RuntimeActor{}, time.Time{}, err
 	}
@@ -185,6 +196,10 @@ func scanRuntimeTaskDetail(row pgx.Row) (storage.RuntimeTask, error) {
 	if err != nil {
 		return out, err
 	}
+	return hydrateRuntimeTaskDetail(out, author, payload, saved)
+}
+
+func hydrateRuntimeTaskDetail(out storage.RuntimeTask, author *string, payload []byte, saved *time.Time) (storage.RuntimeTask, error) {
 	if author != nil {
 		out.Checkpoint = &storage.TaskCheckpoint{Author: *author, SavedAt: saved.UTC()}
 		if err := json.Unmarshal(payload, &out.Checkpoint.Snapshot); err != nil {

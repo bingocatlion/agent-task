@@ -577,6 +577,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - PostgreSQL 指定领单提交后，授权和详情回读从 4 次驱动操作减到 1 次。真实双机两组整体写入 p95 下降，读写门槛仍待通过。见 [领单详情单语句复验](acceptance.md#postgresql-领单详情单语句复验)。
   - PostgreSQL 续租后规则读取再减少 3 次驱动操作。固定延迟下两组续租 p95 均改善，真双机结果仍有波动。见 [续租规则授权往返复验](acceptance.md#postgresql-续租规则授权往返复验)。
   - PostgreSQL 直连双机复验完成 1,280 笔写入，写入 p95 547.1 ms、远端首屏 p95 846 ms，继续追踪容量。见 [双机接力与压缩后容量复验](acceptance.md#双机接力与压缩后容量复验)。
   - Chromium 实测正常任务列表刷新使用 gzip，PostgreSQL 与 SQLite 的传输正文分别减少 83.7% 和 83.2%。见 [看板正常刷新压缩](acceptance.md#看板正常刷新压缩复验)。

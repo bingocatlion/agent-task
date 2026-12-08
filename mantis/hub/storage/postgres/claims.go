@@ -290,11 +290,14 @@ func scanClaimActor(ctx context.Context, expectedProject string, row pgx.Row, ex
 
 const lockedAgentCredentialColumns = `a.id,t.expires_at,t.channel,COALESCE(t.project_id,a.home_project,''),t.permission_policy`
 
-const lockedAgentCredentialSource = ` FROM mantis.agent_tokens t
+const lockedAgentCredentialPrefix = ` FROM mantis.agent_tokens t
 		JOIN mantis.agents a ON a.tenant_id=t.tenant_id AND a.id=t.agent_id
-		WHERE t.tenant_id=$1 AND t.token_hash=$2 AND t.revoked_at IS NULL AND a.disabled_at IS NULL
-			AND t.expires_at>clock_timestamp()
-		FOR SHARE OF t,a`
+		WHERE t.tenant_id=$1 AND t.token_hash=`
+
+const lockedAgentCredentialSuffix = ` AND t.revoked_at IS NULL AND a.disabled_at IS NULL
+		AND t.expires_at>clock_timestamp() FOR SHARE OF t,a`
+
+const lockedAgentCredentialSource = lockedAgentCredentialPrefix + `$2` + lockedAgentCredentialSuffix
 
 const lockAgentCredentialSQL = `SELECT ` + lockedAgentCredentialColumns + lockedAgentCredentialSource
 

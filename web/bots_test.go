@@ -6,6 +6,38 @@ import (
 	"testing"
 )
 
+func TestBotPushTrialReusesRequestAfterDisconnect(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const requests=[];
+let sequence=0;
+const ctx={crypto:{randomUUID:()=>String(++sequence)},URLSearchParams,api(path){
+  requests.push(new URL(path,'http://localhost'));
+  if(requests.length===1)throw new Error('response disconnected');
+  return {targetName:'fixture'};
+}};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('app/bots.js','utf8'),ctx);
+(async()=>{
+  const bot={id:'bot',channel:'dingtalk',configVersion:1,target:{id:'target'}};
+  await assert.rejects(ctx.botSendTrial(bot,'project'),/disconnected/);
+  await ctx.botSendTrial(bot,'project');
+  await ctx.botSendTrial(bot,'project');
+  await ctx.botSendTrial({...bot,channel:'wecom'},'project');
+  assert.equal(requests[0].searchParams.get('requestId'),requests[1].searchParams.get('requestId'));
+  assert.notEqual(requests[1].searchParams.get('requestId'),requests[2].searchParams.get('requestId'));
+  assert.equal(requests[3].searchParams.has('requestId'),false);
+})().catch(error=>{console.error(error);process.exitCode=1});
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("trial request key: %v\n%s", err, out)
+	}
+}
+
 func TestBotDeliveryActionReusesRequestAfterDisconnect(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

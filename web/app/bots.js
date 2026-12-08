@@ -478,9 +478,25 @@ function bindBotEditor(host){
   const bot=botUI.selected;if(botUI.busy||!bot?.id)return;
   if(bot._targetChanged||botCredentialsDirty(bot)){toast('请先保存设置，再发送测试通知','warn');return}
   const id=bot.id,projectId=botUI.projectId,revision=botUI.revision;botUI.busy=true;botUI.busyAction='test';botUI.testResult='';renderBots();
-  try{const result=await api(`/api/notification-bots/${encodeURIComponent(id)}/test`,{method:'POST'});toast(`测试通知已发送到 ${result.targetName}`,'ok');if(revision===botUI.revision&&botUI.selected?.id===id){botUI.testResult=result.targetName||bot.target?.name||'';botUI.error='';botMotion('result')}try{const records=await api(`/api/notification-deliveries?projectId=${encodeURIComponent(projectId)}`,{silent:true});if(revision===botUI.revision){botUI.deliveries=records;botUI.watchCount=0;botWatchDeliveries()}}catch{}}
+  try{const result=await botSendTrial(bot,projectId);toast(`测试通知已发送到 ${result.targetName}`,'ok');if(revision===botUI.revision&&botUI.selected?.id===id){botUI.testResult=result.targetName||bot.target?.name||'';botUI.error='';botMotion('result')}try{const records=await api(`/api/notification-deliveries?projectId=${encodeURIComponent(projectId)}`,{silent:true});if(revision===botUI.revision){botUI.deliveries=records;botUI.watchCount=0;botWatchDeliveries()}}catch{}}
   catch(e){if(revision===botUI.revision)botUI.error=e.message}finally{botUI.busy=false;botUI.busyAction='';renderBots()}
  });
+}
+const botTrialRequests=new Map();
+async function botSendTrial(bot,projectId){
+ const path=`/api/notification-bots/${encodeURIComponent(bot.id)}/test`;
+ if(botChannel(bot)==='wecom')return api(path,{method:'POST'});
+ const key=JSON.stringify([projectId,bot.id,bot.configVersion,bot.target?.id]);
+ const requestId=botTrialRequests.get(key)||botNewKey();
+ botTrialRequests.set(key,requestId);
+ try{
+  const result=await api(`${path}?${new URLSearchParams({requestId})}`,{method:'POST'});
+  botTrialRequests.delete(key);
+  return result;
+ }catch(error){
+  if(['push_trial_failed','CONFLICT'].includes(error.code))botTrialRequests.delete(key);
+  throw error;
+ }
 }
 async function loadBotTenant(id){
  const revision=botUI.revision;

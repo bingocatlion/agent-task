@@ -80,6 +80,38 @@ func TestMySQLHubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked(t *test
 	}
 }
 
+func TestMySQLPushTrialReservation(t *testing.T) {
+	s := openBotMySQL(t)
+	bot := domain.NotificationBot{ID: "claim-trial-" + randomHex(12), ProjectID: "push-trial", ConfigVersion: 1}
+	binding := domain.BotUserBinding{ID: "trial-binding", UserID: 42, UpdatedAt: time.Now().UTC()}
+	request := PushTrialRequest{RequestID: "same-trial", Action: "test", ActorID: 42}
+	type claim struct {
+		id      string
+		created bool
+		err     error
+	}
+	start := make(chan struct{})
+	claims := make(chan claim, 2)
+	for _, lease := range []string{"first", "second"} {
+		go func() {
+			<-start
+			row, created, err := s.ReservePushTrial(t.Context(), domain.NotificationDelivery{
+				BotID: bot.ID, ProjectID: bot.ProjectID, EventType: "test", TargetID: "member",
+				Status: "sending", LeaseToken: lease,
+			}, bot, binding, request)
+			claims <- claim{id: row.ID, created: created, err: err}
+		}()
+	}
+	close(start)
+	a, b := <-claims, <-claims
+	if a.err != nil || b.err != nil || a.id == "" || a.id != b.id || a.created == b.created {
+		t.Fatalf("concurrent trial reservations: %+v, %+v", a, b)
+	}
+	if err := s.DB.Delete(&domain.NotificationDelivery{}, "id = ?", a.id).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMySQLPushTrialSettlement(t *testing.T) {
 	s := openBotMySQL(t)
 	suffix := fmt.Sprint(time.Now().UnixNano())

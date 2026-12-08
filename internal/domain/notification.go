@@ -174,11 +174,15 @@ type NotificationReportRequest struct {
 	Context NotificationContext
 }
 
+const NotificationSourcePushTrial = "push_trial"
+
 type NotificationDelivery struct {
-	ReportRequest string `json:"-" gorm:"type:text"`
-	ReportState   string `json:"reportState,omitempty" gorm:"size:32"`
-	ReportModel   string `json:"reportModel,omitempty" gorm:"size:191"`
-	ReportError   string `json:"reportError,omitempty" gorm:"size:255"`
+	TrialFingerprint string `json:"-" gorm:"size:64"`
+	TrialReceipt     string `json:"-" gorm:"type:text"`
+	ReportRequest    string `json:"-" gorm:"type:text"`
+	ReportState      string `json:"reportState,omitempty" gorm:"size:32"`
+	ReportModel      string `json:"reportModel,omitempty" gorm:"size:191"`
+	ReportError      string `json:"reportError,omitempty" gorm:"size:255"`
 
 	WaitingPolicy string     `json:"waitingPolicy,omitempty" gorm:"size:32;default:actionable"`
 	SourceType    string     `json:"sourceType" gorm:"size:32;default:run;index:idx_notification_source,priority:1"`

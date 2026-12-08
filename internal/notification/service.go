@@ -258,6 +258,14 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 	if err != nil || item == nil {
 		return false, err
 	}
+	if item.SourceType == domain.NotificationSourcePushTrial && item.DeliveryGeneration == 1 {
+		// Recovery may record the original trial's outcome. Sending again
+		// requires a new trial request or an explicit delivery retry.
+		if item.SendStartedAtUS > 0 {
+			return true, s.Store.FinishUnverifiedPushTrial(ctx, *item, "send_unknown", string(botinteraction.Unknown), "原试发结果待核对")
+		}
+		return true, s.Store.FinishUnverifiedPushTrial(ctx, *item, "failed", string(botinteraction.NotDelivered), "试发认领已超时")
+	}
 	finish := func(status, detail string) (bool, error) {
 		return true, s.Store.FinishNotification(*item, status, detail, now)
 	}

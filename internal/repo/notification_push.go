@@ -92,8 +92,11 @@ func (r *NotificationsRepo) BeginNotificationPush(item domain.NotificationDelive
 			return err
 		}
 		updates := map[string]any{}
-		if row.SourceType == domain.NotificationSourceHub {
+		if row.SourceType == domain.NotificationSourceHub || isOriginalPushTrial(row) {
 			if row.LeaseUntil == nil || row.LeaseUntil.UnixMicro() <= now {
+				if isOriginalPushTrial(row) {
+					return ErrNotificationTrialSuperseded
+				}
 				return ErrHubNoticeLease
 			}
 			// Reserve enough time for the provider call. Only the current,

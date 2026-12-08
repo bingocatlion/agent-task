@@ -521,6 +521,34 @@ func (h *notificationHandlers) sessions(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{"sessions": filtered, "total": len(chats), "checkedAt": time.Now().UTC()})
 }
+func (h *notificationHandlers) pushTrialRequest(c *gin.Context, action string) (repo.PushTrialRequest, bool) {
+	key, exists := c.GetQuery("requestId")
+	if !exists {
+		return repo.PushTrialRequest{}, true
+	}
+	if key == "" || len(key) > 128 || strings.TrimSpace(key) != key {
+		c.JSON(400, gin.H{"error": "requestId 无效", "code": "trial_request_invalid"})
+		return repo.PushTrialRequest{}, false
+	}
+	request := repo.PushTrialRequest{RequestID: key, Action: action}
+	if user, ok := h.requestUser(c.Request, true); ok && user != nil {
+		request.ActorID = user.ID
+	}
+	return request, true
+}
+
+func respondPushTrialReconciliation(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, repo.ErrNotificationTrialConflict):
+		c.JSON(409, gin.H{"error": err.Error(), "code": "CONFLICT"})
+	case errors.Is(err, notification.ErrPushTrialPending):
+		c.JSON(409, gin.H{"error": err.Error(), "code": "trial_pending"})
+	default:
+		return false
+	}
+	return true
+}
+
 func (h *notificationHandlers) test(c *gin.Context) {
 	bot, ok := h.find(c, true)
 	if !ok {
@@ -530,9 +558,15 @@ func (h *notificationHandlers) test(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "请先选择并保存接收会话"})
 		return
 	}
+	request, ok := h.pushTrialRequest(c, "test")
+	if !ok {
+		return
+	}
 	if bot.ChannelKind() != domain.BotChannelWeCom {
-		// The test re-runs the trial send and refreshes the verification.
-		target, err := h.service.VerifyPushTarget(c.Request.Context(), bot, bot.Target.ID)
+		target, err := h.service.VerifyPushTargetForRequest(c.Request.Context(), bot, bot.Target.ID, request)
+		if respondPushTrialReconciliation(c, err) {
+			return
+		}
 		var failed *notification.PushTargetError
 		switch {
 		case errors.As(err, &failed):
@@ -542,6 +576,10 @@ func (h *notificationHandlers) test(c *gin.Context) {
 		default:
 			c.JSON(200, gin.H{"success": true, "targetName": target.Name})
 		}
+		return
+	}
+	if request.RequestID != "" {
+		c.JSON(400, gin.H{"error": "此试发请求 ID 适用于飞书和钉钉", "code": "trial_request_unsupported"})
 		return
 	}
 	content := "### 平台通知测试\n机器人：" + bot.Name + "\n这是一条测试通知，不代表实际任务状态。"
@@ -599,7 +637,14 @@ func (h *notificationHandlers) verifyTarget(c *gin.Context) {
 	if !decode(c, &req) {
 		return
 	}
-	target, err := h.service.VerifyPushTarget(c.Request.Context(), bot, strings.TrimSpace(req.TargetID))
+	request, ok := h.pushTrialRequest(c, "verify-target")
+	if !ok {
+		return
+	}
+	target, err := h.service.VerifyPushTargetForRequest(c.Request.Context(), bot, strings.TrimSpace(req.TargetID), request)
+	if respondPushTrialReconciliation(c, err) {
+		return
+	}
 	var failed *notification.PushTargetError
 	switch {
 	case errors.As(err, &failed):

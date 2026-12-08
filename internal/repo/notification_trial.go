@@ -3,13 +3,88 @@ package repo
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"agentflow/internal/domain"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var ErrNotificationTrialSuperseded = errors.New("试发记录已由另一发送流程接管")
+var ErrNotificationTrialConflict = errors.New("该请求 ID 已用于其他试发参数")
+
+type PushTrialRequest struct {
+	ActorID   int64
+	RequestID string
+	Action    string
+}
+
+type PushTrialReceipt struct {
+	Outcome string          `json:"outcome"`
+	Detail  string          `json:"detail,omitempty"`
+	Target  *domain.BotChat `json:"target,omitempty"`
+}
+
+// ReservePushTrial gives only the first committed request a provider call.
+// Later calls read that generation's receipt, even after a manual resend.
+func (r *NotificationsRepo) ReservePushTrial(ctx context.Context, item domain.NotificationDelivery, bot domain.NotificationBot,
+	binding domain.BotUserBinding, request PushTrialRequest,
+) (domain.NotificationDelivery, bool, error) {
+	item.ID = hexSHA256(strings.Join([]string{"push-trial", bot.ProjectID, bot.ID,
+		strconv.FormatInt(request.ActorID, 10), request.RequestID}, "\x00"))
+	item.SourceType = domain.NotificationSourcePushTrial
+	item.DeliveryGeneration = 1
+	item.TrialFingerprint = hexSHA256(strings.Join([]string{request.Action, item.TargetID, binding.ID,
+		strconv.FormatInt(binding.UserID, 10), binding.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		strconv.FormatInt(bot.ConfigVersion, 10)}, "\x00"))
+	var saved domain.NotificationDelivery
+	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := r.stampImmediateNotification(tx, &item); err != nil {
+			return err
+		}
+		until := item.CreatedAt.Add(notificationClaimDuration)
+		item.LeaseUntil = &until
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&item).Error; err != nil {
+			return err
+		}
+		if err := r.locking(tx).Take(&saved, "id = ? AND source_type = ?", item.ID, item.SourceType).Error; err != nil {
+			return err
+		}
+		if saved.TrialFingerprint != item.TrialFingerprint {
+			return ErrNotificationTrialConflict
+		}
+		return nil
+	})
+	return saved, err == nil && saved.LeaseToken == item.LeaseToken, err
+}
+
+func isOriginalPushTrial(item domain.NotificationDelivery) bool {
+	return item.SourceType == domain.NotificationSourcePushTrial && item.DeliveryGeneration == 1
+}
+
+// FinishUnverifiedPushTrial records a known refusal or an uncertain send.
+// An expired test claim is settled here without another provider call.
+func (r *NotificationsRepo) FinishUnverifiedPushTrial(ctx context.Context, item domain.NotificationDelivery,
+	status, outcome, detail string,
+) error {
+	if !isOriginalPushTrial(item) {
+		return ErrNotificationTrialSuperseded
+	}
+	updates := notificationPushUpdates(NotificationPushResult{Status: status, Detail: detail, Next: time.Now().UTC()}, time.Time{})
+	updates["trial_receipt"] = string(mustJSON(PushTrialReceipt{Outcome: outcome, Detail: truncateBotDetail(detail)}))
+	result := r.DB.WithContext(ctx).Model(&domain.NotificationDelivery{}).
+		Where("id = ? AND source_type = ? AND status = ? AND lease_token = ? AND delivery_generation = ?",
+			item.ID, domain.NotificationSourcePushTrial, "sending", item.LeaseToken, item.DeliveryGeneration).Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrNotificationTrialSuperseded
+	}
+	return nil
+}
 
 // RecordVerifiedPushTrial settles the exact provider attempt and verifies
 // the same active binding together. A confirmed send is kept if the target
@@ -36,6 +111,15 @@ func (r *NotificationsRepo) RecordVerifiedPushTrial(ctx context.Context, item do
 		}
 		sentAt = time.UnixMicro(nowUS).UTC()
 		updates := notificationPushUpdates(NotificationPushResult{Status: "sent", Next: sentAt, PlatformMessageID: messageID}, sentAt)
+		if isOriginalPushTrial(item) {
+			receipt := PushTrialReceipt{Outcome: "target_changed"}
+			if !targetChanged {
+				receipt = PushTrialReceipt{Outcome: "delivered", Target: &domain.BotChat{
+					ID: item.TargetID, Name: item.TargetName, Type: item.TargetType, VerifiedAt: &sentAt,
+				}}
+			}
+			updates["trial_receipt"] = string(mustJSON(receipt))
+		}
 		result := tx.Model(&domain.NotificationDelivery{}).
 			Where("id = ? AND project_id = ? AND bot_id = ? AND event_type = ? AND target_id = ? AND target_type = ?",
 				item.ID, item.ProjectID, item.BotID, "test", item.TargetID, item.TargetType).

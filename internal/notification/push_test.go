@@ -267,6 +267,70 @@ func TestPushTrialRecordsDeliveryWithoutVerifyingReboundTarget(t *testing.T) {
 	}
 }
 
+func TestPushTrialRequestReplaysOriginalResult(t *testing.T) {
+	svc, fake, bot := pushFixture(t, domain.BotChannelDingTalk)
+	request := repo.PushTrialRequest{ActorID: 42, Action: "test", RequestID: "lost-response"}
+	first, err := svc.VerifyPushTargetForRequest(t.Context(), bot, "member-im", request)
+	if err != nil || first.VerifiedAt == nil {
+		t.Fatalf("first trial: %+v %v", first, err)
+	}
+	replay, err := svc.VerifyPushTargetForRequest(t.Context(), bot, "member-im", request)
+	if err != nil || replay.VerifiedAt == nil || !replay.VerifiedAt.Equal(*first.VerifiedAt) ||
+		first.Name != replay.Name || fake.count() != 1 {
+		t.Fatalf("replay = %+v %v, provider calls = %d", replay, err, fake.count())
+	}
+	request.Action = "verify-target"
+	if _, err := svc.VerifyPushTargetForRequest(t.Context(), bot, "member-im", request); !errors.Is(err, repo.ErrNotificationTrialConflict) {
+		t.Fatalf("changed action = %v", err)
+	}
+}
+
+func TestPushTrialRequestRecoverySettlesWithoutSending(t *testing.T) {
+	for _, started := range []bool{false, true} {
+		name, want := "unstarted", botinteraction.NotDelivered
+		if started {
+			name, want = "uncertain", botinteraction.Unknown
+		}
+		t.Run(name, func(t *testing.T) {
+			svc, fake, bot := pushFixture(t, domain.BotChannelDingTalk)
+			binding, err := svc.Store.BotPushTarget(bot, "member-im")
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := repo.PushTrialRequest{ActorID: 42, Action: "test", RequestID: "interrupted-trial"}
+			item, created, err := svc.Store.ReservePushTrial(t.Context(), domain.NotificationDelivery{
+				EventType: "test", BotID: bot.ID, ProjectID: bot.ProjectID, TargetID: "member-im",
+				TargetType: "single", Status: "sending", LeaseToken: "initial-lease",
+			}, bot, binding, request)
+			if err != nil || !created {
+				t.Fatalf("reserve trial = %t, %v", created, err)
+			}
+			if _, err := svc.VerifyPushTargetForRequest(t.Context(), bot, "member-im", request); !errors.Is(err, ErrPushTrialPending) {
+				t.Fatalf("running replay = %v", err)
+			}
+			if started {
+				if _, _, _, err := svc.Store.BeginNotificationPush(item); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := svc.Store.DB.Model(&item).Update("lease_until", time.Now().UTC().Add(-time.Hour)).Error; err != nil {
+				t.Fatal(err)
+			}
+			if processed, err := svc.ProcessOne(t.Context()); !processed || err != nil {
+				t.Fatalf("settle expired trial = %t, %v", processed, err)
+			}
+			if err := svc.Store.RetryNotification(bot.ProjectID, item.ID); err != nil {
+				t.Fatal(err)
+			}
+			_, err = svc.VerifyPushTargetForRequest(t.Context(), bot, "member-im", request)
+			var trialErr *PushTargetError
+			if !errors.As(err, &trialErr) || trialErr.Result.Outcome != want || fake.count() != 0 {
+				t.Fatalf("original replay after explicit retry = %v, provider calls = %d", err, fake.count())
+			}
+		})
+	}
+}
+
 func TestPushSendsAllSOPEventsForNotificationOnlyBot(t *testing.T) {
 	for _, channel := range []string{domain.BotChannelFeishu, domain.BotChannelDingTalk} {
 		t.Run(channel, func(t *testing.T) {

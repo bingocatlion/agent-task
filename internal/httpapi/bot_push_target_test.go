@@ -158,6 +158,13 @@ func TestPushTargetSelectionTrialSwitchAndConfirm(t *testing.T) {
 	if rec.Code != 200 || push.targets[len(push.targets)-1] != "staff-2" {
 		t.Fatalf("test = %d %s", rec.Code, rec.Body.String())
 	}
+	keyedTest := "/api/notification-bots/" + id + "/test?requestId=lost-trial-response"
+	before := len(push.targets)
+	first := cvBDirectHandlerRequest(t, f, http.MethodPost, keyedTest, nil, nh.test, map[string]string{"id": id}, true)
+	replay := cvBDirectHandlerRequest(t, f, http.MethodPost, keyedTest, nil, nh.test, map[string]string{"id": id}, true)
+	if first.Code != 200 || replay.Code != 200 || first.Body.String() != replay.Body.String() || len(push.targets) != before+1 {
+		t.Fatalf("trial replay called provider %d times: %d %s, %d %s", len(push.targets)-before, first.Code, first.Body, replay.Code, replay.Body)
+	}
 	if err := f.s.DB.Model(&domain.NotificationDelivery{}).Where("id = ?", "queued").Update("status", "cancelled").Error; err != nil {
 		t.Fatal(err)
 	}

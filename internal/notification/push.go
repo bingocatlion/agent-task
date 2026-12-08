@@ -6,6 +6,7 @@ import (
 	"agentflow/internal/repo"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"regexp"
@@ -24,6 +25,7 @@ const pushIdempotencyWindow = 55 * time.Minute
 // ErrPushTargetUnverified: the target is not a bound sender of this
 // configuration or no trial send succeeded.
 var ErrPushTargetUnverified = repo.ErrNotificationTargetUnverified
+var ErrPushTrialPending = errors.New("原试发仍在处理，请使用同一请求 ID 查询结果")
 
 type pushTargetReadError struct{ cause error }
 
@@ -77,6 +79,12 @@ func (s *Service) checkPushTarget(bot domain.NotificationBot, sender string, req
 // confirmed delivery, records target_verified_at. The trial is recorded as a
 // test delivery. Unknown outcomes do not verify the target.
 func (s *Service) VerifyPushTarget(ctx context.Context, bot domain.NotificationBot, sender string) (domain.BotChat, error) {
+	return s.VerifyPushTargetForRequest(ctx, bot, sender, repo.PushTrialRequest{})
+}
+
+func (s *Service) VerifyPushTargetForRequest(ctx context.Context, bot domain.NotificationBot, sender string,
+	request repo.PushTrialRequest,
+) (domain.BotChat, error) {
 	if !bot.Enabled {
 		return domain.BotChat{}, errors.New("机器人已停用")
 	}
@@ -98,11 +106,20 @@ func (s *Service) VerifyPushTarget(ctx context.Context, bot domain.NotificationB
 		return target, ErrPushTargetUnverified
 	}
 	content := "平台通知测试\n机器人：" + bot.Name + "\n这是一条试发消息，用于确认可以向你发送项目通知，不代表实际任务状态。"
-	item, err := s.Store.CreateImmediateNotificationDelivery(domain.NotificationDelivery{
+	item := domain.NotificationDelivery{
 		ID: "test-" + randomToken(), ProjectID: bot.ProjectID, BotID: bot.ID, EventType: "test",
 		TargetID: target.ID, TargetName: target.Name, TargetType: target.Type, Content: content,
 		Status: "sending", Attempts: 1, LeaseToken: randomToken(),
-	})
+	}
+	if request.RequestID != "" {
+		var created bool
+		item, created, err = s.Store.ReservePushTrial(ctx, item, bot, binding, request)
+		if err == nil && !created {
+			return replayPushTrial(item)
+		}
+	} else {
+		item, err = s.Store.CreateImmediateNotificationDelivery(item)
+	}
 	if err != nil {
 		return target, err
 	}
@@ -112,11 +129,10 @@ func (s *Service) VerifyPushTarget(ctx context.Context, bot domain.NotificationB
 		return target, err
 	}
 	res := s.Interactions.Push(ctx, bot, botinteraction.OutboundMessage{InteractionID: item.ID, ChatID: target.ID, ChatType: "single", Text: content, SendKey: begun.SendKey})
+	// Preserve the provider's reply even if the caller disconnected.
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
 	if res.Outcome == botinteraction.Delivered {
-		// The provider already replied. Keep a bounded window for the receipt
-		// even if the HTTP client disconnected during the send.
-		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
 		verifiedAt, err := s.Store.RecordVerifiedPushTrial(finishCtx, begun, bot, binding, res.PlatformMessageID)
 		if err != nil {
 			return target, err
@@ -128,10 +144,47 @@ func (s *Service) VerifyPushTarget(ctx context.Context, bot domain.NotificationB
 	if res.Outcome == botinteraction.Unknown {
 		finish.Status = "send_unknown"
 	}
-	if err := s.Store.FinishNotificationPush(item, finish); err != nil {
+	if request.RequestID != "" {
+		if res.Outcome == "" {
+			res.Outcome = botinteraction.Unknown
+			finish.Status = "send_unknown"
+		}
+		err = s.Store.FinishUnverifiedPushTrial(finishCtx, begun, finish.Status, string(res.Outcome), res.SafeDetail)
+	} else {
+		err = s.Store.FinishNotificationPush(item, finish)
+	}
+	if err != nil {
 		return target, err
 	}
 	return target, &PushTargetError{Result: res}
+}
+
+func replayPushTrial(item domain.NotificationDelivery) (domain.BotChat, error) {
+	if item.TrialReceipt == "" {
+		if item.Status == "sending" && item.DeliveryGeneration == 1 {
+			return domain.BotChat{}, ErrPushTrialPending
+		}
+		return domain.BotChat{}, &PushTargetError{Result: botinteraction.SendResult{
+			Outcome: botinteraction.Unknown, SafeDetail: "原试发结果待核对",
+		}}
+	}
+	var receipt repo.PushTrialReceipt
+	if err := json.Unmarshal([]byte(item.TrialReceipt), &receipt); err != nil {
+		return domain.BotChat{}, err
+	}
+	switch receipt.Outcome {
+	case "delivered":
+		if receipt.Target == nil || receipt.Target.VerifiedAt == nil {
+			return domain.BotChat{}, errors.New("试发回执缺少接收人验证")
+		}
+		return *receipt.Target, nil
+	case "target_changed":
+		return domain.BotChat{}, ErrPushTargetUnverified
+	default:
+		return domain.BotChat{}, &PushTargetError{Result: botinteraction.SendResult{
+			Outcome: botinteraction.SendOutcome(receipt.Outcome), SafeDetail: receipt.Detail,
+		}}
+	}
 }
 
 // processPush sends one claimed Feishu/DingTalk delivery.

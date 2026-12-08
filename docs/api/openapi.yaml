@@ -4315,10 +4315,11 @@ paths:
   /api/notification-bots/{id}/targets/verify:
     post:
       summary: Send a trial proactive message to a bound member (Feishu, DingTalk)
-      description: Records `targetVerifiedAt` on the member's binding when the platform confirms delivery. Does not change the notification recipient.
+      description: Records `targetVerifiedAt` on the member's binding when the platform confirms delivery. Does not change the notification recipient. Reuse `requestId` to obtain the original result after a timeout.
       operationId: verifyBotPushTarget
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: requestId, in: query, schema: {type: string, maxLength: 128}}
       requestBody:
         required: true
         content:
@@ -4332,7 +4333,7 @@ paths:
         "200":
           description: Verified target
         "409":
-          description: "`push_target_unverified` or `push_target_unavailable`"
+          description: "`push_target_unverified`, `push_target_unavailable`, `trial_pending` or `CONFLICT`"
         "502":
           description: "`push_trial_failed`; `outcome` is `rejected`, `not_delivered` or `unknown`"
   /api/notification-bots/{id}/sessions:
@@ -4390,15 +4391,16 @@ paths:
   /api/notification-bots/{id}/test:
     post:
       summary: Send a test notification to the saved target
-      description: For Feishu and DingTalk this repeats the trial send and refreshes the target verification.
+      description: For Feishu and DingTalk a new request sends a trial and refreshes target verification. Reuse `requestId` after an interrupted HTTP response to retrieve the original result. WeCom uses the existing unkeyed request.
       operationId: testNotificationBot
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: requestId, in: query, schema: {type: string, maxLength: 128}}
       responses:
         "200":
           description: Test sent
         "409":
-          description: "`push_target_unavailable`"
+          description: "`push_target_unavailable`, `trial_pending` or `CONFLICT`"
         "502":
           description: "`push_trial_failed`"
   /api/notification-deliveries:

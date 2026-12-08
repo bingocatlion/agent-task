@@ -72,26 +72,19 @@ func TestStdioProxy_ReplaysAutomaticRenewal(t *testing.T) {
 			observed := make(chan heartbeatObservation, 16)
 			var attempts atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				if req.Method != http.MethodPost || req.URL.Path != "/mcp" {
-					handler.ServeHTTP(w, req)
-					return
-				}
-				raw, err := io.ReadAll(req.Body)
+				call, ok, err := readStdioFixtureCall(req)
 				if err != nil {
 					http.Error(w, "cannot read fixture request", http.StatusBadRequest)
 					return
 				}
-				req.Body = io.NopCloser(bytes.NewReader(raw))
-				var call struct {
-					ID     json.RawMessage `json:"id"`
-					Method string          `json:"method"`
-					Params struct {
-						Name      string             `json:"name"`
-						Arguments hub.HeartbeatInput `json:"arguments"`
-					} `json:"params"`
-				}
-				if json.Unmarshal(raw, &call) != nil || call.Method != "tools/call" || call.Params.Name != "heartbeat" {
+				if !ok || call.Params.Name != "heartbeat" {
 					handler.ServeHTTP(w, req)
+					return
+				}
+				var input hub.HeartbeatInput
+				if err := json.Unmarshal(call.Params.Arguments, &input); err != nil {
+					t.Error(err)
+					http.Error(w, "invalid fixture heartbeat", http.StatusBadRequest)
 					return
 				}
 				attempt := attempts.Add(1)
@@ -114,39 +107,14 @@ func TestStdioProxy_ReplaysAutomaticRenewal(t *testing.T) {
 					return
 				}
 				select {
-				case observed <- heartbeatObservation{input: call.Params.Arguments, until: *reply.Result.Body.Data.LeaseUntil}:
+				case observed <- heartbeatObservation{input: input, until: *reply.Result.Body.Data.LeaseUntil}:
 				default:
 				}
-				if attempt == 1 && failure == "lost-response" {
-					conn, _, err := http.NewResponseController(w).Hijack()
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					_ = conn.Close()
-					return
-				}
-				if attempt == 1 && failure == "truncated-response" {
-					w.Header().Set("Content-Type", "application/json")
-					w.Header().Set("Content-Length", strconv.Itoa(response.Body.Len()))
-					w.WriteHeader(response.Code)
-					_, _ = w.Write(response.Body.Bytes()[:10])
-					return
-				}
+				mode := ""
 				if attempt == 1 {
-					w.Header().Set("Content-Type", "application/json")
-					fault, _ := json.Marshal(hub.Fault{Code: "COMMIT_UNKNOWN", Message: "Retry the original request."})
-					_ = json.NewEncoder(w).Encode(map[string]any{
-						"jsonrpc": "2.0", "id": call.ID,
-						"result": &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(fault)}}},
-					})
-					return
+					mode = failure
 				}
-				for name, values := range response.Header() {
-					w.Header()[name] = values
-				}
-				w.WriteHeader(response.Code)
-				_, _ = w.Write(response.Body.Bytes())
+				writeStdioFixtureResponse(t, w, response, call.ID, mode)
 			}))
 			defer server.Close()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStdioProxy_ReplaysAutomaticRenewal$")
@@ -184,5 +152,59 @@ func TestStdioProxy_ReplaysAutomaticRenewal(t *testing.T) {
 				t.Fatal("the next automatic heartbeat did not renew with a new request ID")
 			}
 		})
+	}
+}
+
+type stdioFixtureCall struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Params struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"params"`
+}
+
+func readStdioFixtureCall(req *http.Request) (stdioFixtureCall, bool, error) {
+	var call stdioFixtureCall
+	if req.Method != http.MethodPost || req.URL.Path != "/mcp" {
+		return call, false, nil
+	}
+	raw, err := io.ReadAll(req.Body)
+	if err != nil {
+		return call, false, err
+	}
+	req.Body = io.NopCloser(bytes.NewReader(raw))
+	ok := json.Unmarshal(raw, &call) == nil && call.Method == "tools/call"
+	return call, ok, nil
+}
+
+func writeStdioFixtureResponse(t *testing.T, w http.ResponseWriter, response *httptest.ResponseRecorder, id json.RawMessage, failure string) {
+	t.Helper()
+	switch failure {
+	case "lost-response":
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = conn.Close()
+	case "truncated-response":
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(response.Body.Len()))
+		w.WriteHeader(response.Code)
+		_, _ = w.Write(response.Body.Bytes()[:10])
+	case "commit-unknown":
+		w.Header().Set("Content-Type", "application/json")
+		fault, _ := json.Marshal(hub.Fault{Code: "COMMIT_UNKNOWN", Message: "Retry the original request."})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0", "id": id,
+			"result": &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(fault)}}},
+		})
+	default:
+		for name, values := range response.Header() {
+			w.Header()[name] = values
+		}
+		w.WriteHeader(response.Code)
+		_, _ = w.Write(response.Body.Bytes())
 	}
 }

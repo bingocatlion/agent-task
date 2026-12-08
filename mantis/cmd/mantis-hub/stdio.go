@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,13 +27,13 @@ const (
 )
 
 type bearerTransport struct{ token string }
-type renewalResponseKey struct{}
+type stdioReceiptResponseKey struct{}
 
 func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+t.token)
 	response, err := http.DefaultTransport.RoundTrip(req)
-	if err != nil || req.Context().Value(renewalResponseKey{}) == nil || response.StatusCode != http.StatusOK {
+	if err != nil || req.Context().Value(stdioReceiptResponseKey{}) == nil || response.StatusCode != http.StatusOK {
 		return response, err
 	}
 	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
@@ -40,7 +41,7 @@ func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return response, nil
 	}
 	// A read error handed to the MCP decoder would close the shared session.
-	// Surface an incomplete renewal response as a retryable transport error.
+	// Surface an incomplete keyed response as a retryable transport error.
 	wireBody := response.Body
 	defer wireBody.Close()
 	body, err := io.ReadAll(wireBody)
@@ -48,7 +49,7 @@ func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if !json.Valid(body) {
-		return nil, errors.New("invalid MCP renewal response")
+		return nil, errors.New("invalid MCP response for a keyed command")
 	}
 	response.Body = io.NopCloser(bytes.NewReader(body))
 	return response, nil
@@ -215,39 +216,45 @@ func stdioProxy(ctx context.Context, args []string) error {
 }
 
 func renewMCPLease(ctx context.Context, remote *mcp.ClientSession, lease hub.LeaseInput) error {
-	// Use one request ID per scheduled renewal. A lost acknowledgement can
-	// then be reconciled without advancing the same lease twice.
-	ctx = context.WithValue(ctx, renewalResponseKey{}, struct{}{})
+	// Each scheduled renewal has a new request ID. Retries reuse its lease and key.
 	params := &mcp.CallToolParams{Name: "heartbeat", Arguments: hub.HeartbeatInput{
 		LeaseInput: lease, RequestID: "stdio-heartbeat-" + rand.Text(),
 	}}
-	var err error
-	for attempt := 0; attempt < 2; attempt++ {
-		var reply *mcp.CallToolResult
-		reply, err = remote.CallTool(ctx, params)
+	reply, err := callStdioToolWithReceipt(ctx, remote, params)
+	if err != nil {
+		return err
+	}
+	return stdioToolError(reply)
+}
+
+func callStdioToolWithReceipt(ctx context.Context, remote *mcp.ClientSession, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+	ctx = context.WithValue(ctx, stdioReceiptResponseKey{}, struct{}{})
+	for attempt := 0; ; attempt++ {
+		reply, err := remote.CallTool(ctx, params)
+		if err == nil && reply == nil {
+			err = errors.New("Hub returned no MCP tool result")
+		}
+		if attempt != 0 || ctx.Err() != nil {
+			return reply, err
+		}
 		if err == nil {
-			err = renewalToolError(reply)
 			var fault *hub.Fault
-			if !errors.As(err, &fault) || fault.Code != "COMMIT_UNKNOWN" {
-				return err
+			if !errors.As(stdioToolError(reply), &fault) || fault.Code != "COMMIT_UNKNOWN" {
+				return reply, nil
 			}
 		} else {
 			var protocolErr *jsonrpc.Error
 			if errors.As(err, &protocolErr) {
 				switch protocolErr.Code {
 				case jsonrpc.CodeParseError, jsonrpc.CodeInvalidRequest, jsonrpc.CodeMethodNotFound, jsonrpc.CodeInvalidParams:
-					return err
+					return nil, err
 				}
 			}
 		}
-		if ctx.Err() != nil {
-			break
-		}
 	}
-	return err
 }
 
-func renewalToolError(reply *mcp.CallToolResult) error {
+func stdioToolError(reply *mcp.CallToolResult) error {
 	if !reply.IsError {
 		return nil
 	}
@@ -259,7 +266,24 @@ func renewalToolError(reply *mcp.CallToolResult) error {
 			}
 		}
 	}
-	return errors.New("Hub rejected MCP lease renewal")
+	return errors.New("Hub rejected the MCP tool request")
+}
+
+// Only forward automatic replays for commands whose Hub receipt contract
+// accepts the supplied request ID.
+func hasStdioToolReceipt(name string, arguments json.RawMessage) bool {
+	var keys struct {
+		RequestID       string `json:"request_id"`
+		ReviewRequestID string `json:"review_request_id"`
+	}
+	switch name {
+	case "claim_task", "next_task", "heartbeat", "add_note", "save_snapshot", "prepare_resume", "handoff", "release_task":
+		return json.Unmarshal(arguments, &keys) == nil && strings.TrimSpace(keys.RequestID) != ""
+	case "review_task":
+		return json.Unmarshal(arguments, &keys) == nil && strings.TrimSpace(keys.ReviewRequestID) != ""
+	default:
+		return false
+	}
 }
 
 // forwardStdioRequests delegates discovery and authorization to the Hub on each
@@ -282,9 +306,19 @@ func forwardStdioRequests(remote *mcp.ClientSession, state *proxyLeases) mcp.Mid
 				return remote.ListTools(ctx, req.(*mcp.ListToolsRequest).Params)
 			case "tools/call":
 				in := req.(*mcp.CallToolRequest).Params
-				result, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: in.Name, Arguments: in.Arguments})
+				params := &mcp.CallToolParams{Name: in.Name, Arguments: in.Arguments}
+				var result *mcp.CallToolResult
+				var err error
+				if hasStdioToolReceipt(in.Name, in.Arguments) {
+					result, err = callStdioToolWithReceipt(ctx, remote, params)
+				} else {
+					result, err = remote.CallTool(ctx, params)
+				}
 				if err != nil {
 					return nil, err
+				}
+				if result == nil {
+					return nil, errors.New("Hub returned no MCP tool result")
 				}
 				state.record(in.Name, in.Arguments, result)
 				return result, nil

@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"mantis.local/mantis/hub"
+)
+
+func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
+	const addressEnv = "MANTIS_STDIO_TASK_RECEIPT_TEST_URL"
+	if address := os.Getenv(addressEnv); address != "" {
+		if err := stdioProxy(t.Context(), []string{"-url", address}); err != nil {
+			t.Fatal(err)
+		}
+		os.Exit(0)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	store, err := hub.Open(filepath.Join(t.TempDir(), "hub.db"), hub.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const ownerKey = "synthetic-stdio-task-receipt-owner-local"
+	owner, err := store.Authenticate(ctx, ownerKey, ownerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateProject(ctx, owner, hub.Project{ID: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	agent, err := store.CreateAgent(ctx, owner, hub.AgentInput{Project: "demo", Name: "stdio worker", Scope: "write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := store.Import(ctx, owner, hub.ImportInput{Project: "demo", Change: "receipt-plan",
+		Entries: []hub.ImportEntry{{Key: "1.1", Title: "Verify stdio replay", Fingerprint: strings.Repeat("a", 64)}}})
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("import did not create one checklist task: %v", err)
+	}
+	task := tasks[0]
+	handler, err := hub.NewHandler(store, ownerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type observedCall struct {
+		args, result json.RawMessage
+	}
+	failures := map[string]string{
+		"claim_task": "lost-response", "save_snapshot": "truncated-response", "handoff": "commit-unknown",
+		"heartbeat": "lost-response", "review_task": "lost-response",
+	}
+	var mutex sync.Mutex
+	calls := make(map[string][]observedCall)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		call, ok, err := readStdioFixtureCall(request)
+		if err != nil {
+			http.Error(w, "cannot read fixture request", http.StatusBadRequest)
+			return
+		}
+		mode, intercepted := failures[call.Params.Name]
+		if !ok || !intercepted {
+			handler.ServeHTTP(w, request)
+			return
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		var wire struct{ Result json.RawMessage }
+		if err := json.Unmarshal(response.Body.Bytes(), &wire); err != nil || len(wire.Result) == 0 {
+			t.Errorf("unable to record %s result: HTTP %d, %v", call.Params.Name, response.Code, err)
+			http.Error(w, "fixture could not read result", http.StatusInternalServerError)
+			return
+		}
+		mutex.Lock()
+		calls[call.Params.Name] = append(calls[call.Params.Name], observedCall{args: call.Params.Arguments, result: wire.Result})
+		first := len(calls[call.Params.Name]) == 1
+		mutex.Unlock()
+		if !first {
+			mode = ""
+		}
+		writeStdioFixtureResponse(t, w, response, call.ID, mode)
+	}))
+	defer server.Close()
+
+	connect := func(token string) *mcp.ClientSession {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStdioProxy_ReplaysKeyedTaskWrites$")
+		cmd.Env = append(os.Environ(), addressEnv+"="+server.URL, "MANTIS_TOKEN="+token)
+		cmd.Stderr = os.Stderr
+		client := mcp.NewClient(&mcp.Implementation{Name: "stdio-task-receipt-fixture", Version: "1"}, nil)
+		session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	worker := connect(agent.Token)
+	defer worker.Close()
+	send := func(session *mcp.ClientSession, tool string, args any) (*mcp.CallToolResult, error) {
+		return session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+	}
+	assertCalls := func(tool string, want int) []observedCall {
+		t.Helper()
+		mutex.Lock()
+		defer mutex.Unlock()
+		got := calls[tool]
+		if len(got) != want {
+			t.Fatalf("%s made %d calls; want %d", tool, len(got), want)
+		}
+		return append([]observedCall(nil), got...)
+	}
+	recover := func(session *mcp.ClientSession, tool string, input any, out any) {
+		t.Helper()
+		result, err := send(session, tool, input)
+		if err != nil || result == nil || result.IsError {
+			t.Fatalf("%s did not recover its committed response: %v", tool, err)
+		}
+		got := assertCalls(tool, 2)
+		if !bytes.Equal(got[0].args, got[1].args) || !bytes.Equal(got[0].result, got[1].result) {
+			t.Fatalf("%s changed the original parameters or result", tool)
+		}
+		data, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		envelope := struct{ Data any }{Data: out}
+		if err := json.Unmarshal(data, &envelope); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var claim hub.Claim
+	recover(worker, "claim_task", hub.ClaimTaskInput{Project: "demo", TaskID: task.ID, RequestID: "stdio-claim"}, &claim)
+	lease := hub.LeaseInput{Project: "demo", TaskID: task.ID, ClaimToken: claim.Token, LeaseGeneration: claim.LeaseGeneration}
+	if result, err := send(worker, "heartbeat", hub.HeartbeatInput{LeaseInput: lease}); err == nil && (result == nil || !result.IsError) {
+		t.Fatal("an unkeyed heartbeat unexpectedly recovered its dropped response")
+	}
+	assertCalls("heartbeat", 1)
+
+	var checkpoint hub.TaskDetail
+	recover(worker, "save_snapshot", hub.SnapshotInput{LeaseInput: lease,
+		Snapshot: hub.Snapshot{NextStep: "Inspect the committed checkpoint"}, RequestID: "stdio-checkpoint"}, &checkpoint)
+	if checkpoint.Snapshot == nil || checkpoint.Snapshot.NextStep != "Inspect the committed checkpoint" {
+		t.Fatal("the recovered checkpoint is missing")
+	}
+	handoff := hub.HandoffInput{LeaseInput: lease, ToStatus: "review",
+		Note: "Verified the checkpoint", RequestID: "stdio-handoff"}
+	var submission hub.HandoffResult
+	recover(worker, "handoff", handoff, &submission)
+	if submission.Task.Status != "review" {
+		t.Fatalf("handoff status = %q", submission.Task.Status)
+	}
+	handoff.Note = "Changed input"
+	conflict, err := send(worker, "handoff", handoff)
+	if err != nil || conflict == nil || !conflict.IsError {
+		t.Fatalf("changed handoff did not return a Hub fault: %v", err)
+	}
+	meta, ok := conflict.StructuredContent.(map[string]any)
+	if !ok || meta["code"] != "CONFLICT" {
+		t.Fatal("the Hub did not reject the changed handoff as a conflict")
+	}
+	assertCalls("handoff", 3)
+
+	reviewer, err := store.CreateReviewer(ctx, owner, hub.ReviewerInput{Project: "demo", Name: "stdio reviewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewClient := connect(reviewer.Token)
+	defer reviewClient.Close()
+	var approved hub.TaskDetail
+	recover(reviewClient, "review_task", hub.ReviewInput{Project: "demo", TaskID: task.ID, Verdict: "approve",
+		ExpectedRevision: &submission.Task.SubmissionRevision, RequestID: "stdio-approve"}, &approved)
+	if approved.Status != "done" {
+		t.Fatalf("approved task status = %q", approved.Status)
+	}
+	pending, err := store.Pending(ctx, owner, "demo", "receipt-plan")
+	if err != nil || len(pending) != 1 || pending[0].TaskID != task.ID ||
+		pending[0].SubmissionRevision != submission.Task.SubmissionRevision {
+		t.Fatalf("review did not preserve a single writeback item for the submitted revision: %v", err)
+	}
+
+	page, err := store.Events(ctx, owner, "demo", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, event := range page.Items {
+		if event.TaskID == task.ID {
+			counts[event.Kind]++
+		}
+	}
+	for _, kind := range []string{"task_claimed", "snapshot_saved", "task_handoff", "review_approve"} {
+		if counts[kind] != 1 {
+			t.Fatalf("expected one %s event, got %d", kind, counts[kind])
+		}
+	}
+}

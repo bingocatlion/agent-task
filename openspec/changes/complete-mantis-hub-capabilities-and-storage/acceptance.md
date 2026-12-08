@@ -9432,3 +9432,11 @@ Mantis Go 全量测试、定向竞态测试、Go vet 和 OpenSpec 严格校验�
 使用发布路径构建的 CLI 运行 `e2e/mantis/hub-lease-timing.mjs`。在 1:120 缩时下，原租约在 15.147 秒内回收，满足等效 31 分钟的 15.5 秒门槛。真实 stdio 在 60.149 秒内续租 12 次，任务持续进行，相当于两小时续租窗口。
 
 CLI 全量测试、stdio 竞态测试、Go vet 和六项 OpenSpec 严格校验通过。
+
+## stdio 任务写入原请求复验
+
+2026-12-08（北京时间）。stdio 转发受回执保护的任务命令时，调用者提供有效的 `request_id` 或 `review_request_id` 后，传输断开、应答截断或 `COMMIT_UNKNOWN` 可触发一次原参数重试。Hub 的明确拒绝按原结果返回。自动续租沿用同一重试实现。
+
+真实 Agent 和独立 Reviewer 各自运行 stdio 子进程，访问 SQLite SQL 060 Hub。Hub 提交后，夹具分别断开领单和审核应答、截断检查点应答，并用 `COMMIT_UNKNOWN` 替换交接应答。修复前领单应答断开直接失败。修复后四项请求的两次发送参数完全一致，Hub 返回相同结果。每个动作只有一条项目事件，审批只为原提交代次创建一条 OpenSpec 待回写记录。相同交接请求 ID 修改说明返回 `CONFLICT`，无请求 ID 的续租应答断开时只发出一次调用。
+
+Mantis Go 全量、stdio 竞态、Go vet 及六项 OpenSpec 严格校验通过。

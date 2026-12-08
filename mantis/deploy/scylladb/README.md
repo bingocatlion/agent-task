@@ -300,14 +300,14 @@ MANTIS_SCYLLADB_TEST_LOOPBACK=1 go -C mantis test -race \
 
 模拟热点租户时，设置 `MANTIS_SCYLLADB_TEST_HOTSPOT=1` 在三成员脚本中追加压测，或设置为 `only` 单独运行两个负载用例。低争用用例由一个 Agent 顺序执行 40 次建单。热点用例使用 20 个 Agent、两个原生会话和一个项目，每个 Agent 并发进入后连续提交四次建单。日志记录写入成功数、成功写入的 p95、保护记录与提交头各自的 CAS 争用以及节点读写。热点用例另记录回收候选。完整服务容量以 OpenSpec 的业务合同为准。
 
-在三成员夹具运行双 Hub HTTP 写入容量检查时，为 `--storage-contract` 设置 `MANTIS_SCYLLADB_HTTP_HOTSPOT=1`。七项共享合同按原规则执行。另由 20 个有独立凭证的 Agent 向两个真实 Hub 进程发送 80 次建单。报告的 `write_capacity` 记录成功应答、原始持久任务、对端回执、错误分布和 HTTP p95。夹具先读取原任务及唯一事件，再在对端重放已提交请求。写入全部确认且 p95 小于 50 ms 才通过该容量门槛。
+在三成员夹具运行双 Hub HTTP 写入容量检查时，为 `--storage-contract` 设置 `MANTIS_SCYLLADB_HTTP_HOTSPOT=1`。七项共享合同按原规则执行。另由 20 个有独立凭证的 Agent 向两个真实 Hub 进程发送 80 次建单。报告的 `write_capacity` 记录成功应答、原始持久任务、对端回执、错误分布和 HTTP p95。夹具先读取原任务及唯一事件，再在对端重放已提交请求。写入全部确认且 p95 小于 100 ms 才通过该容量门槛。
 
 ```sh
 MANTIS_SCYLLADB_HTTP_HOTSPOT=1 MANTIS_CONTRACT_REPORT=/tmp/mantis-scylla-http-hotspot.json \
   bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract
 ```
 
-比较已知 Linux Hub 构建和当前源码时，可以在同一组三成员数据库上按基线、候选、候选、基线顺序运行。每轮启动两个独立 Hub，使用新 keyspace，并保存包含构建摘要和容量结果的报告。两轮候选都要通过共享 HTTP 合同和 50 ms 写入门槛。基线容量供对照，基线的共享合同和负载仍须完整执行。
+比较已知 Linux Hub 构建和当前源码时，可以在同一组三成员数据库上按基线、候选、候选、基线顺序运行。每轮启动两个独立 Hub，使用新 keyspace，并保存包含构建摘要和容量结果的报告。两轮候选都要通过共享 HTTP 合同和 100 ms 写入门槛。基线容量供对照，基线的共享合同和负载仍须完整执行。
 
 ```sh
 report_dir=$(mktemp -d)

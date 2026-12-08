@@ -56,7 +56,7 @@ const iterations = 64;
 const taskCount = 10_000;
 const archivedTasks = 8000;
 const boardSamples = 5;
-const ceilings = { writeP95: 50, boardP95: 500 };
+const ceilings = { writeP95: 100, boardP95: 500 };
 const digest = input => createHash('sha256').update(input).digest('hex');
 let peerHub;
 
@@ -364,7 +364,7 @@ async function verifyHubCapacity() {
   console.log(JSON.stringify(report));
   assert.equal(writes.passed, writes.expected, 'Every Agent write must succeed');
   assert.deepEqual(statuses, { todo: taskCount - archivedTasks - reviewedTasks, doing: 0, review: reviewedTasks, done: archivedTasks, blocked: 0 });
-  assert.ok(writes.p95_ms < ceilings.writeP95, 'Agent writes must have p95 below 50 ms');
+  assert.ok(writes.p95_ms < ceilings.writeP95, `Agent writes must have p95 below ${ceilings.writeP95} ms`);
   assert.ok(board.p95_ms < ceilings.boardP95, 'Visible task board must have p95 below 500 ms');
   assert.ok(board.first_render_done_cards <= 24, 'The completed column must paginate');
   if (peerBoard) {

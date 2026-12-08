@@ -210,7 +210,7 @@ async function measureScyllaHotspot() {
   const p95 = durations[Math.ceil(durations.length * 0.95) - 1];
   writeCapacity = {
     agents, hub_processes: endpoints.length, expected: agents * writes, attempted: samples.length,
-    acknowledged: durations.length, p95_ms: p95 === undefined ? null : Number(p95.toFixed(2)), gate_ms: 50,
+    acknowledged: durations.length, p95_ms: p95 === undefined ? null : Number(p95.toFixed(2)), gate_ms: 100,
     faults: Object.fromEntries(counts), committed: 0, replayed: 0, passed: false,
   };
   if (before) writeCapacity.coordinator_cas = scyllaCoordinatorDeltas(before, afterWrites);

@@ -195,17 +195,17 @@ Hub 按任务命令、身份、文档和项目事件划分存储边界。任务�
 
 | 后端 | 使用范围 | 真库证据与发布条件 |
 |---|---|---|
-| SQLite | Hub 桌面和单实例默认 | 已通过双机 Agent 接力、审核和回写，以及备份恢复。macOS arm64 Release 安装包已验收 SQL 009 到 058 自动升级、Keychain 迁移、重启审计及 Release 原生 WebView 访问。[桌面安装与迁移](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-sql-058-安装与启动审计复验) |
-| PostgreSQL | Hub 团队多实例候选 | TLS、独立数据库角色、备份恢复和 SQLite 迁移往返已实测。跨主机容量尚未通过。[跨主机容量](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-跨主机容量复验) |
+| SQLite | Hub 桌面和单实例默认 | 已通过双机 Agent 接力、审核和回写，以及备份恢复。macOS arm64 Tauri 已验收 SQL 009 到 060 自动升级、Keychain 迁移、重启审计及原生 WebView。 [桌面安装与迁移](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sql-060-macos-安装与-postgresql-验收夹具复验) |
+| PostgreSQL | Hub 团队多实例候选 | TLS、独立数据库角色、备份恢复和 SQLite 迁移往返已实测。最近一次局域网直连 TLS 构建的混合写入 p95 为 498.9 ms，远端首屏 p95 为 795 ms，跨主机容量继续验收。 [跨主机容量](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-看板快照读取合批) |
 | MongoDB | Hub 副本集适配器，待团队拓扑验收 | BSON 030 在同机三成员 TLS 副本集通过 X.509、SCRAM、失去多数派与恢复验收，并通过 PostgreSQL 双向迁移。已验证源库封存、目标独占接写和停写后的回写对账。跨主机故障域和目标负载继续验收。 [多数派恢复](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-认证与多数派故障复验) · [清单回执](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-停写后的清单回执) |
 | ScyllaDB | Hub 适配器，待团队拓扑验收 | 同机三成员通过七项 HTTP 合同。仍需完成全量业务验证，热点写入延迟需要达到目标。[热点与 quorum 复核](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单批量发布与-quorum-复核) |
 | MySQL | Mantis 执行平台标准数据库 | 沿用执行平台独立的部署和迁移流程。 |
 
-Windows Server 2025 x64 的 Tauri NSIS 安装包已复验本地 SQLite 首启到 059、SQL 009 到 059 自动升级、重启及损坏账本拒绝。安装后的原生 WebView 已登录随包 Hub，并读回迁移后的项目。 [Windows 安装回执](https://github.com/bingocatlion/agent-task/actions/runs/47677246649)
+Windows Server 2025 x64 的 Tauri NSIS 安装包已复验 SQLite 首启到 060、SQL 009 到 060 自动升级、重启及损坏账本拒绝。安装后的原生 WebView 登录随包 Hub 并读回迁移项目。 [Windows 安装回执](https://github.com/bingocatlion/agent-task/actions/runs/48013352159)
 
-SQLite 独立 Hub 压缩包已验证 Linux arm64、Linux amd64 和 macOS arm64 的首次启动、SQL 009 到 058 自动升级、重启及损坏账本拒绝。Linux amd64 采用仿真环境，桌面安装从 Tauri 安装包单独验收。 [SQL 058 跨平台安装复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sqlite-sql-058-安装与启动审计复验)
+SQLite 独立 Hub 压缩包已验证 Linux arm64、Linux amd64 和 macOS arm64 的首次启动、SQL 009 到 060 自动升级、重启及损坏账本拒绝。Linux amd64 采用仿真环境，桌面安装从 Tauri 安装包单独验收。 [SQL 060 跨平台安装复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sql-060-macos-安装与-postgresql-验收夹具复验)
 
-每个 Hub 后端维护独立迁移版本和索引定义，测试空库与上一版本升级。发布门禁校验同一提交和平台运行的四库基础报告及 MongoDB 认证和多数派恢复报告，核对实际引擎、版本、拓扑及通过、失败和跳过数。[报告门禁](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-认证与多数派恢复发布门禁)
+每个 Hub 后端维护独立迁移版本和索引定义，测试空库与上一版本升级。发布门禁校验同一提交和平台运行的四库基础报告、MongoDB 认证与多数派恢复报告，以及 ScyllaDB 三成员报告，核对实际引擎、版本、拓扑及通过、失败和跳过数。[报告门禁](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-认证与多数派恢复发布门禁)
 
 Mantis 执行平台的标准部署沿用上游 MySQL。去掉整个平台的 MySQL 要移植账号、项目、凭证、运行和观测等模块，同时替换安装脚本及专用 SQL。迁移通过停写或可核对的切换窗口做导出、导入与核验。回滚以切换前的快照和明确的数据回放范围为准。
 

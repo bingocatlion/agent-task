@@ -949,6 +949,7 @@
   - 更换地址后的第二台 Mac 已完成真实 stdio 双机复验。并发领单分配不同任务，原 Agent 掉线后 20.427 秒接力，旧租约被拒绝，审批后只回写原任务。见 [新地址双机接力实测](acceptance.md#新地址双机接力实测)。
   - 本地与 GitHub Actions 共用 Hub 六组及其余 Go 包的竞态入口。按测试清单核对每个 Hub 入口恰好执行一次。见 [Hub 竞态共用入口复验](acceptance.md#hub-竞态共用入口复验)。
   - 真库迁移夹具提交 `e4f74ce5` 的 GitHub 平台门禁与存储门禁均通过。下载四个引擎的六份报告按源提交和运行 ID 再核验，42 项通过、0 失败、0 跳过。见 [托管真库迁移门禁复验](acceptance.md#托管真库迁移门禁复验)。
+  - `2ee16277` 的托管 PostgreSQL Go/CLI、四库与平台门禁及 Windows SQL 060 安装通过。独立项目下的双 SDK 与真实 Runner 完整合同连续三轮通过。运维与架构文档对齐当前容量门槛和安装证据。见 [托管与双 SDK 发布复验](acceptance.md#托管-postgresql-与-windows-及双-sdk-发布复验)。
   - 托管 PostgreSQL 作业暴露重复使用迁移库和接力 Agent 短租约到期。共用真库套件和回迁验收修正后，本机 TLS Go 竞态与 CLI 往返均通过。见 [验收夹具复验](acceptance.md#sql-060-macos-安装与-postgresql-验收夹具复验)。
   - 当前 macOS arm64 Tauri DMG 及三款跨平台独立 Hub 包通过 SQL 060 首启和 SQL 009 升级。Tauri 另验证 Keychain 迁移、实际 WebView、重启和损坏账本拒绝。见 [SQL 060 macOS 安装验收](acceptance.md#sql-060-macos-安装与-postgresql-验收夹具复验)。
   - Windows x64 托管 NSIS 复验空库 SQL 060、SQL 009 升级、实际安装 WebView 和重启。下载报告核对源提交与运行 ID。见 [Windows 托管安装 SQL 060 复验](acceptance.md#windows-托管安装-sql-060-复验)。

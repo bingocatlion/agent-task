@@ -35,7 +35,9 @@ ScyllaDB 的候选管理入口可用同一组 Makefile 目标初始化、升级�
 
 容量参考来自 OpenSpec 8.4 的同机双 Hub 测试。单项目 10,000 条任务和 20 个活跃 Agent 下，PostgreSQL 混合写入 p95 为 40.6–45.7 ms，首屏为 99–119 ms，连续五轮共 6,400 次写入成功。SQLite 写入 p95 18.6 ms、首屏 127 ms，1,280 次写入成功。上线前在实际网络、任务分布和并发下复验。分别记录命令及首屏 p95、错误率、活跃 Agent、项目任务规模与 SSE 重连。
 
-同一构建的跨主机局域网对照中，每轮 1,280 次写入均成功。远端直连 PostgreSQL TLS 的两轮混合写入 p95 为 950.3 和 986.5 ms，经 SSH 的远端看板首屏 p95 为 1,612 和 1,629 ms。同机对照为 39.5 ms 和 100 ms。团队支持仍以跨主机写入低于 50 ms、首屏低于 500 ms 的验收为准。 [跨主机测量记录](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-跨主机容量复验)
+2026-12-08 的局域网直连 TLS 复验使用两台物理主机和 SQL 058。1,280 笔写入全部成功，320 项任务的领单、检查点与交接逐项对账。混合写入 p95 为 498.9 ms，两个 Hub 分别为 171.7 ms 和 546.3 ms，首屏分别为 99 ms 和 795 ms。随后同机双 Hub 复验的混合写入 p95 为 59.4 ms、首屏 p95 为 99 ms。 [跨主机样本](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-看板快照读取合批) · [同机样本](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-续租规则读取合批)
+
+团队拓扑当前要求整体及每个 Hub 的写入 p95 小于 100 ms，两侧看板首屏 p95 小于 500 ms。还需核对计划写入数、已提交事件和各实例结果。生产等效网络上的容量与共享图谱由 OpenSpec 5.5 签收。 [当前指标](../openspec/changes/complete-mantis-hub-capabilities-and-storage/design.md#8-性能门槛验收与发布) · [双机复现命令](../docs/mantis/verification.md#postgresql-跨主机容量复验)
 
 PostgreSQL 连接数按每处租户实例的连接池上限累加，再预留迁移、备份、恢复和运维连接。存储按数据库、WAL 保留、共享图谱、本地临时投影、目标恢复库与备份保留分别计量。切换演练需同时预留源、目标、备份和校验临时空间。以完整备份落盘大小乘保留份数估算初始备份用量，再用实际压缩率和增长量更新。
 

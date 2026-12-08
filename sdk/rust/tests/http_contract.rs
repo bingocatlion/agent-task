@@ -31,12 +31,16 @@ fn fault(error: Error, expected_status: u16, expected_code: &str) {
 #[ignore = "requires an isolated live Hub"]
 async fn rust_exact_claim_replays_on_a_live_hub() {
     let base = setting("MANTIS_WIRE_HUB_URL");
-    let project = setting("MANTIS_WIRE_HUB_PROJECT");
+    let project = "rust-receipt-fixture";
     let owner = HubClient::new(&base, setting("MANTIS_WIRE_OWNER_TOKEN")).unwrap();
+    owner
+        .create_project(project, "done", Some("rust-receipt-project"))
+        .await
+        .unwrap();
     let task = owner
         .create_task(
             &TaskCreation {
-                project: &project,
+                project: project,
                 change: None,
                 request_id: "rust-receipt-task",
             },
@@ -49,7 +53,7 @@ async fn rust_exact_claim_replays_on_a_live_hub() {
         .unwrap();
     let agent = owner
         .create_agent(
-            &project,
+            project,
             "Rust receipt worker",
             "write",
             Some("rust-receipt-worker"),
@@ -57,19 +61,19 @@ async fn rust_exact_claim_replays_on_a_live_hub() {
         .await
         .unwrap();
     let worker = HubClient::new(&base, agent.token).unwrap();
-    let start = owner.events(&project, 0).await.unwrap().next_cursor;
+    let start = owner.events(project, 0).await.unwrap().next_cursor;
     let first = worker
-        .claim_task_with_request_id(&project, &task.task.id, "rust-claim")
+        .claim_task_with_request_id(project, &task.task.id, "rust-claim")
         .await
         .unwrap();
     let replayed = worker
-        .claim_task_with_request_id(&project, &task.task.id, "rust-claim")
+        .claim_task_with_request_id(project, &task.task.id, "rust-claim")
         .await
         .unwrap();
     assert_eq!(first.lease().claim_token, replayed.lease().claim_token);
     assert!(first.lease_generation().is_some());
     assert_eq!(first.lease_generation(), replayed.lease_generation());
-    let page = owner.events(&project, start).await.unwrap();
+    let page = owner.events(project, start).await.unwrap();
     assert_eq!(
         page.items
             .iter()

@@ -9245,3 +9245,16 @@ PostgreSQL TLS 真库领取、租约交接与回执的竞态测试、Mantis Go �
 实际启动 SQLite SQL 060 和 PostgreSQL 16.15 `verify-full` TLS SQL 058 Hub。TypeScript 测试在领单、续租、备注、检查点、交接、记忆和文档七类写入返回成功后丢弃首份 HTTP 应答，再按相同认证、请求 ID 和输入重试。原响应逐项一致。同键指定另一任务返回 HTTP 409 `CONFLICT`，项目事件只包含一次领单、一次续租进度、一次普通备注、一次检查点和一次交接。记忆和文档各保留首个版本。两库的 Rust SDK 指定领单重放保留同一 Token 与代次，每个任务只有一条领单事件。
 
 TypeScript SDK 常规测试、导出类型编译、MUI Web 类型检查，以及 Rust 测试与 Clippy 均通过。真实 SDK 合同按引擎单独起库，使用现有 `MANTIS_WIRE_HUB_*` 测试变量。综合通知与数据库容量继续在原验收条目跟踪。
+
+
+## 托管 PostgreSQL 与 Windows 及双 SDK 发布复验
+
+2026-12-08（北京时间）。修订验收夹具的提交 `2ee16277cf9662dde5986543efe3bdf5b6612899` 在托管平台运行 `48013352242` 通过 PostgreSQL Go 竞态合同及 TLS 迁移、CLI、回迁往返。此前发生冲突的两个作业均通过。 [Go 真库作业](https://github.com/bingocatlion/agent-task/actions/runs/48013352242/job/147296363788) · [CLI 真库作业](https://github.com/bingocatlion/agent-task/actions/runs/48013352242/job/147296364528)
+
+同一次平台运行的存储门禁和整个平台门禁也通过。下载该运行的六份报告，按源提交、运行 ID、引擎版本、实际拓扑和迁移版本逐项核验。四个引擎合计 42 项通过、0 项失败、0 项跳过。包括同机 MongoDB 认证多数派恢复和同机三机架 ScyllaDB TLS RF3。 [存储门禁](https://github.com/bingocatlion/agent-task/actions/runs/48013352242/job/147302004883) · [平台门禁](https://github.com/bingocatlion/agent-task/actions/runs/48013352242/job/147302396503)
+
+同一提交的 Windows Server 2025 x64 NSIS 作业通过。下载报告逐项核对源提交、运行号、SQL 009 到 060、原 9 条账本和 2 个任务、原 Owner 凭证、实际 WebView、重启、损坏账本拒绝及夹具清理。安装器 SHA-256 为 `90a927d4fb7f9ca945bb34ae934dc3352d58bb2c2848a55e6d7a9b4b85932d73`。 [Windows 托管运行](https://github.com/bingocatlion/agent-task/actions/runs/48013352159)
+
+真实 Runner 合同复验发现，新 Rust 用例和已有 Rust 用例并发写同一个项目，导致事件尾页断言读到其他用例产生的事件。TypeScript 和 Rust 的新用例各自建立隔离项目。安装现有 SDK 依赖后运行 `MANTIS_SDK_CONTRACT=1` 的 `TestMantisHubDispatchThroughRunner`，Go 竞态检测下连续三轮通过，每轮 TypeScript 23 项、Rust 两项真实 HTTP 合同均通过，保留原事件尾页断言及实际 Runner 终端记录。
+
+当前发布手册统一记录混合写入及单个 Hub p95 小于 100 ms、首屏 p95 小于 500 ms。跨机容量、真实企业通知与未完成的正式发布签收继续按原任务跟踪。

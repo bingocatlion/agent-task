@@ -324,10 +324,11 @@ test("sends original request IDs and the active generation for recoverable Hub w
 
 test("TypeScript SDK recovers committed Hub writes after lost responses", { skip: !process.env.MANTIS_WIRE_HUB_URL }, async () => {
   const baseUrl = process.env.MANTIS_WIRE_HUB_URL;
-  const project = process.env.MANTIS_WIRE_HUB_PROJECT;
+  const project = "typescript-receipt-fixture";
   const owner = createMantisClient({ baseUrl, credentials: {
     mode: "bearer", getToken: () => process.env.MANTIS_WIRE_OWNER_TOKEN,
   } }).hub;
+  await owner.createProject({ id: project, deps_unblock_on: "done" }, "typescript-receipt-project");
   const first = await owner.createTask({ project, title: "Verify SDK lease receipts", request_id: "typescript-receipt-task" });
   const second = await owner.createTask({ project, title: "Verify conflicting claim ID", request_id: "typescript-conflict-task" });
   const agent = await owner.createAgent(project, "TypeScript receipt worker", "write", "typescript-receipt-worker");

@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -66,6 +67,7 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	failures := map[string]string{
 		"claim_task": "lost-response", "save_snapshot": "truncated-response", "handoff": "commit-unknown",
 		"heartbeat": "lost-response", "review_task": "lost-response",
+		"create_tasks": "lost-response", "put_document": "truncated-response", "memory_put": "commit-unknown",
 	}
 	var mutex sync.Mutex
 	calls := make(map[string][]observedCall)
@@ -145,6 +147,37 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	var batch hub.CreateTasksResult
+	recover(worker, "create_tasks", hub.CreateTasksInput{Project: "demo", RequestID: "stdio-batch",
+		Tasks: []hub.BatchTaskDraft{
+			{Ref: "first", TaskDraft: hub.TaskDraft{Title: "Collect diagnostics"}},
+			{Ref: "second", TaskDraft: hub.TaskDraft{Title: "Review diagnostics"}, DependsOnRefs: []string{"first"}},
+		}}, &batch)
+	if len(batch.Tasks) != 2 || batch.Tasks[0].Ref != "first" || batch.Tasks[1].Ref != "second" {
+		t.Fatalf("unexpected recovered task batch: %+v", batch)
+	}
+	second, err := store.GetTask(ctx, owner, "demo", batch.Tasks[1].Task.ID)
+	if err != nil || len(second.Dependencies) != 1 || second.Dependencies[0].ID != batch.Tasks[0].Task.ID {
+		t.Fatalf("recovered batch dependency = %v, err = %v", second.Dependencies, err)
+	}
+	var document hub.DocumentMeta
+	recover(worker, "put_document", hub.DocumentInput{
+		DocumentRef: hub.DocumentRef{DocumentScope: hub.DocumentScope{Project: "demo"}, Name: "manual.md"},
+		MediaType:   "text/markdown", Content: base64.StdEncoding.EncodeToString([]byte("# Maintenance")),
+		RequestID: "stdio-manual",
+	}, &document)
+	if document.Name != "manual.md" || document.Version != 1 {
+		t.Fatalf("unexpected recovered document: %+v", document)
+	}
+	var memory hub.Memory
+	recover(worker, "memory_put", hub.MemoryInput{
+		MemoryQuery: hub.MemoryQuery{Project: "demo", Scope: "project", Key: "bugs/diagnostics"},
+		Body:        "Check the original diagnostic context", RequestID: "stdio-bug-record",
+	}, &memory)
+	if memory.Key != "bugs/diagnostics" || memory.Version != 1 || memory.Body != "Check the original diagnostic context" {
+		t.Fatalf("unexpected recovered memory: %+v", memory)
+	}
+
 	var claim hub.Claim
 	recover(worker, "claim_task", hub.ClaimTaskInput{Project: "demo", TaskID: task.ID, RequestID: "stdio-claim"}, &claim)
 	lease := hub.LeaseInput{Project: "demo", TaskID: task.ID, ClaimToken: claim.Token, LeaseGeneration: claim.LeaseGeneration}
@@ -199,6 +232,16 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	projectCounts := map[string]int{}
+	for _, event := range page.Items {
+		projectCounts[event.Kind]++
+	}
+	for kind, want := range map[string]int{"task_created": 2, "document_saved": 1, "memory_saved": 1} {
+		if got := projectCounts[kind]; got != want {
+			t.Fatalf("project has %d %s events, want %d", got, kind, want)
+		}
+	}
+
 	counts := map[string]int{}
 	for _, event := range page.Items {
 		if event.TaskID == task.ID {

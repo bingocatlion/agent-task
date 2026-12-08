@@ -277,7 +277,8 @@ func hasStdioToolReceipt(name string, arguments json.RawMessage) bool {
 		ReviewRequestID string `json:"review_request_id"`
 	}
 	switch name {
-	case "claim_task", "next_task", "heartbeat", "add_note", "save_snapshot", "prepare_resume", "handoff", "release_task":
+	case "claim_task", "next_task", "heartbeat", "add_note", "save_snapshot", "prepare_resume", "handoff", "release_task",
+		"create_tasks", "put_document", "memory_put":
 		return json.Unmarshal(arguments, &keys) == nil && strings.TrimSpace(keys.RequestID) != ""
 	case "review_task":
 		return json.Unmarshal(arguments, &keys) == nil && strings.TrimSpace(keys.ReviewRequestID) != ""

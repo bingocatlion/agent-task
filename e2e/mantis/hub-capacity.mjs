@@ -165,6 +165,34 @@ async function measureWrites(roots, tasks) {
     ...latency(successful.map(item => item.elapsed)), commands, by_instance, failures: measurements.filter(item => !item.ok) };
 }
 
+// Check the committed history independently of the write responses and timing.
+async function verifyWriteEffects(root, taskIDs, head) {
+  const expected = [['task_claimed', 'doing'], ['snapshot_saved', 'doing'], ['task_handoff', 'review']];
+  const counts = Object.fromEntries(expected.map(([kind]) => [kind, 0]));
+  const history = new Map(taskIDs.map(id => [id, []]));
+  let cursor = 0;
+  while (cursor < head) {
+    const page = await call(root, `/projects/${project}/events?after=${cursor}`);
+    assert.ok(page.next_cursor > cursor, 'The write evidence page must advance toward the snapshot cursor');
+    for (const event of page.items) {
+      if (event.cursor > head) break;
+      const taskEvents = history.get(event.task_id);
+      if (taskEvents && Object.hasOwn(counts, event.kind)) {
+        taskEvents.push(event);
+        counts[event.kind]++;
+      }
+    }
+    cursor = page.next_cursor;
+  }
+  for (const [id, events] of history) {
+    assert.deepEqual(events.map(({ kind, status }) => [kind, status]), expected,
+      `Task ${id} must commit one claim, checkpoint and handoff in that order`);
+    assert.ok(events[0].actor && events.every(event => event.actor === events[0].actor),
+      `Task ${id} must keep the same Agent across the measured writes`);
+  }
+  return { verified_tasks: history.size, project_events: counts };
+}
+
 async function measureBoard(root, token) {
   const spki = process.env.MANTIS_CAPACITY_TLS_SPKI;
   if (scyllaBoard) assert.match(spki ?? '', /^[A-Za-z0-9+/]{43}=$/, 'Expected the dedicated fixture certificate hash');
@@ -303,11 +331,15 @@ async function verifyHubCapacity() {
   }));
   const snapshot = await call(b, `/projects/${project}/snapshot`);
   assert.equal(snapshot.tasks.length, taskCount);
+  const reviewedTasks = activeAgents * (iterations / 4);
+  const measuredTasks = tasks.slice(0, reviewedTasks);
+  assert.equal(new Set(measuredTasks).size, reviewedTasks, 'Every measured task must be distinct');
   const statuses = Object.fromEntries(['todo', 'doing', 'review', 'done', 'blocked'].map(status =>
     [status, snapshot.tasks.filter(task => task.status === status).length]));
   const reader = await call(a, '/agents', { project, name: 'Capacity board reader', scope: 'read' });
   const board = await measureBoard(a, reader.token);
   const peerBoard = peerHub || mongoFixture ? await measureBoard(b, reader.token) : undefined;
+  const writeEffects = await verifyWriteEffects(b, measuredTasks, snapshot.event_cursor);
   const report = {
     engine, engine_version: identity.engine_version, schema_version: identity.schema_version,
     binary_sha256: binarySHA,
@@ -326,12 +358,11 @@ async function verifyHubCapacity() {
       : { journal: 'WAL' }),
     fixture: { tasks: taskCount, statuses, agents: activeAgents, operations_per_agent: iterations },
     thresholds_ms: ceilings,
-    writes, board,
+    writes, write_effects: writeEffects, board,
   };
   await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
   console.log(JSON.stringify(report));
   assert.equal(writes.passed, writes.expected, 'Every Agent write must succeed');
-  const reviewedTasks = activeAgents * (iterations / 4);
   assert.deepEqual(statuses, { todo: taskCount - archivedTasks - reviewedTasks, doing: 0, review: reviewedTasks, done: archivedTasks, blocked: 0 });
   assert.ok(writes.p95_ms < ceilings.writeP95, 'Agent writes must have p95 below 50 ms');
   assert.ok(board.p95_ms < ceilings.boardP95, 'Visible task board must have p95 below 500 ms');

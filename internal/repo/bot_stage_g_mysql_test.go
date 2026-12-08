@@ -186,7 +186,15 @@ func TestMySQLPushTrialSettlement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trial, _, _, err = s.BeginNotificationPush(trial)
+	stale := bot
+	stale.ConfigVersion++
+	if _, _, _, err := s.BeginBoundPushTrial(t.Context(), trial, stale, trialBinding); !errors.Is(err, ErrNotificationTargetUnverified) {
+		t.Fatalf("wrong trial config version = %v", err)
+	}
+	if row, err := s.NotificationDelivery(trial.ID); err != nil || row.SendStartedAtUS != 0 || row.SendKey != "" {
+		t.Fatalf("stale trial committed an intent: %+v, %v", row, err)
+	}
+	trial, _, _, err = s.BeginBoundPushTrial(t.Context(), trial, bot, trialBinding)
 	if err != nil {
 		t.Fatal(err)
 	}

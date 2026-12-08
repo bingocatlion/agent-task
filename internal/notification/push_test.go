@@ -267,6 +267,45 @@ func TestPushTrialRecordsDeliveryWithoutVerifyingReboundTarget(t *testing.T) {
 	}
 }
 
+func TestPushTrialRechecksBeforeProviderSend(t *testing.T) {
+	cases := []struct {
+		name, change string
+		keyed        bool
+	}{
+		{"config version", "UPDATE notification_bots SET config_version = config_version + 1 WHERE id = NEW.bot_id", true},
+		{"disabled", "UPDATE notification_bots SET enabled = FALSE WHERE id = NEW.bot_id", true},
+		{"binding revoked", "UPDATE bot_user_bindings SET user_id = 0 WHERE config_id = NEW.bot_id", true},
+		{"project access revoked", "DELETE FROM project_members WHERE project_id = NEW.project_id AND user_id = 43", true},
+		{"legacy config version", "UPDATE notification_bots SET config_version = config_version + 1 WHERE id = NEW.bot_id", false},
+	}
+	for _, scenario := range cases {
+		t.Run(scenario.name, func(t *testing.T) {
+			svc, fake, bot := pushFixture(t, domain.BotChannelDingTalk)
+			trigger := `CREATE TRIGGER mutate_before_trial_intent AFTER INSERT ON notification_deliveries
+				WHEN NEW.event_type = 'test' BEGIN ` + scenario.change + `; END`
+			if err := svc.Store.DB.Exec(trigger).Error; err != nil {
+				t.Fatal(err)
+			}
+			request := repo.PushTrialRequest{}
+			if scenario.keyed {
+				request = repo.PushTrialRequest{ActorID: 42, Action: "test", RequestID: "changed-before-intent"}
+			}
+			_, err := svc.VerifyPushTargetForRequest(t.Context(), bot, "member-im", request)
+			if !errors.Is(err, ErrPushTargetUnverified) || fake.count() != 0 {
+				t.Fatalf("stale trial = %v, provider calls = %d", err, fake.count())
+			}
+			rows, err := svc.Store.NotificationDeliveries(bot.ProjectID)
+			if err != nil || len(rows) != 1 || rows[0].Status != "target_unavailable" ||
+				rows[0].SendStartedAtUS != 0 || rows[0].LeaseToken != "" {
+				t.Fatalf("stale trial was not settled before sending: %+v, %v", rows, err)
+			}
+			if scenario.keyed && !strings.Contains(rows[0].TrialReceipt, `"outcome":"target_changed"`) {
+				t.Fatalf("stale trial receipt = %q", rows[0].TrialReceipt)
+			}
+		})
+	}
+}
+
 func TestPushTrialRequestReplaysOriginalResult(t *testing.T) {
 	svc, fake, bot := pushFixture(t, domain.BotChannelDingTalk)
 	request := repo.PushTrialRequest{ActorID: 42, Action: "test", RequestID: "lost-response"}

@@ -65,6 +65,23 @@ func isOriginalPushTrial(item domain.NotificationDelivery) bool {
 	return item.SourceType == domain.NotificationSourcePushTrial && item.DeliveryGeneration == 1
 }
 
+// A configuration stop owns the same bot lock as the send intent. A claim
+// without an intent is known unsent, while an in-flight result stays unknown.
+func stopOriginalPushTrials(tx *gorm.DB, botID, beforeSend, afterIntent string) error {
+	before := string(mustJSON(PushTrialReceipt{Outcome: "not_delivered", Detail: beforeSend}))
+	after := string(mustJSON(PushTrialReceipt{Outcome: "unknown", Detail: afterIntent}))
+	const byIntent = "CASE WHEN send_started_at_us = 0 THEN ? ELSE ? END"
+	return tx.Model(&domain.NotificationDelivery{}).
+		Where("bot_id = ? AND source_type = ? AND delivery_generation = ? AND status = ?", botID, domain.NotificationSourcePushTrial, 1, "sending").
+		Updates(map[string]any{
+			"status":        gorm.Expr(byIntent, "cancelled", "send_unknown"),
+			"last_error":    gorm.Expr(byIntent, beforeSend, afterIntent),
+			"trial_receipt": gorm.Expr(byIntent, before, after),
+			"lease_token":   "",
+			"lease_until":   nil,
+		}).Error
+}
+
 // FinishUnverifiedPushTrial records a known refusal or an uncertain send.
 // An expired test claim is settled here without another provider call.
 func (r *NotificationsRepo) FinishUnverifiedPushTrial(ctx context.Context, item domain.NotificationDelivery,

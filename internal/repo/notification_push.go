@@ -2,6 +2,7 @@ package repo
 
 import (
 	"agentflow/internal/domain"
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -77,20 +78,42 @@ func (r *NotificationsRepo) MarkBotPushTargetVerified(bot domain.NotificationBot
 // clock) the generation started; resumed is true when an earlier attempt of
 // this generation may already have reached the platform.
 func (r *NotificationsRepo) BeginNotificationPush(item domain.NotificationDelivery) (domain.NotificationDelivery, int64, bool, error) {
-	return r.beginNotificationPush(item, nil)
+	return r.beginNotificationPush(r.DB, item, nil)
 }
 
 func (r *NotificationsRepo) BeginWeComTrial(item domain.NotificationDelivery, expectedVersion int64) (domain.NotificationDelivery, int64, bool, error) {
 	if !isOriginalPushTrial(item) {
 		return domain.NotificationDelivery{}, 0, false, ErrNotificationTrialSuperseded
 	}
-	return r.beginNotificationPush(item, &expectedVersion)
+	return r.beginNotificationPush(r.DB, item, func(tx *gorm.DB) error {
+		return r.lockNotificationTarget(tx, item, &expectedVersion)
+	})
 }
 
-func (r *NotificationsRepo) beginNotificationPush(item domain.NotificationDelivery, expectedVersion *int64) (out domain.NotificationDelivery, elapsedUS int64, resumed bool, err error) {
-	err = r.DB.Transaction(func(tx *gorm.DB) error {
-		if item.SourceType == domain.NotificationSourceHub || expectedVersion != nil {
-			if err := r.lockNotificationTarget(tx, item, expectedVersion); err != nil {
+// BeginBoundPushTrial checks the current configuration, binding and project
+// access in the same transaction that records the first send intent.
+func (r *NotificationsRepo) BeginBoundPushTrial(ctx context.Context, item domain.NotificationDelivery,
+	bot domain.NotificationBot, binding domain.BotUserBinding,
+) (domain.NotificationDelivery, int64, bool, error) {
+	if item.EventType != "test" || item.BotID != bot.ID || item.ProjectID != bot.ProjectID || item.TargetID != binding.SenderID {
+		return domain.NotificationDelivery{}, 0, false, ErrNotificationTrialSuperseded
+	}
+	return r.beginNotificationPush(r.DB.WithContext(ctx), item, func(tx *gorm.DB) error {
+		_, err := r.lockTrialBinding(tx, bot, binding)
+		return err
+	})
+}
+
+func (r *NotificationsRepo) beginNotificationPush(db *gorm.DB, item domain.NotificationDelivery,
+	authorize func(*gorm.DB) error,
+) (out domain.NotificationDelivery, elapsedUS int64, resumed bool, err error) {
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if authorize != nil {
+			if err := authorize(tx); err != nil {
+				return err
+			}
+		} else if item.SourceType == domain.NotificationSourceHub {
+			if err := r.lockNotificationTarget(tx, item, nil); err != nil {
 				return err
 			}
 		}

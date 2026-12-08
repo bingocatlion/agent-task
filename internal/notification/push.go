@@ -124,9 +124,17 @@ func (s *Service) VerifyPushTargetForRequest(ctx context.Context, bot domain.Not
 		return target, err
 	}
 	now := item.CreatedAt
-	begun, _, _, err := s.Store.BeginNotificationPush(item)
+	begun, _, resumed, err := s.Store.BeginBoundPushTrial(ctx, item, bot, binding)
 	if err != nil {
+		if errors.Is(err, ErrPushTargetUnverified) {
+			if settleErr := s.finishStaleBoundPushTrial(ctx, item, request); settleErr != nil {
+				return target, settleErr
+			}
+		}
 		return target, err
+	}
+	if resumed {
+		return target, ErrPushTrialPending
 	}
 	res := s.Interactions.Push(ctx, bot, botinteraction.OutboundMessage{InteractionID: item.ID, ChatID: target.ID, ChatType: "single", Text: content, SendKey: begun.SendKey})
 	// Preserve the provider's reply even if the caller disconnected.
@@ -161,6 +169,22 @@ func (s *Service) VerifyPushTargetForRequest(ctx context.Context, bot domain.Not
 		return target, err
 	}
 	return target, &PushTargetError{Result: res}
+}
+
+func (s *Service) finishStaleBoundPushTrial(ctx context.Context, item domain.NotificationDelivery, request repo.PushTrialRequest) error {
+	detail := "试发前接收配置或权限已变化"
+	if request.RequestID == "" {
+		return s.Store.FinishNotificationPush(item, repo.NotificationPushResult{
+			Status: "target_unavailable", Detail: detail, Next: item.CreatedAt,
+		})
+	}
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	err := s.Store.FinishUnverifiedPushTrial(finishCtx, item, "target_unavailable", "target_changed", detail)
+	if errors.Is(err, repo.ErrNotificationTrialSuperseded) {
+		return nil
+	}
+	return err
 }
 
 func replayPushTrial(item domain.NotificationDelivery) (domain.BotChat, error) {

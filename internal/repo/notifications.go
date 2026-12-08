@@ -478,8 +478,13 @@ func (r *NotificationsRepo) deleteNotificationBot(id string) error {
 // the worker, which cancels it when it sees the disabled Bot.
 func (r *NotificationsRepo) stopNotificationDeliveries(tx *gorm.DB, botID string, deleted bool) error {
 	reason := "机器人在发送过程中被停用，送达结果待核对"
+	beforeSend := "机器人在试发前被停用"
 	if deleted {
 		reason = "机器人在发送过程中被删除，送达结果待核对"
+		beforeSend = "机器人在试发前被删除"
+	}
+	if err := stopOriginalPushTrials(tx, botID, beforeSend, reason); err != nil {
+		return err
 	}
 	if err := tx.Model(&domain.NotificationDelivery{}).Where("bot_id = ? AND (status = ? OR ("+unconfirmedNotificationRetry+"))", botID, "sending").
 		Updates(map[string]any{"status": "send_unknown", "last_error": reason, "lease_token": "", "lease_until": nil}).Error; err != nil {

@@ -474,7 +474,7 @@ jobs:
         if: matrix.source == 'SQLite and PostgreSQL'
         env:
           AGENTFLOW_TEST_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
-        run: go test -race -count=1 -v ./internal/repo -run '^TestMySQL(HubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked|NotificationRetryReceiptSerializes|BotRetentionPurge|PushTrialReservation|PushTrialSettlement|WeComTrialReceipt|NotificationTargetReceipt)$'
+        run: go test -race -count=1 -v ./internal/repo -run '^TestMySQL(HubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked|NotificationRetryReceiptSerializes|BotRetentionPurge|PushTrialReservation|PushTrialSettlement|WeComTrialReceipt|NotificationTargetReceipt|StopBotPreservesOriginalTrialReceipts)$'
 
       - name: Verify MongoDB TLS failover and MySQL notification receipts
         if: matrix.source == 'MongoDB'

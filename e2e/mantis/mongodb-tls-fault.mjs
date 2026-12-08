@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { verifyMongoChecklist } from './mongo-checklist.mjs'
 import {seedRunnerCutover, startRunnerCutoverPlatform, verifyRunnerCutover} from './mongo-runner-cutover.mjs'
-import { createSSHMembers } from './mongodb-ssh-members.mjs'
+import { createSSHMembers, sshFixtureOptions } from './mongodb-ssh-members.mjs'
 
 assert.equal(process.argv.length, 4, 'Usage: node e2e/mantis/mongodb-tls-fault.mjs <mongod> <mantis-hub>')
 const [embedded, binary] = process.argv.slice(2).map(path => resolve(path))
@@ -24,10 +24,10 @@ const onlyChecklist = process.env.MANTIS_MONGO_CHECKLIST_ONLY === '1'
 const onlyReturnSeal = process.env.MANTIS_MONGO_RETURN_SEAL_ONLY === '1'
 const onlyReconciliation = process.env.MANTIS_MONGO_RECONCILIATION_ONLY === '1'
 const onlyAuthQuorum = process.env.MANTIS_MONGO_AUTH_QUORUM === '1'
-const sshTargets = process.env.MANTIS_MONGO_SSH_PEERS?.trim().split(/\s+/) ?? []
-const sshControlSocket = process.env.MANTIS_MONGO_SSH_CONTROL_SOCKET
+const sshPeers = process.env.MANTIS_MONGO_SSH_PEERS?.trim()
+const sshTargets = sshPeers ? sshPeers.split(/\s+/) : []
+const sshOptions = sshFixtureOptions(sshTargets, process.env)
 assert.ok(!sshTargets.length || onlyAuthQuorum, 'SSH members require MANTIS_MONGO_AUTH_QUORUM=1')
-assert.ok(!sshControlSocket || sshTargets.length === 1, 'A preconnected socket requires one SSH target')
 const onlyNotificationRelay = process.env.MANTIS_MONGO_NOTIFICATION_RELAY_ONLY === '1'
 const mixedLegacyMongo = process.env.MANTIS_MONGO_MIXED_LEGACY_BINARY
 const capacityReport = process.env.MANTIS_MONGO_CAPACITY_REPORT
@@ -4275,7 +4275,7 @@ fixture: try {
   }
   const addresses = ports.map(port => '127.0.0.1:' + port)
   if (sshTargets.length) {
-    sshMembers = createSSHMembers(sshTargets, sshControlSocket)
+    sshMembers = createSSHMembers(sshTargets, sshOptions)
     sshMembers.prepare(ports, embedded, ca, certificates)
   }
   const owner = randomBytes(32).toString('hex')
@@ -4428,11 +4428,12 @@ fixture: try {
   }
   const first = await boot(onlyAuthQuorum ? 'audit' : 'auto')
   const second = await boot('audit')
+  const fetchRead = (url, route, timeout = 10_000) => fetch(url + '/api/hub/v1' + route, {
+    headers: { Authorization: 'Bearer ' + owner },
+    signal: AbortSignal.timeout(timeout),
+  })
   const read = async (url, route) => {
-    const response = await fetch(url + '/api/hub/v1' + route, {
-      headers: { Authorization: 'Bearer ' + owner },
-      signal: AbortSignal.timeout(10_000),
-    })
+    const response = await fetchRead(url, route)
     assert.equal(response.status, 200)
     return response.json()
   }
@@ -4536,12 +4537,34 @@ fixture: try {
     }
     startMember(id)
     execFileSync(mongoInit, ['members-ready', ...addresses], {env, encoding: 'utf8', timeout: 50_000})
+    // A fresh member probe can see the election before the running Hub clients do.
+    // Keep both Hubs running and measure the delay until both serve reads again.
+    const recoveryStarted = performance.now()
+    const recoveryDeadline = recoveryStarted + 15_000
+    const recoveredReads = await Promise.all([first, second].map(async (endpoint, index) => {
+      let unavailableResponses = 0
+      while (performance.now() < recoveryDeadline) {
+        const remaining = Math.ceil(recoveryDeadline - performance.now())
+        const response = await fetchRead(endpoint, '/projects', Math.max(1, remaining))
+        if (response.status === 200) {
+          const projects = await response.json()
+          return {projects, unavailable_responses: unavailableResponses, recovery_ms: Math.round(performance.now() - recoveryStarted)}
+        }
+        assert.equal(response.status, 503, `Hub ${index + 1} returned an unexpected status during quorum recovery`)
+        assert.equal((await response.json()).code, 'STORAGE_UNAVAILABLE')
+        unavailableResponses++
+        await new Promise(resolve => setTimeout(resolve, 200))
+      }
+      assert.fail(`Hub ${index + 1} did not recover reads within 15 seconds of reaching replica-set readiness`)
+    }))
     let rejectedProjectCount = 0
-    for (const endpoint of [first, second]) {
-      const ids = (await read(endpoint, '/projects')).map(project => project.id)
+    for (const {projects} of recoveredReads) {
+      const ids = projects.map(project => project.id)
       assert.ok(ids.includes('before-primary-change') && ids.includes('after-primary-change'))
       rejectedProjectCount += ids.filter(id => id === rejectedProject).length
     }
+    const hubReadRecovery = recoveredReads.map(({unavailable_responses, recovery_ms}) => ({unavailable_responses, recovery_ms}))
+    console.log('Running Hubs recovered reads after MongoDB quorum returned:', JSON.stringify(hubReadRecovery))
     assert.equal(rejectedProjectCount, 0)
     const applied = await write(second, rejectedProject, 8_000, requestId)
     assert.equal(applied.status, 200)
@@ -4550,7 +4573,7 @@ fixture: try {
     assert.deepEqual(await replay.json(), await applied.json())
     const recoveredProjectCount = (await read(first, '/projects')).filter(project => project.id === rejectedProject).length
     assert.equal(recoveredProjectCount, 1)
-    mongoFault.quorum = {...rejection, rejected_probes: rejectedProbes, rejected_project_count: rejectedProjectCount,
+    mongoFault.quorum = {...rejection, hub_read_recovery: hubReadRecovery, rejected_probes: rejectedProbes, rejected_project_count: rejectedProjectCount,
       recovered_http_status: applied.status, replay_http_status: replay.status, recovered_project_count: recoveredProjectCount}
     console.log('The original keyed project write succeeded exactly once after quorum recovery')
     console.log('MongoDB restored three authenticated members and both original Hub processes recovered without a partial minority write')

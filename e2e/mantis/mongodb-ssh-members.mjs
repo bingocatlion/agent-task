@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 function shellQuote(value) {
   return "'" + String(value).replaceAll("'", "'\\''") + "'"
@@ -37,10 +37,53 @@ const superviseMember = `
   wait "$controller" 2>/dev/null || :
   exit "$status"`
 
-export function createSSHMembers(targets, controlSocket) {
+function parsePaths(raw, label) {
+  if (raw === undefined) return new Map()
+  const decoded = JSON.parse(raw)
+  assert.ok(decoded && typeof decoded === 'object' && !Array.isArray(decoded), label + ' must be a JSON object')
+  return new Map(Object.entries(decoded).map(([key, value]) => {
+    assert.ok(typeof value === 'string' && value.trim() !== '', label + ' values must be paths')
+    return [key, resolve(value)]
+  }))
+}
+
+function platformName(value) {
+  const normalized = value.trim().replace(/\s+/g, ' ')
+  assert.match(normalized, /^(?:Darwin|Linux) [A-Za-z0-9_]+$/)
+  return normalized
+}
+
+function mongoVersion(output) {
+  const version = output.match(/^db version v([0-9]+\.[0-9]+\.[0-9]+)\r?$/m)?.[1]
+  assert.ok(version, 'Expected the release version from mongod --version')
+  return version
+}
+
+export function sshFixtureOptions(targets, env) {
+  const controlSockets = parsePaths(env.MANTIS_MONGO_SSH_CONTROL_SOCKETS, 'SSH control sockets')
+  const bins = parsePaths(env.MANTIS_MONGO_SSH_BINARIES, 'SSH platform binaries')
+  const legacy = env.MANTIS_MONGO_SSH_CONTROL_SOCKET
+  if (legacy) {
+    assert.equal(targets.length, 1, 'A single preconnected socket requires one SSH target')
+    assert.equal(controlSockets.size, 0, 'Use either the single socket or the mapping')
+    controlSockets.set(targets[0], resolve(legacy))
+  }
+  for (const target of controlSockets.keys()) {
+    assert.ok(targets.includes(target), 'A configured socket must match an SSH target')
+  }
+  assert.ok(targets.length || bins.size === 0, 'SSH platform binaries require at least one SSH target')
+  const binaries = new Map()
+  for (const [platform, path] of bins) {
+    const key = platformName(platform)
+    assert.ok(!binaries.has(key), 'Platform binary mappings must be unique')
+    binaries.set(key, path)
+  }
+  return { controlSockets, binaries }
+}
+
+export function createSSHMembers(targets, {controlSockets, binaries}) {
   assert.ok(targets.length === 1 || targets.length === 2, 'Provide one or two SSH targets')
   assert.equal(new Set(targets).size, targets.length, 'SSH targets must be distinct')
-  assert.ok(!controlSocket || targets.length === 1, 'A preconnected socket requires one SSH target')
   for (const target of targets) {
     assert.match(target, /^(?:[\w.-]+@)?[a-zA-Z0-9][\w.-]*$/, 'Use an SSH hostname or configured alias')
   }
@@ -56,12 +99,15 @@ export function createSSHMembers(targets, controlSocket) {
     fingerprints.set(label, fingerprint)
   }
   const peers = targets.map((target, index) => ({
-    label: hosts[index + 1], target, socket: controlSocket || join(sockets, String(index)),
+    label: hosts[index + 1], target,
+    socket: controlSockets.get(target) ?? join(sockets, String(index)),
   }))
+  const platforms = new Map()
+  let version
   const forwards = []
   const ssh = (peer, args, options) => execFileSync('ssh', ['-S', peer.socket, '-o', 'BatchMode=yes',
     '-o', 'StrictHostKeyChecking=yes', ...args, peer.target], { encoding: 'utf8', timeout: 10_000, ...options })
-  const remoteArgs = (peer, command) => ['-S', peer.socket, '-o', 'BatchMode=yes', '-o', 'ProxyCommand=false',
+  const remoteArgs = (peer, command) => ['-S', peer.socket, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ProxyCommand=false',
     '-T', peer.target, command]
   const remote = (peer, command, options) => execFileSync('ssh', remoteArgs(peer, command),
     { encoding: 'utf8', timeout: 10_000, ...options })
@@ -77,29 +123,60 @@ export function createSSHMembers(targets, controlSocket) {
         member_hosts: hosts,
         hub_hosts: ['A', 'A'],
         host_fingerprints: Object.fromEntries(fingerprints),
+        member_platforms: hosts.map(host => platforms.get(host)),
+        mongod_version: version,
         interhost_transport: 'ssh-loopback-and-mongodb-tls',
       }
     },
     prepare(ports, mongod, ca, certificates) {
-      const platform = execFileSync('uname', ['-sm'], { encoding: 'utf8' }).trim()
-      recordHost('A', execFileSync('sh', ['-c', identifyHost], { encoding: 'utf8' }))
+      const localPlatform = platformName(execFileSync('uname', ['-sm'], {encoding: 'utf8'}))
+      version = mongoVersion(execFileSync(mongod, ['--version'], {encoding: 'utf8', timeout: 10_000}))
+      platforms.set('A', localPlatform)
+      recordHost('A', execFileSync('sh', ['-c', identifyHost], {encoding: 'utf8'}))
+      const checksum = 'if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi'
+      const artifacts = new Map()
+      function artifactFor(platform) {
+        if (artifacts.has(platform)) return artifacts.get(platform)
+        const source = platform === localPlatform ? mongod : binaries.get(platform)
+        assert.ok(source, 'Configure a mongod binary for ' + platform)
+        const hash = execFileSync('sh', ['-c', '(' + checksum + ') < "$1"', 'checksum', source],
+          {encoding: 'utf8', timeout: 15_000}).trim().split(/\s+/)[0]
+        assert.match(hash, /^[a-f0-9]{64}$/)
+        const compressed = join(sockets, 'mongod-' + artifacts.size + '.gz')
+        const output = openSync(compressed, 'wx', 0o600)
+        try {
+          execFileSync('gzip', ['-6', '-c', source], {stdio: ['ignore', output, 'inherit'], timeout: 60_000})
+        } finally {
+          closeSync(output)
+        }
+        const artifact = {compressed, hash}
+        artifacts.set(platform, artifact)
+        return artifact
+      }
       for (const peer of peers) {
-        if (!controlSocket) {
+        if (controlSockets.has(peer.target)) {
+          ssh(peer, ['-O', 'check'], {stdio: 'ignore'})
+        } else {
           ssh(peer, ['-M', '-fNT', '-o', 'ControlPersist=no', '-o', 'ConnectTimeout=5'])
           peer.ownsSocket = true
         }
-        assert.equal(remote(peer, 'uname -sm').trim(), platform, 'All members must run on the same platform')
+        const platform = platformName(remote(peer, 'uname -sm'))
+        const artifact = artifactFor(platform)
+        platforms.set(peer.label, platform)
         recordHost(peer.label, remote(peer, identifyHost))
         const directory = remote(peer, 'mktemp -d /tmp/mantis-mongo-peer.XXXXXX').trim()
         assert.match(directory, /^\/tmp\/mantis-mongo-peer\.[a-zA-Z0-9]+$/)
         peer.directory = directory
-        const fd = openSync(mongod, 'r')
+        const fd = openSync(artifact.compressed, 'r')
         try {
-          remote(peer, `umask 077; cat > ${directory}/mongod && chmod 700 ${directory}/mongod`,
-            { stdio: [fd, 'pipe', 'pipe'], timeout: 90_000 })
+          remote(peer, `umask 077; gzip -dc > ${directory}/mongod && chmod 700 ${directory}/mongod`,
+            { stdio: [fd, 'pipe', 'pipe'], timeout: 240_000 })
         } finally {
           closeSync(fd)
         }
+        const remoteHash = remote(peer, `(${checksum}) < ${directory}/mongod`).trim().split(/\s+/)[0]
+        assert.equal(remoteHash, artifact.hash, 'The uploaded MongoDB binary hash did not match')
+        assert.equal(mongoVersion(remote(peer, directory + '/mongod --version')), version, 'The MongoDB members must use the same release version')
         remote(peer, `umask 077; cat > ${directory}/ca.pem`, { input: readFileSync(ca) })
         for (const [id, label] of hosts.entries()) {
           if (label !== peer.label) continue

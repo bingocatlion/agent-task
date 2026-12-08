@@ -221,8 +221,15 @@ class StorageContractGateTests(unittest.TestCase):
                 "host_fingerprints": {label: label.lower() * 64 for label in set(labels)},
                 "interhost_transport": "ssh-loopback-and-mongodb-tls",
             }
+            platforms = ["Darwin arm64", "Linux x86_64", "Linux x86_64" if count == 2 else "Linux aarch64"]
+            version = loopback["storage"]["engine_version"]
             for case, overrides, accepted in [
                 ("measured placement", {}, True),
+                ("matched mixed platforms", {"member_platforms": platforms, "mongod_version": version}, True),
+                ("mismatched version", {"member_platforms": platforms, "mongod_version": "8.0.0"}, False),
+                ("missing version", {"member_platforms": platforms}, False),
+                ("invalid platform", {"member_platforms": ["Darwin arm64", "invalid", "Linux x86_64"], "mongod_version": version}, False),
+                ("same-host platforms disagree", {"member_platforms": ["Darwin arm64", "Linux x86_64", "Linux aarch64"], "mongod_version": version}, count == 3),
                 ("labels without identities", {"host_fingerprints": None}, False),
                 ("shared identity", {"host_fingerprints": {label: "a" * 64 for label in set(labels)}}, False),
                 ("unhashed identity", {"host_fingerprints": {**fault["host_fingerprints"], "B": "fixture-b"}}, False),

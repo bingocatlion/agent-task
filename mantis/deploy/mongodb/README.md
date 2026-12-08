@@ -159,7 +159,7 @@ MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-auth-quorum.json \
 
 夹具拒绝错误证书主机名、缺少账号、错误密码、明文和跳过 TLS 校验的连接。杀掉主节点后，其余两员选举并继续写入。随后暂停另一个成员，验证探测失败，Hub 在客户端截止前返回 HTTP 503 `STORAGE_UNAVAILABLE`。恢复后确认少数派写入没有留下数据，再使用原请求 ID 写入并从另一 Hub 取回同一结果。两个原 Hub 实例还会运行七项存储合同。报告记录同机环回拓扑，目标集群的跨主机网络和故障域继续按 OpenSpec 6.1、6.5 验收。
 
-在已授权的同平台测试主机上，可通过 SSH 复跑同一合同。给出一个 SSH 主机时，该主机运行两个成员。给出两个不同主机时，每个主机各运行一个成员。测试机须允许非交互 SSH 登录、主机密钥验证和环回端口转发。
+在已授权的 macOS 或 Linux 主机上，可通过 SSH 复跑同一合同。给出一个 SSH 主机时，该主机运行两个成员。给出两个不同主机时，每个主机各运行一个成员。测试机须允许非交互 SSH 登录、主机密钥验证和环回端口转发。
 
 ```sh
 MANTIS_MONGO_AUTH_QUORUM=1 \
@@ -168,7 +168,11 @@ MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-ssh-quorum.json \
   node e2e/mantis/mongodb-tls-fault.mjs "$(command -v mongod)" bin/mantis/mantis-hub
 ```
 
-双机模式允许以 `MANTIS_MONGO_SSH_CONTROL_SOCKET` 指定已验证的 OpenSSH 主连接。夹具向测试机的私有临时目录传输同一 `mongod` 和对应成员证书。进程退出后清理测试数据及本次转发。两个 Hub 始终运行于发起端，所有成员都使用 MongoDB TLS，跨主机流量经过 SSH。报告记录成员和 Hub 放置位置。夹具从各主机读取系统标识，再以每轮独立随机密钥生成指纹。报告仅保存主机代号与指纹。目标部署网络的延迟和故障域隔离仍需直接验收。
+测试机与发起端平台相同时，复用本地 `mongod`。混合平台通过 `MANTIS_MONGO_SSH_BINARIES` 指定本机保存的其他平台二进制。键使用对端 `uname -sm` 的结果，例如 `'{"Linux x86_64":"/opt/fixtures/linux-x64/mongod"}'`。适配二进制需在对应测试机上可运行，并与本地 `mongod` 使用同一发布版本。夹具向各测试机的私有临时目录传输压缩后二进制，解压后复核 SHA-256 和 `mongod --version`，随后传输成员证书。
+
+可以在 `MANTIS_MONGO_SSH_CONTROL_SOCKETS` 中按 SSH 对端指定已连接的 OpenSSH 控制套接字，例如 `'{"mongo-fixture-b":"/tmp/fixture-b.sock"}'`。原 `MANTIS_MONGO_SSH_CONTROL_SOCKET` 继续支持单个 SSH 对端。复用的主连接由使用者管理，夹具退出时清理测试数据和本次端口转发。
+
+两个 Hub 均在发起端运行。MongoDB 使用 TLS，主机之间通过 SSH 转发。报告包含成员与 Hub 放置、操作系统与 CPU 架构和 MongoDB 发布版本。夹具从各主机读取系统标识，报告只保留每轮随机密钥生成的指纹。恢复多数派后，夹具等待两个原 Hub 在 15 秒内恢复读取并记录实际耗时，随后验证原请求只执行一次。目标部署网络和故障域隔离仍需直接验收。
 
 指定一个 SSH 对端时使用双机校验配置。指定两个 SSH 对端时使用三机校验配置。
 

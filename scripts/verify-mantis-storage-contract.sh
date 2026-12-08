@@ -92,9 +92,11 @@ verify_report() {
         .termination == "SIGKILL" and $before != $after and
         ([0, 1, 2] | index($before) != null and index($after) != null));
     def mongo_placement:
+      .storage.engine_version as $engine_version |
       .mongodb_fault |
       if $mongo_hosts == 0 then
-        (has("member_hosts") or has("hub_hosts") or has("host_fingerprints") or has("interhost_transport")) | not
+        (has("member_hosts") or has("hub_hosts") or has("host_fingerprints") or has("interhost_transport") or
+          has("member_platforms") or has("mongod_version")) | not
       else
         (if $mongo_hosts == 2 then ["A", "B", "B"] else ["A", "B", "C"] end) as $members |
         ($members | unique) as $labels |
@@ -103,13 +105,24 @@ verify_report() {
         .stopped_primary == 0 and
         (.host_fingerprints | type == "object" and keys == $labels and
           all(.[]; type == "string" and test("^[a-f0-9]{64}$")) and
-          ([.[]] | unique | length) == $mongo_hosts)
+          ([.[]] | unique | length) == $mongo_hosts) and
+        (if has("member_platforms") or has("mongod_version") then
+          .mongod_version == $engine_version and
+          (.member_platforms | type == "array" and length == 3 and
+            all(.[]; type == "string" and test("^(Darwin|Linux) [A-Za-z0-9_]+$")) and
+            ($mongo_hosts != 2 or .[1] == .[2]))
+        else true end)
       end;
     def mongo_auth_quorum:
       (.mongodb_fault.quorum |
         .rejected_http_status == 503 and .rejected_code == "STORAGE_UNAVAILABLE" and
         .recovered_http_status == 200 and .replay_http_status == 200 and
         .rejected_project_count == 0 and .recovered_project_count == 1 and
+        (if has("hub_read_recovery") then
+          (.hub_read_recovery | type == "array" and length == 2 and all(.[];
+            (.recovery_ms | type == "number" and . >= 0 and . <= 15000) and
+            (.unavailable_responses | type == "number" and . >= 0 and . == floor)))
+        else true end) and
         (.rejected_probes | sort) == ([
           "no runtime credential", "wrong SCRAM password", "wrong certificate name",
           "plaintext", "untrusted-CA", "skip-verification"

@@ -921,6 +921,7 @@
   - SQL 025 原生隔离恢复保留持久记忆投影，并通过授权查询回读原正文。见 [索引恢复验收](acceptance.md#postgresql-sql-025-持久记忆检索与重建)。
   - SQLite → PostgreSQL 暂存的记忆版本、权限、删除和检索均已在真实数据库对照。注入检索写入失败后，记忆与暂存回执整体回滚。正式接写和反向恢复仍待验收。见 [记忆跨库验收](acceptance.md#跨库记忆版本与文件冲突)。
 - [ ] 8.6 汇总真实客户端、双机、Runner、数据库、安装包的证据，更新 OpenSpec、HTML 验收页和数据库支持清单。SQLite 与 PostgreSQL 优先完成核心闭环，再执行 MongoDB 与 ScyllaDB 的最终真库验收。逐个引擎确认门禁再发布。
+  - 本地与 GitHub Actions 共用 Hub 六组及其余 Go 包的竞态入口。按测试清单核对每个 Hub 入口恰好执行一次。见 [Hub 竞态共用入口复验](acceptance.md#hub-竞态共用入口复验)。
   - 真库迁移夹具提交 `e4f74ce5` 的 GitHub 平台门禁与存储门禁均通过。下载四个引擎的六份报告按源提交和运行 ID 再核验，42 项通过、0 失败、0 跳过。见 [托管真库迁移门禁复验](acceptance.md#托管真库迁移门禁复验)。
   - Windows x64 托管 NSIS 复验空库 SQL 060、SQL 009 升级、实际安装 WebView 和重启。下载报告核对源提交与运行 ID。见 [Windows 托管安装 SQL 060 复验](acceptance.md#windows-托管安装-sql-060-复验)。
   - 下载同一托管运行的六份真实存储报告，并按提交及运行 ID 重新核验，42 项通过、0 失败、0 跳过。托管存储汇总作业已通过，跨主机验收继续跟踪。见 [ScyllaDB 三成员存储报告门禁](acceptance.md#scylladb-三成员存储报告门禁)。

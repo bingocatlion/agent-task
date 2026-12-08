@@ -1,5 +1,9 @@
 # Mantis 验收记录
 
+## Hub Go 竞态测试
+
+在仓库根目录运行 `bash scripts/test-mantis-hub-race.sh`，并行执行 Hub 的六组测试及其余 Go 包。GitHub Actions 使用同一入口。可传入 `hub-0` 至 `hub-5` 或 `packages` 复跑某一组。
+
 ## 第一阶段已验证
 
 | 范围 | 验证方式 |

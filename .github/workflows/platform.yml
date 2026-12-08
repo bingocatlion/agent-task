@@ -385,24 +385,12 @@ jobs:
           cache-dependency-path: mantis/go.sum
       - name: Run Hub domain tests under the race detector
         if: matrix.suite != 'packages'
-        working-directory: mantis
         env:
           SUITE: ${{ matrix.suite }}
-        run: |
-          discovered=$(go test -race -list '^(Test|Example|Fuzz)' ./hub)
-          pattern=$(LC_ALL=C sort <<< "$discovered" | awk -v shard="${SUITE#hub-}" '
-            /^(Test|Example|Fuzz)[[:alnum:]_]*$/ && nextTest++ % 6 == shard { print }
-          ' | paste -sd '|' -)
-          test -n "$pattern"
-          go test -race -count=1 -timeout=9m -v -run "^($pattern)$" ./hub
+        run: bash scripts/test-mantis-hub-race.sh "$SUITE"
       - name: Run remaining Hub packages under the race detector
         if: matrix.suite == 'packages'
-        working-directory: mantis
-        run: |
-          discovered=$(go list -race ./...)
-          mapfile -t packages < <(grep -Fxv 'mantis.local/mantis/hub' <<< "$discovered")
-          test "${#packages[@]}" -gt 0
-          go test -race -count=1 -timeout=9m "${packages[@]}"
+        run: bash scripts/test-mantis-hub-race.sh packages
   mantis-storage-required:
     name: Mantis storage required
     if: always()

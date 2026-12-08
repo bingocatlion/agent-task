@@ -91,6 +91,9 @@ JS
   MANTIS_CAPACITY_POSTGRES_DSN="$capacity_dsn" MANTIS_CAPACITY_PEER_DSN="$peer_dsn" MANTIS_POSTGRES_SCHEMA_MODE=audit \
     MANTIS_CAPACITY_POSTGRES_SYNCHRONOUS_COMMIT="$durability" \
     node "$here/hub-capacity.mjs" "$binary" "${MANTIS_CAPACITY_WEB_DIR:-$here/../../mantis/web/dist}" "$MANTIS_CAPACITY_REPORT"
+  if [ -n "$peer_dsn" ]; then
+    bash "$here/../../scripts/verify-mantis-postgres-capacity.sh" "$MANTIS_CAPACITY_REPORT"
+  fi
   exit
 fi
 

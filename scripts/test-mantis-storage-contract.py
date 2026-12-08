@@ -316,5 +316,86 @@ class StorageContractGateTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
 
 
+class PostgresCapacityGateTests(unittest.TestCase):
+    def capacity_report(self):
+        def writes(total, latency):
+            return {
+                "attempted": total, "passed": total, "p95_ms": latency,
+                "commands": {key: {"attempted": total // 4, "passed": total // 4}
+                             for key in ("claim", "heartbeat", "snapshot", "handoff")},
+            }
+
+        def board(samples):
+            return {
+                "samples": samples, "p95_ms": max(samples), "first_render_done_cards": 12,
+                "paging_verified": True, "full_search_verified": True,
+            }
+
+        return {
+            "engine": "postgres", "engine_version": "16.15 (Homebrew)",
+            "schema_version": len(list(HUB.glob(MIGRATIONS["postgres"]))),
+            "binary_sha256": "a" * 64, "topology": "two-hub-hosts-ssh-forwarded",
+            "peer_database_route": "direct-lan-tls",
+            "nodes": [{"host_fingerprint": "a" * 64}, {"host_fingerprint": "b" * 64}],
+            "peer_database_tls_evidence": {"tls": True, "protocols": ["TLSv1.3"]},
+            "database_role": "mantis_runtime", "database_tls": "verify-full",
+            "database_schema_mode": "audit", "database_synchronous_commit": "on",
+            "fixture": {"tasks": 10000, "agents": 20, "operations_per_agent": 64,
+                        "statuses": {"todo": 1680, "doing": 0, "review": 320, "done": 8000, "blocked": 0}},
+            "writes": {**writes(1280, 85), "expected": 1280, "failures": [],
+                       "by_instance": [writes(640, 70), writes(640, 95)]},
+            "write_effects": {"verified_tasks": 320, "project_events":
+                              {"task_claimed": 320, "snapshot_saved": 320, "task_handoff": 320}},
+            "thresholds_ms": {"writeP95": 100, "boardP95": 500},
+            "board": board([375, 410, 390, 400, 420]),
+            "peer_board": board([390, 450, 460, 440, 490]),
+        }
+
+    def verify(self, *reports):
+        script = SCRIPT.with_name("verify-mantis-postgres-capacity.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "capacity.json"
+            path.write_text("\n".join(map(json.dumps, reports)), encoding="utf-8")
+            return subprocess.run(["bash", str(script), str(path)], capture_output=True, text=True, timeout=10)
+
+    def test_direct_capacity_checks_per_hub_and_committed_events(self):
+        report = self.capacity_report()
+        result = self.verify(report)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.verify(report, report).returncode, 0)
+        for path, value, expected in [
+            (("nodes", 1, "host_fingerprint"), "a" * 64, "Distinct Hub hosts"),
+            (("peer_database_route",), "ssh-tunnel-tls", "direct LAN TLS"),
+            (("peer_database_tls_evidence", "tls"), False, "direct LAN TLS"),
+            (("database_synchronous_commit",), "off", "synchronous commit"),
+            (("writes", "by_instance", 1, "p95_ms"), 100, "Both Hub write p95"),
+            (("writes", "p95_ms"), 100, "Combined write p95"),
+            (("writes", "by_instance", 1, "commands", "claim", "passed"), 159, "all successful writes"),
+            (("write_effects", "project_events", "snapshot_saved"), 319, "all committed task events"),
+            (("peer_board",), None, "Both Hub boards"),
+            (("peer_board", "samples", 4), 500, "measured first renders"),
+            (("peer_board", "full_search_verified"), False, "full search"),
+            (("thresholds_ms", "writeP95"), 101, "latency thresholds"),
+            (("schema_version",), 1, "migration level"),
+        ]:
+            with self.subTest(path=path, value=value):
+                altered = self.capacity_report()
+                current = altered
+                for key in path[:-1]:
+                    current = current[key]
+                current[path[-1]] = value
+                result = self.verify(altered)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+
+    def test_direct_capacity_preserves_the_board_threshold(self):
+        report = self.capacity_report()
+        report["peer_board"]["samples"][-1] = 500
+        report["peer_board"]["p95_ms"] = 500
+        result = self.verify(report)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Both board p95 values must be below 500 ms", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

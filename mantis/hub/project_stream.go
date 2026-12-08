@@ -2,15 +2,18 @@
 package hub
 
 import (
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 
 	"mantis.local/mantis/hub/storage/sqlite"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -81,9 +84,9 @@ func registerProjectEventRoutes(m *http.ServeMux,
 	stream projectEventPageReader,
 ) {
 	const projectRoute = "GET " + APIPrefix + "/projects/{project}/"
-	m.HandleFunc(projectRoute+"snapshot", read(func(ctx context.Context, actor Actor, r *http.Request) (ProjectSnapshot, error) {
+	m.HandleFunc(projectRoute+"snapshot", compressProjectSnapshot(read(func(ctx context.Context, actor Actor, r *http.Request) (ProjectSnapshot, error) {
 		return snapshot(ctx, actor, r.PathValue("project"))
-	}))
+	})))
 	m.HandleFunc(projectRoute+"events/stream", func(w http.ResponseWriter, r *http.Request) {
 		serveProjectEventStream(w, r, stream)
 	})
@@ -109,6 +112,71 @@ func registerProjectEventRoutes(m *http.ServeMux,
 		}
 		projectEvents(w, r)
 	})
+}
+
+func compressProjectSnapshot(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Accept-Encoding")
+		if r.Method == http.MethodHead || !acceptsSnapshotGzip(r.Header.Values("Accept-Encoding")) {
+			next(w, r)
+			return
+		}
+		writer := &snapshotGzipWriter{ResponseWriter: w}
+		next(writer, r)
+		if writer.compressed != nil {
+			if err := writer.compressed.Close(); err != nil {
+				slog.Debug("hub snapshot response closed", "error", err)
+			}
+		}
+	}
+}
+
+func acceptsSnapshotGzip(fields []string) bool {
+	var wildcard bool
+	for _, field := range fields {
+		for _, item := range strings.Split(field, ",") {
+			coding, parameters, hasQuality := strings.Cut(item, ";")
+			coding = strings.ToLower(strings.TrimSpace(coding))
+			if coding != "gzip" && coding != "*" {
+				continue
+			}
+			accepted := true
+			if hasQuality {
+				key, value, ok := strings.Cut(parameters, "=")
+				quality, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+				accepted = ok && strings.EqualFold(strings.TrimSpace(key), "q") && err == nil && quality > 0 && quality <= 1
+			}
+			if coding == "gzip" {
+				return accepted
+			}
+			wildcard = accepted
+		}
+	}
+	return wildcard
+}
+
+type snapshotGzipWriter struct {
+	http.ResponseWriter
+	compressed *gzip.Writer
+}
+
+func (w *snapshotGzipWriter) WriteHeader(status int) {
+	if status == http.StatusOK {
+		// BestSpeed keeps large snapshots inexpensive to encode.
+		if compressed, err := gzip.NewWriterLevel(w.ResponseWriter, gzip.BestSpeed); err == nil {
+			w.compressed = compressed
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Del("Content-Length")
+		}
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *snapshotGzipWriter) Write(data []byte) (int, error) {
+	if w.compressed != nil {
+		return w.compressed.Write(data)
+	}
+	return w.ResponseWriter.Write(data)
 }
 
 func serveProjectEventStream(w http.ResponseWriter, r *http.Request, readPage projectEventPageReader) {

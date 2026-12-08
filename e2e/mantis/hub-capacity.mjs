@@ -239,6 +239,7 @@ async function measureBoard(root, token) {
               elapsed_ms: Math.round(entry.duration),
               first_byte_ms: Math.round(entry.responseStart - entry.startTime),
               download_ms: Math.round(entry.responseEnd - entry.responseStart),
+              encoded_bytes: entry.encodedBodySize,
               decoded_bytes: entry.decodedBodySize,
             }));
         }));

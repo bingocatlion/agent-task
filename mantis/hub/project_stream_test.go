@@ -3,11 +3,14 @@ package hub
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -140,5 +143,64 @@ func TestProjectEventStream_ResumesAcrossTwoHubInstancesAndStopsOnRevocation(t *
 	}
 	if err := scanner.Err(); err != nil {
 		t.Fatalf("revocation did not close the stream: %v", err)
+	}
+}
+
+func TestProjectSnapshotNegotiatesCompressionWithoutChangingJSON(t *testing.T) {
+	mux := http.NewServeMux()
+	expected := ProjectSnapshot{
+		Tasks:       []Task{{ID: "task", Project: "demo", Title: strings.Repeat("Fixture evidence ", 1000)}},
+		EventCursor: 7,
+	}
+	registerProjectEventRoutes(mux, func(_ context.Context, _ Actor, project string) (ProjectSnapshot, error) {
+		if project != "demo" {
+			return ProjectSnapshot{}, fault("NOT_FOUND", "Project not found.")
+		}
+		return expected, nil
+	}, nil, nil)
+
+	for _, sample := range []struct {
+		name, project, accept, encoding string
+		status                          int
+	}{
+		{"browser", "demo", "deflate, gzip, br", "gzip", http.StatusOK},
+		{"old client", "demo", "", "", http.StatusOK},
+		{"gzip denied", "demo", "gzip;q=0, *;q=1", "", http.StatusOK},
+		{"gzip allowed by wildcard", "demo", "br, *;q=0.4", "gzip", http.StatusOK},
+		{"malformed quality", "demo", "gzip;q=broken", "", http.StatusOK},
+		{"plain fault", "absent", "gzip", "", http.StatusNotFound},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, APIPrefix+"/projects/"+sample.project+"/snapshot", nil)
+			request.Header.Set("Accept-Encoding", sample.accept)
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			if response.Code != sample.status || response.Header().Get("Content-Encoding") != sample.encoding {
+				t.Fatalf("snapshot returned status %d and encoding %q", response.Code, response.Header().Get("Content-Encoding"))
+			}
+			if sample.status != http.StatusOK {
+				return
+			}
+			if response.Header().Get("Vary") != "Accept-Encoding" || response.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("snapshot lost cache controls: %v", response.Header())
+			}
+			var body io.Reader = response.Body
+			if sample.encoding == "gzip" {
+				reader, err := gzip.NewReader(response.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer reader.Close()
+				body = reader
+			}
+			var snapshot ProjectSnapshot
+			decoder := json.NewDecoder(body)
+			if err := decoder.Decode(&snapshot); err != nil || !reflect.DeepEqual(snapshot, expected) {
+				t.Fatalf("snapshot changed during encoding: %v", err)
+			}
+			if err := decoder.Decode(new(any)); err != io.EOF {
+				t.Fatalf("expected one complete snapshot: %v", err)
+			}
+		})
 	}
 }

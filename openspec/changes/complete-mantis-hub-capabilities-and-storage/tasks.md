@@ -46,6 +46,7 @@
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
+  - MongoDB 将 Runner 终态的首次响应持久化。在释放、重试及下一次尝试进入审核后，原终态仍回读原 `release_pending`。见 [MongoDB 与 PostgreSQL Runner 原响应往返](acceptance.md#mongodb-与-postgresql-runner-原响应往返)。
   - PostgreSQL Runner 新终态保存首次响应。项目写锁持有期间可取回原结果，异参证据返回 `CONFLICT`，迟到结果后来释放占用仍可取回原 `release_pending`。见 [PostgreSQL Runner 原响应与终态写锁复验](acceptance.md#postgresql-runner-原响应与终态写锁复验)。
   - PostgreSQL 工作区同步、旧式规则绑定以及规则集绑定和解绑可在写锁持有期间回读原回执。提交后断连与显式重放均验证原摘要，同键异参返回 `CONFLICT`。见 [工作区同步与规则绑定写锁复验](acceptance.md#postgresql-工作区同步与规则绑定写锁复验)。
   - PostgreSQL 在项目写锁期间可核对 Agent 机器和模型的原回执。提交后应答丢失及 REST、MCP 显式重放均可完成。同键异参返回 `CONFLICT`。见 [身份上报项目锁复验](acceptance.md#postgresql-身份上报项目锁复验)。
@@ -237,6 +238,7 @@
   - PostgreSQL 核对清单回执时保留当前凭证和 Owner 授权检查，对端项目行写锁不会阻塞原回执。SQLite 和 PostgreSQL 冻结源均复验原冲突与确认重放，拒绝新确认。见 [SQL 清单回执冻结与并发复验](acceptance.md#sql-清单回执冻结与并发复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
+  - MongoDB 的终态派发文档保存响应与证据摘要，task 审核、项目事件和出站结算继续共享原多数派事务。跨库回迁统计派发文档中的原回执。见 [MongoDB 与 PostgreSQL Runner 原响应往返](acceptance.md#mongodb-与-postgresql-runner-原响应往返)。
   - PostgreSQL Runner 结算在同一事务写入首次响应、证据摘要、适用任务状态及事件并移除 outbox。拒绝终态回执使整笔结算回滚，复验通过后任务只提交审核一次。见 [PostgreSQL Runner 原响应与终态写锁复验](acceptance.md#postgresql-runner-原响应与终态写锁复验)。
   - PostgreSQL 新同步仍需项目写锁，并校验当前清单与预期修订后，在同一事务记录工作区状态、`rule.synced` 事件和回执。恢复历史绑定保留后来切换的跟随模式及规则集解绑，项目规则事件保持原数量。见 [工作区同步与规则绑定写锁复验](acceptance.md#postgresql-工作区同步与规则绑定写锁复验)。
   - PostgreSQL 首次身份上报仍在项目锁下原子提交机器和模型及原回执。读取原回执不会覆盖后来上报的机器或模型，未提交的新请求仍等写锁。见 [身份上报项目锁复验](acceptance.md#postgresql-身份上报项目锁复验)。
@@ -689,6 +691,7 @@
   - BSON 024 增加精确授权坐标、版本和当前凭证索引。模拟从 023 已确认、024 已准备状态续跑，保留原校验和及重复只读审计。见 [MongoDB Planner 规则委托](acceptance.md#mongodb-planner-规则委托)。
   - BSON 025 增加工作区规则回执及项目与主体目录索引，从 024 已确认、025 已准备状态模拟续跑。见 [MongoDB 工作区规则回执](acceptance.md#mongodb-工作区规则回执)。
 - [ ] 6.5 跑真库合同与迁移往返。通过单独标记的多成员拓扑和负载后再声明支持。
+  - MongoDB 与 PostgreSQL 双向传递 Runner 首次响应和证据摘要。资料兼容原来只有摘要的终态。见 [MongoDB 与 PostgreSQL Runner 原响应往返](acceptance.md#mongodb-与-postgresql-runner-原响应往返)。
   - 当前构建四轮同机切主对照，均完成 1,280 笔写入与两个看板复验。候选将领单租约、项目游标和事件合为一条命令，两组混合写入 p95 为 99.8 → 102.0 ms 和 115.9 → 108.6 ms。保留现行路径。50 ms 与真实跨主机门槛继续验收。见 [MongoDB 领单租约与事件合批对照](acceptance.md#mongodb-领单租约与事件合批对照)。
   - MongoDB 项目事件合批按启动时主节点能力启用。MongoDB 8.0.32 同机三成员 TLS 复验命令拒绝回退与事件冲突回滚。MongoDB 7.0.24 另跑旧路径，两个版本实际切主后的存储合同均通过。见 [MongoDB 项目事件合批兼容回退](acceptance.md#mongodb-项目事件合批兼容回退)。
   - 真实 MongoDB 8.0.32 到 7.0.24 切主的双 Hub 领单、回执重放和事件计数已复验。跨主机和 50 ms 容量继续验收。见 [MongoDB 混合版本切主后的领单回退](acceptance.md#mongodb-混合版本切主后的领单回退)。

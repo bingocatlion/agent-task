@@ -337,6 +337,16 @@ func verifyMongoLockedRunnerControls(t *testing.T, writer, peer *Store) {
 		_, err := writer.loadLeaseProject(tx, key, false)
 		return err
 	})
+	t.Run("terminal replay preserves the first response after release and retry", func(t *testing.T) {
+		limited, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		replay, err := peer.ObserveRunnerDispatch(limited, ref, work.ClaimID, storage.RunnerObservation{
+			RunID: settled.RunID, Status: settled.Status, Evidence: "Fixture observation",
+		})
+		if err != nil || replay.ReleasePending != settled.ReleasePending || replay.Key != settled.Key || replay.Status != settled.Status {
+			t.Fatalf("terminal replay changed the original release_pending from %t to %t: %v", settled.ReleasePending, replay.ReleasePending, err)
+		}
+	})
 	t.Run("read-only inspection before release or retry", func(t *testing.T) {
 		limited, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()

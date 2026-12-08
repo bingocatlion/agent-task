@@ -8866,3 +8866,11 @@ REST 和 MCP 的 `whoami` 在回执后继续读取当前 Agent、规则版本和
 SQLite 与 PostgreSQL 的双向迁移回归返回 PostgreSQL 原生响应。夹具先在 PostgreSQL 接收迟到结果，再完成 Owner 释放和冻结切回。接写后的 SQLite 逐字段返回首次响应，并拒绝变更证据。PostgreSQL TLS 真库、指定 ScyllaDB 导入、Go 全量测试、构建、`go vet`、变更行 lint 和六项 OpenSpec 严格校验通过。
 
 同一 Hub 构建在隔离的 PostgreSQL TLS 库上运行六项真实 Runner 端到端用例，六项均通过。覆盖派发应答丢失后的恢复和审核回写、脚本失败、Agent 撤权后的迟到证据、重启恢复取消、启动前封存取消和双工作者自动派发。以 `MANTIS_HUB_BIN` 指向本次 CLI 构建，指定测试库 `MANTIS_POSTGRES_RUNNER_E2E_DSN`，执行 `go test -p 1 -race -count=1 -timeout 2m -run '^TestMantisPostgresDispatch' -v ./internal/runner`。
+
+## MongoDB 与 PostgreSQL Runner 原响应往返
+
+2026-12-08（北京时间）。MongoDB 8.0.32、BSON 030、同机三成员 TLS 副本集，PostgreSQL 16.15、SQL 058、TLS `verify-full`。MongoDB 基线在 Owner 释放旧占用、重试并提交第二次尝试后，将第一次终态回放的 `release_pending` 从 `true` 改为 `false`。修复后，原终态回执在写锁下仍返回 `true`，第二次尝试保留待审状态，项目事件游标未变。无响应正文的历史记录继续使用原证据核对路径。
+
+MongoDB 在保存终态和证据摘要时同时写入首次响应。前向暂存在 PostgreSQL 使用现有命令回执表保存响应字节，回迁到 MongoDB 时将相同字节嵌入原派发文档。回迁的覆盖检查核对源端命令回执已经迁移，目标核对通用回执集合的实际记录数。逻辑投影测试拒绝属于不同尝试的响应，保留已经释放后的当前派发状态和首次响应的不同值。
+
+通过三成员 MongoDB 真库的提交对账套件及其后七项 HTTP 存储合同。通过 MongoDB 到 PostgreSQL 再切回 MongoDB 的隔离验收。两端激活后均读取了实际保存的首次响应，回放结果与原响应字节一致，两个目标的响应 SHA-256 一致。运行 ID 和终态相同但证据改变时，两端均返回 `CONFLICT`。回迁还覆盖竞争目标、封存回滚、并发激活、旧目标栅栏及备份恢复。Go 全量测试、`go vet`、变更行 lint 与六项 OpenSpec 严格校验通过。跨物理主机的团队容量仍由 6.5 验收。

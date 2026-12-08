@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -165,7 +166,7 @@ func main() {
 	case "verify-fixture-mongo-return-runner":
 		verifyReturnRunner(ctx, replica)
 	case "verify-fixture-runner-terminal-replay":
-		verifyRunnerTerminalReplay(ctx)
+		verifyRunnerTerminalReplay(ctx, replica)
 	case "flip-fixture-mongo-return-runner":
 		flipReturnRunner(ctx, replica)
 	case "fail-fixture-mongo-activation-insert", "clear-fixture-mongo-activation-insert":
@@ -657,8 +658,11 @@ func flipReturnReceiptBody(ctx context.Context, db *mongo.Database, tenant strin
 
 const returnRunnerFixtureProject = "postgres-native-runner"
 
-func verifyRunnerTerminalReplay(ctx context.Context) {
+func verifyRunnerTerminalReplay(ctx context.Context, client *mongo.Client) {
+	ref := storage.RunnerDispatchRef{ProjectKey: storage.ProjectKey{Tenant: "postgres-return-seal", Project: "return-settled-runner"},
+		RequestID: "runner-success"}
 	var observer storage.RunnerExecutions
+	var body []byte
 	if dsn := os.Getenv("MANTIS_FIXTURE_RUNNER_POSTGRES_DSN"); dsn != "" {
 		target, err := url.Parse(dsn)
 		if err != nil || target.Hostname() != "127.0.0.1" || target.Path != "/mantis_test_mongo_return_seal" ||
@@ -671,6 +675,16 @@ func verifyRunnerTerminalReplay(ctx context.Context) {
 		}
 		defer func() { _ = store.Close() }()
 		observer = store
+		pool, err := pgxpool.New(ctx, dsn)
+		if err != nil {
+			panic(err)
+		}
+		defer pool.Close()
+		key := storage.RunnerTerminalReceiptKey(ref.Project, ref.RequestID)
+		if err := pool.QueryRow(ctx, `SELECT body FROM mantis.command_receipts WHERE tenant_id=$1 AND project_id=$2
+			AND principal_id=$3 AND kind=$4 AND request_id=$5`, ref.Tenant, key.Project, key.Principal, key.Kind, key.RequestID).Scan(&body); err != nil {
+			panic(err)
+		}
 	} else {
 		database := os.Getenv("MANTIS_FIXTURE_RETURN_DB")
 		if database != "mantis_return_seal_a" && database != "mantis_return_seal_b" {
@@ -682,14 +696,24 @@ func verifyRunnerTerminalReplay(ctx context.Context) {
 		}
 		defer func() { _ = store.Close(context.Background()) }()
 		observer = store
+		var row struct {
+			TerminalResponse []byte `bson:"terminal_response"`
+		}
+		if err := client.Database(database).Collection("runner_dispatches").FindOne(ctx,
+			bson.D{{Key: "_id.tenant", Value: ref.Tenant}, {Key: "_id.project", Value: ref.Project}, {Key: "_id.request", Value: ref.RequestID}}).Decode(&row); err != nil {
+			panic(err)
+		}
+		body = row.TerminalResponse
 	}
-	ref := storage.RunnerDispatchRef{ProjectKey: storage.ProjectKey{Tenant: "postgres-return-seal", Project: "return-settled-runner"},
-		RequestID: "runner-success"}
 	input := storage.RunnerObservation{Status: "succeeded", RunID: os.Getenv("MANTIS_FIXTURE_RUNNER_RESULT_ID"),
 		Evidence: os.Getenv("MANTIS_FIXTURE_RUNNER_RESULT_EVIDENCE")}
 	replay, err := observer.ObserveRunnerDispatch(ctx, ref, "fixture_replay", input)
 	if err != nil || replay.Status != input.Status || replay.RunID != input.RunID || replay.Key != os.Getenv("MANTIS_FIXTURE_RUNNER_RESULT_KEY") {
 		panic(fmt.Errorf("terminal replay did not return the original dispatch: %w", err))
+	}
+	encoded, err := json.Marshal(replay)
+	if err != nil || !bytes.Equal(body, encoded) {
+		panic("active target did not replay the stored terminal response bytes")
 	}
 	input.Evidence += "\nChanged fixture evidence"
 	_, err = observer.ObserveRunnerDispatch(ctx, ref, "fixture_replay", input)
@@ -697,7 +721,7 @@ func verifyRunnerTerminalReplay(ctx context.Context) {
 	if !errors.As(err, &conflict) || conflict.Code != "CONFLICT" {
 		panic(fmt.Errorf("changed terminal evidence did not conflict: %w", err))
 	}
-	fmt.Println("original terminal replay accepted and changed evidence rejected")
+	fmt.Printf("%x\n", sha256.Sum256(body))
 }
 
 func verifyReturnRunner(ctx context.Context, client *mongo.Client) {

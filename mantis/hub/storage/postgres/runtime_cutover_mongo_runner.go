@@ -13,6 +13,11 @@ func mongoStageRunner(image storage.RuntimeArchive) (mongoStageProjection, error
 		"runner_auto_policies": int64(len(image.Runner.Policies)),
 		"runner_dispatches":    int64(len(image.Runner.Dispatches)),
 	}
+	for _, dispatch := range image.Runner.Dispatches {
+		if len(dispatch.TerminalResponse) != 0 {
+			counts["runner_terminal_receipts"]++
+		}
+	}
 	projection := mongoStageProjection{oldDeferred: map[string]int64{
 		"runner_bindings": counts["runner_bindings"], "projects.runner_policy": counts["runner_auto_policies"],
 		"runner_dispatches": counts["runner_dispatches"], "tasks.runner": int64(image.Runner.RetryTasks),

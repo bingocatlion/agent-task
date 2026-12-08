@@ -3,6 +3,7 @@ package mongodb
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -50,6 +51,35 @@ func TestMongoRuntimeArchiveProjectsSettledRunnerState(t *testing.T) {
 	if runner.Dispatches[0].ResultEvidenceSHA256 != original.ResultDigest {
 		t.Fatalf("projection dropped Runner evidence digest: got %q", runner.Dispatches[0].ResultEvidenceSHA256)
 	}
+	t.Run("retain the original response and reject a different attempt", func(t *testing.T) {
+		stored := original
+		response := original.Value
+		response.ReleasePending = true
+		body, err := json.Marshal(response)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored.TerminalResponse = body
+		fixture[runnerDispatchCollection][0] = stored
+		defer func() { fixture[runnerDispatchCollection][0] = original }()
+		data := encodeRuntimeArchive(t, fixture)
+		image, _, _, err := ProjectCatalogRuntime(t.Context(), bytes.NewReader(data), int64(len(data)), tenant)
+		if err != nil || len(image.Runner.Dispatches) != 1 ||
+			!bytes.Equal(image.Runner.Dispatches[0].TerminalResponse, stored.TerminalResponse) || image.Runner.Dispatches[0].ReleasePending {
+			t.Fatalf("projection did not preserve the original response separately from the released dispatch: %v", err)
+		}
+		response.Attempt++
+		stored.TerminalResponse, err = json.Marshal(response)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture[runnerDispatchCollection][0] = stored
+		data = encodeRuntimeArchive(t, fixture)
+		_, _, _, err = ProjectCatalogRuntime(t.Context(), bytes.NewReader(data), int64(len(data)), tenant)
+		if err == nil || !strings.Contains(err.Error(), "invalid Runner dispatch or immutable input") {
+			t.Fatalf("preflight must reject a response for another attempt: %v", err)
+		}
+	})
 
 	t.Run("reject an evidence digest inconsistent with the verified result", func(t *testing.T) {
 		changed := original

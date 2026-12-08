@@ -4,6 +4,7 @@ package mongodb
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"math"
 
@@ -59,6 +60,10 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 			row.Value.ReleasePending = current && !active
 			row.Work, row.Evidence = nil, in.Evidence
 			row.ResultDigest = digestCredential(in.Evidence)
+			row.TerminalResponse, err = json.Marshal(row.Value)
+			if err != nil {
+				return empty, err
+			}
 			if err := s.finishRunnerObservation(ctx, &project, &task, row, active); err != nil {
 				return empty, err
 			}
@@ -99,6 +104,9 @@ func replayRunnerTerminalObservation(row runnerDispatch, in storage.RunnerObserv
 	if row.Value.Status != in.Status || row.Value.RunID != in.RunID ||
 		(row.ResultDigest != "" && row.ResultDigest != digestCredential(in.Evidence)) {
 		return storage.Dispatch{}, fault("CONFLICT", "This Runner dispatch is closed with a different result.")
+	}
+	if len(row.TerminalResponse) != 0 {
+		return storage.RestoreRunnerTerminalReceipt(row.Value, storage.Receipt{Fingerprint: row.ResultDigest, Body: row.TerminalResponse})
 	}
 	return row.Value, nil
 }

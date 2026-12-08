@@ -3841,7 +3841,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
         MANTIS_FIXTURE_RUNNER_RESULT_KEY: originalDispatch.result.dispatch_key,
         MANTIS_FIXTURE_RUNNER_RESULT_EVIDENCE: sourceControl.succeededView.dispatch.evidence,
       })
-      assert.equal(replay.trim(), 'original terminal replay accepted and changed evidence rejected')
+      assert.match(replay.trim(), /^[0-9a-f]{64}$/)
+      return replay.trim()
     }
     if (transferPlatform) {
       await api(source, '/projects', owner, {id: controlProject})
@@ -3889,10 +3890,10 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const sealForward = run(['db-mongo-seal', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     run(['db-mongo-activate', ...forward, '-target-id', staged.target_id], sourceConfig, previous)
     const postgres = await boot('audit', tenant, 'postgres', config, previous)
-    let pgControl, pgControlReceipt, pgCancellation, pgCancellationReceipt
+    let pgControl, pgControlReceipt, pgCancellation, pgCancellationReceipt, terminalResponseSHA256
     if (sourceControl) {
       const before = await api(postgres, `/projects/${controlProject}/snapshot`, owner)
-      replayRunnerTerminal({MANTIS_FIXTURE_RUNNER_POSTGRES_DSN: config.MANTIS_POSTGRES_DSN})
+      terminalResponseSHA256 = replayRunnerTerminal({MANTIS_FIXTURE_RUNNER_POSTGRES_DSN: config.MANTIS_POSTGRES_DSN})
       assert.deepEqual(await api(postgres, `/projects/${controlProject}/snapshot`, owner), before)
       assert.deepEqual(await api(postgres, '/dispatches/reconcile', owner, sourceControl.control), sourceControl.originalRetry)
       pgControl = {project: controlProject, request_id: sourceControl.failed.input.request_id, action: 'retry',
@@ -4087,7 +4088,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     if (sourceControl) {
       const snapshot = `/projects/${controlProject}/snapshot`
       const before = await api(hub, snapshot, owner)
-      replayRunnerTerminal({MANTIS_FIXTURE_RETURN_DB: target.MANTIS_MONGODB_DATABASE})
+      assert.equal(replayRunnerTerminal({MANTIS_FIXTURE_RETURN_DB: target.MANTIS_MONGODB_DATABASE}), terminalResponseSHA256)
       assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, sourceControl.control), sourceControl.originalRetry)
       assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, pgControl), pgControlReceipt)
       assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, sourceCancellation), sourceCancellationReceipt)
@@ -4095,7 +4096,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.equal((await api(hub, '/dispatches/reconcile', owner, {...pgControl, action: 'release'}, 409)).code, 'CONFLICT')
       assert.deepEqual(await api(hub, snapshot, owner), before)
       transferPlatform.close()
-      console.log('MongoDB and PostgreSQL preserved the Runner terminal evidence digest through both activated transfers')
+      console.log('MongoDB and PostgreSQL preserved the original Runner terminal response bytes and evidence through both activated transfers')
       console.log('MongoDB and PostgreSQL replayed both settled Runner retry receipts after activated return')
       console.log('MongoDB and PostgreSQL replayed both Runner cancellation receipts after activated return')
     }

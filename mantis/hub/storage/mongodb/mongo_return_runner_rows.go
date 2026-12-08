@@ -108,7 +108,7 @@ func groupMongoReturnRunnerDispatches(archive *mongoArchiveRows, source []storag
 		seen[id] = true
 		grouped[task] = append(grouped[task], runnerDispatch{ID: id, Value: item.Dispatch, Agent: item.AgentID,
 			CredentialDigest: item.CredentialDigest, Fingerprint: item.Fingerprint, Generation: item.LeaseGeneration,
-			AutoPolicyVersion: item.PolicyVersion, ResultDigest: item.ResultEvidenceSHA256})
+			AutoPolicyVersion: item.PolicyVersion, ResultDigest: item.ResultEvidenceSHA256, TerminalResponse: item.TerminalResponse})
 	}
 	return grouped, nil
 }

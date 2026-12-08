@@ -100,6 +100,24 @@ func mongoReturnRunnerReceipt(source, previous map[string]int64, rows *mongoRetu
 		}
 		delete(deferred, name)
 	}
+	var responses int64
+	for _, row := range rows.archive.runnerDispatches {
+		if len(row.TerminalResponse) != 0 {
+			responses++
+		}
+	}
+	if responses > 0 {
+		remaining := deferred["command_receipts"] - responses
+		if remaining < 0 {
+			return mongoReturnDataReceipt{}, fault("SOURCE_MISMATCH", "The PostgreSQL return has fewer command receipts than Runner terminal responses.")
+		}
+		if remaining == 0 {
+			delete(deferred, "command_receipts")
+		} else {
+			deferred["command_receipts"] = remaining
+		}
+		counts["runner_terminal_receipts"] = responses
+	}
 	counts["tasks.runner_retry_required"] = int64(len(rows.tasks))
 	return mongoReturnDataReceipt{Copied: counts, Deferred: deferred}, nil
 }

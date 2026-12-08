@@ -86,6 +86,10 @@ func (s *Store) VerifyPostgresReturnTarget(ctx context.Context, targetID string,
 	}
 	report := storage.MongoReturnReady{Format: storage.MongoReturnReadyFormat, Reservation: reservation, SchemaVersion: len(plans)}
 	receiptCount := source.Rows["command_receipts"] + source.Rows["rule_catalog_receipts"] + source.Rows["legacy_rule_publish_receipts"]
+	if gate.Runner != nil {
+		// Terminal responses are stored on the dispatch document, not in the generic collection.
+		receiptCount -= gate.Runner.Copied["runner_terminal_receipts"]
+	}
 	if err := s.fingerprintMongoReturnTarget(ctx, plans, &report, receiptCount); err != nil {
 		return empty, err
 	}

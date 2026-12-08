@@ -561,6 +561,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - PostgreSQL 跨机容量报告新增逐 Hub、逐操作 p95 和远端首屏请求分段。全量 1,280 笔写入成功，远端心跳 p95 918.4 ms、看板快照首字节 409–685 ms，继续定位局域网和数据库等待。见 [PostgreSQL 跨机写入与首屏分段](acceptance.md#postgresql-跨机写入与首屏分段)。
   - 新地址恢复真实双 Hub 局域网测量。PostgreSQL 验证远端 TLS 1.3，全部 1,280 笔写入成功。总体 p95 453.2 ms、双 Hub 139.6 / 495.8 ms，容量未达标。见 [新地址 PostgreSQL 跨机容量](acceptance.md#新地址-postgresql-跨机容量)。
   - PostgreSQL 将规则读取的项目锁和锁后时钟合为一条语句，驱动操作从 12 次降至 11 次。真库复验等锁后凭证到期拒绝。直连候选两轮混合写入 p95 为 41.5 和 42.1 ms，加延迟仍超过门槛。去除读取锁的试验在两轮直连超过 50 ms，未采用。见 [PostgreSQL 规则读取与项目锁容量对照](acceptance.md#postgresql-规则读取与项目锁容量对照)。
   - 同机构建使用每个 Hub 16 条连接时，混合写入 p95 为 42.5–44.1 ms。改为 4 条连接后，两轮直连及两轮加延迟对照均变慢，保留原配置。容量夹具新增按任务核对已提交事件的门禁。见 [PostgreSQL 连接池与容量证据复验](acceptance.md#postgresql-连接池与容量证据复验)。

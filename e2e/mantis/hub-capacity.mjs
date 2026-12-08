@@ -150,19 +150,18 @@ async function measureWrites(roots, tasks) {
     }
   }));
   const elapsed_ms = Math.round(performance.now() - started);
-  const successful = measurements.filter(item => item.ok);
-  const commands = Object.fromEntries(['claim', 'heartbeat', 'snapshot', 'handoff'].map(command => {
-    const attempted = measurements.filter(item => item.command === command);
-    const passed = attempted.filter(item => item.ok);
-    return [command, { attempted: attempted.length, passed: passed.length, ...latency(passed.map(item => item.elapsed)) }];
-  }));
+  function summarize(rows) {
+    const passed = rows.filter(item => item.ok);
+    return { attempted: rows.length, passed: passed.length, ...latency(passed.map(item => item.elapsed)) };
+  }
+  const summarizeCommands = rows => Object.fromEntries(['claim', 'heartbeat', 'snapshot', 'handoff']
+    .map(command => [command, summarize(rows.filter(item => item.command === command))]));
   const by_instance = roots.map((_, instance) => {
-    const attempted = measurements.filter(item => item.instance === instance);
-    const passed = attempted.filter(item => item.ok);
-    return { attempted: attempted.length, passed: passed.length, ...latency(passed.map(item => item.elapsed)) };
+    const rows = measurements.filter(item => item.instance === instance);
+    return { ...summarize(rows), commands: summarizeCommands(rows) };
   });
-  return { attempted: measurements.length, passed: successful.length, expected: activeAgents * iterations, elapsed_ms,
-    ...latency(successful.map(item => item.elapsed)), commands, by_instance, failures: measurements.filter(item => !item.ok) };
+  return { ...summarize(measurements), expected: activeAgents * iterations, elapsed_ms,
+    commands: summarizeCommands(measurements), by_instance, failures: measurements.filter(item => !item.ok) };
 }
 
 // Check the committed history independently of the write responses and timing.
@@ -231,11 +230,18 @@ async function measureBoard(root, token) {
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           return Math.round(performance.now() - performance.getEntriesByName('capacity-login')[0].startTime);
         }));
-        if (scyllaBoard) {
-          requests.push(await page.evaluate(() => performance.getEntriesByType('resource')
-            .filter(entry => entry.name.includes('/api/hub/v1/') && entry.responseEnd > 0)
-            .map(entry => ({ api: new URL(entry.name).pathname, elapsed_ms: Math.round(entry.duration) }))));
-        }
+        requests.push(await page.evaluate(() => {
+          const login = performance.getEntriesByName('capacity-login')[0].startTime;
+          return performance.getEntriesByType('resource')
+            .filter(entry => entry.name.includes('/api/hub/v1/') && entry.startTime >= login && entry.responseEnd > 0)
+            .map(entry => ({
+              api: new URL(entry.name).pathname,
+              elapsed_ms: Math.round(entry.duration),
+              first_byte_ms: Math.round(entry.responseStart - entry.startTime),
+              download_ms: Math.round(entry.responseEnd - entry.responseStart),
+              decoded_bytes: entry.decodedBodySize,
+            }));
+        }));
         if (sample === boardSamples - 1) {
           await page.getByRole('combobox', { name: '计划筛选' }).waitFor({ state: 'visible' });
           const done = page.getByRole('region', { name: '已完成', exact: true });
@@ -250,7 +256,7 @@ async function measureBoard(root, token) {
           await search.fill('Capacity archived task 8000');
           await done.getByRole('article', { name: /Capacity archived task 8000/ }).waitFor({ state: 'visible' });
           return { samples, ...latency(samples), first_render_done_cards: cards, paging_verified: true, full_search_verified: true,
-            ...(scyllaBoard ? { first_render_requests: requests } : {}) };
+            first_render_requests: requests };
         }
       } finally {
         await page.close();

@@ -64,7 +64,7 @@ class StorageContractGateTests(unittest.TestCase):
             if engine == "mongodb":
                 report["storage_topology"] = {
                     "engine": "mongodb", "replica_set": "mantis-native",
-                    "reported_data_members": 3, "reported_arbiters": 0,
+                    "reported_data_members": 3, "reported_arbiters": 0, "max_wire_version": 25,
                     "tls_verified": True, "snapshot_read": True,
                 }
                 report["mongodb_fault"] = {
@@ -180,6 +180,7 @@ class StorageContractGateTests(unittest.TestCase):
     def test_rejects_mongodb_labels_without_observed_topology_and_fault_evidence(self):
         for profile, field, value in [
             ("mongodb", "storage_topology.reported_data_members", 2),
+            ("mongodb", "storage_topology.max_wire_version", 21),
             ("mongodb", "storage_topology.reported_arbiters", 1),
             ("mongodb", "storage_topology.tls_verified", False),
             ("mongodb", "storage_topology.snapshot_read", False),
@@ -207,6 +208,41 @@ class StorageContractGateTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(f"Invalid storage contract report for {profile}", result.stderr)
                 path.write_text(original, encoding="utf-8")
+
+    def test_mongodb_ssh_profiles_check_observed_placement_and_keep_loopback_separate(self):
+        path = self.reports["mongodb-auth-quorum"]
+        loopback = json.loads(path.read_text(encoding="utf-8"))
+        for count, labels in [(2, ["A", "B", "B"]), (3, ["A", "B", "C"])]:
+            profile = f"mongodb-auth-quorum-ssh-{count}-hosts"
+            topology = f"mongodb-three-member-{count}-host-ssh-x509-scram-after-quorum-recovery"
+            fault = {
+                **loopback["mongodb_fault"],
+                "member_hosts": labels, "hub_hosts": ["A", "A"],
+                "host_fingerprints": {label: label.lower() * 64 for label in set(labels)},
+                "interhost_transport": "ssh-loopback-and-mongodb-tls",
+            }
+            for case, overrides, accepted in [
+                ("measured placement", {}, True),
+                ("labels without identities", {"host_fingerprints": None}, False),
+                ("shared identity", {"host_fingerprints": {label: "a" * 64 for label in set(labels)}}, False),
+                ("unhashed identity", {"host_fingerprints": {**fault["host_fingerprints"], "B": "fixture-b"}}, False),
+                ("unobserved host", {"host_fingerprints": {**fault["host_fingerprints"], "D": "d" * 64}}, False),
+                ("unexpected placement", {"member_hosts": ["A", "A", "A"]}, False),
+                ("unexpected Hub placement", {"hub_hosts": ["A", "B"]}, False),
+                ("missing quorum check", {"quorum": None}, False),
+                ("wrong failed host", {"stopped_primary": 2}, False),
+                ("different link type", {"interhost_transport": "direct-lan"}, False),
+            ]:
+                with self.subTest(profile=profile, case=case):
+                    report = {**loopback, "topology": topology, "mongodb_fault": {**fault, **overrides}}
+                    path.write_text(json.dumps(report), encoding="utf-8")
+                    result = self.verify(profile, path)
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                    report["topology"] = loopback["topology"]
+                    path.write_text(json.dumps(report), encoding="utf-8")
+                    self.assertNotEqual(self.verify("mongodb-auth-quorum", path).returncode, 0)
+        path.write_text(json.dumps(loopback), encoding="utf-8")
+        self.assertNotEqual(self.verify("mongodb-auth-quorum-ssh-2-hosts", path).returncode, 0)
 
     def test_rejects_mongodb_auth_quorum_from_different_build_or_same_fixture(self):
         path = self.reports["mongodb-auth-quorum"]

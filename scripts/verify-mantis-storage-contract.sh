@@ -31,9 +31,11 @@ schema_target() {
 }
 
 verify_report() {
-  local profile="$1" report="$2" engine="$1" topology version_pattern directory extension target
+  local profile="$1" report="$2" engine="$1" topology version_pattern directory extension target mongo_hosts=0
   case "$profile" in
     mongodb-auth-quorum) engine=mongodb ;;
+    mongodb-auth-quorum-ssh-2-hosts) engine=mongodb; mongo_hosts=2 ;;
+    mongodb-auth-quorum-ssh-3-hosts) engine=mongodb; mongo_hosts=3 ;;
     scylladb-team|scylladb-capacity) engine=scylladb ;;
   esac
   directory="$repo_root/mantis/hub/storage/$engine/migrations"
@@ -50,7 +52,9 @@ verify_report() {
       ;;
     mongodb)
       topology=mongodb-three-member-loopback-tls-after-loss
-      if [[ "$profile" == mongodb-auth-quorum ]]; then
+      if ((mongo_hosts != 0)); then
+        topology="mongodb-three-member-${mongo_hosts}-host-ssh-x509-scram-after-quorum-recovery"
+      elif [[ "$profile" == mongodb-auth-quorum ]]; then
         topology=mongodb-three-member-loopback-x509-scram-after-quorum-recovery
       fi
       version_pattern='^8\.0\.32$'
@@ -77,16 +81,30 @@ verify_report() {
   target="$(schema_target "$directory" "$extension")" || return 1
 
   if ! jq -es --arg engine "$engine" --arg profile "$profile" --arg topology "$topology" --arg version "$version_pattern" \
-    --argjson target "$target" --arg source_sha "$source_sha" --arg run_id "$run_id" '
+    --argjson target "$target" --argjson mongo_hosts "$mongo_hosts" --arg source_sha "$source_sha" --arg run_id "$run_id" '
     def mongo_failover:
       (.storage_topology |
         .engine == "mongodb" and .replica_set == "mantis-native" and
-        .reported_data_members == 3 and .reported_arbiters == 0 and
+        .reported_data_members == 3 and .reported_arbiters == 0 and .max_wire_version == 25 and
         .tls_verified == true and .snapshot_read == true) and
       (.mongodb_fault |
         .stopped_primary as $before | .replacement_primary as $after |
         .termination == "SIGKILL" and $before != $after and
         ([0, 1, 2] | index($before) != null and index($after) != null));
+    def mongo_placement:
+      .mongodb_fault |
+      if $mongo_hosts == 0 then
+        (has("member_hosts") or has("hub_hosts") or has("host_fingerprints") or has("interhost_transport")) | not
+      else
+        (if $mongo_hosts == 2 then ["A", "B", "B"] else ["A", "B", "C"] end) as $members |
+        ($members | unique) as $labels |
+        .member_hosts == $members and .hub_hosts == ["A", "A"] and
+        .interhost_transport == "ssh-loopback-and-mongodb-tls" and
+        .stopped_primary == 0 and
+        (.host_fingerprints | type == "object" and keys == $labels and
+          all(.[]; type == "string" and test("^[a-f0-9]{64}$")) and
+          ([.[]] | unique | length) == $mongo_hosts)
+      end;
     def mongo_auth_quorum:
       (.mongodb_fault.quorum |
         .rejected_http_status == 503 and .rejected_code == "STORAGE_UNAVAILABLE" and
@@ -120,8 +138,8 @@ verify_report() {
       (.storage.engine_version | type == "string" and test($version)) and
       (.storage.schema_version == $target and .storage.target_version == $target) and
       ($source_sha == "" or (.ci.source_sha == $source_sha and .ci.run_id == $run_id)) and
-      ($engine != "mongodb" or mongo_failover) and
-      ($profile != "mongodb-auth-quorum" or mongo_auth_quorum) and
+      ($engine != "mongodb" or (mongo_failover and mongo_placement)) and
+      (($profile != "mongodb-auth-quorum" and $mongo_hosts == 0) or mongo_auth_quorum) and
       (($profile != "scylladb-team" and $profile != "scylladb-capacity") or scylla_team) and
       ($profile != "scylladb-capacity" or scylla_capacity) and
       (.binary_sha256 | type == "string" and test("^[a-f0-9]{64}$")) and

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHmac, randomBytes } from 'node:crypto'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -45,6 +46,15 @@ export function createSSHMembers(targets, controlSocket) {
   }
   const sockets = mkdtempSync('/tmp/mantis-mongo-ssh-')
   const hosts = ['A', 'B', targets.length === 1 ? 'B' : 'C']
+  const fingerprintKey = randomBytes(32)
+  const fingerprints = new Map()
+  function recordHost(label, rawIdentity) {
+    const identity = rawIdentity.trim().toLowerCase()
+    assert.ok(identity, 'Host identity is unavailable')
+    const fingerprint = createHmac('sha256', fingerprintKey).update(identity).digest('hex')
+    assert.ok(![...fingerprints.values()].includes(fingerprint), 'SSH peers must be distinct hosts')
+    fingerprints.set(label, fingerprint)
+  }
   const peers = targets.map((target, index) => ({
     label: hosts[index + 1], target, socket: controlSocket || join(sockets, String(index)),
   }))
@@ -61,20 +71,25 @@ export function createSSHMembers(targets, controlSocket) {
     forwards.push({peer, kind, spec})
   }
   return {
-    hosts,
+    placement() {
+      assert.equal(fingerprints.size, peers.length + 1, 'Host identities must be verified before reporting placement')
+      return {
+        member_hosts: hosts,
+        hub_hosts: ['A', 'A'],
+        host_fingerprints: Object.fromEntries(fingerprints),
+        interhost_transport: 'ssh-loopback-and-mongodb-tls',
+      }
+    },
     prepare(ports, mongod, ca, certificates) {
       const platform = execFileSync('uname', ['-sm'], { encoding: 'utf8' }).trim()
-      const identities = new Set([execFileSync('sh', ['-c', identifyHost], { encoding: 'utf8' }).trim()])
-      assert.ok(!identities.has(''), 'Local host identity is unavailable')
+      recordHost('A', execFileSync('sh', ['-c', identifyHost], { encoding: 'utf8' }))
       for (const peer of peers) {
         if (!controlSocket) {
           ssh(peer, ['-M', '-fNT', '-o', 'ControlPersist=no', '-o', 'ConnectTimeout=5'])
           peer.ownsSocket = true
         }
         assert.equal(remote(peer, 'uname -sm').trim(), platform, 'All members must run on the same platform')
-        const identity = remote(peer, identifyHost).trim()
-        assert.ok(identity && !identities.has(identity), 'SSH peers must be distinct hosts')
-        identities.add(identity)
+        recordHost(peer.label, remote(peer, identifyHost))
         const directory = remote(peer, 'mktemp -d /tmp/mantis-mongo-peer.XXXXXX').trim()
         assert.match(directory, /^\/tmp\/mantis-mongo-peer\.[a-zA-Z0-9]+$/)
         peer.directory = directory

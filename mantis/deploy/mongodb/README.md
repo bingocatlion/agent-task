@@ -168,6 +168,15 @@ MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-ssh-quorum.json \
   node e2e/mantis/mongodb-tls-fault.mjs "$(command -v mongod)" bin/mantis/mantis-hub
 ```
 
-双机模式允许以 `MANTIS_MONGO_SSH_CONTROL_SOCKET` 指定已验证的 OpenSSH 主连接。夹具向测试机的私有临时目录传输同一 `mongod` 和对应成员证书。进程退出后清理测试数据及本次转发。两个 Hub 始终运行于发起端，所有成员都使用 MongoDB TLS，跨主机流量经过 SSH。报告记录成员和 Hub 放置位置，可据此判断覆盖的故障域。目标部署网络的延迟和隔离仍需要直接验收。
+双机模式允许以 `MANTIS_MONGO_SSH_CONTROL_SOCKET` 指定已验证的 OpenSSH 主连接。夹具向测试机的私有临时目录传输同一 `mongod` 和对应成员证书。进程退出后清理测试数据及本次转发。两个 Hub 始终运行于发起端，所有成员都使用 MongoDB TLS，跨主机流量经过 SSH。报告记录成员和 Hub 放置位置。夹具从各主机读取系统标识，再以每轮独立随机密钥生成指纹。报告仅保存主机代号与指纹。目标部署网络的延迟和故障域隔离仍需直接验收。
+
+指定一个 SSH 对端时使用双机校验配置。指定两个 SSH 对端时使用三机校验配置。
+
+```sh
+bash scripts/verify-mantis-storage-contract.sh mongodb-auth-quorum-ssh-2-hosts /tmp/mantis-mongodb-ssh-quorum.json
+bash scripts/verify-mantis-storage-contract.sh mongodb-auth-quorum-ssh-3-hosts /tmp/mantis-mongodb-ssh-quorum.json
+```
+
+校验器检查成员与 Hub 放置、主机指纹、主节点切换和多数派恢复结果。GitHub 托管 CI 继续使用同机认证与多数派报告。
 
 Hub 接受 URI 中小于 10 秒的正数 `serverSelectionTimeoutMS`。默认值和上限均为 10 秒。共享事务用同一个截止时间控制执行与提交，回滚和会话清理另有短时预算。请求在提交前因 MongoDB 不可用而失败时，可用同一请求 ID 在恢复后重试。收到 `COMMIT_UNKNOWN` 时，用原 ID 和参数取回已提交回执或在原操作未提交时重新执行。 [MongoDB Go 驱动超时](https://www.mongodb.com/docs/drivers/go/current/context/)

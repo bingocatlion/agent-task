@@ -4471,12 +4471,8 @@ fixture: try {
     encoding: 'utf8', env: {...env, MANTIS_FIXTURE_OLD_PRIMARY: oldPrimary}
   }).trim()
   assert.ok(addresses.includes(newPrimary) && newPrimary !== oldPrimary)
-  const mongoFault = {stopped_primary: id, replacement_primary: addresses.indexOf(newPrimary), termination}
-  if (sshMembers) {
-    mongoFault.member_hosts = sshMembers.hosts
-    mongoFault.hub_hosts = ['A', 'A']
-    mongoFault.interhost_transport = 'ssh-loopback-and-mongodb-tls'
-  }
+  const mongoFault = {stopped_primary: id, replacement_primary: addresses.indexOf(newPrimary), termination,
+    ...(sshMembers ? sshMembers.placement() : {})}
   console.log('Abrupt primary loss and re-election verified:', oldPrimary, '→', newPrimary)
   if (mixedClaim) await mixedClaim()
   if (capacityReport) {

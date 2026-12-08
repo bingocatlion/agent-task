@@ -6,6 +6,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -20,6 +21,41 @@ func verifyPostgresLegacyRuleSyncReadback(t *testing.T, writer, peer *Schema) {
 	if err := writer.BootstrapRuntimeOwner(t.Context(), legacySyncTenant, legacySyncOwner); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("workspace sync recovers the committed receipt while the project is write locked", func(t *testing.T) {
+		key := postgresLegacySyncProject(t, writer, "workspace-locked")
+		agent := postgresLegacySyncAgent(t, writer, key)
+		input := postgresLegacySyncReport(t, writer, key, agent)
+		var release func()
+		lost := runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+			release = holdProjectDuringLeaseReadback(t, peer, key)
+		}}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		original, err := writer.writeRuntimeRuleSyncOn(ctx, lost, key, agent, input, postgresLegacySyncManifest)
+		if err != nil || original.Revision != 1 || original.RequestID != input.RequestID || original.SyncedAt.IsZero() {
+			t.Fatalf("could not recover the committed sync under the project lock: %v", err)
+		}
+		unexpectedRender := func(context.Context, storage.RuleSyncScope, storage.RuntimeRuleRendering) (string, error) {
+			t.Error("committed sync readback rendered the current rules")
+			return "", errors.New("unexpected render during sync replay")
+		}
+		replayed, err := peer.WriteRuntimeRuleSync(ctx, key, agent, input, unexpectedRender)
+		if err != nil || replayed != original {
+			t.Fatalf("explicit retry did not return the committed sync: %v", err)
+		}
+		changed := input
+		changed.ExpectedRevision = &original.Revision
+		_, err = peer.WriteRuntimeRuleSync(ctx, key, agent, changed, unexpectedRender)
+		assertPostgresReviewFault(t, err, "CONFLICT")
+
+		changed.RequestID = "sync-new"
+		_, err = peer.WriteRuntimeRuleSync(ctx, key, agent, changed, unexpectedRender)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a new sync should have waited for the project lock: %v", err)
+		}
+		release()
+		assertPostgresReadbackEvents(t, peer, key, "rule.synced", 1)
+	})
 	t.Run("legacy publication preserves later revision", func(t *testing.T) {
 		ctx := t.Context()
 		key := postgresLegacySyncProject(t, writer, "legacy-publish")
@@ -46,11 +82,13 @@ func verifyPostgresLegacyRuleSyncReadback(t *testing.T, writer, peer *Schema) {
 		assertPostgresReviewFault(t, err, "CONFLICT")
 	})
 	t.Run("legacy pinned binding preserves later follow mode", func(t *testing.T) {
-		ctx := t.Context()
 		key := postgresLegacySyncProject(t, writer, "legacy-bind")
 		first := postgresPublishLegacyRule(t, writer, "bound-rule", "Fixed literal rule", "bind-version-first")
 		latest := postgresPublishLegacyRule(t, writer, first.Slug, "Latest literal rule", "bind-version-later")
 		input := storage.RuleBinding{Project: key.Project, Slug: first.Slug, Version: &first.Version, Priority: 4, RequestID: "pin-first"}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		var unlockProject func()
 		original := recoverPostgresCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.RuleBinding, error) {
 			return s.bindRuntimeLegacyRuleOn(ctx, pool, key, legacySyncOwner, input)
 		}, func(prior storage.RuleBinding) {
@@ -58,7 +96,12 @@ func verifyPostgresLegacyRuleSyncReadback(t *testing.T, writer, peer *Schema) {
 			if _, err := peer.BindRuntimeLegacyRule(ctx, key, legacySyncOwner, later); err != nil {
 				t.Fatal(err)
 			}
+			unlockProject = holdProjectDuringLeaseReadback(t, peer, key)
 		})
+		replay, err := peer.BindRuntimeLegacyRule(ctx, key, legacySyncOwner, input)
+		if err != nil || replay.Version == nil || *replay.Version != first.Version || replay.Priority != input.Priority {
+			t.Fatalf("the explicit replay could not recover the pinned binding while the project was locked: %v", err)
+		}
 		if original.Version == nil || *original.Version != first.Version || original.Priority != input.Priority {
 			t.Fatalf("lost binding did not return the original fixed selection: %+v", original)
 		}
@@ -69,6 +112,7 @@ func verifyPostgresLegacyRuleSyncReadback(t *testing.T, writer, peer *Schema) {
 		input.Priority++
 		_, err = peer.BindRuntimeLegacyRule(ctx, key, legacySyncOwner, input)
 		assertPostgresReviewFault(t, err, "CONFLICT")
+		unlockProject()
 	})
 	t.Run("workspace sync preserves the later digest and revision", func(t *testing.T) {
 		ctx := t.Context()

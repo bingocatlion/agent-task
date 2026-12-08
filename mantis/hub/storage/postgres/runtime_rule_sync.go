@@ -84,12 +84,20 @@ func (s *Schema) writeRuntimeRuleSyncOn(ctx context.Context, writer transactionS
 		return storage.RuleSyncReceipt{}, err
 	}
 	fingerprint := credentialDigest(string(raw))
-	return runKeyedReceiptCommand(ctx, s, writer, key.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuleSyncReceipt, error) {
-		actor, now, err := lockRuntimeRuleReport(ctx, tx, key, token)
+	return runProjectReceiptCommand(ctx, s.pool, writer, in.RequestID, func(tx pgx.Tx, replayOnly bool) (storage.RuleSyncReceipt, error) {
+		actor, expires, err := authorizedRuntimeReader(ctx, tx, key, token)
+		if err != nil {
+			return storage.RuleSyncReceipt{}, err
+		}
+		if !canReportRuntimeRuleSync(actor) {
+			return storage.RuleSyncReceipt{}, claimFault("FORBIDDEN", "A project writing credential is required to record a rules sync.")
+		}
+		now, err := projectReceiptCommandClock(ctx, tx, key, expires, replayOnly)
 		if err != nil {
 			return storage.RuleSyncReceipt{}, err
 		}
 		command := storage.CommandKey{Project: key.Project, Principal: actor.ID, Kind: "report_rule_sync", RequestID: in.RequestID}
+		receipts := commandReceipts{tx, key.Tenant}
 		prior, found, err := receipts.Find(ctx, command)
 		if err != nil {
 			return storage.RuleSyncReceipt{}, err
@@ -102,6 +110,9 @@ func (s *Schema) writeRuntimeRuleSyncOn(ctx context.Context, writer transactionS
 			err := json.Unmarshal(prior.Body, &out)
 			return out, err
 		}
+		if replayOnly {
+			return storage.RuleSyncReceipt{}, errUnknownTaskCommit
+		}
 		out, err := confirmRuntimeRuleSync(ctx, tx, key, actor, now, in, render)
 		if err != nil {
 			return storage.RuleSyncReceipt{}, err
@@ -112,21 +123,6 @@ func (s *Schema) writeRuntimeRuleSyncOn(ctx context.Context, writer transactionS
 		}
 		return out, receipts.Save(ctx, command, storage.Receipt{Fingerprint: fingerprint, Body: body})
 	})
-}
-
-func lockRuntimeRuleReport(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) (storage.RuntimeActor, time.Time, error) {
-	actor, expires, err := authorizedRuntimeReader(ctx, tx, key, token)
-	if err != nil {
-		return actor, time.Time{}, err
-	}
-	if !canReportRuntimeRuleSync(actor) {
-		return actor, time.Time{}, claimFault("FORBIDDEN", "A project writing credential is required to record a rules sync.")
-	}
-	_, now, err := lockTaskProject(ctx, tx, key)
-	if err == nil && !expires.After(now) {
-		err = claimFault("UNAUTHORIZED", "An active Agent credential is required.")
-	}
-	return actor, now, err
 }
 
 // Rule publications, bindings, variables and ref changes all commit through

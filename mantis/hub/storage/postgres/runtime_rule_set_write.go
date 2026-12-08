@@ -44,9 +44,13 @@ func (s *Schema) createRuntimeRuleSetOn(ctx context.Context, writer transactionS
 	})
 }
 
-func lockRuntimeRuleSet(ctx context.Context, tx pgx.Tx, tenant, slug string) error {
+func requireRuntimeRuleSet(ctx context.Context, tx pgx.Tx, tenant, slug string, lock bool) error {
+	query := `SELECT slug FROM mantis.rule_sets WHERE tenant_id=$1 AND slug=$2`
+	if lock {
+		query += ` FOR NO KEY UPDATE`
+	}
 	var present string
-	err := tx.QueryRow(ctx, `SELECT slug FROM mantis.rule_sets WHERE tenant_id=$1 AND slug=$2 FOR NO KEY UPDATE`, tenant, slug).Scan(&present)
+	err := tx.QueryRow(ctx, query, tenant, slug).Scan(&present)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return claimFault("NOT_FOUND", "Rule set not found.")
 	}
@@ -73,7 +77,7 @@ func (s *Schema) writeRuntimeRuleFileOn(ctx context.Context, writer transactionS
 		if err != nil {
 			return storage.RuleFileVersion{}, err
 		}
-		if err := lockRuntimeRuleSet(ctx, tx, tenant, in.RuleSet); err != nil {
+		if err := requireRuntimeRuleSet(ctx, tx, tenant, in.RuleSet, true); err != nil {
 			return storage.RuleFileVersion{}, err
 		}
 		return in.RecordDraft(ctx, receipts, actor, credentialDigest(token), selector, template, func() (storage.RuleFileVersion, error) {
@@ -125,7 +129,7 @@ func (s *Schema) releaseRuntimeRuleSetOn(ctx context.Context, writer transaction
 		if err != nil {
 			return err
 		}
-		if err := lockRuntimeRuleSet(ctx, tx, tenant, in.RuleSet); err != nil {
+		if err := requireRuntimeRuleSet(ctx, tx, tenant, in.RuleSet, true); err != nil {
 			return err
 		}
 		prior, err := readReceipt(tx)
@@ -237,22 +241,28 @@ func (s *Schema) SetRuntimeRuleBinding(ctx context.Context, tenant, token string
 func (s *Schema) setRuntimeRuleBindingOn(ctx context.Context, writer transactionStarter, tenant, token string, in storage.RuleSetBinding, remove bool) (storage.RuleSetBinding, error) {
 	key := storage.ProjectKey{Tenant: tenant, Project: in.Project}
 	binding := in.BindingValue()
-	return runKeyedReceiptCommand(ctx, s, writer, tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuleSetBinding, error) {
-		actor, err := requireRuntimeOwner(ctx, tx, tenant, token)
+	return runProjectReceiptCommand(ctx, s.pool, writer, in.RequestID, func(tx pgx.Tx, replayOnly bool) (storage.RuleSetBinding, error) {
+		actor, expires, err := lookupRuntimeActor(ctx, tx, tenant, token)
 		if err != nil {
 			return storage.RuleSetBinding{}, err
 		}
-		if err := lockRuntimeRuleSet(ctx, tx, tenant, in.RuleSet); err != nil {
+		if !actor.Owner {
+			return storage.RuleSetBinding{}, claimFault("FORBIDDEN", "Owner permission is required.")
+		}
+		if err := requireRuntimeRuleSet(ctx, tx, tenant, in.RuleSet, !replayOnly); err != nil {
 			return storage.RuleSetBinding{}, err
 		}
-		_, now, err := lockTaskProject(ctx, tx, key)
+		now, err := projectReceiptCommandClock(ctx, tx, key, expires, replayOnly)
 		if err != nil {
 			return storage.RuleSetBinding{}, err
 		}
 		if err := requireRuntimeRuleRepository(ctx, tx, key, in.RepositoryID); err != nil {
 			return storage.RuleSetBinding{}, err
 		}
-		return in.Record(ctx, receipts, remove, func() (storage.RuleSetBinding, error) {
+		return in.Record(ctx, commandReceipts{tx, tenant}, remove, func() (storage.RuleSetBinding, error) {
+			if replayOnly {
+				return storage.RuleSetBinding{}, errUnknownTaskCommit
+			}
 			if in.Expected != nil {
 				if err := checkRuntimeRuleBinding(ctx, tx, key, binding, *in.Expected); err != nil {
 					return storage.RuleSetBinding{}, err

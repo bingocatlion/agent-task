@@ -4,8 +4,11 @@
 package postgres
 
 import (
+	"context"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -89,7 +92,8 @@ func verifyPostgresRuleSetReadback(t *testing.T, writer, peer *Schema) {
 		assertPostgresReviewFault(t, err, "CONFLICT")
 	})
 	t.Run("binding keeps the later removal", func(t *testing.T) {
-		ctx := t.Context()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
 		draft := postgresRuleSetDraft(t, writer, "binding")
 		key := storage.ProjectKey{Tenant: ruleSetFixtureTenant, Project: "binding"}
 		if _, err := writer.CreateRuntimeProject(ctx, key, ruleSetFixtureOwner, "done"); err != nil {
@@ -104,22 +108,45 @@ func verifyPostgresRuleSetReadback(t *testing.T, writer, peer *Schema) {
 			t.Fatal(err)
 		}
 		in := storage.RuleSetBinding{Project: key.Project, RuleSet: draft.RuleSet, PinnedRelease: &pin, Priority: 5, RequestID: "bind-first"}
+		remove := in
+		remove.RequestID = "bind-remove"
+		var held pgx.Tx
+		var removed storage.RuleSetBinding
 		original := recoverPostgresCommand(t, writer, peer, func(s *Schema, pool transactionStarter) (storage.RuleSetBinding, error) {
 			return s.setRuntimeRuleBindingOn(ctx, pool, ruleSetFixtureTenant, ruleSetFixtureOwner, in, false)
 		}, func(storage.RuleSetBinding) {
-			remove := in
-			remove.RequestID = "bind-remove"
-			if _, err := peer.SetRuntimeRuleBinding(ctx, ruleSetFixtureTenant, ruleSetFixtureOwner, remove, true); err != nil {
+			var err error
+			removed, err = peer.SetRuntimeRuleBinding(ctx, ruleSetFixtureTenant, ruleSetFixtureOwner, remove, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held, err = peer.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = held.Rollback(context.Background()) })
+			if err := requireRuntimeRuleSet(ctx, held, key.Tenant, in.RuleSet, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := lockTaskProject(ctx, held, key); err != nil {
 				t.Fatal(err)
 			}
 		})
+		replayedRemoval, err := peer.SetRuntimeRuleBinding(ctx, ruleSetFixtureTenant, ruleSetFixtureOwner, remove, true)
+		if err != nil || replayedRemoval.Project != removed.Project || replayedRemoval.RuleSet != removed.RuleSet ||
+			replayedRemoval.PinnedRelease == nil || *replayedRemoval.PinnedRelease != pin {
+			t.Fatalf("the committed removal could not be replayed while the rule set and project were locked: %v", err)
+		}
+		_, err = peer.SetRuntimeRuleBinding(ctx, ruleSetFixtureTenant, ruleSetFixtureOwner, in, true)
+		assertPostgresReviewFault(t, err, "CONFLICT")
+		if err := held.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
 		current, err := peer.ReadRuntimeRuleManagement(ctx, key, ruleSetFixtureOwner, "")
 		if err != nil || len(current.Bindings) != 0 || original.Priority != in.Priority || original.PinnedRelease == nil || *original.PinnedRelease != pin {
 			t.Fatalf("binding recovery altered the later removal: %+v, %+v, %v", original, current.Bindings, err)
 		}
 		assertPostgresReadbackEvents(t, peer, key, "project.rules_changed", 2)
-		_, err = peer.SetRuntimeRuleBinding(ctx, ruleSetFixtureTenant, ruleSetFixtureOwner, in, true)
-		assertPostgresReviewFault(t, err, "CONFLICT")
 	})
 	t.Run("revoked editor cannot recover a draft receipt", func(t *testing.T) {
 		ctx := storage.WithCredentialRequestChannel(t.Context(), storage.CredentialChannelMCP)

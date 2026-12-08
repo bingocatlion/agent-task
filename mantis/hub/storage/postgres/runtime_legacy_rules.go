@@ -44,11 +44,18 @@ func (s *Schema) bindRuntimeLegacyRuleOn(ctx context.Context, writer transaction
 	if in.RequestID != "" && key.Project != in.Project {
 		return storage.RuleBinding{}, claimFault("VALIDATION", "Supply the project for this rule binding.")
 	}
-	return runKeyedReceiptCommand(ctx, s, writer, key.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuleBinding, error) {
-		if _, _, err := lockReviewActor(ctx, tx, key, token, true); err != nil {
+	return runProjectReceiptCommand(ctx, s.pool, writer, in.RequestID, func(tx pgx.Tx, replayOnly bool) (storage.RuleBinding, error) {
+		_, expires, err := lockReviewAuthority(ctx, tx, key, token, true)
+		if err != nil {
 			return storage.RuleBinding{}, err
 		}
-		return in.Record(ctx, receipts, func(in storage.RuleBinding) (storage.RuleBinding, error) {
+		if _, err := projectReceiptCommandClock(ctx, tx, key, expires, replayOnly); err != nil {
+			return storage.RuleBinding{}, err
+		}
+		return in.Record(ctx, commandReceipts{tx, key.Tenant}, func(in storage.RuleBinding) (storage.RuleBinding, error) {
+			if replayOnly {
+				return storage.RuleBinding{}, errUnknownTaskCommit
+			}
 			var found int
 			err := tx.QueryRow(ctx, `SELECT version FROM mantis.rules WHERE tenant_id=$1 AND slug=$2
 				AND ($3::BIGINT IS NULL OR version=$3) ORDER BY version DESC LIMIT 1`, key.Tenant, in.Slug, in.Version).Scan(&found)
@@ -99,7 +106,7 @@ func readRuntimeLegacyRuleReferences(ctx context.Context, tx pgx.Tx, key storage
 func (s *Schema) ReadRuntimeRuleReferences(ctx context.Context, key storage.ProjectKey, token string) ([]storage.RuleVersionReference, error) {
 	var out []storage.RuleVersionReference
 	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
-		if _, _, err := runtimeProjectReader(ctx, tx, key, token); err != nil {
+		if _, err := readProjectSnapshotCursor(ctx, tx, key, token); err != nil {
 			return err
 		}
 		legacy, err := readRuntimeLegacyRuleReferences(ctx, tx, key)

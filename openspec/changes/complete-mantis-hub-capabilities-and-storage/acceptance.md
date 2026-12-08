@@ -8775,3 +8775,11 @@ Hub 在写入冲突后通过只读快照核对当前权限、原请求 ID 和输
 修复后，写入冲突触发只读快照核对，恢复八类原结果。修改上传内容、暂存证明、预览目标、发布预期版本、审核目标、导入目标或建单标题的适用同键请求返回 `CONFLICT`。旧预览和发布复验编译次数，历史发布保留第二版，分片清单保留第 49 项新增任务，原批量任务及依赖保持原结果，重放审核保留后来再次出现的待审冲突。项目事件游标未因回执查询或改参拒绝而推进。
 
 真库对账套件通过 158 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `be7d51ce39f5fb2078013a0c52442cfd1cba58bce8df07c45c9f56b27f63308c`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。`go -C mantis test ./...`、`go -C mantis vet ./...` 和 MongoDB 变更行 lint 通过。
+
+## MongoDB 在线上报与图谱回执
+
+2026-12-08（北京时间）。MongoDB 8.0.32、BSON 030，同机三成员 TLS，两个独立连接池。基线在项目持锁时无法回查在线上报和纯文件知识保留的原结果。凭证已撤销时，在线上报重放也被写锁拖至超时。图谱发布在暂存期间由另一连接先完成，原发起方进入写入发现锁竞争后，同样返回 `STORAGE_UNAVAILABLE`。
+
+修复后，已提交的结果通过只读快照恢复。原在线上报回执保留首个响应，Agent 可见状态仍是较新机器和模型，改参返回 `CONFLICT`，被撤销的凭证收到 `UNAUTHORIZED`。纯文件清理返回原删除数，策略改参返回 `CONFLICT`，游标未增加。并发图谱发布只提交一次图谱状态和项目事件，默认分支可读取发布的图谱。并发暂存产生的未引用对象由既有保留流程回收。
+
+真库对账套件通过 160 个子项。强制终止主节点并重选后，双 Hub HTTP 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `c5159eb5abbd6547f3fed6022297f3586fb42c4d276286db6f8b1a7de12b8486`。使用 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 与 `e2e/mantis/mongodb-tls-fault.mjs` 复验。相同构建以 `MANTIS_MONGO_CHECKLIST_ONLY=1 MANTIS_MONGODB_VERIFY_REAL_RUNNER=1` 通过真实 Runner 的成功、回执丢失、失败、取消、凭证撤销、启动前封存和自动派发，以及真实 CLI 的 `tasks.md` 回写。Go 全量测试、`go vet` 和 MongoDB 变更行 lint 均通过。

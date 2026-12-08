@@ -53,7 +53,7 @@ func (s *Store) PublishRuntimeGraph(ctx context.Context, ref storage.RuntimeRepo
 			return empty, err
 		}
 	}
-	return runCredentialMutation(ctx, s, buildID.Repository.Scope, artifact.RequestID, expected.ID, func(ctx context.Context) (storage.GraphPublication, error) {
+	return runCredentialMutationWithContendedReceipt(ctx, s, buildID.Repository.Scope, artifact.RequestID, expected.ID, func(ctx context.Context) (storage.GraphPublication, error) {
 		actor, project, err := s.fenceOwnerProject(ctx, ref.ProjectKey, credential)
 		if err != nil {
 			return empty, err

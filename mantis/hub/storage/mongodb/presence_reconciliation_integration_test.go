@@ -4,6 +4,7 @@
 package mongodb
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -37,6 +38,13 @@ func verifyMongoPresenceReadback(t *testing.T, writer, peer *Store) {
 		if original.RequestID != in.RequestID || original.Machine != in.Machine || original.Model != in.Model || original.Reported.IsZero() {
 			t.Fatalf("did not recover the original presence response: %+v", original)
 		}
+		verifyMongoReceiptWhileLocked(t, writer, peer, key, original, func(ctx context.Context, changed bool) (storage.IdentityPresenceReceipt, error) {
+			replay := in
+			if changed {
+				replay.Model = "conflicting-model"
+			}
+			return peer.ReportRuntimeIdentityPresence(ctx, key, credential, replay)
+		})
 		in.Model = "conflicting-model"
 		_, err = report(peer)
 		assertClaimFault(t, err, "CONFLICT")
@@ -64,6 +72,13 @@ func verifyMongoPresenceReadback(t *testing.T, writer, peer *Store) {
 		if out != (storage.IdentityPresenceReceipt{}) {
 			t.Fatalf("revoked Agent received the committed presence response: %+v", out)
 		}
+		checkMongoAdmissionWhileLocked(t, writer, keyForProject(key), func(ctx context.Context) {
+			out, err := peer.ReportRuntimeIdentityPresence(ctx, key, credential, in)
+			assertClaimFault(t, err, "UNAUTHORIZED")
+			if out != (storage.IdentityPresenceReceipt{}) {
+				t.Fatal("locked replay returned a revoked Agent's old presence")
+			}
+		})
 		assertMongoPresence(t, peer, key, in.Machine, "")
 	})
 }

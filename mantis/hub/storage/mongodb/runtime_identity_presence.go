@@ -22,7 +22,7 @@ func (s *Store) ReportRuntimeIdentityPresence(ctx context.Context, key storage.P
 		return storage.IdentityPresenceReceipt{}, fault("VALIDATION", "Supply a valid tenant and project.")
 	}
 	project := keyForProject(key)
-	return runCredentialMutation(ctx, s, project, in.RequestID, "", func(ctx context.Context) (storage.IdentityPresenceReceipt, error) {
+	return runCredentialMutationWithContendedReceipt(ctx, s, project, in.RequestID, "", func(ctx context.Context) (storage.IdentityPresenceReceipt, error) {
 		actor, err := lookupRuntimeActor(ctx, key.Tenant, key.Project, credential, s.fence, false)
 		if err != nil {
 			return storage.IdentityPresenceReceipt{}, err

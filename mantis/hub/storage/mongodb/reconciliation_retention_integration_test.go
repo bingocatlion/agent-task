@@ -57,6 +57,39 @@ func verifyMongoRetentionCommitReadback(t *testing.T, writer, peer *Store) {
 		})
 	}
 
+	t.Run("completed file-only retention replays under the project lock", func(t *testing.T) {
+		ctx := t.Context()
+		key := reconciliationProject(t, writer, "retention-locked-file-only")
+		ownerWriter, ownerPeer := *writer, *peer
+		ownerWriter.contentKeys = graphFixtureKeyring(t)
+		ownerPeer.contentKeys = ownerWriter.contentKeys
+		ownerWriter.graphBlobs, ownerPeer.graphBlobs = nil, nil
+		first := mongoRecoveryFile(key, "retention-old-file", "First version.", 0)
+		mongoWriteRecoveryFile(t, &ownerWriter, key, first)
+		mongoWriteRecoveryFile(t, &ownerWriter, key, mongoRecoveryFile(key, "retention-current-file", "Second version.", 1))
+		id := memoryRevisionID{Memory: memoryKey(keyForProject(key), first.Address()), Version: 1}
+		if aged, err := ownerWriter.db.Collection(memoryRevisionCollection).UpdateByID(ctx, id, bson.M{
+			"$set": bson.M{"created_at": time.Now().Add(-48 * time.Hour)},
+		}); err != nil || aged.ModifiedCount != 1 {
+			t.Fatalf("could not age the disposable file: %v", err)
+		}
+		in := mongoRetentionCommitInput(key)
+		before := mongoPlanControlCursor(t, &ownerPeer, key)
+		original, err := ownerWriter.RetainRuntimeKnowledge(ctx, key, reconciliationOwner, in)
+		if err != nil || original != (storage.RuntimeKnowledgeRetentionResult{FileVersions: 1}) {
+			t.Fatalf("file-only retention did not remove exactly one revision: %v", err)
+		}
+		verifyMongoReceiptWhileLocked(t, &ownerWriter, &ownerPeer, key, original, func(ctx context.Context, changed bool) (storage.RuntimeKnowledgeRetentionResult, error) {
+			replay := in
+			if changed {
+				replay.FileMaxAgeHours++
+			}
+			return ownerPeer.RetainRuntimeKnowledge(ctx, key, reconciliationOwner, replay)
+		})
+		assertMongoWorkerEventDelta(t, &ownerPeer, key, before, 1)
+		assertMongoRetentionJournal(t, &ownerPeer, key, false)
+	})
+
 	t.Run("rejected settlement waits for the original request", func(t *testing.T) {
 		ctx := t.Context()
 		key, writer, peer, blobs, orphan := mongoRetentionCommitFixture(t, writer, peer, "retention-settle-rejected")

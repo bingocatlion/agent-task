@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/codeindex"
 	"mantis.local/mantis/hub/storage"
@@ -137,6 +138,54 @@ func verifyMongoGraphReadback(t *testing.T, writer, peer *Store) {
 		assertClaimFault(t, err, "CONFLICT")
 		assertMongoWorkerEventDelta(t, peer, ref.ProjectKey, before, 4)
 	})
+	t.Run("publication returns the receipt committed during staging under a write lock", func(t *testing.T) {
+		ctx := t.Context()
+		ref, input := mongoGraphReadbackFixture(t, writer, "graph-staged-race")
+		configuredWriter, configuredPeer := *writer, *peer
+		keys := graphFixtureKeyring(t)
+		configuredWriter.contentKeys, configuredPeer.contentKeys = keys, keys
+		blobs := graphblob.Local{Directory: filepath.Join(t.TempDir(), "shared-graphs")}
+		configuredPeer.graphBlobs = blobs
+		build := prepareMongoGraphBuild(t, &configuredWriter, ref, input)
+		artifact := mongoGraphReadbackArtifact(t, build, "publish-race", "Shared")
+		before := mongoPlanControlCursor(t, &configuredPeer, ref.ProjectKey)
+		var original storage.GraphPublication
+		var unlock func()
+		defer func() {
+			if unlock != nil {
+				unlock()
+			}
+		}()
+		configuredWriter.graphBlobs = hookedMongoGraphPut{Local: blobs, after: func() {
+			var err error
+			original, err = configuredPeer.PublishRuntimeGraph(ctx, ref, reconciliationOwner, build, artifact)
+			if err != nil || !original.Current {
+				t.Fatalf("could not establish the concurrent publication: %v", err)
+			}
+			unlock = lockMongoProjectMutation(t, &configuredPeer, ref.ProjectKey)
+		}}
+		limited, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		got, err := configuredWriter.PublishRuntimeGraph(limited, ref, reconciliationOwner, build, artifact)
+		if err != nil || !reflect.DeepEqual(got, original) {
+			t.Fatalf("project lock prevented recovery of the publication committed during staging: %v", err)
+		}
+		verifyMongoGraphObject(t, &configuredPeer, ref, "", original.Snapshot.ID, artifact.Body)
+		assertMongoWorkerEventDelta(t, &configuredPeer, ref.ProjectKey, before, 1)
+	})
+}
+
+type hookedMongoGraphPut struct {
+	graphblob.Local
+	after func()
+}
+
+func (s hookedMongoGraphPut) Put(ctx context.Context, namespace, digest string, raw []byte) error {
+	if err := s.Local.Put(ctx, namespace, digest, raw); err != nil {
+		return err
+	}
+	s.after()
+	return nil
 }
 
 func mongoGraphReadbackFixture(t *testing.T, store *Store, label string) (storage.RuntimeRepositoryRef, storage.GraphBuildInput) {

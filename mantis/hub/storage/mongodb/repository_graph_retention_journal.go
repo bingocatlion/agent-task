@@ -28,7 +28,7 @@ func (s *Store) applyRuntimeKnowledgeRetention(ctx context.Context, key storage.
 	in storage.RuntimeKnowledgeRetention, fingerprint string,
 ) (storage.RuntimeKnowledgeRetentionResult, error) {
 	project := keyForProject(key)
-	start, err := runCredentialMutation(ctx, s, project, in.RequestID, "", func(ctx context.Context) (mongoRetentionStart, error) {
+	start, err := runCredentialMutationWithContendedReceipt(ctx, s, project, in.RequestID, "", func(ctx context.Context) (mongoRetentionStart, error) {
 		return s.prepareRuntimeRetention(ctx, key, token, in, fingerprint)
 	})
 	if err != nil || start.batch == nil {

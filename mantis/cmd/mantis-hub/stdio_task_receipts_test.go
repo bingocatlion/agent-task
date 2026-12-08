@@ -51,12 +51,6 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tasks, err := store.Import(ctx, owner, hub.ImportInput{Project: "demo", Change: "receipt-plan",
-		Entries: []hub.ImportEntry{{Key: "1.1", Title: "Verify stdio replay", Fingerprint: strings.Repeat("a", 64)}}})
-	if err != nil || len(tasks) != 1 {
-		t.Fatalf("import did not create one checklist task: %v", err)
-	}
-	task := tasks[0]
 	handler, err := hub.NewHandler(store, ownerKey)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +63,9 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 		"claim_task": "lost-response", "save_snapshot": "truncated-response", "handoff": "commit-unknown",
 		"heartbeat": "lost-response", "review_task": "lost-response",
 		"resume_task": "truncated-response", "review_tasks": "lost-response",
+		"import_openspec_checklist": "lost-response", "create_task": "truncated-response",
+		"update_task": "commit-unknown", "add_dependency": "lost-response",
+		"remove_dependency": "truncated-response", "reorder_task": "lost-response",
 		"create_tasks": "lost-response", "put_document": "truncated-response", "memory_put": "commit-unknown",
 	}
 	var mutex sync.Mutex
@@ -149,6 +146,18 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ownerClient := connect(ownerKey)
+	defer ownerClient.Close()
+	var tasks []hub.Task
+	recover(ownerClient, "import_openspec_checklist", hub.ImportInput{
+		Project: "demo", Change: "receipt-plan", RequestID: "stdio-import",
+		Entries: []hub.ImportEntry{{Key: "1.1", Title: "Verify stdio replay", Fingerprint: strings.Repeat("a", 64)}},
+	}, &tasks)
+	if len(tasks) != 1 || tasks[0].SpecKey != "1.1" {
+		t.Fatalf("unexpected recovered checklist: %+v", tasks)
+	}
+	task := tasks[0]
+
 	var batch hub.CreateTasksResult
 	recover(worker, "create_tasks", hub.CreateTasksInput{Project: "demo", RequestID: "stdio-batch",
 		Tasks: []hub.BatchTaskDraft{
@@ -162,6 +171,61 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	if err != nil || len(second.Dependencies) != 1 || second.Dependencies[0].ID != batch.Tasks[0].Task.ID {
 		t.Fatalf("recovered batch dependency = %v, err = %v", second.Dependencies, err)
 	}
+	var single hub.Task
+	recover(worker, "create_task", hub.CreateTaskInput{
+		Project: "demo", RequestID: "stdio-single", TaskDraft: hub.TaskDraft{Title: "Confirm diagnostics"},
+	}, &single)
+	title := "Confirm diagnostic details"
+	editInput := hub.UpdateTaskInput{
+		TaskEditInput: hub.TaskEditInput{Project: "demo", TaskID: single.ID, ExpectedVersion: single.Version, RequestID: "stdio-edit"},
+		Title:         &title,
+	}
+	var updated hub.TaskDetail
+	recover(worker, "update_task", editInput, &updated)
+	if updated.Title != title || updated.Version != single.Version+1 {
+		t.Fatalf("unexpected recovered task edit: %+v", updated.Task)
+	}
+
+	firstTask := batch.Tasks[0].Task
+	dependency := hub.TaskDependencyInput{
+		TaskEditInput:  hub.TaskEditInput{Project: "demo", TaskID: single.ID, ExpectedVersion: updated.Version, RequestID: "stdio-add-edge"},
+		PrerequisiteID: firstTask.ID,
+	}
+	var linked hub.TaskDetail
+	recover(worker, "add_dependency", dependency, &linked)
+	if linked.Version != updated.Version+1 || len(linked.Dependencies) != 1 || linked.Dependencies[0].ID != firstTask.ID {
+		t.Fatalf("unexpected recovered dependency: %+v", linked.Task)
+	}
+	dependency.ExpectedVersion, dependency.RequestID = linked.Version, "stdio-remove-edge"
+	var unlinked hub.TaskDetail
+	recover(worker, "remove_dependency", dependency, &unlinked)
+	if unlinked.Version != linked.Version+1 || len(unlinked.Dependencies) != 0 {
+		t.Fatalf("unexpected recovered dependency removal: %+v", unlinked.Task)
+	}
+
+	var reordered hub.TaskDetail
+	recover(worker, "reorder_task", hub.TaskReorderInput{
+		TaskEditInput: hub.TaskEditInput{Project: "demo", TaskID: single.ID, ExpectedVersion: unlinked.Version, RequestID: "stdio-reorder"},
+		AnchorID:      firstTask.ID, ExpectedAnchorVersion: firstTask.Version, Side: "before",
+	}, &reordered)
+	ordered, err := store.ListTasks(ctx, owner, "demo")
+	if err != nil || len(ordered) != 4 || ordered[0].ID != single.ID || ordered[1].ID != firstTask.ID ||
+		reordered.Version != unlinked.Version+1 {
+		t.Fatalf("unexpected queue after recovered reorder: %+v, err = %v", ordered, err)
+	}
+
+	changedTitle := "Conflict after the original edit"
+	editInput.Title = &changedTitle
+	conflicting, err := send(worker, "update_task", editInput)
+	if err != nil || conflicting == nil {
+		t.Fatalf("unable to verify changed edit input: %v", err)
+	}
+	var editFault *hub.Fault
+	if !errors.As(stdioToolError(conflicting), &editFault) || editFault.Code != "CONFLICT" {
+		t.Fatal("the Hub did not reject a changed edit with the original request ID")
+	}
+	assertCalls("update_task", 3)
+
 	var document hub.DocumentMeta
 	recover(worker, "put_document", hub.DocumentInput{
 		DocumentRef: hub.DocumentRef{DocumentScope: hub.DocumentScope{Project: "demo"}, Name: "manual.md"},
@@ -287,7 +351,10 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	for _, event := range page.Items {
 		projectCounts[event.Kind]++
 	}
-	for kind, want := range map[string]int{"task_created": 2, "document_saved": 1, "memory_saved": 1, "review_approve": 2} {
+	for kind, want := range map[string]int{
+		"task_created": 3, "document_saved": 1, "memory_saved": 1, "review_approve": 2,
+		"task_updated": 1, "task_reordered": 1, "dependency_added": 1, "dependency_removed": 1, "plan_imported": 1,
+	} {
 		if got := projectCounts[kind]; got != want {
 			t.Fatalf("project has %d %s events, want %d", got, kind, want)
 		}

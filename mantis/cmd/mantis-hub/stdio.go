@@ -278,7 +278,8 @@ func hasStdioToolReceipt(name string, arguments json.RawMessage) bool {
 	}
 	switch name {
 	case "claim_task", "next_task", "heartbeat", "add_note", "save_snapshot", "prepare_resume", "handoff", "release_task",
-		"create_tasks", "put_document", "memory_put":
+		"create_task", "create_tasks", "update_task", "add_dependency", "remove_dependency", "reorder_task",
+		"import_openspec_checklist", "put_document", "memory_put":
 		return json.Unmarshal(arguments, &keys) == nil && strings.TrimSpace(keys.RequestID) != ""
 	case "resume_task":
 		// The existing recovery ticket is the stable exchange key.

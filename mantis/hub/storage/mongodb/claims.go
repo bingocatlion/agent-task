@@ -281,6 +281,14 @@ func (s *Store) issueLease(ctx context.Context, project *projectState, task task
 
 // writeLeaseTask persists current task authority, keeping historical submission provenance.
 func (s *Store) writeLeaseTask(ctx context.Context, task taskDocument) error {
+	result, err := s.db.Collection(taskCollection).UpdateByID(ctx, task.ID, leaseTaskUpdate(task))
+	if err == nil && result.MatchedCount != 1 {
+		return errors.New("MongoDB fenced task is missing")
+	}
+	return err
+}
+
+func leaseTaskUpdate(task taskDocument) bson.D {
 	set := bson.D{{Key: "value", Value: task.Value}}
 	unset := bson.D{}
 	if history := taskHistoryRemainders(task.Value); history != nil {
@@ -320,11 +328,7 @@ func (s *Store) writeLeaseTask(ctx context.Context, task taskDocument) error {
 	if len(unset) != 0 {
 		change = append(change, bson.E{Key: "$unset", Value: unset})
 	}
-	result, err := s.db.Collection(taskCollection).UpdateByID(ctx, task.ID, change)
-	if err == nil && result.MatchedCount != 1 {
-		return errors.New("MongoDB fenced task is missing")
-	}
-	return err
+	return change
 }
 
 // appendLeaseEvent writes a project event at the next fenced cursor.
@@ -333,21 +337,32 @@ func (s *Store) appendLeaseEvent(ctx context.Context, project *projectState, tas
 }
 
 func (s *Store) appendLeaseEventWithExpiryBatch(ctx context.Context, project *projectState, task, actor, kind, status string, batch *expiryBatch) error {
-	if project.EventCursor == math.MaxInt64 {
-		return errors.New("MongoDB project event cursor is exhausted")
+	row, err := nextLeaseEvent(project, task, actor, kind, status, batch)
+	if err != nil {
+		return err
 	}
-	project.EventCursor++
-	event := storage.RuntimeProjectEvent{Cursor: project.EventCursor, TaskID: task, Actor: actor, Kind: kind, Status: status, At: project.LeaseClock}
-	id := eventID{Scope: project.ID, Cursor: event.Cursor}
-	row := eventDocument{ID: id, Value: event, ExpiryBatch: batch.witness(id)}
-	update := bson.D{{Key: "$inc", Value: bson.D{{Key: "event_cursor", Value: int64(1)}}}}
+	update := incrementProjectEventCursor()
 	if batch == nil && s.canBulkWriteProjectEvent(ctx) {
 		return s.writeCombinedProjectEvent(ctx, project.ID, update, row)
 	}
-	_, err := s.db.Collection(projectCollection).UpdateByID(ctx, project.ID, update)
+	_, err = s.db.Collection(projectCollection).UpdateByID(ctx, project.ID, update)
 	if err != nil {
 		return err
 	}
 	_, err = s.db.Collection(eventCollection).InsertOne(ctx, row)
 	return err
+}
+
+func incrementProjectEventCursor() bson.D {
+	return bson.D{{Key: "$inc", Value: bson.D{{Key: "event_cursor", Value: int64(1)}}}}
+}
+
+func nextLeaseEvent(project *projectState, task, actor, kind, status string, batch *expiryBatch) (eventDocument, error) {
+	if project.EventCursor == math.MaxInt64 {
+		return eventDocument{}, errors.New("MongoDB project event cursor is exhausted")
+	}
+	project.EventCursor++
+	event := storage.RuntimeProjectEvent{Cursor: project.EventCursor, TaskID: task, Actor: actor, Kind: kind, Status: status, At: project.LeaseClock}
+	id := eventID{Scope: project.ID, Cursor: event.Cursor}
+	return eventDocument{ID: id, Value: event, ExpiryBatch: batch.witness(id)}, nil
 }

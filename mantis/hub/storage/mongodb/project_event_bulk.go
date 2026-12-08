@@ -30,18 +30,27 @@ func (s *Store) canBulkWriteProjectEvent(ctx context.Context) bool {
 	return retry && s.bulkProjectEvents != nil && s.bulkProjectEvents.Load()
 }
 
-// Use the command response so the transaction runner sees server retry labels.
 func (s *Store) writeCombinedProjectEvent(ctx context.Context, project projectID, update bson.D, row eventDocument) error {
-	command := bson.D{{Key: "bulkWrite", Value: 1}, {Key: "ordered", Value: true}, {Key: "errorsOnly", Value: true},
-		{Key: "ops", Value: bson.A{
-			bson.D{{Key: "update", Value: 0}, {Key: "filter", Value: bson.D{{Key: "_id", Value: project}}}, {Key: "updateMods", Value: update}},
-			bson.D{{Key: "insert", Value: 1}, {Key: "document", Value: row}},
-		}},
-		{Key: "nsInfo", Value: bson.A{
-			bson.D{{Key: "ns", Value: s.db.Name() + "." + projectCollection}},
-			bson.D{{Key: "ns", Value: s.db.Name() + "." + eventCollection}},
-		}},
+	return s.writeProjectBulk(ctx, []string{projectCollection, eventCollection},
+		bson.A{bulkUpdateByID(0, project, update), bulkInsert(1, row)}, 1, 1)
+}
+
+func bulkUpdateByID(index int, id, update any) bson.D {
+	return bson.D{{Key: "update", Value: index}, {Key: "filter", Value: bson.D{{Key: "_id", Value: id}}}, {Key: "updateMods", Value: update}}
+}
+
+func bulkInsert(index int, row any) bson.D {
+	return bson.D{{Key: "insert", Value: index}, {Key: "document", Value: row}}
+}
+
+// Use the command response so the transaction runner sees server retry labels.
+func (s *Store) writeProjectBulk(ctx context.Context, collections []string, writes bson.A, matched, inserted int64) error {
+	namespaces := make(bson.A, len(collections))
+	for i, collection := range collections {
+		namespaces[i] = bson.D{{Key: "ns", Value: s.db.Name() + "." + collection}}
 	}
+	command := bson.D{{Key: "bulkWrite", Value: 1}, {Key: "ordered", Value: true}, {Key: "errorsOnly", Value: true},
+		{Key: "ops", Value: writes}, {Key: "nsInfo", Value: namespaces}}
 	var result struct {
 		Matched  int64    `bson:"nMatched"`
 		Inserted int64    `bson:"nInserted"`
@@ -70,8 +79,8 @@ func (s *Store) writeCombinedProjectEvent(ctx context.Context, project projectID
 		first := result.Cursor.Batch[0]
 		return mongo.CommandError{Code: first.Code, Message: first.Message, Labels: append(result.Labels, first.Labels...)}
 	}
-	if result.Errors != 0 || result.Cursor.ID != 0 || result.Matched != 1 || result.Inserted != 1 {
-		return errors.New("MongoDB did not publish the fenced project cursor and event")
+	if result.Errors != 0 || result.Cursor.ID != 0 || result.Matched != matched || result.Inserted != inserted {
+		return errors.New("MongoDB did not apply every fenced project write")
 	}
 	return nil
 }

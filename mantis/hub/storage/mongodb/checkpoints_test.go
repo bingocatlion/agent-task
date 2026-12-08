@@ -39,6 +39,49 @@ func TestMongoCheckpointReplaysReturnedPostgresReceipt(t *testing.T) {
 	assertClaimFault(t, err, "CONFLICT")
 }
 
+func TestMongoCheckpoint_BatchesHistoryAndEvent_WhenPrimarySupportsBulkWrite(t *testing.T) {
+	// given
+	lease, row := leaseFixture()
+	input := storage.RuntimeTaskCheckpoint{ActiveTaskLease: lease, Snapshot: storage.TaskSnapshot{NextStep: "Run tests"},
+		RequestID: "checkpoint-bulk", InputSHA256: strings.Repeat("a", 64)}
+	bulk := bson.D{{Key: "ok", Value: 1}, {Key: "nMatched", Value: 3}, {Key: "nInserted", Value: 2},
+		{Key: "cursor", Value: bson.M{"id": int64(0), "firstBatch": bson.A{}}}}
+	store, commands := mockTaskStore(t, append(claimFenceReplies(), findTasksReply(receiptCollection), findTasksReply(taskCollection, row),
+		bulk, mongoWriteAccepted(), mongoWriteAccepted(), mongoWriteAccepted(), mongoWriteAccepted())...)
+	store.enableProjectEventBulk()
+
+	// when
+	result, err := store.SaveRuntimeTaskCheckpoint(t.Context(), input)
+
+	// then
+	if len(*commands) < 8 {
+		t.Fatalf("checkpoint stopped before the first write: %v", err)
+	}
+	if first := (*commands)[7].CommandName; first != "bulkWrite" {
+		t.Fatalf("expected one bulkWrite for the checkpoint and event, first write was %s", first)
+	}
+	if err != nil || result.Checkpoint == nil || result.Checkpoint.Version != 1 ||
+		result.Checkpoint.Snapshot.NextStep != input.Snapshot.NextStep || len(*commands) != 10 ||
+		(*commands)[8].CommandName != "insert" || (*commands)[9].CommandName != "commitTransaction" {
+		t.Fatalf("expected one checkpoint and its receipt in the original transaction: %+v (%v)", result.Checkpoint, err)
+	}
+	command := (*commands)[7].Command
+	namespaces, err := command.Lookup("nsInfo").Array().Values()
+	if err != nil || len(namespaces) != 5 {
+		t.Fatalf("expected five checkpoint write namespaces: %v", err)
+	}
+	for i, name := range []string{checkpointCollection, taskCollection, agentCollection, projectCollection, eventCollection} {
+		if !strings.HasSuffix(namespaces[i].Document().Lookup("ns").StringValue(), "."+name) {
+			t.Fatalf("checkpoint write %d should target %s", i, name)
+		}
+	}
+	for _, index := range []int{7, 8, 9} {
+		if (*commands)[index].Command.Lookup("txnNumber").AsInt64() != (*commands)[0].Command.Lookup("txnNumber").AsInt64() {
+			t.Fatalf("command %d escaped the checkpoint transaction", index)
+		}
+	}
+}
+
 // TestMongoCheckpointCommitsImmutableVersionAndReplays checks save, readback, retry and rollback.
 func TestMongoCheckpointCommitsImmutableVersionAndReplays(t *testing.T) {
 	lease, row := leaseFixture()

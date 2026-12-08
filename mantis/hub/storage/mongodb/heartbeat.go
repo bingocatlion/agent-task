@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -112,7 +114,15 @@ func hasRecentProgress(row storage.RuntimeTask, agent string, project projectSta
 
 // updateWorkerPresence updates the fenced identity without dropping an omitted machine or model.
 func (s *Store) updateWorkerPresence(ctx context.Context, project projectState, agent, machine, model string) error {
-	now := project.LeaseClock
+	result, err := s.db.Collection(agentCollection).UpdateByID(ctx, agentID{Tenant: project.ID.Tenant, Actor: agent},
+		workerPresenceUpdate(project.LeaseClock, machine, model))
+	if err == nil && result.MatchedCount != 1 {
+		return errors.New("MongoDB fenced Agent is missing")
+	}
+	return err
+}
+
+func workerPresenceUpdate(now time.Time, machine, model string) mongo.Pipeline {
 	previous := bson.D{{Key: "$ifNull", Value: bson.A{"$last_heartbeat_at", now}}}
 	caughtUp := bson.D{{Key: "$gte", Value: bson.A{now, previous}}}
 	fields := bson.D{
@@ -122,12 +132,7 @@ func (s *Store) updateWorkerPresence(ctx context.Context, project projectState, 
 	for _, field := range workerPresenceFields(machine, model) {
 		fields = append(fields, bson.E{Key: field.Key, Value: bson.D{{Key: "$literal", Value: field.Value}}})
 	}
-	update := []bson.D{{{Key: "$set", Value: fields}}}
-	result, err := s.db.Collection(agentCollection).UpdateByID(ctx, agentID{Tenant: project.ID.Tenant, Actor: agent}, update)
-	if err == nil && result.MatchedCount != 1 {
-		return errors.New("MongoDB fenced Agent is missing")
-	}
-	return err
+	return mongo.Pipeline{{{Key: "$set", Value: fields}}}
 }
 
 func workerPresenceFields(machine, model string) bson.D {

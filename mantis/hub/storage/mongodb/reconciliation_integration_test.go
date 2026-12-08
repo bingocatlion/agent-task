@@ -73,6 +73,9 @@ func TestMongoLiveReconciliation(t *testing.T) {
 		t.Run("event insert error rolls back project cursor and task", func(t *testing.T) {
 			verifyMongoProjectEventBulkRollback(t, writer, reader)
 		})
+		t.Run("checkpoint batch rolls back before replaying the original request", func(t *testing.T) {
+			verifyMongoCheckpointBulkRollback(t, writer, reader)
+		})
 	}
 
 	t.Run("authentication holds one committed snapshot across a grant downgrade", func(t *testing.T) {

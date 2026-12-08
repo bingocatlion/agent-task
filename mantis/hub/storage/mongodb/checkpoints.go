@@ -127,10 +127,17 @@ func (s *Store) readCheckpointReceipt(ctx context.Context, key receiptID, leaseF
 
 // appendCheckpoint allocates the next history version under the project transaction fence.
 func (s *Store) appendCheckpoint(ctx context.Context, project *projectState, task *taskDocument, actor string, snapshot storage.TaskSnapshot) error {
-	if err := s.writeCheckpointVersion(ctx, *project, task, actor, snapshot); err != nil {
+	history, err := nextCheckpointVersion(*project, task, actor, snapshot)
+	if err != nil {
 		return err
 	}
 	extendLease(&task.Value, project.LeaseClock)
+	if s.canBulkWriteProjectEvent(ctx) {
+		return s.writeCombinedCheckpoint(ctx, project, *task, actor, history)
+	}
+	if _, err := s.db.Collection(checkpointCollection).InsertOne(ctx, history); err != nil {
+		return err
+	}
 	if err := s.writeLeaseTask(ctx, *task); err != nil {
 		return err
 	}
@@ -140,22 +147,42 @@ func (s *Store) appendCheckpoint(ctx context.Context, project *projectState, tas
 	return s.appendLeaseEvent(ctx, project, task.Value.ID, actor, "snapshot_saved", task.Value.Status)
 }
 
-// writeCheckpointVersion inserts the immutable version and records it on the pending task update.
+func (s *Store) writeCombinedCheckpoint(ctx context.Context, project *projectState, task taskDocument, actor string, history checkpointDocument) error {
+	event, err := nextLeaseEvent(project, task.Value.ID, actor, "snapshot_saved", task.Value.Status, nil)
+	if err != nil {
+		return err
+	}
+	return s.writeProjectBulk(ctx, []string{checkpointCollection, taskCollection, agentCollection, projectCollection, eventCollection}, bson.A{
+		bulkInsert(0, history),
+		bulkUpdateByID(1, task.ID, leaseTaskUpdate(task)),
+		bulkUpdateByID(2, agentID{Tenant: project.ID.Tenant, Actor: actor}, workerPresenceUpdate(project.LeaseClock, "", "")),
+		bulkUpdateByID(3, project.ID, incrementProjectEventCursor()),
+		bulkInsert(4, event),
+	}, 3, 2)
+}
+
+// writeCheckpointVersion inserts the immutable version for a transition that updates the task separately.
 func (s *Store) writeCheckpointVersion(ctx context.Context, project projectState, task *taskDocument, actor string, snapshot storage.TaskSnapshot) error {
+	history, err := nextCheckpointVersion(project, task, actor, snapshot)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Collection(checkpointCollection).InsertOne(ctx, history)
+	return err
+}
+
+func nextCheckpointVersion(project projectState, task *taskDocument, actor string, snapshot storage.TaskSnapshot) (checkpointDocument, error) {
 	version := int64(1)
 	if prior := task.Value.Checkpoint; prior != nil {
 		if prior.Version < 1 || prior.Version == math.MaxInt64 {
-			return errors.New("MongoDB checkpoint version is invalid or exhausted")
+			return checkpointDocument{}, errors.New("MongoDB checkpoint version is invalid or exhausted")
 		}
 		version = prior.Version + 1
 	}
 	at := project.LeaseClock.UTC()
 	history := checkpointDocument{ID: checkpointID{Task: task.ID, Version: version}, Author: actor, Snapshot: snapshot, SavedAt: at}
-	if _, err := s.db.Collection(checkpointCollection).InsertOne(ctx, history); err != nil {
-		return err
-	}
 	task.Value.Checkpoint = &storage.TaskCheckpoint{Version: version, Author: actor, Snapshot: snapshot, SavedAt: at}
-	return nil
+	return history, nil
 }
 
 // ReadRuntimeLatestCheckpoint reads the task's latest checkpoint under its current read grant.

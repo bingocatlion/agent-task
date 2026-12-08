@@ -385,6 +385,59 @@ func verifyMongoTaskReceiptUnderProjectLock(t *testing.T, writer *Store, key sto
 	assertClaimFault(t, err, "CONFLICT")
 }
 
+func verifyMongoCheckpointBulkRollback(t *testing.T, writer, peer *Store) {
+	t.Helper()
+	ctx := t.Context()
+	// given
+	claim, _ := seedMongoProjectEventClaim(t, writer, "checkpoint-bulk-rollback")
+	held, err := writer.Claim(ctx, claim)
+	if err != nil || held == nil {
+		t.Fatalf("could not claim the fixture task: %v", err)
+	}
+	lease := storage.ActiveTaskLease{TaskAccess: storage.TaskAccess{ProjectKey: claim.ProjectKey, TaskID: held.TaskID, Credential: claim.Credential},
+		ClaimToken: held.Token, LeaseGeneration: held.LeaseGeneration}
+	before, err := peer.SnapshotRuntimeProject(ctx, lease.ProjectKey, reconciliationOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := storage.RuntimeTaskCheckpoint{ActiveTaskLease: lease, Snapshot: storage.TaskSnapshot{NextStep: "Continue after rollback"},
+		RequestID: "checkpoint-after-rollback", InputSHA256: digestCredential("checkpoint-after-rollback")}
+	task := taskID{Scope: keyForProject(lease.ProjectKey), Task: lease.TaskID}
+	occupied := eventID{Scope: task.Scope, Cursor: before.Cursor + 1}
+	events := writer.db.Collection(eventCollection)
+	if _, err := events.InsertOne(ctx, eventDocument{ID: occupied, Value: storage.RuntimeProjectEvent{Cursor: occupied.Cursor, Kind: "fixture"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// when
+	result, err := writer.SaveRuntimeTaskCheckpoint(ctx, request)
+
+	// then
+	if err == nil || result.Checkpoint != nil {
+		t.Fatal("an event collision allowed the checkpoint batch to commit")
+	}
+	after, err := peer.SnapshotRuntimeProject(ctx, lease.ProjectKey, reconciliationOwner)
+	if err != nil || after.Cursor != before.Cursor || !reflect.DeepEqual(after.Tasks, before.Tasks) {
+		t.Fatalf("checkpoint rollback changed the visible task or project cursor: %v", err)
+	}
+	history, err := peer.db.Collection(checkpointCollection).CountDocuments(ctx, bson.D{{Key: "_id", Value: checkpointID{Task: task, Version: 1}}})
+	if err != nil || history != 0 {
+		t.Fatalf("checkpoint rollback left %d history entries: %v", history, err)
+	}
+	if _, err := events.DeleteOne(ctx, bson.D{{Key: "_id", Value: occupied}}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := peer.SaveRuntimeTaskCheckpoint(ctx, request)
+	if err != nil || first.Checkpoint == nil || first.Checkpoint.Version != 1 {
+		t.Fatalf("the same request did not create exactly the first checkpoint: %v", err)
+	}
+	replay, err := writer.SaveRuntimeTaskCheckpoint(ctx, request)
+	if err != nil || !reflect.DeepEqual(first.Checkpoint, replay.Checkpoint) {
+		t.Fatalf("the original checkpoint receipt differed across connections: %v", err)
+	}
+	assertMongoWorkerEventDelta(t, peer, lease.ProjectKey, before.Cursor, 1)
+}
+
 func mongoWorkerWriteFixture(t *testing.T, store *Store, label string) (storage.ProjectKey, []storage.RuntimeTask, string) {
 	t.Helper()
 	ctx := t.Context()

@@ -91,7 +91,7 @@ func (s *Store) ReadRunnerControlReceipt(ctx context.Context, tenant, credential
 		out   storage.Dispatch
 		found bool
 	}
-	response, err := runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (replay, error) {
+	response, err := runReceiptSnapshot(ctx, s.db.Client(), func(ctx context.Context) (replay, error) {
 		actor, _, err := s.readAuthorizedProject(ctx, key, credential)
 		if err != nil {
 			return replay{}, err
@@ -100,6 +100,10 @@ func (s *Store) ReadRunnerControlReceipt(ctx context.Context, tenant, credential
 			return replay{}, fault("FORBIDDEN", "Owner access is required.")
 		}
 		out, found, err := in.ReadReceipt(ctx, credentialReceipts{s, tenant})
+		if errors.Is(err, errMutationReceiptUnconfirmed) {
+			// This preflight can legitimately precede the first control write.
+			return replay{}, nil
+		}
 		return replay{out: out, found: found}, err
 	})
 	return response.out, response.found, err

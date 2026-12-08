@@ -4,6 +4,7 @@
 package postgres
 
 import (
+	"context"
 	"reflect"
 	"testing"
 	"time"
@@ -127,6 +128,43 @@ func verifyPostgresRunnerCommandReadback(t *testing.T, writer, peer *Schema, ten
 			t.Fatalf("original intent was not recovered: %+v", original)
 		}
 		fixture.assertEvents(t, peer, "dispatch_cancel_requested", 1)
+		t.Run("preflight reads the original receipt while the project writer holds the lock", func(t *testing.T) {
+			// given
+			blocker, err := writer.pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = blocker.Rollback(t.Context()) }()
+			if _, _, err := lockTaskProject(t.Context(), blocker, fixture.key); err != nil {
+				t.Fatal(err)
+			}
+
+			// when the peer queries a persisted result or a new control ID
+			missing := in
+			missing.ControlRequestID = "new-control-during-write"
+			for _, tc := range []struct {
+				input storage.RunnerControlCommand
+				want  storage.Dispatch
+				found bool
+			}{{in, original, true}, {missing, storage.Dispatch{}, false}} {
+				limited, cancel := context.WithTimeout(t.Context(), time.Second)
+				out, found, err := peer.ReadRunnerControlReceipt(limited, tenant, owner, tc.input)
+				cancel()
+
+				// then
+				if err != nil || found != tc.found || !reflect.DeepEqual(out, tc.want) {
+					t.Errorf("control query while project is locked, id=%s: found=%t, dispatch=%+v (%v)",
+						tc.input.ControlRequestID, found, out, err)
+				}
+			}
+			limited, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			_, found, err := peer.ReadRunnerControlReceipt(limited, tenant, fixture.worker, in)
+			assertPostgresReviewFault(t, err, "FORBIDDEN")
+			if found {
+				t.Fatal("the worker received the Owner's cancellation receipt")
+			}
+		})
 	})
 
 	for _, action := range []string{"release", "retry"} {

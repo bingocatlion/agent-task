@@ -297,9 +297,17 @@ func verifyMongoLockedRunnerControls(t *testing.T, writer, peer *Store) {
 	ref, original := reserveMongoRunnerCommand(t, writer, mongoRunnerReservation(key, task, credential, binding, "control-attempt-first"))
 	work := claimMongoRunnerCommand(t, peer, ref, binding)
 	cancel := storage.RunnerControlCommand{Project: key.Project, RequestID: ref.RequestID, Action: "cancel", ControlRequestID: "locked-cancel"}
-	if _, found, err := peer.ReadRunnerControlReceipt(ctx, key.Tenant, reconciliationOwner, cancel); err != nil || found {
-		t.Fatalf("expected no cancellation receipt before the competing commit: found=%t (%v)", found, err)
-	}
+	t.Run("first preflight leaves the injected commit fault for the control write", func(t *testing.T) {
+		before := mongoPlanControlCursor(t, peer, key)
+		stop := rejectPlanControlCommit(t, writer)
+		if _, found, err := peer.ReadRunnerControlReceipt(ctx, key.Tenant, reconciliationOwner, cancel); err != nil || found {
+			t.Fatalf("expected a clean cancellation receipt miss before the first commit: found=%t (%v)", found, err)
+		}
+		_, err := writer.RequestRunnerCancellationWithReceipt(ctx, key.Tenant, reconciliationOwner, binding.BaseURL, cancel)
+		stop()
+		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		assertMongoWorkerEventDelta(t, peer, key, before, 0)
+	})
 	intent, err := writer.RequestRunnerCancellationWithReceipt(ctx, key.Tenant, reconciliationOwner, binding.BaseURL, cancel)
 	if err != nil || !intent.CancelRequested || intent.Terminal() {
 		t.Fatalf("seed Runner cancellation intent: %+v (%v)", intent, err)

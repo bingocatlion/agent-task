@@ -59,10 +59,14 @@ func (s *Schema) ReadRunnerControlReceipt(ctx context.Context, tenant, credentia
 	var out storage.Dispatch
 	var found bool
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, _, err := lockReviewActor(ctx, tx, key, credential, true); err != nil {
+		// Authorize against the current grant without taking the project write lock.
+		_, expires, err := lockReviewAuthority(ctx, tx, key, credential, true)
+		if err != nil {
 			return err
 		}
-		var err error
+		if err := checkTaskReceiptCredential(ctx, tx, expires); err != nil {
+			return err
+		}
 		out, found, err = in.ReadReceipt(ctx, commandReceipts{tx: tx, tenant: tenant})
 		return err
 	})

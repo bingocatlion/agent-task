@@ -70,6 +70,7 @@
   - MongoDB `tasks.md` 回写可在项目写锁下按原确认 ID 恢复确认与冲突两类回执，继续检查输入摘要和当前 Owner 权限。见 [MongoDB 项目写锁下的清单回执](acceptance.md#mongodb-项目写锁下的清单回执)。
   - MongoDB 在自动预留、出站认领和出站释放的提交应答丢失后，以只读快照核对原结果。项目写锁持有时仍可恢复原认领。见 [MongoDB Runner 出站回执只读恢复](acceptance.md#mongodb-runner-出站回执只读恢复)。
   - MongoDB Runner 取消、释放及重试在写事务竞争后可回读原请求。释放和重试前的派发状态查询使用只读快照。同键更换派发返回冲突，普通 Agent 无法重放 Owner 的控制请求。见 [MongoDB Runner 控制回执与新尝试](acceptance.md#mongodb-runner-控制回执与新尝试)。
+  - MongoDB Runner 在取消、释放及重试前只读检查控制回执。有回执时返回首次结果，首次请求无回执时继续执行原写入流程。PostgreSQL 在项目写锁持有时仍能鉴权并完成两类查询。见 [Runner 控制前置回执查询](acceptance.md#runner-控制前置回执查询)。
   - MongoDB Runner 绑定、自动派发策略和手动派发预留在写事务竞争后可查询已提交回执。改参返回冲突，无权限的 Agent 不能回读 Owner 绑定。见 [MongoDB Runner 预留与配置回执](acceptance.md#mongodb-runner-预留与配置回执)。
   - MongoDB 规则发布和工作区同步确认遇到写入竞争时，在中止写事务后只读对账。旧请求取回原版本，异参返回冲突，无效凭证被拒绝。见 [MongoDB 规则发布及同步回执](acceptance.md#mongodb-规则发布及同步回执)。
   - MongoDB 的规则集创建、草稿编辑、授权与撤权和旧式规则发布可在租户写锁持有时只读回放。重复请求按原输入匹配，草稿回放继续复核当前委托、凭证和通道。见 [MongoDB 规则目录和授权回执](acceptance.md#mongodb-规则目录和授权回执)。

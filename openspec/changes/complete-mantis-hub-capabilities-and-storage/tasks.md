@@ -961,6 +961,7 @@
   - SQL 025 原生隔离恢复保留持久记忆投影，并通过授权查询回读原正文。见 [索引恢复验收](acceptance.md#postgresql-sql-025-持久记忆检索与重建)。
   - SQLite → PostgreSQL 暂存的记忆版本、权限、删除和检索均已在真实数据库对照。注入检索写入失败后，记忆与暂存回执整体回滚。正式接写和反向恢复仍待验收。见 [记忆跨库验收](acceptance.md#跨库记忆版本与文件冲突)。
 - [ ] 8.6 汇总真实客户端、双机、Runner、数据库、安装包的证据，更新 OpenSpec、HTML 验收页和数据库支持清单。SQLite 与 PostgreSQL 优先完成核心闭环，再执行 MongoDB 与 ScyllaDB 的最终真库验收。逐个引擎确认门禁再发布。
+  - Apple Silicon 上复验 Python 3.9 用量报表、进程沙箱平台断言、父仓库隔离及 Runner 只读工作区。四处短回归失败均已修复。见 [平台短回归四处修复](acceptance.md#平台短回归四处修复)。
   - 真实 Chromium 复验浏览器面板流、工作台和 Runner 控制，包括画面推送、导航、缩放、权限和网络错误回传。见 [浏览器流复验与导航错误回传](acceptance.md#浏览器流复验与导航错误回传)。
   - 复验 PostgreSQL 双机共享图谱及物理远端恢复。该 SMB 夹具的跨机共享文件锁返回 `EACCES`，依赖文件锁的 MongoDB 与 ScyllaDB 继续按各自拓扑验收。见 [双 Hub 共享图谱](acceptance.md#postgresql-双-hub-共享图谱与恢复)。
   - 当前构建的两台真实 Agent 复验并发领单、20.254 秒接力、旧租约拒绝、独立审核及单项 `tasks.md` 回写。规则、记忆及远端备份也通过。见 [恢复连接后的双机复验](acceptance.md#恢复连接后的双机协作与容量复验)。

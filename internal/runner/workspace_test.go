@@ -26,6 +26,7 @@ func TestReadRunnerWorkspaceProvidesBoundedReadOnlyViews(t *testing.T) {
 		}
 	}
 	git("init", "-q")
+	git("config", "core.excludesFile", os.DevNull)
 	git("config", "user.name", "Runner Test")
 	git("config", "user.email", "runner@example.com")
 	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte("package main\n\nfunc value() int { return 1 }\n"), 0o644); err != nil {

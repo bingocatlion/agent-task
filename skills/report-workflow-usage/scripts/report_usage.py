@@ -41,8 +41,10 @@ def validate_report(value):
         item = value.get(key)
         if not isinstance(item, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", item):
             fail(key + " must be RFC3339 with a timezone")
-        # Python 3.9/3.10 accept microseconds; RFC3339Nano producers may emit nine digits.
-        normalized = re.sub(r"(\.\d{6})\d+(?=Z|[+-]\d{2}:\d{2}$)", r"\1", item)
+        # Older Python versions require three or six digits. Normalize only
+        # the validation copy; the original report bytes are sent unchanged.
+        normalized = re.sub(r"\.(\d+)(?=Z|[+-]\d{2}:\d{2}$)",
+                            lambda match: "." + match[1][:6].ljust(6, "0"), item)
         return datetime.fromisoformat(normalized.replace("Z", "+00:00")).astimezone(timezone.utc)
 
     fields(value, "id type externalExecutionId workflow externalUserId url startedAt finishedAt executionDurationMs status usage", "report")

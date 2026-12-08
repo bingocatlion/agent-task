@@ -118,6 +118,11 @@ func TestUsageSkillZipPortable(t *testing.T) {
 		}
 	}
 	run(true)
+	base := now.Format("2006-01-02T15:04:05")
+	for digits := 1; digits <= 9; digits++ {
+		report["finishedAt"] = base + "." + "123456789"[:digits] + "+00:00"
+		run(true)
+	}
 	item := report["usage"].([]map[string]any)[0]
 	delete(item, "inputTokens")
 	run(false) // Missing real counts cannot become fabricated zeroes.

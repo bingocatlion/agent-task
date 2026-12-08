@@ -46,6 +46,49 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 	}
 	t.Cleanup(pool.Close)
 	traced := &Schema{pool: pool}
+	t.Run("project list reads current authority in one statement", func(t *testing.T) {
+		if _, err := db.Exec(ctx, `INSERT INTO mantis.projects (tenant_id,id,deps_unblock_on)
+			VALUES ($1,'z-private','review')`, key.Tenant); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := db.Exec(ctx, `DELETE FROM mantis.projects WHERE tenant_id=$1 AND id='z-private'`, key.Tenant); err != nil {
+				t.Error(err)
+			}
+		})
+		for _, entry := range []struct {
+			token string
+			want  []storage.RuntimeProject
+		}{
+			{bearer, []storage.RuntimeProject{{ID: "demo", UnblockOn: "done"}}},
+			{owner, []storage.RuntimeProject{{ID: "demo", UnblockOn: "done"}, {ID: "z-private", UnblockOn: "review"}}},
+		} {
+			before := tracer.count.Load()
+			projects, err := traced.RuntimeProjects(ctx, key.Tenant, entry.token)
+			if err != nil || !slices.Equal(projects, entry.want) {
+				t.Fatalf("project list crossed scope or changed ordering: %+v (%v)", projects, err)
+			}
+			if operations := tracer.count.Load() - before; operations != 1 {
+				t.Errorf("project list used %d driver operations, want one", operations)
+			}
+		}
+	})
+	t.Run("project list distinguishes an empty tenant from an invalid credential", func(t *testing.T) {
+		const emptyTenant = "project-list-empty"
+		const emptyOwner = "fixture-owner-key-for-empty-project-list"
+		if err := a.BootstrapRuntimeOwner(ctx, emptyTenant, emptyOwner); err != nil {
+			t.Fatal(err)
+		}
+		empty, err := traced.RuntimeProjects(ctx, emptyTenant, emptyOwner)
+		if err != nil || empty == nil || len(empty) != 0 {
+			t.Fatalf("empty tenant did not return an empty project list: %+v (%v)", empty, err)
+		}
+		notVisible, err := traced.RuntimeProjects(ctx, emptyTenant, bearer)
+		assertPostgresReviewFault(t, err, "UNAUTHORIZED")
+		if notVisible != nil {
+			t.Fatal("invalid tenant credential returned a project list")
+		}
+	})
 	t.Run("transport identity uses one statement", func(t *testing.T) {
 		for _, entry := range []struct {
 			token, scope, project string
@@ -230,6 +273,15 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		mcp := storage.WithCredentialRequestChannel(ctx, storage.CredentialChannelMCP)
 		_, err = traced.ReadRuntimeTask(mcp, access)
 		assertPostgresReviewFault(t, err, "FORBIDDEN")
+		_, err = traced.RuntimeProjects(rest, key.Tenant, issued.Token)
+		assertPostgresReviewFault(t, err, "FORBIDDEN")
+		_, err = traced.RuntimeProjects(mcp, key.Tenant, issued.Token)
+		assertPostgresReviewFault(t, err, "FORBIDDEN")
+		exact := storage.WithTaskCredentialOperation(rest, key.Project, access.TaskID, storage.CredentialTaskRead)
+		visible, err := traced.RuntimeProjects(exact, key.Tenant, issued.Token)
+		if err != nil || !slices.Equal(visible, []storage.RuntimeProject{{ID: key.Project, UnblockOn: "done"}}) {
+			t.Fatalf("explicit allowed operation did not keep the existing scoped project read: %+v (%v)", visible, err)
+		}
 		access.TaskID = "another-task"
 		_, err = traced.ReadRuntimeTask(rest, access)
 		assertPostgresReviewFault(t, err, "FORBIDDEN")
@@ -265,6 +317,12 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 			pending <- err
 		}()
 		waitForPostgresLock(t, ctx, a.pool, "WITH task_read_credential%")
+		listing := make(chan error, 1)
+		go func() {
+			_, err := traced.RuntimeProjects(ctx, key.Tenant, bearer)
+			listing <- err
+		}()
+		waitForPostgresLock(t, ctx, a.pool, "/* runtime project list */%")
 		if _, err := held.Exec(ctx, "SELECT pg_sleep(GREATEST(EXTRACT(EPOCH FROM $1::timestamptz-clock_timestamp()),0))", expires); err != nil {
 			t.Fatal(err)
 		}
@@ -275,6 +333,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		if err := <-pending; !errors.As(err, &fault) || fault.Code != "UNAUTHORIZED" {
 			t.Fatalf("expired credential obtained task details after waiting for its grant: %v", err)
 		}
+		assertPostgresReviewFault(t, <-listing, "UNAUTHORIZED")
 	})
 	barrier, err := db.Begin(ctx)
 	if err != nil {
@@ -302,6 +361,12 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		read <- err
 	}()
 	waitForPostgresLock(t, ctx, a.pool, "WITH task_read_credential%")
+	listing := make(chan error, 1)
+	go func() {
+		_, err := b.RuntimeProjects(ctx, key.Tenant, bearer)
+		listing <- err
+	}()
+	waitForPostgresLock(t, ctx, a.pool, "/* runtime project list */%")
 	if err := barrier.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -316,6 +381,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 	if err := <-read; !errors.As(err, &fault) || fault.Code != "UNAUTHORIZED" {
 		t.Fatalf("stale read after revocation = %v", err)
 	}
+	assertPostgresReviewFault(t, <-listing, "UNAUTHORIZED")
 	var state string
 	var businessEvents, revokeEvents int
 	err = db.QueryRow(ctx, `SELECT status,

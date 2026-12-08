@@ -140,6 +140,10 @@ func projectSnapshotActor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey
 }
 
 func scanProjectSnapshotActor(ctx context.Context, key storage.ProjectKey, row pgx.Row, extra ...any) (storage.RuntimeActor, time.Time, error) {
+	return scanRuntimeSnapshotActor(ctx, &key.Project, row, extra...)
+}
+
+func scanRuntimeSnapshotActor(ctx context.Context, project *string, row pgx.Row, extra ...any) (storage.RuntimeActor, time.Time, error) {
 	var actor storage.RuntimeActor
 	var channel string
 	var expires time.Time
@@ -152,7 +156,7 @@ func scanProjectSnapshotActor(ctx context.Context, key storage.ProjectKey, row p
 	if !actor.Owner && actor.Scope == "" {
 		return storage.RuntimeActor{}, time.Time{}, claimFault("UNAUTHORIZED", "An active project grant is required.")
 	}
-	if !actor.Owner && actor.Project != key.Project {
+	if project != nil && !actor.Owner && actor.Project != *project {
 		return storage.RuntimeActor{}, time.Time{}, claimFault("FORBIDDEN", "Project access denied.")
 	}
 	if !active {

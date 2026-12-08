@@ -4,6 +4,7 @@ package postgres
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -283,7 +284,37 @@ func insertRuntimeProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey
 	return cmd.Project, nil
 }
 
+const runtimeProjectsSQL = `/* runtime project list */ ` + projectSnapshotCredentialSQL + `$2` + projectSnapshotReaderSQL + `
+	SELECT ` + projectSnapshotActorColumns + `, CASE
+		WHEN active AND permission_policy='' AND (is_owner OR scope IS NOT NULL)
+			AND (channel='both' OR (channel IN ('rest','mcp') AND channel=$3))
+		THEN (SELECT jsonb_agg(projects ORDER BY projects."ID") FROM (
+			SELECT p.id AS "ID",p.deps_unblock_on AS "UnblockOn" FROM mantis.projects p
+			WHERE p.tenant_id=$1 AND (authorized.is_owner OR p.id=authorized.project_id)
+		) projects)
+	END FROM authorized`
+
 func (s *Schema) RuntimeProjects(ctx context.Context, tenant, token string) ([]storage.RuntimeProject, error) {
+	// Keep the credential, grant and visible project list in one statement.
+	// Scoped contexts still use the exact policy path when explicitly allowed.
+	var body []byte
+	row := s.pool.QueryRow(ctx, runtimeProjectsSQL, tenant, credentialDigest(token), storage.CredentialRequestChannel(ctx))
+	actor, _, err := scanRuntimeSnapshotActor(ctx, nil, row, &body)
+	if err != nil {
+		return nil, err
+	}
+	if actor.CredentialPolicy != "" {
+		return s.runtimeProjectsWithPolicy(ctx, tenant, token)
+	}
+	if body == nil {
+		return []storage.RuntimeProject{}, nil
+	}
+	var out []storage.RuntimeProject
+	err = json.Unmarshal(body, &out)
+	return out, err
+}
+
+func (s *Schema) runtimeProjectsWithPolicy(ctx context.Context, tenant, token string) ([]storage.RuntimeProject, error) {
 	var out []storage.RuntimeProject
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, _, err := lookupRuntimeActor(ctx, tx, tenant, token)

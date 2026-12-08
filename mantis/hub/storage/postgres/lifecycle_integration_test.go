@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -548,8 +549,8 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 			detail.Dependencies[0].Key != "2" || !detail.Dependencies[0].Satisfied {
 			t.Fatalf("renewal did not return the committed task detail: %+v (%v)", detail, err)
 		}
-		if queries := tracer.count.Load(); queries != 4 {
-			t.Fatalf("heartbeat task detail used %d database operations, expected four including begin and commit", queries)
+		if queries := tracer.count.Load(); queries != 3 {
+			t.Fatalf("heartbeat task detail used %d database operations, expected three including begin and commit", queries)
 		}
 		again, err := traced.HeartbeatTaskDetail(ctx, input)
 		if err != nil || again.LeaseUntil == nil || again.LeaseUntil.Before(*detail.LeaseUntil) ||
@@ -672,6 +673,32 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 			snapshotCount() != previousCount+1 {
 			t.Fatalf("lost response did not leave exactly one committed checkpoint: %v", err)
 		}
+		t.Run("heartbeat projection errors roll back renewal", func(t *testing.T) {
+			exec(`UPDATE mantis.task_checkpoints SET payload='{"next_step":42}'::jsonb
+				WHERE tenant_id='team' AND project_id='heartbeat-detail' AND task_id='detail-task'`)
+			bad := input
+			bad.Machine = "uncommitted-fixture-machine"
+			detail, err := traced.HeartbeatTaskDetail(ctx, bad)
+			var malformed *json.UnmarshalTypeError
+			if detail.ID != "" || !errors.As(err, &malformed) {
+				t.Fatalf("expected a checkpoint decode error before commit: %v", err)
+			}
+			var leaseUntil time.Time
+			var machine string
+			if err := db.QueryRow(ctx, `SELECT t.lease_until, p.machine FROM mantis.tasks t
+				JOIN mantis.agent_presence p ON (p.tenant_id,p.agent_id)=(t.tenant_id,t.holder_id)
+				WHERE t.tenant_id='team' AND t.project_id='heartbeat-detail' AND t.id='detail-task'`).
+				Scan(&leaseUntil, &machine); err != nil || !leaseUntil.Equal(*final.LeaseUntil) || machine != heartbeat.Machine {
+				t.Fatalf("failed projection changed the lease or presence: %v", err)
+			}
+			payload, err := encodeCheckpoint(final.Checkpoint.Snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exec(`UPDATE mantis.task_checkpoints SET payload=$1::jsonb
+				WHERE tenant_id='team' AND project_id='heartbeat-detail' AND task_id='detail-task'`, string(payload))
+		})
+
 		again = final
 		exec(`UPDATE mantis.agent_tokens SET independent=true,permission_policy=$1
 			WHERE tenant_id='team' AND token_id='detail-agent'`, `[{"resource":"task","resource_id":"detail-task","action":"heartbeat","channel":"both"}]`)
@@ -708,8 +735,8 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 		if err != nil || renewed == nil || renewed.LeaseGeneration != active.LeaseGeneration {
 			t.Fatalf("plain heartbeat did not renew the original generation: %+v %v", renewed, err)
 		}
-		if queries := tracer.count.Load(); queries != 4 {
-			t.Fatalf("plain heartbeat used %d database operations, expected four including begin and commit", queries)
+		if queries := tracer.count.Load(); queries != 3 {
+			t.Fatalf("plain heartbeat used %d database operations, expected three including begin and commit", queries)
 		}
 		var at time.Time
 		var machine, model string
@@ -912,12 +939,12 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 				result.Attempt != 1 || result.LeaseGeneration != original.LeaseGeneration {
 				t.Fatalf("heartbeat did not extend original attempt: %v", err)
 			}
-			if queries := tracer.count.Load(); queries != 4 {
-				t.Fatalf("progress heartbeat used %d database operations, expected four including begin and commit", queries)
+			if queries := tracer.count.Load(); queries != 3 {
+				t.Fatalf("progress heartbeat used %d database operations, expected three including begin and commit", queries)
 			}
 		}
 		writeCounts("task_note_added", 1)
-		t.Log("Two pools each used four database operations and published one progress event")
+		t.Log("Two pools each used three database operations and published one progress event")
 	})
 	snapshot := storage.TaskSnapshot{NextStep: "rerun unit tests", Branch: "feature/refund", Commit: "fixture-commit"}
 	_, err = first.SaveCheckpoint(ctx, active, snapshot)

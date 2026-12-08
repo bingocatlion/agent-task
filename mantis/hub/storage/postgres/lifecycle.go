@@ -115,18 +115,24 @@ func (p *taskStore) heartbeat(ctx context.Context, in storage.TaskHeartbeat, det
 	}
 	progress := strings.TrimSpace(in.Progress)
 	var lease *storage.TaskLease
-	err := taskCommand(ctx, p.pool, func(tx pgx.Tx) error {
-		agent, expiry, policy, err := lockClaimActorPolicy(ctx, tx, in.ProjectKey, credentialDigest(in.Credential))
-		if err != nil {
-			return err
-		}
-		if detail != nil {
-			read := storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskRead)
-			if !storage.AllowsCredentialOperation(read, policy, in.Project) {
-				return claimFault("FORBIDDEN", "This credential is not allowed to read the requested task.")
-			}
-		}
-		lease, err = renewHeartbeat(ctx, tx, in, agent, expiry, progress, detail)
+	err := retryTaskTransaction(ctx, func() error {
+		var err error
+		lease, err = withTaskActorBatch(ctx, p.pool, in.ProjectKey, credentialDigest(in.Credential),
+			func(tx pgx.Tx, agent string, expiry time.Time, policy string) (*storage.TaskLease, error) {
+				if detail != nil {
+					read := storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskRead)
+					if !storage.AllowsCredentialOperation(read, policy, in.Project) {
+						return nil, claimFault("FORBIDDEN", "This credential is not allowed to read the requested task.")
+					}
+				}
+				renewed, err := renewHeartbeat(ctx, tx, in, agent, expiry, progress, detail)
+				if err != nil {
+					return nil, taskStatementError(err)
+				}
+				// The caller must be able to decode the lease and requested
+				// projection before any renewal is committed.
+				return renewed, taskCommitError(tx.Commit(ctx))
+			})
 		return err
 	})
 	if err != nil {

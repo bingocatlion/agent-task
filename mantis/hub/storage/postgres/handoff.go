@@ -21,7 +21,7 @@ func (p *taskStore) writeHandoff(ctx context.Context, in storage.TaskHandoff, di
 	var out handoffConfirmation
 	err := retryTaskTransaction(ctx, func() error {
 		var err error
-		out, err = withTaskActorBatch(ctx, p.pool, in.ProjectKey, digest, func(tx pgx.Tx, agent string, expiry time.Time) (handoffConfirmation, error) {
+		out, err = withTaskActorBatch(ctx, p.pool, in.ProjectKey, digest, func(tx pgx.Tx, agent string, expiry time.Time, _ string) (handoffConfirmation, error) {
 			return commitHandoffBatch(ctx, tx, in, agent, expiry, digest, fingerprint, snapshot)
 		})
 		return err

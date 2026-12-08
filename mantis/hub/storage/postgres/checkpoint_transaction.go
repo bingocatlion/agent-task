@@ -12,7 +12,7 @@ import (
 
 func (p *taskStore) saveCheckpointTransaction(ctx context.Context, in storage.ActiveTaskLease, payload []byte) (*storage.TaskLease, error) {
 	return withTaskActorBatch(ctx, p.pool, in.ProjectKey, credentialDigest(in.Credential),
-		func(tx pgx.Tx, agent string, expiry time.Time) (*storage.TaskLease, error) {
+		func(tx pgx.Tx, agent string, expiry time.Time, _ string) (*storage.TaskLease, error) {
 			return commitCheckpointBatch(ctx, tx, in, agent, expiry, payload)
 		})
 }

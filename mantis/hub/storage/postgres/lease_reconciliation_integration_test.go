@@ -184,7 +184,7 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		readbackCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		out, err := store.handoffOn(readbackCtx, func(ctx context.Context, in storage.TaskHandoff, digest, fingerprint string, snapshot []byte) (handoffConfirmation, error) {
-			return withTaskActorBatch(ctx, writer.pool, in.ProjectKey, digest, func(tx pgx.Tx, agent string, expiry time.Time) (handoffConfirmation, error) {
+			return withTaskActorBatch(ctx, writer.pool, in.ProjectKey, digest, func(tx pgx.Tx, agent string, expiry time.Time, _ string) (handoffConfirmation, error) {
 				return commitHandoffBatch(ctx, taskCommitReplyLoss{Tx: tx, afterCommit: func() {
 					var err error
 					original, err = peer.TaskLeases().Handoff(ctx, in)

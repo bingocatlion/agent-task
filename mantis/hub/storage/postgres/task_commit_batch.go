@@ -13,7 +13,7 @@ import (
 )
 
 func withTaskActorBatch[T any](ctx context.Context, pool *pgxpool.Pool, key storage.ProjectKey, digest string,
-	run func(pgx.Tx, string, time.Time) (T, error),
+	run func(pgx.Tx, string, time.Time, string) (T, error),
 ) (T, error) {
 	var zero T
 	conn, err := pool.Acquire(ctx)
@@ -24,11 +24,11 @@ func withTaskActorBatch[T any](ctx context.Context, pool *pgxpool.Pool, key stor
 
 	var authority pgx.Batch
 	authority.BeginTx(pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	var agent string
+	var agent, policy string
 	var expiry time.Time
 	authority.Queue(claimActorSQL, key.Tenant, digest, key.Project).QueryRow(func(row pgx.Row) error {
 		var err error
-		agent, expiry, _, err = scanClaimActor(ctx, key.Project, row)
+		agent, expiry, policy, err = scanClaimActor(ctx, key.Project, row)
 		return err
 	})
 	results := conn.SendBatch(ctx, &authority)
@@ -44,7 +44,7 @@ func withTaskActorBatch[T any](ctx context.Context, pool *pgxpool.Pool, key stor
 		return zero, taskStatementError(err)
 	}
 
-	return run(tx, agent, expiry)
+	return run(tx, agent, expiry, policy)
 }
 
 // Drain the commit in the same batch as the mutations, even if decoding a

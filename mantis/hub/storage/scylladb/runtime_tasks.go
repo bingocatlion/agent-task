@@ -107,9 +107,27 @@ func readTaskReceipt(ctx context.Context, snapshot Snapshot, key string, want ta
 	if prior.Count != want.Count {
 		return nil, false, ErrNodeIntegrity
 	}
+	itemKeys := make([]string, prior.Count)
+	for i := range itemKeys {
+		itemKeys[i] = key + "/" + strconv.Itoa(i)
+	}
+	// A grouped write may find a receipt planned by an earlier member of
+	// the same cohort. Those leaves are in the overlay, not the pinned root.
+	_, pending := snapshot.pending[key]
+	if _, batched := snapshot.store.db.(batchNodeReader); batched && !pending && len(itemKeys) > 1 {
+		if snapshot.verifiedNodes == nil {
+			snapshot.verifiedNodes = make(map[string]treeNode)
+		}
+		if snapshot.verifiedLeaves == nil {
+			snapshot.verifiedLeaves = make(map[string][]byte)
+		}
+		if err := snapshot.prefetchKeys(ctx, itemKeys); err != nil {
+			return nil, false, err
+		}
+	}
 	items := make([]storage.RuntimeTask, prior.Count)
-	for i := range items {
-		item, present, err := record[storage.RuntimeTask](ctx, snapshot, key+"/"+strconv.Itoa(i))
+	for i, itemKey := range itemKeys {
+		item, present, err := record[storage.RuntimeTask](ctx, snapshot, itemKey)
 		if err != nil {
 			return nil, false, err
 		}

@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
@@ -134,6 +135,79 @@ func TestLiveScyllaTenantPublishesTasksEventsAndReceiptAtOneHead(t *testing.T) {
 	if err != nil || len(filtered) != 1 || filtered[0].ID != imported[0].ID {
 		t.Fatalf("change list returned unrelated tasks: %+v, %v", filtered, err)
 	}
+}
+
+func TestLiveScyllaTenantReplaysLargeTaskReceiptWithBatchedReads(t *testing.T) {
+	_, writer, peer := liveRuntimeStores(t)
+	ctx := t.Context()
+	project, _ := setupRuntimeFixture(t, writer)
+	input := taskBatch(project, testAgentBearer, "large-task-receipt")
+	const count = 64
+	input.Drafts = make([]storage.RuntimeTaskDraft, count)
+	for i := range input.Drafts {
+		input.Drafts[i] = storage.RuntimeTaskDraft{Ref: fmt.Sprintf("task-%02d", i), Title: fmt.Sprintf("Task %02d", i)}
+		if i > 0 {
+			input.Drafts[i].DependsRefs = []string{input.Drafts[i-1].Ref}
+		}
+	}
+	original, err := writer.CreateRuntimeTasks(ctx, input)
+	if err != nil || len(original) != count {
+		t.Fatalf("could not commit the original batch: %v", err)
+	}
+
+	counters := &hotTenantCounters{}
+	peer.db = &observedLoadCatalog{cqlCatalog: peer.db.(*cqlCatalog), counters: counters}
+	// Measure the old sequential read using the same verified-node cache as
+	// the mutation planner. It reads immutable items from the same root.
+	snapshot, err := peer.OpenSnapshot(ctx, project.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = snapshot.Close(context.Background()) }()
+	snapshot.verifiedNodes = make(map[string]treeNode)
+	receiptKey := taskCreationReceiptKey(input, "agent")
+	sequentialStart := time.Now()
+	for i, want := range original {
+		got, found, err := record[storage.RuntimeTask](ctx, snapshot, fmt.Sprintf("%s/%d", receiptKey, i))
+		if err != nil || !found || !reflect.DeepEqual(got, want) {
+			t.Fatalf("sequential read did not find receipt item %d: %v", i, err)
+		}
+	}
+	sequentialElapsed := time.Since(sequentialStart)
+	sequentialReads := counters.nodeReads.Swap(0)
+	if err := snapshot.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Now()
+	replayed, err := peer.CreateRuntimeTasks(ctx, input)
+	elapsed := time.Since(started)
+	if err != nil || !reflect.DeepEqual(replayed, original) {
+		t.Fatalf("peer did not replay the original ordered batch: %v", err)
+	}
+	directReads, batchCalls := counters.nodeReads.Load(), counters.nodeBatches.Load()
+	if batchCalls == 0 || directReads+batchCalls >= sequentialReads {
+		t.Fatalf("expected fewer serial read calls: sequential=%d direct=%d batched=%d", sequentialReads, directReads, batchCalls)
+	}
+	if counters.heads.Load() != 0 {
+		t.Fatal("replaying an existing receipt attempted to publish another root")
+	}
+	changed := input
+	changed.Drafts = slices.Clone(input.Drafts)
+	changed.Drafts[0].Title = "Changed input"
+	_, err = peer.CreateRuntimeTasks(ctx, changed)
+	assertRuntimeFault(t, err, "CONFLICT")
+	page, err := writer.ReadRuntimeProjectEvents(ctx, project, testOwnerBearer, 0, true)
+	if err != nil || len(page.Items) != count || page.Next != count {
+		t.Fatalf("replaying the large batch changed the project events: %v", err)
+	}
+	for i, event := range page.Items {
+		if event.Kind != "task_created" || event.TaskID != original[i].ID {
+			t.Fatalf("unexpected event for receipt item %d", i)
+		}
+	}
+	t.Logf("sequential receipt paths %d read calls in %s; peer replay %d direct + %d batch calls in %s",
+		sequentialReads, sequentialElapsed, directReads, batchCalls, elapsed)
 }
 
 func TestLiveScyllaTenantTaskEditDiscardsTheSupersededVersion(t *testing.T) {

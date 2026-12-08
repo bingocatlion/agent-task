@@ -168,7 +168,8 @@ func lookupTenantMutationReceipt[T any](ctx context.Context, s *Store, readback 
 		value T
 		found bool
 	}
-	prior, err := runReceiptSnapshot(ctx, s.db.Client(), func(ctx context.Context) (lookupResult, error) {
+	ctx = context.WithValue(ctx, mongoReceiptRecovery{}, true)
+	prior, err := runReadSnapshot(ctx, s.db.Client(), func(ctx context.Context) (lookupResult, error) {
 		value, err := readback(ctx)
 		if errors.Is(err, errMutationReceiptUnconfirmed) {
 			return lookupResult{}, nil

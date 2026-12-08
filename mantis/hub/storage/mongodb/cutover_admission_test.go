@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"mantis.local/mantis/hub/storage"
@@ -116,5 +117,50 @@ func TestMongoFreeze_EpochRejectsDelayedBeginAfterThaw(t *testing.T) {
 	var domain *storage.TaskClaimError
 	if changed || !errors.As(err, &domain) || domain.Code != "VERSION_CONFLICT" {
 		t.Fatalf("an old freeze request must stay fenced after thaw: %t %v", changed, err)
+	}
+}
+
+func TestMongoContendedReceiptPinsAuthorityAndResultWithoutTransaction(t *testing.T) {
+	ctx := t.Context()
+	key := receiptID{Scope: keyForProject(claimProject), Principal: "agent", Kind: handoffKind, Request: "contention"}
+	token := findTasksReply(credentialCollection, credentialAuthority{
+		Actor: key.Principal, Project: claimProject.Project, Channel: "both", Expires: claimTime.Add(time.Hour),
+	})
+	snapshot := bson.Timestamp{T: 123, I: 4}
+	token[1].Value = append(token[1].Value.(bson.D), bson.E{Key: "atClusterTime", Value: snapshot})
+	fp := digestCredential("fixture-handoff")
+	project := projectState{ID: key.Scope, EventCursor: 7, LeaseClock: claimTime}
+	store, commands := mockTaskStore(t, token, findTasksReply(agentCollection, bson.M{"name": "Worker"}),
+		findTasksReply(grantCollection, bson.M{"scope": "write"}), findTasksReply(projectCollection, project),
+		findTasksReply(receiptCollection, taskResultReceipt{ID: key, Fingerprint: fp, Count: 1, Body: []byte(`"review"`)}))
+
+	result, found, err := lookupTenantMutationReceipt(ctx, store, func(ctx context.Context) (string, error) {
+		if _, _, _, err := store.fenceWorkerProject(ctx, claimProject, "fixture-worker"); err != nil {
+			return "", err
+		}
+		result, found, err := readTaskResultReceipt[string](ctx, store, key, fp)
+		if err == nil && !found {
+			err = errMutationReceiptUnconfirmed
+		}
+		return result, err
+	})
+	if err != nil || !found || result != "review" {
+		t.Fatalf("could not confirm the handoff: %q found=%t (%v)", result, found, err)
+	}
+	for i, entry := range *commands {
+		cmd := entry.Command
+		if entry.CommandName != "find" || cmd.Lookup("autocommit").Type != 0 ||
+			cmd.Lookup("readConcern", "level").StringValue() != "snapshot" {
+			t.Fatalf("receipt read %d used a transaction or write: %s", i, entry.CommandName)
+		}
+		if i > 0 {
+			tick, increment, ok := cmd.Lookup("readConcern", "atClusterTime").TimestampOK()
+			if !ok || tick != snapshot.T || increment != snapshot.I {
+				t.Fatalf("receipt read %d changed the authority snapshot", i)
+			}
+		}
+	}
+	if len(*commands) != 5 {
+		t.Fatalf("expected current authority and the original receipt, got %d commands", len(*commands))
 	}
 }

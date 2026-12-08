@@ -20,13 +20,7 @@ func (s *PostgresRuntime) issuedClaim(ctx context.Context, actor Actor, project 
 	}
 	detail := TaskDetail{Task: Task{ID: ticket.TaskID, Project: project}}
 	if canReadCredentialTask(ctx, actor, project, ticket.TaskID) {
-		if reader, ok := s.schema.(storage.RuntimeClaimTaskReader); ok && actor.credentialPolicy == "" {
-			var row storage.RuntimeTask
-			row, err = reader.ReadRuntimeClaimTask(ctx, s.taskAccess(actor, project, ticket.TaskID))
-			detail = runtimeTaskDetail(row)
-		} else {
-			detail, err = s.getTask(ctx, actor, project, ticket.TaskID)
-		}
+		detail, err = s.getTask(ctx, actor, project, ticket.TaskID)
 		if err != nil {
 			return nil, err
 		}

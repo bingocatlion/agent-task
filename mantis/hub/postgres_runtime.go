@@ -217,7 +217,12 @@ func (s *PostgresRuntime) getTask(ctx context.Context, actor Actor, project, id 
 	if err := projectAccess(actor, project); err != nil {
 		return TaskDetail{}, err
 	}
-	row, err := s.schema.ReadRuntimeTask(ctx, s.taskAccess(actor, project, id))
+	access := s.taskAccess(actor, project, id)
+	if reader, ok := s.schema.(storage.RuntimeTaskDetailReader); ok && actor.credentialPolicy == "" {
+		row, err := reader.ReadRuntimeTaskDetail(ctx, access)
+		return runtimeTaskDetail(row), err
+	}
+	row, err := s.schema.ReadRuntimeTask(ctx, access)
 	return runtimeTaskDetail(row), err
 }
 

@@ -4,9 +4,12 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"sync/atomic"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"mantis.local/mantis/hub"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -139,7 +143,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 				t.Fatal(err)
 			}
 			before := tracer.count.Load()
-			actual, err := traced.ReadRuntimeClaimTask(ctx, access)
+			actual, err := traced.ReadRuntimeTaskDetail(ctx, access)
 			if err != nil || !reflect.DeepEqual(actual, expected) {
 				t.Fatalf("claim projection changed (%+v, %v)", actual, err)
 			}
@@ -149,6 +153,48 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		}
 	})
 
+	t.Run("REST handoff reads its committed view with one authority statement", func(t *testing.T) {
+		const taskID = "handoff-response-trace"
+		if _, err := db.Exec(ctx, `INSERT INTO mantis.tasks(tenant_id,project_id,id,change_key,spec_key,title,fingerprint,source,position,status)
+			VALUES ($1,$2,$3,'credentials','response','Trace handoff response','trace','manual',6,'todo')`,
+			key.Tenant, key.Project, taskID); err != nil {
+			t.Fatal(err)
+		}
+		lease, err := a.TaskClaims().Claim(ctx, storage.TaskClaimCommand{ProjectKey: key, TaskID: taskID, Credential: bearer})
+		if err != nil || lease == nil {
+			t.Fatalf("could not claim REST handoff fixture: %v", err)
+		}
+		runtime, err := hub.NewTeamTaskRuntime(ctx, traced, key.Tenant, owner, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(hub.HandoffInput{
+			LeaseInput: hub.LeaseInput{Project: key.Project, TaskID: taskID, ClaimToken: lease.Token, LeaseGeneration: lease.LeaseGeneration},
+			ToStatus:   "review", Note: "Check the committed response", RequestID: "trace-handoff-response",
+			Snapshot: &hub.Snapshot{NextStep: "Review checkpoint"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequestWithContext(ctx, http.MethodPost, hub.APIPrefix+"/tasks/handoff", bytes.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+bearer)
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		handler := runtime.Handler()
+		before := tracer.count.Load()
+		handler.ServeHTTP(response, request)
+		var result hub.HandoffResult
+		err = json.Unmarshal(response.Body.Bytes(), &result)
+		if response.Code != http.StatusOK || err != nil || result.Task.ID != taskID ||
+			result.Task.Status != "review" || result.Task.SubmissionRevision != 1 ||
+			result.Task.Snapshot == nil || result.Task.Snapshot.NextStep != "Review checkpoint" ||
+			len(result.Task.Notes) != 1 || result.Task.Notes[0].Body != "Check the committed response" {
+			t.Fatalf("REST handoff did not return its committed revision, note and checkpoint: HTTP %d (%v)", response.Code, err)
+		}
+		if operations := tracer.count.Load() - before; operations != 6 {
+			t.Errorf("REST handoff dispatched %d driver operations, want six including transport authentication", operations)
+		}
+	})
 	t.Run("rule rendering batches inputs after checking project expiry", func(t *testing.T) {
 		assertRender := func(wantOperations int) storage.RuntimeRuleRendering {
 			t.Helper()
@@ -313,7 +359,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		}
 		pending := make(chan error, 1)
 		go func() {
-			_, err := traced.ReadRuntimeClaimTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
+			_, err := traced.ReadRuntimeTaskDetail(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
 			pending <- err
 		}()
 		waitForPostgresLock(t, ctx, a.pool, "WITH task_read_credential%")
@@ -357,7 +403,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 
 	read := make(chan error, 1)
 	go func() {
-		_, err := b.ReadRuntimeClaimTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
+		_, err := b.ReadRuntimeTaskDetail(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
 		read <- err
 	}()
 	waitForPostgresLock(t, ctx, a.pool, "WITH task_read_credential%")

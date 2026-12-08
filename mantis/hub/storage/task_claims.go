@@ -41,11 +41,6 @@ type TaskLease struct {
 	Checkpoint      *TaskCheckpoint `json:"checkpoint,omitempty"`
 }
 
-// RuntimeClaimTaskReader optionally combines authorization and the task view read after a claim.
-type RuntimeClaimTaskReader interface {
-	ReadRuntimeClaimTask(context.Context, TaskAccess) (RuntimeTask, error)
-}
-
 // TaskClaims is the engine-neutral contract for claims and bounded recovery.
 type TaskClaims interface {
 	Claim(context.Context, TaskClaimCommand) (*TaskLease, error)

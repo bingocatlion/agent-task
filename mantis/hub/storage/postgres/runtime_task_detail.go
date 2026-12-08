@@ -12,7 +12,7 @@ import (
 // Authorization locks the credential and grant before checking the clock.
 // Only an unscoped credential with access to this project can query the task
 // in this statement. Scoped credentials use the existing exact policy path.
-const readRuntimeClaimTaskSQL = projectSnapshotCredentialSQL + `$5` + projectSnapshotReaderSQL + `
+const readRuntimeTaskDetailWithAuthoritySQL = projectSnapshotCredentialSQL + `$5` + projectSnapshotReaderSQL + `
 SELECT ` + projectSnapshotActorColumns + `, CASE
 	WHEN active AND permission_policy='' AND (is_owner OR (scope IS NOT NULL AND project_id=$2))
 		AND (channel='both' OR (channel IN ('rest','mcp') AND channel=$6))
@@ -22,13 +22,13 @@ SELECT ` + projectSnapshotActorColumns + `, CASE
 		checkpoint_author,checkpoint_payload,checkpoint_saved_at,dependencies,notes))
 	END FROM authorized`
 
-// ReadRuntimeClaimTask reads the response view after the lease transaction has
-// committed. One SQL statement keeps the authorization and projection in a
-// common MVCC snapshot, without extending the project writer lock.
-func (s *Schema) ReadRuntimeClaimTask(ctx context.Context, in storage.TaskAccess) (storage.RuntimeTask, error) {
+// ReadRuntimeTaskDetail reads the committed response view. One SQL statement
+// keeps authorization and projection in a common MVCC snapshot without
+// taking the project writer lock.
+func (s *Schema) ReadRuntimeTaskDetail(ctx context.Context, in storage.TaskAccess) (storage.RuntimeTask, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, in.Project, in.TaskID, storage.CredentialTaskRead)
 	var body []byte
-	row := s.pool.QueryRow(ctx, readRuntimeClaimTaskSQL, in.Tenant, in.Project, in.TaskID, 100,
+	row := s.pool.QueryRow(ctx, readRuntimeTaskDetailWithAuthoritySQL, in.Tenant, in.Project, in.TaskID, 100,
 		credentialDigest(in.Credential), storage.CredentialRequestChannel(ctx))
 	actor, _, err := scanProjectSnapshotActor(ctx, in.ProjectKey, row, &body)
 	if err != nil {

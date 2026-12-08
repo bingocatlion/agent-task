@@ -137,6 +137,11 @@ type RuntimeDependency struct {
 	Satisfied                      bool
 }
 
+// RuntimeTaskDetailReader combines authorization and the committed task view.
+type RuntimeTaskDetailReader interface {
+	ReadRuntimeTaskDetail(context.Context, TaskAccess) (RuntimeTask, error)
+}
+
 type RuntimeProjectSnapshot struct {
 	Tasks  []RuntimeTask
 	Cursor int64

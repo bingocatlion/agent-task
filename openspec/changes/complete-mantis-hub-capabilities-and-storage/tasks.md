@@ -583,6 +583,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - PostgreSQL REST 交接复用授权详情的单语句投影。包含鉴权在内的驱动操作从 9 次降至 6 次。见 [交接详情单语句复验](acceptance.md#postgresql-交接详情单语句复验)。
   - PostgreSQL 项目列表授权和读取合并。两轮足量双机复验的两端首屏均低于 500 ms，整体写入仍高于 100 ms。见 [项目列表单语句复验](acceptance.md#postgresql-项目列表单语句复验)。
   - 浏览器以单请求取得首屏快照并复用原事件游标。同库、同一远端主机交替采样时两组中位数改善，p95 仍有波动。见 [浏览器看板首次连接复验](acceptance.md#浏览器看板首次连接复验)。
   - PostgreSQL 带请求 ID 的检查点写入和带进度续租合并锁内写入。SQL 058 真库分别从 12 和 13 次驱动操作降为 10 次。见 [带请求 ID 的租约写入复验](acceptance.md#postgresql-带请求-id-的租约写入复验)。

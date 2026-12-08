@@ -68,6 +68,10 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		t.Fatal(err)
 	}
 
+	t.Run("reported identity batches observation and authorized references", func(t *testing.T) {
+		verifyReportedIdentityBatch(t, a, traced, tracer, key.Tenant, owner)
+	})
+
 	t.Run("task detail authorizes its snapshot in one statement", func(t *testing.T) {
 		for _, token := range []string{bearer, owner} {
 			before := tracer.count.Load()
@@ -245,6 +249,70 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		Scan(&state, &businessEvents, &revokeEvents)
 	if err != nil || state != "todo" || businessEvents != 0 || revokeEvents != 1 {
 		t.Fatalf("revocation fence left state=%s, business events=%d, audit=%d: %v", state, businessEvents, revokeEvents, err)
+	}
+}
+
+func verifyReportedIdentityBatch(t *testing.T, writer, reader *Schema, tracer *runtimeQueryCount, tenant, owner string) {
+	t.Helper()
+	ctx := t.Context()
+	key := storage.ProjectKey{Tenant: tenant, Project: "identity-batch"}
+	if _, err := writer.CreateRuntimeProject(ctx, key, owner, "done"); err != nil {
+		t.Fatal(err)
+	}
+	rule, err := writer.PublishRuntimeLegacyRule(ctx, tenant, owner, storage.RuleInput{Slug: "identity-batch-rules", Body: "Review the change."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.BindRuntimeLegacyRule(ctx, key, owner, storage.RuleBinding{Project: key.Project, Slug: rule.Slug}); err != nil {
+		t.Fatal(err)
+	}
+	input := storage.RuntimeTaskBatch{TaskAccess: storage.TaskAccess{ProjectKey: key, Credential: owner},
+		Drafts: []storage.RuntimeTaskDraft{{Ref: "identity-batch", Title: "Report the worker's active claim"}}}
+	tasks, err := writer.CreateRuntimeTasks(ctx, input)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("create identity fixture task: %v", err)
+	}
+	for _, scope := range []string{"write", "read"} {
+		t.Run(scope, func(t *testing.T) {
+			agent := "identity-batch-" + scope
+			token := "postgres-identity-batch-token-" + scope
+			if _, _, err := writer.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{
+				ProjectKey: key, OwnerCredential: owner, ID: agent, Credential: token, Name: agent, Scope: scope,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var lease *storage.TaskLease
+			if scope == "write" {
+				lease, err = writer.TaskClaims().Claim(ctx, storage.TaskClaimCommand{ProjectKey: key, TaskID: tasks[0].ID, Credential: token})
+				if err != nil || lease == nil {
+					t.Fatalf("claim the identity fixture task: %v", err)
+				}
+			}
+			before := tracer.count.Load()
+			report, err := reader.ReportRuntimeIdentity(ctx, tenant, token, storage.RuntimePresence{})
+			if operations := tracer.count.Load() - before; operations != 7 {
+				t.Errorf("identity dispatched %d driver operations, expected 7 including begin and commit", operations)
+			}
+			if err != nil || report.Actor.ID != agent || report.Actor.Scope != scope ||
+				len(report.RuleVersions) != 1 || report.RuleVersions[0].Slug != rule.Slug || report.RuleVersions[0].Version != rule.Version {
+				t.Fatalf("identity lost its actor or rule reference: %+v (%v)", report, err)
+			}
+			if lease == nil {
+				if len(report.ActiveClaims) != 0 {
+					t.Fatalf("read-only identity received task claims: %+v", report.ActiveClaims)
+				}
+			} else if len(report.ActiveClaims) != 1 || report.ActiveClaims[0].TaskID != lease.TaskID ||
+				report.ActiveClaims[0].LeaseGeneration != lease.LeaseGeneration || !report.ActiveClaims[0].LeaseUntil.Equal(lease.LeaseUntil) {
+				t.Fatalf("worker identity lost its active claim: %+v", report.ActiveClaims)
+			}
+			var observed bool
+			err = writer.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mantis.agent_token_activity a
+				JOIN mantis.agent_tokens t USING (tenant_id,token_id)
+				WHERE a.tenant_id=$1 AND t.token_hash=$2)`, tenant, credentialDigest(token)).Scan(&observed)
+			if err != nil || !observed {
+				t.Fatalf("identity did not record credential activity: %v", err)
+			}
+		})
 	}
 }
 

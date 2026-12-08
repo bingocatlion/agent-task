@@ -95,8 +95,10 @@ func readRuntimeLegacyRuleRow(row pgx.CollectableRow) (storage.Rule, error) {
 	return rule, err
 }
 
+const runtimeLegacyRuleReferencesSQL = `SELECT r.slug,r.version` + runtimeLegacyRuleBindings
+
 func readRuntimeLegacyRuleReferences(ctx context.Context, tx pgx.Tx, key storage.ProjectKey) ([]storage.RuleVersionReference, error) {
-	rows, err := tx.Query(ctx, `SELECT r.slug,r.version`+runtimeLegacyRuleBindings, key.Tenant, key.Project)
+	rows, err := tx.Query(ctx, runtimeLegacyRuleReferencesSQL, key.Tenant, key.Project)
 	if err != nil {
 		return nil, err
 	}

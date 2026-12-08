@@ -9115,3 +9115,22 @@ MongoDB 回执对账套件通过，新增子用例耗时 0.12 秒。实际结束
 | 基线 B | 33.2 / 99.8 | 94.8 / 99.9 | 3284 | 2580 | 956 | 145 / 146 |
 
 已发布版本两轮均通过总体及各 Hub 写入 p95 小于 100 ms、首屏 p95 小于 500 ms 的整套夹具。候选两轮均减少 1,280 次事务提交，但增加写冲突和尾延迟，实验实现已撤回。当前同机结果距门槛不到 2 ms，跨物理主机的故障域和容量验收继续开放。Hub SHA-256 基线为 `58bdb5ed5eedfcb491877da45d8bc4b3402a6ff0324961d692f8a1db3fab7555`，候选为 `0718cf8b11d0fca5ecffae29e8f7eadf81eebc8aa8633102a8a7f9e1e3c84e46`。
+
+## ScyllaDB 双 Hub 热点容量门禁
+
+2026-12-08（北京时间）。HTTP 热点夹具在同一报告记录总体和两个 Hub 各自的确认数及 p95。容量验证器要求 20 个 Agent 发出 80 笔建单、每个 Hub 确认 40 笔、80 笔均可跨 Hub 取回原回执，以及三成员 CAS 计数。总体和两个 Hub 的 p95 均须小于现有 100 ms 门槛。回归证明总体达标但单 Hub 为 100 ms 时仍拒绝容量报告，同时该报告的七项基础合同可单独核验。
+
+ScyllaDB 2025.1.17、CQL 004、同机三机架 TLS 和 RF3。双 Hub 的七项基础合同通过。80 笔热点建单全部确认与持久化，并由另一 Hub 取回原回执。总体 p95 为 716.0 ms，两个 Hub 分别为 745.04 和 511.25 ms。三成员合计报告 3,628 次协调器 CAS 操作，其中 307 次读、3,321 次写。容量运行因此以失败状态退出。相同报告通过基础合同验证器，容量验证器按实测拒绝。Hub SHA-256 为 `c9f7407ea3bf162108df583a8dd4b39804fc3151ac8aebd0ec04eb678dcfd942`。
+
+复现使用 `MANTIS_SCYLLADB_HTTP_HOTSPOT=1 MANTIS_CONTRACT_REPORT=/path/to/hotspot.json bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract`，核验使用 `bash scripts/verify-mantis-storage-contract.sh scylladb-capacity /path/to/hotspot.json`。本轮 Python 12 项验证器测试、Shell 与 Node 语法检查及六项 OpenSpec 严格校验通过。
+
+同一提交另以 `MANTIS_SCYLLADB_TEST_HOTSPOT=admission bash e2e/mantis/scylladb-team-atomicity.sh` 跑原生 CQL 诊断。每轮 80 笔均获确认、持久化，并核对原回执和唯一项目事件。共享队列的两轮提交头及保护 CAS 冲突均为零；独立队列模拟两个进程分别竞争。
+
+| 样本 | 原生写入 p95（ms） | 提交头 CAS / 冲突 | 保护 CAS / 冲突 | 节点插入尝试 | 可回收候选 | 水位 UTC |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 共享 A | 115.51 | 22 / 0 | 66 / 0 | 1992 | 1693 | 06:54:33.061 |
+| 独立 A | 249.99 | 25 / 5 | 94 / 13 | 2374 | 1926 | 06:54:44.516 |
+| 独立 B | 257.80 | 25 / 5 | 81 / 5 | 2259 | 1898 | 06:54:53.363 |
+| 共享 B | 116.95 | 21 / 0 | 63 / 0 | 1986 | 1687 | 06:55:02.433 |
+
+各轮可达节点均为 827。独立队列的条件节点批次分别有 13 次、6 次被拒。原生诊断与真实双 Hub HTTP 容量分开记录，跨物理主机拓扑和写入容量继续验收。

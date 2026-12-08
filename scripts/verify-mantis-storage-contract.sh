@@ -34,7 +34,7 @@ verify_report() {
   local profile="$1" report="$2" engine="$1" topology version_pattern directory extension target
   case "$profile" in
     mongodb-auth-quorum) engine=mongodb ;;
-    scylladb-team) engine=scylladb ;;
+    scylladb-team|scylladb-capacity) engine=scylladb ;;
   esac
   directory="$repo_root/mantis/hub/storage/$engine/migrations"
   extension=sql
@@ -58,7 +58,7 @@ verify_report() {
       ;;
     scylladb)
       topology=scylladb-single-node-two-process-one-host
-      if [[ "$profile" == scylladb-team ]]; then
+      if [[ "$profile" == scylladb-team || "$profile" == scylladb-capacity ]]; then
         topology=scylladb-three-rack-tls-rf3-two-process-one-host
       fi
       version_pattern='^2025\.1\.17(-[A-Za-z0-9.-]+)?$'
@@ -103,6 +103,17 @@ verify_report() {
         .write_data_center == "mantis_dc" and .development == false and
         .reported_members == 3 and .reported_racks == 3 and .replication_factor == 3 and
         .tls_verified == true and .schema_agreement == true and .keyspace_replication_verified == true);
+    def scylla_latency:
+      .p95_ms | type == "number" and . > 0 and . < 100;
+    def scylla_capacity:
+      .write_capacity |
+      .agents == 20 and .hub_processes == 2 and .expected == 80 and
+      .attempted == 80 and .acknowledged == 80 and .committed == 80 and .replayed == 80 and
+      .faults == {} and .gate_ms == 100 and .passed == true and scylla_latency and
+      (.by_hub | type == "array" and ([.[].hub] | sort) == [0, 1] and
+        all(.[]; .attempted == 40 and .acknowledged == 40 and scylla_latency)) and
+      (.coordinator_cas | .observed_nodes == 3 and
+        all(.operations, .reads, .writes; type == "number" and . >= 0 and floor == .) and .operations > 0 and .writes > 0);
     length == 1 and (.[0] |
       (.schema == 1) and (.storage.engine == $engine) and (.topology == $topology) and
       (.fixture | type == "string" and test("^[a-f0-9]{12}$")) and
@@ -111,7 +122,8 @@ verify_report() {
       ($source_sha == "" or (.ci.source_sha == $source_sha and .ci.run_id == $run_id)) and
       ($engine != "mongodb" or mongo_failover) and
       ($profile != "mongodb-auth-quorum" or mongo_auth_quorum) and
-      ($profile != "scylladb-team" or scylla_team) and
+      (($profile != "scylladb-team" and $profile != "scylladb-capacity") or scylla_team) and
+      ($profile != "scylladb-capacity" or scylla_capacity) and
       (.binary_sha256 | type == "string" and test("^[a-f0-9]{64}$")) and
       (.cases | type == "array") and
       (.passed == 7 and .passed == (.cases | length)) and (.failed == 0 and .skipped == 0) and

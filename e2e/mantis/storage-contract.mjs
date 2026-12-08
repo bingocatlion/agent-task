@@ -206,11 +206,15 @@ async function measureScyllaHotspot() {
     if (sample.fault) out.set(sample.fault, (out.get(sample.fault) ?? 0) + 1);
     return out;
   }, new Map());
-  const durations = samples.filter(({ id }) => id).map(({ elapsed }) => elapsed).sort((a, b) => a - b);
-  const p95 = durations[Math.ceil(durations.length * 0.95) - 1];
+  function writeLatency(rows) {
+    const durations = rows.filter(({ id }) => id).map(({ elapsed }) => elapsed).sort((a, b) => a - b);
+    const p95 = durations[Math.ceil(durations.length * 0.95) - 1];
+    return { attempted: rows.length, acknowledged: durations.length, p95_ms: p95 === undefined ? null : Number(p95.toFixed(2)) };
+  }
+  const byHub = endpoints.map((_, hub) => ({ hub, ...writeLatency(samples.filter(sample => sample.node === hub)) }));
   writeCapacity = {
-    agents, hub_processes: endpoints.length, expected: agents * writes, attempted: samples.length,
-    acknowledged: durations.length, p95_ms: p95 === undefined ? null : Number(p95.toFixed(2)), gate_ms: 100,
+    agents, hub_processes: endpoints.length, expected: agents * writes, ...writeLatency(samples),
+    by_hub: byHub, gate_ms: 100,
     faults: Object.fromEntries(counts), committed: 0, replayed: 0, passed: false,
   };
   if (before) writeCapacity.coordinator_cas = scyllaCoordinatorDeltas(before, afterWrites);
@@ -236,7 +240,11 @@ async function measureScyllaHotspot() {
   assert.equal(writeCapacity.replayed, board.length, 'every durable task must match its originating request');
   const after = await at(1)(`/projects/${project}/events?after=${events.next_cursor}`);
   assert.deepEqual(after, { items: [], next_cursor: events.next_cursor }, 'receipt replay advanced the project cursor');
-  writeCapacity.passed = durations.length === agents * writes && p95 < writeCapacity.gate_ms;
+  const withinGate = sample => sample.acknowledged === sample.attempted &&
+    sample.p95_ms !== null && sample.p95_ms < writeCapacity.gate_ms;
+  writeCapacity.passed = writeCapacity.attempted === writeCapacity.expected && withinGate(writeCapacity) &&
+    byHub.every(withinGate) && writeCapacity.committed === writeCapacity.expected && writeCapacity.replayed === writeCapacity.expected &&
+    writeCapacity.coordinator_cas?.observed_nodes === 3;
   if (!writeCapacity.passed) process.exitCode = 1;
 }
 

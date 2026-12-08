@@ -125,6 +125,39 @@ class StorageContractGateTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("Missing storage contract report for scylladb-team", result.stderr)
 
+    def test_scylladb_capacity_requires_both_hubs_and_durable_replay(self):
+        path = self.reports["scylladb-team"]
+        report = json.loads(path.read_text(encoding="utf-8"))
+        original_capacity = {
+            "agents": 20, "hub_processes": 2, "expected": 80, "attempted": 80,
+            "acknowledged": 80, "committed": 80, "replayed": 80,
+            "p95_ms": 97.4, "gate_ms": 100, "faults": {}, "passed": True,
+            "by_hub": [
+                {"hub": 0, "attempted": 40, "acknowledged": 40, "p95_ms": 98.1},
+                {"hub": 1, "attempted": 40, "acknowledged": 40, "p95_ms": 96.6},
+            ],
+            "coordinator_cas": {"observed_nodes": 3, "operations": 270, "reads": 90, "writes": 180},
+        }
+        for label, update, accepted in [
+            ("both pass", {}, True),
+            ("missing hotspot", None, False),
+            ("slow peer", {"by_hub": [
+                original_capacity["by_hub"][0],
+                {**original_capacity["by_hub"][1], "p95_ms": 100},
+            ]}, False),
+            ("missing hub", {"by_hub": original_capacity["by_hub"][:1]}, False),
+            ("lost replay", {"replayed": 79}, False),
+            ("incomplete CAS counters", {"coordinator_cas": {"observed_nodes": 2}}, False),
+            ("changed gate", {"gate_ms": 101}, False),
+        ]:
+            with self.subTest(label=label):
+                capacity = None if update is None else {**original_capacity, **update}
+                path.write_text(json.dumps({**report, "write_capacity": capacity}), encoding="utf-8")
+                result = self.verify("scylladb-capacity", path)
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                # Basic correctness evidence remains independent of the capacity verdict.
+                self.assertEqual(self.verify("scylladb-team", path).returncode, 0)
+
     def test_rejects_scylladb_team_labels_without_verified_topology(self):
         path = self.reports["scylladb-team"]
         original = json.loads(path.read_text(encoding="utf-8"))

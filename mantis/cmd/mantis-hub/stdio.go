@@ -1,16 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
+	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
 	"sync"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"mantis.local/mantis/hub"
 )
@@ -21,11 +26,32 @@ const (
 )
 
 type bearerTransport struct{ token string }
+type renewalResponseKey struct{}
 
 func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+t.token)
-	return http.DefaultTransport.RoundTrip(req)
+	response, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil || req.Context().Value(renewalResponseKey{}) == nil || response.StatusCode != http.StatusOK {
+		return response, err
+	}
+	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if mediaType != "application/json" {
+		return response, nil
+	}
+	// A read error handed to the MCP decoder would close the shared session.
+	// Surface an incomplete renewal response as a retryable transport error.
+	wireBody := response.Body
+	defer wireBody.Close()
+	body, err := io.ReadAll(wireBody)
+	if err != nil {
+		return nil, err
+	}
+	if !json.Valid(body) {
+		return nil, errors.New("invalid MCP renewal response")
+	}
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	return response, nil
 }
 
 type proxyLeases struct {
@@ -189,10 +215,39 @@ func stdioProxy(ctx context.Context, args []string) error {
 }
 
 func renewMCPLease(ctx context.Context, remote *mcp.ClientSession, lease hub.LeaseInput) error {
-	reply, err := remote.CallTool(ctx, &mcp.CallToolParams{Name: "heartbeat", Arguments: lease})
-	if err != nil {
-		return err
+	// Use one request ID per scheduled renewal. A lost acknowledgement can
+	// then be reconciled without advancing the same lease twice.
+	ctx = context.WithValue(ctx, renewalResponseKey{}, struct{}{})
+	params := &mcp.CallToolParams{Name: "heartbeat", Arguments: hub.HeartbeatInput{
+		LeaseInput: lease, RequestID: "stdio-heartbeat-" + rand.Text(),
+	}}
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		var reply *mcp.CallToolResult
+		reply, err = remote.CallTool(ctx, params)
+		if err == nil {
+			err = renewalToolError(reply)
+			var fault *hub.Fault
+			if !errors.As(err, &fault) || fault.Code != "COMMIT_UNKNOWN" {
+				return err
+			}
+		} else {
+			var protocolErr *jsonrpc.Error
+			if errors.As(err, &protocolErr) {
+				switch protocolErr.Code {
+				case jsonrpc.CodeParseError, jsonrpc.CodeInvalidRequest, jsonrpc.CodeMethodNotFound, jsonrpc.CodeInvalidParams:
+					return err
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
 	}
+	return err
+}
+
+func renewalToolError(reply *mcp.CallToolResult) error {
 	if !reply.IsError {
 		return nil
 	}

@@ -358,12 +358,13 @@ class PostgresCapacityGateTests(unittest.TestCase):
             "peer_board": board([390, 450, 460, 440, 490]),
         }
 
-    def verify(self, *reports):
+    def verify(self, *reports, functional_only=False):
         script = SCRIPT.with_name("verify-mantis-postgres-capacity.sh")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "capacity.json"
             path.write_text("\n".join(map(json.dumps, reports)), encoding="utf-8")
-            return subprocess.run(["bash", str(script), str(path)], capture_output=True, text=True, timeout=10)
+            args = ["--functional-only"] if functional_only else []
+            return subprocess.run(["bash", str(script), *args, str(path)], capture_output=True, text=True, timeout=10)
 
     def test_direct_capacity_checks_per_hub_and_committed_events(self):
         report = self.capacity_report()
@@ -402,6 +403,29 @@ class PostgresCapacityGateTests(unittest.TestCase):
         result = self.verify(report)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Both board p95 values must be below 500 ms", result.stderr)
+
+    def test_direct_functional_verdict_is_independent_of_latency_targets(self):
+        report = self.capacity_report()
+        report["writes"]["p95_ms"] = 539.7
+        report["writes"]["by_instance"][1]["p95_ms"] = 621.3
+        report["peer_board"]["samples"][-1] = 5077
+        report["peer_board"]["p95_ms"] = 5077
+        functional = self.verify(report, functional_only=True)
+        self.assertEqual(functional.returncode, 0, functional.stderr)
+        self.assertIn("Capacity verdict requires the default mode", functional.stdout)
+        self.assertNotEqual(self.verify(report).returncode, 0)
+
+        report["write_effects"]["project_events"]["snapshot_saved"] = 319
+        invalid = self.verify(report, functional_only=True)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("all committed task events", invalid.stderr)
+
+    def test_direct_functional_verdict_requires_latencies_to_be_measured(self):
+        report = self.capacity_report()
+        del report["writes"]["by_instance"][1]["p95_ms"]
+        result = self.verify(report, functional_only=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("write latency measurements are required", result.stderr)
 
 
 if __name__ == "__main__":

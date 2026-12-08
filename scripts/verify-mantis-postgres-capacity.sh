@@ -3,8 +3,13 @@
 set -euo pipefail
 shopt -s nullglob
 
-if [[ "$#" != 1 ]]; then
-  printf 'Usage: %s REPORT.json\n' "$0" >&2
+functional_only=false
+if [[ "${1:-}" == --functional-only ]]; then
+  functional_only=true
+  shift
+fi
+if [[ "$#" != 1 || "$1" == --* ]]; then
+  printf 'Usage: %s [--functional-only] REPORT.json\n' "$0" >&2
   exit 2
 fi
 
@@ -15,7 +20,7 @@ if [[ ${#migrations[@]} == 0 ]]; then
   exit 2
 fi
 
-jq -ers --argjson schema "${#migrations[@]}" '
+jq -ers --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" '
   def require($valid; $message): if $valid then empty else $message end;
   def sha256: type == "string" and test("^[a-f0-9]{64}$");
   def duration: type == "number" and isfinite and . > 0;
@@ -60,12 +65,18 @@ jq -ers --argjson schema "${#migrations[@]}" '
     require((.board | board_evidence) and (.peer_board | board_evidence);
       "Both Hub boards must include measured first renders, pagination and full search"),
     require(.thresholds_ms == {writeP95:100, boardP95:500}; "The fixture latency thresholds were changed"),
-    require(.writes | write_latency; "Combined write p95 must be below 100 ms"),
-    require(.writes.by_instance | type == "array" and length == 2 and all(.[]; write_latency);
-      "Both Hub write p95 values must be below 100 ms"),
-    require((.board | board_latency) and (.peer_board | board_latency); "Both board p95 values must be below 500 ms")
+    require((.writes.p95_ms | duration) and (.writes.by_instance | all(.[]; .p95_ms | duration));
+      "Combined and per-Hub write latency measurements are required"),
+    if $functional_only then empty else
+      require(.writes | write_latency; "Combined write p95 must be below 100 ms"),
+      require(.writes.by_instance | type == "array" and length == 2 and all(.[]; write_latency);
+        "Both Hub write p95 values must be below 100 ms"),
+      require((.board | board_latency) and (.peer_board | board_latency); "Both board p95 values must be below 500 ms")
+    end
   ] | if length == 0 then
-    "PostgreSQL direct-LAN capacity verified on both Hubs"
+    if $functional_only then
+      "PostgreSQL direct-LAN writes, events and boards verified on both Hubs. Capacity verdict requires the default mode."
+    else "PostgreSQL direct-LAN capacity verified on both Hubs" end
   else
     map("PostgreSQL capacity: " + .) | join("\n") + "\n" | halt_error(1)
   end end

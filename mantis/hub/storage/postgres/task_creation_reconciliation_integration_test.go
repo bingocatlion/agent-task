@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -24,6 +23,9 @@ func verifyPostgresTaskCreationReadback(t *testing.T, writer, peer *Schema) {
 	if err := writer.BootstrapRuntimeOwner(t.Context(), taskCreationTenant, taskCreationOwner); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("authorized project snapshot batches reads", func(t *testing.T) {
+		verifyPostgresProjectSnapshotBatch(t, writer)
+	})
 	t.Run("board panels read the committed version during a project write", func(t *testing.T) {
 		verifyPostgresBoardPanelsReadUnderWriter(t, writer, peer)
 	})
@@ -473,26 +475,9 @@ func postgresTaskCreationInput(t *testing.T, key storage.ProjectKey, credential,
 	return in
 }
 
-func TestPostgresProjectSnapshotBatchesReadsAfterAuthorization(t *testing.T) {
+func verifyPostgresProjectSnapshotBatch(t *testing.T, writer *Schema) {
+	t.Helper()
 	ctx := t.Context()
-	dsn := os.Getenv("MANTIS_POSTGRES_LEASE_TEST_DSN")
-	writer, err := Open(ctx, dsn, Options{InstanceID: "snapshot-fixture-writer"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Close()
-	var empty, tls bool
-	err = writer.pool.QueryRow(ctx, `SELECT to_regnamespace('mantis') IS NULL,
-		(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()) WHERE current_database() LIKE 'mantis_test_%'`).Scan(&empty, &tls)
-	if err != nil || !empty || !tls {
-		t.Fatalf("expected a fresh PostgreSQL TLS fixture: %v", err)
-	}
-	if _, err := writer.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.BootstrapRuntimeOwner(ctx, taskCreationTenant, taskCreationOwner); err != nil {
-		t.Fatal(err)
-	}
 	key := postgresTaskCreationProject(t, writer, "snapshot-batch")
 	in := postgresTaskCreationInput(t, key, taskCreationOwner, "snapshot-read",
 		storage.RuntimeTaskDraft{Ref: "task", Title: "Ready for work", DependsRefs: []string{"before"}},

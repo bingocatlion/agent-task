@@ -103,7 +103,7 @@ async function withHubRuntime(runtimeEnv, scenario, driverArgs = ['-driver', 'po
       assert.equal(response.status, status, path);
       return response.json();
     };
-    await scenario(request, `http://${address}`);
+    return await scenario(request, `http://${address}`);
   } finally {
     runtime.stdin.end();
     const timeout = setTimeout(() => runtime.kill(), 5000);

@@ -123,7 +123,7 @@ export async function verifyReturnActivation({ base, binary, exec, env, sqliteKe
     const checkout = join(base, 'sealed-checkout');
     await exec('git', ['init', '-q', '--template=', checkout], { timeout: 5000 });
     await exec('git', ['-C', checkout, 'remote', 'add', 'origin', repositoryRemote], { timeout: 5000 });
-    await withHubRuntime(sqliteEnv, async (sqlite, address) => {
+    const { abandoned, previous, successor } = await withHubRuntime(sqliteEnv, async sqlite => {
       const tokens = [agent.token, peer.token];
       const claims = await Promise.all(tokens.map((token, i) =>
         sqlite('/tasks/next', { project, change, request_id: 'activation-claim-' + i }, token)));
@@ -133,19 +133,25 @@ export async function verifyReturnActivation({ base, binary, exec, env, sqliteKe
       assert.equal(lease.id, task.id);
       const abandoned = { ...taskRef, claim_token: lease.claim_token, lease_generation: lease.lease_generation };
       await sqlite('/tasks/snapshot', { ...abandoned, snapshot: { next_step: 'Continue from the saved checkpoint' } }, tokens[index]);
-      const other = tokens[1 - index];
+      const successor = tokens[1 - index];
       const deadline = Date.now() + 6000;
-      while ((await sqlite(taskPath, undefined, other)).status !== 'todo') {
+      while ((await sqlite(taskPath, undefined, successor)).status !== 'todo') {
         assert.ok(Date.now() < deadline, 'the abandoned SQLite lease did not expire');
         await setTimeout(40);
       }
-      const continued = await sqlite('/tasks/claim', { ...taskRef, request_id: 'leased-after-expiry' }, other);
-      assert.ok(continued.lease_generation > lease.lease_generation);
-      assert.equal((await sqlite(taskPath, undefined, other)).snapshot.next_step, 'Continue from the saved checkpoint');
+      return { abandoned, previous: tokens[index], successor };
+    }, ['-driver', 'sqlite', '-db', destination, '-lease', '1600ms', '-reap-interval', '50ms']);
+    // The shortened duration belongs to the abandoned lease. Reopen the
+    // installed authority with its production duration for the rest of the workflow.
+    await withHubRuntime(sqliteEnv, async (sqlite, address) => {
+      const continued = await sqlite('/tasks/claim', { ...taskRef, request_id: 'leased-after-expiry' }, successor);
+      assert.ok(continued.lease_generation > abandoned.lease_generation);
+      assert.ok(Date.parse(continued.lease_until) - Date.now() > 1600, 'the successor must use the normal lease duration');
+      assert.equal((await sqlite(taskPath, undefined, successor)).snapshot.next_step, 'Continue from the saved checkpoint');
       assert.equal((await sqlite('/tasks/handoff', { ...abandoned, to_status: 'review', request_id: 'stale-holder', note: 'Expired holder' },
-        tokens[index], 409)).code, 'LEASE_LOST');
+        previous, 409)).code, 'LEASE_LOST');
       const submitted = await sqlite('/tasks/handoff', { ...taskRef, claim_token: continued.claim_token,
-        lease_generation: continued.lease_generation, to_status: 'review', request_id: 'activation-review', note: 'Reviewed checkpoint and finished' }, other);
+        lease_generation: continued.lease_generation, to_status: 'review', request_id: 'activation-review', note: 'Reviewed checkpoint and finished' }, successor);
       await sqlite('/tasks/review', { ...taskRef, verdict: 'approve', expected_submission_revision: submitted.task.submission_revision,
         review_request_id: 'approve-after-return' }, reviewer.token);
       const pending = await sqlite(`/projects/${project}/changes/${change}/pending`);
@@ -159,7 +165,7 @@ export async function verifyReturnActivation({ base, binary, exec, env, sqliteKe
       assert.deepEqual(sync, { written: 1, acknowledged: 1 });
       assert.equal(await readFile(checklist, 'utf8'), '- [x] ' + title + '\n');
       assert.deepEqual(await sqlite(`/projects/${project}/changes/${change}/pending`), []);
-    }, ['-driver', 'sqlite', '-db', destination, '-lease', '1600ms', '-reap-interval', '50ms']);
+    }, ['-driver', 'sqlite', '-db', destination]);
     assert.deepEqual(await call(transfer('activate-return')), activation);
     assert.deepEqual(await pgStatus(), sealed);
     assert.equal((await request(taskPath, undefined, agent.token)).status, 'todo');

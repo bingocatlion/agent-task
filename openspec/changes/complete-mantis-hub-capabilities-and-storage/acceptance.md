@@ -9218,3 +9218,21 @@ PostgreSQL TLS 租约、交接及回执竞态套件通过。Mantis Go 全量测�
 同一台 Mac 上用两个 Hub 实例、低权限数据库角色、TLS、SQL 058 和 `synchronous_commit=on` 各跑一轮。两轮均完成一万项任务的看板与 1,280 笔写入。逐一对账 320 项任务的领取、检查点和提交审核事件。续租 p95 为 49.1 → 46.5 ms，混合写入 p95 为 71.6 → 59.4 ms，首屏 p95 均为 99 ms。候选 Hub SHA-256 为 `e25496e5f4dced01553e86b25654fa4b339934fc2ae231f058981a14ab5ac976`。第二台机器地址变更，跨机容量留在 5.5 和 8.6。
 
 PostgreSQL TLS 真库领取、租约交接与回执的竞态测试、Mantis Go 全量测试、构建、vet、变更 lint 及六项 OpenSpec 严格校验通过。
+
+
+## SQL 060 macOS 安装与 PostgreSQL 验收夹具复验
+
+2026-12-08（北京时间）。从 `6f659344baf640b8e0328ab0f695a11fcffc4765` 构建 macOS arm64 Tauri Release，校验本机 ad hoc 签名，挂载只读 DMG 后复制到带空格的隔离安装目录，卸载映像后启动实际应用。空库首启自动建立并审计全部 60 条迁移。从 SQL 009 升级保留 9 条原迁移历史，旧 Owner 凭证迁至 Keychain。重启保留原任务和账本，原生 WebView 认证后选中已迁移项目。包内工具拒绝摘要不符的旧账本。DMG SHA-256 为 `31278ce6d505ad5eaa0d93d6ccd19857772705da4c143bbc551fe0eec8a18dc8`。产物用于本地验收，Apple 公证及正式发布继续由 8.6 跟踪。
+
+
+同一源码另构建三个独立 Hub 包。macOS 使用原生进程。两个 Linux 夹具以非 root 身份运行，根文件系统只读且关闭外网。三款都通过独立启动、SQL 009 升级、重启、管理台资源及匿名拒绝检查。全部保留原 9 条迁移与 2 条任务。篡改旧账本摘要时，包内 `db-status`、`init`、`serve` 均拒绝执行。
+
+| 包运行环境 | 压缩包 SHA-256 |
+| --- | --- |
+| macOS arm64 原生 | `75d1ee7b9c1366e070fdeebe39627a79174255d5435ed9bf9259042182a94149` |
+| Linux arm64 隔离环境 | `94c63260e47617c7638f24b458ee0ed41827febeb6869b051087371c8d30022e` |
+| Linux amd64 仿真隔离环境 | `e0b02059d39ab51118d035442b3cbb76c427a3dacd7bf019bb1e826205553f14` |
+
+托管平台运行 `48010254843` 的 PostgreSQL Go 作业因看板用例要求重复使用的数据库为空而失败。该用例并入已迁移的租约真库套件，继续用独立项目核对批量读取、只读授权和撤权。CLI 作业在回迁演练中记录二次租约回收，随后接力 Agent 的交接返回 HTTP 409。修正后只有放弃的第一份租约使用 1.6 秒，过期回收后重启原 SQLite 目标，以正常租约继续执行并检查期限。原 Agent 的旧代次仍返回 `LEASE_LOST`。
+
+本地 PostgreSQL 16.15 TLS 的 `bash e2e/mantis/postgres-schema.sh --go-only` 和 `--cli-only` 均通过。回迁接写复验包含真实过期、接手检查点、审核、`tasks.md` 回写、备份以及恢复到原见证路径。 [托管失败记录](https://github.com/bingocatlion/agent-task/actions/runs/48010254843)

@@ -301,7 +301,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	if err := store.SaveNotificationBot(bot, ""); err != nil {
 		t.Fatal(err)
 	}
-	var requests atomic.Int32
+	var requests, recoveryReads atomic.Int32
 	var eventCursor atomic.Int64
 	firstCommitted := make(chan struct{})
 	releaseFirstReceipt := make(chan struct{})
@@ -320,6 +320,8 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 			eventCursor.Store(notice.Cursor)
 			r.Body = io.NopCloser(bytes.NewReader(data))
 			submitted = requests.Add(1)
+		} else if r.Method == http.MethodGet {
+			recoveryReads.Add(1)
 		}
 		capture := httptest.NewRecorder()
 		handler := peerHandler
@@ -341,6 +343,13 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 		if submitted == 2 && capture.Code == http.StatusOK {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]string{"id": strings.Repeat("0", 64), "status": "pending"})
+			return
+		}
+		if submitted == 3 && capture.Code == http.StatusOK {
+			// The delivery exists, but the relay receives an unknown outcome.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "COMMIT_UNKNOWN"})
 			return
 		}
 		for key, values := range capture.Header() {
@@ -387,8 +396,8 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	}
 
 	// then
-	if requests.Load() != 3 {
-		t.Fatalf("expected two replays and no request after checkpoint, got %d", requests.Load())
+	if requests.Load() != 3 || recoveryReads.Load() != 1 {
+		t.Fatalf("expected one read-only reconciliation and no request after checkpoint, got %d posts and %d gets", requests.Load(), recoveryReads.Load())
 	}
 	var sentText string
 	channel := &stubPushChannel{stubChannel: stubChannel{botinteraction.ChannelDingTalk},

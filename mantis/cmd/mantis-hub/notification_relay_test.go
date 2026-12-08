@@ -262,3 +262,81 @@ func TestNotificationRelay_RejectsTheWholeInvalidPageBeforeEnqueue(t *testing.T)
 		})
 	}
 }
+
+func TestNotificationRelay_ReconcilesUnknownCommitBeforeAdvancing(t *testing.T) {
+	const after = int64(4)
+	event := hub.Event{Cursor: 5, Kind: "task_handoff", Status: "review"}
+	binding := hubNoticeBinding{Source: "fixture", Project: "demo", PlatformProject: "platform", Bot: "bot"}
+	const deliveryKey = "hub_event\x00platform\x00bot\x00fixture\x00demo\x005"
+	id := fmt.Sprintf("%x", sha256.Sum256([]byte(deliveryKey)))
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(hub.EventPage{Items: []hub.Event{event}, Next: event.Cursor})
+	}))
+	t.Cleanup(source.Close)
+
+	for _, fixture := range []struct {
+		name         string
+		postStatus   int
+		postCode     string
+		lookupStatus int
+		receiptID    string
+		eventType    string
+		wantCursor   int64
+	}{
+		{"original receipt", 503, "COMMIT_UNKNOWN", 200, id, "hub_review_requested", event.Cursor},
+		{"receipt absent", 503, "COMMIT_UNKNOWN", 404, "", "", after},
+		{"different delivery", 503, "COMMIT_UNKNOWN", 200, strings.Repeat("0", 64), "hub_review_requested", after},
+		{"different event type", 503, "COMMIT_UNKNOWN", 200, id, "hub_lease_expired", after},
+		{"server unavailable", 503, "", 0, "", "", after},
+		{"forbidden", 403, "", 0, "", "", after},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			var posts, lookups atomic.Int32
+			platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/notification-bots/bot/hub-events" || r.URL.Query().Get("projectId") != "platform" {
+					t.Errorf("unexpected destination: %s", r.URL)
+				}
+				switch r.Method {
+				case http.MethodPost:
+					posts.Add(1)
+					var input hubNoticePayload
+					if err := json.NewDecoder(r.Body).Decode(&input); err != nil ||
+						input != (hubNoticePayload{Source: "fixture", Project: "demo", Cursor: 5, Kind: "task_handoff", Status: "review"}) {
+						t.Errorf("wrong submission: %+v (%v)", input, err)
+					}
+					w.WriteHeader(fixture.postStatus)
+					_ = json.NewEncoder(w).Encode(map[string]string{"code": fixture.postCode})
+				case http.MethodGet:
+					lookups.Add(1)
+					query := r.URL.Query()
+					if query.Get("source") != "fixture" || query.Get("hubProject") != "demo" || query.Get("cursor") != "5" {
+						t.Errorf("wrong receipt coordinates: %s", r.URL)
+					}
+					if fixture.lookupStatus == 0 {
+						t.Error("unexpected receipt lookup")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					w.WriteHeader(fixture.lookupStatus)
+					_ = json.NewEncoder(w).Encode(hubNoticeReceipt{ID: fixture.receiptID, Status: "pending", EventType: fixture.eventType})
+				default:
+					t.Errorf("unexpected HTTP method: %s", r.Method)
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				}
+			}))
+			t.Cleanup(platform.Close)
+
+			cursor, err := relayHubNotificationPage(t.Context(), apiClient{base: source.URL}, apiClient{base: platform.URL}, binding, after)
+			if cursor != fixture.wantCursor || (err == nil) != (fixture.wantCursor == event.Cursor) {
+				t.Fatalf("cursor=%d, error=%v, want cursor=%d", cursor, err, fixture.wantCursor)
+			}
+			wantLookups := int32(0)
+			if fixture.lookupStatus != 0 {
+				wantLookups = 1
+			}
+			if posts.Load() != 1 || lookups.Load() != wantLookups {
+				t.Fatalf("requests = %d POST, %d GET; want 1 POST, %d GET", posts.Load(), lookups.Load(), wantLookups)
+			}
+		})
+	}
+}

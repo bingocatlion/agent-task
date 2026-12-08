@@ -35,6 +35,11 @@ func (b hubNoticeBinding) platformPath() string {
 	return "/api/notification-bots/" + url.PathEscape(b.Bot) + "/hub-events?projectId=" + url.QueryEscape(b.PlatformProject)
 }
 
+func (b hubNoticeBinding) receiptPath(cursor int64) string {
+	params := url.Values{"source": {b.Source}, "hubProject": {b.Project}, "cursor": {strconv.FormatInt(cursor, 10)}}
+	return b.platformPath() + "&" + params.Encode()
+}
+
 type hubNoticeCheckpoint struct {
 	Binding hubNoticeBinding `json:"binding"`
 	Cursor  int64            `json:"cursor"`
@@ -49,8 +54,9 @@ type hubNoticePayload struct {
 }
 
 type hubNoticeReceipt struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
+	ID        string `json:"id"`
+	Status    string `json:"status"`
+	EventType string `json:"eventType"`
 }
 
 func (b hubNoticeBinding) checkReceipt(cursor int64, receipt hubNoticeReceipt) error {
@@ -97,9 +103,8 @@ func notificationRelayCommand(ctx context.Context, args []string) (err error) {
 		if err != nil || cursor <= 0 {
 			return errors.New("-receipt-cursor must be a positive integer")
 		}
-		params := url.Values{"source": {binding.Source}, "hubProject": {binding.Project}, "cursor": {strconv.FormatInt(cursor, 10)}}
 		var receipt json.RawMessage
-		if err := callLoopForge(ctx, botClient, http.MethodGet, binding.platformPath()+"&"+params.Encode(), nil, http.StatusOK, &receipt); err != nil {
+		if err := callLoopForge(ctx, botClient, http.MethodGet, binding.receiptPath(cursor), nil, http.StatusOK, &receipt); err != nil {
 			return fmt.Errorf("event %d notification receipt: %w", cursor, err)
 		}
 		var coordinates hubNoticeReceipt
@@ -190,23 +195,47 @@ func relayHubNotificationPage(ctx context.Context, hubClient, platform apiClient
 		return after, errors.New("Hub returned an inconsistent event page")
 	}
 	// Validate the whole page before accepting any external side effect.
-	target := binding.platformPath()
 	for _, event := range page.Items {
+		var eventType string
 		switch {
-		case event.Kind == "task_handoff" && event.Status == "review",
-			event.Kind == "lease_expired" && (event.Status == "todo" || event.Status == "blocked"),
-			event.Kind == "registration_pending" && event.Status == "pending":
-			var receipt hubNoticeReceipt
-			input := hubNoticePayload{Source: binding.Source, Project: binding.Project, Cursor: event.Cursor, Kind: event.Kind, Status: event.Status}
-			if err := callLoopForge(ctx, platform, http.MethodPost, target, input, http.StatusOK, &receipt); err != nil {
-				return after, fmt.Errorf("event %d notification receipt: %w", event.Cursor, err)
-			}
-			if err := binding.checkReceipt(event.Cursor, receipt); err != nil {
-				return after, err
-			}
+		case event.Kind == "task_handoff" && event.Status == "review":
+			eventType = "hub_review_requested"
+		case event.Kind == "lease_expired" && event.Status == "todo":
+			eventType = "hub_lease_expired"
+		case event.Kind == "lease_expired" && event.Status == "blocked":
+			eventType = "hub_lease_blocked"
+		case event.Kind == "registration_pending" && event.Status == "pending":
+			eventType = "hub_registration_pending"
+		default:
+			continue
+		}
+		if err := relayHubNotification(ctx, platform, binding, event, eventType); err != nil {
+			return after, fmt.Errorf("event %d notification receipt: %w", event.Cursor, err)
 		}
 	}
 	return cursor, nil
+}
+
+func relayHubNotification(ctx context.Context, platform apiClient, binding hubNoticeBinding, event hub.Event, eventType string) error {
+	input := hubNoticePayload{Source: binding.Source, Project: binding.Project, Cursor: event.Cursor, Kind: event.Kind, Status: event.Status}
+	var receipt hubNoticeReceipt
+	err := callLoopForge(ctx, platform, http.MethodPost, binding.platformPath(), input, http.StatusOK, &receipt)
+	if err == nil {
+		return binding.checkReceipt(event.Cursor, receipt)
+	}
+
+	var response *loopForgeHTTPError
+	if ctx.Err() != nil || !errors.As(err, &response) || response.status != http.StatusServiceUnavailable || response.code != "COMMIT_UNKNOWN" {
+		return err
+	}
+	// Look up the committed delivery without sending the event again.
+	if lookupErr := callLoopForge(ctx, platform, http.MethodGet, binding.receiptPath(event.Cursor), nil, http.StatusOK, &receipt); lookupErr != nil {
+		return fmt.Errorf("submission could not be confirmed: %w", errors.Join(err, lookupErr))
+	}
+	if receipt.EventType != eventType {
+		return fmt.Errorf("notification receipt type does not match event %d", event.Cursor)
+	}
+	return binding.checkReceipt(event.Cursor, receipt)
 }
 
 func saveHubNoticeCheckpoint(root *os.Root, name string, checkpoint hubNoticeCheckpoint) error {

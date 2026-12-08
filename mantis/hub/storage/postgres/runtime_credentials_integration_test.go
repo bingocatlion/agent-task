@@ -261,6 +261,47 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		}
 	})
 
+	t.Run("rule input batch resolves the task repository and keeps its scope", func(t *testing.T) {
+		primary := linkPostgresGraphFixture(t, a, key, owner, "rules-repo-primary")
+		other := linkPostgresGraphFixture(t, a, key, owner, "rules-repo-other")
+		observePostgresGraphFixture(t, a, primary, owner, postgresGraphObservation(0, "main", "a", "observe-rule-source"))
+		if _, err := db.Exec(ctx, `INSERT INTO mantis.plan_sources(tenant_id,project_id,change_key,repository_id,source_sha256)
+			VALUES ($1,$2,'credentials',$3,$4)`, key.Tenant, key.Project, primary.RepositoryID, credentialDigest("rule-source")); err != nil {
+			t.Fatal(err)
+		}
+		zero := 0
+		for _, ref := range []storage.RuntimeRepositoryRef{primary, other} {
+			if _, err := a.WriteRuntimeRuleOverride(ctx, key, owner, storage.RuleOverrideInput{
+				Project: key.Project, RepositoryID: ref.RepositoryID, LogicalPath: "repo-policy.md",
+				Target: "all", Body: ref.RepositoryID, ExpectedVersion: &zero,
+			}, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const task = "revocation-race-task"
+		inferred, err := traced.ReadRuntimeRuleRendering(ctx, key, bearer, "", task, "codex")
+		if err != nil || inferred.DefaultBranch != "main" {
+			t.Fatalf("could not infer the repository and its default branch: %v", err)
+		}
+		explicit, err := traced.ReadRuntimeRuleRendering(ctx, key, bearer, primary.RepositoryID, task, "codex")
+		if err != nil || !reflect.DeepEqual(explicit, inferred) {
+			t.Fatalf("explicit repository changed the task rule inputs: %v", err)
+		}
+		primaryOnly := false
+		for _, block := range inferred.Blocks {
+			primaryOnly = primaryOnly || block.File.Body == primary.RepositoryID
+			if block.File.Body == other.RepositoryID {
+				t.Fatal("rule inputs included an unrelated repository")
+			}
+		}
+		if !primaryOnly {
+			t.Fatal("rule inputs did not contain the task repository override")
+		}
+		_, err = traced.ReadRuntimeRuleRendering(ctx, key, bearer, other.RepositoryID, task, "codex")
+		assertPostgresReviewFault(t, err, "VALIDATION")
+		_, err = traced.ReadRuntimeRuleRendering(ctx, key, bearer, "", "missing-rule-task", "codex")
+		assertPostgresReviewFault(t, err, "NOT_FOUND")
+	})
 	t.Run("rule rendering checks expiry after waiting for the project", func(t *testing.T) {
 		// given
 		var expires time.Time

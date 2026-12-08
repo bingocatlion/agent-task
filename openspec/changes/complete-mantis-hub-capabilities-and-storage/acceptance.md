@@ -8619,6 +8619,12 @@ MongoDB 实际停止主节点并完成重选。完整 `bash e2e/mantis/postgres-
 
 完整真库对账套件通过 143 个子项。强制终止副本集主节点并完成重选后，双 Hub 存储合同 7 项通过、0 失败、0 跳过。Hub SHA-256 为 `1729b58abafb5e455e235f7a78fe93cb7187ba541393a5b80906b5b8f1865186`。设置 `MANTIS_MONGO_RECONCILIATION_ONLY=1` 运行 `e2e/mantis/mongodb-tls-fault.mjs` 可复验。
 
+## MongoDB Runner 出站回执多数派快照
+
+2026-12-08（北京时间）。自动预留、出站认领与出站释放的原写事务仍采用多数派提交。应答丢失后，这三个操作通过事务外的 `snapshot` 读取已由多数派提交的记录。在认领恢复中，同一时间点还用于核对凭证、授权、项目时钟和任务占用。原结果暂不可见时，按约 10 ms 间隔重新读取新快照，总预算为 250 ms 并受原请求截止时间约束。无法确认原写入时保留 `COMMIT_UNKNOWN`。驱动回归核对 `snapshot`、快照时间刷新及恢复期间没有重写原请求。[MongoDB 快照读说明](https://www.mongodb.com/docs/v8.0/reference/read-concern-snapshot/)
+
+同机三成员 TLS 真库的两个独立连接池验证了原项目写锁下的认领恢复、提交前拒绝、已提交释放和迟到释放。自动预留恢复同一派发，接手者的出站凭证仍有效。实际切主后，真实 Runner 的成功、应答丢失、失败、取消、撤权、创建前封存和自动派发七个场景通过，存储合同 7 项通过、0 失败、0 跳过。Go 模块测试、构建、vet、MongoDB 存储包竞态测试、带真库标签的变更行 lint 与六项 OpenSpec 严格校验通过。Hub SHA-256 为 `05dad90b937467dfc66cbe83d74a085149eb9b791b5563e381b625caac9f812d`。
+
 ## MongoDB 项目写锁下的清单回执
 
 2026-12-07（北京时间）。MongoDB 8.0.32、BSON 030、同机三成员 TLS。夹具导入 OpenSpec 清单，完成任务送审和批准，依次登记回写冲突与确认。两个写入均模拟丢失提交应答，再由另一连接保持租户写入记录和项目写锁。基线中，两次相同输入的重试均在一秒预算内返回 `STORAGE_UNAVAILABLE`。

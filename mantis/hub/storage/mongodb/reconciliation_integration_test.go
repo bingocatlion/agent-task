@@ -688,7 +688,7 @@ func verifyAutomaticRunnerReservationReconciliation(t *testing.T, writer, peer *
 	if err != nil || !reflect.DeepEqual(rolledBack, before) {
 		t.Fatalf("a rejected automatic reservation modified the project: %+v (%v)", rolledBack, err)
 	}
-	monitored, verifySnapshot := monitorRunnerReceiptRecovery(t, writer, "automatic reservation", func() {})
+	monitored, verifySnapshot := monitorRunnerReceiptRecovery(t, writer, "automatic reservation", true, func() {})
 	recovered, err := monitored.ReserveAutomaticRunnerDispatch(ctx, jobs[0])
 	verifySnapshot()
 	if err != nil || recovered.RequestID == "" || recovered.ProjectKey != project {
@@ -759,7 +759,7 @@ func verifyRunnerTerminalReconciliation(t *testing.T, writer, peer *Store) {
 	}
 
 	// when the server commits but returns a write concern error
-	monitored, verifySnapshot := monitorRunnerReceiptRecovery(t, writer, "terminal observation", func() {})
+	monitored, verifySnapshot := monitorRunnerReceiptRecovery(t, writer, "terminal observation", false, func() {})
 	settled, err := monitored.ObserveRunnerDispatch(ctx, ref, work.ClaimID, observe)
 	verifySnapshot()
 	if err != nil || settled.RunID != observe.RunID || settled.Status != observe.Status || settled.Key != reserved.Key {
@@ -820,7 +820,7 @@ func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platfor
 		t.Fatal("rejected commit returned an unconfirmed outbox claim")
 	}
 	var unlockProject func()
-	monitored, checkCommit := monitorRunnerReceiptRecovery(t, writer, "outbox claim", func() {
+	monitored, checkCommit := monitorRunnerReceiptRecovery(t, writer, "outbox claim", true, func() {
 		unlockProject = lockMongoReceiptMutation(t, peer, func(tx context.Context) error {
 			_, err := peer.loadLeaseProject(tx, ref.ProjectKey, false)
 			return err
@@ -845,7 +845,7 @@ func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platfor
 	err = writer.ReleaseRunnerDispatch(ctx, ref, work.ClaimID)
 	stop()
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
-	monitored, checkCommit = monitorRunnerReceiptRecovery(t, writer, "outbox release", func() {})
+	monitored, checkCommit = monitorRunnerReceiptRecovery(t, writer, "outbox release", true, func() {})
 	err = monitored.ReleaseRunnerDispatch(ctx, ref, work.ClaimID)
 	checkCommit()
 	if err != nil {
@@ -869,19 +869,33 @@ func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platfor
 	return replacement
 }
 
-func monitorRunnerReceiptRecovery(t *testing.T, store *Store, operation string, afterCommit func()) (*Store, func()) {
+func monitorRunnerReceiptRecovery(t *testing.T, store *Store, operation string, majority bool, afterCommit func()) (*Store, func()) {
 	t.Helper()
 	commits := 0
+	reads := 0
 	store, stop := monitorCommitReplyLoss(t, store, 0, func(_ context.Context, command *event.CommandStartedEvent) {
 		if command.CommandName == "commitTransaction" {
 			commits++
+			return
 		}
+		if !majority || commits == 0 || command.CommandName == "abortTransaction" || command.CommandName == "endSessions" {
+			return
+		}
+		level, _ := command.Command.Lookup("readConcern", "level").StringValueOK()
+		if command.CommandName != "find" || level != "snapshot" || command.Command.Lookup("autocommit").Type != 0 {
+			t.Errorf("%s recovery must use a majority-committed snapshot, got %s", operation, command.CommandName)
+			return
+		}
+		reads++
 	}, afterCommit)
 	return store, func() {
 		t.Helper()
 		stop()
 		if commits != 1 {
 			t.Errorf("%s recovery must only commit the original write, got %d commit commands", operation, commits)
+		}
+		if majority && reads == 0 {
+			t.Errorf("%s recovery did not read a majority-committed snapshot", operation)
 		}
 	}
 }

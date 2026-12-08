@@ -150,18 +150,22 @@ func (s *Store) ReserveAutomaticRunnerDispatch(ctx context.Context, job storage.
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return out, err
 	}
-	confirmed, readErr := runReceiptSnapshot(ctx, s.db.Client(), func(tx context.Context) (bool, error) {
-		row, err := s.readRunnerDispatch(tx, runnerRefID(ref))
-		if err != nil {
-			return false, err
+	confirmed, found := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (storage.RunnerDispatchRef, bool, error) {
+		row, err := s.readRunnerDispatch(snapshot, runnerRefID(ref))
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return empty, false, nil
 		}
-		return row.Value.Automatic && row.Agent == job.AgentID && row.AutoPolicyVersion == job.PolicyVersion &&
-			row.Fingerprint == digestCredential(ref.RequestID) && row.Value.Target != nil && *row.Value.Target == job.Target, nil
+		if err != nil {
+			return empty, false, err
+		}
+		matches := row.Value.Automatic && row.Agent == job.AgentID && row.AutoPolicyVersion == job.PolicyVersion &&
+			row.Fingerprint == digestCredential(ref.RequestID) && row.Value.Target != nil && *row.Value.Target == job.Target
+		return ref, matches, nil
 	})
-	if readErr != nil || !confirmed {
+	if !found {
 		return empty, uncertain
 	}
-	return ref, nil
+	return confirmed, nil
 }
 
 func (s *Store) hasPendingAutomaticRunnerDispatch(ctx context.Context, project projectID) (bool, error) {

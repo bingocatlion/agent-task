@@ -130,6 +130,53 @@ func replaceDocument[T any](t *testing.T, command bson.Raw) T {
 	return result
 }
 
+func TestMongoRunnerOutboxRelease_ConfirmsMajoritySnapshot_WhenCommitReplyIsLost(t *testing.T) {
+	// given
+	ref := storage.RunnerDispatchRef{ProjectKey: claimProject, RequestID: "release-request"}
+	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the commit reply"},
+		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
+	store, commands := mockTaskStore(t, mongoWriteAccepted(), unknown, mongoWriteAccepted(), findTasksReply(runnerDispatchCollection), mongoWriteAccepted())
+
+	// when
+	err := store.ReleaseRunnerDispatch(t.Context(), ref, "outbox_previous_worker")
+
+	// then
+	if err != nil || len(*commands) < 4 {
+		t.Fatalf("committed release did not recover: %v", err)
+	}
+	read := (*commands)[3]
+	if read.CommandName != "find" || read.Command.Lookup("readConcern", "level").StringValue() != "snapshot" ||
+		read.Command.Lookup("autocommit").Type != 0 {
+		t.Fatalf("release recovery used a transactional snapshot instead of a majority-committed read: %s", read.CommandName)
+	}
+	if len(*commands) != 4 {
+		t.Fatalf("release recovery issued commands after its snapshot read: %d", len(*commands))
+	}
+}
+
+func TestMongoRunnerOutboxRelease_RechecksSnapshot_WhenMajorityVisibilityLags(t *testing.T) {
+	// given
+	ref := storage.RunnerDispatchRef{ProjectKey: claimProject, RequestID: "release-request"}
+	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the commit reply"},
+		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
+	stale := findTasksReply(runnerDispatchCollection, bson.M{"work": bson.M{"claim_digest": "still-visible"}})
+	stale[1].Value = append(stale[1].Value.(bson.D), bson.E{Key: "atClusterTime", Value: bson.Timestamp{T: 123, I: 4}})
+	store, commands := mockTaskStore(t, mongoWriteAccepted(), unknown, mongoWriteAccepted(),
+		stale, findTasksReply(runnerDispatchCollection))
+
+	// when
+	err := store.ReleaseRunnerDispatch(t.Context(), ref, "outbox_previous_worker")
+
+	// then
+	if err != nil {
+		t.Fatalf("release was not confirmed after the majority snapshot advanced: %v", err)
+	}
+	if len(*commands) != 5 || (*commands)[3].CommandName != "find" || (*commands)[4].CommandName != "find" ||
+		(*commands)[4].Command.Lookup("readConcern", "atClusterTime").Type != 0 {
+		t.Fatal("release retry must read a fresh snapshot without issuing another write")
+	}
+}
+
 func TestMongoRunnerOutboxRejectsOldWorkerAndKeepsUnresolvedOccupation(t *testing.T) {
 	ref, row, _, task := runnerExecutionFixture()
 	ok := mongoWriteAccepted()

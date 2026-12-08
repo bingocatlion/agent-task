@@ -14,8 +14,10 @@ import (
 )
 
 const (
-	runnerOutboxLease = 15 * time.Second
-	runnerOutboxPage  = 64
+	runnerOutboxLease        = 15 * time.Second
+	runnerOutboxPage         = 64
+	runnerCommitReadBudget   = 250 * time.Millisecond
+	runnerCommitReadInterval = 10 * time.Millisecond
 )
 
 // PendingRunnerDispatches returns due work for the configured platform only.
@@ -116,10 +118,11 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref st
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return out, err
 	}
-	recovered, readErr := runReceiptSnapshot(ctx, s.db.Client(), func(tx context.Context) (storage.RunnerDispatchWork, error) {
-		return apply(tx, true)
+	recovered, confirmed := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (storage.RunnerDispatchWork, bool, error) {
+		work, err := apply(snapshot, true)
+		return work, work.ClaimID != "", err
 	})
-	if readErr != nil || recovered.ClaimID == "" {
+	if !confirmed {
 		return empty, uncertain
 	}
 	return recovered, nil
@@ -173,17 +176,49 @@ func (s *Store) ReleaseRunnerDispatch(ctx context.Context, ref storage.RunnerDis
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return err
 	}
-	released, readErr := runReceiptSnapshot(ctx, s.db.Client(), func(tx context.Context) (bool, error) {
-		err := s.db.Collection(runnerDispatchCollection).FindOne(tx, filter).Err()
+	_, released := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (struct{}, bool, error) {
+		err := s.db.Collection(runnerDispatchCollection).FindOne(snapshot, filter).Err()
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return true, nil
+			return struct{}{}, true, nil
 		}
-		return false, err
+		return struct{}{}, false, err
 	})
-	if readErr != nil || !released {
+	if !released {
 		return uncertain
 	}
 	return nil
+}
+
+// An unknown commit reply can arrive before the original write becomes visible
+// to majority reads. Only retry the read, from a fresh snapshot each time.
+func confirmRunnerCommit[T any](ctx context.Context, s *Store, read func(context.Context) (T, bool, error)) (T, bool) {
+	type confirmation struct {
+		value T
+		found bool
+	}
+	var empty T
+	ctx, cancel := context.WithTimeout(ctx, runnerCommitReadBudget)
+	defer cancel()
+	ticker := time.NewTicker(runnerCommitReadInterval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		result, err := runReadSnapshot(ctx, s.db.Client(), func(snapshot context.Context) (confirmation, error) {
+			value, found, err := read(snapshot)
+			return confirmation{value: value, found: found}, err
+		})
+		if err != nil {
+			return empty, false
+		}
+		if result.found {
+			return result.value, true
+		}
+		select {
+		case <-ctx.Done():
+			return empty, false
+		case <-ticker.C:
+		}
+	}
+	return empty, false
 }
 
 func (s *Store) saveRunnerDispatch(ctx context.Context, row runnerDispatch) error {

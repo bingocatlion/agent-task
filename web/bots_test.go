@@ -41,6 +41,52 @@ vm.runInContext(fs.readFileSync('app/bots.js','utf8'),ctx);
 	}
 }
 
+func TestBotVerifySenderReusesRequestAfterDisconnect(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := `
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const calls=[];
+let sequence=0;
+const bot={id:'bot',channel:'dingtalk',configVersion:2,target:{id:'sender'}};
+const ctx={crypto:{randomUUID:()=>String(++sequence)},URLSearchParams,toast(){},api(path,options){
+  const url=new URL(path,'http://localhost');
+  calls.push({path:url.pathname,key:url.searchParams.get('requestId'),body:options.body});
+  if(calls.length===1||calls.length===3)throw new Error('response disconnected');
+  if(calls.length===5)throw Object.assign(new Error('provider settled'),{code:'push_trial_failed'});
+  return {targetName:'fixture'};
+}};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('app/bots.js','utf8'),ctx);
+ctx.botInteractionBots=()=>[bot];
+ctx.loadBotInteractions=()=>{};
+vm.runInContext("botUI.projectId='project';botUI.interactionBotId='bot'",ctx);
+(async()=>{
+  const button={disabled:false};
+  await ctx.botVerifySender('sender',button);
+  assert.equal(button.disabled,false);
+  await ctx.botSendTrial(bot,'project');
+  await ctx.botVerifySender('other',button);
+  await ctx.botVerifySender('sender',button);
+  await ctx.botVerifySender('other',button);
+  await ctx.botVerifySender('other',button);
+  assert.equal(calls[0].path,'/api/notification-bots/bot/targets/verify');
+  assert.equal(calls[0].body,JSON.stringify({targetId:'sender'}));
+  assert.ok(calls[0].key);
+  assert.equal(calls[0].key,calls[3].key);
+  assert.notEqual(calls[0].key,calls[1].key);
+  assert.notEqual(calls[0].key,calls[2].key);
+  assert.equal(calls[2].key,calls[4].key);
+  assert.notEqual(calls[4].key,calls[5].key);
+})().catch(error=>{console.error(error);process.exitCode=1});
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("sender verification request key: %v\n%s", err, out)
+	}
+}
+
 func TestBotDeliveryActionReusesRequestAfterDisconnect(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

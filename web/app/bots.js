@@ -209,7 +209,7 @@ async function botInteractionAction(id,kind,button){
 async function botVerifySender(sender,button){
  const bot=botInteractionBots().find(b=>b.id===botUI.interactionBotId)||botInteractionBots()[0];if(!bot)return;
  button.disabled=true;
- try{await api(`/api/notification-bots/${encodeURIComponent(bot.id)}/targets/verify`,{method:'POST',body:JSON.stringify({targetId:sender})});toast('试发成功，现在可以改用主动单聊发送','ok');loadBotInteractions()}
+ try{await botSendTrial(bot,botUI.projectId,'targets/verify',sender);toast('试发成功，现在可以改用主动单聊发送','ok');loadBotInteractions()}
  catch(e){toast(e.message,'err');button.disabled=false}
 }
 function botSkeletonHTML(rows=3){return `<div class="bot-skeleton-rows" aria-hidden="true">${'<div class="bot-skeleton"></div>'.repeat(rows)}</div>`}
@@ -483,17 +483,20 @@ function bindBotEditor(host){
  });
 }
 const botTrialRequests=new Map();
-async function botSendTrial(bot,projectId){
- const path=`/api/notification-bots/${encodeURIComponent(bot.id)}/test`;
- const key=JSON.stringify([projectId,bot.id,bot.configVersion,bot.target?.id]);
+async function botSendTrial(bot,projectId,action='test',targetId=bot.target?.id){
+ const path=`/api/notification-bots/${encodeURIComponent(bot.id)}/${action}`;
+ const key=JSON.stringify([projectId,bot.id,bot.configVersion,action,targetId]);
  const requestId=botTrialRequests.get(key)||botNewKey();
  botTrialRequests.set(key,requestId);
+ const clearRequest=()=>{if(botTrialRequests.get(key)===requestId)botTrialRequests.delete(key)};
+ const options={method:'POST'};
+ if(action==='targets/verify')options.body=JSON.stringify({targetId});
  try{
-  const result=await api(`${path}?${new URLSearchParams({requestId})}`,{method:'POST'});
-  botTrialRequests.delete(key);
+  const result=await api(`${path}?${new URLSearchParams({requestId})}`,options);
+  clearRequest();
   return result;
  }catch(error){
-  if(['push_trial_failed','CONFLICT'].includes(error.code))botTrialRequests.delete(key);
+  if(['push_trial_failed','CONFLICT'].includes(error.code))clearRequest();
   throw error;
  }
 }

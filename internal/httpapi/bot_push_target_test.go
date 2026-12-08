@@ -242,9 +242,25 @@ func TestPushResendEndpointRequiresVerifiedOriginalSender(t *testing.T) {
 	if code, out := act("push-resend"); code != 409 || out["code"] != "push_target_unverified" {
 		t.Fatalf("unverified = %d %v", code, out)
 	}
-	rec = cvBDirectHandlerRequest(t, f, http.MethodPost, "/api/notification-bots/"+bot.ID+"/targets/verify", map[string]any{"targetId": "staff-1"}, nh.verifyTarget, map[string]string{"id": bot.ID}, true)
-	if rec.Code != 200 || push.targets[len(push.targets)-1] != "staff-1" {
-		t.Fatalf("verify = %d %s", rec.Code, rec.Body.String())
+	bindBotTestUser(t, f.s, bot, "staff-2", f.user.ID)
+	verifySender := func(sender string) *httptest.ResponseRecorder {
+		t.Helper()
+		path := "/api/notification-bots/" + bot.ID + "/targets/verify?requestId=verify-after-route-expired"
+		return cvBDirectHandlerRequest(t, f, http.MethodPost, path, map[string]any{"targetId": sender}, nh.verifyTarget, map[string]string{"id": bot.ID}, true)
+	}
+	before := len(push.targets)
+	first, replay := verifySender("staff-1"), verifySender("staff-1")
+	if first.Code != 200 || replay.Code != 200 || first.Body.String() != replay.Body.String() {
+		t.Fatalf("verify = %d %s, replay = %d %s", first.Code, first.Body, replay.Code, replay.Body)
+	}
+	if conflict := verifySender("staff-2"); conflict.Code != 409 || !strings.Contains(conflict.Body.String(), `"code":"CONFLICT"`) {
+		t.Fatalf("same request for another sender = %d %s", conflict.Code, conflict.Body)
+	}
+	if len(push.targets) != before+1 || push.targets[before] != "staff-1" {
+		t.Fatalf("unexpected trial sends = %v", push.targets[before:])
+	}
+	if stored, err := f.s.NotificationBot(bot.ID); err != nil || stored.Target != nil {
+		t.Fatalf("verify changed the configured notification target: %+v (%v)", stored.Target, err)
 	}
 	if !records().PushResendAvailable {
 		t.Fatal("verified sender not offered push resend")

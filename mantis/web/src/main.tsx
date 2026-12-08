@@ -45,6 +45,7 @@ import type {
   HubMemory,
   HubPlan,
   HubProject,
+  HubProjectSnapshot,
   HubProjectDispatch,
   HubTask,
   HubTaskDetail,
@@ -107,7 +108,9 @@ function currentView(): ProjectView {
   return (Object.keys(viewRoutes) as ProjectView[]).find((view) => viewRoutes[view] === window.location.hash) ?? "tasks";
 }
 
-function useProject(api: HubApi | null, id: string) {
+type InitialBoard = { api: HubApi; project: string; board: HubProjectSnapshot };
+
+function useProject(api: HubApi | null, id: string, initialBoard: React.RefObject<InitialBoard | undefined>) {
   const refreshRef = useRef<() => void>(undefined);
   const refresh = useCallback(() => refreshRef.current?.(), []);
   const [snapshot, setSnapshot] = useState<{
@@ -144,6 +147,11 @@ function useProject(api: HubApi | null, id: string) {
     async function readBoard(): Promise<{ tasks: HubTask[]; event_cursor?: number }> {
       if (useRealtime && liveCursor === undefined) {
         try {
+          const initial = initialBoard.current;
+          if (initial?.api === client && initial.project === id) {
+            initialBoard.current = undefined;
+            return initial.board;
+          }
           return await client.projectSnapshot(id, { signal });
         } catch (error) {
           if (!(error instanceof MantisSdkError) || error.status !== 404) throw error;
@@ -297,7 +305,7 @@ function useProject(api: HubApi | null, id: string) {
       window.removeEventListener("online", refreshBoard);
       if (!desktop) window.removeEventListener("offline", markOffline);
     };
-  }, [api, id]);
+  }, [api, id, initialBoard]);
   const current = snapshot?.api === api && snapshot.id === id ? snapshot : undefined;
   return {
     view: current?.view ?? emptyView,
@@ -660,7 +668,8 @@ function App() {
   const [unblock, setUnblock] = useState<HubProject["deps_unblock_on"]>("done");
   const [creating, setCreating] = useState(false);
   const pendingProjects = useRef(new Map<string, string>());
-  const { view, loading, loadingDetails, error: syncError, denied, syncedAt, refresh } = useProject(api, project);
+  const initialBoard = useRef<InitialBoard>(undefined);
+  const { view, loading, loadingDetails, error: syncError, denied, syncedAt, refresh } = useProject(api, project, initialBoard);
   const offline = Boolean(syncError) && !denied;
   useEffect(() => {
     if (offline || denied) { setSelected(""); setAdd(false); }
@@ -688,6 +697,23 @@ function App() {
     setError("");
     try {
       const next = clientFor(secret);
+      initialBoard.current = undefined;
+      if (!desktop) {
+        try {
+          const { identity, projects: visible, board } = await next.boardBootstrap();
+          const first = visible[0]?.id ?? "";
+          if (first && board) initialBoard.current = { api: next, project: first, board };
+          setWho(identity);
+          setProjects(visible);
+          setProject(first);
+          setSelected("");
+          setApi(next);
+          setToken("");
+          return;
+        } catch (err) {
+          if (!(err instanceof MantisSdkError) || err.status !== 404) throw err;
+        }
+      }
       if (desktop) setEndpoint(await invoke<string>("local_address"));
       const [identity, visible, savedProject] = await Promise.all([
         next.whoami(),

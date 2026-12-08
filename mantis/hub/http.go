@@ -222,6 +222,7 @@ func (a *httpAPI) restRoutes() *http.ServeMux {
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/plans", read(func(ctx context.Context, a Actor, r *http.Request) ([]Plan, error) {
 		return s.Plans(ctx, a, r.PathValue("project"))
 	}))
+	registerBoardBootstrap(m, s.ReportIdentity, s.Projects, s.SnapshotProject)
 	registerProjectEventRoutes(m, s.SnapshotProject, s.Events, s.streamEventPage)
 	m.HandleFunc("POST "+APIPrefix+"/documents", credentialAction("put_document", s.PutDocument))
 	m.HandleFunc("POST "+APIPrefix+"/documents/list", action(s.ListDocuments))

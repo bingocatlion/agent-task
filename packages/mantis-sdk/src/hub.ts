@@ -565,6 +565,12 @@ export interface HubProjectSnapshot {
   event_cursor: number;
 }
 
+export interface HubBoardBootstrap {
+  identity: HubIdentity;
+  projects: HubProject[];
+  board?: HubProjectSnapshot;
+}
+
 /** Reads one connection. Pass the last processed cursor on reconnect. */
 async function* streamProjectEvents(http: HttpClient, project: string, after: number, options?: CallOptions): AsyncGenerator<HubEvent> {
   if (!Number.isSafeInteger(after) || after < 0) {
@@ -602,6 +608,8 @@ export function createHubApi(http: HttpClient) {
   return {
     capabilities: (options?: CallOptions) =>
       http.json<HubCapabilities>(`${api}/capabilities`, options),
+    boardBootstrap: (options?: CallOptions) =>
+      http.json<HubBoardBootstrap>(`${api}/board-bootstrap`, options),
     whoami: (options?: CallOptions) =>
       http.json<HubIdentity>(`${api}/whoami`, options),
     reportPresence: (input: HubPresenceUpdate, options?: CallOptions) =>

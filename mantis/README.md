@@ -554,7 +554,7 @@ Owner 审批注册时可在 REST 请求中传入 `request_id`，在 CLI 中使�
 
 ## 项目事件与断线恢复
 
-浏览器通过 `GET /api/hub/v1/projects/{project}/snapshot` 读取任务列表和同次提交可见的 `event_cursor`。通过 Bearer fetch 连接 `GET /api/hub/v1/projects/{project}/events/stream?after={cursor}`，重连携带 `Last-Event-ID`。事件 ID 在项目合同中单调递增，可以有间隔。收到 `CURSOR_RESET` 时重建快照并从新水位订阅。REST `GET /api/hub/v1/projects/{project}/events?after={cursor}` 继续支持轮询。本地桌面的 IPC 继续使用 REST。
+浏览器首次连接时调用 `GET /api/hub/v1/board-bootstrap`，一次取得身份、可见项目和首个可见项目的任务快照。没有可见项目时省略 `board`。切换项目或恢复游标时，浏览器通过 `GET /api/hub/v1/projects/{project}/snapshot` 读取任务列表和同次提交可见的 `event_cursor`。遇到尚未提供首次连接接口的旧 Hub，浏览器自动使用原身份、项目和快照接口。通过 Bearer fetch 连接 `GET /api/hub/v1/projects/{project}/events/stream?after={cursor}`，重连携带 `Last-Event-ID`。事件 ID 在项目合同中单调递增，可以有间隔。收到 `CURSOR_RESET` 时重建快照并从新水位订阅。REST `GET /api/hub/v1/projects/{project}/events?after={cursor}` 继续支持轮询。本地桌面的 IPC 继续使用 REST。
 
 项目看板支持按计划分组、搜索和按计划筛选。拖拽和键盘按钮都通过 `POST /api/hub/v1/tasks/reorder` 保存顺序。Agent 也可以调用 MCP `reorder_task`。提交被移动任务与参照任务的读取版本及一个稳定请求 ID。Owner 从 `GET /api/hub/v1/projects/{project}/audit?after={cursor}` 查询项目审计记录。
 

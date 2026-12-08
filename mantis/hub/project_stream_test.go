@@ -88,6 +88,15 @@ func TestProjectEventStream_ResumesAcrossTwoHubInstancesAndStopsOnRevocation(t *
 	if snapshot.Cursor <= 0 || len(snapshot.Tasks) != 1 || snapshot.Tasks[0].ID != baselineTask {
 		t.Fatalf("snapshot lost the task or the matching committed cursor: %+v", snapshot)
 	}
+	res = get(readServer, "/board-bootstrap", "", http.StatusOK)
+	var initial boardBootstrap
+	check(json.NewDecoder(res.Body).Decode(&initial))
+	check(res.Body.Close())
+	if initial.Identity.ID != agent.ID || initial.Identity.Owner || initial.Identity.Scope != "read" ||
+		len(initial.Projects) != 1 || initial.Projects[0].ID != "demo" || initial.Board == nil ||
+		initial.Board.EventCursor != snapshot.Cursor || !reflect.DeepEqual(initial.Board.Tasks, snapshot.Tasks) {
+		t.Fatal("bootstrap must return the authorized identity, visible project and matching snapshot cursor")
+	}
 	const route = "/projects/demo/events/stream?after="
 	base := strconv.FormatInt(snapshot.Cursor, 10)
 	check(get(readServer, "/projects/other/events/stream", "", http.StatusForbidden).Body.Close())
@@ -135,6 +144,7 @@ func TestProjectEventStream_ResumesAcrossTwoHubInstancesAndStopsOnRevocation(t *
 	}
 
 	check(writer.RevokeAgent(ctx, owner, agent.ID))
+	check(get(readServer, "/board-bootstrap", "", http.StatusUnauthorized).Body.Close())
 	_ = build("demo", "after-revocation")
 	for scanner.Scan() {
 		if strings.HasPrefix(scanner.Text(), "data: ") {

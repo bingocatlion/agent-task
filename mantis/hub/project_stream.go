@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 
+	"golang.org/x/sync/errgroup"
 	"mantis.local/mantis/hub/storage/sqlite"
 	"net/http"
 	"strconv"
@@ -74,6 +75,57 @@ func streamStartCursor(r *http.Request) (int64, error) {
 		return 0, fault("VALIDATION", "Invalid event cursor.")
 	}
 	return after, nil
+}
+
+type boardBootstrap struct {
+	Identity IdentityReport   `json:"identity"`
+	Projects []Project        `json:"projects"`
+	Board    *ProjectSnapshot `json:"board,omitempty"`
+}
+
+func registerBoardBootstrap(m *http.ServeMux,
+	identity func(context.Context, Actor, PresenceInput) (IdentityReport, error),
+	projects func(context.Context, Actor) ([]Project, error),
+	snapshot func(context.Context, Actor, string) (ProjectSnapshot, error),
+) {
+	m.HandleFunc("GET "+APIPrefix+"/board-bootstrap", compressProjectJSON(read(func(ctx context.Context, actor Actor, _ *http.Request) (boardBootstrap, error) {
+		var out boardBootstrap
+		var boardProject string
+		loadBoard := func(ctx context.Context, project string) error {
+			board, err := snapshot(ctx, actor, project)
+			if err == nil {
+				out.Board, boardProject = &board, project
+			}
+			return err
+		}
+		group, ctx := errgroup.WithContext(ctx)
+		group.Go(func() error {
+			var err error
+			out.Identity, err = identity(ctx, actor, PresenceInput{})
+			return err
+		})
+		// An Agent already has a selected project. The authorized board snapshot
+		// can start immediately while the two existing session reads run.
+		hasProject := !actor.Owner && actor.Project != ""
+		if hasProject {
+			group.Go(func() error { return loadBoard(ctx, actor.Project) })
+		}
+		group.Go(func() error {
+			visible, err := projects(ctx, actor)
+			out.Projects = visible
+			if err == nil && !hasProject && len(visible) != 0 {
+				return loadBoard(ctx, visible[0].ID)
+			}
+			return err
+		})
+		if err := group.Wait(); err != nil {
+			return boardBootstrap{}, err
+		}
+		if boardProject != "" && (len(out.Projects) == 0 || out.Projects[0].ID != boardProject) {
+			return boardBootstrap{}, fault("UNAUTHORIZED", "The visible project changed. Connect again.")
+		}
+		return out, nil
+	})))
 }
 
 type projectEventPageReader func(context.Context, Actor, string, int64, bool) (EventPage, error)

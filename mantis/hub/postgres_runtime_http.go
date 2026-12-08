@@ -268,6 +268,7 @@ func (s *PostgresRuntime) registerTaskRoutes(rest *http.ServeMux, registry *mcpR
 		return s.listTasks(ctx, actor, listTaskInput{Project: r.PathValue("project"), Change: r.URL.Query().Get("change")})
 	})))
 	rest.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks/{task}", readCredentialTask(s.getTask))
+	registerBoardBootstrap(rest, s.reportIdentity, s.projects, s.snapshotProject)
 	registerProjectEventRoutes(rest, s.snapshotProject, s.pollEvents, s.streamEvents)
 	registerWritebackRoutes(rest, s)
 	rest.HandleFunc("POST "+APIPrefix+"/repositories", action(s.linkRepository))

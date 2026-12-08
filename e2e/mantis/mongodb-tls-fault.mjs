@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { verifyMongoChecklist } from './mongo-checklist.mjs'
 import {seedRunnerCutover, startRunnerCutoverPlatform, verifyRunnerCutover} from './mongo-runner-cutover.mjs'
+import { createSSHMembers } from './mongodb-ssh-members.mjs'
 
 assert.equal(process.argv.length, 4, 'Usage: node e2e/mantis/mongodb-tls-fault.mjs <mongod> <mantis-hub>')
 const [embedded, binary] = process.argv.slice(2).map(path => resolve(path))
@@ -23,6 +24,10 @@ const onlyChecklist = process.env.MANTIS_MONGO_CHECKLIST_ONLY === '1'
 const onlyReturnSeal = process.env.MANTIS_MONGO_RETURN_SEAL_ONLY === '1'
 const onlyReconciliation = process.env.MANTIS_MONGO_RECONCILIATION_ONLY === '1'
 const onlyAuthQuorum = process.env.MANTIS_MONGO_AUTH_QUORUM === '1'
+const sshTargets = process.env.MANTIS_MONGO_SSH_PEERS?.trim().split(/\s+/) ?? []
+const sshControlSocket = process.env.MANTIS_MONGO_SSH_CONTROL_SOCKET
+assert.ok(!sshTargets.length || onlyAuthQuorum, 'SSH members require MANTIS_MONGO_AUTH_QUORUM=1')
+assert.ok(!sshControlSocket || sshTargets.length === 1, 'A preconnected socket requires one SSH target')
 const onlyNotificationRelay = process.env.MANTIS_MONGO_NOTIFICATION_RELAY_ONLY === '1'
 const mixedLegacyMongo = process.env.MANTIS_MONGO_MIXED_LEGACY_BINARY
 const capacityReport = process.env.MANTIS_MONGO_CAPACITY_REPORT
@@ -37,6 +42,7 @@ if (capacityReport) assert.ok(!existsSync(capacityReport), 'Provide a new MongoD
 const work = mkdtempSync(join(tmpdir(), 'mantis-mongodb-tls-'))
 let passed = false
 let runnerPlatform
+let sshMembers
 
 async function prepareMixedMongoClaims(first, second, owner, fixtureAdmin, evidence) {
   const project = 'mixed-version-lease'
@@ -4268,6 +4274,10 @@ fixture: try {
     ports.push(port)
   }
   const addresses = ports.map(port => '127.0.0.1:' + port)
+  if (sshTargets.length) {
+    sshMembers = createSSHMembers(sshTargets, sshControlSocket)
+    sshMembers.prepare(ports, embedded, ca, certificates)
+  }
   const owner = randomBytes(32).toString('hex')
   const mongoGraphDirectory = join(work, 'mongo-graphs')
   mkdirSync(mongoGraphDirectory, {mode: 0o700})
@@ -4318,12 +4328,16 @@ fixture: try {
   function startMember(id, mongod = embedded) {
     const member = join(work, 'member-' + id)
     mkdirSync(member, { mode: 0o700, recursive: true })
-    return start(mongod, ['--dbpath', member, '--bind_ip', '127.0.0.1', '--port', String(ports[id]),
+    const certificate = certificates[onlyAuthQuorum ? id : 0]
+    const args = ['--dbpath', member, '--bind_ip', '127.0.0.1', '--port', String(ports[id]),
       '--replSet', 'mantis-native', '--wiredTigerCacheSizeGB', '0.25',
       '--setParameter', 'enableTestCommands=1', '--logpath', member + '/mongod.log', '--tlsMode', 'requireTLS',
       ...(journalOverride === undefined ? [] : ['--journalCommitInterval', journalOverride]),
-      '--tlsCertificateKeyFile', certificates[onlyAuthQuorum ? id : 0], '--tlsCAFile', ca, '--tlsAllowConnectionsWithoutCertificates',
-      ...(onlyAuthQuorum ? ['--clusterAuthMode', 'x509'] : [])], { stdio: 'ignore' })
+      '--tlsCertificateKeyFile', certificate, '--tlsCAFile', ca, '--tlsAllowConnectionsWithoutCertificates',
+      ...(onlyAuthQuorum ? ['--clusterAuthMode', 'x509'] : [])]
+    if (sshMembers && id !== 0) return sshMembers.start(id, args, {member, ca, certificate}, start)
+    const process = start(mongod, args, { stdio: 'ignore' })
+    return {...process, signal: name => process.child.kill(name)}
   }
   const members = ports.map((_, id) => startMember(id, mixedLegacyMongo ? resolve(mixedLegacyMongo) : embedded))
   let ready = false
@@ -4449,6 +4463,7 @@ fixture: try {
   if (mixedLegacyMongo) assert.equal(oldPrimary, upgradedMember)
   const id = addresses.indexOf(oldPrimary)
   assert.notEqual(id, -1)
+  if (sshMembers) assert.equal(id, 0, 'Initial primary must be on the local host')
   assert.ok(members[id].child.kill('SIGKILL'))
   const {signal: termination} = await members[id].exit
   assert.equal(termination, 'SIGKILL')
@@ -4457,6 +4472,11 @@ fixture: try {
   }).trim()
   assert.ok(addresses.includes(newPrimary) && newPrimary !== oldPrimary)
   const mongoFault = {stopped_primary: id, replacement_primary: addresses.indexOf(newPrimary), termination}
+  if (sshMembers) {
+    mongoFault.member_hosts = sshMembers.hosts
+    mongoFault.hub_hosts = ['A', 'A']
+    mongoFault.interhost_transport = 'ssh-loopback-and-mongodb-tls'
+  }
   console.log('Abrupt primary loss and re-election verified:', oldPrimary, '→', newPrimary)
   if (mixedClaim) await mixedClaim()
   if (capacityReport) {
@@ -4502,7 +4522,7 @@ fixture: try {
     const rejectedProject = 'rejected-without-majority'
     const requestId = 'create-during-quorum-loss'
     let rejection
-    assert.ok(held.child.kill('SIGSTOP'))
+    assert.ok(held.signal('SIGSTOP'))
     try {
       execFileSync(mongoInit, ['minority', ...addresses], {
         env: {...env, MANTIS_FIXTURE_SURVIVING_MEMBER: newPrimary}, encoding: 'utf8', timeout: 50_000,
@@ -4516,7 +4536,7 @@ fixture: try {
       rejection = {rejected_http_status: denied.status, rejected_code: code}
       console.log('MongoDB without a majority returned HTTP 503 STORAGE_UNAVAILABLE in', Math.round(performance.now() - disputedAt), 'ms')
     } finally {
-      held.child.kill('SIGCONT')
+      held.signal('SIGCONT')
     }
     startMember(id)
     execFileSync(mongoInit, ['members-ready', ...addresses], {env, encoding: 'utf8', timeout: 50_000})
@@ -4567,6 +4587,7 @@ fixture: try {
       MANTIS_CONTRACT_OWNER_TOKEN: owner,
       MANTIS_CONTRACT_ENGINE: 'mongodb',
       MANTIS_CONTRACT_TOPOLOGY: mixedLegacyMongo ? 'mongodb-three-member-loopback-tls-mixed-v8-to-v7' :
+        sshMembers ? `mongodb-three-member-${sshTargets.length + 1}-host-ssh-x509-scram-after-quorum-recovery` :
         onlyAuthQuorum ? 'mongodb-three-member-loopback-x509-scram-after-quorum-recovery' : 'mongodb-three-member-loopback-tls-after-loss',
       MANTIS_CONTRACT_BINARY_SHA256: createHash('sha256').update(readFileSync(binary)).digest('hex'),
       MANTIS_CONTRACT_REPORT: contractReport,
@@ -4610,14 +4631,18 @@ fixture: try {
   console.error('Test fixture logs retained at', work)
   throw error
 } finally {
-  for (const {child, exit} of childProcesses) {
-    if (child.stdin) child.stdin.end()
-    else child.kill('SIGTERM')
-    if (!await Promise.race([exit, delay(3_000, false, {ref: false})])) {
-      child.kill('SIGKILL')
-      await exit
+  try {
+    for (const {child, exit} of childProcesses) {
+      if (child.stdin) child.stdin.end()
+      else child.kill('SIGTERM')
+      if (!await Promise.race([exit, delay(3_000, false, {ref: false})])) {
+        child.kill('SIGKILL')
+        await exit
+      }
     }
+    runnerPlatform?.close()
+  } finally {
+    sshMembers?.close()
   }
-  runnerPlatform?.close()
   if (passed) rmSync(work, { recursive: true, force: true })
 }

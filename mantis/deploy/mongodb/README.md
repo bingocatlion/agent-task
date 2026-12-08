@@ -159,4 +159,15 @@ MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-auth-quorum.json \
 
 夹具拒绝错误证书主机名、缺少账号、错误密码、明文和跳过 TLS 校验的连接。杀掉主节点后，其余两员选举并继续写入。随后暂停另一个成员，验证探测失败，Hub 在客户端截止前返回 HTTP 503 `STORAGE_UNAVAILABLE`。恢复后确认少数派写入没有留下数据，再使用原请求 ID 写入并从另一 Hub 取回同一结果。两个原 Hub 实例还会运行七项存储合同。报告记录同机环回拓扑，目标集群的跨主机网络和故障域继续按 OpenSpec 6.1、6.5 验收。
 
+在已授权的同平台测试主机上，可通过 SSH 复跑同一合同。给出一个 SSH 主机时，该主机运行两个成员。给出两个不同主机时，每个主机各运行一个成员。测试机须允许非交互 SSH 登录、主机密钥验证和环回端口转发。
+
+```sh
+MANTIS_MONGO_AUTH_QUORUM=1 \
+MANTIS_MONGO_SSH_PEERS='mongo-fixture-b mongo-fixture-c' \
+MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-ssh-quorum.json \
+  node e2e/mantis/mongodb-tls-fault.mjs "$(command -v mongod)" bin/mantis/mantis-hub
+```
+
+双机模式允许以 `MANTIS_MONGO_SSH_CONTROL_SOCKET` 指定已验证的 OpenSSH 主连接。夹具向测试机的私有临时目录传输同一 `mongod` 和对应成员证书。进程退出后清理测试数据及本次转发。两个 Hub 始终运行于发起端，所有成员都使用 MongoDB TLS，跨主机流量经过 SSH。报告记录成员和 Hub 放置位置，可据此判断覆盖的故障域。目标部署网络的延迟和隔离仍需要直接验收。
+
 Hub 接受 URI 中小于 10 秒的正数 `serverSelectionTimeoutMS`。默认值和上限均为 10 秒。共享事务用同一个截止时间控制执行与提交，回滚和会话清理另有短时预算。请求在提交前因 MongoDB 不可用而失败时，可用同一请求 ID 在恢复后重试。收到 `COMMIT_UNKNOWN` 时，用原 ID 和参数取回已提交回执或在原操作未提交时重新执行。 [MongoDB Go 驱动超时](https://www.mongodb.com/docs/drivers/go/current/context/)

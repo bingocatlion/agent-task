@@ -191,8 +191,8 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 			len(result.Task.Notes) != 1 || result.Task.Notes[0].Body != "Check the committed response" {
 			t.Fatalf("REST handoff did not return its committed revision, note and checkpoint: HTTP %d (%v)", response.Code, err)
 		}
-		if operations := tracer.count.Load() - before; operations != 6 {
-			t.Errorf("REST handoff dispatched %d driver operations, want six including transport authentication", operations)
+		if operations := tracer.count.Load() - before; operations != 4 {
+			t.Errorf("REST handoff dispatched %d driver operations, want four including transport authentication", operations)
 		}
 	})
 	t.Run("rule rendering batches inputs after checking project expiry", func(t *testing.T) {

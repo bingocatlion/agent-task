@@ -106,6 +106,20 @@ func verifyReviewHandoffBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a
 		exec("ALTER TABLE mantis." + rejection.table + " DROP CONSTRAINT reject_fixture_handoff")
 	}
 
+	exec(`CREATE FUNCTION mantis.fixture_skip_handoff_provenance() RETURNS trigger LANGUAGE plpgsql
+		AS $$ BEGIN RETURN NULL; END $$;
+		CREATE TRIGGER fixture_skip_handoff_provenance BEFORE INSERT ON mantis.scylla_task_credential_provenance
+		FOR EACH ROW WHEN (NEW.task_id='handoff-batch-task' AND NEW.kind='submission')
+		EXECUTE FUNCTION mantis.fixture_skip_handoff_provenance();`)
+	_, err = b.TaskLeases().Handoff(ctx, in)
+	var missing *pgconn.PgError
+	if !errors.As(err, &missing) || missing.Code != "23502" || missing.TableName != "command_receipts" || missing.ColumnName != "body" {
+		t.Fatalf("missing provenance did not abort the entire handoff: %v", err)
+	}
+	state("doing", "", 0, 0)
+	exec(`DROP TRIGGER fixture_skip_handoff_provenance ON mantis.scylla_task_credential_provenance;
+		DROP FUNCTION mantis.fixture_skip_handoff_provenance();`)
+
 	tracer := &runtimeQueryCount{}
 	config := a.pool.Config()
 	config.ConnConfig.Tracer = tracer
@@ -121,8 +135,8 @@ func verifyReviewHandoffBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a
 		result.Checkpoint == nil || result.Checkpoint.Snapshot.NextStep != in.Snapshot.NextStep || result.Checkpoint.SavedAt.Location() != time.UTC {
 		t.Fatalf("review handoff did not reach its original checkpoint: %+v (%v)", result, err)
 	}
-	if queries := tracer.count.Load(); queries != 4 {
-		t.Fatalf("review handoff used %d database operations, expected four including begin and commit", queries)
+	if queries := tracer.count.Load(); queries != 2 {
+		t.Fatalf("review handoff used %d database operations, expected two including begin and commit", queries)
 	}
 	state("review", "a", 1, 1)
 	replay, err := b.TaskLeases().Handoff(ctx, in)
@@ -132,5 +146,10 @@ func verifyReviewHandoffBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a
 		t.Fatalf("second pool did not replay the original handoff: %v, %v, %v", err, originalErr, replayErr)
 	}
 	state("review", "a", 1, 1)
-	t.Log("Review provenance and receipt failures rolled back the handoff; original revision, token, UTC checkpoint and four database operations verified")
+	changed := in
+	changed.Note = "Same key with different review evidence"
+	_, err = b.TaskLeases().Handoff(ctx, changed)
+	assertPostgresReviewFault(t, err, "CONFLICT")
+	state("review", "a", 1, 1)
+	t.Log("Review provenance and receipt failures rolled back the handoff; original revision, token, UTC checkpoint and two database operations verified")
 }

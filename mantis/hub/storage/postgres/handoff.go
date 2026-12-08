@@ -5,16 +5,31 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
 )
 
 func (p *taskStore) Handoff(ctx context.Context, in storage.TaskHandoff) (storage.TaskHandoffResult, error) {
-	return p.handoffOn(ctx, p.pool, p.pool, in)
+	return p.handoffOn(ctx, p.writeHandoff, p.pool, in)
 }
 
-func (p *taskStore) handoffOn(ctx context.Context, writer, continuation transactionStarter, in storage.TaskHandoff) (storage.TaskHandoffResult, error) {
+type handoffWriter func(context.Context, storage.TaskHandoff, string, string, []byte) (handoffConfirmation, error)
+
+func (p *taskStore) writeHandoff(ctx context.Context, in storage.TaskHandoff, digest, fingerprint string, snapshot []byte) (handoffConfirmation, error) {
+	var out handoffConfirmation
+	err := retryTaskTransaction(ctx, func() error {
+		var err error
+		out, err = withTaskActorBatch(ctx, p.pool, in.ProjectKey, digest, func(tx pgx.Tx, agent string, expiry time.Time) (handoffConfirmation, error) {
+			return commitHandoffBatch(ctx, tx, in, agent, expiry, digest, fingerprint, snapshot)
+		})
+		return err
+	})
+	return out, err
+}
+
+func (p *taskStore) handoffOn(ctx context.Context, write handoffWriter, continuation transactionStarter, in storage.TaskHandoff) (storage.TaskHandoffResult, error) {
 	ctx = storage.WithTaskHandoffOperation(ctx, in.Project, in.TaskID, in.ClaimNext, in.Snapshot != nil)
 	var result storage.TaskHandoffResult
 	if err := validateActiveTask(in.ActiveTaskLease); err != nil {
@@ -37,21 +52,13 @@ func (p *taskStore) handoffOn(ctx context.Context, writer, continuation transact
 		return result, err
 	}
 	digest := credentialDigest(in.Credential)
-	apply := func(tx pgx.Tx, readbackOnly bool) (handoffConfirmation, error) {
+	confirmed, err := write(ctx, in, digest, fingerprint, snapshot)
+	readback := func(tx pgx.Tx) (handoffConfirmation, error) {
 		agent, expiry, err := lockClaimActor(ctx, tx, in.ProjectKey, digest)
 		if err != nil {
 			return handoffConfirmation{}, err
 		}
-		return executeHandoff(ctx, tx, in, agent, expiry, digest, fingerprint, snapshot, readbackOnly)
-	}
-	var confirmed handoffConfirmation
-	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
-		var err error
-		confirmed, err = apply(tx, false)
-		return err
-	})
-	readback := func(tx pgx.Tx) (handoffConfirmation, error) {
-		return apply(tx, true)
+		return readHandoff(ctx, tx, in, agent, expiry, fingerprint)
 	}
 	var fault *storage.TaskClaimError
 	if errors.As(err, &fault) && fault.Code == "STORAGE_FROZEN" {

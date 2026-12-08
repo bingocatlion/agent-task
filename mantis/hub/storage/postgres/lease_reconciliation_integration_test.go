@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -116,19 +117,23 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		var original storage.TaskHandoffResult
 		readbackCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		out, err := store.handoffOn(readbackCtx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
-			var err error
-			original, err = peer.TaskLeases().Handoff(ctx, in)
-			if err != nil || original.Checkpoint == nil {
-				t.Fatalf("peer could not read the committed handoff: %v", err)
-			}
-			_, err = peer.TaskReviews().Review(ctx, storage.TaskReview{TaskAccess: storage.TaskAccess{ProjectKey: fixture.key, TaskID: in.TaskID,
-				Credential: leaseReadbackOwner}, Verdict: "approve", Revision: 1, RequestID: "approve-handoff"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			holdProjectDuringLeaseReadback(t, peer, fixture.key)
-		}}, writer.pool, in)
+		out, err := store.handoffOn(readbackCtx, func(ctx context.Context, in storage.TaskHandoff, digest, fingerprint string, snapshot []byte) (handoffConfirmation, error) {
+			return withTaskActorBatch(ctx, writer.pool, in.ProjectKey, digest, func(tx pgx.Tx, agent string, expiry time.Time) (handoffConfirmation, error) {
+				return commitHandoffBatch(ctx, taskCommitReplyLoss{Tx: tx, afterCommit: func() {
+					var err error
+					original, err = peer.TaskLeases().Handoff(ctx, in)
+					if err != nil || original.Checkpoint == nil {
+						t.Fatalf("peer could not read the committed handoff: %v", err)
+					}
+					_, err = peer.TaskReviews().Review(ctx, storage.TaskReview{TaskAccess: storage.TaskAccess{ProjectKey: fixture.key, TaskID: in.TaskID,
+						Credential: leaseReadbackOwner}, Verdict: "approve", Revision: 1, RequestID: "approve-handoff"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					holdProjectDuringLeaseReadback(t, peer, fixture.key)
+				}}, in, agent, expiry, digest, fingerprint, snapshot)
+			})
+		}, writer.pool, in)
 		if err != nil || !reflect.DeepEqual(out, original) || out.Status != "review" {
 			t.Fatalf("original handoff could not be confirmed: %v", err)
 		}
@@ -143,7 +148,7 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 	t.Run("unconfirmed continuation requires an explicit retry", func(t *testing.T) {
 		fixture := newPostgresLeaseReadback(t, writer, "handoff-next-rejected", 2)
 		in := fixture.handoff(t, writer, true)
-		out, err := store.handoffOn(t.Context(), writer.pool, runnerCommitLoss{transactionStarter: writer.pool}, in)
+		out, err := store.handoffOn(t.Context(), store.writeHandoff, runnerCommitLoss{transactionStarter: writer.pool}, in)
 		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
 		if out.Next != nil {
 			t.Fatal("unconfirmed continuation exposed a credential")
@@ -162,7 +167,7 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		in := fixture.handoff(t, writer, true)
 		readbackCtx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
-		out, err := store.handoffOn(readbackCtx, writer.pool, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+		out, err := store.handoffOn(readbackCtx, store.writeHandoff, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
 			fixture.takeOver(t, peer, fixture.tasks[1])
 			holdProjectDuringLeaseReadback(t, peer, fixture.key)
 		}}, in)

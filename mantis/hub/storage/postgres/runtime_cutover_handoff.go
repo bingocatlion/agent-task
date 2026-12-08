@@ -70,6 +70,8 @@ const applyHandoffSQL = handoffAuthoritySQL + `, updated AS (
 		FROM updated CROSS JOIN source
 		JOIN mantis.agent_tokens token ON token.tenant_id=source.tenant_id AND token.agent_id=$4 AND token.token_hash=$13
 		RETURNING 1
+	), provenance_status AS MATERIALIZED (
+		SELECT (EXISTS(SELECT 1 FROM source))=(EXISTS(SELECT 1 FROM provenance)) AS complete
 	), checkpoint AS (
 		SELECT author_id,payload,saved_at FROM saved
 		UNION ALL
@@ -78,70 +80,93 @@ const applyHandoffSQL = handoffAuthoritySQL + `, updated AS (
 	), recorded AS (
 		INSERT INTO mantis.command_receipts(tenant_id,project_id,principal_id,kind,request_id,fingerprint,body)
 		SELECT $1,$2,$4,'task-handoff',$8,$9,
-			convert_to((jsonb_build_object(
+			CASE WHEN provenance_status.complete THEN convert_to((jsonb_build_object(
 				'TaskID',updated.id,'Status',updated.status,'Version',updated.version,
 				'Checkpoint',CASE WHEN checkpoint.author_id IS NOT NULL THEN jsonb_build_object(
 					'author',checkpoint.author_id,'snapshot',checkpoint.payload,
 					'saved_at',to_char(checkpoint.saved_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
 				) END,'Next',NULL,'NextLeaseLost',false
 			) || CASE WHEN updated.submission_revision=0 THEN '{}'::jsonb
-				ELSE jsonb_build_object('SubmissionRevision',updated.submission_revision) END)::text,'UTF8')
-		FROM updated LEFT JOIN checkpoint ON true RETURNING body
+				ELSE jsonb_build_object('SubmissionRevision',updated.submission_revision) END)::text,'UTF8') END
+		FROM updated CROSS JOIN provenance_status LEFT JOIN checkpoint ON true RETURNING body
 	)
-	SELECT authority.credential_active,authority.lease_active,(EXISTS(SELECT 1 FROM source))=(EXISTS(SELECT 1 FROM provenance)),
+	SELECT authority.credential_active,authority.lease_active,provenance_status.complete,
 		` + handoffPriorColumnsSQL + `,recorded.body
-	FROM authority LEFT JOIN prior ON true LEFT JOIN recorded ON true`
+	FROM authority CROSS JOIN provenance_status LEFT JOIN prior ON true LEFT JOIN recorded ON true`
 
-func executeHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent string, expiry time.Time,
-	digest, fingerprint string, snapshot []byte, readbackOnly bool,
+func readHandoff(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent string, expiry time.Time,
+	fingerprint string,
 ) (handoffConfirmation, error) {
-	var out handoffConfirmation
+	row := tx.QueryRow(ctx, readHandoffSQL, in.Tenant, in.Project, in.TaskID, agent,
+		credentialDigest(in.ClaimToken), in.LeaseGeneration, expiry, in.RequestID)
+	return scanHandoffConfirmation(row, in, fingerprint, true)
+}
+
+func commitHandoffBatch(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, agent string, expiry time.Time,
+	digest, fingerprint string, snapshot []byte,
+) (handoffConfirmation, error) {
+	// A required MongoDB provenance row and the handoff receipt must commit
+	// together. If provenance is missing, the receipt body violates NOT NULL.
 	var batch pgx.Batch
-	args := []any{in.Tenant, in.Project, in.TaskID, agent, credentialDigest(in.ClaimToken), in.LeaseGeneration, expiry, in.RequestID}
-	query := readHandoffSQL
-	if !readbackOnly {
-		queueProjectRowLock(&batch, in.ProjectKey)
-		query = applyHandoffSQL
-		args = append(args, fingerprint, in.ToStatus, snapshot, in.Note, digest)
+	batch.Queue(projectRowWriteLockSQL, in.Tenant, in.Project)
+	batch.Queue(applyHandoffSQL, in.Tenant, in.Project, in.TaskID, agent, credentialDigest(in.ClaimToken), in.LeaseGeneration, expiry,
+		in.RequestID, fingerprint, in.ToStatus, snapshot, in.Note, digest)
+	batch.Queue("commit")
+	results := tx.SendBatch(ctx, &batch)
+	var project string
+	lockErr := results.QueryRow().Scan(&project)
+	out, writeErr := scanHandoffConfirmation(results.QueryRow(), in, fingerprint, false)
+	if err := finishTaskCommitBatch(results, lockErr, writeErr); err != nil {
+		return handoffConfirmation{}, err
 	}
-	batch.Queue(query, args...).QueryRow(func(row pgx.Row) error {
-		var credentialActive, leaseActive, provenanceComplete, imported bool
-		var project, task, previousFingerprint, nextState string
-		var previous, recorded []byte
-		if err := row.Scan(&credentialActive, &leaseActive, &provenanceComplete, &project, &task,
-			&previousFingerprint, &previous, &nextState, &imported, &recorded); err != nil {
-			return err
+	if errors.Is(lockErr, pgx.ErrNoRows) {
+		return handoffConfirmation{}, claimFault("NOT_FOUND", "Project not found.")
+	}
+	var fault *storage.TaskClaimError
+	if lockErr != nil || (writeErr != nil && !errors.As(writeErr, &fault)) {
+		return handoffConfirmation{}, errUnknownTaskCommit
+	}
+	return out, writeErr
+}
+
+func scanHandoffConfirmation(row pgx.Row, in storage.TaskHandoff, fingerprint string, readbackOnly bool) (handoffConfirmation, error) {
+	var out handoffConfirmation
+	var credentialActive, leaseActive, provenanceComplete, imported bool
+	var project, task, previousFingerprint, nextState string
+	var previous, recorded []byte
+	if err := row.Scan(&credentialActive, &leaseActive, &provenanceComplete, &project, &task,
+		&previousFingerprint, &previous, &nextState, &imported, &recorded); err != nil {
+		return out, err
+	}
+	if !credentialActive {
+		return out, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+	}
+	if imported {
+		if project != in.Project || task != in.TaskID || previousFingerprint != in.SQLiteInputSHA256 {
+			return out, claimFault("CONFLICT", "Request ID was used for a different handoff.")
 		}
-		if !credentialActive {
-			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+		out.result.ImportedResponse, out.result.NextLeaseLost, out.nextState = previous, nextState == "lost", nextState
+		return out, nil
+	}
+	if previous != nil {
+		if previousFingerprint != fingerprint {
+			return out, claimFault("CONFLICT", "Request ID was used for a different handoff.")
 		}
-		if imported {
-			if project != in.Project || task != in.TaskID || previousFingerprint != in.SQLiteInputSHA256 {
-				return claimFault("CONFLICT", "Request ID was used for a different handoff.")
-			}
-			out.result.ImportedResponse, out.result.NextLeaseLost, out.nextState = previous, nextState == "lost", nextState
-			return nil
-		}
-		if previous != nil {
-			if previousFingerprint != fingerprint {
-				return claimFault("CONFLICT", "Request ID was used for a different handoff.")
-			}
-			return json.Unmarshal(previous, &out.result)
-		}
-		if readbackOnly {
-			return errUnknownTaskCommit
-		}
-		if err := checkActiveLease(leaseActive); err != nil {
-			return err
-		}
-		if !provenanceComplete {
-			return errors.New("review submission is missing its authenticated credential")
-		}
-		if recorded == nil {
-			return claimFault("NOT_CLAIMABLE", "Reconcile the active execution before moving this task.")
-		}
-		return json.Unmarshal(recorded, &out.result)
-	})
-	err := tx.SendBatch(ctx, &batch).Close()
+		err := json.Unmarshal(previous, &out.result)
+		return out, err
+	}
+	if readbackOnly {
+		return out, errUnknownTaskCommit
+	}
+	if err := checkActiveLease(leaseActive); err != nil {
+		return out, err
+	}
+	if !provenanceComplete {
+		return out, errors.New("review submission is missing its authenticated credential")
+	}
+	if recorded == nil {
+		return out, claimFault("NOT_CLAIMABLE", "Reconcile the active execution before moving this task.")
+	}
+	err := json.Unmarshal(recorded, &out.result)
 	return out, err
 }

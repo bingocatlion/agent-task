@@ -663,7 +663,7 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		lost, err := commitCheckpointBatch(ctx, checkpointCommitReplyLoss{Tx: tx}, input.ActiveTaskLease, agent, expiry, payload)
+		lost, err := commitCheckpointBatch(ctx, taskCommitReplyLoss{Tx: tx}, input.ActiveTaskLease, agent, expiry, payload)
 		if !errors.Is(err, errUnknownTaskCommit) || lost != nil {
 			t.Fatalf("lost commit had an unverified success or definitive failure: %v", err)
 		}
@@ -1112,17 +1112,26 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 }
 
 // Drop the driver's acknowledgement after PostgreSQL has actually committed.
-type checkpointCommitReplyLoss struct{ pgx.Tx }
-
-func (t checkpointCommitReplyLoss) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
-	return checkpointCommitResultLoss{BatchResults: t.Tx.SendBatch(ctx, batch)}
+type taskCommitReplyLoss struct {
+	pgx.Tx
+	afterCommit func()
 }
 
-type checkpointCommitResultLoss struct{ pgx.BatchResults }
+func (t taskCommitReplyLoss) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	return taskCommitResultLoss{BatchResults: t.Tx.SendBatch(ctx, batch), afterCommit: t.afterCommit}
+}
 
-func (r checkpointCommitResultLoss) Exec() (pgconn.CommandTag, error) {
+type taskCommitResultLoss struct {
+	pgx.BatchResults
+	afterCommit func()
+}
+
+func (r taskCommitResultLoss) Exec() (pgconn.CommandTag, error) {
 	tag, err := r.BatchResults.Exec()
 	if err == nil && tag.String() == "COMMIT" {
+		if r.afterCommit != nil {
+			r.afterCommit()
+		}
 		return pgconn.CommandTag{}, io.ErrUnexpectedEOF
 	}
 	return tag, err

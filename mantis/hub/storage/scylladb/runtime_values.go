@@ -78,6 +78,7 @@ func runRuntimeMutationWithStage[T any](ctx context.Context, s *TenantStore, ten
 	plan func(*runtimeMutation) (T, error),
 ) (_ T, resultErr error) {
 	var empty T
+	setTaskCreationPhase(ctx, taskCreationAdmission)
 	if queueKey, native := runtimeMutationQueueKey(s, tenant); native {
 		// Sessions targeting the same backend share admission before reading the root.
 		// Head CAS still orders publication across processes.
@@ -115,6 +116,7 @@ func runtimeMutationAttempt[T any](ctx context.Context, s *TenantStore, tenant s
 	var snapshot Snapshot
 	var stage TenantPin
 	var err error
+	setTaskCreationPhase(ctx, taskCreationPin)
 	if reserveStage {
 		snapshot, stage, err = s.openRuntimeMutationSnapshot(ctx, tenant, retained)
 	} else {
@@ -125,6 +127,7 @@ func runtimeMutationAttempt[T any](ctx context.Context, s *TenantStore, tenant s
 	}
 	committed, keepForRetry := false, false
 	defer func() {
+		setTaskCreationPhase(ctx, taskCreationCleanup)
 		if keepForRetry {
 			scope := snapshot.readScope
 			scope.mu.Lock()
@@ -145,6 +148,7 @@ func runtimeMutationAttempt[T any](ctx context.Context, s *TenantStore, tenant s
 	snapshot.verifiedNodes = make(map[string]treeNode)
 	snapshot.verifiedStage = staged
 	tx := runtimeMutation{snapshot: snapshot}
+	setTaskCreationPhase(ctx, taskCreationPlan)
 	out, err := plan(&tx)
 	if err != nil {
 		return empty, err

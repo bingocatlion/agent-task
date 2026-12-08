@@ -433,3 +433,31 @@ func TestScyllaGroupedTaskCreationCanceledBeforeEnqueue(t *testing.T) {
 		t.Fatalf("already canceled command returned %v", err)
 	}
 }
+
+func TestScyllaGroupedTaskProfileKeepsExclusivePhasesAndOriginalReply(t *testing.T) {
+	store, _, key := runtimeMutationScopeFixture(t)
+	profiles := make(chan taskCreationProfile, 1)
+	ctx := context.WithValue(t.Context(), taskCreationProfileKey{}, func(profile taskCreationProfile) { profiles <- profile })
+	input := taskBatch(key, testAgentBearer, "profile-task")
+	first, err := store.CreateRuntimeTasks(ctx, input)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("profiled request failed: %+v (%v)", first, err)
+	}
+	var profile taskCreationProfile
+	select {
+	case profile = <-profiles:
+	default:
+		t.Fatal("successful command did not report timing before replying")
+	}
+	elapsed := profile.queue
+	for _, duration := range profile.stages {
+		elapsed += duration
+	}
+	if elapsed != profile.total || profile.attempts != 1 || profile.queue < 0 {
+		t.Fatalf("phases did not account for the request: %+v", profile)
+	}
+	second, err := store.CreateRuntimeTasks(t.Context(), input)
+	if err != nil || len(second) != 1 || second[0].ID != first[0].ID {
+		t.Fatalf("original request disagrees with replay: %+v (%v)", second, err)
+	}
+}

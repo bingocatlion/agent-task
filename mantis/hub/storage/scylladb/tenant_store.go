@@ -172,6 +172,7 @@ func (s Snapshot) apply(ctx context.Context, changes []Mutation, deadline time.T
 func (s Snapshot) applyWithStage(ctx context.Context, changes []Mutation, deadline time.Time,
 	check func(context.Context) (time.Time, error), pin TenantPin,
 ) (_ Snapshot, resultErr error) {
+	setTaskCreationPhase(ctx, taskCreationStage)
 	if s.store == nil || len(changes) == 0 || s.head.revision == math.MaxInt64 || s.head.epoch == math.MaxInt64 {
 		return Snapshot{}, errors.New("ScyllaDB mutation requires a valid snapshot, changes and revision")
 	}
@@ -258,9 +259,11 @@ func (s Snapshot) applyWithStage(ctx context.Context, changes []Mutation, deadli
 		ctx = commitCtx
 	}
 	next := tenantHead{revision: s.head.revision + 1, epoch: max(s.head.epoch, 1), root: root, committedAt: now}
+	setTaskCreationPhase(ctx, taskCreationWitness)
 	if err := s.store.prepareTenantPublication(ctx, pin, s.head, next); err != nil {
 		return Snapshot{}, err
 	}
+	setTaskCreationPhase(ctx, taskCreationHead)
 	applied, err := s.store.db.compareHead(ctx, s.tenant, s.head, next)
 	if err != nil {
 		if pin.ID != "" {

@@ -83,10 +83,11 @@ const (
 )
 
 type queuedTaskCreation struct {
-	command taskCreationCommand
-	ctx     context.Context
-	status  atomic.Uint32
-	done    chan taskCreationOutcome
+	command    taskCreationCommand
+	ctx        context.Context
+	status     atomic.Uint32
+	done       chan taskCreationOutcome
+	enqueuedAt time.Time
 }
 
 type taskCreationQueue struct {
@@ -108,6 +109,9 @@ func (s *TenantStore) enqueueTaskCreation(ctx context.Context, command taskCreat
 		row.DependsRefs = slices.Clone(row.DependsRefs)
 	}
 	call := &queuedTaskCreation{command: command, ctx: ctx, done: make(chan taskCreationOutcome, 1)}
+	if taskCreationProfileSink(ctx) != nil {
+		call.enqueuedAt = time.Now()
+	}
 	tenant := command.input.Tenant
 	q := &s.taskCreations
 	q.mu.Lock()
@@ -190,6 +194,7 @@ func (ctx taskCreationContext) Value(key any) any { return ctx.values.Value(key)
 func (s *TenantStore) publishTaskCreations(tenant string, calls []*queuedTaskCreation) {
 	ctx, cancel := context.WithTimeout(context.Background(), taskCreationTimeout)
 	defer cancel()
+	ctx, clock := startTaskCreationBatchClock(ctx, calls)
 
 	var attempts, results []taskCreationOutcome
 	var err error
@@ -200,6 +205,7 @@ func (s *TenantStore) publishTaskCreations(tenant string, calls []*queuedTaskCre
 			attempts, err = planTaskCreations(ctx, tx, calls)
 			return attempts, err
 		})
+		setTaskCreationPhase(ctx, taskCreationOther)
 		var fault *storage.TaskClaimError
 		if !errors.As(err, &fault) || errors.Is(err, ErrCommitUnknown) || ctx.Err() != nil {
 			break
@@ -220,6 +226,7 @@ func (s *TenantStore) publishTaskCreations(tenant string, calls []*queuedTaskCre
 		}
 		break
 	}
+	clock.report(calls)
 	for i, call := range calls {
 		if err == nil {
 			call.done <- results[i]

@@ -4,7 +4,9 @@
 package scylladb
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -115,6 +117,8 @@ func sampleHotTenantWrites(t *testing.T, backend *stagedHeadBackend, writer, pee
 		err     error
 	}
 	results := make(chan outcome, agents*writes)
+	profiles := make(chan taskCreationProfile, agents*writes)
+	writeCtx := context.WithValue(ctx, taskCreationProfileKey{}, func(profile taskCreationProfile) { profiles <- profile })
 	start := make(chan struct{})
 	for i := range agents {
 		go func() {
@@ -123,7 +127,7 @@ func sampleHotTenantWrites(t *testing.T, backend *stagedHeadBackend, writer, pee
 			for j := range writes {
 				in := taskBatch(key, agent+"-isolated-fixture", fmt.Sprintf("load-%02d-%02d", i, j))
 				started := time.Now()
-				rows, err := sessions[i%len(sessions)].CreateRuntimeTasks(ctx, in)
+				rows, err := sessions[i%len(sessions)].CreateRuntimeTasks(writeCtx, in)
 				results <- outcome{input: in, agent: agent, rows: rows, latency: time.Since(started), err: err}
 			}
 		}()
@@ -146,6 +150,15 @@ func sampleHotTenantWrites(t *testing.T, backend *stagedHeadBackend, writer, pee
 		}
 		successful = append(successful, result.latency)
 	}
+	close(profiles)
+	if len(profiles) != agents*writes {
+		t.Fatalf("got %d write profiles, want %d", len(profiles), agents*writes)
+	}
+	var timings []taskCreationProfile
+	for profile := range profiles {
+		timings = append(timings, profile)
+	}
+	logTaskCreationProfile(t, admission, timings)
 	slices.Sort(successful)
 	if len(successful) == 0 {
 		t.Fatalf("fixture produced no successful writes: %v", failed)
@@ -224,6 +237,71 @@ func sampleHotTenantWrites(t *testing.T, backend *stagedHeadBackend, writer, pee
 	if len(failed) > 0 {
 		t.Logf("storage errors by category: %v", failed)
 	}
+}
+
+// Report p95 independently per phase and the mean phase durations among
+// the same slowest requests. Only the latter can be added across phases.
+func logTaskCreationProfile(t *testing.T, admission string, samples []taskCreationProfile) {
+	t.Helper()
+	type phaseStats struct {
+		P95MS      float64 `json:"p95_ms"`
+		TailMeanMS float64 `json:"tail_mean_ms"`
+	}
+	phases := []struct {
+		name string
+		read func(taskCreationProfile) time.Duration
+	}{
+		{"queue", func(p taskCreationProfile) time.Duration { return p.queue }},
+		{"admission", func(p taskCreationProfile) time.Duration { return p.stages[taskCreationAdmission] }},
+		{"pin", func(p taskCreationProfile) time.Duration { return p.stages[taskCreationPin] }},
+		{"planning", func(p taskCreationProfile) time.Duration { return p.stages[taskCreationPlan] }},
+		{"staging", func(p taskCreationProfile) time.Duration { return p.stages[taskCreationStage] }},
+		{"witness", func(p taskCreationProfile) time.Duration { return p.stages[taskCreationWitness] }},
+		{"head", func(p taskCreationProfile) time.Duration { return p.stages[taskCreationHead] }},
+		{"cleanup", func(p taskCreationProfile) time.Duration { return p.stages[taskCreationCleanup] }},
+		{"other", func(p taskCreationProfile) time.Duration { return p.stages[taskCreationOther] }},
+		{"total", func(p taskCreationProfile) time.Duration { return p.total }},
+	}
+	var retries int
+	for _, sample := range samples {
+		var elapsed time.Duration
+		for _, phase := range phases[:len(phases)-1] {
+			elapsed += phase.read(sample)
+		}
+		if elapsed != sample.total || sample.queue < 0 || sample.attempts < 1 {
+			t.Fatalf("incomplete or overlapping timing: %+v", sample)
+		}
+		if sample.attempts > 1 {
+			retries++
+		}
+	}
+	slices.SortFunc(samples, func(a, b taskCreationProfile) int { return cmp.Compare(a.total, b.total) })
+	tail := samples[len(samples)-(len(samples)+9)/10:]
+	stats := make(map[string]phaseStats)
+	for _, phase := range phases {
+		values := make([]time.Duration, len(samples))
+		for i, sample := range samples {
+			values[i] = phase.read(sample)
+		}
+		slices.Sort(values)
+		var tailTotal time.Duration
+		for _, sample := range tail {
+			tailTotal += phase.read(sample)
+		}
+		stats[phase.name] = phaseStats{P95MS: float64(values[(len(values)*95+99)/100-1]) / float64(time.Millisecond),
+			TailMeanMS: float64(tailTotal) / float64(len(tail)) / float64(time.Millisecond)}
+	}
+	data, err := json.Marshal(struct {
+		Admission string                `json:"admission"`
+		Samples   int                   `json:"samples"`
+		Tail      int                   `json:"tail_samples"`
+		Retried   int                   `json:"requests_in_retried_batches"`
+		Phases    map[string]phaseStats `json:"phases"`
+	}{admission, len(samples), len(tail), retries, stats})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("phase_profile=%s", data)
 }
 
 type hotTenantCounters struct {

@@ -30,12 +30,17 @@ func (r commandReceipts) Find(ctx context.Context, key storage.CommandKey) (stor
 	return receipt, err == nil, err
 }
 
-func (r commandReceipts) Save(ctx context.Context, key storage.CommandKey, receipt storage.Receipt) error {
-	_, err := r.tx.Exec(ctx, `INSERT INTO mantis.command_receipts
+const insertCommandReceiptSQL = `INSERT INTO mantis.command_receipts
 		(tenant_id,project_id,principal_id,kind,request_id,fingerprint,credential_fingerprint,body)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-		r.tenant, key.Project, key.Principal, key.Kind, key.RequestID, receipt.Fingerprint, receipt.CredentialFingerprint, receipt.Body)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`
+
+func (r commandReceipts) Save(ctx context.Context, key storage.CommandKey, receipt storage.Receipt) error {
+	_, err := r.tx.Exec(ctx, insertCommandReceiptSQL, commandReceiptArgs(r.tenant, key, receipt)...)
 	return err
+}
+
+func commandReceiptArgs(tenant string, key storage.CommandKey, receipt storage.Receipt) []any {
+	return []any{tenant, key.Project, key.Principal, key.Kind, key.RequestID, receipt.Fingerprint, receipt.CredentialFingerprint, receipt.Body}
 }
 
 func claimCommandKind(cmd storage.TaskClaimCommand) string {
@@ -45,13 +50,13 @@ func claimCommandKind(cmd storage.TaskClaimCommand) string {
 	return "claim-next"
 }
 
-func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, digest string, expires time.Time, readbackOnly bool) (*storage.TaskLease, error) {
+func claimWithReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, agent, digest string, expires time.Time, readbackOnly bool, receiptBatch *pgx.Batch) (*storage.TaskLease, error) {
 	key := storage.CommandKey{Project: cmd.Project, Principal: agent, Kind: claimCommandKind(cmd), RequestID: cmd.RequestID}
 	query, err := json.Marshal(cmd)
 	if err != nil {
 		return nil, err
 	}
-	return resolveClaimReceipt(ctx, tx, cmd, key, digest, credentialDigest(string(query)), expires, false, readbackOnly)
+	return resolveClaimReceipt(ctx, tx, cmd, key, digest, credentialDigest(string(query)), expires, false, readbackOnly, receiptBatch)
 }
 
 const claimActorReceiptSQL = `WITH actor AS MATERIALIZED (` + claimActorSQL + `),
@@ -64,7 +69,7 @@ const claimActorReceiptSQL = `WITH actor AS MATERIALIZED (` + claimActorSQL + `)
 
 // Check for committed evidence in the authorization round trip. A miss still
 // takes the project lock and rechecks in a fresh statement before issuing work.
-func applyKeyedClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, digest string) (*storage.TaskLease, error) {
+func applyKeyedClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, digest string, receiptBatch *pgx.Batch) (*storage.TaskLease, error) {
 	kind := claimCommandKind(cmd)
 	var now time.Time
 	var found bool
@@ -78,7 +83,7 @@ func applyKeyedClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimComman
 		return nil, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 	}
 	if !found {
-		return claimWithReceipt(ctx, tx, cmd, agent, digest, expiry, false)
+		return claimWithReceipt(ctx, tx, cmd, agent, digest, expiry, false, receiptBatch)
 	}
 	key := storage.CommandKey{Project: cmd.Project, Principal: agent, Kind: kind, RequestID: cmd.RequestID}
 	query, err := json.Marshal(cmd)
@@ -89,7 +94,7 @@ func applyKeyedClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimComman
 }
 
 func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, key storage.CommandKey,
-	digest, fingerprint string, expires time.Time, requireImported, readbackOnly bool) (*storage.TaskLease, error) {
+	digest, fingerprint string, expires time.Time, requireImported, readbackOnly bool, receiptBatch *pgx.Batch) (*storage.TaskLease, error) {
 	point := cmd.TaskID != "" && !requireImported && !readbackOnly
 	var current lockedPointClaim
 	var err error
@@ -132,9 +137,16 @@ func resolveClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCo
 	if err != nil {
 		return nil, err
 	}
+	receipt := storage.Receipt{Fingerprint: fingerprint, CredentialFingerprint: digest,
+		Body: aead.Seal(nil, nil, raw, associated)}
+	if receiptBatch != nil {
+		// A top-level claim has no further writes. A failed receipt insert
+		// aborts the transaction before the queued COMMIT executes.
+		receiptBatch.Queue(insertCommandReceiptSQL, commandReceiptArgs(cmd.Tenant, key, receipt)...)
+		return lease, nil
+	}
 	writer := commandReceipts{tx: tx, tenant: cmd.Tenant}
-	return lease, writer.Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, CredentialFingerprint: digest,
-		Body: aead.Seal(nil, nil, raw, associated)})
+	return lease, writer.Save(ctx, key, receipt)
 }
 
 func replayClaimReceipt(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, key storage.CommandKey,

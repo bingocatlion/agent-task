@@ -107,18 +107,18 @@ func taskCommitError(err error) error {
 }
 
 func (p *taskStore) Claim(ctx context.Context, cmd storage.TaskClaimCommand) (*storage.TaskLease, error) {
-	return p.claimOn(ctx, p.pool, cmd)
+	return p.claimOn(ctx, cmd, nil)
 }
 
-func (p *taskStore) claimOn(ctx context.Context, writer transactionStarter, cmd storage.TaskClaimCommand) (*storage.TaskLease, error) {
+func (p *taskStore) claimOn(ctx context.Context, cmd storage.TaskClaimCommand, wrapTx func(pgx.Tx) pgx.Tx) (*storage.TaskLease, error) {
 	ctx = storage.WithTaskCredentialOperation(ctx, cmd.Project, cmd.TaskID, storage.CredentialTaskClaim)
 	if err := normalizeTaskClaim(&cmd); err != nil {
 		return nil, err
 	}
 	var lease *storage.TaskLease
-	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
+	err := retryTaskTransaction(ctx, func() error {
 		var err error
-		lease, err = claimInTx(ctx, tx, cmd)
+		lease, err = p.runClaimTransaction(ctx, cmd, wrapTx)
 		return err
 	})
 	readReceipt := func(tx pgx.Tx) (*storage.TaskLease, error) {
@@ -127,7 +127,7 @@ func (p *taskStore) claimOn(ctx context.Context, writer transactionStarter, cmd 
 		if err != nil {
 			return nil, err
 		}
-		return claimWithReceipt(ctx, tx, cmd, agent, digest, expires, true)
+		return claimWithReceipt(ctx, tx, cmd, agent, digest, expires, true, nil)
 	}
 	var frozen *storage.TaskClaimError
 	if cmd.RequestID != "" && cmd.TaskID != "" && errors.As(err, &frozen) && frozen.Code == "STORAGE_FROZEN" {
@@ -147,6 +147,41 @@ func (p *taskStore) claimOn(ctx context.Context, writer transactionStarter, cmd 
 		return nil, err
 	}
 	return recoverTaskCommandReceipt(ctx, p.pool, cmd.RequestID, lease, err, readReceipt)
+}
+
+func (p *taskStore) runClaimTransaction(ctx context.Context, cmd storage.TaskClaimCommand, wrapTx func(pgx.Tx) pgx.Tx) (*storage.TaskLease, error) {
+	conn, err := p.pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Release()
+	tx, err := conn.Conn().BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if conn.Conn().PgConn().TxStatus() != 'I' {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			_ = tx.Rollback(cleanupCtx)
+		}
+	}()
+
+	if wrapTx != nil {
+		tx = wrapTx(tx)
+	}
+	var receipt pgx.Batch
+	lease, err := claimInTx(ctx, tx, cmd, &receipt)
+	if err != nil {
+		return nil, taskStatementError(err)
+	}
+	if receipt.Len() == 0 {
+		return lease, taskCommitError(tx.Commit(ctx))
+	}
+	receipt.Queue("commit")
+	results := tx.SendBatch(ctx, &receipt)
+	_, receiptErr := results.Exec()
+	return lease, finishTaskCommitBatch(results, receiptErr)
 }
 
 func keyedCommandError(requestID string, err error) error {
@@ -228,7 +263,7 @@ func validProjectKey(key storage.ProjectKey) bool {
 	return identifier.MatchString(key.Tenant) && identifier.MatchString(key.Project)
 }
 
-func claimInTx(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand) (*storage.TaskLease, error) {
+func claimInTx(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, receipt *pgx.Batch) (*storage.TaskLease, error) {
 	digest := credentialDigest(cmd.Credential)
 	if cmd.RequestID == "" {
 		agent, policy, now, err := lockAuthorizedTaskProject(ctx, tx, cmd.ProjectKey, digest)
@@ -237,7 +272,7 @@ func claimInTx(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand) (*s
 		}
 		return selectClaim(ctx, tx, cmd, agent, policy, now)
 	}
-	return applyKeyedClaim(ctx, tx, cmd, digest)
+	return applyKeyedClaim(ctx, tx, cmd, digest, receipt)
 }
 
 func lockAuthorizedTaskProject(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, digest string) (string, string, time.Time, error) {

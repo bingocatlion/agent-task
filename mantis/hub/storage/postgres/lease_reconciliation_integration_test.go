@@ -5,16 +5,42 @@ package postgres
 
 import (
 	"context"
+	"errors"
+	"io"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"mantis.local/mantis/hub/storage"
 )
 
 const leaseReadbackTenant = "lease-readback-fixture"
 const leaseReadbackOwner = "postgres-lease-readback-fixture-owner"
+
+// Replace the terminal COMMIT with a real ROLLBACK and drop its response
+// to simulate an uncertain write that did not commit.
+type claimCommitAborted struct{ pgx.Tx }
+
+func (tx claimCommitAborted) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	last := batch.QueuedQueries[batch.Len()-1]
+	if last.SQL != "commit" {
+		return tx.Tx.SendBatch(ctx, batch)
+	}
+	last.SQL = "rollback"
+	return claimRollbackReplyLoss{tx.Tx.SendBatch(ctx, batch)}
+}
+
+type claimRollbackReplyLoss struct{ pgx.BatchResults }
+
+func (r claimRollbackReplyLoss) Exec() (pgconn.CommandTag, error) {
+	tag, err := r.BatchResults.Exec()
+	if err == nil && tag.String() == "ROLLBACK" {
+		return pgconn.CommandTag{}, io.ErrUnexpectedEOF
+	}
+	return tag, err
+}
 
 func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 	t.Helper()
@@ -26,7 +52,7 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		ctx := t.Context()
 		fixture := newPostgresLeaseReadback(t, writer, "claim-lost-reply", 1)
 		in := fixture.claimInput(fixture.tasks[0], 0, "first-claim")
-		out, err := store.claimOn(ctx, runnerCommitLoss{transactionStarter: writer.pool}, in)
+		out, err := store.claimOn(ctx, in, func(tx pgx.Tx) pgx.Tx { return claimCommitAborted{Tx: tx} })
 		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
 		if out != nil {
 			t.Fatal("rejected commit returned a lease")
@@ -36,10 +62,12 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		var release func()
 		readbackCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		got, err := store.claimOn(readbackCtx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
-			original = fixture.claim(t, peer, in)
-			release = holdProjectDuringLeaseReadback(t, peer, fixture.key)
-		}}, in)
+		got, err := store.claimOn(readbackCtx, in, func(tx pgx.Tx) pgx.Tx {
+			return taskCommitReplyLoss{Tx: tx, afterCommit: func() {
+				original = fixture.claim(t, peer, in)
+				release = holdProjectDuringLeaseReadback(t, peer, fixture.key)
+			}}
+		})
 		if err != nil || !reflect.DeepEqual(got, original) || got == nil || got.Attempt != 1 {
 			t.Fatalf("original claim receipt could not be confirmed while a peer held the project write lock: %v", err)
 		}
@@ -50,13 +78,49 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		fixture.assertEvents(t, peer, "task_claimed", 1)
 	})
 
+	t.Run("receipt constraint rolls back claim and event", func(t *testing.T) {
+		ctx := t.Context()
+		fixture := newPostgresLeaseReadback(t, writer, "claim-rejected-receipt", 1)
+		in := fixture.claimInput(fixture.tasks[0], 0, "fixture-rejected-claim-receipt")
+		if _, err := writer.pool.Exec(ctx, `ALTER TABLE mantis.command_receipts
+			ADD CONSTRAINT fixture_reject_claim_receipt CHECK (request_id <> 'fixture-rejected-claim-receipt')`); err != nil {
+			t.Fatal(err)
+		}
+		out, err := store.Claim(ctx, in)
+		var database *pgconn.PgError
+		if out != nil || !errors.As(err, &database) || database.ConstraintName != "fixture_reject_claim_receipt" {
+			t.Fatalf("receipt insert did not reject the claim: %v", err)
+		}
+		fixture.assertEvents(t, peer, "task_claimed", 0)
+		var status string
+		var attempt, receipts int
+		if err := peer.pool.QueryRow(ctx, `SELECT status, attempt,
+			(SELECT count(*) FROM mantis.command_receipts WHERE (tenant_id, project_id, request_id) = ($1,$2,$4))
+			FROM mantis.tasks WHERE (tenant_id, project_id, id) = ($1,$2,$3)`,
+			fixture.key.Tenant, fixture.key.Project, in.TaskID, in.RequestID).Scan(&status, &attempt, &receipts); err != nil {
+			t.Fatal(err)
+		}
+		if status != "todo" || attempt != 0 || receipts != 0 {
+			t.Fatalf("rejected receipt left task status %s, attempt %d, receipts %d", status, attempt, receipts)
+		}
+		if _, err := writer.pool.Exec(ctx, "ALTER TABLE mantis.command_receipts DROP CONSTRAINT fixture_reject_claim_receipt"); err != nil {
+			t.Fatal(err)
+		}
+		if got := fixture.claim(t, peer, in); got == nil || got.Attempt != 1 {
+			t.Fatal("original claim could not be retried after its rollback")
+		}
+		fixture.assertEvents(t, peer, "task_claimed", 1)
+	})
+
 	t.Run("claim recovery refuses to return a superseded token", func(t *testing.T) {
 		fixture := newPostgresLeaseReadback(t, writer, "claim-taken-over", 1)
 		in := fixture.claimInput(fixture.tasks[0], 0, "first-claim")
 		var successor *storage.TaskLease
-		got, err := store.claimOn(t.Context(), runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
-			successor = fixture.takeOver(t, peer, in.TaskID)
-		}}, in)
+		got, err := store.claimOn(t.Context(), in, func(tx pgx.Tx) pgx.Tx {
+			return taskCommitReplyLoss{Tx: tx, afterCommit: func() {
+				successor = fixture.takeOver(t, peer, in.TaskID)
+			}}
+		})
 		assertPostgresReviewFault(t, err, "LEASE_LOST")
 		if got != nil || successor == nil || successor.Attempt != 2 || successor.LeaseGeneration != 2 {
 			t.Fatal("the superseded lease was exposed or the new lease was lost")
@@ -96,10 +160,12 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		in := fixture.claimInput("", 0, "empty-claim")
 		readbackCtx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
-		out, err := store.claimOn(readbackCtx, runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
-			fixture.createTasks(t, peer, 1)
-			holdProjectDuringLeaseReadback(t, peer, fixture.key)
-		}}, in)
+		out, err := store.claimOn(readbackCtx, in, func(tx pgx.Tx) pgx.Tx {
+			return taskCommitReplyLoss{Tx: tx, afterCommit: func() {
+				fixture.createTasks(t, peer, 1)
+				holdProjectDuringLeaseReadback(t, peer, fixture.key)
+			}}
+		})
 		if err != nil || out != nil {
 			t.Fatalf("confirmed empty claim was not preserved: %v", err)
 		}

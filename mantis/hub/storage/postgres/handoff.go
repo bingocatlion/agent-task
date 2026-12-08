@@ -135,7 +135,7 @@ func resolveHandoffNext(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, 
 	}
 	key := storage.CommandKey{Project: in.Project, Principal: agent, Kind: "handoff-next", RequestID: in.RequestID}
 	cmd := storage.TaskClaimCommand{ProjectKey: in.ProjectKey, Labels: []string{}, Credential: in.Credential, SQLiteInputSHA256: in.SQLiteInputSHA256}
-	next, err := resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, expires, requireImported, readbackOnly)
+	next, err := resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, expires, requireImported, readbackOnly, nil)
 	var fault *storage.TaskClaimError
 	if errors.As(err, &fault) && fault.Code == "LEASE_LOST" {
 		return nil, true, nil

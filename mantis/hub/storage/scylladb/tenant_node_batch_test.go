@@ -3,6 +3,7 @@ package scylladb
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -11,6 +12,8 @@ type conditionalBucketFixture struct {
 	batches     int
 	singles     int
 	rejectBatch bool
+	corruptRead bool
+	groupReads  int
 }
 
 func (db *conditionalBucketFixture) insertNodeGroup(ctx context.Context, tenant string, refs []string, bodies map[string][]byte) (bool, error) {
@@ -29,6 +32,24 @@ func (db *conditionalBucketFixture) insertNodeGroup(ctx context.Context, tenant 
 func (db *conditionalBucketFixture) insertNode(ctx context.Context, tenant, ref string, body []byte) error {
 	db.singles++
 	return db.quorumBatchFixture.insertNode(ctx, tenant, ref, body)
+}
+
+func (db *conditionalBucketFixture) readAvailableNodeGroup(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
+	db.groupReads++
+	rows := make(map[string][]byte)
+	for _, ref := range refs {
+		body, err := db.readNode(ctx, tenant, ref)
+		if err != nil {
+			return nil, err
+		}
+		if body != nil {
+			rows[ref] = body
+		}
+	}
+	if db.corruptRead {
+		rows[refs[0]] = []byte("corrupt")
+	}
+	return rows, nil
 }
 
 func sameBucketFixtureNodes() ([]string, map[string][]byte) {
@@ -58,6 +79,37 @@ func TestScyllaQuorumStagingBatchesConditionalWritesInOneBucket(t *testing.T) {
 			}
 			if db.batches != 1 || db.singles != test.wantSingles || db.reads != 1 {
 				t.Fatalf("expected one conditional batch, %d single writes and a quorum readback; got %d, %d, %d", test.wantSingles, db.batches, db.singles, db.reads)
+			}
+		})
+	}
+}
+
+func TestScyllaQuorumStagingReconcilesOnlyMissingObjectsInRejectedBatch(t *testing.T) {
+	for _, corrupt := range []bool{false, true} {
+		name := "exact existing object"
+		if corrupt {
+			name = "corrupt existing object"
+		}
+		t.Run(name, func(t *testing.T) {
+			refs, bodies := sameBucketFixtureNodes()
+			backend := newProtectionTestBackend()
+			if err := backend.insertNode(t.Context(), "tenant", refs[0], bodies[refs[0]]); err != nil {
+				t.Fatal(err)
+			}
+			db := &conditionalBucketFixture{quorumBatchFixture: &quorumBatchFixture{
+				nativeMutationProtectionFixture: nativeMutationProtectionFixture{protectionTestBackend: backend, group: t.Name()},
+			}, rejectBatch: true, corruptRead: corrupt}
+			tree := nodeTree{snapshot: Snapshot{store: &TenantStore{db: db}, tenant: "tenant"}, staged: bodies}
+			err := tree.persistQuorumBatch(t.Context(), refs, db)
+			if corrupt {
+				if !errors.Is(err, ErrNodeIntegrity) || db.singles != 0 {
+					t.Fatalf("corrupt object did not stop staging: writes=%d, error=%v", db.singles, err)
+				}
+				return
+			}
+			if err != nil || db.singles != 1 || db.groupReads != 1 || db.reads != 1 {
+				t.Fatalf("expected one missing insert and complete quorum verification: inserts=%d group reads=%d checks=%d error=%v",
+					db.singles, db.groupReads, db.reads, err)
 			}
 		})
 	}

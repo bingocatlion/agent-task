@@ -271,7 +271,7 @@ func (db *observedLoadCatalog) insertNodeGroup(ctx context.Context, tenant strin
 	for _, ref := range refs {
 		total += len(bodies[ref])
 	}
-	if len(refs) < 2 || total > 32<<10 {
+	if len(refs) < 2 || total > maxConditionalNodeGroupBytes {
 		return db.cqlCatalog.insertNodeGroup(ctx, tenant, refs, bodies)
 	}
 	bucket, err := bucketFor(refs[0])
@@ -315,4 +315,10 @@ func (db *observedLoadCatalog) readNodes(ctx context.Context, tenant string, ref
 	db.counters.nodeBatches.Add(1)
 	db.counters.batchedNodes.Add(int64(len(refs)))
 	return db.cqlCatalog.readNodes(ctx, tenant, refs)
+}
+
+func (db *observedLoadCatalog) readAvailableNodeGroup(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
+	db.counters.nodeBatches.Add(1)
+	db.counters.batchedNodes.Add(int64(len(refs)))
+	return db.cqlCatalog.readAvailableNodeGroup(ctx, tenant, refs)
 }

@@ -41,8 +41,8 @@ func TestLiveScyllaTenantConditionalNodeBatchRetainsExistingIncarnations(t *test
 	if err := tree.persistQuorumBatch(ctx, refs, observed); err != nil {
 		t.Fatalf("individual fallback failed to supply the missing object: %v", err)
 	}
-	if got := counters.nodes.Load(); got != 4 {
-		t.Errorf("staging attempted two nodes in a rejected batch and two fallback inserts, measured %d", got)
+	if got := counters.nodes.Load(); got != 3 {
+		t.Errorf("staging attempted two nodes in a rejected batch and one fallback insert, measured %d", got)
 	}
 	if counters.nodeWritesBatched.Load() != 1 || counters.nodeBatchRejected.Load() != 1 {
 		t.Fatal("the staged fallback did not record its rejected native batch")

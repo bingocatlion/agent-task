@@ -146,7 +146,7 @@ func (db *cqlCatalog) readNodes(ctx context.Context, tenant string, refs []strin
 		results := make([]map[string][]byte, len(batch))
 		failures := make([]error, len(batch))
 		for i, read := range batch {
-			group.Go(func() { results[i], failures[i] = db.readNodeBucket(ctx, tenant, read) })
+			group.Go(func() { results[i], failures[i] = db.readNodeBucket(ctx, tenant, read, true) })
 		}
 		group.Wait()
 		if err := errors.Join(failures...); err != nil {
@@ -159,7 +159,17 @@ func (db *cqlCatalog) readNodes(ctx context.Context, tenant string, refs []strin
 	return nodes, nil
 }
 
-func (db *cqlCatalog) readNodeBucket(ctx context.Context, tenant string, read nodeBucketRead) (map[string][]byte, error) {
+// readAvailableNodeGroup is used only to reconcile a rejected conditional
+// batch. Missing rows are expected here and still need conditional inserts.
+func (db *cqlCatalog) readAvailableNodeGroup(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
+	bucket, err := bucketFor(refs[0])
+	if err != nil {
+		return nil, err
+	}
+	return db.readNodeBucket(ctx, tenant, nodeBucketRead{bucket: bucket, refs: refs}, false)
+}
+
+func (db *cqlCatalog) readNodeBucket(ctx context.Context, tenant string, read nodeBucketRead, requireAll bool) (map[string][]byte, error) {
 	statement := `SELECT node_ref, content_sha256, body FROM ` + db.keyspace() + `.immutable_nodes WHERE tenant_id = ? AND bucket = ? AND node_ref IN ?`
 	iter := db.session.QueryWithContext(ctx, statement, tenant, read.bucket, read.refs).Consistency(gocql.LocalQuorum).Iter()
 	expected := make(map[string]struct{}, len(read.refs))
@@ -183,7 +193,7 @@ func (db *cqlCatalog) readNodeBucket(ctx context.Context, tenant string, read no
 	if err := iter.Close(); err != nil {
 		return nil, probeError(ctx, "could not read the ScyllaDB tenant node batch at quorum")
 	}
-	if len(expected) != 0 {
+	if requireAll && len(expected) != 0 {
 		return nil, ErrNodeIntegrity
 	}
 	return rows, nil
@@ -222,7 +232,7 @@ func (db *cqlCatalog) insertNodeGroup(ctx context.Context, tenant string, refs [
 		size += len(bodies[ref])
 	}
 	// Keep large encrypted objects on the existing single-row path.
-	if size > 32<<10 {
+	if size > maxConditionalNodeGroupBytes {
 		return false, nil
 	}
 	batch := db.session.BatchWithContext(ctx, gocql.LoggedBatch).

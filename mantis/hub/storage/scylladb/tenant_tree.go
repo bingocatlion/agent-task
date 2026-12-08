@@ -300,6 +300,12 @@ type conditionalNodeBatchWriter interface {
 	insertNodeGroup(context.Context, string, []string, map[string][]byte) (bool, error)
 }
 
+const maxConditionalNodeGroupBytes = 32 << 10
+
+type availableNodeGroupReader interface {
+	readAvailableNodeGroup(context.Context, string, []string) (map[string][]byte, error)
+}
+
 // persistQuorumBatch checks previously staged addresses at quorum in parallel
 // with new writes. An unresolved check falls back to conditional staging.
 func (t nodeTree) persistQuorumBatch(ctx context.Context, refs []string, reader batchNodeReader) error {
@@ -348,6 +354,7 @@ func (t nodeTree) persistQuorumBatch(ctx context.Context, refs []string, reader 
 func (t nodeTree) writeQuorumBatch(ctx context.Context, refs []string, reader batchNodeReader) error {
 	db, tenant := t.snapshot.store.db, t.snapshot.tenant
 	batchWriter, _ := db.(conditionalNodeBatchWriter)
+	groupReader, _ := db.(availableNodeGroupReader)
 	partitions := make(map[int][]int, len(refs))
 	for i, ref := range refs {
 		bucket, err := bucketFor(ref)
@@ -357,31 +364,58 @@ func (t nodeTree) writeQuorumBatch(ctx context.Context, refs []string, reader ba
 		partitions[bucket] = append(partitions[bucket], i)
 	}
 	failures := make([]error, len(refs))
+	groupFaults := make([]error, len(refs))
 	var writes sync.WaitGroup
 	// Conditional writes for one CQL partition contend on the same Paxos
 	// state even when their clustering keys differ.
 	for _, indices := range partitions {
 		writes.Go(func() {
 			for group := range slices.Chunk(indices, 4) {
+				var existing map[string][]byte
 				if batchWriter != nil && len(group) > 1 {
-					var groupedRefs []string
+					groupedRefs := make([]string, 0, len(group))
+					var size int
 					for _, i := range group {
 						groupedRefs = append(groupedRefs, refs[i])
+						size += len(t.staged[refs[i]])
 					}
-					if applied, err := batchWriter.insertNodeGroup(ctx, tenant, groupedRefs, t.staged); err == nil && applied {
+					applied, err := batchWriter.insertNodeGroup(ctx, tenant, groupedRefs, t.staged)
+					if err == nil && applied {
 						continue
 					}
-					// An existing row rejects the entire batch. Individual
-					// conditional inserts can supply the missing rows safely.
+					if err == nil && groupReader != nil && size <= maxConditionalNodeGroupBytes {
+						// A known rejection can mean some rows already exist. A
+						// quorum read avoids another CAS on exact existing rows.
+						existing, err = groupReader.readAvailableNodeGroup(ctx, tenant, groupedRefs)
+						if errors.Is(err, ErrNodeIntegrity) {
+							groupFaults[group[0]] = err
+							return
+						}
+						if err != nil {
+							existing = nil
+						}
+					}
+					for ref, body := range existing {
+						if !bytes.Equal(body, t.staged[ref]) {
+							groupFaults[group[0]] = ErrNodeIntegrity
+							return
+						}
+					}
 				}
 				for _, i := range group {
 					ref := refs[i]
+					if _, confirmed := existing[ref]; confirmed {
+						continue
+					}
 					failures[i] = db.insertNode(ctx, tenant, ref, t.staged[ref])
 				}
 			}
 		})
 	}
 	writes.Wait()
+	if err := errors.Join(groupFaults...); err != nil {
+		return err
+	}
 	rows, err := reader.readNodes(ctx, tenant, refs)
 	if err != nil {
 		retried := false

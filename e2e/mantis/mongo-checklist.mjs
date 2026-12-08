@@ -86,7 +86,15 @@ export async function verifyMongoChecklist(first, second, binary, work, env, own
   const confirmation = await syncWithLostConfirmation(second, binary, project, change, path, env, owner, readCursor)
   assert.deepEqual(confirmation.result, {written: 1, acknowledged: 1})
   assert.equal(confirmation.attempts, 2)
-  assert.equal(confirmation.file_sha256, createHash('sha256').update(expected).digest('hex'))
+  assert.equal(confirmation.receipt.file_sha256, createHash('sha256').update(expected).digest('hex'))
+  const receiptRoute = `/projects/${project}/changes/${change}/writeback-receipts/`
+  const recorded = await api(first, receiptRoute + confirmation.receipt.confirmation_id, owner)
+  assert.equal(recorded.confirmation_id, confirmation.receipt.confirmation_id)
+  assert.equal(recorded.file_sha256, confirmation.receipt.file_sha256)
+  assert.equal(recorded.outcome, 'confirmed')
+  assert.deepEqual(recorded.tasks, pending)
+  assert.equal((await api(first, receiptRoute + confirmation.receipt.confirmation_id, worker.token, undefined, 403)).code, 'FORBIDDEN')
+  assert.equal((await api(first, receiptRoute + 'unknown-confirmation', owner, undefined, 404)).code, 'NOT_FOUND')
   assert.equal(readFileSync(path, 'utf8'), expected)
   assert.deepEqual(await api(first, pendingRoute, owner), [])
   const snapshot = await api(first, snapshotRoute, owner)
@@ -164,7 +172,7 @@ async function syncWithLostConfirmation(backend, binary, project, change, path, 
         else resolve(stdout)
       })
     })
-    return {result: JSON.parse(result), attempts, file_sha256: originalReceipt?.file_sha256}
+    return {result: JSON.parse(result), attempts, receipt: originalReceipt}
   } finally {
     await new Promise(resolve => proxy.close(resolve))
   }

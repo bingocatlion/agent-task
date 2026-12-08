@@ -218,6 +218,7 @@
   - ScyllaDB 仓库绑定、文件固定与取消固定、单独文件保留清理和记忆搜索重建在 CQL 应答丢失且租户根已推进时从当前根读取原回执。保留后续固定状态、后来出现的可清理版本和旧索引报告。见 [维护命令断连复验](acceptance.md#scylladb-维护命令断连复验)。
   - SQLite、PostgreSQL 和 MongoDB 的清单确认与冲突报告持久化后丢失应答时，按当前 Owner 授权、原确认 ID 和原报告摘要取回回执。提交前失败保留待回写项。见 [清单回写提交对账](acceptance.md#清单回写提交对账)。
   - MongoDB 在迁移停写后仍允许 Owner 取回原清单确认和冲突回执。原 ID 改参返回 `CONFLICT`，新 ID 返回 `STORAGE_FROZEN`。见 [MongoDB 停写后的清单回执](acceptance.md#mongodb-停写后的清单回执)。
+  - MongoDB 独立查询原回执使用只读快照，同时核验当前 Owner。双连接覆盖项目持锁、源库停写和原始确认及冲突回读。见 [MongoDB 清单回执独立查询](acceptance.md#mongodb-清单回执独立查询)。
   - SQLite 独立凭证签发、主凭证轮换、续期和指定凭证撤销复用原回执做提交后只读对账。真库复验回滚不补写、同键异参拒绝、对端撤销后不返回旧 Token。见 [SQLite Agent 凭证提交回执复验](acceptance.md#sqlite-agent-凭证提交回执复验)。
   - SQLite 项目创建、Agent 和 Reviewer 创建、注册码签发、项目授权及 Agent 停用，在提交应答丢失后从只读回执确认。复验原注册码已被使用时拒绝回传，以及恢复旧确认时保留对端撤权与替换凭证。见 [SQLite Owner 项目与 Agent 管理提交回执](acceptance.md#sqlite-owner-项目与-agent-管理提交回执)。
   - SQLite 普通注册码兑换、审批注册申请和审批后领证在提交应答丢失后，从只读快照核对原申请和回执。回滚保留待重试状态，对端轮换主凭证后拒绝返回旧 Token。见 [SQLite 公开注册提交回执复验](acceptance.md#sqlite-公开注册提交回执复验)。

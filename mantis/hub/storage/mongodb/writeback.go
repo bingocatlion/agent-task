@@ -291,7 +291,7 @@ func (s *Store) ReadWritebackReceipt(ctx context.Context, in storage.TaskWriteba
 		return empty, fault("VALIDATION", "A valid project, change and confirmation ID are required.")
 	}
 	key := writebackReceiptID(writebackPlanID(in), id)
-	return runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (storage.TaskWritebackRecord, error) {
+	return runReceiptSnapshot(ctx, s.db.Client(), func(ctx context.Context) (storage.TaskWritebackRecord, error) {
 		if _, _, err := s.fenceOwnerProject(ctx, in.ProjectKey, in.Credential); err != nil {
 			return empty, err
 		}

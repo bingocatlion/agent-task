@@ -8892,3 +8892,11 @@ ScyllaDB 存储包竞态测试通过。补充执行全模块竞态时，`hub` �
 本地与 GitHub Actions 使用 `bash scripts/test-mantis-hub-race.sh`。六个 Hub 组按排序后的测试名轮转分配，另一个组覆盖其余 Go 包。托管作业传入组名，本地默认并行运行全部组。竞态检测和每组九分钟上限保持不变。
 
 最终复跑约 3 分 17 秒，脚本退出码为 0。六组共 228 个 Hub 测试逐项通过，每组 38 个，且与发现清单逐项一致。其余 14 个 Go 包全部覆盖，无竞态告警。脚本通过 Bash 语法检查和 ShellCheck。上一提交 `2f95166b` 的七个竞态作业及六个存储作业均通过，存储汇总门禁通过。[GitHub Actions 记录](https://github.com/bingocatlion/agent-task/actions/runs/47980610222)
+
+## MongoDB 清单回执独立查询
+
+2026-12-08（北京时间）。MongoDB 独立读取已保存的清单回执时，原查询在读取完成后仍发出提交命令。驱动级回归让该提交失败，旧实现返回 `MongoDB could not confirm the transaction`。改用既有只读快照入口，在同一快照内核对当前 Owner、项目、变更和确认 ID，读取结束后关闭快照。测试核对四次查询、快照清理和原响应，存储命令中没有写入和提交。
+
+MongoDB 8.0.32、BSON 030、同机三成员 TLS 真库对账套件通过。第二连接持项目写锁时，Owner 可以独立读取已提交的确认及冲突回执。冻结源库后两份回执仍可读取，项目 BSON 与写入栅栏记录保持原样。两类回写事件各保留一条。之后强制终止主节点并重新选举，七项 HTTP 存储合同通过。 两个真实 Hub 通过 CLI 回写一个复选框，首次 HTTP 确认应答丢失后使用同一请求成功重放。另一个 Hub 的独立查询返回相同确认 ID、文件摘要及已批准条目。普通 Agent 返回 403，未知确认 ID 返回 404。Go 全模块测试、构建、Go vet、MongoDB 包竞态、变更行 lint 及六个 OpenSpec 严格校验通过。
+
+另下载 `2f95166b` 的托管报告，按源提交和运行 ID 验证 SQLite、PostgreSQL、MongoDB、ScyllaDB 四个引擎的六种配置，共 42 项通过、0 失败、0 跳过。此次验收为同机配置，跨主机容量门槛仍按原任务验收。[GitHub Actions 记录](https://github.com/bingocatlion/agent-task/actions/runs/47980610222)

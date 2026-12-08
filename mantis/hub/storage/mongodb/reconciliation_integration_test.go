@@ -1070,6 +1070,12 @@ func verifyMongoWritebackReconciliation(t *testing.T, writer, peer *Store) {
 			if err != nil || got != test.want {
 				t.Errorf("%s writeback replay under peer lock: %+v (%v)", test.in.Outcome, got, err)
 			}
+			limited, cancel = context.WithTimeout(ctx, time.Second)
+			record, err := peer.ReadWritebackReceipt(limited, writeback, test.in.ConfirmationID)
+			cancel()
+			if err != nil || record.Receipt != test.want || record.Report.Credential != "" {
+				t.Errorf("%s writeback lookup under peer lock: %+v (%v)", test.in.Outcome, record.Receipt, err)
+			}
 		}
 		limited, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
@@ -1145,6 +1151,10 @@ func verifyMongoWritebackReconciliation(t *testing.T, writer, peer *Store) {
 		}
 		if err != nil || replayed != original {
 			t.Fatalf("frozen MongoDB did not replay its original %s receipt: %+v (%v)", in.Outcome, replayed, err)
+		}
+		record, err := peer.ReadWritebackReceipt(ctx, writeback, in.ConfirmationID)
+		if err != nil || record.Receipt != original || record.Report.Credential != "" {
+			t.Fatalf("frozen MongoDB did not return its original %s receipt: %+v (%v)", in.Outcome, record.Receipt, err)
 		}
 	}
 	changed := confirm

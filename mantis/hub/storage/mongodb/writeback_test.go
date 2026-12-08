@@ -3,6 +3,8 @@ package mongodb
 
 import (
 	"bytes"
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,7 +96,7 @@ func TestMongoWritebackConfirmCommitsAndReplaysAcrossOwnerCredentials(t *testing
 	if err != nil || again != receipt || len(*replay) != 5 {
 		t.Fatalf("confirmation was not replayed across eligible Owner keys: %+v (%v)", again, err)
 	}
-	peer, _ = mockTaskStore(t, fences...)
+	peer, _ = mockTaskStore(t, append(writebackReceiptReadReplies(in, stored), ok)...)
 	got, err := peer.ReadWritebackReceipt(t.Context(), in.TaskWritebackAccess, in.ConfirmationID)
 	if err != nil || got.Receipt != receipt || got.Report.Credential != "" || got.Report.Path != in.Path {
 		t.Fatalf("failed to read scoped writeback proof: %+v (%v)", got.Receipt, err)
@@ -112,6 +114,49 @@ func TestMongoWritebackConfirmCommitsAndReplaysAcrossOwnerCredentials(t *testing
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
 	if out.Acknowledged != 0 {
 		t.Fatal("returned an unconfirmed receipt")
+	}
+}
+
+// writebackReceiptReadReplies models Owner authorization and the receipt
+// lookup in the same snapshot, without modifying the project.
+func writebackReceiptReadReplies(in storage.TaskWritebackReport, stored taskResultReceipt) []bson.D {
+	return []bson.D{
+		findTasksReply(credentialCollection, bson.M{"actor": "owner", "channel": "both"}),
+		findTasksReply(agentCollection, bson.M{"owner": true}),
+		findTasksReply(projectCollection, projectState{ID: keyForProject(in.ProjectKey), LeaseClock: claimTime}),
+		findTasksReply(receiptCollection, stored),
+	}
+}
+
+// TestMongoReadWritebackReceiptReturnsSnapshotWithoutCommit verifies that
+// looking up a committed receipt does not depend on another commit response.
+func TestMongoReadWritebackReceiptReturnsSnapshotWithoutCommit(t *testing.T) {
+	// given
+	in, _, _, _ := writebackFixture()
+	want := storage.TaskWritebackReceipt{Acknowledged: 1, Outcome: in.Outcome, FileSHA256: in.FileSHA256, RecordedAt: claimTime}
+	body, err := json.Marshal(storage.TaskWritebackRecord{Report: in, Receipt: want})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := taskResultReceipt{ID: writebackReceiptID(writebackPlanID(in.TaskWritebackAccess), in.ConfirmationID),
+		Fingerprint: digestCredential(string(body)), Count: 1, Body: body}
+	failedCommit := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture cannot confirm a new commit"}}
+	store, commands := mockTaskStore(t, append(writebackReceiptReadReplies(in, stored), failedCommit)...)
+	store.writeAdmission = true
+
+	// when
+	record, err := store.ReadWritebackReceipt(t.Context(), in.TaskWritebackAccess, in.ConfirmationID)
+
+	// then
+	var names []string
+	for _, command := range *commands {
+		names = append(names, command.CommandName)
+	}
+	if err != nil || record.Receipt != want || record.Report.Credential != "" {
+		t.Fatalf("expected original receipt from the read snapshot: %+v (%v), commands: %v", record.Receipt, err, names)
+	}
+	if !slices.Equal(names, []string{"find", "find", "find", "find", "abortTransaction"}) {
+		t.Fatalf("expected read snapshot cleanup without a new commit, got %v", names)
 	}
 }
 

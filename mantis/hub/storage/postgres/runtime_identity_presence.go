@@ -20,7 +20,7 @@ func (s *Schema) reportRuntimeIdentityPresenceOn(ctx context.Context, writer tra
 	if err := in.Validate(); err != nil {
 		return storage.IdentityPresenceReceipt{}, err
 	}
-	record := func(tx pgx.Tx, update func(string) error) (storage.IdentityPresenceReceipt, error) {
+	return runProjectReceiptCommand(ctx, s.pool, writer, in.RequestID, func(tx pgx.Tx, replayOnly bool) (storage.IdentityPresenceReceipt, error) {
 		actor, expires, err := lookupRuntimeActor(ctx, tx, project.Tenant, credential)
 		if err != nil {
 			return storage.IdentityPresenceReceipt{}, err
@@ -28,28 +28,16 @@ func (s *Schema) reportRuntimeIdentityPresenceOn(ctx context.Context, writer tra
 		if actor.Owner || actor.Project != project.Project || actor.CredentialPolicy != "" {
 			return storage.IdentityPresenceReceipt{}, claimFault("FORBIDDEN", "Updating presence requires a project-wide Agent credential.")
 		}
-		_, now, err := lockTaskProject(ctx, tx, project)
+		now, err := projectReceiptCommandClock(ctx, tx, project, expires, replayOnly)
 		if err != nil {
 			return storage.IdentityPresenceReceipt{}, err
 		}
-		if !expires.After(now) {
-			return storage.IdentityPresenceReceipt{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
-		}
 		receipt := in.Key(actor.Project, actor.ID)
-		return in.Record(ctx, receipt, commandReceipts{tx, project.Tenant}, now, func() error { return update(actor.ID) })
-	}
-	var out storage.IdentityPresenceReceipt
-	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
-		var err error
-		out, err = record(tx, func(agent string) error {
-			return setRuntimePresenceMetadata(ctx, tx, project.Tenant, agent, in.RuntimePresence)
+		return in.Record(ctx, receipt, commandReceipts{tx, project.Tenant}, now, func() error {
+			if replayOnly {
+				return errUnknownTaskCommit
+			}
+			return setRuntimePresenceMetadata(ctx, tx, project.Tenant, actor.ID, in.RuntimePresence)
 		})
-		return err
-	})
-	if err != nil {
-		out = storage.IdentityPresenceReceipt{}
-	}
-	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (storage.IdentityPresenceReceipt, error) {
-		return record(tx, func(string) error { return errUnknownTaskCommit })
 	})
 }

@@ -4,12 +4,18 @@
 package hub
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"mantis.local/mantis/hub/storage"
 	pg "mantis.local/mantis/hub/storage/postgres"
 )
@@ -67,6 +73,57 @@ func TestPostgresMCPDiscoveryRejectsAnIdentityRevokedAfterAuthentication(t *test
 		strings.Contains(denied.Body.String(), `"name":"next_task"`) {
 		t.Fatalf("revoked identity retained MCP discovery, HTTP %d", denied.Code)
 	}
+
+	t.Run("keyed presence replay returns through REST and MCP during a project write lock", func(t *testing.T) {
+		worker, err := source.createAgent(ctx, owner, AgentInput{Project: "demo", Name: "Presence worker", Scope: "write"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		const report = `{"machine":"workstation","model":"model-a","request_id":"presence-replay"}`
+		call := func(path, body string) string {
+			t.Helper()
+			requestCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			r := httptest.NewRequestWithContext(requestCtx, http.MethodPost, path, strings.NewReader(body))
+			r.Header.Set("Authorization", "Bearer "+worker.Token)
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Accept", "application/json, text/event-stream")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != http.StatusOK {
+				t.Fatalf("presence request to %s returned HTTP %d", path, w.Code)
+			}
+			return w.Body.String()
+		}
+		var initial IdentityReport
+		if err := json.Unmarshal([]byte(call(APIPrefix+"/whoami", report)), &initial); err != nil || initial.PresenceReceipt == nil {
+			t.Fatalf("missing initial presence receipt: %v", err)
+		}
+		locker, err := pgxpool.New(ctx, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer locker.Close()
+		held, err := locker.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = held.Rollback(context.Background()) }()
+		if _, err := held.Exec(ctx, `SELECT id FROM mantis.projects WHERE tenant_id=$1 AND id='demo' FOR NO KEY UPDATE`, tenant); err != nil {
+			t.Fatal(err)
+		}
+		var replay IdentityReport
+		if err := json.Unmarshal([]byte(call(APIPrefix+"/whoami", report)), &replay); err != nil ||
+			replay.PresenceReceipt == nil || *replay.PresenceReceipt != *initial.PresenceReceipt {
+			t.Fatalf("REST did not replay the original presence receipt: %v", err)
+		}
+		payload := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whoami","arguments":` + report + `}}`
+		result := call(hubMCPPath, payload)
+		if !strings.Contains(result, `"presence_receipt"`) || !strings.Contains(result, initial.PresenceReceipt.Reported.Format(time.RFC3339Nano)) ||
+			strings.Contains(result, `"isError":true`) {
+			t.Fatal("MCP did not return the original presence receipt")
+		}
+	})
 
 	t.Run("scoped edit cannot commit after its exact credential is revoked", func(t *testing.T) {
 		worker, err := source.createAgent(ctx, owner, AgentInput{Project: "demo", Name: "scoped writer", Scope: "write"})

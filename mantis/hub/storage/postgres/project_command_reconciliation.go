@@ -92,9 +92,9 @@ func (r requiredCommandReceipt) Save(context.Context, storage.CommandKey, storag
 	return errUnknownTaskCommit
 }
 
-// runKnowledgeReceiptCommand looks up committed evidence before taking the
+// runProjectReceiptCommand looks up committed evidence before taking the
 // project writer lock. The replay callback must stop on a missing receipt.
-func runKnowledgeReceiptCommand[T any](ctx context.Context, reader, writer transactionStarter, requestID string,
+func runProjectReceiptCommand[T any](ctx context.Context, reader, writer transactionStarter, requestID string,
 	record func(pgx.Tx, bool) (T, error),
 ) (T, error) {
 	readback := func(tx pgx.Tx) (T, error) { return record(tx, true) }
@@ -125,7 +125,7 @@ func runKnowledgeReceiptCommand[T any](ctx context.Context, reader, writer trans
 	return recoverTaskCommandReceipt(ctx, reader, requestID, result, err, readback)
 }
 
-func knowledgeWriteClock(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, expires time.Time, replayOnly bool) (time.Time, error) {
+func projectReceiptCommandClock(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, expires time.Time, replayOnly bool) (time.Time, error) {
 	var now time.Time
 	var err error
 	if replayOnly {

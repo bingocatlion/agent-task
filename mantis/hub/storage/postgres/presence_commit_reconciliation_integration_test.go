@@ -4,6 +4,8 @@
 package postgres
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -12,6 +14,34 @@ import (
 
 func verifyPostgresPresenceCommitReadback(t *testing.T, writer, peer *Schema, tenant, owner string) {
 	t.Helper()
+	t.Run("committed presence can be reconciled while the project is write locked", func(t *testing.T) {
+		key, agent := postgresPresenceFixture(t, writer, tenant, owner, "presence-project-lock")
+		in := storage.IdentityPresenceCommand{RequestID: "presence-locked",
+			RuntimePresence: storage.RuntimePresence{Machine: "committed-machine", Model: "committed-model"}}
+		lost := runnerCommitLoss{transactionStarter: writer.pool, afterCommit: func() {
+			holdProjectDuringLeaseReadback(t, peer, key)
+		}}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		original, err := writer.reportRuntimeIdentityPresenceOn(ctx, lost, key, agent, in)
+		if err != nil || original.RequestID != in.RequestID || original.Reported.IsZero() {
+			t.Fatalf("could not reconcile the committed presence while the project was locked: %v", err)
+		}
+		replayed, err := peer.ReportRuntimeIdentityPresence(ctx, key, agent, in)
+		if err != nil || replayed != original {
+			t.Fatalf("explicit retry did not return the committed presence: %v", err)
+		}
+		in.Model = "changed-model"
+		_, err = peer.ReportRuntimeIdentityPresence(ctx, key, agent, in)
+		assertPostgresReviewFault(t, err, "CONFLICT")
+
+		in.RequestID = "presence-new"
+		_, err = peer.ReportRuntimeIdentityPresence(ctx, key, agent, in)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("first write should have waited for the project lock: %v", err)
+		}
+		assertPostgresPresence(t, peer, key, owner, storage.RuntimePresence{Machine: original.Machine, Model: original.Model})
+	})
 	t.Run("old confirmation preserves later machine and model", func(t *testing.T) {
 		ctx := t.Context()
 		key, agent := postgresPresenceFixture(t, writer, tenant, owner, "presence-reply")

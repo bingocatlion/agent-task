@@ -13,9 +13,14 @@ func (s *Schema) ReportRuntimeIdentity(ctx context.Context, tenant, credential s
 	if !validTaskText(presence.Machine, presence.Model) || len(presence.Machine) > 128 || len(presence.Model) > 128 {
 		return storage.RuntimeIdentityReport{}, claimFault("VALIDATION", "Machine and model must be valid text of at most 128 bytes.")
 	}
+	hasMetadata := presence != (storage.RuntimePresence{})
+	isolation := pgx.RepeatableRead
+	if hasMetadata {
+		isolation = pgx.ReadCommitted
+	}
 	var out storage.RuntimeIdentityReport
 	run := func(observe bool) error {
-		return taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		return taskCommandWithIsolation(ctx, s.pool, isolation, func(tx pgx.Tx) error {
 			actor, expires, err := lookupRuntimeActor(ctx, tx, tenant, credential)
 			if err != nil {
 				return err
@@ -25,7 +30,14 @@ func (s *Schema) ReportRuntimeIdentity(ctx context.Context, tenant, credential s
 				return nil
 			}
 			key := storage.ProjectKey{Tenant: tenant, Project: actor.Project}
-			_, now, err := lockRuntimeReadProject(ctx, tx, key, expires)
+			var now time.Time
+			if hasMetadata {
+				_, now, err = lockRuntimeReadProject(ctx, tx, key, expires)
+			} else {
+				// Identity and active claims can share a snapshot without blocking
+				// a committed presence receipt on the project's next writer.
+				now, err = projectReceiptCommandClock(ctx, tx, key, expires, true)
+			}
 			if err != nil {
 				return err
 			}
@@ -41,7 +53,7 @@ func (s *Schema) ReportRuntimeIdentity(ctx context.Context, tenant, credential s
 			if actor.CredentialPolicy != "" {
 				return nil
 			}
-			if presence != (storage.RuntimePresence{}) {
+			if hasMetadata {
 				if err := setRuntimePresenceMetadata(ctx, tx, tenant, actor.ID, presence); err != nil {
 					return err
 				}
@@ -58,7 +70,7 @@ func (s *Schema) ReportRuntimeIdentity(ctx context.Context, tenant, credential s
 		})
 	}
 	err := run(true)
-	if presence == (storage.RuntimePresence{}) && returnIsFrozen(err) {
+	if !hasMetadata && returnIsFrozen(err) {
 		err = run(false)
 	}
 	return out, err

@@ -43,8 +43,8 @@ func (in IdentityPresenceCommand) Key(project, agent string) CommandKey {
 	return CommandKey{Project: project, Principal: agent, Kind: IdentityPresenceReceiptKind, RequestID: in.RequestID}
 }
 
-// Record applies a metadata update once. The transaction must authorize the
-// current Agent and hold its write fence before checking the receipt.
+// Record applies a metadata update once. Both writes and receipt lookups must
+// authorize the current Agent. A write must check the receipt under its write fence.
 func (in IdentityPresenceCommand) Record(ctx context.Context, key CommandKey, receipts ReceiptWriter,
 	reported time.Time, update func() error,
 ) (IdentityPresenceReceipt, error) {

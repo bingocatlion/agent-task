@@ -165,7 +165,7 @@ func authorizeRuntimeMemoryWrite(ctx context.Context, tx pgx.Tx, key storage.Pro
 	if err := checkRuntimeMemoryOwner(actor, ref); err != nil {
 		return actor, time.Time{}, err
 	}
-	now, err := knowledgeWriteClock(ctx, tx, key, expiry, replayOnly)
+	now, err := projectReceiptCommandClock(ctx, tx, key, expiry, replayOnly)
 	return actor, now, err
 }
 
@@ -221,7 +221,7 @@ func (s *Schema) putRuntimeMemoryOn(ctx context.Context, writer transactionStart
 		return out, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
 	ctx = storage.WithMemoryCredentialOperation(ctx, in.MemoryRef, storage.CredentialMemoryWrite)
-	return runKnowledgeReceiptCommand(ctx, s.pool, writer, in.RequestID, func(tx pgx.Tx, replayOnly bool) (storage.RuntimeMemoryRecord, error) {
+	return runProjectReceiptCommand(ctx, s.pool, writer, in.RequestID, func(tx pgx.Tx, replayOnly bool) (storage.RuntimeMemoryRecord, error) {
 		actor, now, err := authorizeRuntimeMemoryWrite(ctx, tx, key, token, in.MemoryRef, replayOnly)
 		if err != nil {
 			return storage.RuntimeMemoryRecord{}, err

@@ -8836,3 +8836,11 @@ Hub 在写入冲突后通过只读快照核对当前权限、原请求 ID 和输
 比较的 Hub 构建 SHA-256：基线 `eff28f4f0cb040086d66b4c06c81571e377269807284a7ccf4a776279f84c2cc`，候选 `09d120c8300cf362d90fffd9c1d087d52ce12559aa5c84e3438791143eff9369`。
 
 最终保留的实现通过 `bash e2e/mantis/postgres-schema.sh --go-only`，覆盖 TLS 真库竞争、跨实例授权撤销、ScyllaDB 导入及 SQLite 与 PostgreSQL 双向任务回执切换。Go 全量测试、构建、`go vet`、PostgreSQL 变更行 lint 和六项 OpenSpec 严格校验通过。
+
+## PostgreSQL 身份上报项目锁复验
+
+2026-12-08（北京时间）。PostgreSQL 16.15、SQL 058、TLS `verify-full`，两个独立连接池。注入提交应答丢失时，先实际提交 Agent 机器和模型及原回执，再由对端取得项目写锁。基线在一秒内仍返回 `COMMIT_UNKNOWN`。修复后在新快照核对当前凭证、项目授予、凭证到期和原请求摘要，从已提交记录取回原回执。持锁期间用同键异参返回 `CONFLICT`，全新请求仍等待写锁并在本轮期限内无写入。提交前中断时，机器和模型无变化。恢复旧回执保留对端后来上报的机器和模型，已轮换凭证无法恢复原回执。
+
+REST 和 MCP 的 `whoami` 在回执后继续读取当前 Agent、规则版本和活跃任务。会话详情采用可重复读快照并复核凭证与项目授予。既有 Token 最近使用时间观测继续按原间隔执行。实际路由回归先经 REST 上报，再持有项目写锁，分别经 REST 和 MCP 回读原确认时间。仅修复存储回读时，REST 响应仍在组装详情时超时。会话详情采用快照后，两条路由均在锁释放前返回同一回执。首次上报继续在持写锁的事务内核对先前回执，原子保存机器、模型和本次确认。
+
+`bash e2e/mantis/postgres-schema.sh --go-only` 通过 PostgreSQL TLS 真库、ScyllaDB 导入回归和 SQLite 与 PostgreSQL 双向任务回执切换。Go 全量测试、构建、`go vet`、变更行 lint 及六项 OpenSpec 严格校验通过。

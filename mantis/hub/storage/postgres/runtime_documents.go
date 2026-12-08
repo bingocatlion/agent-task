@@ -56,7 +56,7 @@ func (s *Schema) putRuntimeDocumentOn(ctx context.Context, writer transactionSta
 		return out, claimFault("VALIDATION", "Supply a valid request ID.")
 	}
 	ctx = storage.WithDocumentCredentialOperation(ctx, in.DocumentRef, storage.CredentialDocumentWrite)
-	return runKnowledgeReceiptCommand(ctx, s.pool, writer, in.RequestID, func(tx pgx.Tx, replayOnly bool) (storage.DocumentMeta, error) {
+	return runProjectReceiptCommand(ctx, s.pool, writer, in.RequestID, func(tx pgx.Tx, replayOnly bool) (storage.DocumentMeta, error) {
 		actor, expires, err := authorizedRuntimeReader(ctx, tx, key, token)
 		if err != nil {
 			return storage.DocumentMeta{}, err
@@ -64,7 +64,7 @@ func (s *Schema) putRuntimeDocumentOn(ctx context.Context, writer transactionSta
 		if !actor.Owner && actor.Scope != "write" && actor.Scope != "admin" {
 			return storage.DocumentMeta{}, claimFault("FORBIDDEN", "Write permission is required.")
 		}
-		now, err := knowledgeWriteClock(ctx, tx, key, expires, replayOnly)
+		now, err := projectReceiptCommandClock(ctx, tx, key, expires, replayOnly)
 		if err != nil {
 			return storage.DocumentMeta{}, err
 		}

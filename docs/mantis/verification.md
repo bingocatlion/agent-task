@@ -787,6 +787,8 @@ PostgreSQL 16.15、TLS `verify-full`、SQL 015 的双 Hub 源库已原生备份�
 
 2026-12-08 用已发布的 `f05bf19d` Hub 构建运行新门槛。SQLite 同机双 Hub 完成 1,280 次写入，核对 320 项任务及其领单、检查点和送审事件。写入 p95 为 13.5 ms，看板首屏 p95 为 105 ms，夹具通过。
 
+同一构建在 MongoDB 8.0.32 同机三成员 TLS 副本集上经实际切主后完成 1,280 次写入，核对 320 项任务及各自的三条事件。整体写入 p95 为 107.5 ms，两个 Hub 分别为 109.9 和 100.8 ms。两个看板首屏 p95 为 152 和 145 ms。夹具因写入超出新门槛退出，跨主机容量也仍待验收。
+
 同机双 Hub 实测一万任务看板，每列每页渲染 12 项。SQLite 首屏 p95 从 1311 ms 降至 141 ms，混合写入 p95 21.5 ms。PostgreSQL 首屏 p95 95 ms，混合写入 p95 102.7 ms，触发 50 ms 门禁。两库各 1280 次写入成功。 [测量边界、样本及复现命令](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#一万任务看板与并发写入)
 
 PostgreSQL 热路径按完整任务主键检索，并在原事务内批量发送写语句。回归结束后三轮独立测试的混合写入 p95 为 53.5、46.1、48.9 ms，首屏 p95 为 100、96、102 ms，各轮 1280 次写入成功。延迟出现跨门槛波动，容量发布项保持开放。 [执行计划及复测数据](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-热路径复验)

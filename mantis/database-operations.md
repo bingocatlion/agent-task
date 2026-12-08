@@ -5,7 +5,7 @@
 | 环境 | 数据库和部署 | 证据边界 |
 | --- | --- | --- |
 | 单机 | Tauri 随包启动 Hub 和本机 SQLite。默认在用户数据目录读写，升级时自动审计 SQL。SQLite 文件、图谱目录、配置与密钥由运行用户控制。 | 已验收本机安装启动、备份恢复和单项目容量。 |
-| 团队 | Hub 和 PostgreSQL 分别部署。相同租户的 Hub 实例使用同一数据库、租户值与权威内容密钥配置。为图谱配置所有节点可见的受控共享目录。 | 隔离 TLS 真库、独立角色和同机容量门槛已通过。双主机写入均成功，延迟门槛和共享图谱验收继续由 OpenSpec 5.5 跟踪。 |
+| 团队 | Hub 和 PostgreSQL 分别部署。相同租户的 Hub 实例使用同一数据库、租户值与权威内容密钥配置。为图谱配置所有节点可见的受控共享目录。 | 隔离 TLS 真库、独立角色和同机容量门槛已通过。双主机写入均成功，两台 Hub 通过共享 SMB 图谱读写及备份恢复。实际网络容量继续由 OpenSpec 5.5 跟踪。 |
 | 数据库扩展 | MongoDB 与 ScyllaDB 使用独立适配和发布门禁。 | 真实拓扑及负载验收列在 OpenSpec 6、7 和 8.6。 |
 
 团队安装和发布使用独立的数据库 schema Owner、运行角色与只读备份角色。数据库连接使用 TLS `verify-full`。在[安装指南](README.md#分离数据库角色)按顺序执行 `init`、应用随包的 `deploy/postgres/roles.sql`、以运行角色启动 `audit` 模式。为各 Hub 设置可区分的 `MANTIS_INSTANCE_ID`。将团队 HTTP 入口置于 TLS 反向代理后。检查每个节点的项目查询和 SSE 重连。
@@ -37,7 +37,9 @@ ScyllaDB 的候选管理入口可用同一组 Makefile 目标初始化、升级�
 
 2026-12-08 的局域网直连 TLS 复验使用两台物理主机和 SQL 058。1,280 笔写入全部成功，320 项任务的领单、检查点与交接逐项对账。混合写入 p95 为 515.6 ms，两个 Hub 分别为 275.9 ms 和 555.9 ms，首屏分别为 115 ms 和 777 ms。同一构建在单机双 Hub 环境的混合写入 p95 为 59.4 ms、首屏 p95 为 99 ms。 [跨主机样本](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#恢复连接后的双机协作与容量复验) · [同机样本](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-续租规则读取合批)
 
-团队拓扑当前要求整体及每个 Hub 的写入 p95 小于 100 ms，两侧看板首屏 p95 小于 500 ms。还需核对计划写入数、已提交事件和各实例结果。生产等效网络上的容量与共享图谱由 OpenSpec 5.5 签收。 [当前指标](../openspec/changes/complete-mantis-hub-capabilities-and-storage/design.md#8-性能门槛验收与发布) · [双机复现命令](../docs/mantis/verification.md#postgresql-跨主机容量复验)
+团队拓扑当前要求整体及每个 Hub 的写入 p95 小于 100 ms，两侧看板首屏 p95 小于 500 ms。还需核对计划写入数、已提交事件和各实例结果。生产等效网络上的容量由 OpenSpec 5.5 签收。 [当前指标](../openspec/changes/complete-mantis-hub-capabilities-and-storage/design.md#8-性能门槛验收与发布) · [双机复现命令](../docs/mantis/verification.md#postgresql-跨主机容量复验)
+
+两台 Hub 可在不同本地路径挂载同一个受控共享卷，各自通过 `MANTIS_GRAPH_BLOB_DIR` 指向本机挂载目录。双机 PostgreSQL 已在临时 SMB 夹具通过跨机读写、权限撤销、数据库维护锁、备份和远端读回。依赖共享文件锁的适配器另验共享读锁和排他锁。 [共享图谱复验](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-双-hub-共享图谱与恢复)
 
 PostgreSQL 连接数按每处租户实例的连接池上限累加，再预留迁移、备份、恢复和运维连接。存储按数据库、WAL 保留、共享图谱、本地临时投影、目标恢复库与备份保留分别计量。切换演练需同时预留源、目标、备份和校验临时空间。以完整备份落盘大小乘保留份数估算初始备份用量，再用实际压缩率和增长量更新。
 

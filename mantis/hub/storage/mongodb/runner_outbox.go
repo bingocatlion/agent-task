@@ -118,19 +118,21 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref st
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" {
 		return out, err
 	}
+	if ctx.Err() == nil {
+		recovered, confirmed, _ := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (storage.RunnerDispatchWork, bool, error) {
+			work, err := apply(snapshot, true)
+			return work, work.ClaimID != "", err
+		})
+		if confirmed {
+			return recovered, nil
+		}
+	}
 	if ctx.Err() != nil {
 		return empty, storage.ReleaseAbandonedRunnerClaim(ctx, uncertain, func(cleanup context.Context) error {
 			return s.ReleaseRunnerDispatch(cleanup, ref, claim)
 		})
 	}
-	recovered, confirmed, _ := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (storage.RunnerDispatchWork, bool, error) {
-		work, err := apply(snapshot, true)
-		return work, work.ClaimID != "", err
-	})
-	if !confirmed {
-		return empty, uncertain
-	}
-	return recovered, nil
+	return empty, uncertain
 }
 
 func ownsRunnerWork(work *runnerWork, claim string, now time.Time) bool {

@@ -89,18 +89,20 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref Ru
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" {
 		return out, err
 	}
+	if ctx.Err() == nil {
+		recovered, readErr := inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (RunnerDispatchWork, error) {
+			return apply(tx, true)
+		})
+		if readErr == nil && recovered.ClaimID != "" {
+			return recovered, nil
+		}
+	}
 	if ctx.Err() != nil {
 		return RunnerDispatchWork{}, storage.ReleaseAbandonedRunnerClaim(ctx, uncertain, func(cleanup context.Context) error {
 			return s.ReleaseRunnerDispatch(cleanup, ref, claim)
 		})
 	}
-	recovered, readErr := inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (RunnerDispatchWork, error) {
-		return apply(tx, true)
-	})
-	if readErr != nil || recovered.ClaimID == "" {
-		return RunnerDispatchWork{}, uncertain
-	}
-	return recovered, nil
+	return RunnerDispatchWork{}, uncertain
 }
 
 // MayStartRunnerDispatch rechecks the claimed reservation before requesting a new upstream run.

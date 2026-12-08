@@ -168,6 +168,25 @@ func TestRunnerOutbox_PreservesPendingKeyAndFencesStaleWorker_WhenUpgradingSQL21
 			t.Fatal(err)
 		}
 	})
+	t.Run("cancellation after snapshot start leaves work available to the peer", func(t *testing.T) {
+		claimCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		connector.commitData, connector.cancel = true, func() { connector.onReadBegin = cancel }
+		unknown, err := broken.ClaimRunnerDispatch(claimCtx, platform, ref)
+		if claimCtx.Err() == nil {
+			t.Fatal("the read transaction did not start after the lost commit reply")
+		}
+		if PublicFault(err).Code != "COMMIT_UNKNOWN" || unknown.ClaimID != "" || unknown.CanAdvance {
+			t.Fatalf("cancelled readback returned executable work: %+v (%v)", unknown, err)
+		}
+		work, err := peer.ClaimRunnerDispatch(t.Context(), platform, ref)
+		if err != nil || work.ClaimID == "" || !work.CanAdvance || work.Dispatch.Key != key+"-0" {
+			t.Fatalf("peer could not take over after the SQLite snapshot was cancelled: %+v (%v)", work, err)
+		}
+		if err := peer.ReleaseRunnerDispatch(t.Context(), ref, work.ClaimID); err != nil {
+			t.Fatal(err)
+		}
+	})
 	connector.commitData, connector.cancel = true, func() {}
 	first, err := broken.ClaimRunnerDispatch(ctx, platform, ref)
 	if err != nil || first.ClaimID == "" || first.Dispatch.Key != key+"-0" {

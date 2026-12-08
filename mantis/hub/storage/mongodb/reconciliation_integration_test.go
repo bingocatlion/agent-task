@@ -881,6 +881,38 @@ func verifyRunnerOutboxReconciliation(t *testing.T, writer, peer *Store, platfor
 			t.Fatal(err)
 		}
 	})
+	t.Run("cancelled snapshot read leaves work available to the peer", func(t *testing.T) {
+		claimCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		committed, interrupted := false, false
+		monitored, stop := monitorCommitReplyLoss(t, writer, 0, func(_ context.Context, command *event.CommandStartedEvent) {
+			if !committed || interrupted || command.CommandName != "find" {
+				return
+			}
+			level, _ := command.Command.Lookup("readConcern", "level").StringValueOK()
+			if level == "snapshot" {
+				interrupted = true
+				cancel()
+			}
+		}, func() { committed = true })
+		work, err := monitored.ClaimRunnerDispatch(claimCtx, platform, ref)
+		stop()
+		if !interrupted {
+			t.Fatal("did not interrupt the snapshot read after the committed claim")
+		}
+		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		if work.ClaimID != "" || work.CanAdvance {
+			t.Fatal("the cancelled snapshot returned an unconfirmed claim")
+		}
+		takeover, err := peer.ClaimRunnerDispatch(t.Context(), platform, ref)
+		if err != nil || takeover.ClaimID == "" || !takeover.CanAdvance {
+			t.Fatalf("the peer could not take over after the snapshot was cancelled: %+v (%v)", takeover, err)
+		}
+		if err := peer.ReleaseRunnerDispatch(t.Context(), ref, takeover.ClaimID); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	rejected := bson.D{{Key: "errorCode", Value: 50}, {Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
 	lostReply := bson.D{
 		{Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 50}, {Key: "errmsg", Value: "fixture lost the Runner outbox result"}}},

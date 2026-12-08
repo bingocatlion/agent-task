@@ -21,10 +21,11 @@ import (
 // This wraps a real SQLite transaction at the driver boundary. A selected write
 // commit returns an ambiguous result after either committing or rolling back.
 type commitFaultConnector struct {
-	dsn        string
-	cancel     context.CancelFunc
-	commitData bool
-	skipWrites int
+	dsn         string
+	cancel      context.CancelFunc
+	commitData  bool
+	skipWrites  int
+	onReadBegin func()
 }
 
 func (c *commitFaultConnector) Driver() driver.Driver { return &sqlite.Driver{} }
@@ -47,7 +48,14 @@ func (c *commitFaultConn) BeginTx(ctx context.Context, opts driver.TxOptions) (d
 	if err != nil {
 		return nil, err
 	}
-	if opts.ReadOnly || c.fault.cancel == nil {
+	if opts.ReadOnly {
+		if hook := c.fault.onReadBegin; hook != nil {
+			c.fault.onReadBegin = nil
+			hook()
+		}
+		return tx, nil
+	}
+	if c.fault.cancel == nil {
 		return tx, nil
 	}
 	if c.fault.skipWrites > 0 {

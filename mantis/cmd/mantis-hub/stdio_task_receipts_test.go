@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -67,6 +68,7 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	failures := map[string]string{
 		"claim_task": "lost-response", "save_snapshot": "truncated-response", "handoff": "commit-unknown",
 		"heartbeat": "lost-response", "review_task": "lost-response",
+		"resume_task": "truncated-response", "review_tasks": "lost-response",
 		"create_tasks": "lost-response", "put_document": "truncated-response", "memory_put": "commit-unknown",
 	}
 	var mutex sync.Mutex
@@ -192,6 +194,32 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	if checkpoint.Snapshot == nil || checkpoint.Snapshot.NextStep != "Inspect the committed checkpoint" {
 		t.Fatal("the recovered checkpoint is missing")
 	}
+	workerActor, err := store.Authenticate(ctx, agent.Token, ownerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := store.PrepareResume(ctx, workerActor, hub.PrepareResumeInput{
+		Project: "demo", TaskID: task.ID, LeaseGeneration: lease.LeaseGeneration, RequestID: "stdio-prepare-resume",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resumed hub.Claim
+	recover(worker, "resume_task", hub.ResumeTaskInput{
+		Project: "demo", TaskID: task.ID, RecoveryToken: ticket.RecoveryToken,
+	}, &resumed)
+	if resumed.Token == "" || resumed.Token == lease.ClaimToken || resumed.Attempt != claim.Attempt ||
+		resumed.LeaseGeneration != lease.LeaseGeneration+1 || resumed.Snapshot == nil ||
+		resumed.Snapshot.NextStep != checkpoint.Snapshot.NextStep {
+		t.Fatal("recovered lease did not preserve the attempt and checkpoint with one new generation")
+	}
+	_, err = store.Heartbeat(ctx, workerActor, lease)
+	var lost *hub.Fault
+	if !errors.As(err, &lost) || lost.Code != "LEASE_LOST" {
+		t.Fatalf("obsolete lease did not return LEASE_LOST: %v", err)
+	}
+	lease.ClaimToken, lease.LeaseGeneration = resumed.Token, resumed.LeaseGeneration
+
 	handoff := hub.HandoffInput{LeaseInput: lease, ToStatus: "review",
 		Note: "Verified the checkpoint", RequestID: "stdio-handoff"}
 	var submission hub.HandoffResult
@@ -222,6 +250,29 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	if approved.Status != "done" {
 		t.Fatalf("approved task status = %q", approved.Status)
 	}
+	first, err := store.ClaimTask(ctx, workerActor, hub.ClaimTaskInput{
+		Project: "demo", TaskID: batch.Tasks[0].Task.ID, RequestID: "stdio-batch-review-claim",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, err := store.Handoff(ctx, workerActor, hub.HandoffInput{LeaseInput: hub.LeaseInput{
+		Project: "demo", TaskID: first.ID, ClaimToken: first.Token, LeaseGeneration: first.LeaseGeneration,
+	}, ToStatus: "review", Note: "Diagnostics ready", RequestID: "stdio-batch-submit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report hub.BatchReviewReport
+	recover(reviewClient, "review_tasks", hub.BatchReviewInput{Project: "demo", Items: []hub.BatchReviewItem{
+		{TaskID: first.ID, Verdict: "approve", Revision: ready.Task.SubmissionRevision, Request: "stdio-batch-approve"},
+		{TaskID: second.ID, Verdict: "approve", Revision: 1, Request: "stdio-batch-stale"},
+	}}, &report)
+	if len(report.Results) != 2 || report.Results[0].TaskID != first.ID ||
+		report.Results[0].Task == nil || report.Results[0].Task.Status != "done" ||
+		report.Results[1].TaskID != second.ID || report.Results[1].Error == nil || report.Results[1].Error.Code != "CONFLICT" {
+		t.Fatalf("unexpected recovered review batch: %+v", report.Results)
+	}
+
 	pending, err := store.Pending(ctx, owner, "demo", "receipt-plan")
 	if err != nil || len(pending) != 1 || pending[0].TaskID != task.ID ||
 		pending[0].SubmissionRevision != submission.Task.SubmissionRevision {
@@ -236,7 +287,7 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	for _, event := range page.Items {
 		projectCounts[event.Kind]++
 	}
-	for kind, want := range map[string]int{"task_created": 2, "document_saved": 1, "memory_saved": 1} {
+	for kind, want := range map[string]int{"task_created": 2, "document_saved": 1, "memory_saved": 1, "review_approve": 2} {
 		if got := projectCounts[kind]; got != want {
 			t.Fatalf("project has %d %s events, want %d", got, kind, want)
 		}
@@ -248,7 +299,7 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 			counts[event.Kind]++
 		}
 	}
-	for _, kind := range []string{"task_claimed", "snapshot_saved", "task_handoff", "review_approve"} {
+	for _, kind := range []string{"task_claimed", "snapshot_saved", "task_resumed", "task_handoff", "review_approve"} {
 		if counts[kind] != 1 {
 			t.Fatalf("expected one %s event, got %d", kind, counts[kind])
 		}

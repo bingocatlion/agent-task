@@ -280,8 +280,24 @@ func hasStdioToolReceipt(name string, arguments json.RawMessage) bool {
 	case "claim_task", "next_task", "heartbeat", "add_note", "save_snapshot", "prepare_resume", "handoff", "release_task",
 		"create_tasks", "put_document", "memory_put":
 		return json.Unmarshal(arguments, &keys) == nil && strings.TrimSpace(keys.RequestID) != ""
+	case "resume_task":
+		// The existing recovery ticket is the stable exchange key.
+		var input hub.ResumeTaskInput
+		return json.Unmarshal(arguments, &input) == nil && strings.TrimSpace(input.RecoveryToken) != ""
 	case "review_task":
 		return json.Unmarshal(arguments, &keys) == nil && strings.TrimSpace(keys.ReviewRequestID) != ""
+	case "review_tasks":
+		// Batch review has an independent receipt for each item.
+		var input hub.BatchReviewInput
+		if json.Unmarshal(arguments, &input) != nil || len(input.Items) == 0 {
+			return false
+		}
+		for _, item := range input.Items {
+			if item.Revision <= 0 || strings.TrimSpace(item.Request) == "" {
+				return false
+			}
+		}
+		return true
 	default:
 		return false
 	}

@@ -152,6 +152,22 @@ func TestRunnerOutbox_PreservesPendingKeyAndFencesStaleWorker_WhenUpgradingSQL21
 	if PublicFault(err).Code != "COMMIT_UNKNOWN" || unknown.ClaimID != "" || unknown.CanAdvance {
 		t.Fatalf("unconfirmed outbox claim returned a lease: %+v (%v)", unknown, err)
 	}
+	t.Run("cancelled claim reply leaves work available to the peer", func(t *testing.T) {
+		claimCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		connector.commitData, connector.cancel = true, cancel
+		unknown, err := broken.ClaimRunnerDispatch(claimCtx, platform, ref)
+		if PublicFault(err).Code != "COMMIT_UNKNOWN" || unknown.ClaimID != "" || unknown.CanAdvance {
+			t.Fatalf("cancelled claim returned executable work: %+v (%v)", unknown, err)
+		}
+		work, err := peer.ClaimRunnerDispatch(t.Context(), platform, ref)
+		if err != nil || work.ClaimID == "" || !work.CanAdvance || work.Dispatch.Key != key+"-0" {
+			t.Fatalf("peer could not take over the same dispatch before expiry: %+v (%v)", work, err)
+		}
+		if err := peer.ReleaseRunnerDispatch(t.Context(), ref, work.ClaimID); err != nil {
+			t.Fatal(err)
+		}
+	})
 	connector.commitData, connector.cancel = true, func() {}
 	first, err := broken.ClaimRunnerDispatch(ctx, platform, ref)
 	if err != nil || first.ClaimID == "" || first.Dispatch.Key != key+"-0" {

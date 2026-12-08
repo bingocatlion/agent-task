@@ -104,7 +104,7 @@ func (s *TenantStore) ClaimRunnerDispatch(ctx context.Context, platform string, 
 		return empty, runtimeFault("VALIDATION", "Supply a valid Runner dispatch and platform.")
 	}
 	claim := "outbox_" + rand.Text()
-	return runRuntimeReconciledCommand(ctx, s, ref.Tenant, true, func(tx *runtimeMutation, replayOnly bool) (storage.RunnerDispatchWork, error) {
+	out, err := runRuntimeReconciledCommand(ctx, s, ref.Tenant, true, func(tx *runtimeMutation, replayOnly bool) (storage.RunnerDispatchWork, error) {
 		row, err := requireRunnerDispatch(ctx, tx.snapshot, ref)
 		if err != nil {
 			return empty, err
@@ -144,6 +144,12 @@ func (s *TenantStore) ClaimRunnerDispatch(ctx context.Context, platform string, 
 		tx.fenceLeaseTime(at, row.WorkUntil)
 		return out, tx.put(runnerDispatchKey(ref), row)
 	})
+	if ctx.Err() != nil && errors.Is(err, ErrCommitUnknown) {
+		return empty, storage.ReleaseAbandonedRunnerClaim(ctx, err, func(cleanup context.Context) error {
+			return s.ReleaseRunnerDispatch(cleanup, ref, claim)
+		})
+	}
+	return out, err
 }
 
 func ownsRunnerClaim(row runtimeRunnerDispatch, claim string, at time.Time) bool {

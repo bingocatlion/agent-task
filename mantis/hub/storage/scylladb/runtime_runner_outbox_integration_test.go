@@ -79,6 +79,27 @@ func TestLiveScyllaTenantReconcilesOutboxClaimAndReleaseAfterHeadAdvances(t *tes
 		}
 	})
 
+	t.Run("cancelled claim reply leaves work available to the peer", func(t *testing.T) {
+		ref := reserveOutboxWorkFixture(t, writer, project, binding, "cancelled-claim-reply")
+		claimCtx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		faults.interruptResult = func() error {
+			cancel()
+			return context.DeadlineExceeded
+		}
+		unknown, err := writer.ClaimRunnerDispatch(claimCtx, binding.BaseURL, ref)
+		if !errors.Is(err, ErrCommitUnknown) || unknown.ClaimID != "" || unknown.CanAdvance {
+			t.Fatalf("cancelled claim returned executable work: %+v (%v)", unknown, err)
+		}
+		work, err := peer.ClaimRunnerDispatch(t.Context(), binding.BaseURL, ref)
+		if err != nil || work.ClaimID == "" || !work.CanAdvance {
+			t.Fatalf("peer could not take over the cancelled claim before expiry: %+v (%v)", work, err)
+		}
+		if err := peer.ReleaseRunnerDispatch(t.Context(), ref, work.ClaimID); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	t.Run("cancellation before claim recovery", func(t *testing.T) {
 		ref := reserveOutboxWorkFixture(t, writer, project, binding, "cancel-before-worker-reply")
 		faults.interruptResult = func() error {

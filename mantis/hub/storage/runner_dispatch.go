@@ -7,9 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // KeyedDispatchPrefix marks dispatches whose platform supports retry-safe creation.
@@ -93,6 +95,18 @@ type RunnerDispatchWork struct {
 	Dispatch   Dispatch
 	ClaimID    string
 	CanAdvance bool
+}
+
+// ReleaseAbandonedRunnerClaim gives a cancelled caller a short cleanup window.
+// release must match the original claim so it cannot clear a successor's lease.
+// The original commit result remains unknown even if cleanup succeeds.
+func ReleaseAbandonedRunnerClaim(ctx context.Context, uncertain error, release func(context.Context) error) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if err := release(cleanup); err != nil {
+		return errors.Join(uncertain, err)
+	}
+	return uncertain
 }
 
 type RunnerTaskDispatch struct {

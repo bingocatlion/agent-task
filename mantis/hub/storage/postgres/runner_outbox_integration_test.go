@@ -283,6 +283,22 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	if unconfirmedClaim.ClaimID != "" || unconfirmedClaim.CanAdvance {
 		t.Fatal("an uncommitted outbox claim could start execution")
 	}
+	t.Run("cancelled claim reply leaves work available to the peer", func(t *testing.T) {
+		claimCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		unknown, err := a.claimRunnerDispatch(claimCtx, runnerCommitLoss{transactionStarter: a.pool, afterCommit: stop}, put.BaseURL, ref)
+		want(err, "COMMIT_UNKNOWN")
+		if unknown.ClaimID != "" || unknown.CanAdvance {
+			t.Fatal("a cancelled outbox claim could start execution")
+		}
+		work, err := b.ClaimRunnerDispatch(ctx, put.BaseURL, ref)
+		if err != nil || work.ClaimID == "" || !work.CanAdvance || work.Dispatch.Key != left.d.Key {
+			t.Fatalf("peer could not take over the same dispatch before expiry: %+v (%v)", work, err)
+		}
+		if err := b.ReleaseRunnerDispatch(ctx, ref, work.ClaimID); err != nil {
+			t.Fatal(err)
+		}
+	})
 	var newer storage.RunnerDispatchWork
 	unconfirmedClaim, err = a.claimRunnerDispatch(ctx, runnerCommitLoss{transactionStarter: a.pool, afterCommit: func() {
 		_, err := b.pool.Exec(ctx, `UPDATE mantis.runner_dispatch_outbox SET claim_until=clock_timestamp()-interval '1 second'

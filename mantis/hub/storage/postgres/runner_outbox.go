@@ -120,12 +120,16 @@ func (s *Schema) claimRunnerDispatch(ctx context.Context, writer transactionStar
 	if !errors.Is(err, errUnknownTaskCommit) {
 		return out, err
 	}
-	if ctx.Err() == nil {
-		if recovered, err := s.recoverRunnerClaim(ctx, platform, ref, claim); err == nil {
-			return recovered, nil
-		}
+	uncertain := keyedCommandError(ref.RequestID, errUnknownTaskCommit)
+	if ctx.Err() != nil {
+		return storage.RunnerDispatchWork{}, storage.ReleaseAbandonedRunnerClaim(ctx, uncertain, func(cleanup context.Context) error {
+			return s.ReleaseRunnerDispatch(cleanup, ref, claim)
+		})
 	}
-	return storage.RunnerDispatchWork{}, keyedCommandError(ref.RequestID, errUnknownTaskCommit)
+	if recovered, err := s.recoverRunnerClaim(ctx, platform, ref, claim); err == nil {
+		return recovered, nil
+	}
+	return storage.RunnerDispatchWork{}, uncertain
 }
 
 // Recover only the exact claim from a fresh snapshot. Keep the credential

@@ -16,7 +16,6 @@ import (
 const (
 	runnerOutboxLease        = 15 * time.Second
 	runnerOutboxPage         = 64
-	runnerClaimCleanupBudget = 2 * time.Second
 	runnerCommitReadBudget   = 250 * time.Millisecond
 	runnerCommitReadInterval = 10 * time.Millisecond
 )
@@ -120,14 +119,9 @@ func (s *Store) ClaimRunnerDispatch(ctx context.Context, platform string, ref st
 		return out, err
 	}
 	if ctx.Err() != nil {
-		// The caller will never take ownership of a claim returned after cancellation.
-		// Clear only this call's newly generated claim, even if its commit succeeded.
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), runnerClaimCleanupBudget)
-		defer cancel()
-		if releaseErr := s.ReleaseRunnerDispatch(cleanup, ref, claim); releaseErr != nil {
-			return empty, errors.Join(uncertain, releaseErr)
-		}
-		return empty, uncertain
+		return empty, storage.ReleaseAbandonedRunnerClaim(ctx, uncertain, func(cleanup context.Context) error {
+			return s.ReleaseRunnerDispatch(cleanup, ref, claim)
+		})
 	}
 	recovered, confirmed, _ := confirmRunnerCommit(ctx, s, func(snapshot context.Context) (storage.RunnerDispatchWork, bool, error) {
 		work, err := apply(snapshot, true)

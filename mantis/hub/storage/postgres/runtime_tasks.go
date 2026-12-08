@@ -219,9 +219,11 @@ func (s *Schema) ListRuntimeTasks(ctx context.Context, key storage.ProjectKey, t
 	return out, err
 }
 
+const listRuntimeTasksSQL = `SELECT ` + runtimeTaskColumns + ` FROM mantis.tasks WHERE tenant_id=$1 AND project_id=$2
+	AND ($3='' OR change_key=$3) ORDER BY change_key,position,id`
+
 func listRuntimeTasks(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, change string) ([]storage.RuntimeTask, error) {
-	rows, err := tx.Query(ctx, `SELECT `+runtimeTaskColumns+` FROM mantis.tasks WHERE tenant_id=$1 AND project_id=$2
-		AND ($3='' OR change_key=$3) ORDER BY change_key,position,id`, key.Tenant, key.Project, change)
+	rows, err := tx.Query(ctx, listRuntimeTasksSQL, key.Tenant, key.Project, change)
 	if err != nil {
 		return nil, err
 	}

@@ -12,50 +12,77 @@ import (
 func (s *Schema) SnapshotRuntimeProject(ctx context.Context, key storage.ProjectKey, token string) (storage.RuntimeProjectSnapshot, error) {
 	var out storage.RuntimeProjectSnapshot
 	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		if err := authorizeProjectSnapshot(ctx, tx, key, token); err != nil {
+			return err
+		}
 		// The cursor, tasks and dependencies share one committed MVCC snapshot.
-		var err error
-		out.Cursor, err = readProjectSnapshotCursor(ctx, tx, key, token)
-		if err != nil {
+		var batch pgx.Batch
+		batch.Queue(projectSnapshotCursorSQL, key.Tenant, key.Project).QueryRow(func(row pgx.Row) error {
+			var err error
+			out.Cursor, err = scanProjectSnapshotCursor(row)
 			return err
-		}
-		out.Tasks, err = listRuntimeTasks(ctx, tx, key, "")
-		if err != nil {
+		})
+		batch.Queue(listRuntimeTasksSQL, key.Tenant, key.Project, "").Query(func(rows pgx.Rows) error {
+			var err error
+			out.Tasks, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (storage.RuntimeTask, error) {
+				return scanRuntimeTask(row)
+			})
 			return err
-		}
-		return loadRuntimeProjectDependencies(ctx, tx, key, out.Tasks)
+		})
+		batch.Queue(projectDependencyRowsSQL+` ORDER BY d.task_id,t.position,t.id`, key.Tenant, key.Project).
+			Query(func(rows pgx.Rows) error {
+				return attachRuntimeProjectDependencies(rows, out.Tasks)
+			})
+		return tx.SendBatch(ctx, &batch).Close()
 	})
+	if err != nil {
+		return storage.RuntimeProjectSnapshot{}, err
+	}
 	return out, err
 }
+
+const projectSnapshotCursorSQL = `SELECT event_cursor FROM mantis.projects WHERE tenant_id=$1 AND id=$2`
 
 func readProjectSnapshotCursor(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, token string) (int64, error) {
 	if err := authorizeProjectSnapshot(ctx, tx, key, token); err != nil {
 		return 0, err
 	}
+	return scanProjectSnapshotCursor(tx.QueryRow(ctx, projectSnapshotCursorSQL, key.Tenant, key.Project))
+}
+
+func scanProjectSnapshotCursor(row pgx.Row) (int64, error) {
 	var cursor int64
-	err := tx.QueryRow(ctx, `SELECT event_cursor FROM mantis.projects WHERE tenant_id=$1 AND id=$2`,
-		key.Tenant, key.Project).Scan(&cursor)
+	err := row.Scan(&cursor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, claimFault("NOT_FOUND", "Project not found.")
 	}
 	return cursor, err
 }
 
+const projectDependencyRowsSQL = `SELECT d.task_id,` + runtimeDependencyFields + runtimeDependencySource
+
 func loadRuntimeProjectDependencies(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, tasks []storage.RuntimeTask) error {
 	if len(tasks) == 0 {
 		return nil
 	}
-	byID := make(map[string]*storage.RuntimeTask, len(tasks))
 	ids := make([]string, 0, len(tasks))
 	for i := range tasks {
-		byID[tasks[i].ID] = &tasks[i]
 		ids = append(ids, tasks[i].ID)
 	}
-	rows, err := tx.Query(ctx, `SELECT d.task_id,`+runtimeDependencyFields+runtimeDependencySource+` AND d.task_id=ANY($3::text[])
+	rows, err := tx.Query(ctx, projectDependencyRowsSQL+` AND d.task_id=ANY($3::text[])
 		ORDER BY d.task_id,t.position,t.id`, key.Tenant, key.Project, ids)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
+	return attachRuntimeProjectDependencies(rows, tasks)
+}
+
+func attachRuntimeProjectDependencies(rows pgx.Rows, tasks []storage.RuntimeTask) error {
+	byID := make(map[string]*storage.RuntimeTask, len(tasks))
+	for i := range tasks {
+		byID[tasks[i].ID] = &tasks[i]
+	}
 	for rows.Next() {
 		var taskID string
 		var dep storage.RuntimeDependency
@@ -63,6 +90,9 @@ func loadRuntimeProjectDependencies(ctx context.Context, tx pgx.Tx, key storage.
 			return err
 		}
 		task := byID[taskID]
+		if task == nil {
+			return errors.New("project dependency refers to an unlisted task")
+		}
 		task.Dependencies = append(task.Dependencies, dep)
 	}
 	return rows.Err()

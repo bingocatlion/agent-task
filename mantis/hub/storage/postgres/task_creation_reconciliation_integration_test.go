@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -470,4 +471,70 @@ func postgresTaskCreationInput(t *testing.T, key storage.ProjectKey, credential,
 	}
 	in.InputSHA256 = digest
 	return in
+}
+
+func TestPostgresProjectSnapshotBatchesReadsAfterAuthorization(t *testing.T) {
+	ctx := t.Context()
+	dsn := os.Getenv("MANTIS_POSTGRES_LEASE_TEST_DSN")
+	writer, err := Open(ctx, dsn, Options{InstanceID: "snapshot-fixture-writer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	var empty, tls bool
+	err = writer.pool.QueryRow(ctx, `SELECT to_regnamespace('mantis') IS NULL,
+		(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()) WHERE current_database() LIKE 'mantis_test_%'`).Scan(&empty, &tls)
+	if err != nil || !empty || !tls {
+		t.Fatalf("expected a fresh PostgreSQL TLS fixture: %v", err)
+	}
+	if _, err := writer.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.BootstrapRuntimeOwner(ctx, taskCreationTenant, taskCreationOwner); err != nil {
+		t.Fatal(err)
+	}
+	key := postgresTaskCreationProject(t, writer, "snapshot-batch")
+	in := postgresTaskCreationInput(t, key, taskCreationOwner, "snapshot-read",
+		storage.RuntimeTaskDraft{Ref: "task", Title: "Ready for work", DependsRefs: []string{"before"}},
+		storage.RuntimeTaskDraft{Ref: "before", Title: "Preparation"})
+	created, err := writer.CreateRuntimeTasks(ctx, in)
+	if err != nil || len(created) != 2 {
+		t.Fatalf("seed task and prerequisite: %v", err)
+	}
+	const token = "postgres-fixture-snapshot-batch-reader"
+	if _, _, err := writer.CreateRuntimeAgent(ctx, storage.RuntimeAgentDraft{
+		ProjectKey: key, OwnerCredential: taskCreationOwner, ID: "batch-viewer", Credential: token, Name: "Board reader", Scope: "read",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tracer := &runtimeQueryCount{}
+	config := writer.pool.Config()
+	config.ConnConfig.Tracer = tracer
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reader := &Schema{pool: pool}
+	tracer.count.Store(0)
+	board, err := reader.SnapshotRuntimeProject(ctx, key, token)
+	if err != nil || len(board.Tasks) != 2 || board.Cursor <= 0 || board.Tasks[0].ID != created[0].ID ||
+		len(board.Tasks[0].Dependencies) != 1 || board.Tasks[0].Dependencies[0].ID != created[1].ID ||
+		board.Tasks[0].Dependencies[0].Satisfied {
+		t.Fatalf("snapshot lost the task, prerequisite or cursor: %v", err)
+	}
+	if operations := tracer.count.Load(); operations != 4 {
+		t.Errorf("expected four driver operations including begin and commit, got %d", operations)
+	}
+	if err := writer.RevokeRuntimeAgent(ctx, key.Tenant, taskCreationOwner, "batch-viewer"); err != nil {
+		t.Fatal(err)
+	}
+	board, err = reader.SnapshotRuntimeProject(ctx, key, token)
+	assertPostgresReviewFault(t, err, "UNAUTHORIZED")
+	if len(board.Tasks) != 0 || board.Cursor != 0 {
+		t.Fatalf("revoked credential received snapshot data: %+v", board)
+	}
 }

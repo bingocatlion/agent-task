@@ -561,6 +561,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - PostgreSQL 项目快照鉴权后在同一 MVCC 事务批量读取游标、任务及依赖。TLS 真库的驱动操作数由 6 降至 4，跨机候选远端首屏 p95 为 795 ms，仍待通过 500 ms。见 [PostgreSQL 看板快照读取合批](acceptance.md#postgresql-看板快照读取合批)。
   - 看板快照按 HTTP 请求协商 gzip。真实双机 PostgreSQL TLS 复测中，相同快照的网络正文由 2,930,751 字节降至 479,481，远端下载从 148–236 ms 降至 23–41 ms。首屏 p95 仍为 1,178 ms，继续验收。见 [跨机看板快照压缩复验](acceptance.md#跨机看板快照压缩复验)。
   - PostgreSQL 跨机容量报告新增逐 Hub、逐操作 p95 和远端首屏请求分段。全量 1,280 笔写入成功，远端心跳 p95 918.4 ms、看板快照首字节 409–685 ms，继续定位局域网和数据库等待。见 [PostgreSQL 跨机写入与首屏分段](acceptance.md#postgresql-跨机写入与首屏分段)。
   - 新地址恢复真实双 Hub 局域网测量。PostgreSQL 验证远端 TLS 1.3，全部 1,280 笔写入成功。总体 p95 453.2 ms、双 Hub 139.6 / 495.8 ms，容量未达标。见 [新地址 PostgreSQL 跨机容量](acceptance.md#新地址-postgresql-跨机容量)。

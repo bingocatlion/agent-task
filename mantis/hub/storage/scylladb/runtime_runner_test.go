@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,10 @@ func TestScyllaRunnerPreservesExpiredOccupationAndFencesAnOldOutboxClaim(t *test
 	if _, err := peer.ApplySettledRunnerControl(ctx, ref, testOwnerBearer, "retry", released); err != nil {
 		t.Fatal(err)
 	}
+	replayed, err := first.ObserveRunnerDispatch(ctx, ref, other.ClaimID, result)
+	if err != nil || !reflect.DeepEqual(replayed, terminal) {
+		t.Fatalf("terminal replay changed the original release_pending from %t to %t: %v", terminal.ReleasePending, replayed.ReleasePending, err)
+	}
 	ready, err := peer.ReadRuntimeTask(ctx, access)
 	if err != nil || ready.Status != "todo" || ready.RunnerRequest != "" || ready.RunnerRetry || ready.Generation != held.Generation {
 		t.Fatalf("retry lost the task attempt or left occupation: %+v, %v", ready, err)
@@ -111,6 +116,13 @@ func TestScyllaRunnerPreservesExpiredOccupationAndFencesAnOldOutboxClaim(t *test
 	digest := sha256.Sum256([]byte(result.Evidence))
 	if proof := projection.Runner.Dispatches[0].ResultEvidenceSHA256; proof != hex.EncodeToString(digest[:]) {
 		t.Fatalf("archive omitted the verified ScyllaDB Runner result digest: %q", proof)
+	}
+	archived := projection.Runner.Dispatches[0]
+	response, err := storage.RestoreRunnerTerminalReceipt(archived.Dispatch, storage.Receipt{
+		Fingerprint: archived.ResultEvidenceSHA256, Body: archived.TerminalResponse,
+	})
+	if err != nil || !reflect.DeepEqual(response, terminal) || archived.ReleasePending {
+		t.Fatalf("archive changed the original terminal receipt or released dispatch: %+v (%v)", response, err)
 	}
 	if err := peer.EndTenantWriteFreeze(ctx, freeze); err != nil {
 		t.Fatal(err)

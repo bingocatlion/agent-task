@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -229,7 +230,7 @@ func (s *TenantStore) ObserveRunnerDispatch(ctx context.Context, ref storage.Run
 		}
 		if row.Value.Terminal() {
 			if matchesRunnerObservation(row, in) {
-				return row.Value, nil
+				return originalRunnerTerminalResponse(row)
 			}
 			return empty, runtimeFault("CONFLICT", "This Runner dispatch is already closed.")
 		}
@@ -261,6 +262,15 @@ func (s *TenantStore) ObserveRunnerDispatch(ctx context.Context, ref storage.Run
 
 func matchesRunnerObservation(row runtimeRunnerDispatch, in storage.RunnerObservation) bool {
 	return row.Value.Status == in.Status && row.Value.RunID == in.RunID && row.Evidence == in.Evidence
+}
+
+func originalRunnerTerminalResponse(row runtimeRunnerDispatch) (storage.Dispatch, error) {
+	if len(row.TerminalResponse) == 0 {
+		return row.Value, nil
+	}
+	return storage.RestoreRunnerTerminalReceipt(row.Value, storage.Receipt{
+		Fingerprint: contentRef([]byte(row.Evidence)), Body: row.TerminalResponse,
+	})
 }
 
 func (s *TenantStore) reconcileRunnerObservation(ctx context.Context, ref storage.RunnerDispatchRef,
@@ -298,7 +308,7 @@ func (s *TenantStore) reconcileRunnerObservation(ctx context.Context, ref storag
 	if !matchesRunnerObservation(row, in) {
 		return empty, runtimeFault("CONFLICT", "This Runner dispatch is already closed.")
 	}
-	return row.Value, nil
+	return originalRunnerTerminalResponse(row)
 }
 
 func (tx *runtimeMutation) applyRunnerObservation(ctx context.Context, ref storage.RunnerDispatchRef, row runtimeRunnerDispatch,
@@ -317,6 +327,10 @@ func (tx *runtimeMutation) applyRunnerObservation(ctx context.Context, ref stora
 	if row.Value.Terminal() {
 		row.WorkClaim, row.WorkUntil, row.Evidence = "", time.Time{}, in.Evidence
 		row.Value.ReleasePending = current && !active
+		row.TerminalResponse, err = json.Marshal(row.Value)
+		if err != nil {
+			return storage.Dispatch{}, err
+		}
 		if err := tx.finishRunnerObservation(ctx, ref, row, task, active, at); err != nil {
 			return storage.Dispatch{}, err
 		}

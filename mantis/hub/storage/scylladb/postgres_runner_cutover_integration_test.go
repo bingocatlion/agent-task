@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -169,7 +170,8 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	stageArgs := []string{"db-scylla-stage", "-tenant", key.Tenant, "-operation", operation, "-backup", bundle, "-backup-key-file", backupKey}
 	var stage, again storage.CutoverStage
 	if err := json.Unmarshal(runCLI(stageArgs...), &stage); err != nil || stage.Phase != "staged" || stage.Copied["runner_bindings"] != 2 ||
-		stage.Copied["runner_auto_policies"] != 1 || stage.Copied["runner_dispatches"] != 3 || stage.Copied["runner_settings_receipts"] != 4 {
+		stage.Copied["runner_auto_policies"] != 1 || stage.Copied["runner_dispatches"] != 3 || stage.Copied["runner_settings_receipts"] != 4 ||
+		stage.Copied["runner_terminal_receipts"] != 3 {
 		t.Fatalf("stage Runner source: %+v, %v", stage.Copied, err)
 	}
 	if err := json.Unmarshal(runCLI(stageArgs...), &again); err != nil || again.TargetID != stage.TargetID || !maps.Equal(again.Copied, stage.Copied) {
@@ -190,18 +192,18 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	}{
 		{failedRef, failed, "original failure evidence"},
 		{automaticRef, succeeded, "original automatic evidence"},
-		{pendingRef, released, "late Runner result"},
+		{pendingRef, late, "late Runner result"},
 	} {
 		in := storage.RunnerObservation{RunID: terminal.expected.RunID, Status: terminal.expected.Status, Evidence: terminal.evidence}
 		replay, err := target.ObserveRunnerDispatch(ctx, terminal.ref, "fixture_replay", in)
-		if err != nil || replay.Key != terminal.expected.Key || replay.Status != in.Status || replay.RunID != in.RunID {
+		if err != nil || !reflect.DeepEqual(replay, terminal.expected) {
 			t.Fatalf("activated PostgreSQL lost the original terminal result: %+v (%v)", replay, err)
 		}
 		in.Evidence += " changed"
 		_, err = target.ObserveRunnerDispatch(ctx, terminal.ref, "fixture_replay", in)
 		assertRuntimeFault(t, err, "CONFLICT")
 	}
-	t.Log("ScyllaDB Runner terminal evidence survived PostgreSQL activation for manual, automatic and late results")
+	t.Log("ScyllaDB Runner first responses and evidence survived PostgreSQL activation for manual, automatic and released late results")
 
 	controlReplay, found, err := target.ReadRunnerControlReceipt(ctx, key.Tenant, testOwnerBearer, control)
 	if err != nil || !found {

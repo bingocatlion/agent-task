@@ -46,6 +46,7 @@
   - 按任务、租约、审核、回写、Runner、计划、身份、知识、图谱及通知登记提交单元和外部对账边界。见 [公共对象与提交单元](design.md#52-公共对象与提交单元)。
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
+  - ScyllaDB Runner 终态回放返回首次响应，Owner 释放占用和再次派发后仍可取回原 `release_pending`。迁入 PostgreSQL 同时携带首次响应与证据摘要。见 [ScyllaDB Runner 首次响应与迁移复验](acceptance.md#scylladb-runner-首次响应与迁移复验)。
   - MongoDB 将 Runner 终态的首次响应持久化。在释放、重试及下一次尝试进入审核后，原终态仍回读原 `release_pending`。见 [MongoDB 与 PostgreSQL Runner 原响应往返](acceptance.md#mongodb-与-postgresql-runner-原响应往返)。
   - PostgreSQL Runner 新终态保存首次响应。项目写锁持有期间可取回原结果，异参证据返回 `CONFLICT`，迟到结果后来释放占用仍可取回原 `release_pending`。见 [PostgreSQL Runner 原响应与终态写锁复验](acceptance.md#postgresql-runner-原响应与终态写锁复验)。
   - PostgreSQL 工作区同步、旧式规则绑定以及规则集绑定和解绑可在写锁持有期间回读原回执。提交后断连与显式重放均验证原摘要，同键异参返回 `CONFLICT`。见 [工作区同步与规则绑定写锁复验](acceptance.md#postgresql-工作区同步与规则绑定写锁复验)。
@@ -238,6 +239,7 @@
   - PostgreSQL 核对清单回执时保留当前凭证和 Owner 授权检查，对端项目行写锁不会阻塞原回执。SQLite 和 PostgreSQL 冻结源均复验原冲突与确认重放，拒绝新确认。见 [SQL 清单回执冻结与并发复验](acceptance.md#sql-清单回执冻结与并发复验)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
+  - ScyllaDB Runner 的首次响应、结果证据、审核状态及出站移除在同一根发布。原终态回执重放保留下一次尝试的待审结果。见 [ScyllaDB Runner 首次响应与迁移复验](acceptance.md#scylladb-runner-首次响应与迁移复验)。
   - MongoDB 的终态派发文档保存响应与证据摘要，task 审核、项目事件和出站结算继续共享原多数派事务。跨库回迁统计派发文档中的原回执。见 [MongoDB 与 PostgreSQL Runner 原响应往返](acceptance.md#mongodb-与-postgresql-runner-原响应往返)。
   - PostgreSQL Runner 结算在同一事务写入首次响应、证据摘要、适用任务状态及事件并移除 outbox。拒绝终态回执使整笔结算回滚，复验通过后任务只提交审核一次。见 [PostgreSQL Runner 原响应与终态写锁复验](acceptance.md#postgresql-runner-原响应与终态写锁复验)。
   - PostgreSQL 新同步仍需项目写锁，并校验当前清单与预期修订后，在同一事务记录工作区状态、`rule.synced` 事件和回执。恢复历史绑定保留后来切换的跟随模式及规则集解绑，项目规则事件保持原数量。见 [工作区同步与规则绑定写锁复验](acceptance.md#postgresql-工作区同步与规则绑定写锁复验)。

@@ -3,6 +3,7 @@ package scylladb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"net"
@@ -24,7 +25,8 @@ type runtimeRunnerDispatch struct {
 	WorkUntil           time.Time
 	WorkClaim           string
 	Evidence            string
-	ProgressObservation string `json:",omitempty"`
+	TerminalResponse    json.RawMessage `json:",omitempty"`
+	ProgressObservation string          `json:",omitempty"`
 }
 
 func runnerBindingDirectory(project string) string { return "runner-bindings/" + project }

@@ -3209,7 +3209,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     assert.equal(returnReady.rows.mongo_return_gate, 1)
     assert.equal(returnReady.rows.tenant_write_lanes, 9)
     assert.equal(returnReady.rows.tenant_freeze_origins, 0)
-    assert.equal(returnReady.rows.command_receipts, returnSource.rows.command_receipts)
+    const embeddedRunnerReceipts = returnedRunner.copied.runner_terminal_receipts ?? 0
+    assert.equal(returnReady.rows.command_receipts + embeddedRunnerReceipts, returnSource.rows.command_receipts)
     assert.equal(returnReady.rows.tasks, returnSource.rows.tasks)
     denied(readyReturn, /FORBIDDEN/, {...returnTarget, MANTIS_OWNER_TOKEN: worker.token})
     denied(readyReturn.map(arg => arg === returnSource.source_sha256 ? '0'.repeat(64) : arg), /SOURCE_MISMATCH/, returnTarget)

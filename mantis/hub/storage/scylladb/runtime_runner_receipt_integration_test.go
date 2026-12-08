@@ -180,6 +180,12 @@ func TestLiveScyllaTenantReconcilesRunnerCommandsAfterHeadAdvances(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
+	previous, err := writer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, storage.RunnerObservation{
+		Status: "cancelled", Evidence: "Platform confirmed no run was created.",
+	})
+	if err != nil || !reflect.DeepEqual(previous, terminal) {
+		t.Fatalf("replaying the first terminal observation after retry changed its acknowledgment: %+v (%v)", previous, err)
+	}
 	current, err := peer.ReadRuntimeTask(ctx, access)
 	if err != nil || current.Status != "review" || current.Revision != 1 || current.Attempt != 2 {
 		t.Fatalf("second attempt did not submit the original task for review once: %+v (%v)", current, err)

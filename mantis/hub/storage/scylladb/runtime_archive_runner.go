@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -166,6 +167,9 @@ func projectArchivedRunnerTasks(image *storage.RuntimeArchive, out *storage.Runt
 				return ErrNodeIntegrity
 			}
 			previousAttempt = d.Attempt
+			if _, err := originalRunnerTerminalResponse(row); err != nil {
+				return errors.Join(ErrNodeIntegrity, err)
+			}
 			if d.Terminal() {
 				if observed >= len(notes) || notes[observed].Body != row.Evidence || notes[observed].Author != row.Agent {
 					return ErrNodeIntegrity
@@ -198,7 +202,8 @@ func projectArchivedRunnerTasks(image *storage.RuntimeArchive, out *storage.Runt
 			digest := sha256.Sum256([]byte(row.Evidence))
 			out.Dispatches = append(out.Dispatches, storage.RuntimeArchiveRunnerDispatch{RunnerDispatchRef: ref, Dispatch: d,
 				AgentID: row.Agent, CredentialDigest: strings.TrimPrefix(row.CredentialKey, "credential/"), Fingerprint: row.Fingerprint,
-				LeaseGeneration: row.Generation, PolicyVersion: row.PolicyVersion, ResultEvidenceSHA256: hex.EncodeToString(digest[:])})
+				LeaseGeneration: row.Generation, PolicyVersion: row.PolicyVersion, ResultEvidenceSHA256: hex.EncodeToString(digest[:]),
+				TerminalResponse: row.TerminalResponse})
 		}
 		if observed != len(notes) {
 			return ErrNodeIntegrity

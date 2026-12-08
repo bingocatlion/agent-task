@@ -30,6 +30,7 @@ func TestRunWorkspaceBrowseIsReadOnlyAndHidesSensitiveFiles(t *testing.T) {
 	mustWriteWorkspaceFile(t, filepath.Join(workspace, ".agentflow", "runtime", "mcp-servers.json"), "secret\n")
 	mustWriteWorkspaceFile(t, filepath.Join(workspace, ".agentflow", "session.json"), "generated metadata\n")
 	mustRunWorkspaceGit(t, workspace, "init")
+	mustRunWorkspaceGit(t, workspace, "config", "core.excludesFile", os.DevNull)
 	mustRunWorkspaceGit(t, workspace, "config", "user.email", "test@example.com")
 	mustRunWorkspaceGit(t, workspace, "config", "user.name", "Test")
 	mustRunWorkspaceGit(t, workspace, "add", "main.go")

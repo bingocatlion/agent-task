@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { chromium } from 'playwright';
 import { startCapacityPeer } from './capacity-ssh-peer.mjs';
+import { samplePostgresWaits } from './capacity-postgres-waits.mjs';
 
 const args = process.argv.slice(2);
 const scyllaBoard = args[0] === '--scylla-board';
@@ -16,6 +17,8 @@ const mongoCapacity = args[0] === '--mongodb';
 const [binary, web, reportPath] = scyllaBoard || mongoCapacity ? args.slice(1) : args;
 assert.ok(binary && web && reportPath, 'Usage: hub-capacity.mjs [--scylla-board | --mongodb] HUB_BINARY WEB_DIST REPORT.json');
 const dsn = process.env.MANTIS_CAPACITY_POSTGRES_DSN;
+const sampleWaits = process.env.MANTIS_CAPACITY_SAMPLE_POSTGRES_WAITS === '1';
+if (sampleWaits) assert.ok(dsn, 'PostgreSQL wait sampling requires the PostgreSQL capacity fixture');
 const schemaMode = process.env.MANTIS_POSTGRES_SCHEMA_MODE || 'auto';
 const sshPeer = process.env.MANTIS_CAPACITY_SSH_PEER;
 const directDSN = process.env.MANTIS_CAPACITY_PEER_DSN;
@@ -361,7 +364,13 @@ async function verifyHubCapacity() {
   assert.equal(identity.engine, engine);
   const tasks = await seed(a);
   const before = mongoFixture && readMongoWriteCounters();
-  const writes = await measureWrites([a, b], tasks);
+  const measure = () => measureWrites([a, b], tasks);
+  const { result: writes, waitSampling } = sampleWaits
+    ? await samplePostgresWaits(dsn, measure)
+    : { result: await measure() };
+  if (waitSampling) {
+    await writeFile(reportPath + '.postgres-waits.json', JSON.stringify(waitSampling) + '\n', { mode: 0o600 });
+  }
   const counters = mongoFixture && Object.fromEntries(Object.entries(readMongoWriteCounters()).map(([key, value]) => {
     assert.ok(Number.isSafeInteger(value) && Number.isSafeInteger(before[key]) && value >= before[key], `Invalid MongoDB counter ${key}`);
     return [key, value - before[key]];

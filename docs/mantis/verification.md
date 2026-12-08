@@ -1305,6 +1305,8 @@ MANTIS_CAPACITY_REPORT="$REPORT_JSON" \
 bash e2e/mantis/postgres-schema.sh
 ```
 
+需要分析项目锁等待时，在同一命令前设置 `MANTIS_CAPACITY_SAMPLE_POSTGRES_WAITS=1`。诊断仅连接本机专用 PostgreSQL 验收库，使用低权限运行角色约每 20 ms 采样，并生成 `$REPORT_JSON.postgres-waits.json`。它记录查询类型、事务状态和阻塞 PID。常规容量轮次默认关闭此选项。
+
 测试自动销毁临时 PostgreSQL，停止远端测试进程并清理转发。两台机器上的共享图谱目录与达标团队拓扑仍待验收。
 
 同机 SQLite 回归保持 1,280 次写入全部成功，写入 p95 15.8 ms，首屏 p95 103 ms。局域网夹具拒绝非私有 IPv4 地址。

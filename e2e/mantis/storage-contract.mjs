@@ -190,17 +190,23 @@ async function measureScyllaHotspot() {
       const ref = `worker-${index}-${round}`;
       const input = { project, request_id: ref, tasks: [{ ref, title: ref }] };
       const begin = performance.now();
-      let id, fault, auth;
+      let id, fault, auth, queue, publication;
       try {
         const response = await request(endpoints[node], path, token, input);
-        if (timing) auth = Number((response.headers.get("Server-Timing") ?? "").match(/^hub_auth;dur=(\d+(?:\.\d+)?)$/)?.[1]);
+        if (timing) {
+          const entries = (response.headers.get('Server-Timing') ?? '').split(/,\s*/);
+          const duration = name => Number(entries.find(entry => entry.startsWith(name + ';dur='))?.split('=')[1]);
+          auth = duration('hub_auth');
+          queue = duration('scylla_queue');
+          publication = duration('scylla_publication');
+        }
         const body = await response.json();
         id = response.ok ? body.tasks?.[0]?.task?.id : undefined;
         if (!id) fault = body.code ?? `HTTP_${response.status}`;
       } catch (error) {
         fault = error.name;
       }
-      samples.push({ index, node, input, id, fault, auth, elapsed: performance.now() - begin });
+      samples.push({ index, node, input, id, fault, auth, queue, publication, elapsed: performance.now() - begin });
     }
   }));
   const afterWrites = before ? await scyllaCoordinatorCounters(metricsHosts) : null;
@@ -220,16 +226,19 @@ async function measureScyllaHotspot() {
     faults: Object.fromEntries(counts), committed: 0, replayed: 0, passed: false,
   };
   if (timing) {
-    writeCapacity.auth_timing = endpoints.map((_, hub) => {
+    writeCapacity.request_timing = endpoints.map((_, hub) => {
       const rows = samples.filter(row => row.node === hub && row.id);
-      assert.ok(rows.length && rows.every(({ auth, elapsed }) => Number.isFinite(auth) && auth >= 0 && auth <= elapsed),
-        'Missing or invalid Hub authentication timing');
+      assert.ok(rows.length && rows.every(({ auth, queue, publication, elapsed }) =>
+        [auth, queue, publication].every(value => Number.isFinite(value) && value >= 0) && auth + queue + publication <= elapsed + 0.002),
+        'Missing or invalid Hub request timing');
       rows.sort((a, b) => b.elapsed - a.elapsed);
       const tail = rows.slice(0, Math.ceil(rows.length * 0.1));
       const mean = values => Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2));
       return { hub, samples: rows.length, tail_samples: tail.length,
         tail_mean_auth_ms: mean(tail.map(row => row.auth)),
-        tail_mean_other_ms: mean(tail.map(row => row.elapsed - row.auth)) };
+        tail_mean_queue_ms: mean(tail.map(row => row.queue)),
+        tail_mean_publication_ms: mean(tail.map(row => row.publication)),
+        tail_mean_other_ms: mean(tail.map(row => Math.max(0, row.elapsed - row.auth - row.queue - row.publication))) };
     });
   }
   if (before) writeCapacity.coordinator_cas = scyllaCoordinatorDeltas(before, afterWrites);

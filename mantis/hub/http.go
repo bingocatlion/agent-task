@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/hub/storage/scylladb"
 )
 
 const hubAPIVersion = "v1"
@@ -22,6 +23,8 @@ const hubAPIVersion = "v1"
 const APIPrefix = "/api/hub/" + hubAPIVersion
 
 type actorContext struct{}
+type taskCreationTimingContext struct{}
+type taskCreationTiming struct{ queue, publication time.Duration }
 type empty struct{}
 
 type httpAPI struct {
@@ -101,8 +104,13 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 			return
 		}
 		if measureAuth && channel == accessREST && r.Method == http.MethodPost && r.URL.Path == APIPrefix+"/tasks/create-batch" {
-			milliseconds := float64(time.Since(authStarted)) / float64(time.Millisecond)
-			w.Header().Set("Server-Timing", "hub_auth;dur="+strconv.FormatFloat(milliseconds, 'f', 3, 64))
+			w.Header().Set("Server-Timing", hubTiming("hub_auth", time.Since(authStarted)))
+			// The publication worker may report after the request is canceled.
+			samples := make(chan taskCreationTiming, 1)
+			ctx = scylladb.WithTaskCreationTiming(ctx, func(queue, publication time.Duration) {
+				samples <- taskCreationTiming{queue, publication}
+			})
+			ctx = context.WithValue(ctx, taskCreationTimingContext{}, samples)
 		}
 		releaseCredential, permitted := permitHubCredential(w, r, token)
 		if !permitted {
@@ -309,6 +317,10 @@ func read[T any](fn func(context.Context, Actor, *http.Request) (T, error)) http
 	})
 }
 
+func hubTiming(name string, duration time.Duration) string {
+	return name + ";dur=" + strconv.FormatFloat(float64(duration)/float64(time.Millisecond), 'f', 3, 64)
+}
+
 // readResponse is also used by routes that enforce an explicit credential operation.
 func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -319,6 +331,14 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 		if err != nil {
 			writeFault(w, err)
 			return
+		}
+		if samples, ok := r.Context().Value(taskCreationTimingContext{}).(chan taskCreationTiming); ok {
+			select {
+			case sample := <-samples:
+				w.Header().Add("Server-Timing", hubTiming("scylla_queue", sample.queue))
+				w.Header().Add("Server-Timing", hubTiming("scylla_publication", sample.publication))
+			default:
+			}
 		}
 		writeJSON(w, http.StatusOK, res)
 	}

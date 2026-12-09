@@ -36,6 +36,13 @@ type taskCreationBatchClock struct {
 	attempts      int
 }
 
+// WithTaskCreationTiming reports queue and publication durations for a diagnostic request.
+func WithTaskCreationTiming(ctx context.Context, report func(queue, publication time.Duration)) context.Context {
+	return context.WithValue(ctx, taskCreationProfileKey{}, func(profile taskCreationProfile) {
+		report(profile.queue, profile.total-profile.queue)
+	})
+}
+
 func taskCreationProfileSink(ctx context.Context) func(taskCreationProfile) {
 	sink, _ := ctx.Value(taskCreationProfileKey{}).(func(taskCreationProfile))
 	return sink

@@ -89,6 +89,7 @@ func (a *httpAPI) withActor(channel string, next http.Handler) http.Handler {
 }
 
 func withHubActor(channel string, next http.Handler, authenticate func(context.Context, string) (Actor, error)) http.Handler {
+	measureWrites := os.Getenv("MANTIS_HUB_LEASE_WRITE_TIMING") == "1"
 	measureAuth := os.Getenv("MANTIS_HUB_TASK_CREATE_AUTH_TIMING") == "1"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -118,6 +119,12 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 				samples <- taskCreationTiming{queue, publication, started, attempts}
 			})
 			ctx = context.WithValue(ctx, taskCreationTimingContext{}, taskCreationTimingRequest{started: start, samples: samples})
+		}
+		if measureWrites && channel == accessREST && r.Method == http.MethodPost {
+			switch r.URL.Path {
+			case APIPrefix + "/tasks/claim", APIPrefix + "/tasks/heartbeat", APIPrefix + "/tasks/snapshot", APIPrefix + "/tasks/handoff":
+				ctx = context.WithValue(ctx, taskCreationTimingContext{}, taskCreationTimingRequest{started: start})
+			}
 		}
 		releaseCredential, permitted := permitHubCredential(w, r, token)
 		if !permitted {

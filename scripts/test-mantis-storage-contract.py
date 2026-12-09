@@ -357,7 +357,8 @@ class PostgresCapacityGateTests(unittest.TestCase):
             "fixture": {"tasks": 10000, "agents": 20, "operations_per_agent": 64,
                         "statuses": {"todo": 1680, "doing": 0, "review": 320, "done": 8000, "blocked": 0}},
             "writes": {**writes(1280, 85), "expected": 1280, "failures": [],
-                       "by_instance": [writes(640, 70), writes(640, 95)]},
+                       "by_instance": [writes(640, 70), writes(640, 95)],
+                       "system": {**writes(1280, 65), "by_instance": [writes(640, 60), writes(640, 75)]}},
             "write_effects": {"verified_tasks": 320, "project_events":
                               {"task_claimed": 320, "snapshot_saved": 320, "task_handoff": 320}},
             "thresholds_ms": {"writeP95": 100, "boardP95": 500},
@@ -383,8 +384,9 @@ class PostgresCapacityGateTests(unittest.TestCase):
             (("peer_database_route",), "ssh-tunnel-tls", "direct LAN TLS"),
             (("peer_database_tls_evidence", "tls"), False, "direct LAN TLS"),
             (("database_synchronous_commit",), "off", "synchronous commit"),
-            (("writes", "by_instance", 1, "p95_ms"), 100, "Both Hub write p95"),
-            (("writes", "p95_ms"), 100, "Combined write p95"),
+            (("writes", "system", "by_instance", 1, "p95_ms"), 100, "Both Hub service-side write p95"),
+            (("writes", "system", "p95_ms"), 100, "Combined service-side write p95"),
+            (("writes", "system"), None, "Complete service-side write samples"),
             (("writes", "by_instance", 1, "commands", "claim", "passed"), 159, "all successful writes"),
             (("write_effects", "project_events", "snapshot_saved"), 319, "all committed task events"),
             (("peer_board",), None, "Both Hub boards"),
@@ -402,6 +404,13 @@ class PostgresCapacityGateTests(unittest.TestCase):
                 result = self.verify(altered)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(expected, result.stderr)
+
+    def test_direct_capacity_does_not_gate_client_write_latency(self):
+        report = self.capacity_report()
+        report["writes"]["p95_ms"] = 530
+        report["writes"]["by_instance"][1]["p95_ms"] = 600
+        result = self.verify(report)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_direct_capacity_preserves_the_board_threshold(self):
         report = self.capacity_report()

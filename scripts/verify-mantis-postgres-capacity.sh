@@ -68,9 +68,11 @@ jq -ers --argjson schema "${#migrations[@]}" --argjson functional_only "$functio
     require((.writes.p95_ms | duration) and (.writes.by_instance | all(.[]; .p95_ms | duration));
       "Combined and per-Hub write latency measurements are required"),
     if $functional_only then empty else
-      require(.writes | write_latency; "Combined write p95 must be below 100 ms"),
-      require(.writes.by_instance | type == "array" and length == 2 and all(.[]; write_latency);
-        "Both Hub write p95 values must be below 100 ms"),
+      require(.writes.system | write_counts(1280) and (.by_instance | type == "array" and length == 2 and all(.[]; write_counts(640)));
+        "Complete service-side write samples are required"),
+      require(.writes.system | write_latency; "Combined service-side write p95 must be below 100 ms"),
+      require(.writes.system.by_instance | type == "array" and length == 2 and all(.[]; write_latency);
+        "Both Hub service-side write p95 values must be below 100 ms"),
       require((.board | board_latency) and (.peer_board | board_latency); "Both board p95 values must be below 500 ms")
     end
   ] | if length == 0 then

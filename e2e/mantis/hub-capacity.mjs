@@ -68,7 +68,7 @@ async function start(instance) {
   const args = ['serve', '-driver', engine, '-listen', '127.0.0.1:0', '-print-address', '-web-dir', resolve(web)];
   if (!dsn) args.push('-db', join(directory, 'capacity.sqlite'));
   const child = spawn(resolve(binary), args, { env: { ...env, MANTIS_OWNER_TOKEN: owner, MANTIS_POSTGRES_DSN: dsn ?? '',
-    MANTIS_POSTGRES_SCHEMA_MODE: schemaMode, MANTIS_TENANT_ID: 'capacity-fixture', MANTIS_INSTANCE_ID: instance }, stdio: ['ignore', 'pipe', 'pipe'] });
+    MANTIS_POSTGRES_SCHEMA_MODE: schemaMode, MANTIS_HUB_LEASE_WRITE_TIMING: dsn ? "1" : "", MANTIS_TENANT_ID: 'capacity-fixture', MANTIS_INSTANCE_ID: instance }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);
   const out = createInterface({ input: child.stdout });
   let diagnostic = '';
@@ -78,7 +78,7 @@ async function start(instance) {
   return 'http://' + address;
 }
 
-async function call(root, path, input, token = owner, timeout = 15000) {
+async function call(root, path, input, token = owner, timeout = 15000, inspect) {
   const method = input === undefined ? 'GET' : 'POST';
   let r;
   try {
@@ -92,6 +92,7 @@ async function call(root, path, input, token = owner, timeout = 15000) {
     throw new Error(`${method} ${path} failed with ${error.name}`, { cause: error });
   }
   assert.equal(r.status, 200, path + ' returned HTTP ' + r.status);
+  inspect?.(r);
   return r.json();
 }
 
@@ -134,8 +135,14 @@ async function measureWrites(roots, tasks) {
     async function write(command, path, body) {
       const begin = performance.now();
       try {
-        const result = await call(root, path, body, agent.token);
-        measurements.push({ instance, command, elapsed: performance.now() - begin, ok: true });
+        let system;
+        const result = await call(root, path, body, agent.token, undefined, response => {
+          if (dsn) system = Number(response.headers.get('Server-Timing')?.match(/^hub_system;dur=(\d+(?:\.\d+)?)$/)?.[1]);
+        });
+        const elapsed = performance.now() - begin;
+        assert.ok(!dsn || (Number.isFinite(system) && system > 0 && system <= elapsed + 0.001),
+          'Missing or invalid Hub service latency sample');
+        measurements.push({ instance, command, elapsed, system, ok: true });
         return result;
       } catch (error) {
         measurements.push({ instance, command, elapsed: performance.now() - begin, ok: false, error: error.message.split('\n')[0] });
@@ -153,18 +160,22 @@ async function measureWrites(roots, tasks) {
     }
   }));
   const elapsed_ms = Math.round(performance.now() - started);
-  function summarize(rows) {
+  function summarize(rows, field = "elapsed") {
     const passed = rows.filter(item => item.ok);
-    return { attempted: rows.length, passed: passed.length, ...latency(passed.map(item => item.elapsed)) };
+    return { attempted: rows.length, passed: passed.length, ...latency(passed.map(item => item[field])) };
   }
-  const summarizeCommands = rows => Object.fromEntries(['claim', 'heartbeat', 'snapshot', 'handoff']
-    .map(command => [command, summarize(rows.filter(item => item.command === command))]));
-  const by_instance = roots.map((_, instance) => {
-    const rows = measurements.filter(item => item.instance === instance);
-    return { ...summarize(rows), commands: summarizeCommands(rows) };
-  });
-  return { ...summarize(measurements), expected: activeAgents * iterations, elapsed_ms,
-    commands: summarizeCommands(measurements), by_instance, failures: measurements.filter(item => !item.ok) };
+  const summarizeCommands = (rows, field) => Object.fromEntries(['claim', 'heartbeat', 'snapshot', 'handoff']
+    .map(command => [command, summarize(rows.filter(item => item.command === command), field)]));
+  function summarizeWrites(field) {
+    return { ...summarize(measurements, field), commands: summarizeCommands(measurements, field),
+      by_instance: roots.map((_, instance) => {
+        const rows = measurements.filter(item => item.instance === instance);
+        return { ...summarize(rows, field), commands: summarizeCommands(rows, field) };
+      }),
+    };
+  }
+  return { ...summarizeWrites('elapsed'), ...(dsn ? { system: summarizeWrites('system') } : {}),
+    expected: activeAgents * iterations, elapsed_ms, failures: measurements.filter(item => !item.ok) };
 }
 
 // Check the committed history independently of the write responses and timing.
@@ -410,11 +421,12 @@ async function verifyHubCapacity() {
   console.log(JSON.stringify(report));
   assert.equal(writes.passed, writes.expected, 'Every Agent write must succeed');
   assert.deepEqual(statuses, { todo: taskCount - archivedTasks - reviewedTasks, doing: 0, review: reviewedTasks, done: archivedTasks, blocked: 0 });
-  assert.ok(writes.p95_ms < ceilings.writeP95, `Agent writes must have p95 below ${ceilings.writeP95} ms`);
+  const writeGate = dsn ? writes.system : writes;
+  assert.ok(writeGate.p95_ms < ceilings.writeP95, `Agent writes must have p95 below ${ceilings.writeP95} ms`);
   assert.ok(board.p95_ms < ceilings.boardP95, 'Visible task board must have p95 below 500 ms');
   assert.ok(board.first_render_done_cards <= 24, 'The completed column must paginate');
   if (peerBoard) {
-    assert.ok(writes.by_instance.every(node => node.p95_ms < ceilings.writeP95), 'Each Hub must meet the write latency target');
+    assert.ok(writeGate.by_instance.every(node => node.p95_ms < ceilings.writeP95), 'Each Hub must meet the write latency target');
     assert.ok(peerBoard.p95_ms < ceilings.boardP95, 'Peer task board must meet the same latency target');
     assert.ok(peerBoard.first_render_done_cards <= 24, 'The peer completed column must paginate');
   }

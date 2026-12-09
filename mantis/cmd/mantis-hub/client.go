@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -149,6 +150,7 @@ func command(ctx context.Context, name string, args []string) error {
 	reviewRevision := flags.Int("expected-submission-revision", 0, "Review the inspected submission revision")
 	reviewRequest := flags.String("review-request-id", "", "Stable request ID for retrying a review")
 	linkRequest := flags.String("repository-request-id", "", "Stable request ID for retrying a repository link")
+	ruleRequest := flags.String("rule-request-id", "", "Stable request ID for retrying a legacy rule publication or binding")
 	projectRequest := flags.String("project-request-id", "", "Stable request ID for retrying project creation")
 	registrationRequest := flags.String("registration-request-id", "", "Stable request ID for retrying enrollment issuance, redemption or registration")
 	credentialRequest := flags.String("credential-request-id", "", "Stable request ID for retrying credential issuance, rotation, renewal or revocation")
@@ -268,18 +270,28 @@ func command(ctx context.Context, name string, args []string) error {
 			input["scope"], input["reviewer"] = *scope, *grantReviewer
 		}
 		err = c.call(ctx, method, path, input, &result)
-	case "rules-publish":
-		body, readErr := os.ReadFile(*file)
-		if readErr != nil {
-			return readErr
+	case "rules-publish", "rules-bind":
+		requestID := *ruleRequest
+		if requestID == "" {
+			requestID = "rule-" + rand.Text()
 		}
-		err = c.call(ctx, http.MethodPost, "/rules", hub.RuleInput{Slug: *id, Body: string(body)}, &result)
-	case "rules-bind":
-		input := hub.RuleBinding{Project: *project, Slug: *id, Priority: *priority}
-		if *version != 0 {
-			input.Version = version
+		if name == "rules-publish" {
+			body, readErr := os.ReadFile(*file)
+			if readErr != nil {
+				return readErr
+			}
+			input := hub.RuleInput{Slug: *id, Body: string(body), RequestID: requestID}
+			err = c.postWithReceipt(ctx, "/rules", input, &result)
+		} else {
+			input := hub.RuleBinding{Project: *project, Slug: *id, Priority: *priority, RequestID: requestID}
+			if *version != 0 {
+				input.Version = version
+			}
+			err = c.postWithReceipt(ctx, "/rules/bind", input, &result)
 		}
-		err = c.call(ctx, http.MethodPost, "/rules/bind", input, &result)
+		if err != nil {
+			return fmt.Errorf("%s (-rule-request-id %q): %w", name, requestID, err)
+		}
 	case "rules-get":
 		err = c.call(ctx, http.MethodPost, "/rules/resolve", hub.RuleQuery{Project: *project, Target: *target, RepositoryID: *repository,
 			Format: *rulesFormat, ClaudeMode: *claudeMode}, &result)

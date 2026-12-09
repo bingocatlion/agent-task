@@ -55,6 +55,7 @@ type TenantStore struct {
 	close         func()
 	taskCreations taskCreationQueue
 	taskAuth      transportAuthQueue
+	taskPaths     taskBranchHints
 	graphBlobs    graphblob.LockingStore
 	graphKeys     *storage.ContentKeyring
 	contentKeys   *storage.ContentKeyring
@@ -128,6 +129,7 @@ type Snapshot struct {
 	head           tenantHead
 	readScope      *snapshotReadScope
 	precedingStage TenantPin
+	useTaskPaths   bool
 	verifiedNodes  map[string]treeNode // Scoped to a pinned read or a single mutation attempt.
 	verifiedLeaves map[string][]byte   // Exact values reached under this pinned root.
 	verifiedStage  map[string]struct{} // Previously staged by this invocation. Verify again before reuse.

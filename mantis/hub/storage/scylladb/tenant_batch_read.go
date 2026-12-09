@@ -85,9 +85,16 @@ func (s Snapshot) prefetchPinnedKeys(ctx context.Context, keys []string, expand 
 			pending = pending[:last]
 			node, loaded := s.verifiedNodes[path.ref]
 			if !loaded {
-				waiting = append(waiting, path)
 				missing[path.ref] = struct{}{}
-				continue
+				// A hint can advance traversal within this round. It cannot
+				// supply a node to the caller before the quorum read succeeds.
+				if s.useTaskPaths {
+					node.Branch, loaded = s.store.taskPaths.get(s.tenant, path.ref)
+				}
+				if !loaded {
+					waiting = append(waiting, path)
+					continue
+				}
 			}
 			if node.Branch == nil {
 				if (s.verifiedLeaves == nil && expand == nil) ||
@@ -131,6 +138,9 @@ func (s Snapshot) prefetchPinnedKeys(ctx context.Context, keys []string, expand 
 		}
 		if err := verifyPrefetchedNodes(ctx, refs, bodies, s.verifiedNodes); err != nil {
 			return err
+		}
+		if s.useTaskPaths {
+			s.store.taskPaths.remember(s.tenant, refs, s.verifiedNodes)
 		}
 	}
 	return nil

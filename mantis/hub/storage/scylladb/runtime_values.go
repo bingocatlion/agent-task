@@ -151,6 +151,7 @@ func runtimeMutationAttempt[T any](ctx context.Context, s *TenantStore, tenant s
 	}
 	snapshot.verifiedNodes = make(map[string]treeNode)
 	snapshot.verifiedStage = staged
+	snapshot.useTaskPaths = ctx.Value(competingPublicationKey{}) != nil
 	tx := runtimeMutation{snapshot: snapshot}
 	setTaskCreationPhase(ctx, taskCreationPlan)
 	out, err := plan(&tx)

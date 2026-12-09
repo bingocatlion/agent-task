@@ -99,6 +99,7 @@ func (s *TenantStore) readTransportAuthCohort(tenant string, calls []transportAu
 	results := make([]transportAuthResult, len(calls))
 	view, checked, err := s.openTransportAuthView(ctx, tenant)
 	if err == nil && checked {
+		view.useTaskPaths = true
 		keys := make([]string, 0, len(calls))
 		for _, call := range calls {
 			if call.ctx.Err() == nil {

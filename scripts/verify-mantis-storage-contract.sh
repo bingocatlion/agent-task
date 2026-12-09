@@ -136,6 +136,17 @@ verify_report() {
         .tls_verified == true and .schema_agreement == true and .keyspace_replication_verified == true);
     def scylla_latency_sample:
       .p95_ms | type == "number" and isfinite and . > 0;
+    def scylla_sample_p95:
+      sort | .[((length * 0.95 | ceil) - 1)];
+    def scylla_service_samples:
+      .service_samples as $samples | .system as $system |
+      ($samples | type == "array" and length == 80 and all(.[];
+        (.hub == 0 or .hub == 1) and (.duration_ms | type == "number" and isfinite and . > 0))) and
+      ([$samples[].duration_ms] | scylla_sample_p95) == $system.p95_ms and
+      all(range(0; 2); . as $hub |
+        [$samples[] | select(.hub == $hub) | .duration_ms] as $rows |
+        ($rows | length) == 40 and
+        ($rows | scylla_sample_p95) == ($system.by_hub[] | select(.hub == $hub) | .p95_ms));
     def scylla_hotspot:
       .write_capacity |
       .agents == 20 and .hub_processes == 2 and .expected == 80 and
@@ -155,7 +166,7 @@ verify_report() {
       (($profile != "mongodb-auth-quorum" and $mongo_hosts == 0) or mongo_auth_quorum) and
       (($profile != "scylladb-team" and $profile != "scylladb-hotspot" and $profile != "scylladb-capacity") or scylla_team) and
       (($profile != "scylladb-hotspot" and $profile != "scylladb-capacity") or scylla_hotspot) and
-      ($profile != "scylladb-capacity" or (.write_capacity | .passed == true and (.system | .attempted == 80 and .acknowledged == 80 and
+      ($profile != "scylladb-capacity" or (.write_capacity | .passed == true and scylla_service_samples and (.system | .attempted == 80 and .acknowledged == 80 and
         scylla_latency_sample and .p95_ms < 100 and
         (.by_hub | type == "array" and ([.[].hub] | sort) == [0, 1] and
           all(.[]; .attempted == 40 and .acknowledged == 40 and scylla_latency_sample and .p95_ms < 100))))) and

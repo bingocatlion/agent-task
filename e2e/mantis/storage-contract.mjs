@@ -252,6 +252,7 @@ async function measureScyllaHotspot() {
         tail_mean_publication_ms: mean(tail.map(row => row.publication)),
         tail_mean_other_ms: mean(tail.map(row => Math.max(0, row.elapsed - row.auth - row.queue - row.publication))) };
     });
+    writeCapacity.service_samples = samples.filter(row => row.id).map(({ node, system }) => ({ hub: node, duration_ms: Number(system.toFixed(2)) }));
     writeCapacity.system = {
       ...writeLatency(samples, 'system'),
       by_hub: endpoints.map((_, hub) => ({ hub, ...writeLatency(samples.filter(row => row.node === hub), 'system') })),

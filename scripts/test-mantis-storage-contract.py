@@ -138,7 +138,12 @@ class StorageContractGateTests(unittest.TestCase):
             ],
             "coordinator_cas": {"observed_nodes": 3, "operations": 270, "reads": 90, "writes": 180},
         }
-        original_capacity["system"] = {key: original_capacity[key] for key in ("attempted", "acknowledged", "p95_ms", "by_hub")}
+        original_capacity["system"] = {**{key: original_capacity[key] for key in ("attempted", "acknowledged", "by_hub")}, "p95_ms": 98.1}
+        original_capacity["service_samples"] = [
+            {"hub": row["hub"], "duration_ms": row["p95_ms"]}
+            for row in original_capacity["system"]["by_hub"]
+            for _ in range(40)
+        ]
         for label, update, accepted in [
             ("both pass", {}, True),
             ("missing hotspot", None, False),
@@ -147,6 +152,9 @@ class StorageContractGateTests(unittest.TestCase):
                 {**original_capacity["by_hub"][1], "p95_ms": 100},
             ]}, True),
             ("slow aggregate", {"p95_ms": 716}, True),
+            ("missing raw service samples", {"service_samples": None}, False),
+            ("wrong sample count per Hub", {"service_samples": [{"hub": 0, "duration_ms": 98.1}] * 80}, False),
+            ("wrong raw p95", {"service_samples": [{"hub": hub, "duration_ms": 99} for hub in (0, 1) for _ in range(40)]}, False),
             ("missing system timer", {"system": None}, False),
             ("slow system", {"system": {**original_capacity["system"], "p95_ms": 100}}, False),
             ("invalid sample", {"p95_ms": -1}, False),
@@ -161,7 +169,7 @@ class StorageContractGateTests(unittest.TestCase):
                 result = self.verify("scylladb-capacity", path)
                 self.assertEqual(result.returncode == 0, accepted, result.stderr)
                 hotspot = self.verify("scylladb-hotspot", path)
-                self.assertEqual(hotspot.returncode == 0, label in {"both pass", "slow peer", "slow aggregate", "missing system timer", "slow system"}, hotspot.stderr)
+                self.assertEqual(hotspot.returncode == 0, label in {"both pass", "slow peer", "slow aggregate", "missing raw service samples", "wrong sample count per Hub", "wrong raw p95", "missing system timer", "slow system"}, hotspot.stderr)
                 # Basic correctness evidence remains independent of the capacity verdict.
                 self.assertEqual(self.verify("scylladb-team", path).returncode, 0)
 

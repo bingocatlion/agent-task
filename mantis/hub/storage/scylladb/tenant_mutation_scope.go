@@ -5,13 +5,16 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"strings"
+	"time"
 )
 
 // runtimeMutationPins keeps the read root alive even if an operator recovers
 // the unpublished stage while its original writer is still in flight.
 type runtimeMutationPins struct {
-	read  TenantPin
-	stage TenantPin
+	read           TenantPin
+	stage          TenantPin
+	precedingStage TenantPin
 }
 
 func (s *TenantStore) openRuntimeMutationSnapshot(ctx context.Context, tenant string, replacing *runtimeMutationPins) (_ Snapshot, _ TenantPin, resultErr error) {
@@ -47,6 +50,7 @@ func (s *TenantStore) openRuntimeMutationSnapshot(ctx context.Context, tenant st
 		}
 		if sameTenantHeadPosition(view.head, current.head) {
 			current.readScope = &snapshotReadScope{pin: pins.read}
+			current.precedingStage = pins.precedingStage
 			*replacing = runtimeMutationPins{}
 			return current, pins.stage, nil
 		}
@@ -89,6 +93,9 @@ func (s *TenantStore) acquireRuntimeMutationPins(ctx context.Context, view Snaps
 		// Frozen sources still serve idempotent replays from a read pin.
 		if tenantWriteFreeze(*state).ID == "" {
 			out.stage = TenantPin{Tenant: view.tenant, ID: stageID, Kind: tenantPinWitnessedStage, Generation: generation}
+			if ctx.Value(competingPublicationKey{}) != nil {
+				out.precedingStage = earliestStageOnRoot(*state, view.head)
+			}
 			state.Pins[out.stage.ID] = out.stage
 		}
 		return out, retired || out.read.ID != "" || out.stage.ID != "", nil
@@ -121,6 +128,70 @@ func (s *TenantStore) acquireRuntimeMutationPins(ctx context.Context, view Snaps
 	view.readScope = &snapshotReadScope{pin: pins.read}
 	view.finishRuntimeMutationSnapshot(cleanup, pins.stage, false, &err)
 	return runtimeMutationPins{}, err
+}
+
+func earliestStageOnRoot(state tenantProtectionState, head tenantHead) TenantPin {
+	if head.root == "" {
+		return TenantPin{}
+	}
+	var first TenantPin
+	for _, stage := range state.Pins {
+		if stage.Kind != tenantPinWitnessedStage {
+			continue
+		}
+		nonce, ok := strings.CutPrefix(stage.ID, "stage_")
+		if !ok {
+			continue
+		}
+		read := state.Pins["read_"+nonce]
+		if read.Kind != TenantPinSnapshot || read.Root != head.root || read.Generation != stage.Generation {
+			continue
+		}
+		if witness, found := state.Publications[stage.ID]; found && !sameTenantHeadPosition(witness.Before.head(), head) {
+			continue
+		}
+		if first.ID == "" || stage.Generation < first.Generation {
+			first = stage
+		}
+	}
+	return first
+}
+
+const (
+	taskStageAdmissionLimit = 42 * time.Millisecond
+	taskStageAdmissionPoll  = 7 * time.Millisecond
+)
+
+// Await a prior stage on the same head without holding a local protection lock.
+// A stalled pin can delay admission only until the wait limit. The regular
+// head CAS still determines whether this cohort can publish.
+func (s Snapshot) awaitPriorTaskStage(ctx context.Context) error {
+	if s.precedingStage.ID == "" {
+		return nil
+	}
+	hint, canReadHead := s.store.db.(tenantHeadHintReader)
+	protection, canReadProtection := s.store.db.(tenantProtectionHintReader)
+	if !canReadHead || !canReadProtection {
+		return nil
+	}
+	wait, cancel := context.WithTimeout(ctx, taskStageAdmissionLimit)
+	defer cancel()
+	poll := time.NewTicker(taskStageAdmissionPoll)
+	defer poll.Stop()
+	for {
+		select {
+		case <-wait.Done():
+			return ctx.Err()
+		case <-poll.C:
+			if errors.Is(s.checkStagingHead(wait, hint), ErrHeadChanged) {
+				return ErrHeadChanged
+			}
+			state, err := protection.readProtectionHint(wait, s.tenant)
+			if err == nil && state.Pins[s.precedingStage.ID] != s.precedingStage {
+				return nil
+			}
+		}
+	}
 }
 
 func existingRuntimeMutationPins(state tenantProtectionState, view Snapshot, readID, stageID string) (runtimeMutationPins, error) {

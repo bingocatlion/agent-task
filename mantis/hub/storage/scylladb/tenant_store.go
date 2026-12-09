@@ -127,6 +127,7 @@ type Snapshot struct {
 	tenant         string
 	head           tenantHead
 	readScope      *snapshotReadScope
+	precedingStage TenantPin
 	verifiedNodes  map[string]treeNode // Scoped to a pinned read or a single mutation attempt.
 	verifiedLeaves map[string][]byte   // Exact values reached under this pinned root.
 	verifiedStage  map[string]struct{} // Previously staged by this invocation. Verify again before reuse.

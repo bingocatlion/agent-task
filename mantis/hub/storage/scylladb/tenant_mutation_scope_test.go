@@ -565,3 +565,98 @@ func TestScyllaMutationStopsStagingAfterPeerPublishes(t *testing.T) {
 	assertNode(t, current, "peer-write", "committed", true)
 	assertNode(t, current, "candidate-write", "", false)
 }
+
+type orderedStageHintFixture struct {
+	nativeMutationProtectionFixture
+	beforeHeadHint func()
+}
+
+func (db *orderedStageHintFixture) readHeadHint(ctx context.Context, tenant string) (tenantHead, error) {
+	if before := db.beforeHeadHint; before != nil {
+		db.beforeHeadHint = nil
+		before()
+	}
+	return db.protectionTestBackend.readHead(ctx, tenant)
+}
+
+func (db *orderedStageHintFixture) readProtectionHint(ctx context.Context, tenant string) (tenantProtectionState, error) {
+	return db.protectionTestBackend.readProtection(ctx, tenant)
+}
+
+func TestScyllaRuntimeMutationWaitsForEarlierStageOnSameRoot(t *testing.T) {
+	for _, outcome := range []string{"published", "released", "stalled"} {
+		t.Run(outcome, func(t *testing.T) {
+			writer, memory, key := runtimeMutationScopeFixture(t)
+			ctx := t.Context()
+			peer := &TenantStore{db: writer.db}
+			backend := &orderedStageHintFixture{nativeMutationProtectionFixture: nativeMutationProtectionFixture{
+				protectionTestBackend: memory, group: t.Name(),
+			}}
+			writer.db = backend
+			lead, leadStage, err := peer.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			releaseLead := func() {
+				t.Helper()
+				var err error
+				lead.finishRuntimeMutationSnapshot(ctx, leadStage, false, &err)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			defer releaseLead()
+
+			var competing bool
+			batch := context.WithValue(ctx, competingPublicationKey{}, &competing)
+			follow, followStage, err := writer.openRuntimeMutationSnapshot(batch, key.Tenant, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				var err error
+				follow.finishRuntimeMutationSnapshot(ctx, followStage, false, &err)
+				if err != nil {
+					t.Error(err)
+				}
+			}()
+			if follow.precedingStage != leadStage || followStage.Generation <= leadStage.Generation {
+				t.Fatalf("follower missed the earlier pair on its root: %+v", follow.precedingStage)
+			}
+
+			switch outcome {
+			case "published":
+				backend.beforeHeadHint = func() {
+					if _, err := lead.applyWithStage(ctx, []Mutation{{Key: "earlier-writer", Value: []byte("committed")}}, time.Time{}, nil, leadStage); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "released":
+				backend.beforeHeadHint = releaseLead
+			}
+			started := time.Now()
+			err = follow.awaitPriorTaskStage(ctx)
+			if outcome == "published" {
+				if !errors.Is(err, ErrHeadChanged) {
+					t.Fatalf("follower did not replan after publication: %v", err)
+				}
+				next, nextStage, err := writer.openRuntimeMutationSnapshot(batch, key.Tenant, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				next.finishRuntimeMutationSnapshot(ctx, nextStage, false, &err)
+				if err != nil || next.precedingStage.ID != "" {
+					t.Fatalf("pins on the old root blocked the new root: %+v (%v)", next.precedingStage, err)
+				}
+			} else if err != nil {
+				t.Fatalf("bounded wait rejected a usable root: %v", err)
+			}
+			if outcome == "stalled" && time.Since(started) < taskStageAdmissionLimit {
+				t.Fatal("follower did not wait for the stalled predecessor")
+			}
+			if backend.beforeHeadHint != nil {
+				t.Fatal("the test did not exercise an observation during the wait")
+			}
+		})
+	}
+}

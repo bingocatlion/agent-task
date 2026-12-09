@@ -923,6 +923,7 @@
   - SQL 044 已暂存提交及返工凭证来源，并以当前授权判断原 Agent 的返工资格。已接通按租户、原冻结代次和目标身份封存及激活，用模拟 ScyllaDB 源与 PostgreSQL 真库验证。见 [ScyllaDB 提交凭证与目标激活](acceptance.md#scylladb-提交凭证与目标激活)。
   - 真实 ScyllaDB 冻结后重连，向 PostgreSQL TLS 真库暂存、封存源并激活目标。原领单和心跳回执完整重放，目标接受新任务。三成员 RF3 冻结后实际停止一员，余下 quorum 完成同引擎文件导出和异 keyspace 恢复，第三成员重启加入后复核并清理。见 [ScyllaDB 冻结归档与真实跨库切换](acceptance.md#scylladb-冻结归档与真实跨库切换)。
 - [ ] 7.6 运行全套真库合同与热点租户压测。记录 CAS 争用、p95、树写放大和回收水位。达标后声明实际支持拓扑。
+  - ScyllaDB 建单在同一提交头存在更早暂存时有界等候。Ubuntu 两组双 Hub 服务端整体 p95 从 240.04 / 266.45 ms 降到 223.67 / 223.74 ms。两组扩大批次对照均出现单轮变慢，保留原批次上限。见 [暂存顺序](acceptance.md#scylladb-同一提交头的暂存顺序) 和 [批次复验](acceptance.md#scylladb-单任务批次在新基线上的复验)。
   - ScyllaDB REST 建单合并并发传输鉴权读取。Ubuntu 两组双 Hub 服务端整体 p95 从 297.43 / 304.80 ms 降到 244.92 / 245.82 ms。单写诊断与读取中撤权均通过复验。扩大批次上限的一轮双写变慢，保留现有上限。见 [鉴权合批](acceptance.md#scylladb-建单传输鉴权合批) 和 [单任务批次对照](acceptance.md#scylladb-单任务批次上限对照)。
   - Ubuntu 双 Hub 在发现新提交头后提前停止过时暂存。两组服务端整体 p95 从 355.31 / 340.03 ms 降至 316.66 / 316.29 ms，四轮均确认并重放 80 笔。等待对端提交的对照导致慢端变慢，继续使用固定让行。见 [过时暂存](acceptance.md#scylladb-提前停止过时暂存) 和 [等待对端提交](acceptance.md#scylladb-等待对端提交进度对照)。
   - Ubuntu 四轮起跑顺序对照确认慢端随先发 Hub 交换。成功提交后检测到并发暂存时让行，两组标准负载 p95 从 514.75 / 522.64 ms 降到 334.89 / 315.62 ms。CAS 写仍增加，100 ms 和跨物理主机待验收。见 [起跑顺序](acceptance.md#scylladb-双-hub-起跑顺序对照) 和 [批次让行](acceptance.md#scylladb-并发批次提交后让行)。

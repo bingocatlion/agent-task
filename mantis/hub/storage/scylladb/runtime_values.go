@@ -145,6 +145,10 @@ func runtimeMutationAttempt[T any](ctx context.Context, s *TenantStore, tenant s
 			resultErr = errors.Join(resultErr, cleanupErr)
 		}
 	}()
+	if err := snapshot.awaitPriorTaskStage(ctx); err != nil {
+		keepForRetry = stage.ID != "" && retained != nil && ctx.Err() == nil && errors.Is(err, ErrHeadChanged)
+		return empty, err
+	}
 	snapshot.verifiedNodes = make(map[string]treeNode)
 	snapshot.verifiedStage = staged
 	tx := runtimeMutation{snapshot: snapshot}

@@ -40,7 +40,13 @@ test('bot editor validates, creates, selects a target, sends a test, and renders
     botId: 'wx-1', model: 'glm-5.3-flash-ioa', enabled: true, interactionEnabled: false,
     secretConfigured: true, health: 'ready', target: null,
   };
-  app.router.post('/api/notification-bots', (call) => ({ ...bot, ...call.body }));
+  let savedBot = null;
+  let delivery = null;
+  app.router.get('/api/notification-bots', () => savedBot ? [savedBot] : []);
+  app.router.post('/api/notification-bots', (call) => {
+    savedBot = { ...bot, ...call.body };
+    return savedBot;
+  });
   app.router.get('/api/notification-bots/bot-new/sessions', {
     sessions: [
       { id: 'chat-1', name: '研发群', type: 'group', lastMessageTime: 'today' },
@@ -48,17 +54,27 @@ test('bot editor validates, creates, selects a target, sends a test, and renders
     ],
     total: 2,
   });
-  app.router.put('/api/notification-bots/bot-new', (call) => ({
-    ...bot, ...call.body, target: call.body.targetId ? { id: call.body.targetId, name: '研发群', type: 'group' } : null,
-  }));
+  app.router.put('/api/notification-bots/bot-new', (call) => {
+    savedBot = {
+      ...bot, ...call.body,
+      target: call.body.targetId ? { id: call.body.targetId, name: '研发群', type: 'group' } : null,
+    };
+    return savedBot;
+  });
   app.router.post('/api/notification-bots/bot-new/test', { targetName: '研发群' });
-  app.router.post('/api/notification-deliveries/delivery-1/retry', { ok: true });
-  app.router.delete('/api/notification-bots/bot-new', { ok: true });
+  app.router.post('/api/notification-deliveries/delivery-1/retry', () => {
+    delivery = { ...delivery, status: 'pending', lastError: '', deliveryGeneration: delivery.deliveryGeneration + 1 };
+    return { ok: true };
+  });
+  app.router.delete('/api/notification-bots/bot-new', () => {
+    savedBot = null;
+    return { ok: true };
+  });
   app.router.get('/api/notification-bots/bot-new/interactions', {
     connection: { state: 'connected' }, conversations: [{ id: 'c1' }],
     messages: [{ createdAt: '2026-10-20T10:00:00Z', senderId: 'alice', status: 'replied', content: 'hello', reply: 'world' }],
   });
-  app.router.get('/api/notification-deliveries', []);
+  app.router.get('/api/notification-deliveries', () => delivery ? [delivery] : []);
   app.evaluate(`botUI.projectId=state.projectFilter;botUI.items=[];botUI.loading=false;renderBots();botOpenEditor(null)`);
   const host = () => app.document.querySelector('#botsContent');
   const form = host().querySelector('#botForm');
@@ -85,24 +101,32 @@ test('bot editor validates, creates, selects a target, sends a test, and renders
   await settle(8);
   assert.match(host().textContent, /测试通知已发送到 研发群/);
 
-  app.evaluate(`
+  delivery = {
+    id: 'delivery-1', botId: 'bot-new', targetName: '研发群', sourceName: 'Nightly',
+    sourceType: 'schedule_job', eventType: 'failed', status: 'failed', contentSource: 'ai',
+    lastError: 'network down', createdAt: '2026-10-20T10:00:00Z', deliveryGeneration: 4,
+  };
+  await app.evaluate(`
     botUI.tab='records';
     botUI.recordsTab='deliveries';
-    botUI.deliveries=[{id:'delivery-1',botId:'bot-new',targetName:'研发群',sourceName:'Nightly',
-      sourceType:'schedule_job',eventType:'failed',status:'failed',contentSource:'ai',
-      lastError:'network down',createdAt:'2026-10-20T10:00:00Z'}];
-    renderBots();
+    loadBots({silent:true});
   `);
   assert.match(host().textContent, /发送失败/);
   assert.match(host().textContent, /network down/);
   host().querySelector('[data-delivery-retry="delivery-1"]').click();
   await settle(4);
-  assert.equal(app.evaluate(`botUI.deliveries[0].status`), 'pending');
+  const retry = app.router.calls.find(c => c.method === 'POST' && c.path === '/api/notification-deliveries/delivery-1/retry');
+  assert.equal(retry.url.searchParams.get('projectId'), bot.projectId);
+  assert.equal(retry.url.searchParams.get('expectedGeneration'), '4');
+  assert.ok(retry.url.searchParams.get('requestId'));
+  assert.match(host().textContent, /等待发送/);
+  assert.equal(host().querySelector('[data-delivery-retry="delivery-1"]'), null);
   app.evaluate(`botUI.recordsTab='interactions';botUI.interactionBotId='bot-new';renderBots()`);
   await app.evaluate(`loadBotInteractions()`);
   await settle(4);
   assert.match(host().textContent, /hello|world/);
   await app.evaluate(`botDeleteRequest(botUI.items[0],null,botUI.projectId,botUI.revision)`);
+  await settle(4);
   assert.equal(app.evaluate(`botUI.items.length`), 0);
 });
 

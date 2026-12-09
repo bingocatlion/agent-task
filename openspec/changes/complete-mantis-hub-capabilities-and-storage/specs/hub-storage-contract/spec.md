@@ -23,6 +23,12 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **WHEN** storage commits a request and the API loses its response
 - **THEN** the same request and payload return the original authorized receipt, and a different payload on that key is rejected
 
+#### Scenario: Retry a keyed command through stdio MCP
+
+- **WHEN** the stdio bridge loses the response or receives an unknown-commit result for a supported command with its receipt identity
+- **THEN** the bridge may make one recovery call with the same tool, arguments, and authorized session
+- **AND** the bridge does not automatically repeat a write whose receipt identity is missing or whose response definitively rejects the request
+
 #### Scenario: Retry an already superseded claim
 
 - **WHEN** an Agent replays a receipt key after its original lease has expired, been released, or been replaced

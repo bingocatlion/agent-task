@@ -11110,3 +11110,11 @@ Ubuntu ECS 上真实执行平台 HTTP、Runner 守护进程和 Bubblewrap 原生
 独立接写夹具从同机单成员 ScyllaDB 2025.1.17 冻结并迁入 PostgreSQL 16.16 TLS。激活后核对手工派发、自动派发、迟到结果的首次响应与证据。释放和取消原回执、原空选择及后来任务也保持有效。拒绝写入重试回执时，重排和审计事件一起回滚。
 
 Hub 二进制 SHA-256 为 `46da811f10919af9ad0f37846dce414c020fe5143ee8d6588a94258d78c9f862`。日志 SHA-256：CLI `ac99e3687117b1ab3abf440077739a94a939a25f0d214c1e4d79552913b162cd`，SQLite Runner `93dd976f96546eb25b1a79e211a31b4252b4dac098ee90f3b52d0000ecb7ef2f`，PostgreSQL Runner `c084d612acabf4276db704066558173b963ab6889c71dcba8368a96e0fbc9e47`，接写 `678122df92a7fcd76e629bd7869bf103993fa18b64ac90b968dc8dec09da618b`。
+
+### stdio MCP 管理与计划写入回执
+
+2026-12-10（北京时间）。真实 stdio 子进程复现 `create_project` 带请求 ID 提交后连接中断，旧桥接直接返回 EOF。桥接现在会对已具备持久回执的管理、规则、仓库、计划、记忆命令复用原参数重试一次。OpenSpec 文件和预览使用原暂存坐标，应用使用原预览及版本，清单确认使用原确认 ID 和文件摘要。
+
+Ubuntu ECS 上，SQLite stdio 竞态夹具分别注入连接关闭、截断响应和 `COMMIT_UNKNOWN`。取回原项目、凭证、在线上报、规则版本、记忆删除回执和分段导入结果。已审批任务的清单确认只提交一次，待回写项清零。无请求 ID 的续租仍只转发一次。同键改变输入仍返回冲突。
+
+独立 PostgreSQL 16.16 TLS 夹具以实际 Hub MCP 和 stdio 子进程验证项目创建、Agent 签发和规则发布。每个工具在首次应答丢失后均由同参数第二次调用取回原响应。改变项目策略的同键请求返回 `CONFLICT`，桥接未重复转发。SQLite 与 PostgreSQL 竞态日志 SHA-256 分别为 `bda40bc9400de81c7ebb4ae0af8409273e51a5a3f9bd0f53564cbfaac2259297` 和 `b54f1ad7ec998e962976751a2f2e7c37a498fdb19baebbef5929a384dd0c67a8`。

@@ -279,8 +279,29 @@ func hasStdioToolReceipt(name string, arguments json.RawMessage) bool {
 	switch name {
 	case "claim_task", "next_task", "heartbeat", "add_note", "save_snapshot", "prepare_resume", "handoff", "release_task",
 		"create_task", "create_tasks", "update_task", "add_dependency", "remove_dependency", "reorder_task",
-		"import_openspec_checklist", "put_document", "memory_put":
+		"whoami", "create_project", "create_reviewer", "link_repo", "sync_repo_branches",
+		"import_openspec_checklist", "preview_openspec", "start_openspec_stage", "review_openspec_import_conflict",
+		"put_document", "memory_put", "memory_delete", "memory_file_put", "memory_file_pin", "memory_file_sync",
+		"memory_file_conflict_resolve", "prune_memory_files", "prune_project_knowledge", "rebuild_memory_search",
+		"publish_rule", "bind_rule", "create_rule_set", "put_rule_file", "release_rule_set", "bind_rule_set", "unbind_rule_set",
+		"put_project_rule_override", "admin_put_rule_grant", "set_project_rule_variables", "report_rule_sync",
+		"admin_create_agent", "admin_revoke_agent", "admin_rotate_agent", "admin_create_enrollment",
+		"admin_create_approval_enrollment", "admin_decide_registration", "admin_rotate_credential", "admin_renew_credential",
+		"admin_issue_credential", "admin_revoke_credential", "admin_put_project_grant", "admin_revoke_project_grant":
 		return json.Unmarshal(arguments, &keys) == nil && strings.TrimSpace(keys.RequestID) != ""
+	case "apply_openspec":
+		// Publication is recorded against the immutable preview and its proof.
+		var input hub.ApplyPlanBundleInput
+		return json.Unmarshal(arguments, &input) == nil && input.ImportID != "" &&
+			input.ManifestSHA256 != "" && input.ExpectedPlanVersion != nil
+	case "put_openspec_stage_file", "preview_openspec_stage":
+		// The stage binds the original manifest, file paths and content digests.
+		var input hub.PutPlanStageFileInput
+		return json.Unmarshal(arguments, &input) == nil && input.StageID != "" &&
+			(name == "preview_openspec_stage" || input.Path != "")
+	case "mark_spec_synced":
+		var input hub.SyncInput
+		return json.Unmarshal(arguments, &input) == nil && input.ConfirmationID != "" && input.FileSHA256 != ""
 	case "resume_task":
 		// The existing recovery ticket is the stable exchange key.
 		var input hub.ResumeTaskInput

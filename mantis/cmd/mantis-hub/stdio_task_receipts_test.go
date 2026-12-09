@@ -4,7 +4,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -67,6 +69,11 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 		"update_task": "commit-unknown", "add_dependency": "lost-response",
 		"remove_dependency": "truncated-response", "reorder_task": "lost-response",
 		"create_tasks": "lost-response", "put_document": "truncated-response", "memory_put": "commit-unknown",
+		"create_project": "lost-response", "admin_create_agent": "truncated-response",
+		"whoami": "commit-unknown", "publish_rule": "lost-response", "memory_delete": "truncated-response",
+		"start_openspec_stage": "lost-response", "put_openspec_stage_file": "truncated-response",
+		"preview_openspec_stage": "commit-unknown", "apply_openspec": "lost-response",
+		"mark_spec_synced": "lost-response",
 	}
 	var mutex sync.Mutex
 	calls := make(map[string][]observedCall)
@@ -83,9 +90,12 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 		}
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
-		var wire struct{ Result json.RawMessage }
+		var wire struct {
+			Result json.RawMessage
+			Error  json.RawMessage
+		}
 		if err := json.Unmarshal(response.Body.Bytes(), &wire); err != nil || len(wire.Result) == 0 {
-			t.Errorf("unable to record %s result: HTTP %d, %v", call.Params.Name, response.Code, err)
+			t.Errorf("unable to record %s result: HTTP %d, %v, protocol error %s", call.Params.Name, response.Code, err, wire.Error)
 			http.Error(w, "fixture could not read result", http.StatusInternalServerError)
 			return
 		}
@@ -148,6 +158,53 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	}
 	ownerClient := connect(ownerKey)
 	defer ownerClient.Close()
+	var project hub.Project
+	recover(ownerClient, "create_project", hub.Project{ID: "recovered", UnblockOn: "done", RequestID: "stdio-project"}, &project)
+	if project.ID != "recovered" || project.UnblockOn != "done" {
+		t.Fatalf("unexpected recovered project: %+v", project)
+	}
+	var issued hub.IssuedAgent
+	recover(ownerClient, "admin_create_agent", hub.AgentInput{Project: project.ID, Name: "Recovered agent", Scope: "write", RequestID: "stdio-agent"}, &issued)
+	if issued.Project != project.ID || issued.Token == "" {
+		t.Fatal("the original Agent credential is missing")
+	}
+	var identity hub.IdentityReport
+	recover(worker, "whoami", hub.IdentityInput{PresenceInput: hub.PresenceInput{Machine: "test-machine"}, RequestID: "stdio-presence"}, &identity)
+	if identity.PresenceReceipt == nil || identity.PresenceReceipt.Machine != "test-machine" {
+		t.Fatal("the original presence receipt is missing")
+	}
+	var rule hub.Rule
+	recover(ownerClient, "publish_rule", hub.RuleInput{Slug: "stdio-rule", Body: "Inspect the execution evidence.", RequestID: "stdio-rule"}, &rule)
+	if rule.Version != 1 {
+		t.Fatalf("the replay created additional rule versions: %d", rule.Version)
+	}
+	const stagedChecklist = "## 1 Work\n\n- [ ] 1.1 Confirm the staged proposal\n"
+	digest := sha256.Sum256([]byte(stagedChecklist))
+	proof := hub.PlanStageFileProof{SHA256: hex.EncodeToString(digest[:]), Size: len(stagedChecklist)}
+	var stage hub.PlanStage
+	recover(ownerClient, "start_openspec_stage", hub.PlanStageInput{
+		Bundle: hub.PlanBundleInput{Project: project.ID, Change: "staged", Files: map[string]string{}}, RequestID: "stdio-stage",
+		FileProofs: map[string]hub.PlanStageFileProof{"tasks.md": proof},
+	}, &stage)
+	stageRef := hub.PlanStageRef{Project: project.ID, Change: "staged", StageID: stage.StageID}
+	var file hub.PlanStageFile
+	recover(ownerClient, "put_openspec_stage_file", hub.PutPlanStageFileInput{
+		PlanStageRef: stageRef, Path: "tasks.md", ContentBase64: base64.StdEncoding.EncodeToString([]byte(stagedChecklist)),
+	}, &file)
+	if file.SHA256 != proof.SHA256 {
+		t.Fatal("the recovered upload does not match the original file")
+	}
+	var preview hub.PlanImportPreview
+	recover(ownerClient, "preview_openspec_stage", stageRef, &preview)
+	var applied hub.PlanImportResult
+	recover(ownerClient, "apply_openspec", hub.ApplyPlanBundleInput{
+		Project: project.ID, Change: stageRef.Change, ImportID: preview.ImportID,
+		ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion,
+	}, &applied)
+	stagedTasks, err := store.ListTasks(ctx, owner, project.ID)
+	if err != nil || len(stagedTasks) != 1 || stagedTasks[0].SpecKey != "1.1" {
+		t.Fatalf("expected one published task from the staged proposal: %+v (%v)", stagedTasks, err)
+	}
 	var tasks []hub.Task
 	recover(ownerClient, "import_openspec_checklist", hub.ImportInput{
 		Project: "demo", Change: "receipt-plan", RequestID: "stdio-import",
@@ -242,6 +299,14 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	}, &memory)
 	if memory.Key != "bugs/diagnostics" || memory.Version != 1 || memory.Body != "Check the original diagnostic context" {
 		t.Fatalf("unexpected recovered memory: %+v", memory)
+	}
+	var deleted hub.MemoryDeletion
+	recover(worker, "memory_delete", hub.MemoryDeleteInput{
+		MemoryRef:       hub.MemoryRef{Project: "demo", Scope: "project", Key: memory.Key},
+		ExpectedVersion: memory.Version, RequestID: "stdio-delete-memory",
+	}, &deleted)
+	if deleted.ThroughVersion != memory.Version {
+		t.Fatalf("memory deletion returned version %d, want %d", deleted.ThroughVersion, memory.Version)
 	}
 
 	var claim hub.Claim
@@ -341,6 +406,16 @@ func TestStdioProxy_ReplaysKeyedTaskWrites(t *testing.T) {
 	if err != nil || len(pending) != 1 || pending[0].TaskID != task.ID ||
 		pending[0].SubmissionRevision != submission.Task.SubmissionRevision {
 		t.Fatalf("review did not preserve a single writeback item for the submitted revision: %v", err)
+	}
+	written := sha256.Sum256([]byte("- [x] 1.1 Verify stdio replay\n"))
+	var acknowledged int
+	recover(ownerClient, "mark_spec_synced", hub.SyncInput{
+		Project: "demo", Change: "receipt-plan", Tasks: pending,
+		ConfirmationID: "stdio-checklist-written", FileSHA256: hex.EncodeToString(written[:]),
+	}, &acknowledged)
+	remaining, err := store.Pending(ctx, owner, "demo", "receipt-plan")
+	if err != nil || acknowledged != 1 || len(remaining) != 0 {
+		t.Fatalf("writeback confirmation did not settle exactly one task: acknowledged=%d, pending=%d, err=%v", acknowledged, len(remaining), err)
 	}
 
 	page, err := store.Events(ctx, owner, "demo", 0)

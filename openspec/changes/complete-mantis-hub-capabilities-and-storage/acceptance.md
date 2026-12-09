@@ -10679,3 +10679,9 @@ report_dir=$(mktemp -d)
 MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS=2 MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB=4096 \
   bash e2e/mantis/scylladb-team-atomicity.sh --compare-cpu-layout "$report_dir" 0-1 2-3 4-5 6-7
 ```
+
+### Runner 控制的浏览器回执
+
+任务详情的 MUI 面板为取消运行、释放占用和恢复待领请求传入 `control_request_id`。请求 ID 在同一项目、任务、派发和操作的面板重试中复用。查看状态保留原来待确认的请求，收到成功应答后清除对应的控制请求 ID。
+
+在真实 Chromium 和本机双 Hub SQLite SQL 060 的看板用例中，拦截取消接口并模拟首次连接失败。点击查看状态后，再次点击取消。验证第二次取消发送与首次完全相同的请求，查看状态不发送控制请求 ID。旧版本因缺少控制请求 ID 未通过该用例。修复后完整的双 Hub 实时页面测试通过。四项独立 Go 定向回归另验证占用释放、Hub 重启后的取消结算与回执、以及实际提交应答丢失后的原回执恢复。

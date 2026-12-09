@@ -51,8 +51,34 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
     await expect(page.getByText("任务时间线", { exact: true })).toBeVisible();
     const graph = page.getByRole("region", { name: "任务依赖图" });
     await expect(graph.getByRole("button", { name: /Board Alpha/ })).toBeVisible();
+    const { task: runnerTask } = board.tasks.find((entry) => entry.task.title === "Board Alpha");
+    const dispatch = { request_id: "board-runner-dispatch", status: "running", attempt: 1 };
+    const controls = [];
+    await page.route(`**/api/hub/v1/projects/demo/tasks/${runnerTask.id}/dispatch`, (route) =>
+      route.fulfill({ json: { dispatch, targets: [] } }),
+    );
+    await page.route("**/api/hub/v1/dispatches/reconcile", async (route) => {
+      controls.push(route.request().postDataJSON());
+      if (controls.length === 1) {
+        await route.abort("failed");
+      } else {
+        await route.fulfill({ json: dispatch });
+      }
+    });
     await graph.getByRole("button", { name: /Board Alpha/ }).click();
-    await expect(page.getByRole("dialog", { name: "Board Alpha" })).toBeVisible();
+    const dialog = page.getByRole("dialog", { name: "Board Alpha" });
+    await expect(dialog).toBeVisible();
+    const cancelRunner = dialog.getByRole("button", { name: "取消运行", exact: true });
+    await cancelRunner.click();
+    await expect(dialog.getByRole("alert")).toContainText("The connection to the API failed.");
+    await dialog.getByRole("button", { name: "检查平台状态", exact: true }).click();
+    await expect(cancelRunner).toBeEnabled();
+    await cancelRunner.click();
+    await expect.poll(() => controls.length).toBe(3);
+    assert.deepEqual(controls.map(({ action }) => action), ["cancel", "inspect", "cancel"]);
+    assert.match(controls[0].control_request_id ?? "", /^runner-control-[a-f0-9]{32}$/);
+    assert.equal(controls[1].control_request_id, undefined);
+    assert.deepEqual(controls[2], controls[0]);
     await page.getByRole("button", { name: "关闭", exact: true }).click();
 
     await task("Board Alpha").getByRole("button", { name: "阻塞 Board Alpha" }).click();

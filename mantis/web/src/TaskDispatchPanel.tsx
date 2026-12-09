@@ -3,6 +3,7 @@ import { Alert, Box, Button, Chip, Link, MenuItem, Stack, TextField, Typography 
 import { MantisSdkError } from "@mantis/sdk";
 import type { HubApi, HubDispatchAction, HubDispatchStatus, HubTask, HubTaskDispatch } from "@mantis/sdk";
 import { legacyRunHref, muiRunHref } from "./execution/navigation";
+import { newRequestID } from "./taskPresentation";
 
 export const dispatchStatusLabels: Record<HubDispatchStatus, string> = {
   submitting: "正在提交",
@@ -27,6 +28,10 @@ export function TaskDispatchPanel({ api, project, task, owner }: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef<{ target: string; id: string }>(undefined);
+  const controlRequests = useRef<{
+    dispatch: string;
+    ids: Partial<Record<Exclude<HubDispatchAction, "inspect">, string>>;
+  }>(undefined);
   const working = useRef(false);
 
   useEffect(() => {
@@ -97,7 +102,22 @@ export function TaskDispatchPanel({ api, project, task, owner }: {
   }
 
   function control(action: HubDispatchAction) {
-    if (d) return respond(() => api.controlDispatch(project, d.request_id, action));
+    if (!d) return;
+    const dispatchId = d.request_id;
+    return respond(async () => {
+      if (action === "inspect") {
+        await api.controlDispatch(project, dispatchId, action);
+        return;
+      }
+      const dispatch = JSON.stringify([project, task.id, dispatchId]);
+      if (controlRequests.current?.dispatch !== dispatch) {
+        controlRequests.current = { dispatch, ids: {} };
+      }
+      const { ids } = controlRequests.current;
+      const requestId = ids[action] ??= newRequestID("runner-control");
+      await api.controlDispatch(project, dispatchId, action, requestId);
+      delete ids[action];
+    });
   }
 
   return (

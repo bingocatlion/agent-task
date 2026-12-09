@@ -199,30 +199,34 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 		}
 		t.Log("ScyllaDB probe verified three members, three racks, TLS, schema agreement and RF3")
 	}
-	server := exec.CommandContext(ctx, binary, append([]string{"serve", "-listen", "127.0.0.1:0", "-print-address"}, databaseFlags...)...)
-	var startupLog bytes.Buffer
-	server.Stderr = &startupLog
-	stdout, err := server.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := server.Start(); err != nil {
-		t.Fatal(err)
-	}
-	waited := false
-	t.Cleanup(func() {
-		cancel()
-		if !waited {
-			_ = server.Wait()
+	startHub := func() (string, func()) {
+		t.Helper()
+		serverCtx, stop := context.WithCancel(ctx)
+		server := exec.CommandContext(serverCtx, binary, append([]string{"serve", "-listen", "127.0.0.1:0", "-print-address"}, databaseFlags...)...)
+		var startupLog bytes.Buffer
+		server.Stderr = &startupLog
+		stdout, err := server.StdoutPipe()
+		if err != nil {
+			stop()
+			t.Fatal(err)
 		}
-	})
-	scanner := bufio.NewScanner(stdout)
-	if !scanner.Scan() {
-		exit := server.Wait()
-		waited = true
-		t.Fatalf("Hub did not report its bound address: %v\n%s", exit, startupLog.String())
+		if err := server.Start(); err != nil {
+			stop()
+			t.Fatal(err)
+		}
+		closeHub := sync.OnceFunc(func() {
+			stop()
+			_ = server.Wait()
+		})
+		t.Cleanup(closeHub)
+		scanner := bufio.NewScanner(stdout)
+		if !scanner.Scan() {
+			closeHub()
+			t.Fatalf("Hub did not report its bound address:\n%s", startupLog.String())
+		}
+		return "http://" + scanner.Text(), closeHub
 	}
-	hubURL := "http://" + scanner.Text()
+	hubURL, closeHub := startHub()
 	if err := runCLI("project", "-url", hubURL, "-project", "demo"); err != nil {
 		t.Fatal(err)
 	}
@@ -384,6 +388,12 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	}
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("expected one platform request, got %d", got)
+	}
+	if driver == "scylladb" {
+		closeHub()
+		restartedURL, _ := startHub()
+		relay[2] = restartedURL
+		t.Log("Restarted the source Hub after the committed platform response was lost")
 	}
 	if err := runCLI(relay...); err == nil {
 		t.Fatal("the relay accepted a receipt for a different delivery")

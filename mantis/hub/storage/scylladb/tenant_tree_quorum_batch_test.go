@@ -18,6 +18,72 @@ type quorumBatchFixture struct {
 	reads      int
 }
 
+type streamedQuorumFixture struct {
+	*memoryTenantBackend
+	blocked  string
+	resume   chan struct{}
+	verified chan string
+}
+
+func (db *streamedQuorumFixture) insertNode(ctx context.Context, tenant, ref string, body []byte) error {
+	if ref == db.blocked {
+		select {
+		case <-db.resume:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return db.memoryTenantBackend.insertNode(ctx, tenant, ref, body)
+}
+
+func (db *streamedQuorumFixture) readNodes(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
+	rows := make(map[string][]byte, len(refs))
+	for _, ref := range refs {
+		body, err := db.readNode(ctx, tenant, ref)
+		if err != nil || body == nil {
+			return nil, errors.Join(err, ErrNodeIntegrity)
+		}
+		rows[ref] = body
+		db.verified <- ref
+	}
+	return rows, nil
+}
+
+func TestScyllaQuorumLargeStageContinuesBeyondASlowPartition(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	refs := make([]string, quorumNodeWriteWindow+1)
+	bodies := make(map[string][]byte, len(refs))
+	for i := range refs {
+		refs[i] = fmt.Sprintf("%02x%062x", i, i+1)
+		bodies[refs[i]] = []byte(refs[i])
+	}
+	db := &streamedQuorumFixture{memoryTenantBackend: newMemoryTenantBackend(), blocked: refs[0],
+		resume: make(chan struct{}), verified: make(chan string, len(refs))}
+	tree := nodeTree{snapshot: Snapshot{store: &TenantStore{db: db}, tenant: "stream-test"}, staged: bodies}
+	result := make(chan error, 1)
+	go func() { result <- tree.persistQuorumTree(ctx, refs, db) }()
+	for range quorumNodeWriteWindow {
+		select {
+		case ref := <-db.verified:
+			if ref == refs[0] {
+				t.Fatal("the blocked node was reported as verified")
+			}
+		case <-ctx.Done():
+			t.Fatal("a blocked partition prevented the next window from verifying its nodes")
+		}
+	}
+	select {
+	case <-result:
+		t.Fatal("staging finished before verifying the slow partition")
+	default:
+	}
+	close(db.resume)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // bucketObservationFixture pauses the first CAS so the test can observe which
 // independent partitions receive a write while it is in flight.
 type bucketObservationFixture struct {

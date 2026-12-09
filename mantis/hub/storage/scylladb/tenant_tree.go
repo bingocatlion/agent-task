@@ -12,6 +12,9 @@ import (
 	"slices"
 	"sync"
 	"unicode/utf8"
+
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
 )
 
 type treeNode struct {
@@ -37,8 +40,7 @@ type nodeTree struct {
 	staged   map[string][]byte
 }
 
-// Limit concurrent immutable writes to one window per publication. Within a
-// window each partition has at most one in-flight conditional write.
+// Bound the number of staged references in flight for one publication.
 const quorumNodeWriteWindow = 64
 
 func keyDigest(key string) [sha256.Size]byte { return sha256.Sum256([]byte(key)) }
@@ -224,10 +226,8 @@ func (t nodeTree) persist(ctx context.Context, ref string) error {
 	_, native := db.(nativeTenantProtection)
 	switch {
 	case native && batchReads:
-		for batch := range slices.Chunk(refs, quorumNodeWriteWindow) {
-			if err := t.persistQuorumBatch(ctx, batch, reader); err != nil {
-				return err
-			}
+		if err := t.persistQuorumTree(ctx, refs, reader); err != nil {
+			return err
 		}
 		if t.snapshot.verifiedStage != nil {
 			for _, ref := range refs {
@@ -300,10 +300,55 @@ type conditionalNodeBatchWriter interface {
 	insertNodeGroup(context.Context, string, []string, map[string][]byte) (bool, error)
 }
 
-const maxConditionalNodeGroupBytes = 32 << 10
+const (
+	maxConditionalNodeGroupRefs  = 4
+	maxConditionalNodeGroupBytes = 32 << 10
+)
 
 type availableNodeReader interface {
 	readAvailableNodes(context.Context, string, []string) (map[string][]byte, error)
+}
+
+// Large stages let each partition verify its writes before consuming the next
+// part of its queue. A slow bucket does not block other buckets at a window
+// boundary. Every group still verifies its bytes before the root can publish.
+func (t nodeTree) persistQuorumTree(ctx context.Context, refs []string, reader batchNodeReader) error {
+	if len(refs) <= quorumNodeWriteWindow {
+		if len(refs) == 0 {
+			return ctx.Err()
+		}
+		return t.persistQuorumBatch(ctx, refs, reader)
+	}
+	var buckets [256][]string
+	for _, ref := range refs {
+		bucket, err := bucketFor(ref)
+		if err != nil {
+			return err
+		}
+		buckets[bucket] = append(buckets[bucket], ref)
+	}
+	pending := semaphore.NewWeighted(quorumNodeWriteWindow)
+	group, stage := errgroup.WithContext(ctx)
+	for _, bucket := range buckets {
+		if len(bucket) == 0 {
+			continue
+		}
+		group.Go(func() error {
+			for refs := range slices.Chunk(bucket, maxConditionalNodeGroupRefs) {
+				weight := int64(len(refs))
+				if err := pending.Acquire(stage, weight); err != nil {
+					return err
+				}
+				err := t.persistQuorumBatch(stage, refs, reader)
+				pending.Release(weight)
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	return group.Wait()
 }
 
 // persistQuorumBatch checks previously staged addresses at quorum in parallel
@@ -387,7 +432,7 @@ func (t nodeTree) writeQuorumBatch(ctx context.Context, refs []string, reader ba
 	// state even when their clustering keys differ.
 	for _, indices := range partitions {
 		writes.Go(func() {
-			for group := range slices.Chunk(indices, 4) {
+			for group := range slices.Chunk(indices, maxConditionalNodeGroupRefs) {
 				var existing map[string][]byte
 				if batchWriter != nil && len(group) > 1 {
 					groupedRefs := make([]string, 0, len(group))

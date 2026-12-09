@@ -10,8 +10,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"mantis.local/mantis/hub/storage"
 )
 
 func TestLiveScyllaTenantPublishesAtMostTenReadySingleTasks(t *testing.T) {
@@ -105,10 +103,11 @@ func TestLiveScyllaTenantRetriesTaskCreationUsingVerifiedStage(t *testing.T) {
 	var attemptsBeforeRetry int
 	backend.before = func(_, next tenantHead) {
 		view := Snapshot{store: writer, tenant: project.Tenant, head: next, readScope: &snapshotReadScope{}}
-		result, found, err := record[storage.RuntimeTask](ctx, view, taskCreationReceiptKey(input, "agent")+"/0")
-		if err != nil || !found || result.ID == "" {
-			t.Fatalf("first proposal had no staged response: %+v, %v", result, err)
+		receipt, found, err := record[taskReceipt](ctx, view, taskCreationReceiptKey(input, "agent"))
+		if err != nil || !found || receipt.Single == nil || receipt.Single.ID == "" {
+			t.Fatalf("first proposal had no staged response: %+v, %v", receipt, err)
 		}
+		result := *receipt.Single
 		key := taskRecordKey(project.Project, result.ID)
 		_, ref, leaf, err := (nodeTree{snapshot: view}).walk(ctx, next.root, keyDigest(key))
 		if err != nil || leaf.Key != key {

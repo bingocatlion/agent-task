@@ -62,10 +62,10 @@ func (r archivedGraphRef) key() string {
 
 // verifyObjects matches the complete ciphertext set against the authoritative trie.
 func (g archiveGraphs) verifyObjects(ctx context.Context, archive TenantArchive) ([]TenantArchiveGraphObject, error) {
-	if len(g.Refs) == 0 && len(archive.GraphObjects) == 0 && archive.FormatVersion == tenantArchiveFormat {
+	if len(g.Refs) == 0 && len(archive.GraphObjects) == 0 && !archive.hasGraphObjects() {
 		return nil, nil
 	}
-	if archive.FormatVersion != graphTenantArchiveFormat || len(g.Refs) == 0 || len(g.Refs) != len(archive.GraphObjects) {
+	if !archive.hasGraphObjects() || len(g.Refs) == 0 || len(g.Refs) != len(archive.GraphObjects) {
 		return nil, ErrNodeIntegrity
 	}
 	byKey := make(map[string]TenantArchiveGraphObject, len(archive.GraphObjects))

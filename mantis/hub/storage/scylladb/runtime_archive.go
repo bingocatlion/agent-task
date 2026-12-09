@@ -63,12 +63,16 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 		}
 		source, err := decodeArchiveValue[runtimeProject](node.Value)
 		if err != nil || !storage.ValidRuntimeIdentifier(id) || source.ID != id || source.Cursor < 0 ||
+			source.TaskEventPagesFrom < 0 || source.TaskEventPagesFrom > source.Cursor ||
 			(source.UnblockOn != "done" && source.UnblockOn != "review") {
 			return empty, ErrNodeIntegrity
 		}
 		projects[id] = &archiveProject{source: source, repositories: make(map[string]storage.RuntimeRepository),
 			plans: make(map[string]runtimePlan), tasks: make(map[string]storage.RuntimeTask),
 			dependencyEdges: make(map[string][]storage.RuntimeDependencyEdge)}
+	}
+	if err := expandTaskCreationEventBlocks(ctx, records, projects); err != nil {
+		return empty, err
 	}
 	out := storage.RuntimeArchive{CatalogVersion: archive.CatalogVersion, ArchiveSHA256: archive.ManifestSHA256, CommittedAt: archive.CommittedAt, Tenant: archive.Tenant, Root: archive.Root, Revision: archive.Revision,
 		StorageEpoch: archive.StorageEpoch, Unmapped: make(map[string]int)}

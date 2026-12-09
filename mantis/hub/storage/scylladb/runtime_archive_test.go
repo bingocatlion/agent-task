@@ -119,7 +119,7 @@ func TestScyllaRuntimeArchiveRejectsSemanticallyCorruptGraph(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			change := Mutation{Key: eventKey(key.Project, 1), Delete: true}
+			change := Mutation{Key: taskCreationEventBlockKey(key.Project, 0), Delete: true}
 			if scenario == "misrouted task" {
 				body, found, err := view.Get(ctx, taskRecordKey(key.Project, batch[0].ID))
 				if err != nil || !found {

@@ -256,6 +256,70 @@ func TestScyllaGroupedTaskCreationTakesAtMostTenSinglesAndPreservesOrder(t *test
 	}
 }
 
+func TestScyllaGroupedTaskCreationGatherFinishesWhenTenAreReady(t *testing.T) {
+	key := storage.ProjectKey{Tenant: "tenant", Project: "project"}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var calls []*queuedTaskCreation
+	for i := range maxGroupedSingleTasks {
+		input := taskBatch(key, testAgentBearer, fmt.Sprintf("gather-%d", i))
+		calls = append(calls, testQueuedTaskCreation(t, ctx, input))
+	}
+	pending := append([]*queuedTaskCreation(nil), calls[:maxGroupedTaskCommands+1]...)
+	queue := taskCreationQueue{pending: map[string][]*queuedTaskCreation{key.Tenant: pending}}
+	initial := queue.take(key.Tenant)
+	done := make(chan struct{})
+	go func() {
+		queue.waitForFirstTaskCohort(ctx, key.Tenant, initial, false, 2*time.Second)
+		close(done)
+	}()
+	deadline := time.NewTimer(time.Second)
+	defer deadline.Stop()
+	for {
+		queue.mu.Lock()
+		wake := queue.arrival[key.Tenant]
+		if wake != nil {
+			queue.pending[key.Tenant] = append(queue.pending[key.Tenant], calls[maxGroupedTaskCommands+1:]...)
+			close(wake)
+			delete(queue.arrival, key.Tenant)
+		}
+		queue.mu.Unlock()
+		if wake != nil {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("the partly filled cohort never waited for arrivals")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("a filled cohort waited for its deadline")
+	}
+	late := queue.takeReadySingles(key.Tenant, initial)
+	if !reflect.DeepEqual(late, calls[maxGroupedTaskCommands:]) || len(queue.arrival) != 0 {
+		t.Fatal("the gather changed FIFO order or left a waiter")
+	}
+}
+
+func TestScyllaGroupedTaskCreationGathersOneWithPendingTransportAuthorization(t *testing.T) {
+	key := storage.ProjectKey{Tenant: "tenant", Project: "project"}
+	q := taskCreationQueue{pending: map[string][]*queuedTaskCreation{key.Tenant: nil}}
+	transport := transportAuthQueue{pending: map[string][]transportAuthRequest{key.Tenant: nil}}
+	if q.partlyFilledSingleTaskCohort(key.Tenant, 1, transport.activeFor("other")) ||
+		!q.partlyFilledSingleTaskCohort(key.Tenant, 1, transport.activeFor(key.Tenant)) {
+		t.Fatal("a single ready request did not distinguish its tenant's pending authorization")
+	}
+	batch := taskBatch(key, testAgentBearer, "multi-task-boundary")
+	batch.Drafts = append(batch.Drafts, storage.RuntimeTaskDraft{Ref: "second", Title: "Stay in order"})
+	q.pending[key.Tenant] = []*queuedTaskCreation{testQueuedTaskCreation(t, t.Context(), batch)}
+	if q.partlyFilledSingleTaskCohort(key.Tenant, 1, transport.activeFor(key.Tenant)) {
+		t.Fatal("pending authorization must not delay a queued multi-task command")
+	}
+}
+
 func TestScyllaGroupedTaskCreationCanReplayAfterAcceptedCallerDisconnects(t *testing.T) {
 	store, db, key := runtimeMutationScopeFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -345,7 +409,7 @@ func TestScyllaGroupedTaskCreationRetainsStagedIDsAfterHeadLoss(t *testing.T) {
 	calls := []*queuedTaskCreation{original, late}
 	afterPlanning := testQueuedTaskCreation(t, ctx, taskBatch(project, testOwnerBearer, "after-planning"))
 	writer.taskCreations.pending = map[string][]*queuedTaskCreation{project.Tenant: {late}}
-	keys := []string{taskCreationReceiptKey(first, "agent") + "/0", taskCreationReceiptKey(second, runtimeOwner) + "/0"}
+	keys := []string{taskCreationReceiptKey(first, "agent"), taskCreationReceiptKey(second, runtimeOwner)}
 	var submitted [][]storage.RuntimeTask
 	var shared []string
 	fixture := &taskCreationRetryFixture{nativeMutationProtectionFixture: writer.db.(nativeMutationProtectionFixture), inserts: make(map[string]int)}
@@ -353,11 +417,11 @@ func TestScyllaGroupedTaskCreationRetainsStagedIDsAfterHeadLoss(t *testing.T) {
 		view := Snapshot{store: writer, tenant: project.Tenant, head: next, readScope: &snapshotReadScope{}}
 		var attempted []storage.RuntimeTask
 		for _, key := range keys {
-			row, found, err := record[storage.RuntimeTask](ctx, view, key)
-			if err != nil || !found || row.ID == "" {
+			receipt, found, err := record[taskReceipt](ctx, view, key)
+			if err != nil || !found || receipt.Single == nil || receipt.Single.ID == "" {
 				t.Fatalf("staged publication did not contain its response: %v", err)
 			}
-			attempted = append(attempted, row)
+			attempted = append(attempted, *receipt.Single)
 		}
 		submitted = append(submitted, attempted)
 		if len(submitted) == 1 {

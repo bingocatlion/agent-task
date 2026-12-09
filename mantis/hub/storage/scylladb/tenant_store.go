@@ -35,6 +35,7 @@ type tenantHead struct {
 	revision, epoch int64
 	root            string
 	committedAt     time.Time
+	packed          bool
 }
 
 type tenantHeadHintReader interface {
@@ -231,7 +232,10 @@ func (s Snapshot) applyWithStage(ctx context.Context, changes []Mutation, deadli
 		defer cancel()
 		ctx = commitCtx
 	}
-	next := tenantHead{revision: s.head.revision + 1, epoch: max(s.head.epoch, 1), root: root, committedAt: now}
+	next := tenantHead{revision: s.head.revision + 1, epoch: max(s.head.epoch, 1), root: root, committedAt: now,
+		packed: s.head.packed || slices.ContainsFunc(changes, func(change Mutation) bool {
+			return !change.Delete && packedTaskRecord(change.Key, change.Value)
+		})}
 	setTaskCreationPhase(ctx, taskCreationWitness)
 	if err := s.store.prepareTenantPublication(ctx, pin, s.head, next); err != nil {
 		return Snapshot{}, err

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,18 +48,31 @@ func (db *cqlCatalog) readHeadHint(ctx context.Context, tenant string) (tenantHe
 func (db *cqlCatalog) readHeadAt(ctx context.Context, tenant string, consistency gocql.Consistency) (tenantHead, error) {
 	statement := `SELECT revision, storage_epoch, root_ref, committed_at FROM ` + db.keyspace() + `.tenant_heads WHERE tenant_id = ?`
 	var head tenantHead
+	var storedRoot string
 	err := db.session.QueryWithContext(ctx, statement, tenant).Consistency(consistency).
-		Scan(&head.revision, &head.epoch, &head.root, &head.committedAt)
+		Scan(&head.revision, &head.epoch, &storedRoot, &head.committedAt)
 	if errors.Is(err, gocql.ErrNotFound) {
 		return tenantHead{}, nil
 	}
 	if err != nil {
 		return tenantHead{}, probeError(ctx, "could not read the ScyllaDB tenant commit head")
 	}
-	if head == (tenantHead{}) {
+	head.root, head.packed = strings.CutPrefix(storedRoot, packedRootPrefix)
+	if head == (tenantHead{}) || !validTenantHead(head) {
 		return tenantHead{}, ErrNodeIntegrity
 	}
 	return head, nil
+}
+
+// Older writers reject a prefixed root, and their pre-upgrade head CAS cannot
+// match it after publication. The trie itself still uses plain content hashes.
+const packedRootPrefix = "packed-v2:"
+
+func (head tenantHead) storedRoot() string {
+	if head.packed {
+		return packedRootPrefix + head.root
+	}
+	return head.root
 }
 
 func (db *cqlCatalog) compareHead(ctx context.Context, tenant string, previous, next tenantHead) (bool, error) {
@@ -67,10 +81,10 @@ func (db *cqlCatalog) compareHead(ctx context.Context, tenant string, previous, 
 	var err error
 	if previous == (tenantHead{}) {
 		applied, err = db.executeCAS(ctx, `INSERT INTO `+table+` (tenant_id, revision, storage_epoch, root_ref, committed_at) VALUES (?, ?, ?, ?, ?) IF NOT EXISTS`,
-			tenant, next.revision, next.epoch, next.root, next.committedAt)
+			tenant, next.revision, next.epoch, next.storedRoot(), next.committedAt)
 	} else {
 		applied, err = db.executeCAS(ctx, `UPDATE `+table+` SET revision = ?, storage_epoch = ?, root_ref = ?, committed_at = ? WHERE tenant_id = ? IF revision = ? AND storage_epoch = ? AND root_ref = ?`,
-			next.revision, next.epoch, next.root, next.committedAt, tenant, previous.revision, previous.epoch, previous.root)
+			next.revision, next.epoch, next.storedRoot(), next.committedAt, tenant, previous.revision, previous.epoch, previous.storedRoot())
 	}
 	if err != nil {
 		return false, probeError(ctx, "ScyllaDB tenant head LWT result was not confirmed")

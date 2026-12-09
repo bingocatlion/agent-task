@@ -44,6 +44,14 @@ type transportAuthQueue struct {
 	pending map[string][]transportAuthRequest
 }
 
+func (queue *transportAuthQueue) activeFor(tenant string) bool {
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	// The entry remains present while the current cohort is in flight.
+	_, active := queue.pending[tenant]
+	return active
+}
+
 func (s *TenantStore) enqueueTransportAuthentication(ctx context.Context, tenant, credential string) (storage.RuntimeActor, bool, error) {
 	call := transportAuthRequest{ctx: ctx, key: credentialKey(credential), done: make(chan transportAuthResult, 1)}
 	queue := &s.taskAuth

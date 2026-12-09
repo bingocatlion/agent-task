@@ -129,34 +129,34 @@ func readTaskDirectoryPage(ctx context.Context, snap Snapshot, project string, s
 
 func taskPositionsFromHistory(ctx context.Context, snap Snapshot, project runtimeProject) ([]taskPosition, error) {
 	var positions []taskPosition
-	for previous := int64(0); previous < project.Cursor; previous++ {
-		cursor := previous + 1
-		event, found, err := record[storage.RuntimeProjectEvent](ctx, snap, eventKey(project.ID, cursor))
+	for after := int64(0); after < project.Cursor; {
+		count := min(project.Cursor-after, storage.ProjectEventPageSize)
+		events, err := readProjectEvents(ctx, snap, project, after, int(count))
 		if err != nil {
 			return nil, err
 		}
-		if !found || event.Cursor != cursor {
-			return nil, ErrNodeIntegrity
+		for _, event := range events {
+			switch event.Kind {
+			case "task_created":
+				positions = append(positions, taskPosition{TaskID: event.TaskID, Cursor: event.Cursor})
+			case "plan_imported":
+				taskIDs, found, err := record[[]string](ctx, snap, checklistBatchKey(project.ID, event.Cursor))
+				if err != nil {
+					return nil, err
+				}
+				if !found {
+					return nil, ErrNodeIntegrity
+				}
+				for ordinal, id := range taskIDs {
+					positions = append(positions, taskPosition{TaskID: id, Cursor: event.Cursor, Ordinal: ordinal})
+				}
+			case taskReorderedEvent:
+				if err := replayTaskOrderEvent(ctx, project.ID, event, positions, snap.Get); err != nil {
+					return nil, err
+				}
+			}
 		}
-		switch event.Kind {
-		case "task_created":
-			positions = append(positions, taskPosition{TaskID: event.TaskID, Cursor: cursor})
-		case "plan_imported":
-			taskIDs, found, err := record[[]string](ctx, snap, checklistBatchKey(project.ID, cursor))
-			if err != nil {
-				return nil, err
-			}
-			if !found {
-				return nil, ErrNodeIntegrity
-			}
-			for ordinal, id := range taskIDs {
-				positions = append(positions, taskPosition{TaskID: id, Cursor: cursor, Ordinal: ordinal})
-			}
-		case taskReorderedEvent:
-			if err := replayTaskOrderEvent(ctx, project.ID, event, positions, snap.Get); err != nil {
-				return nil, err
-			}
-		}
+		after += count
 	}
 	return positions, nil
 }

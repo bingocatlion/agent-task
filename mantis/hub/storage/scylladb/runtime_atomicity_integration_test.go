@@ -19,6 +19,39 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
+func TestLiveScyllaTenantPackedRootFencesLegacyWriter(t *testing.T) {
+	backend, writer, reader := liveRuntimeRaceStores(t)
+	project, _ := setupRuntimeFixture(t, writer)
+	ctx := t.Context()
+	legacy, err := reader.Read(ctx, project.Tenant)
+	if err != nil || legacy.head.packed || legacy.head.root == "" {
+		t.Fatalf("expected a nonempty legacy head: %+v, %v", legacy.head, err)
+	}
+	if _, err := writer.CreateRuntimeTasks(ctx, taskBatch(project, testAgentBearer, "publish-packed-head")); err != nil {
+		t.Fatal(err)
+	}
+	current, err := reader.Read(ctx, project.Tenant)
+	if err != nil || !current.head.packed || current.head.revision <= legacy.head.revision {
+		t.Fatalf("expected a new packed head: %+v, %v", current.head, err)
+	}
+	table := backend.keyspace() + ".tenant_heads"
+	var raw string
+	if err := backend.session.QueryWithContext(ctx, `SELECT root_ref FROM `+table+` WHERE tenant_id = ?`, project.Tenant).Scan(&raw); err != nil ||
+		raw != current.head.storedRoot() || validNodeRef(raw) {
+		t.Fatalf("older Hub could interpret the packed root as a content digest: %q, %v", raw, err)
+	}
+	// Use the newest revision and epoch with the legacy representation. Only the
+	// format difference can make this conditional CQL update fail.
+	applied, err := backend.executeCAS(ctx, `UPDATE `+table+` SET storage_epoch = ? WHERE tenant_id = ? IF revision = ? AND storage_epoch = ? AND root_ref = ?`,
+		current.head.epoch+1, project.Tenant, current.head.revision, current.head.epoch, current.head.root)
+	if err != nil || applied {
+		t.Fatalf("legacy CAS could overwrite a packed head: applied=%v, err=%v", applied, err)
+	}
+	if _, err := reader.CreateRuntimeTasks(ctx, taskBatch(project, testAgentBearer, "write-after-packed-head")); err != nil {
+		t.Fatalf("compatible Hub did not resume writes: %v", err)
+	}
+}
+
 func TestLiveScyllaTenantPublishesTasksEventsAndReceiptAtOneHead(t *testing.T) {
 	staging, writer, reader := liveRuntimeRaceStores(t)
 	project, _ := setupRuntimeFixture(t, writer)

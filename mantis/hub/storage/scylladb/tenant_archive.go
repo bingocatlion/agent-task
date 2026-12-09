@@ -14,6 +14,21 @@ import (
 
 const tenantArchiveFormat = 1
 const graphTenantArchiveFormat = 2
+const packedTenantArchiveFormat = 3
+const packedGraphTenantArchiveFormat = 4
+
+func tenantArchiveVersion(packed, graphs bool) int {
+	if packed {
+		if graphs {
+			return packedGraphTenantArchiveFormat
+		}
+		return packedTenantArchiveFormat
+	}
+	if graphs {
+		return graphTenantArchiveFormat
+	}
+	return tenantArchiveFormat
+}
 
 var ErrTenantAlreadyInitialized = errors.New("ScyllaDB restore target tenant is already initialized")
 var ErrGraphArchiveNeedsObjects = errors.New("ScyllaDB graph snapshots require an archive with the referenced graph objects")
@@ -44,6 +59,14 @@ type TenantArchive struct {
 	GraphObjects   []TenantArchiveGraphObject `json:"graph_objects,omitempty"`
 }
 
+func (a TenantArchive) hasPackedRoot() bool {
+	return a.FormatVersion == packedTenantArchiveFormat || a.FormatVersion == packedGraphTenantArchiveFormat
+}
+
+func (a TenantArchive) hasGraphObjects() bool {
+	return a.FormatVersion == graphTenantArchiveFormat || a.FormatVersion == packedGraphTenantArchiveFormat
+}
+
 // ExportTenantArchive validates and copies the graph of this snapshot even if the head advances.
 func (s Snapshot) ExportTenantArchive(ctx context.Context) (_ TenantArchive, resultErr error) {
 	if s.store == nil || s.head.revision == 0 {
@@ -54,7 +77,7 @@ func (s Snapshot) ExportTenantArchive(ctx context.Context) (_ TenantArchive, res
 		return TenantArchive{}, err
 	}
 	defer leave()
-	archive := TenantArchive{FormatVersion: tenantArchiveFormat, CatalogVersion: catalogVersion, Tenant: s.tenant, Revision: s.head.revision,
+	archive := TenantArchive{FormatVersion: tenantArchiveVersion(s.head.packed, false), CatalogVersion: catalogVersion, Tenant: s.tenant, Revision: s.head.revision,
 		StorageEpoch: s.head.epoch, CommittedAt: s.head.committedAt.UTC(), Root: s.head.root, Nodes: []TenantArchiveNode{}}
 	var graphs archiveGraphs
 	if err := walkReachableNodes(ctx, s.head.root, s.readNodeBody, func(ref string, node treeNode, body []byte) error {
@@ -71,7 +94,7 @@ func (s Snapshot) ExportTenantArchive(ctx context.Context) (_ TenantArchive, res
 		if err != nil {
 			return TenantArchive{}, err
 		}
-		archive.FormatVersion, archive.GraphObjects = graphTenantArchiveFormat, objects
+		archive.FormatVersion, archive.GraphObjects = tenantArchiveVersion(s.head.packed, true), objects
 	}
 	digest, err := archive.manifestDigest()
 	if err != nil {
@@ -89,7 +112,7 @@ type verifiedTenantArchive struct {
 
 func (a TenantArchive) verifyContents(ctx context.Context) (verifiedTenantArchive, error) {
 	var empty verifiedTenantArchive
-	if (a.FormatVersion != tenantArchiveFormat && a.FormatVersion != graphTenantArchiveFormat) ||
+	if (a.FormatVersion < tenantArchiveFormat || a.FormatVersion > packedGraphTenantArchiveFormat) ||
 		(a.CatalogVersion < 1 || a.CatalogVersion > catalogVersion) || !storage.ValidRuntimeIdentifier(a.Tenant) ||
 		a.Revision <= 0 || a.Revision == math.MaxInt64 || a.StorageEpoch <= 0 || a.StorageEpoch == math.MaxInt64 ||
 		a.CommittedAt.IsZero() {
@@ -116,6 +139,9 @@ func (a TenantArchive) verifyContents(ctx context.Context) (verifiedTenantArchiv
 		return body, nil
 	}, func(_ string, node treeNode, _ []byte) error {
 		reachable++
+		if !a.hasPackedRoot() && node.Branch == nil && packedTaskRecord(node.Key, node.Value) {
+			return ErrNodeIntegrity
+		}
 		return graphs.observe(a.Tenant, node)
 	})
 	if err != nil {
@@ -153,8 +179,10 @@ func (s *TenantStore) RestoreTenantArchive(ctx context.Context, archive TenantAr
 	if err != nil {
 		return Snapshot{}, err
 	}
-	next := tenantHead{revision: archive.Revision + 1, epoch: archive.StorageEpoch + 1, root: archive.Root}
-	replayed := current.head.revision == next.revision && current.head.root == next.root && current.head.epoch >= next.epoch
+	next := tenantHead{revision: archive.Revision + 1, epoch: archive.StorageEpoch + 1, root: archive.Root,
+		packed: archive.hasPackedRoot() || current.head.packed}
+	replayed := current.head.revision == next.revision && current.head.root == next.root && current.head.epoch >= next.epoch &&
+		current.head.packed == next.packed
 	if !replayed && (current.head.revision != 0 || current.head.epoch == math.MaxInt64) {
 		return Snapshot{}, ErrTenantAlreadyInitialized
 	}

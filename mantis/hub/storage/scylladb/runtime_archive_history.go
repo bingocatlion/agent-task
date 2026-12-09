@@ -163,10 +163,19 @@ func projectArchiveCommandReceipt(key string, command storage.CommandKey, record
 		if err != nil || receipt.Count < 1 || receipt.Count > storage.MaxTaskBatch || !validNodeRef(receipt.ContentDigest) {
 			return empty, 0, ErrNodeIntegrity
 		}
+		if receipt.Single != nil && receipt.Count != 1 {
+			return empty, 0, ErrNodeIntegrity
+		}
 		tasks := make([]storage.RuntimeTask, 0, receipt.Count)
 		seen := make(map[string]bool)
 		for i := range receipt.Count {
-			task, err := decodeArchiveValue[storage.RuntimeTask](records[key+"/"+strconv.Itoa(i)])
+			var task storage.RuntimeTask
+			if receipt.Single == nil {
+				task, err = decodeArchiveValue[storage.RuntimeTask](records[key+"/"+strconv.Itoa(i)])
+				parts++
+			} else {
+				task = *receipt.Single
+			}
 			if err != nil || !validHistoricalTask(project, task) || seen[task.ID] || task.Source != "manual" ||
 				task.Status != "todo" || task.Version != 1 {
 				return empty, 0, ErrNodeIntegrity
@@ -175,7 +184,7 @@ func projectArchiveCommandReceipt(key string, command storage.CommandKey, record
 			tasks = append(tasks, task)
 		}
 		out.Fingerprint, out.InputDigest = receipt.Fingerprint, receipt.ContentDigest
-		response, parts = tasks, receipt.Count
+		response = tasks
 	case storage.TaskCheckpointCommand:
 		receipt, err := decodeArchiveValue[checkpointReceipt](records[key])
 		task := receipt.Result

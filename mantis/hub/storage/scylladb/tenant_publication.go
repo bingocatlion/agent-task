@@ -19,14 +19,15 @@ type TenantCommitPosition struct {
 	Revision, StorageEpoch int64
 	Root                   string
 	CommittedAt            time.Time
+	Packed                 bool `json:",omitempty"`
 }
 
 func (p TenantCommitPosition) head() tenantHead {
-	return tenantHead{revision: p.Revision, epoch: p.StorageEpoch, root: p.Root, committedAt: p.CommittedAt}
+	return tenantHead{revision: p.Revision, epoch: p.StorageEpoch, root: p.Root, committedAt: p.CommittedAt, packed: p.Packed}
 }
 
 func commitPosition(head tenantHead) TenantCommitPosition {
-	return TenantCommitPosition{Revision: head.revision, StorageEpoch: head.epoch, Root: head.root, CommittedAt: head.committedAt.UTC()}
+	return TenantCommitPosition{Revision: head.revision, StorageEpoch: head.epoch, Root: head.root, CommittedAt: head.committedAt.UTC(), Packed: head.packed}
 }
 
 // TenantPublication records the exact head CAS after all node staging has finished.
@@ -67,6 +68,7 @@ func validatePublicationJournal(state tenantProtectionState, tenant string) erro
 		pin, exists := state.Pins[id]
 		if !exists || !validPublicationPin(pin) || witness.Pin != pin ||
 			!validTenantHead(before) || !validTenantHead(after) || before.epoch == math.MaxInt64 ||
+			(before.packed && !after.packed) ||
 			after.revision <= before.revision || after.epoch < before.epoch || after.committedAt.Before(before.committedAt) {
 			return ErrNodeIntegrity
 		}

@@ -59,7 +59,7 @@ func TestScyllaProjectEventPageBatchesPathsWithoutPublishingPartialPage(t *testi
 	db, writer, key, _ := runtimeFixture(t)
 	ctx := t.Context()
 	in := taskBatch(key, testAgentBearer, "event-page")
-	for index := range 23 {
+	for index := range 40 {
 		id := fmt.Sprintf("event-task-%d", index)
 		in.Drafts = append(in.Drafts, storage.RuntimeTaskDraft{Ref: id, Title: id})
 	}
@@ -69,14 +69,15 @@ func TestScyllaProjectEventPageBatchesPathsWithoutPublishingPartialPage(t *testi
 	backend := &observedBatchReadBackend{memoryTenantBackend: db}
 	reader := &TenantStore{db: backend}
 	page, err := reader.ReadRuntimeProjectEvents(ctx, key, testAgentBearer, 1, true)
-	if err != nil || len(page.Items) != 23 || page.Items[0].Cursor != 2 || page.Next != 24 || backend.widest < 2 {
+	if err != nil || len(page.Items) != 40 || page.Items[0].Cursor != 2 || page.Next != 41 || backend.widest < 2 {
 		t.Fatalf("event page did not load from a batched pinned root: %+v, %v, widest batch %d", page, err, backend.widest)
 	}
 	root, err := writer.Read(ctx, key.Tenant)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, missing, _, err := (nodeTree{snapshot: root}).walk(ctx, root.head.root, keyDigest(eventKey(key.Project, 3)))
+	block := taskCreationEventBlockKey(key.Project, taskCreationEventBlock(3))
+	_, missing, _, err := (nodeTree{snapshot: root}).walk(ctx, root.head.root, keyDigest(block))
 	if err != nil || missing == "" {
 		t.Fatalf("could not locate the fixture event leaf: %v", err)
 	}

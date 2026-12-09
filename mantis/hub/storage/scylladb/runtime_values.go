@@ -21,6 +21,7 @@ type runtimeProject struct {
 	Agents              []string              // Nil distinguishes a project published before the Agent directory existed.
 	MemoryCatalogReady  bool                  `json:",omitempty"`
 	RuleVariables       *runtimeRuleVariables `json:",omitempty"`
+	TaskEventPagesFrom  int64                 `json:",omitempty"`
 }
 
 type runtimeMutation struct {
@@ -177,7 +178,8 @@ func projectRecord(ctx context.Context, snap Snapshot, project string) (runtimeP
 	if err == nil && !found {
 		return out, runtimeFault("NOT_FOUND", "Project not found.")
 	}
-	if err == nil && (out.ID != project || out.Cursor < 0 || (out.UnblockOn != "done" && out.UnblockOn != "review")) {
+	if err == nil && (out.ID != project || out.Cursor < 0 || out.TaskEventPagesFrom < 0 || out.TaskEventPagesFrom > out.Cursor ||
+		(out.UnblockOn != "done" && out.UnblockOn != "review")) {
 		return runtimeProject{}, ErrNodeIntegrity
 	}
 	return out, err
@@ -200,10 +202,17 @@ func (tx *runtimeMutation) event(project *runtimeProject, event storage.RuntimeP
 
 // appendEvent assigns the next cursor and stages the event for publication.
 func (tx *runtimeMutation) appendEvent(project *runtimeProject, event storedRuntimeEvent) error {
+	if err := project.advanceEventCursor(); err != nil {
+		return err
+	}
+	event.Cursor = project.Cursor
+	return tx.put(eventKey(project.ID, event.Cursor), event)
+}
+
+func (project *runtimeProject) advanceEventCursor() error {
 	if project.Cursor == math.MaxInt64 {
 		return errors.New("ScyllaDB project event cursor is exhausted")
 	}
 	project.Cursor++
-	event.Cursor = project.Cursor
-	return tx.put(eventKey(project.ID, event.Cursor), event)
+	return nil
 }

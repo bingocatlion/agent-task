@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -162,6 +163,14 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	const operation = "runner-history-transfer"
 	bundle := filepath.Join(t.TempDir(), "archive")
 	runCLI("db-backup", "-driver", "scylladb", "-tenant", key.Tenant, "-operation", operation, "-backup-key-file", backupKey, "-out", bundle)
+	if legacy := os.Getenv("MANTIS_SCYLLADB_LEGACY_HUB"); legacy != "" {
+		cmd := exec.CommandContext(ctx, legacy, "db-scylla-inspect", "-tenant", key.Tenant, "-backup", bundle, "-backup-key-file", backupKey)
+		output, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(output), "ScyllaDB tenant archive header is invalid") {
+			t.Fatalf("the released Hub did not reject the packed archive format: %v\n%s", err, output)
+		}
+		t.Log("Released CQL 004 Hub rejected the packed archive while the compatible CLI could project it")
+	}
 	var inspected struct {
 		Bindings   int            `json:"runner_bindings"`
 		Policies   int            `json:"runner_policies"`

@@ -21,6 +21,7 @@ const (
 	maxGroupedSingleTasks  = 10
 	maxGroupedTaskDrafts   = 64
 	taskCreationGatherTime = time.Millisecond
+	taskCreationBurstWait  = 8 * time.Millisecond
 	taskCreationPeerWindow = 20 * time.Millisecond
 	taskCreationTimeout    = 15 * time.Second
 	// Bound speculative planning I/O when a batch contains many dependencies.
@@ -95,6 +96,7 @@ type queuedTaskCreation struct {
 type taskCreationQueue struct {
 	mu      sync.Mutex
 	pending map[string][]*queuedTaskCreation
+	arrival map[string]chan struct{}
 }
 
 func (s *TenantStore) enqueueTaskCreation(ctx context.Context, command taskCreationCommand) taskCreationOutcome {
@@ -122,6 +124,10 @@ func (s *TenantStore) enqueueTaskCreation(ctx context.Context, command taskCreat
 	}
 	_, active := q.pending[tenant]
 	q.pending[tenant] = append(q.pending[tenant], call)
+	if waiting := q.arrival[tenant]; waiting != nil {
+		close(waiting)
+		delete(q.arrival, tenant)
+	}
 	q.mu.Unlock()
 	if !active {
 		go s.drainTaskCreations(tenant)
@@ -145,10 +151,16 @@ func (s *TenantStore) enqueueTaskCreation(ctx context.Context, command taskCreat
 
 func (s *TenantStore) drainTaskCreations(tenant string) {
 	time.Sleep(taskCreationGatherTime)
-	for {
+	for first := true; ; first = false {
 		calls := s.taskCreations.take(tenant)
 		if len(calls) == 0 {
 			return
+		}
+		if first {
+			// Gather before pinning a root so a peer need not wait for us
+			// while more requests are still arriving.
+			authPending := s.taskAuth.activeFor(tenant)
+			s.taskCreations.waitForFirstTaskCohort(context.Background(), tenant, calls, authPending, taskCreationBurstWait)
 		}
 		if s.publishTaskCreations(tenant, calls) && s.taskCreations.hasPending(tenant) {
 			// The preceding publish observed another active stage. Give that
@@ -177,10 +189,59 @@ func (q *taskCreationQueue) take(tenant string) []*queuedTaskCreation {
 	return calls
 }
 
-func (q *taskCreationQueue) takeReadySingles(tenant string, initial []*queuedTaskCreation) []*queuedTaskCreation {
-	if len(initial) >= maxGroupedSingleTasks || slices.ContainsFunc(initial, func(call *queuedTaskCreation) bool {
+func canExtendSingleTaskCohort(initial []*queuedTaskCreation) bool {
+	return len(initial) < maxGroupedSingleTasks && !slices.ContainsFunc(initial, func(call *queuedTaskCreation) bool {
 		return len(call.command.input.Drafts) != 1
-	}) {
+	})
+}
+
+func (q *taskCreationQueue) waitForFirstTaskCohort(ctx context.Context, tenant string, initial []*queuedTaskCreation,
+	authPending bool, limit time.Duration,
+) {
+	if !canExtendSingleTaskCohort(initial) {
+		return
+	}
+	wait, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for wait.Err() == nil && q.partlyFilledSingleTaskCohort(tenant, len(initial), authPending) {
+		if q.arrival == nil {
+			q.arrival = make(map[string]chan struct{})
+		}
+		wake := make(chan struct{})
+		q.arrival[tenant] = wake
+		q.mu.Unlock()
+		select {
+		case <-wake:
+		case <-wait.Done():
+		}
+		q.mu.Lock()
+		delete(q.arrival, tenant)
+	}
+}
+
+// The caller holds the queue lock. A queued multi-task command forms a boundary.
+func (q *taskCreationQueue) partlyFilledSingleTaskCohort(tenant string, count int, authPending bool) bool {
+	for _, call := range q.pending[tenant] {
+		if call.status.Load() != taskCreationWaiting || call.ctx.Err() != nil {
+			continue
+		}
+		if len(call.command.input.Drafts) != 1 {
+			return false
+		}
+		count++
+		if count >= maxGroupedSingleTasks {
+			return false
+		}
+	}
+	// A single ready request usually has no peers. Outstanding transport
+	// authorization means another request can still reach this queue.
+	return count > 1 || (count == 1 && authPending)
+}
+
+func (q *taskCreationQueue) takeReadySingles(tenant string, initial []*queuedTaskCreation) []*queuedTaskCreation {
+	if !canExtendSingleTaskCohort(initial) {
 		return nil
 	}
 	q.mu.Lock()

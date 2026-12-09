@@ -99,6 +99,7 @@ func TestScyllaArchiveHistoryRejectsIncompleteOrMismatchedCommandHistory(t *test
 	_, source, key, _ := runtimeFixture(t)
 	ctx := t.Context()
 	create := taskBatch(key, testAgentBearer, "create-history")
+	create.Drafts = append(create.Drafts, storage.RuntimeTaskDraft{Ref: "second", Title: "Second task"})
 	tasks, err := source.CreateRuntimeTasks(ctx, create)
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +131,7 @@ func TestScyllaArchiveHistoryRejectsIncompleteOrMismatchedCommandHistory(t *test
 	}{
 		{"missing batch response", Mutation{Key: createKey + "/0", Delete: true}},
 		{"orphan batch response", Mutation{Key: createKey, Delete: true}},
-		{"extra batch response", Mutation{Key: createKey + "/1", Value: runtimeExecutionTestJSON(t, tasks[0])}},
+		{"extra batch response", Mutation{Key: createKey + "/2", Value: runtimeExecutionTestJSON(t, tasks[0])}},
 		{"missing checkpoint version", Mutation{Key: checkpointKey(key.Project, tasks[0].ID, 1), Delete: true}},
 		{"checkpoint version differs from stored coordinates", Mutation{Key: checkpointKey(key.Project, tasks[0].ID, 2), Value: runtimeExecutionTestJSON(t, checkpoint)}},
 		{"checkpoint has no next step", Mutation{Key: checkpointKey(key.Project, tasks[0].ID, 1), Value: runtimeExecutionTestJSON(t, invalidSnapshot)}},
@@ -142,6 +143,63 @@ func TestScyllaArchiveHistoryRejectsIncompleteOrMismatchedCommandHistory(t *test
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			assertRuntimeArchiveRejected(t, archive, key, test.change)
+		})
+	}
+}
+
+func TestScyllaArchivePreservesBothSingleTaskReceiptLayouts(t *testing.T) {
+	for _, layout := range []string{"inline", "split"} {
+		t.Run(layout, func(t *testing.T) {
+			_, store, key, _ := runtimeFixture(t)
+			ctx := t.Context()
+			input := taskBatch(key, testAgentBearer, "single-history")
+			first, err := store.CreateRuntimeTasks(ctx, input)
+			if err != nil || len(first) != 1 {
+				t.Fatalf("could not create task: %v", err)
+			}
+			view, err := store.Read(ctx, key.Tenant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			receiptKey := taskCreationReceiptKey(input, "agent")
+			receipt, found, err := record[taskReceipt](ctx, view, receiptKey)
+			if err != nil || !found || receipt.Single == nil || !reflect.DeepEqual(*receipt.Single, first[0]) {
+				t.Fatalf("the receipt did not contain the original task: %v", err)
+			}
+			if _, found, err := view.Get(ctx, receiptKey+"/0"); err != nil || found {
+				t.Fatalf("the inline receipt unexpectedly had a fragment: %v", err)
+			}
+			if layout == "split" {
+				receipt.Single = nil
+				if _, err := view.Apply(ctx, []Mutation{
+					{Key: receiptKey, Value: runtimeExecutionTestJSON(t, receipt)},
+					{Key: receiptKey + "/0", Value: runtimeExecutionTestJSON(t, first[0])},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lease, err := store.Claim(ctx, storage.TaskClaimCommand{
+				ProjectKey: key, TaskID: first[0].ID, Credential: testAgentBearer,
+			})
+			if err != nil || lease == nil {
+				t.Fatalf("could not advance the task: %v", err)
+			}
+			archive := runtimeExecutionTestArchive(t, store, key)
+			projected, err := ProjectRuntimeArchive(ctx, archive)
+			if err != nil || len(projected.History.CommandReceipts) != 1 {
+				t.Fatalf("archive did not preserve the receipt: %v", err)
+			}
+			if got := projected.History.CommandReceipts[0].Response; string(got) != string(runtimeExecutionTestJSON(t, first)) {
+				t.Fatal("archive changed the original task response")
+			}
+			dst := &TenantStore{db: newMemoryTenantBackend()}
+			if _, err := dst.RestoreTenantArchive(ctx, archive); err != nil {
+				t.Fatal(err)
+			}
+			replayed, err := dst.CreateRuntimeTasks(ctx, input)
+			if err != nil || !reflect.DeepEqual(replayed, first) {
+				t.Fatalf("restored request did not return the original task: %v", err)
+			}
 		})
 	}
 }

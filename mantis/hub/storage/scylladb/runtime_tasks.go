@@ -15,6 +15,7 @@ import (
 type taskReceipt struct {
 	Fingerprint, ContentDigest string
 	Count                      int
+	Single                     *storage.RuntimeTask `json:",omitempty"`
 }
 
 func taskRecordKey(project, id string) string { return "task/" + project + "/" + id }
@@ -107,6 +108,12 @@ func readTaskReceipt(ctx context.Context, snapshot Snapshot, key string, want ta
 	if prior.Count != want.Count {
 		return nil, false, ErrNodeIntegrity
 	}
+	if prior.Single != nil {
+		if prior.Count != 1 || !storage.ValidRuntimeIdentifier(prior.Single.ID) {
+			return nil, false, ErrNodeIntegrity
+		}
+		return []storage.RuntimeTask{*prior.Single}, true, nil
+	}
 	itemKeys := make([]string, prior.Count)
 	for i := range itemKeys {
 		itemKeys[i] = key + "/" + strconv.Itoa(i)
@@ -175,6 +182,7 @@ func (command taskCreationCommand) createBatch(ctx context.Context, tx *runtimeM
 	loaded := make(map[string]storage.RuntimeTask)
 	at := tx.snapshot.observedTime()
 	positions := make([]taskPosition, len(newTasks))
+	events := make([]storage.RuntimeProjectEvent, len(newTasks))
 	for i, draft := range in.Drafts {
 		row := &newTasks[i]
 		prerequisites := make(map[string]storage.RuntimeTask, len(draft.DependsOn)+len(draft.DependsRefs))
@@ -200,18 +208,28 @@ func (command taskCreationCommand) createBatch(ctx context.Context, tx *runtimeM
 		if err := tx.put(taskRecordKey(in.Project, row.ID), row); err != nil {
 			return nil, err
 		}
-		if err := tx.put(receiptKey+"/"+strconv.Itoa(i), row); err != nil {
+		if len(newTasks) > 1 {
+			if err := tx.put(receiptKey+"/"+strconv.Itoa(i), row); err != nil {
+				return nil, err
+			}
+		}
+		if err := project.advanceEventCursor(); err != nil {
 			return nil, err
 		}
-		if err := tx.event(&project, storage.RuntimeProjectEvent{TaskID: row.ID, Actor: actor, Kind: "task_created", Status: row.Status, At: at}); err != nil {
-			return nil, err
-		}
+		events[i] = storage.RuntimeProjectEvent{Cursor: project.Cursor, TaskID: row.ID, Actor: actor, Kind: "task_created", Status: row.Status, At: at}
 		positions[i] = taskPosition{TaskID: row.ID, Cursor: project.Cursor}
+	}
+	if err := tx.putTaskCreationEvents(ctx, &project, events); err != nil {
+		return nil, err
 	}
 	if err := tx.appendToTaskDirectory(ctx, before, positions); err != nil {
 		return nil, err
 	}
-	if err := tx.put(receiptKey, command.receipt); err != nil {
+	receipt := command.receipt
+	if len(newTasks) == 1 {
+		receipt.Single = &newTasks[0]
+	}
+	if err := tx.put(receiptKey, receipt); err != nil {
 		return nil, err
 	}
 	if err := tx.put("project/"+project.ID, project); err != nil {
@@ -311,24 +329,11 @@ func (s *TenantStore) ReadRuntimeProjectEvents(ctx context.Context, key storage.
 	if count == 0 {
 		return page, nil
 	}
-	keys := make([]string, count)
-	for offset := range keys {
-		keys[offset] = eventKey(key.Project, after+int64(offset)+1)
-	}
-	if err := snapshot.prefetchKeys(ctx, keys); err != nil {
+	items, err := readProjectEvents(ctx, snapshot, project, after, int(count))
+	if err != nil {
 		return storage.RuntimeProjectEventPage{}, err
 	}
-	for _, recordKey := range keys {
-		cursor := page.Next + 1
-		event, found, err := record[storage.RuntimeProjectEvent](ctx, snapshot, recordKey)
-		if err != nil {
-			return storage.RuntimeProjectEventPage{}, err
-		}
-		if !found || event.Cursor != cursor {
-			return storage.RuntimeProjectEventPage{}, ErrNodeIntegrity
-		}
-		page.Next = cursor
-		page.Items = append(page.Items, event)
-	}
+	page.Items = items
+	page.Next += count
 	return page, nil
 }

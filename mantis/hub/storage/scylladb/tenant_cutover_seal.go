@@ -92,7 +92,7 @@ func verifyCutoverArchiveHead(ctx context.Context, snapshot Snapshot, target sto
 		return ErrCutoverArchiveMismatch
 	}
 	archive := TenantArchive{Tenant: snapshot.tenant, Root: head.root, Revision: head.revision, StorageEpoch: head.epoch,
-		CommittedAt: head.committedAt, FormatVersion: tenantArchiveFormat, CatalogVersion: target.CatalogVersion}
+		CommittedAt: head.committedAt, FormatVersion: tenantArchiveVersion(head.packed, false), CatalogVersion: target.CatalogVersion}
 	// The freeze pins this root. Its snapshot records determine the format without opening the source object directory.
 	err := walkReachableNodes(ctx, head.root, snapshot.readNodeBody, func(_ string, node treeNode, _ []byte) error {
 		if strings.HasPrefix(node.Key, graphSnapshotFamily+"/") {
@@ -101,7 +101,7 @@ func verifyCutoverArchiveHead(ctx context.Context, snapshot Snapshot, target sto
 		return nil
 	})
 	if errors.Is(err, errCutoverHasGraphObjects) {
-		archive.FormatVersion = graphTenantArchiveFormat
+		archive.FormatVersion = tenantArchiveVersion(head.packed, true)
 	} else if err != nil {
 		return err
 	}

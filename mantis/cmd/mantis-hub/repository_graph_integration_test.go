@@ -101,13 +101,14 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var publishAttempts, prepareAttempts atomic.Int32
-	var prepareInput atomic.Value
+	var prepareInput, originalPublishPath atomic.Value
+	var replayHistorical atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var first bool
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == hub.APIPrefix+"/graphs/builds":
 			attempt := prepareAttempts.Add(1)
-			if attempt <= 2 {
+			if attempt <= 2 || replayHistorical.Load() {
 				body, err := io.ReadAll(r.Body)
 				if err != nil {
 					t.Errorf("read graph preparation request: %v", err)
@@ -128,6 +129,11 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 			first = attempt == 1
 		case strings.HasSuffix(r.URL.Path, "/publish"):
 			first = publishAttempts.Add(1) == 1
+			if first {
+				originalPublishPath.Store(r.URL.Path)
+			} else if replayHistorical.Load() && originalPublishPath.Load() != r.URL.Path {
+				t.Error("historical replay prepared a different build")
+			}
 		}
 		if !first {
 			handler.ServeHTTP(w, r)
@@ -151,10 +157,10 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("MANTIS_TOKEN", token)
-	run := func(branch string) hub.GraphStatus {
+	run := func(branch string, options ...string) hub.GraphStatus {
 		t.Helper()
-		if err := command(ctx, "index-graph", []string{"-url", server.URL, "-project", "demo", "-repository", binding.ID,
-			"-dir", checkout, "-branch", branch}); err != nil {
+		args := []string{"-url", server.URL, "-project", "demo", "-repository", binding.ID, "-dir", checkout, "-branch", branch}
+		if err := command(ctx, "index-graph", append(args, options...)); err != nil {
 			t.Fatal(err)
 		}
 		status, err := store.RepositoryGraphStatus(ctx, owner, hub.GraphStatusInput{RepositoryRef: ref, Branch: branch})
@@ -281,6 +287,26 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 			t.Fatalf("default graph watcher did not index the remote head: %+v %v", status, err)
 		case <-time.After(40 * time.Millisecond):
 		}
+	}
+	var original hub.GraphBuildInput
+	if err := json.Unmarshal([]byte(prepareInput.Load().(string)), &original); err != nil {
+		t.Fatal(err)
+	}
+	beforeReplay := prepareAttempts.Load()
+	replayHistorical.Store(true)
+	current := run("trunk", "-graph-commit", original.ExpectedCommit, "-graph-request-id", original.RequestID)
+	replayHistorical.Store(false)
+	if prepareAttempts.Load() != beforeReplay+1 {
+		t.Fatal("expected one explicit replay of the historical graph preparation")
+	}
+	if current.RemoteHead != latest || current.Snapshot.Commit != latest {
+		t.Fatalf("reconciling the old preparation moved the default graph off the new branch head: %+v", current)
+	}
+	err = command(ctx, "index-graph", []string{"-url", server.URL, "-project", "demo", "-repository", binding.ID,
+		"-dir", checkout, "-branch", "trunk", "-graph-commit", latest, "-graph-request-id", original.RequestID})
+	var conflict *hub.Fault
+	if !errors.As(err, &conflict) || conflict.Code != "CONFLICT" {
+		t.Fatalf("reusing the original request ID with a new commit should conflict: %v", err)
 	}
 	for _, lookup := range []struct {
 		input                  hub.GraphQueryInput

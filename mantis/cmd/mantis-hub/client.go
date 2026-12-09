@@ -101,6 +101,8 @@ func command(ctx context.Context, name string, args []string) error {
 	remote := flags.String("remote", "", "HTTPS or SSH remote for link-repo")
 	gitRemote := flags.String("git-remote", "origin", "Configured Git remote for repository operations")
 	branch := flags.String("branch", "", "Graph branch, or the observed default branch when omitted")
+	graphRequest := flags.String("graph-request-id", "", "Stable request ID for retrying graph preparation")
+	graphCommit := flags.String("graph-commit", "", "Original Git commit for retrying graph preparation with -branch and -graph-request-id")
 	indexDefault := flags.Bool("index-default", false, "Build a graph for the observed default branch after synchronization")
 	openspecRoot := flags.String("openspec-root", "openspec", "Repository-relative OpenSpec root")
 	file := flags.String("file", "tasks.md", "Path to tasks.md")
@@ -342,7 +344,9 @@ func command(ctx context.Context, name string, args []string) error {
 		result, err = observeAndSyncBranches(ctx, c, ref, *dir, *gitRemote)
 	case "index-graph":
 		ref := hub.RepositoryRef{Project: *project, RepositoryID: *repository}
-		result, err = indexRepositoryGraph(ctx, c, ref, *dir, *gitRemote, *branch)
+		result, err = indexRepositoryGraph(ctx, c, ref, *dir, *gitRemote, graphSelection{
+			branch: *branch, commit: *graphCommit, requestID: *graphRequest,
+		})
 	case "import":
 		if *bundle || *dryRun {
 			input := hub.PlanBundleInput{Project: *project, Change: *change, Goal: *goal, Sequential: *seq, RequestID: *importRequest}

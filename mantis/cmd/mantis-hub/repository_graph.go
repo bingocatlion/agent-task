@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -20,7 +21,11 @@ import (
 	"mantis.local/mantis/repoidentity"
 )
 
-func indexRepositoryGraph(ctx context.Context, client apiClient, ref hub.RepositoryRef, directory, remote, branch string) (hub.GraphBuild, error) {
+type graphSelection struct {
+	branch, commit, requestID string
+}
+
+func indexRepositoryGraph(ctx context.Context, client apiClient, ref hub.RepositoryRef, directory, remote string, selection graphSelection) (_ hub.GraphBuild, resultErr error) {
 	var build hub.GraphBuild
 	if ref.Project == "" || ref.RepositoryID == "" || remote == "" {
 		return build, errors.New("index-graph requires a project, repository binding and Git remote name")
@@ -28,14 +33,19 @@ func indexRepositoryGraph(ctx context.Context, client apiClient, ref hub.Reposit
 	if directory == "" {
 		directory = "."
 	}
+	if selection.commit != "" && (selection.branch == "" || selection.requestID == "") {
+		return build, errors.New("-graph-commit requires -branch and -graph-request-id")
+	}
 	path := "/projects/" + url.PathEscape(ref.Project) + "/repositories/" + url.PathEscape(ref.RepositoryID)
 	var binding hub.RepositoryBinding
 	if err := client.call(ctx, http.MethodGet, path, nil, &binding); err != nil {
 		return build, err
 	}
-	var status hub.GraphStatus
-	if err := client.call(ctx, http.MethodGet, path+"/graphs/status?branch="+url.QueryEscape(branch), nil, &status); err != nil {
-		return build, err
+	status := hub.GraphStatus{Branch: selection.branch, RemoteHead: selection.commit}
+	if status.RemoteHead == "" {
+		if err := client.call(ctx, http.MethodGet, path+"/graphs/status?branch="+url.QueryEscape(selection.branch), nil, &status); err != nil {
+			return build, err
+		}
 	}
 	if status.RemoteHead == "" {
 		return build, errors.New("sync repository branches before preparing an index")
@@ -65,7 +75,17 @@ func indexRepositoryGraph(ctx context.Context, client apiClient, ref hub.Reposit
 	if err != nil {
 		return build, err
 	}
-	input := hub.GraphBuildInput{RepositoryRef: ref, Branch: status.Branch, ExpectedCommit: status.RemoteHead, Profile: profile, RequestID: "prepare-" + rand.Text()}
+	requestID := selection.requestID
+	if requestID == "" {
+		requestID = "prepare-" + rand.Text()
+	}
+	input := hub.GraphBuildInput{RepositoryRef: ref, Branch: status.Branch, ExpectedCommit: status.RemoteHead, Profile: profile, RequestID: requestID}
+	defer func() {
+		if resultErr != nil {
+			resultErr = fmt.Errorf("index-graph (-branch %q -graph-commit %q -graph-request-id %q): %w",
+				input.Branch, input.ExpectedCommit, input.RequestID, resultErr)
+		}
+	}()
 	if err := client.postWithReceipt(ctx, "/graphs/builds", input, &build); err != nil {
 		return build, err
 	}
@@ -211,7 +231,7 @@ func syncRepositoryGraph(ctx context.Context, client apiClient, ref hub.Reposito
 			path := "/projects/" + url.PathEscape(ref.Project) + "/repositories/" + url.PathEscape(ref.RepositoryID)
 			err = client.call(ctx, http.MethodGet, path+"/graphs/status", nil, &status)
 			if err == nil && (status.State != "ready" || status.Stale) {
-				build, buildErr := indexRepositoryGraph(ctx, client, ref, directory, remote, "")
+				build, buildErr := indexRepositoryGraph(ctx, client, ref, directory, remote, graphSelection{})
 				err = buildErr
 				if err == nil {
 					result.Graph = &build

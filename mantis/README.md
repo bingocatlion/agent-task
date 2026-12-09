@@ -467,6 +467,8 @@ Owner 可从 Agent 页立即轮换、设置宽限窗口、续期或撤销。默�
 
 直接创建 Agent 时，可用 `mantis-hub agent -project demo -name Worker -scope write -agent-request-id create-worker`。REST 的 `/agents`、`/reviewers` 和相应 MCP 工具接受 `request_id`。响应中断后，用原 Owner 凭证、请求 ID 和参数重试。只有当前有效的原主凭证可取回，不会重复创建 Agent。[创建回执验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#owner-创建-agent-与-reviewer-回执)
 
+CLI 为创建项目、管理 Agent、签发邀请码、审批注册和变更项目授权等 Owner 写入生成请求 ID。提交结果不明时，CLI 按原输入重试。跨进程重试可沿用错误提示中对应的请求 ID 参数。公开入驻、申请及领证使用原客户端证明和调用方提供的 `-registration-request-id` 恢复回执。
+
 ```sh
 mantis-hub rotate -id AGENT_ID
 mantis-hub rotate -id AGENT_ID -grace-seconds 600 -lifetime-seconds 2592000 -credential-request-id ROTATION_REQUEST_ID

@@ -242,7 +242,7 @@ func (s *Schema) ReadRuntimeRuleRendering(ctx context.Context, key storage.Proje
 		})
 		var err error
 		out, err = withTaskBatchStart(ctx, s.pool, &authority, func(tx pgx.Tx) (storage.RuntimeRuleRendering, error) {
-			selectedRepo, labels, err := lockRuntimeRuleTaskContext(ctx, tx, key, expires, repo, task)
+			selectedRepo, labels, err := readAuthorizedRuntimeRuleTaskContext(ctx, tx, key, actor.Owner, expires, repo, task)
 			if err != nil {
 				return storage.RuntimeRuleRendering{}, taskStatementError(err)
 			}
@@ -320,35 +320,50 @@ const runtimeRuleTaskContextSQL = `SELECT t.labels,COALESCE(p.repository_id,'')
 	FROM mantis.tasks t LEFT JOIN mantis.plan_sources p USING(tenant_id,project_id,change_key)
 	WHERE t.tenant_id=$1 AND t.project_id=$2 AND t.id=$3`
 
-const timedHeartbeatRulesLockSQL = heartbeatLockClockSQL + `, runtime_read_project AS MATERIALIZED (
-	SELECT p.event_cursor,c.started FROM mantis.projects p CROSS JOIN heartbeat_lock_clock c
-	WHERE p.tenant_id=$1 AND p.id=$2 FOR SHARE OF p
-) SELECT event_cursor,clock_timestamp(),started FROM runtime_read_project`
+// Owners have no project grant to hold the project identity. A key-share lock
+// fences deletion and key changes while allowing ordinary cursor updates.
+const lockRuntimeRuleProjectSQL = heartbeatLockClockSQL + `, runtime_read_project AS MATERIALIZED (
+	SELECT c.started FROM mantis.projects p CROSS JOIN heartbeat_lock_clock c
+	WHERE p.tenant_id=$1 AND p.id=$2 FOR KEY SHARE OF p
+) SELECT clock_timestamp(),started FROM runtime_read_project`
 
-func lockRuntimeRuleTaskContext(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, expires time.Time, repo, task string) (string, []string, error) {
-	if task == "" {
-		_, _, err := lockRuntimeReadProject(ctx, tx, key, expires)
-		return repo, nil, err
+// An Agent's locked grant has a foreign key to the selected project. Keeping
+// that grant locked also fences project deletion and key changes.
+const readRuntimeRuleProjectClockSQL = `SELECT clock_timestamp(),NULL::timestamptz
+	FROM mantis.projects WHERE tenant_id=$1 AND id=$2`
+
+func readAuthorizedRuntimeRuleTaskContext(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, owner bool, expires time.Time, repo, task string) (string, []string, error) {
+	projectSQL := readRuntimeRuleProjectClockSQL
+	if owner {
+		projectSQL = lockRuntimeRuleProjectSQL
 	}
-	// The project lock and its clock check still run before the task query.
-	// Batching them avoids holding the shared lock over a client round trip.
-	var batch pgx.Batch
-	if timing := storage.PostgresHeartbeatTimingFrom(ctx); timing != nil {
-		batch.Queue(timedHeartbeatRulesLockSQL, key.Tenant, key.Project).QueryRow(func(row pgx.Row) error {
-			var started time.Time
-			_, acquired, err := scanLockedRuntimeReadProject(row, expires, &started)
-			if err == nil {
-				timing.RulesLock += max(acquired.Sub(started), 0)
-				timing.ObservedRules = true
+	timing := storage.PostgresHeartbeatTimingFrom(ctx)
+	checkProject := func(row pgx.Row) error {
+		var now time.Time
+		var started *time.Time
+		err := row.Scan(&now, &started)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return claimFault("NOT_FOUND", "Project not found.")
+		}
+		if err != nil {
+			return err
+		}
+		if !expires.After(now) {
+			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+		}
+		if timing != nil {
+			if started != nil {
+				timing.RulesLock += max(now.Sub(*started), 0)
 			}
-			return err
-		})
-	} else {
-		batch.Queue(lockRuntimeReadProjectSQL, key.Tenant, key.Project).QueryRow(func(row pgx.Row) error {
-			_, _, err := scanLockedRuntimeReadProject(row, expires)
-			return err
-		})
+			timing.ObservedRules = true
+		}
+		return nil
 	}
+	if task == "" {
+		return repo, nil, checkProject(tx.QueryRow(ctx, projectSQL, key.Tenant, key.Project))
+	}
+	var batch pgx.Batch
+	batch.Queue(projectSQL, key.Tenant, key.Project).QueryRow(checkProject)
 	var selectedRepo string
 	var labels []string
 	batch.Queue(runtimeRuleTaskContextSQL, key.Tenant, key.Project, task).QueryRow(func(row pgx.Row) error {

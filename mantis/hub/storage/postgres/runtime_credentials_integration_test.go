@@ -209,23 +209,23 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 			return view
 		}
 		assertRender(4)
-		t.Run("heartbeat context measures the shared project lock on the database clock", func(t *testing.T) {
+		t.Run("heartbeat context measures a conflicting project lock on the database clock", func(t *testing.T) {
 			writer, err := db.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = writer.Rollback(context.Background()) }()
-			if _, _, err := lockTaskProject(ctx, writer, key); err != nil {
+			if _, err := writer.Exec(ctx, `SELECT 1 FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, key.Tenant, key.Project); err != nil {
 				t.Fatal(err)
 			}
 			timing := &storage.PostgresHeartbeatTiming{}
 			pending := make(chan error, 1)
 			go func() {
 				timed := storage.WithPostgresHeartbeatTiming(ctx, timing)
-				_, err := traced.ReadRuntimeRuleRendering(timed, key, bearer, "", "revocation-race-task", "codex")
+				_, err := traced.ReadRuntimeRuleRendering(timed, key, owner, "", "revocation-race-task", "codex")
 				pending <- err
 			}()
-			waitForPostgresLock(t, ctx, a.pool, "WITH heartbeat_lock_clock%runtime_read_project%FOR SHARE OF p%")
+			waitForPostgresLock(t, ctx, a.pool, "WITH heartbeat_lock_clock%runtime_read_project%FOR KEY SHARE OF p%")
 			if _, err := writer.Exec(ctx, "SELECT pg_sleep(0.06)"); err != nil {
 				t.Fatal(err)
 			}
@@ -236,32 +236,25 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 				t.Fatalf("database clock did not capture the project lock: %v (%v)", timing.RulesLock, err)
 			}
 		})
-		t.Run("a concurrent project cursor update retries the heartbeat rule snapshot", func(t *testing.T) {
+		t.Run("a project cursor update does not block or restart rule rendering", func(t *testing.T) {
 			writer, err := db.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = writer.Rollback(context.Background()) }()
-			if _, _, err := lockTaskProject(ctx, writer, key); err != nil {
-				t.Fatal(err)
-			}
-			timing := &storage.PostgresHeartbeatTiming{}
-			pending := make(chan error, 1)
-			go func() {
-				timed := storage.WithPostgresHeartbeatTiming(ctx, timing)
-				_, err := traced.ReadRuntimeRuleRendering(timed, key, bearer, "", "revocation-race-task", "codex")
-				pending <- err
-			}()
-			waitForPostgresLock(t, ctx, a.pool, "WITH heartbeat_lock_clock%runtime_read_project%FOR SHARE OF p%")
 			if _, err := writer.Exec(ctx, `UPDATE mantis.projects SET event_cursor=event_cursor+1 WHERE tenant_id=$1 AND id=$2`,
 				key.Tenant, key.Project); err != nil {
 				t.Fatal(err)
 			}
+			timing := &storage.PostgresHeartbeatTiming{}
+			readCtx, cancel := context.WithTimeout(storage.WithPostgresHeartbeatTiming(ctx, timing), 2*time.Second)
+			defer cancel()
+			view, err := traced.ReadRuntimeRuleRendering(readCtx, key, bearer, "", "revocation-race-task", "codex")
+			if err != nil || view.Variables.Project != key.Project || !timing.ObservedRules || timing.RulesLock != 0 || timing.RuleSerializationConflicts != 0 {
+				t.Fatalf("a cursor write disrupted the locked rules snapshot: %+v (%v)", timing, err)
+			}
 			if err := writer.Commit(ctx); err != nil {
 				t.Fatal(err)
-			}
-			if err := <-pending; err != nil || !timing.ObservedRules || timing.RuleSerializationConflicts != 1 {
-				t.Fatalf("the later rule snapshot did not recover from exactly one cursor conflict: %+v (%v)", timing, err)
 			}
 		})
 
@@ -357,16 +350,16 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		_, err = traced.ReadRuntimeRuleRendering(ctx, key, bearer, "", "missing-rule-task", "codex")
 		assertPostgresReviewFault(t, err, "NOT_FOUND")
 	})
-	t.Run("rule rendering checks expiry after waiting for the project", func(t *testing.T) {
+	t.Run("owner rule rendering checks expiry after waiting for a conflicting project lock", func(t *testing.T) {
 		// given
 		var expires time.Time
 		if err := db.QueryRow(ctx, `UPDATE mantis.agent_tokens SET expires_at=clock_timestamp()+interval '2 seconds'
-			WHERE tenant_id=$1 AND token_hash=$2 RETURNING expires_at`, key.Tenant, credentialDigest(bearer)).Scan(&expires); err != nil {
+			WHERE tenant_id=$1 AND token_hash=$2 RETURNING expires_at`, key.Tenant, credentialDigest(owner)).Scan(&expires); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
 			if _, err := db.Exec(ctx, `UPDATE mantis.agent_tokens SET expires_at=clock_timestamp()+interval '1 hour'
-				WHERE tenant_id=$1 AND token_hash=$2`, key.Tenant, credentialDigest(bearer)); err != nil {
+				WHERE tenant_id=$1 AND token_hash=$2`, key.Tenant, credentialDigest(owner)); err != nil {
 				t.Error(err)
 			}
 		})
@@ -375,17 +368,17 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 			t.Fatal(err)
 		}
 		defer func() { _ = writer.Rollback(context.Background()) }()
-		if _, _, err := lockTaskProject(ctx, writer, key); err != nil {
+		if _, err := writer.Exec(ctx, `SELECT 1 FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, key.Tenant, key.Project); err != nil {
 			t.Fatal(err)
 		}
 
 		// when
 		pending := make(chan error, 1)
 		go func() {
-			_, err := traced.ReadRuntimeRuleRendering(ctx, key, bearer, "", "revocation-race-task", "codex")
+			_, err := traced.ReadRuntimeRuleRendering(ctx, key, owner, "", "revocation-race-task", "codex")
 			pending <- err
 		}()
-		waitForPostgresLock(t, ctx, a.pool, "WITH runtime_read_project%")
+		waitForPostgresLock(t, ctx, a.pool, "WITH heartbeat_lock_clock%runtime_read_project%FOR KEY SHARE OF p%")
 		if _, err := writer.Exec(ctx, "SELECT pg_sleep(GREATEST(EXTRACT(EPOCH FROM $1::timestamptz-clock_timestamp()),0))", expires); err != nil {
 			t.Fatal(err)
 		}
@@ -395,6 +388,32 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 
 		// then
 		assertPostgresReviewFault(t, <-pending, "UNAUTHORIZED")
+	})
+
+	t.Run("rule rendering fences a concurrent project deletion", func(t *testing.T) {
+		missing := storage.ProjectKey{Tenant: key.Tenant, Project: "rule-project-deletion"}
+		if _, err := db.Exec(ctx, `INSERT INTO mantis.projects (tenant_id,id,deps_unblock_on)
+			VALUES ($1,$2,'done')`, missing.Tenant, missing.Project); err != nil {
+			t.Fatal(err)
+		}
+		writer, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = writer.Rollback(context.Background()) }()
+		if _, err := writer.Exec(ctx, `DELETE FROM mantis.projects WHERE tenant_id=$1 AND id=$2`, missing.Tenant, missing.Project); err != nil {
+			t.Fatal(err)
+		}
+		pending := make(chan error, 1)
+		go func() {
+			_, err := traced.ReadRuntimeRuleRendering(ctx, missing, owner, "", "", "codex")
+			pending <- err
+		}()
+		waitForPostgresLock(t, ctx, a.pool, "WITH heartbeat_lock_clock%runtime_read_project%FOR KEY SHARE OF p%")
+		if err := writer.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertPostgresReviewFault(t, <-pending, "NOT_FOUND")
 	})
 
 	t.Run("task detail honors exact task and channel permissions", func(t *testing.T) {
@@ -432,7 +451,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		assertPostgresReviewFault(t, err, "NOT_FOUND")
 	})
 
-	t.Run("task detail checks expiry after waiting for the grant", func(t *testing.T) {
+	t.Run("task detail and rule rendering check expiry after waiting for the grant", func(t *testing.T) {
 		var expires time.Time
 		if err := db.QueryRow(ctx, `UPDATE mantis.agent_tokens SET expires_at=clock_timestamp()+interval '2 seconds'
 			WHERE tenant_id=$1 AND token_hash=$2 RETURNING expires_at`, key.Tenant, credentialDigest(bearer)).Scan(&expires); err != nil {
@@ -453,6 +472,12 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 			WHERE tenant_id=$1 AND project_id=$2 AND agent_id=$3 FOR UPDATE`, key.Tenant, key.Project, agent); err != nil {
 			t.Fatal(err)
 		}
+		rules := make(chan error, 1)
+		go func() {
+			_, err := traced.ReadRuntimeRuleRendering(ctx, key, bearer, "", "revocation-race-task", "codex")
+			rules <- err
+		}()
+		waitForPostgresLock(t, ctx, a.pool, "WITH task_read_credential%")
 		pending := make(chan error, 1)
 		go func() {
 			_, err := traced.ReadRuntimeTaskDetail(ctx, storage.TaskAccess{ProjectKey: key, TaskID: "revocation-race-task", Credential: bearer})
@@ -471,6 +496,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		if err := held.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
+		assertPostgresReviewFault(t, <-rules, "UNAUTHORIZED")
 		var fault *storage.TaskClaimError
 		if err := <-pending; !errors.As(err, &fault) || fault.Code != "UNAUTHORIZED" {
 			t.Fatalf("expired credential obtained task details after waiting for its grant: %v", err)
@@ -524,6 +550,8 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		t.Fatalf("stale read after revocation = %v", err)
 	}
 	assertPostgresReviewFault(t, <-listing, "UNAUTHORIZED")
+	_, err = traced.ReadRuntimeRuleRendering(ctx, key, bearer, "", "revocation-race-task", "codex")
+	assertPostgresReviewFault(t, err, "UNAUTHORIZED")
 	var state string
 	var businessEvents, revokeEvents int
 	err = db.QueryRow(ctx, `SELECT status,

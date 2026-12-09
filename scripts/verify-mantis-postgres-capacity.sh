@@ -76,6 +76,10 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
         .lease_lock_ms <= .lease_ms + 0.002 and
         (if .rules_lock_ms == null then .rules_error != ""
          else (.rules_lock_ms | type == "number" and isfinite and . >= 0) and .rules_lock_ms <= .rules_ms + 0.002 end)));
+  def postgres_rules_digests:
+    [.writes.service_samples[] | select(.command == "heartbeat")] as $heartbeats |
+    ($heartbeats | length) == 320 and
+    all($heartbeats[]; (.postgres_rules_digest | sha256) and (.postgres_heartbeat.rules_error // "") == "");
   def board_evidence:
     .paging_verified == true and .full_search_verified == true and
     (.first_render_done_cards | type == "number" and floor == . and . >= 1 and . <= 24) and
@@ -161,6 +165,9 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
         "Complete service-side write samples are required"),
       require(service_samples; "Raw service-side samples must match the reported p95 and workload"),
       if $functional_only then empty else
+        if $engine == "postgres" then
+          require(postgres_rules_digests; "All PostgreSQL heartbeats must include successful rule digest evidence")
+        else empty end,
         require(.writes.system | write_latency; "Combined service-side write p95 must be below 100 ms"),
         require(.writes.system.by_instance | type == "array" and length == 2 and all(.[]; write_latency);
           "Both Hub service-side write p95 values must be below 100 ms"),

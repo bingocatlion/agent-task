@@ -1316,7 +1316,9 @@ bash scripts/verify-mantis-postgres-capacity.sh --postgres-docker --functional-o
 
 夹具完成预置后，只延迟 Hub B 网络命名空间中发往 PostgreSQL 地址和端口的 TCP 出站包。HTTP 客户端路径沿用原路由。报告保存延迟设置、实际匹配的包数及全部服务端样本。该诊断只验证负载完整性、已提交事件和两个看板。常规容量门禁拒绝带注入标记的报告。
 
-设置 `MANTIS_CAPACITY_POSTGRES_HEARTBEAT_TIMING=1` 可同时记录两端续租的鉴权、租约事务和规则读取耗时。报告在原始续租样本中加入 `postgres_heartbeat`。两个取锁区间使用 PostgreSQL 时钟，包含行定位开销，分别计入租约和规则阶段。规则读取返回错误且取锁未完成时，将规则取锁字段记为 `null`。报告保留规则错误码和数据库序列化冲突次数。独立验证器核对每端 160 条记录及分段耗时边界。默认夹具沿用原测量方式。
+PostgreSQL 容量验收核对两端共 320 笔续租的 `postgres_rules_digest`。租约续写成功而规则摘要缺失时，容量报告仍保留对应写入和计时，门禁拒绝报告。
+
+设置 `MANTIS_CAPACITY_POSTGRES_HEARTBEAT_TIMING=1` 可同时记录两端续租的鉴权、租约事务和规则读取耗时。报告在原始续租样本中加入 `postgres_heartbeat`。取锁区间使用 PostgreSQL 时钟，包含行定位开销。Agent 的规则读取依赖已锁定的项目授权，项目行取锁耗时记为零。Owner 通过项目键共享锁保护项目身份。两条路径都用数据库时钟检查凭证到期。规则读取返回错误且项目检查未完成时，将规则取锁字段记为 `null`。报告保留规则错误码和数据库序列化冲突次数。独立验证器核对每端 160 条记录及分段耗时边界。
 
 ## PostgreSQL 跨主机容量复验
 

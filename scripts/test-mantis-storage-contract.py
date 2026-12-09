@@ -403,7 +403,8 @@ class PostgresCapacityGateTests(unittest.TestCase):
                        "by_instance": [writes(640, 70), writes(640, 95)],
                        "system": {**writes(1280, 75), "by_instance": [writes(640, 60), writes(640, 75)]},
                        "service_samples": [
-                           {"instance": hub, "command": command, "duration_ms": latency}
+                           {"instance": hub, "command": command, "duration_ms": latency,
+                            **({"postgres_rules_digest": "a" * 64} if command == "heartbeat" else {})}
                            for hub, latency in enumerate((60, 75))
                            for command in ("claim", "heartbeat", "snapshot", "handoff")
                            for _ in range(160)
@@ -483,10 +484,23 @@ class PostgresCapacityGateTests(unittest.TestCase):
         self.assertNotEqual(invalid.returncode, 0)
         self.assertIn("heartbeat phase measurements", invalid.stderr)
         first["postgres_heartbeat"].update(lease_lock_ms=1, rules_lock_ms=None, rules_error="INTERNAL", rule_serialization_conflicts=3)
-        partial = self.verify(report)
+        rejected = self.verify(report)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("rule digest evidence", rejected.stderr)
+        partial = self.verify(report, functional_only=True)
         self.assertEqual(partial.returncode, 0, partial.stderr)
         del first["postgres_heartbeat"]
         self.assertNotEqual(self.verify(report).returncode, 0)
+
+    def test_postgres_capacity_requires_rule_digests_without_profiling(self):
+        report = self.capacity_report()
+        heartbeat = next(row for row in report["writes"]["service_samples"] if row["command"] == "heartbeat")
+        for value in (None, "", "invalid"):
+            with self.subTest(value=value):
+                heartbeat["postgres_rules_digest"] = value
+                result = self.verify(report)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("rule digest evidence", result.stderr)
 
     def test_docker_database_delay_requires_real_samples_and_is_diagnostic_only(self):
         report = self.capacity_report()

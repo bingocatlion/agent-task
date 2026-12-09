@@ -208,12 +208,15 @@ async function measureWrites(roots, tasks) {
           assert.ok(heartbeatTiming.rules_lock_ms !== null || heartbeatTiming.rules_error,
             'Successful rule reads must include the database-clock interval');
         }
+        const postgresRulesDigest = dsn && command === 'heartbeat'
+          ? (!result.rules_error && result.rules_target === 'codex' && /^[a-f0-9]{64}$/.test(result.rules_digest) ? result.rules_digest : null)
+          : undefined;
         const elapsed = performance.now() - begin;
         assert.ok(Number.isFinite(system) && system > 0 && system <= elapsed + 0.001,
           'Missing or invalid Hub service latency sample');
         assert.ok(!mongoFixture || (Number.isFinite(backoff) && backoff >= 0 && backoff <= system + 0.001 &&
           Number.isSafeInteger(retries) && retries >= 0), 'Missing or invalid MongoDB backoff sample');
-        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, ok: true });
+        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, postgresRulesDigest, ok: true });
         return result;
       } catch (error) {
         measurements.push({ instance, command, elapsed: performance.now() - begin, ok: false, error: error.message.split('\n')[0] });
@@ -272,8 +275,9 @@ async function measureWrites(roots, tasks) {
         tail_mean_backoff_ms: mean(tail.map(row => row.backoff)) }];
     })));
   return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
-    ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system, heartbeatTiming }) =>
-      ({ instance, command, duration_ms: system, ...(heartbeatTiming ? { postgres_heartbeat: heartbeatTiming } : {}) })) } : {}),
+    ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system, heartbeatTiming, postgresRulesDigest }) =>
+      ({ instance, command, duration_ms: system, postgres_rules_digest: postgresRulesDigest,
+        ...(heartbeatTiming ? { postgres_heartbeat: heartbeatTiming } : {}) })) } : {}),
     ...(mongoBackoff ? { mongo_backoff: mongoBackoff } : {}),
     ...(mongoProjectBatch ? { mongo_project_batch: mongoProjectBatch } : {}),
     expected: activeAgents * iterations, elapsed_ms, failures: measurements.filter(item => !item.ok) };
@@ -528,6 +532,11 @@ async function verifyHubCapacity() {
   await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
   console.log(JSON.stringify(report));
   assert.equal(writes.passed, writes.expected, 'Every Agent write must succeed');
+  if (dsn) {
+    const notices = writes.service_samples.filter(sample => sample.command === 'heartbeat');
+    assert.equal(notices.filter(sample => sample.postgres_rules_digest).length, activeAgents * iterations / 4,
+      'Every PostgreSQL heartbeat must return an authorized rules digest');
+  }
   assert.deepEqual(statuses, { todo: taskCount - archivedTasks - reviewedTasks, doing: 0, review: reviewedTasks, done: archivedTasks, blocked: 0 });
   if (peerDelayEvidence) return;
   const writeGate = writes.system;

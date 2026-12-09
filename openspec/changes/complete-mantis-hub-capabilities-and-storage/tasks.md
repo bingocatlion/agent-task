@@ -47,6 +47,7 @@
   - 运行时共享图谱对象存储合同。PostgreSQL 双连接池使用注入适配器检查发布、跨实例读取、备份和清理。见 [存储接口复验](acceptance.md#图谱对象存储与-sqlite-记忆检索)。
 - [ ] 2.2 实现稳定 request_id、输入摘要和回执查重。对账先提交后断连、异参重放及取消后不确定提交。领单、建单、任务编辑、依赖、审核、释放和交接续领已有真实 SQLite 证据。其余领域命令继续接入统一合同。见 [回执与故障注入](../../../docs/mantis/verification.md#统一任务回执与未知提交对账)。
   - 四库手动 Runner 派发空队列时保存原请求回执。复验提交断连后取回原空结果、同键异参拒绝及晚到任务保留，SQLite 与 PostgreSQL 往返复验通过。见 [手动 Runner 空选择的原请求回执](acceptance.md#手动-runner-空选择的原请求回执)。
+  - MongoDB 与 PostgreSQL 往返保留两端原空派发回执。ScyllaDB 迁入 PostgreSQL 后保留原空回执，对同一晚到任务可用新请求领单。见 [跨库空派发回执复验](acceptance.md#跨库空派发回执复验)。
   - 工作区文件冲突审批可用请求 ID 和摘要查回原决定。REST、MCP、TypeScript 和 Rust SDK 已接入。见 [工作区文件冲突决定回执](acceptance.md#工作区文件冲突决定回执)。
   - TypeScript 和 Rust SDK 支持提交前保存工作区记忆回执坐标。真库核对后续版本写入后仍可查询初次结果，并拒绝同键异参。见 [工作区记忆 SDK 回执](acceptance.md#工作区记忆-sdk-回执)。
   - 工作区记忆同步先登记请求和摘要。SQLite 复验两次应答丢失、CLI 重启、本地文件已删除及对端后来写入，原回执恢复到本地同步基线。见 [工作区记忆上传重启对账](acceptance.md#工作区记忆上传重启对账)。

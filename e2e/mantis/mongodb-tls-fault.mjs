@@ -3842,6 +3842,30 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const mongoFilePin = previous ? null : await seedFilePin(source, 'mongo-source')
     const controlProject = 'return-settled-runner'
     let sourceControl, sourceCancellation, sourceCancellationReceipt
+    let mongoEmptyRunner, pgEmptyRunner, laterRunnerTask
+    const emptyRunnerInput = request_id => {
+      const {base_url, platform_project, workflow_id, id: binding_id, version: binding_version} = sourceControl.current
+      return {project: controlProject, request_id, base_url, platform_project, workflow_id, binding_id, binding_version, labels: [request_id]}
+    }
+    const assertEmptyRunner = async (root, input) => {
+      const out = await api(root, '/dispatches/submit', sourceControl.worker.token, input, 409)
+      assert.equal(out.message, 'No eligible Hub task in the selected project or change.')
+    }
+    const verifyEmptyRunnerReplay = async (root, input) => {
+      const taskRoute = `/projects/${controlProject}/tasks/${laterRunnerTask.id}`
+      const before = await api(root, taskRoute, owner)
+      const snapshot = `/projects/${controlProject}/snapshot`
+      const {event_cursor: cursor} = await api(root, snapshot, owner)
+      const starts = transferPlatform.starts()
+      assert.equal(before.status, 'todo')
+      assert.equal(before.attempt, 0)
+      await assertEmptyRunner(root, input)
+      const changed = await api(root, '/dispatches/submit', sourceControl.worker.token, {...input, task_id: laterRunnerTask.id}, 409)
+      assert.match(changed.message, /associated with another Agent or target/)
+      assert.deepEqual(await api(root, taskRoute, owner), before)
+      assert.equal((await api(root, snapshot, owner)).event_cursor, cursor)
+      assert.equal(transferPlatform.starts(), starts)
+    }
     const replayRunnerTerminal = backend => {
       const originalDispatch = sourceControl.succeeded
       const replay = fixtureAdmin('verify-fixture-runner-terminal-replay', {
@@ -3858,6 +3882,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       sourceCancellation = {project: controlProject, request_id: sourceControl.succeeded.input.request_id, action: 'cancel',
         control_request_id: 'original-cancel-on-mongodb'}
       sourceCancellationReceipt = await api(source, '/dispatches/reconcile', owner, sourceCancellation)
+      mongoEmptyRunner = emptyRunnerInput('mongo-empty-runner-selection')
+      await assertEmptyRunner(source, mongoEmptyRunner)
     }
     const searchProject = 'return-search-index';
     const searchRoute = '/memory/search/rebuild';
@@ -3910,6 +3936,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.deepEqual(await api(postgres, '/dispatches/reconcile', owner, sourceCancellation), sourceCancellationReceipt)
       pgCancellation = {...pgControl, action: 'cancel', control_request_id: 'original-cancel-on-postgres'}
       pgCancellationReceipt = await api(postgres, '/dispatches/reconcile', owner, pgCancellation)
+      pgEmptyRunner = emptyRunnerInput('postgres-empty-runner-selection')
+      await assertEmptyRunner(postgres, pgEmptyRunner)
+      laterRunnerTask = await api(postgres, '/tasks/create', owner, {project: controlProject,
+        request_id: 'runner-task-after-empty-selections', title: 'Eligible after both empty selections',
+        labels: [...mongoEmptyRunner.labels, ...pgEmptyRunner.labels]})
+      await verifyEmptyRunnerReplay(postgres, mongoEmptyRunner)
+      await verifyEmptyRunnerReplay(postgres, pgEmptyRunner)
     }
     let pgIndex;
     if (!previous) {
@@ -4103,10 +4136,13 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       assert.deepEqual(await api(hub, '/dispatches/reconcile', owner, pgCancellation), pgCancellationReceipt)
       assert.equal((await api(hub, '/dispatches/reconcile', owner, {...pgControl, action: 'release'}, 409)).code, 'CONFLICT')
       assert.deepEqual(await api(hub, snapshot, owner), before)
+      await verifyEmptyRunnerReplay(hub, mongoEmptyRunner)
+      await verifyEmptyRunnerReplay(hub, pgEmptyRunner)
       transferPlatform.close()
       console.log('MongoDB and PostgreSQL preserved the original Runner terminal response bytes and evidence through both activated transfers')
       console.log('MongoDB and PostgreSQL replayed both settled Runner retry receipts after activated return')
       console.log('MongoDB and PostgreSQL replayed both Runner cancellation receipts after activated return')
+      console.log('MongoDB and PostgreSQL replayed both empty Runner reservations through activated transfers without starting later work')
     }
     if (pgIndex) {
       const beforeIndexReplay = await api(hub, `/projects/${searchProject}/snapshot`, owner);
@@ -4182,7 +4218,8 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const nextArchive = run(['db-mongo-inspect', '-tenant', tenant, '-backup', nextBackup, '-backup-key-file', backupKey, '-verify-live-source'], target)
     assert.equal(nextArchive.write_freeze.epoch, nextFreeze.epoch)
     const publishedPlanTasks = [mongoPlanControls, pgPlanControls].filter(Boolean).length
-    assert.equal(nextArchive.tasks, 5 + publishedPlanTasks + (sourceControl ? 4 : 0))
+    const runnerTasks = (sourceControl ? 4 : 0) + (laterRunnerTask ? 1 : 0)
+    assert.equal(nextArchive.tasks, 5 + publishedPlanTasks + runnerTasks)
     assert.deepEqual(nextArchive.deferred ?? {}, {})
     run(['db-mongo-freeze', '-tenant', tenant, '-action', 'cancel', '-operation', 'next-mongo-transfer',
       '-epoch', String(nextFreeze.epoch)], target)

@@ -11010,3 +11010,13 @@ TLS 竞态测试验证两位 Agent 使用同一个 `request_id` 领取两个任�
 空回执使用现有命令回执表和迁移投影。运行期无需新增数据库迁移。定向验收入口为 `TestSQLiteManualRunnerReplaysEmptyReservation`、`TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority`、`TestMongoLiveReconciliation` 和 `TestLiveScyllaTenantReconcilesRunnerCommandsAfterHeadAdvances`。SQLite、MongoDB 及 ScyllaDB 复验日志 SHA-256 分别为 `dc66293b23e1422c9482022155607cbddbf3433a1a557b96f8cb6a0cde6e47fb`、`666bfdb0284d771ef7117e39e783b8bbc36184238b18d08ec5b1ced8438bfa7f` 和 `7ae4396df7d73dc1e2b67fd530b7abda3669452cf404b86006c8d35544769897`。
 
 真实 SQLite → PostgreSQL 16.16 TLS → SQLite 迁移往返后，原空选择可重放，途中新增的任务未被旧请求领走。PostgreSQL 全套 TLS Go 验收通过。隔离 Bubblewrap 沙箱内的实际终端 Runner 完成执行和断连恢复，两项用例通过。构建 SHA-256 为 `c2794c471b2aa003a101c338be7a0b75f9bb17b344e1b7423631d7f6b4437148`。PostgreSQL 和真实 Runner 日志 SHA-256 分别为 `d86f18022421865d08718ff7fa0087b1277eefd353ad995431d95cfeb67c910a` 和 `ec680e36fe9d0a9a5d6d251727ea47580c745dfe6c2cfede7047017f1d2ba8e7`。
+
+提交 `8c20805e` 的 `platform-required`、`validate`、`e2e` 和 Windows 安装工作流均通过。按源提交和运行号独立下载并复核六份存储报告，42 项通过、0 失败、0 跳过。容量继续单独验收。 [存储与平台工作流](https://github.com/bingocatlion/agent-task/actions/runs/48414387450) · [Windows 安装工作流](https://github.com/bingocatlion/agent-task/actions/runs/48414387350)
+
+### 跨库空派发回执复验
+
+MongoDB 8.0.32 三成员 TLS 副本集在主节点退出后选出新主。通过 CLI 将租户迁入 PostgreSQL 16.16 TLS 并激活，再将其回迁到 MongoDB。源 MongoDB 和接写 PostgreSQL 各保存一条空派发。等到有匹配任务后，在 PostgreSQL 和回迁激活的 MongoDB 分别重放两条请求。两条均返回原空结果，改成指定新任务则返回 `CONFLICT`。任务保持待领且尝试次数为零。项目游标和 Runner 夹具的启动次数保持原值。再归档的任务总数包含新任务，待转换清单为空。七项 MongoDB HTTP 存储合同通过。
+
+ScyllaDB 2025.1.17 单节点开发夹具执行原生 CQL 写入，再通过 CLI 备份、暂存、封存并激活 PostgreSQL 16.16 TLS 目标。暂存报告多出一条 Runner 设置类回执。激活后新增匹配任务，原空选择重放保留任务、项目游标及空 outbox。新请求 ID 成功取得该任务。同一测试还通过活动执行与待释放占用的迁移拦截、终态重放及重试回执失败时的事务回滚。
+
+MongoDB 使用 `MANTIS_MONGO_RETURN_SEAL_ONLY=1 bash e2e/mantis/postgres-schema.sh --mongodb-stage MONGOD MANTIS_HUB`。ScyllaDB 使用 `TestLiveScyllaPostgresTransfersRunnerHistory` 和 PostgreSQL TLS 目标。两项均在隔离 Ubuntu ECS 夹具运行并退出为 0，日志 SHA-256 分别为 `c7d035b3a50d0c5ac78d4b5324885a2a113c8dd89092bfcee4f4975f5ff3d347` 和 `0689f83cfb53e4cc4d50c27b3743433101ae439c0f825c8276fb34fe770c1d68`。

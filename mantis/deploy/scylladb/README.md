@@ -266,7 +266,7 @@ MANTIS_SCYLLADB_TEST_LOOPBACK=1 go -C mantis test -race \
   -run '^TestLiveScyllaPostgresTransfersFrozenTenant$' -count=1 -v
 ```
 
-Runner 历史验收使用另一个空 TLS 测试库，通过 `MANTIS_POSTGRES_SCYLLA_RUNNER_TEST_DSN` 提供连接。用例对比活动执行、待释放占用和已结算历史，激活后核对原派发回执、证据及失败任务的重试限制。
+Runner 历史验收使用另一个空 TLS 测试库，通过 `MANTIS_POSTGRES_SCYLLA_RUNNER_TEST_DSN` 提供连接。用例对比活动执行、待释放占用和已结算历史，激活后核对原派发回执、证据及失败任务的重试限制。它还在激活后创建一项符合原空选择条件的任务，验证旧请求保持空结果、改参返回冲突，并用新请求领到该任务。
 
 ```sh
 MANTIS_SCYLLADB_TEST_LOOPBACK=1 go -C mantis test -race \

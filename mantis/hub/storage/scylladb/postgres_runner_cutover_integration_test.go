@@ -141,6 +141,11 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	if err != nil || released.ReleasePending {
 		t.Fatalf("verify release before cutover: %+v, %v", released, err)
 	}
+	emptySelection := runnerCutoverReservation(key, "", "empty-before-cutover", testAgentBearer, current)
+	emptySelection.Labels = []string{"after-runner-cutover"}
+	if selected, err := source.ReserveRunnerDispatch(ctx, emptySelection); err != nil || selected != nil {
+		t.Fatalf("expected an empty ScyllaDB Runner selection: %+v, %v", selected, err)
+	}
 
 	t.Setenv("MANTIS_POSTGRES_DSN", os.Getenv(dsn))
 	t.Setenv("MANTIS_INSTANCE_ID", instance)
@@ -170,7 +175,7 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	stageArgs := []string{"db-scylla-stage", "-tenant", key.Tenant, "-operation", operation, "-backup", bundle, "-backup-key-file", backupKey}
 	var stage, again storage.CutoverStage
 	if err := json.Unmarshal(runCLI(stageArgs...), &stage); err != nil || stage.Phase != "staged" || stage.Copied["runner_bindings"] != 2 ||
-		stage.Copied["runner_auto_policies"] != 1 || stage.Copied["runner_dispatches"] != 3 || stage.Copied["runner_settings_receipts"] != 4 ||
+		stage.Copied["runner_auto_policies"] != 1 || stage.Copied["runner_dispatches"] != 3 || stage.Copied["runner_settings_receipts"] != 5 ||
 		stage.Copied["runner_terminal_receipts"] != 3 {
 		t.Fatalf("stage Runner source: %+v, %v", stage.Copied, err)
 	}
@@ -269,6 +274,33 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 		jobs[0].Target != current || jobs[0].PolicyVersion <= job[0].PolicyVersion {
 		t.Fatalf("refreshed binding could not resume scheduling: %+v, %v", jobs, err)
 	}
+	laterBatch := taskBatch(key, testOwnerBearer, "task-after-empty-runner-cutover")
+	laterBatch.Drafts[0].Labels = emptySelection.Labels
+	laterTasks, err := target.CreateRuntimeTasks(ctx, laterBatch)
+	if err != nil || len(laterTasks) != 1 {
+		t.Fatalf("create a matching task after PostgreSQL activation: %+v, %v", laterTasks, err)
+	}
+	laterAccess := storage.TaskAccess{ProjectKey: key, TaskID: laterTasks[0].ID, Credential: testOwnerBearer}
+	cursor := func() int64 {
+		t.Helper()
+		var value int64
+		if err := query.QueryRow(ctx, `SELECT event_cursor FROM mantis.projects WHERE tenant_id=$1 AND id=$2`, key.Tenant, key.Project).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	beforeCursor := cursor()
+	if selected, err := target.ReserveRunnerDispatch(ctx, emptySelection); err != nil || selected != nil {
+		t.Fatalf("activated PostgreSQL changed the original empty selection: %+v, %v", selected, err)
+	}
+	changedSelection := emptySelection
+	changedSelection.TaskID = laterAccess.TaskID
+	_, err = target.ReserveRunnerDispatch(ctx, changedSelection)
+	assertRuntimeFault(t, err, "CONFLICT")
+	if task, err := target.ReadRuntimeTask(ctx, laterAccess); err != nil || task.Status != "todo" || task.Attempt != 0 ||
+		task.Version != laterTasks[0].Version || cursor() != beforeCursor {
+		t.Fatalf("replaying the empty selection changed the later task or project cursor: %+v, %v", task, err)
+	}
 	var outbox, occupancy int
 	err = query.QueryRow(ctx, "SELECT (SELECT count(*) FROM mantis.runner_dispatch_outbox),(SELECT count(*) FROM mantis.task_dispatch_occupancy)").Scan(&outbox, &occupancy)
 	if err != nil || outbox != 0 || occupancy != 0 {
@@ -313,6 +345,13 @@ func TestLiveScyllaPostgresTransfersRunnerHistory(t *testing.T) {
 	if task, err := target.ReadRuntimeTask(ctx, failedAccess); err != nil || task.Status != reopened {
 		t.Fatalf("verified retry failed after cutover: %+v, %v", task, err)
 	}
+	freshSelection := emptySelection
+	freshSelection.RequestID = "fresh-after-empty-runner-cutover"
+	if selected, err := target.ReserveRunnerDispatch(ctx, freshSelection); err != nil || selected == nil ||
+		!selected.Start || selected.TaskID != laterAccess.TaskID {
+		t.Fatalf("a fresh selection could not reserve the later task: %+v, %v", selected, err)
+	}
+	t.Log("ScyllaDB empty Runner selection survived PostgreSQL activation, while a fresh request reserved the later matching task")
 }
 
 func runnerCutoverReservation(key storage.ProjectKey, task, request, credential string, binding storage.DispatchBinding) storage.RunnerDispatchReservation {

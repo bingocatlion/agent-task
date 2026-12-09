@@ -64,7 +64,7 @@ func processManagedRunnerDispatch(ctx context.Context, backend storage.RunnerExe
 			return current, checkErr
 		}
 		in := hub.DispatchInput{BaseURL: platform.base, WorkflowID: current.Target.WorkflowID, PlatformProject: current.Target.PlatformProject}
-		run, err = startLoopForgeRun(ctx, platform, in, current)
+		run, fromLookup, err = startLoopForgeRun(ctx, platform, in, current)
 	}
 	if err != nil {
 		slog.Warn("Hub could not confirm platform dispatch", "project", ref.Project, "request", ref.RequestID)

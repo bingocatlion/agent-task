@@ -18,6 +18,10 @@ func TestManagedDispatch_RecoversOriginalRun_WhenResponseIsLostAndHubReopens(t *
 	testDispatchRecovery(t, "lost-create-response")
 }
 
+func TestManagedDispatch_RecoversOriginalRunInSameRequestAfterGatewayError(t *testing.T) {
+	testDispatchRecovery(t, "gateway-create-response")
+}
+
 func TestManagedDispatch_RecoversAcrossOtherDurableBoundaries(t *testing.T) {
 	for _, stage := range []string{"before-submit", "before-link", "after-link"} {
 		t.Run(stage, func(t *testing.T) { testDispatchRecovery(t, stage) })
@@ -73,6 +77,7 @@ func testDispatchRecovery(t *testing.T, stage string) {
 	}
 	var starts atomic.Int32
 	var reads atomic.Int32
+	var allowLookup atomic.Bool
 	var acceptedKey atomic.Pointer[string]
 	const runReply = `{"id":"run-original","workflowId":"build","status":"succeeded","dispatchSettled":true,"executionContext":{"projectId":"platform","executionRunnerId":"test-runner"},"nodes":{"proof":{"status":"succeeded","output":"original runner proof"}}}`
 	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +93,7 @@ func testDispatchRecovery(t *testing.T, stage string) {
 			key := request["dispatchKey"]
 			acceptedKey.Store(&key)
 			starts.Add(1)
-			if stage == "lost-create-response" {
+			if stage == "lost-create-response" || stage == "gateway-create-response" {
 				w.WriteHeader(http.StatusBadGateway) // The platform commit already happened.
 				return
 			}
@@ -99,6 +104,10 @@ func testDispatchRecovery(t *testing.T, stage string) {
 		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/runs/by-dispatch-key/"):
 			key := acceptedKey.Load()
 			if key != nil && *key != "" && r.URL.Path == "/api/runs/by-dispatch-key/"+*key && r.URL.Query().Get("projectId") == "platform" {
+				if stage == "lost-create-response" && !allowLookup.Load() {
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
 				if _, err := w.Write([]byte(runReply)); err != nil {
 					t.Error(err)
 				}
@@ -149,6 +158,12 @@ func testDispatchRecovery(t *testing.T, stage string) {
 	}
 	var key string
 	switch stage {
+	case "gateway-create-response":
+		first, err := managedDispatchStep(store, client)(ctx, actor, in)
+		if err != nil || first.Status != "succeeded" || first.RunID != "run-original" || starts.Load() != 1 {
+			t.Fatalf("expected the original settled run in the first request: %+v, launches=%d, err=%v", first, starts.Load(), err)
+		}
+		key = first.Key
 	case "lost-create-response":
 		first, err := managedDispatchStep(store, client)(ctx, actor, in)
 		if err != nil || first.Status != "unresolved" || starts.Load() != 1 {
@@ -162,7 +177,7 @@ func testDispatchRecovery(t *testing.T, stage string) {
 		}
 		key = reserved.Key
 		if stage == "before-link" {
-			upstream, err := startLoopForgeRun(ctx, client, in, *reserved)
+			upstream, _, err := startLoopForgeRun(ctx, client, in, *reserved)
 			if err != nil || upstream.ID != "run-original" || starts.Load() != 1 {
 				t.Fatalf("expected successful reply before Hub links it: %+v, launches=%d, err=%v", upstream, starts.Load(), err)
 			}
@@ -185,6 +200,7 @@ func testDispatchRecovery(t *testing.T, stage string) {
 	if err := store.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
+	allowLookup.Store(true)
 
 	// when
 	var recovered hub.Dispatch

@@ -39,6 +39,14 @@ func TestMantisPostgresDispatchRecoversRunnerAfterLostReceipt(t *testing.T) {
 	testMantisHubDispatch(t, "lost-receipt", postgresRunnerFixture(t))
 }
 
+func TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError(t *testing.T) {
+	testMantisHubDispatchThroughRunner(t, "gateway-receipt")
+}
+
+func TestMantisPostgresDispatchRecoversRunnerInSameRequestAfterGatewayError(t *testing.T) {
+	testMantisHubDispatch(t, "gateway-receipt", postgresRunnerFixture(t))
+}
+
 func TestMantisPostgresDispatchBlocksAfterRunnerFailure(t *testing.T) {
 	testMantisHubDispatch(t, "failure", postgresRunnerFixture(t))
 }
@@ -108,6 +116,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	t.Helper()
 	late := scenario == "late-outcome" || scenario == "revoked-agent"
 	loseReceipt := scenario == "lost-receipt" || late
+	gatewayReceipt := scenario == "gateway-receipt"
 	restartCancel := managed && scenario == "cancel"
 	sealBeforeCreate := scenario == "seal-before-create"
 	automatic := scenario == "automatic"
@@ -205,12 +214,12 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	var discarded atomic.Bool
 	var createRequests atomic.Int32
 	var ready atomic.Bool
-	var allowLateObservation atomic.Bool
+	var allowRecoveryLookup atomic.Bool
 	var readinessChecks atomic.Int32
 	var schedulerKey atomic.Pointer[string]
 	var allowCancel atomic.Bool
 	var allowCreation atomic.Bool
-	if loseReceipt || automatic || restartCancel || sealBeforeCreate {
+	if loseReceipt || gatewayReceipt || automatic || restartCancel || sealBeforeCreate {
 		upstream, err := url.Parse(platform.URL)
 		if err != nil {
 			t.Fatal(err)
@@ -228,7 +237,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 			forward(r)
 		}
 		proxy.ModifyResponse = func(r *http.Response) error {
-			if (loseReceipt || automatic) && r.Request.Method == http.MethodPost && r.Request.URL.Path == "/api/runs/dispatch" &&
+			if (loseReceipt || gatewayReceipt || automatic) && r.Request.Method == http.MethodPost && r.Request.URL.Path == "/api/runs/dispatch" &&
 				r.StatusCode == http.StatusCreated && discarded.CompareAndSwap(false, true) {
 				return errors.New("fixture discarded a committed run response")
 			}
@@ -238,7 +247,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 			w.WriteHeader(http.StatusBadGateway)
 		}
 		var gatewayHandler http.Handler = proxy
-		if automatic || late || restartCancel || sealBeforeCreate {
+		if automatic || loseReceipt || restartCancel || sealBeforeCreate {
 			gatewayHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if sealBeforeCreate && !allowCreation.Load() && r.Method == http.MethodPost && r.URL.Path == "/api/runs/dispatch" {
 					w.WriteHeader(http.StatusServiceUnavailable)
@@ -248,7 +257,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
-				if (late || (automatic && managed)) && discarded.Load() && !allowLateObservation.Load() && r.Method == http.MethodGet &&
+				if (loseReceipt || (automatic && managed)) && discarded.Load() && !allowRecoveryLookup.Load() && r.Method == http.MethodGet &&
 					strings.HasPrefix(r.URL.Path, "/api/runs/by-dispatch-key/") {
 					w.WriteHeader(http.StatusBadGateway)
 					return
@@ -497,6 +506,14 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		return
 	}
 	var lostKey, committedID string
+	if gatewayReceipt {
+		submit()
+		if !discarded.Load() || (receipt.Status != "running" && receipt.Status != "succeeded") || receipt.RunID == "" || createRequests.Load() != 1 {
+			t.Fatalf("expected a linked Runner run from the first request after HTTP 502: %+v, creates=%d", receipt, createRequests.Load())
+		}
+		lostKey, committedID = receipt.Key, receipt.RunID
+		t.Log("the first Hub submission recovered a committed Runner run after HTTP 502")
+	}
 	if loseReceipt {
 		submit()
 		if !discarded.Load() || receipt.Status != "unresolved" || receipt.RunID != "" {
@@ -525,8 +542,8 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 			if !managed {
 				waitFor(t, 8*time.Second, "Hub task lease to expire", func() bool { return !time.Now().Before(*task.LeaseUntil) })
 			}
-			allowLateObservation.Store(true)
 		}
+		allowRecoveryLookup.Store(true)
 		hubURL, stopHub = startHub()
 		if managed && !late {
 			waitFor(t, 10*time.Second, "restarted team Hub to apply the result without a client dispatch retry", func() bool {
@@ -584,7 +601,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		stopHub()
 		if stopContender != nil {
 			stopContender()
-			allowLateObservation.Store(true)
+			allowRecoveryLookup.Store(true)
 		}
 		hubURL, stopHub = startHub()
 		waitFor(t, 8*time.Second, "automatic reconciliation after Hub restart", func() bool { checkTask(); return task.Status == "review" })
@@ -711,7 +728,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	if receipt.TaskID != imported[0].ID || receipt.Status != wantRun || receipt.RunID == "" {
 		t.Fatalf("unexpected receipt: %+v, expected %s", receipt, wantRun)
 	}
-	if loseReceipt && (receipt.Key != lostKey || receipt.RunID != committedID || createRequests.Load() != 1) {
+	if (loseReceipt || gatewayReceipt) && (receipt.Key != lostKey || receipt.RunID != committedID || createRequests.Load() != 1) {
 		t.Fatalf("Hub did not recover committed dispatch %s and run %s with a single create request: %+v", lostKey, committedID, receipt)
 	}
 	run, ok := store.Run(receipt.RunID)
@@ -801,9 +818,9 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		var released struct {
 			ReleasePending bool `json:"release_pending"`
 		}
-		allowLateObservation.Store(false)
+		allowRecoveryLookup.Store(false)
 		callHubStatus(http.StatusConflict, http.MethodPost, "/dispatches/reconcile", ownerKey, control, nil)
-		allowLateObservation.Store(true)
+		allowRecoveryLookup.Store(true)
 		waitForRunnerCleanup()
 		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, control, &released)
 		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, control, &released)

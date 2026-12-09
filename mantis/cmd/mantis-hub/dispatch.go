@@ -147,7 +147,7 @@ func advanceManagedDispatch(ctx context.Context, store *hub.Store, platform apiC
 				return current, checkErr
 			}
 			in := hub.DispatchInput{BaseURL: platform.base, PlatformProject: current.Target.PlatformProject, WorkflowID: current.Target.WorkflowID}
-			run, err = startLoopForgeRun(ctx, platform, in, current)
+			run, _, err = startLoopForgeRun(ctx, platform, in, current)
 		}
 		if err != nil {
 			slog.Warn("Hub could not confirm platform dispatch", "project", ref.Project, "request", ref.RequestID, "error", err)

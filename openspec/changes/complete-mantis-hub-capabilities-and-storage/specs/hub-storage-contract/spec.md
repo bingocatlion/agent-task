@@ -216,6 +216,12 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **WHEN** a process terminates after the business commit and before it records the Runner response
 - **THEN** recovery reconciles the original dispatch key with the Runner before attempting another dispatch
 
+#### Scenario: Confirm an external dispatch before returning an uncertain response
+
+- **WHEN** the Runner creation response is lost or replaced by an HTTP server error while the Hub request can still query the platform
+- **THEN** Hub looks up the original dispatch key and verifies the authorized execution target before linking the run or recording its confirmed result
+- **AND** if the original run cannot be confirmed, Hub retains the unresolved reservation for recovery without issuing another creation request in that attempt
+
 #### Scenario: Recover a project notification enqueue after the response is lost
 
 - **WHEN** the execution platform commits a Hub event notification and the relay loses the HTTP response, cannot decode it, or receives an HTTP server error in its place

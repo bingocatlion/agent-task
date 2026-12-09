@@ -11100,3 +11100,13 @@ Ubuntu ECS 的三成员 TLS/RF3 使用 ScyllaDB 2025.1.17，每成员 2 分片�
 Ubuntu ECS 上用 SQLite、PostgreSQL 16.16 TLS、强制切主后的 MongoDB 8.0.32 三成员 TLS，以及 ScyllaDB 2025.1.17 三成员三机架 TLS/RF3 的真实 Hub 复验。执行平台 HTTP 将首笔已提交的入队响应替换为非 JSON 的 HTTP 502。四组各只发出一次 POST 和一次 GET 即恢复原回执。后续复验错误事件类型、`COMMIT_UNKNOWN`、连接关闭与归档后重放。每组执行平台 SQLite 队列均只保留一条投递，受控钉钉通道只调用一次。真实企业会话送达继续验收。
 
 日志 SHA-256：CLI 竞态 `92e8eeaaaa2dab6d278c9d7fa0a70cad53e02b1e61d1130840df1ad80e031fe1`，SQLite 与 PostgreSQL `a5120693fc06f76b43d5b32d21934eaf91f0e7e8f6b3bea63cc1634360c69b81`，MongoDB `f2f2ac7454107dd7230dd1cd33b2ca64f6276c659a078bc416ebf8e73717472c`，ScyllaDB `d169057567a78eae305fb24b03a81e12df8ff429fa9620c8b35e414b1e6e9f33`。
+
+### Runner 派发网关错误对账与接写
+
+2026-12-10（北京时间）。旧实现的定向回归重现首次派发收到 HTTP 502 后仍返回待确认，尽管原已提交运行可以按派发键读取。修复后，同一请求按原派发键读取并验证项目、工作流和 Runner。原运行未获确认时保留待确认，同一次处理只发送一次创建请求。查询也失败的重启用例仍按原派发键找回原运行。
+
+Ubuntu ECS 上真实执行平台 HTTP、Runner 守护进程和 Bubblewrap 原生沙箱完成 SQLite 和 PostgreSQL 16.16 TLS 各七项竞态验收。两组网关均在平台首笔创建提交后返回 HTTP 502。SQLite 在首次请求返回运行 `run-1796858373536607569`，PostgreSQL 返回 `run-1796858371647737925`。各仅有一个平台运行及一个终端任务，原任务进入审核。批准后保留运行和证据，PostgreSQL 也通过独立 Reviewer 与 `tasks.md` 回写。
+
+独立接写夹具从同机单成员 ScyllaDB 2025.1.17 冻结并迁入 PostgreSQL 16.16 TLS。激活后核对手工派发、自动派发、迟到结果的首次响应与证据。释放和取消原回执、原空选择及后来任务也保持有效。拒绝写入重试回执时，重排和审计事件一起回滚。
+
+Hub 二进制 SHA-256 为 `46da811f10919af9ad0f37846dce414c020fe5143ee8d6588a94258d78c9f862`。日志 SHA-256：CLI `ac99e3687117b1ab3abf440077739a94a939a25f0d214c1e4d79552913b162cd`，SQLite Runner `93dd976f96546eb25b1a79e211a31b4252b4dac098ee90f3b52d0000ecb7ef2f`，PostgreSQL Runner `c084d612acabf4276db704066558173b963ab6889c71dcba8368a96e0fbc9e47`，接写 `678122df92a7fcd76e629bd7869bf103993fa18b64ac90b968dc8dec09da618b`。

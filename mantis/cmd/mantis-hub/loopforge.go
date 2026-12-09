@@ -36,11 +36,11 @@ type loopForgeNode struct {
 	Error  string `json:"error"`
 }
 
-// startLoopForgeRun creates or replays the exact project-scoped dispatch key.
-func startLoopForgeRun(ctx context.Context, c apiClient, in hub.DispatchInput, task hub.Dispatch) (loopForgeRun, error) {
+// startLoopForgeRun creates the exact keyed run and confirms an ambiguous response by lookup.
+func startLoopForgeRun(ctx context.Context, c apiClient, in hub.DispatchInput, task hub.Dispatch) (run loopForgeRun, fromLookup bool, err error) {
 	if !task.KeyedCreation() || task.Target == nil || task.Target.RunnerID == "" ||
 		task.Target.BaseURL != c.base || task.Target.PlatformProject != in.PlatformProject || task.Target.WorkflowID != in.WorkflowID {
-		return loopForgeRun{}, errors.New("Hub returned no matching Runner binding for this dispatch")
+		return loopForgeRun{}, false, errors.New("Hub returned no matching Runner binding for this dispatch")
 	}
 	payload := struct {
 		WorkflowID  string `json:"workflowId"`
@@ -52,14 +52,22 @@ func startLoopForgeRun(ctx context.Context, c apiClient, in hub.DispatchInput, t
 		WorkflowID: task.Target.WorkflowID, ProjectID: task.Target.PlatformProject,
 		Input: task.Input, RunnerID: task.Target.RunnerID, DispatchKey: task.Key,
 	}
-	var run loopForgeRun
 	if err := callLoopForge(ctx, c, http.MethodPost, loopForgeRuns+"/dispatch", payload, http.StatusCreated, &run); err != nil {
-		return run, err
+		var response *loopForgeHTTPError
+		if ctx.Err() != nil || (errors.As(err, &response) && response.status/100 != 5) {
+			return loopForgeRun{}, false, err
+		}
+		// The platform may have committed the run before the response was lost.
+		confirmed, lookupErr := getLoopForgeRunByDispatch(ctx, c, task)
+		if lookupErr != nil {
+			return loopForgeRun{}, false, errors.Join(err, lookupErr)
+		}
+		return confirmed, true, nil
 	}
 	if !run.matchesDispatch(task) {
-		return loopForgeRun{}, errors.New("LoopForge returned a run outside the dispatch binding")
+		return loopForgeRun{}, false, errors.New("LoopForge returned a run outside the dispatch binding")
 	}
-	return run, nil
+	return run, false, nil
 }
 
 var (

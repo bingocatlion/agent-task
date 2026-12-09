@@ -389,7 +389,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("expected one platform request, got %d", got)
 	}
-	if driver == "scylladb" {
+	if driver == "scylladb" || driver == "mongodb" {
 		closeHub()
 		restartedURL, _ := startHub()
 		relay[2] = restartedURL

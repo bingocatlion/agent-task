@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { chromium } from 'playwright';
 import { startCapacityPeer } from './capacity-ssh-peer.mjs';
+import { startDockerCapacityPeer } from './capacity-docker-peer.mjs';
 import { samplePostgresWaits } from './capacity-postgres-waits.mjs';
 
 const args = process.argv.slice(2);
@@ -21,8 +22,10 @@ const sampleWaits = process.env.MANTIS_CAPACITY_SAMPLE_POSTGRES_WAITS === '1';
 if (sampleWaits) assert.ok(dsn, 'PostgreSQL wait sampling requires the PostgreSQL capacity fixture');
 const schemaMode = process.env.MANTIS_POSTGRES_SCHEMA_MODE || 'auto';
 const sshPeer = process.env.MANTIS_CAPACITY_SSH_PEER;
+const dockerPeer = process.env.MANTIS_CAPACITY_DOCKER_PEER;
 const directDSN = process.env.MANTIS_CAPACITY_PEER_DSN;
-if (sshPeer) assert.ok(dsn && schemaMode === 'audit', 'Cross-host capacity requires the PostgreSQL runtime-role fixture');
+assert.ok(!sshPeer || !dockerPeer, 'Select one distinct peer fixture');
+if (sshPeer || dockerPeer) assert.ok(dsn && schemaMode === 'audit', 'Networked capacity requires the PostgreSQL runtime-role fixture');
 if (dsn) {
   const target = new URL(dsn);
   assert.equal(target.hostname, '127.0.0.1');
@@ -248,9 +251,10 @@ async function verifyWriteEffects(root, taskIDs, head) {
 
 async function measureBoard(root, token, verifyHistory = false) {
   const spki = process.env.MANTIS_CAPACITY_TLS_SPKI;
-  if (scyllaBoard) assert.match(spki ?? '', /^[A-Za-z0-9+/]{43}=$/, 'Expected the dedicated fixture certificate hash');
+  const tlsBoard = scyllaBoard || (dockerPeer && new URL(root).protocol === 'https:');
+  if (tlsBoard) assert.match(spki ?? '', /^[A-Za-z0-9+/]{43}=$/, 'Expected the dedicated fixture certificate hash');
   const browser = await chromium.launch({ headless: true,
-    ...(scyllaBoard ? { args: [`--ignore-certificate-errors-spki-list=${spki}`] } : {}) });
+    ...(tlsBoard ? { args: [`--ignore-certificate-errors-spki-list=${spki}`] } : {}) });
   const samples = [];
   const requests = [];
   try {
@@ -408,6 +412,8 @@ async function verifyHubCapacity() {
   if (sshPeer) {
     peerHub = await startCapacityPeer({ peer: sshPeer, controlPath: process.env.MANTIS_CAPACITY_SSH_CONTROL_PATH,
       binary, web, dsn, directDSN, owner, digest, ownHostFingerprint: hostFingerprint, binarySHA });
+  } else if (dockerPeer) {
+    peerHub = await startDockerCapacityPeer({ container: dockerPeer, binary, web, dsn, directDSN, owner, binarySHA });
   }
   const b = mongoFixture?.endpoints[1] ?? peerHub?.url ?? await start('capacity-b');
   const identity = await call(a, '/storage/identity');
@@ -441,9 +447,10 @@ async function verifyHubCapacity() {
     engine, engine_version: identity.engine_version, schema_version: identity.schema_version,
     binary_sha256: binarySHA,
     topology: mongoFixture ? 'mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss' :
-      peerHub ? 'two-hub-hosts-ssh-forwarded' : 'two-hub-processes-one-host',
+      dockerPeer ? 'two-hub-network-namespaces-one-host' : peerHub ? 'two-hub-hosts-ssh-forwarded' : 'two-hub-processes-one-host',
     machine: { platform: platform(), release: release(), cpu: cpus()[0].model, cores: cpus().length, memory_bytes: totalmem() },
-    ...(peerHub ? { peer_database_route: directDSN ? 'direct-lan-tls' : 'ssh-tunnel-tls', peer_database_tls_evidence: peerHub.databaseTLS,
+    ...(dockerPeer ? { peer_database_route: 'direct-docker-bridge-tls', peer_database_tls_evidence: peerHub.databaseTLS,
+      docker_peer: peerHub.placement } : peerHub ? { peer_database_route: directDSN ? 'direct-lan-tls' : 'ssh-tunnel-tls', peer_database_tls_evidence: peerHub.databaseTLS,
       nodes: [{ host_fingerprint: hostFingerprint, platform: platform(), architecture: arch() },
       { host_fingerprint: peerHub.host_fingerprint, platform: peerHub.platform, architecture: peerHub.architecture }] } : {}),
     ...(peerBoard ? { peer_board: peerBoard } : {}),

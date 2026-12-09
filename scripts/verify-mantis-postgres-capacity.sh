@@ -5,9 +5,11 @@ shopt -s nullglob
 
 engine=postgres
 postgres_local=false
+postgres_docker=false
 case "${1:-}" in
   --mongodb-local) engine=mongodb; shift ;;
   --postgres-local) postgres_local=true; shift ;;
+  --postgres-docker) postgres_docker=true; shift ;;
 esac
 functional_only=false
 if [[ "${1:-}" == --functional-only ]]; then
@@ -15,7 +17,7 @@ if [[ "${1:-}" == --functional-only ]]; then
   shift
 fi
 if [[ "$#" != 1 || "$1" == --* ]]; then
-  printf 'Usage: %s [--mongodb-local | --postgres-local] [--functional-only] REPORT.json\n' "$0" >&2
+  printf 'Usage: %s [--mongodb-local | --postgres-local | --postgres-docker] [--functional-only] REPORT.json\n' "$0" >&2
   exit 2
 fi
 
@@ -29,7 +31,7 @@ if [[ ${#migrations[@]} == 0 ]]; then
   exit 2
 fi
 
-jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" --argjson postgres_local "$postgres_local" '
+jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" --argjson postgres_local "$postgres_local" --argjson postgres_docker "$postgres_docker" '
   def require($valid; $message): if $valid then empty else $message end;
   def sha256: type == "string" and test("^[a-f0-9]{64}$");
   def duration: type == "number" and isfinite and . > 0;
@@ -64,12 +66,20 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     (.first_render_done_cards | type == "number" and floor == . and . >= 1 and . <= 24) and
     (.p95_ms as $p95 | .samples |
       type == "array" and length == 5 and all(.[]; duration) and max == $p95);
+  def peer_tls:
+    .peer_database_tls_evidence | .tls == true and
+    (.protocols | type == "array" and length > 0 and all(.[]; . == "TLSv1.2" or . == "TLSv1.3"));
   def direct_hosts:
     .topology == "two-hub-hosts-ssh-forwarded" and .peer_database_route == "direct-lan-tls" and
     (.nodes | type == "array" and length == 2 and all(.[]; .host_fingerprint | sha256) and
       ([.[].host_fingerprint] | unique | length) == 2) and
-    (.peer_database_tls_evidence | .tls == true and
-      (.protocols | type == "array" and length > 0 and all(.[]; . == "TLSv1.2" or . == "TLSv1.3")));
+    peer_tls;
+  def docker_peer:
+    .topology == "two-hub-network-namespaces-one-host" and .peer_database_route == "direct-docker-bridge-tls" and
+    (has("nodes") | not) and peer_tls and
+    (.docker_peer | .isolated_bridge == true and (.container_id | sha256) and (.network_id | sha256) and
+      ([.host_namespace, .peer_namespace] | all(.[]; type == "string" and test("^net:\\[[0-9]+\\]$"))) and
+      .host_namespace != .peer_namespace);
 
   def mongo_failover:
     .topology == "mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss" and
@@ -99,6 +109,8 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
       if $postgres_local then
         require(.topology == "two-hub-processes-one-host" and (has("nodes") | not);
           "PostgreSQL local capacity requires two Hub processes on one host")
+      elif $postgres_docker then
+        require(docker_peer; "Separate network namespaces on a private Docker bridge and direct TLS evidence are required")
       else require(direct_hosts; "Distinct Hub hosts and direct LAN TLS evidence are required") end,
       require(.database_role == "mantis_runtime" and .database_tls == "verify-full" and
         .database_schema_mode == "audit" and .database_synchronous_commit == "on";
@@ -130,6 +142,9 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     if $engine == "mongodb" then
       if $functional_only then "MongoDB local failover writes, events and boards verified."
       else "MongoDB local failover capacity verified on both Hubs." end
+    elif $postgres_docker then
+      if $functional_only then "PostgreSQL Docker bridge writes, events and boards verified."
+      else "PostgreSQL Docker bridge capacity verified on both Hubs." end
     elif $postgres_local then
       if $functional_only then "PostgreSQL same-host writes, events and boards verified on both Hubs."
       else "PostgreSQL same-host capacity verified on both Hubs." end

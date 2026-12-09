@@ -25,7 +25,7 @@ async function availableLocalPort() {
   return port;
 }
 
-async function peerTLS(source, address) {
+export async function peerTLS(source, address) {
   const command = `SELECT coalesce(json_agg(json_build_object('address',host(a.client_addr),'tls',s.ssl,'protocol',s.version)), '[]')
     FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid)
     WHERE a.datname=current_database() AND a.usename=current_user AND a.client_addr IS NOT NULL`;

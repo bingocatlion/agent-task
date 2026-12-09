@@ -15,13 +15,24 @@ esac
 for executable in go make initdb pg_ctl createdb psql pg_dump pg_restore openssl python3 jq node; do
   command -v "$executable" >/dev/null || { printf 'Missing dependency: %s\n' "$executable" >&2; exit 1; }
 done
+pg_as_postgres=false
+if [[ -n "${MANTIS_CAPACITY_DOCKER_PEER:-}" && $EUID == 0 ]]; then
+  pg_as_postgres=true
+fi
+run_pg() {
+  if [[ "$pg_as_postgres" == true ]]; then
+    runuser -u postgres -- "$@"
+  else
+    "$@"
+  fi
+}
 work=$(mktemp -d /tmp/mantis-pg-schema.XXXXXX)
 cleanup() {
   if [ -n "${scylla_fixture:-}" ]; then
     docker compose -p "$scylla_fixture" -f "$repository/mantis/deploy/scylladb/compose.yml" --profile dev down --volumes --timeout 5 >/dev/null 2>&1 || true
   fi
-  if pg_ctl -D "$work/data" status >/dev/null 2>&1; then
-    pg_ctl -D "$work/data" -m fast -w stop >/dev/null
+  if run_pg pg_ctl -D "$work/data" status >/dev/null 2>&1; then
+    run_pg pg_ctl -D "$work/data" -m fast -w stop >/dev/null
   fi
   rm -rf "$work"
 }
@@ -31,7 +42,9 @@ capacity_bind=${MANTIS_CAPACITY_POSTGRES_BIND:-}
 capacity_peer_ip=${MANTIS_CAPACITY_POSTGRES_PEER_IP:-}
 if [ -n "$capacity_bind$capacity_peer_ip" ]; then
   : "${MANTIS_CAPACITY_REPORT:?Direct LAN binding requires a capacity report}"
-  : "${MANTIS_CAPACITY_SSH_PEER:?Direct LAN binding requires an authorized SSH peer}"
+  if [[ -z "${MANTIS_CAPACITY_DOCKER_PEER:-}" ]]; then
+    : "${MANTIS_CAPACITY_SSH_PEER:?Direct LAN binding requires an authorized SSH peer}"
+  fi
   python3 - "$capacity_bind" "$capacity_peer_ip" <<'PY'
 import ipaddress
 import sys
@@ -60,7 +73,10 @@ CONF
 openssl req -config "$work/tls.conf" -x509 -newkey rsa:2048 -sha256 -nodes \
   -keyout "$work/server.key" -out "$work/server.crt" -days 1 >"$work/tls.log" 2>&1
 chmod 600 "$work/server.key"
-initdb -D "$work/data" -U mantis_fixture --encoding=UTF8 --no-locale --auth=trust >"$work/init.log"
+if [[ "$pg_as_postgres" == true ]]; then
+  chown postgres:postgres "$work" "$work/socket" "$work/server.key"
+fi
+run_pg initdb -D "$work/data" -U mantis_fixture --encoding=UTF8 --no-locale --auth=trust >"$work/init.log"
 if [ -n "$capacity_bind" ]; then
   printf '\nhostssl mantis_test_capacity mantis_runtime %s/32 scram-sha-256\n' "$capacity_peer_ip" >> "$work/data/pg_hba.conf"
 fi
@@ -73,7 +89,7 @@ ssl = on
 ssl_cert_file = '$work/server.crt'
 ssl_key_file = '$work/server.key'
 CONF
-pg_ctl -D "$work/data" -l "$work/postgres.log" -w start >/dev/null
+run_pg pg_ctl -D "$work/data" -l "$work/postgres.log" -w start >/dev/null
 
 url() {
   printf 'postgresql://mantis_fixture@127.0.0.1:%s/%s?sslmode=verify-full&sslrootcert=%s/server.crt&pool_max_conns=4' "$port" "$1" "$work"

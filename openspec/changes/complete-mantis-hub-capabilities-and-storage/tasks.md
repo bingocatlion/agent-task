@@ -595,6 +595,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - Ubuntu Docker 网桥直连 TLS 容量模拟通过，两个 Hub 的服务端 p95 为 87.4 / 89.0 ms。独立验证器核对完整写入、事件、双看板与网络命名空间。物理双机验收继续开放。见 [Docker 网桥直连容量模拟](acceptance.md#postgresql-docker-网桥直连容量模拟)。
   - Ubuntu 同机双 Hub 标准容量通过。服务端写入整体 p95 为 77.8 ms，双看板首屏为 134 / 126 ms。结果经同机门禁复核，物理双机容量仍待通过。见 [PostgreSQL Ubuntu 同机双 Hub 容量复验](acceptance.md#postgresql-ubuntu-同机双-hub-容量复验)。
   - 写入 100 ms 门槛按 Hub 服务端处理时长核对。同机 PostgreSQL 双 Hub 服务端 p95 为 47.6 ms，物理双机需复验。见 [服务端写入容量口径](acceptance.md#postgresql-服务端写入容量口径)。
   - 双机报告独立判定功能与容量。功能判定仍核对真实双机 TLS、全部写入和已提交事件、两端分页和搜索。链路异常单独记录，已有功能证据可继续使用。见 [双机功能和容量分开复核](acceptance.md#postgresql-双机功能与容量分开复核)。

@@ -1287,6 +1287,22 @@ bash e2e/mantis/postgres-schema.sh
 
 [OpenSpec PostgreSQL 迁移验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-初始化与启动审计)
 
+## PostgreSQL Docker 网桥容量模拟
+
+在可运行 Docker 的 Linux 主机上运行。需要现有 PostgreSQL 16 验收工具、带 Chromium 的 Playwright、已构建的 Hub Web 资源，以及本机已有的 `node:22-bookworm-slim` 镜像。若以 root 运行，脚本用 `postgres` 系统用户启动临时数据库。
+
+```sh
+MANTIS_CAPACITY_WEB_DIR="$WEB_DIR" \
+MANTIS_CAPACITY_REPORT="$REPORT_JSON" \
+bash e2e/mantis/postgres-docker-capacity.sh
+
+bash scripts/verify-mantis-postgres-capacity.sh --postgres-docker "$REPORT_JSON"
+```
+
+Hub A 和 PostgreSQL 运行于主机。Hub B 位于专用内部 Docker 网桥，从独立网络命名空间直连 PostgreSQL。数据库只为验收角色及容器地址开放 SCRAM over TLS。驱动校验证书，PostgreSQL 会话记录独立核对对端地址及 TLS 协议。浏览器通过临时证书访问 Hub B，容器无发布端口。
+
+负载和门槛沿用标准双 Hub 验收。退出时清理临时数据库、证书、容器与网桥。该报告标注同一物理主机，使用 `--postgres-docker` 校验。默认物理双机门禁要求独立的主机证据。
+
 ## PostgreSQL 跨主机容量复验
 
 2026-12-02（北京时间）。两台独立 Apple Silicon Mac 使用同一 Mantis Hub 二进制，SSH 目标文件校验 SHA-256。PostgreSQL 16.15 SQL 041 位于主机 A，两个 Hub 分别在 A 和 B 以低权限运行角色启动。B 通过 SSH 隧道或局域网直连数据库，`verify-full` 校验服务端证书。直连只对验收数据库、运行角色和授权主机地址开放 SCRAM 登录。数据库服务端核对 B 的实际 TLS 1.3 会话。

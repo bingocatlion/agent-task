@@ -92,7 +92,11 @@ JS
     MANTIS_CAPACITY_POSTGRES_SYNCHRONOUS_COMMIT="$durability" \
     node "$here/hub-capacity.mjs" "$binary" "${MANTIS_CAPACITY_WEB_DIR:-$here/../../mantis/web/dist}" "$MANTIS_CAPACITY_REPORT"
   if [ -n "${MANTIS_CAPACITY_DOCKER_PEER:-}" ]; then
-    bash "$here/../../scripts/verify-mantis-postgres-capacity.sh" --postgres-docker "$MANTIS_CAPACITY_REPORT"
+    capacity_flags=(--postgres-docker)
+    if [[ ${MANTIS_CAPACITY_DOCKER_DB_DELAY_MS:-0} =~ ^[1-9][0-9]*$ ]]; then
+      capacity_flags+=(--functional-only)
+    fi
+    bash "$here/../../scripts/verify-mantis-postgres-capacity.sh" "${capacity_flags[@]}" "$MANTIS_CAPACITY_REPORT"
   elif [ -n "$peer_dsn" ]; then
     bash "$here/../../scripts/verify-mantis-postgres-capacity.sh" "$MANTIS_CAPACITY_REPORT"
   else

@@ -1303,6 +1303,19 @@ Hub A 和 PostgreSQL 运行于主机。Hub B 位于专用内部 Docker 网桥，
 
 负载和门槛沿用标准双 Hub 验收。退出时清理临时数据库、证书、容器与网桥。该报告标注同一物理主机，使用 `--postgres-docker` 校验。默认物理双机门禁要求独立的主机证据。
 
+需要定位 Hub 到数据库的往返开销时，在 Linux 测试机上使用 `nsenter` 和支持 `netem` 的 `tc`。用 root 启动同一个 Docker 夹具，报告路径使用新的文件。
+
+```sh
+MANTIS_CAPACITY_DOCKER_DB_DELAY_MS=4 \
+MANTIS_CAPACITY_WEB_DIR="$WEB_DIR" \
+MANTIS_CAPACITY_REPORT="$DELAY_REPORT_JSON" \
+bash e2e/mantis/postgres-docker-capacity.sh
+
+bash scripts/verify-mantis-postgres-capacity.sh --postgres-docker --functional-only "$DELAY_REPORT_JSON"
+```
+
+夹具完成预置后，只延迟 Hub B 网络命名空间中发往 PostgreSQL 地址和端口的 TCP 出站包。HTTP 客户端路径沿用原路由。报告保存延迟设置、实际匹配的包数及全部服务端样本。该诊断只验证负载完整性、已提交事件和两个看板。常规容量门禁拒绝带注入标记的报告。
+
 ## PostgreSQL 跨主机容量复验
 
 2026-12-02（北京时间）。两台独立 Apple Silicon Mac 使用同一 Mantis Hub 二进制，SSH 目标文件校验 SHA-256。PostgreSQL 16.15 SQL 041 位于主机 A，两个 Hub 分别在 A 和 B 以低权限运行角色启动。B 通过 SSH 隧道或局域网直连数据库，`verify-full` 校验服务端证书。直连只对验收数据库、运行角色和授权主机地址开放 SCRAM 登录。数据库服务端核对 B 的实际 TLS 1.3 会话。

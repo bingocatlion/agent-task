@@ -23,6 +23,10 @@ if (sampleWaits) assert.ok(dsn, 'PostgreSQL wait sampling requires the PostgreSQ
 const schemaMode = process.env.MANTIS_POSTGRES_SCHEMA_MODE || 'auto';
 const sshPeer = process.env.MANTIS_CAPACITY_SSH_PEER;
 const dockerPeer = process.env.MANTIS_CAPACITY_DOCKER_PEER;
+const databaseDelaySetting = process.env.MANTIS_CAPACITY_DOCKER_DB_DELAY_MS ?? '0';
+const peerDatabaseDelay = Number(databaseDelaySetting);
+assert.ok(databaseDelaySetting === '0' || (dockerPeer && /^[1-9]\d{0,2}$/.test(databaseDelaySetting) &&
+  peerDatabaseDelay <= 100), 'Use an integer PostgreSQL Docker diagnostic delay from 1 to 100 ms');
 const directDSN = process.env.MANTIS_CAPACITY_PEER_DSN;
 assert.ok(!sshPeer || !dockerPeer, 'Select one distinct peer fixture');
 if (sshPeer || dockerPeer) assert.ok(dsn && schemaMode === 'audit', 'Networked capacity requires the PostgreSQL runtime-role fixture');
@@ -445,6 +449,7 @@ async function verifyHubCapacity() {
   assert.deepEqual(await call(b, '/storage/identity'), identity);
   assert.equal(identity.engine, engine);
   const tasks = await seed(a);
+  const readPeerDelay = peerDatabaseDelay ? await peerHub.shapeDatabase(peerDatabaseDelay) : undefined;
   const before = mongoFixture && readMongoWriteCounters();
   const measure = () => measureWrites([a, b], tasks);
   const { result: writes, waitSampling } = sampleWaits
@@ -453,6 +458,7 @@ async function verifyHubCapacity() {
   if (waitSampling) {
     await writeFile(reportPath + '.postgres-waits.json', JSON.stringify(waitSampling) + '\n', { mode: 0o600 });
   }
+  const peerDelayEvidence = await readPeerDelay?.();
   const counters = mongoFixture && Object.fromEntries(Object.entries(readMongoWriteCounters()).map(([key, value]) => {
     assert.ok(Number.isSafeInteger(value) && Number.isSafeInteger(before[key]) && value >= before[key], `Invalid MongoDB counter ${key}`);
     return [key, value - before[key]];
@@ -479,6 +485,7 @@ async function verifyHubCapacity() {
       nodes: [{ host_fingerprint: hostFingerprint, platform: platform(), architecture: arch() },
       { host_fingerprint: peerHub.host_fingerprint, platform: peerHub.platform, architecture: peerHub.architecture }] } : {}),
     ...(peerBoard ? { peer_board: peerBoard } : {}),
+    ...(peerDelayEvidence ? { diagnostic_postgres_peer_delay: peerDelayEvidence } : {}),
     ...(mongoFixture ? { storage_topology: mongoFixture.probe, mongodb_fault: mongoFixture.fault,
       mongodb_journal: mongoFixture.journal, mongodb_write_counters: counters } :
       dsn ? { database_tls: new URL(dsn).searchParams.get('sslmode'), database_role: new URL(dsn).username, database_schema_mode: schemaMode,
@@ -493,6 +500,7 @@ async function verifyHubCapacity() {
   console.log(JSON.stringify(report));
   assert.equal(writes.passed, writes.expected, 'Every Agent write must succeed');
   assert.deepEqual(statuses, { todo: taskCount - archivedTasks - reviewedTasks, doing: 0, review: reviewedTasks, done: archivedTasks, blocked: 0 });
+  if (peerDelayEvidence) return;
   const writeGate = writes.system;
   assert.ok(writeGate.p95_ms < ceilings.writeP95, `Agent writes must have p95 below ${ceilings.writeP95} ms`);
   assert.ok(board.p95_ms < ceilings.boardP95, 'Visible task board must have p95 below 500 ms');

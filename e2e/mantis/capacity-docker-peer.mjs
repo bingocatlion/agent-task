@@ -12,6 +12,21 @@ import { peerTLS } from './capacity-ssh-peer.mjs';
 const exec = promisify(execFile);
 const docker = (...args) => exec('docker', args, { timeout: 30_000 });
 
+async function delayDatabaseEgress(pid, endpoint, delayMs) {
+  const tc = (...args) => exec('nsenter', ['--target', String(pid), '--net', 'tc', ...args], { timeout: 5000 });
+  await tc('qdisc', 'replace', 'dev', 'eth0', 'root', 'handle', '1:', 'prio', 'bands', '3', 'priomap', ...Array(16).fill('0'));
+  await tc('qdisc', 'add', 'dev', 'eth0', 'parent', '1:3', 'handle', '30:', 'netem', 'delay', `${delayMs}ms`);
+  await tc('filter', 'add', 'dev', 'eth0', 'parent', '1:', 'protocol', 'ip', 'prio', '1', 'u32',
+    'match', 'ip', 'dst', `${endpoint.hostname}/32`, 'match', 'ip', 'protocol', '6', '0xff',
+    'match', 'ip', 'dport', endpoint.port, '0xffff', 'flowid', '1:3');
+  return async () => {
+    const queues = JSON.parse((await tc('-json', '-stats', 'qdisc', 'show', 'dev', 'eth0')).stdout);
+    const delayed = queues.find(queue => queue.kind === 'netem' && queue.handle === '30:');
+    assert.ok(Number.isSafeInteger(delayed?.packets) && delayed.packets > 0, 'No PostgreSQL packets traversed the test delay');
+    return { direction: 'peer-to-postgres', configured_delay_ms: delayMs, matched_packets: delayed.packets };
+  };
+}
+
 export async function startDockerCapacityPeer({ container, binary, web, dsn, directDSN, owner, binarySHA }) {
   assert.match(container, /^[a-f0-9]{64}$/, 'Use the isolated fixture container ID');
   const source = new URL(dsn);
@@ -81,7 +96,14 @@ exec ${dir}/mantis-hub serve -driver postgres -listen ${address}:0 -print-addres
     assert.equal(ip, address, diagnostic);
     assert.match(port, /^\d{1,5}$/);
     assert.ok(Number(port) > 0 && Number(port) <= 65535, diagnostic);
-    return { url: 'https://' + listen, close, databaseTLS: await peerTLS(source, address), placement: {
+    async function shapeDatabase(delayMs) {
+      assert.equal(instance.Config.Labels?.['mantis.fixture'], 'postgres-capacity');
+      const pid = instance.State.Pid;
+      assert.ok(Number.isSafeInteger(pid) && pid > 0);
+      assert.equal(await readlink(`/proc/${pid}/ns/net`), peerNamespace);
+      return delayDatabaseEgress(pid, target, delayMs);
+    }
+    return { url: 'https://' + listen, close, shapeDatabase, databaseTLS: await peerTLS(source, address), placement: {
       container_id: container, network_id: networkID, isolated_bridge: true,
       host_namespace: hostNamespace, peer_namespace: peerNamespace,
     } };

@@ -80,6 +80,11 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     (.docker_peer | .isolated_bridge == true and (.container_id | sha256) and (.network_id | sha256) and
       ([.host_namespace, .peer_namespace] | all(.[]; type == "string" and test("^net:\\[[0-9]+\\]$"))) and
       .host_namespace != .peer_namespace);
+  def docker_peer_delay:
+    .diagnostic_postgres_peer_delay |
+    .direction == "peer-to-postgres" and
+    (.configured_delay_ms | type == "number" and . == floor and . >= 1 and . <= 100) and
+    (.matched_packets | type == "number" and . == floor and . > 0);
 
   def mongo_failover:
     .topology == "mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss" and
@@ -129,14 +134,20 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     require(.thresholds_ms == {writeP95:100, boardP95:500}; "The fixture latency thresholds were changed"),
     require((.writes.p95_ms | duration) and (.writes.by_instance | all(.[]; .p95_ms | duration));
       "Combined and per-Hub write latency measurements are required"),
-    if $functional_only then empty else
+    if has("diagnostic_postgres_peer_delay") then
+      require($postgres_docker and $functional_only and docker_peer_delay;
+        "PostgreSQL peer delay is a Docker diagnostic and cannot satisfy the capacity gate")
+    else empty end,
+    if $functional_only and (has("diagnostic_postgres_peer_delay") | not) then empty else
       require(.writes.system | write_counts(1280) and (.by_instance | type == "array" and length == 2 and all(.[]; write_counts(640)));
         "Complete service-side write samples are required"),
       require(service_samples; "Raw service-side samples must match the reported p95 and workload"),
-      require(.writes.system | write_latency; "Combined service-side write p95 must be below 100 ms"),
-      require(.writes.system.by_instance | type == "array" and length == 2 and all(.[]; write_latency);
-        "Both Hub service-side write p95 values must be below 100 ms"),
-      require((.board | board_latency) and (.peer_board | board_latency); "Both board p95 values must be below 500 ms")
+      if $functional_only then empty else
+        require(.writes.system | write_latency; "Combined service-side write p95 must be below 100 ms"),
+        require(.writes.system.by_instance | type == "array" and length == 2 and all(.[]; write_latency);
+          "Both Hub service-side write p95 values must be below 100 ms"),
+        require((.board | board_latency) and (.peer_board | board_latency); "Both board p95 values must be below 500 ms")
+      end
     end
   ] | if length == 0 then
     if $engine == "mongodb" then

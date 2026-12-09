@@ -20,7 +20,7 @@ cleanup() {
   if [[ -n "$tls_dir" ]]; then rm -r -- "$tls_dir"; fi
 }
 trap cleanup EXIT
-container=$(docker run --detach --pull=never --network "$network" node:22-bookworm-slim sleep infinity)
+container=$(docker run --detach --pull=never --network "$network" --label mantis.fixture=postgres-capacity node:22-bookworm-slim sleep infinity)
 gateway=$(docker network inspect "$network" | jq -er '.[0].IPAM.Config[] | .Gateway | select(test("^[0-9.]+$"))')
 address=$(docker inspect "$container" | jq -er '.[0].NetworkSettings.Networks[] | .IPAddress | select(test("^[0-9.]+$"))')
 tls_dir=$(mktemp -d /tmp/mantis-pg-capacity-tls.XXXXXX)

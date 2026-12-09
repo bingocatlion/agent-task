@@ -415,12 +415,12 @@ class PostgresCapacityGateTests(unittest.TestCase):
             "peer_board": board([390, 450, 460, 440, 490]),
         }
 
-    def verify(self, *reports, functional_only=False, mongodb_local=False):
+    def verify(self, *reports, functional_only=False, mongodb_local=False, postgres_docker=False):
         script = SCRIPT.with_name("verify-mantis-postgres-capacity.sh")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "capacity.json"
             path.write_text("\n".join(map(json.dumps, reports)), encoding="utf-8")
-            args = ["--mongodb-local"] if mongodb_local else []
+            args = ["--mongodb-local"] if mongodb_local else ["--postgres-docker"] if postgres_docker else []
             if functional_only:
                 args.append("--functional-only")
             return subprocess.run(["bash", str(script), *args, str(path)], capture_output=True, text=True, timeout=10)
@@ -466,6 +466,34 @@ class PostgresCapacityGateTests(unittest.TestCase):
         report["writes"]["by_instance"][1]["p95_ms"] = 600
         result = self.verify(report)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_docker_database_delay_requires_real_samples_and_is_diagnostic_only(self):
+        report = self.capacity_report()
+        del report["nodes"]
+        report.update(
+            topology="two-hub-network-namespaces-one-host",
+            peer_database_route="direct-docker-bridge-tls",
+            docker_peer={"isolated_bridge": True, "container_id": "a" * 64, "network_id": "b" * 64,
+                         "host_namespace": "net:[1000]", "peer_namespace": "net:[2000]"},
+        )
+        unshaped = self.verify(report, postgres_docker=True)
+        self.assertEqual(unshaped.returncode, 0, unshaped.stderr)
+        report["diagnostic_postgres_peer_delay"] = {
+            "direction": "peer-to-postgres", "configured_delay_ms": 4, "matched_packets": 2048,
+        }
+        full_gate = self.verify(report, postgres_docker=True)
+        self.assertNotEqual(full_gate.returncode, 0)
+        self.assertIn("cannot satisfy the capacity gate", full_gate.stderr)
+        diagnostic = self.verify(report, postgres_docker=True, functional_only=True)
+        self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
+        self.assertNotEqual(self.verify(report, functional_only=True).returncode, 0)
+        report["diagnostic_postgres_peer_delay"]["matched_packets"] = 0
+        self.assertNotEqual(self.verify(report, postgres_docker=True, functional_only=True).returncode, 0)
+        report["diagnostic_postgres_peer_delay"]["matched_packets"] = 2048
+        report["writes"]["service_samples"].pop()
+        incomplete = self.verify(report, postgres_docker=True, functional_only=True)
+        self.assertNotEqual(incomplete.returncode, 0)
+        self.assertIn("Raw service-side samples", incomplete.stderr)
 
     def test_mongodb_local_capacity_requires_observed_failover_and_durability(self):
         report = self.capacity_report()

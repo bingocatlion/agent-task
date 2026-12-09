@@ -14,6 +14,13 @@ case "$mode" in
     fi
     native_pattern=${2:-$native_pattern}
     ;;
+  --recovery-contracts)
+    if [[ $# != 1 ]]; then
+      printf 'Usage: %s --recovery-contracts\n' "$0" >&2
+      exit 2
+    fi
+    native_pattern='^TestLiveScyllaTenant(PublishesTasksEventsAndReceiptAtOneHead|Reconciles(ClaimAfterLostCQLReply|TerminalRunnerResultAfterLostCQLReply|OutboxClaimAndReleaseAfterHeadAdvances|RunnerCommandsAfterHeadAdvances|PlanImportAfterHeadAdvances|ReapBatchAfterTakeover|RegistrationExpiryAfterAnotherSweep)|ReplaysOpenSpecAfterWriteFreeze)$'
+    ;;
   --cutover-receipts|--protection-receipts)
     if [[ $# != 1 ]]; then
       printf 'Usage: %s %s\n' "$0" "$mode" >&2
@@ -52,7 +59,7 @@ case "$mode" in
     test -f "$web_dir/index.html"
     : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
     ;;
-  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--cutover-receipts|--protection-receipts|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--cutover-receipts|--protection-receipts|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
 esac
 work=$(mktemp -d /tmp/mantis-scylla-atomicity.XXXXXX)
 work=$(cd "$work" && pwd -P)
@@ -87,7 +94,7 @@ case "$(docker info --format '{{.Architecture}}')" in
   x86_64|amd64) arch=amd64 ;;
   *) printf 'Unsupported Docker host architecture\n' >&2; exit 1 ;;
 esac
-if [[ -n "$mode" && "$mode" != --compare-native-hotspot && "$mode" != --native-contracts && "$mode" != --cutover-receipts && "$mode" != --protection-receipts ]]; then
+if [[ -n "$mode" && "$mode" != --compare-native-hotspot && "$mode" != --native-contracts && "$mode" != --recovery-contracts && "$mode" != --cutover-receipts && "$mode" != --protection-receipts ]]; then
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" build -o "$work/mantis-hub" ./cmd/mantis-hub
 else
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" test -c -tags=scylladb_integration \
@@ -278,6 +285,10 @@ run_native_contracts() {
     fi
     count=$((count + 1))
   done <<< "$listed"
+  if [[ "$mode" == --recovery-contracts ]] && ((count != 9)); then
+    printf 'Expected nine ScyllaDB recovery contracts, got %s\n' "$count" >&2
+    return 1
+  fi
   if ((count == 0)); then
     printf 'No ScyllaDB tenant contracts matched %s\n' "$native_pattern" >&2
     return 1
@@ -285,7 +296,7 @@ run_native_contracts() {
   printf 'ScyllaDB native tenant contracts passed: %s\n' "$count"
 }
 
-if [[ "$mode" == --native-contracts ]]; then
+if [[ "$mode" == --native-contracts || "$mode" == --recovery-contracts ]]; then
   run_native_contracts
   exit
 fi

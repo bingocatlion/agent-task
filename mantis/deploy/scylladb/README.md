@@ -326,3 +326,11 @@ MANTIS_SCYLLADB_TEST_LOOPBACK=1 go -C mantis test -tags=scylladb_integration \
 ```sh
 MANTIS_SCYLLADB_TEST_BOARD=only bash e2e/mantis/scylladb-team-atomicity.sh
 ```
+
+### 业务提交与恢复合同
+
+运行三成员 TLS/RF3 真库的九项业务提交与恢复合同，覆盖领单、Runner、出站队列、OpenSpec 和后台过期。每项都须实际通过。
+
+```sh
+bash e2e/mantis/scylladb-team-atomicity.sh --recovery-contracts
+```

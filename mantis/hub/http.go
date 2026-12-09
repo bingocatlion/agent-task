@@ -403,6 +403,8 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 					{"admission", sample.Admission}, {"pin", sample.Pin}, {"plan", sample.Plan},
 					{"stage", sample.Stage}, {"witness", sample.Witness}, {"head", sample.Head},
 					{"cleanup", sample.Cleanup}, {"other", sample.Other},
+					{"pin_initial_read", sample.PinInitialRead}, {"pin_register", sample.PinRegister}, {"pin_confirm", sample.PinConfirm},
+					{"pin_wait", sample.PinWait}, {"pin_other", sample.PinOther},
 				} {
 					w.Header().Add("Server-Timing", hubTiming("scylla_phase_"+phase.name, phase.duration))
 				}

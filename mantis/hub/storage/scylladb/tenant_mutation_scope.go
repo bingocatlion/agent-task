@@ -34,16 +34,19 @@ func (s *TenantStore) openRuntimeMutationSnapshot(ctx context.Context, tenant st
 	if backend, ok := s.db.(tenantHeadHintReader); ok && *replacing == (runtimeMutationPins{}) {
 		readHint = backend.readHeadHint
 	}
+	setTaskCreationPinPart(ctx, taskCreationPinInitialRead)
 	view, err := s.readSnapshot(ctx, tenant, readHint)
 	if err != nil {
 		return Snapshot{}, TenantPin{}, err
 	}
 	for range runtimeCASAttempts {
+		setTaskCreationPinPart(ctx, taskCreationPinRegister)
 		pins, err := s.acquireRuntimeMutationPins(ctx, view, *replacing)
 		if err != nil {
 			return Snapshot{}, TenantPin{}, err
 		}
 		*replacing = pins
+		setTaskCreationPinPart(ctx, taskCreationPinConfirm)
 		current, err := s.Read(ctx, tenant)
 		if err != nil {
 			return Snapshot{}, TenantPin{}, err
@@ -174,6 +177,7 @@ func (s Snapshot) awaitPriorTaskStage(ctx context.Context) error {
 	if !canReadHead || !canReadProtection {
 		return nil
 	}
+	setTaskCreationPinPart(ctx, taskCreationPinWait)
 	wait, cancel := context.WithTimeout(ctx, taskStageAdmissionLimit)
 	defer cancel()
 	poll := time.NewTicker(taskStageAdmissionPoll)

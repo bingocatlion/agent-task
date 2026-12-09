@@ -385,6 +385,15 @@ func TestScyllaGroupedTaskCreationRetainsStagedIDsAfterHeadLoss(t *testing.T) {
 		lateTiming.Queue <= initialTiming.Queue || lateTiming.Pin >= initialTiming.Pin {
 		t.Fatalf("late timing included work before admission: initial=%+v late=%+v", initialTiming, lateTiming)
 	}
+	for _, sample := range []TaskCreationTiming{initialTiming, lateTiming} {
+		if sum := sample.PinInitialRead + sample.PinRegister + sample.PinConfirm + sample.PinWait + sample.PinOther; sum != sample.Pin {
+			t.Fatalf("pin measurements do not account for the whole phase: %+v", sample)
+		}
+	}
+	if lateTiming.PinInitialRead >= initialTiming.PinInitialRead || lateTiming.PinRegister >= initialTiming.PinRegister ||
+		lateTiming.PinConfirm >= initialTiming.PinConfirm {
+		t.Fatalf("late timing included pin measurements from before admission: initial=%+v late=%+v", initialTiming, lateTiming)
+	}
 	if len(submitted) != 2 {
 		t.Fatalf("expected a conflicting proposal and one retry, got %d proposals", len(submitted))
 	}

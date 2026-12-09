@@ -36,7 +36,7 @@ verify_report() {
     mongodb-auth-quorum) engine=mongodb ;;
     mongodb-auth-quorum-ssh-2-hosts) engine=mongodb; mongo_hosts=2 ;;
     mongodb-auth-quorum-ssh-3-hosts) engine=mongodb; mongo_hosts=3 ;;
-    scylladb-team|scylladb-hotspot|scylladb-capacity|scylladb-tenant-heads) engine=scylladb ;;
+    scylladb-team|scylladb-hotspot|scylladb-capacity|scylladb-three-host-capacity|scylladb-tenant-heads) engine=scylladb ;;
   esac
   directory="$repo_root/mantis/hub/storage/$engine/migrations"
   extension=sql
@@ -64,6 +64,9 @@ verify_report() {
       topology=scylladb-single-node-two-process-one-host
       if [[ "$profile" != scylladb ]]; then
         topology=scylladb-three-rack-tls-rf3-two-process-one-host
+      fi
+      if [[ "$profile" == scylladb-three-host-capacity ]]; then
+        topology=scylladb-three-database-hosts-tls-rf3-two-hub-processes
       fi
       version_pattern='^2025\.1\.17(-[A-Za-z0-9.-]+)?$'
       extension=cql
@@ -130,9 +133,21 @@ verify_report() {
       .storage.engine_version as $reported_version |
       (.storage_topology |
         .engine == "scylladb" and .engine_version == $reported_version and
-        .write_data_center == "mantis_dc" and .development == false and
+        (.write_data_center | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_.-]*$")) and
+        ($profile == "scylladb-three-host-capacity" or .write_data_center == "mantis_dc") and
+        .development == false and
         .reported_members == 3 and .reported_racks == 3 and .replication_factor == 3 and
         .tls_verified == true and .schema_agreement == true and .keyspace_replication_verified == true);
+    def scylla_three_hosts:
+      .storage_topology.write_data_center as $dc |
+      .scylladb_placement |
+      .method == "ssh-linux-boot-and-nodetool" and .data_center == $dc and .hub_placement == "two-processes-one-host" and
+      (.members | type == "array" and length == 3 and
+        all(.[]; (.rack | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_.-]*$")) and
+          all(.node_fingerprint, .host_fingerprint; type == "string" and test("^[a-f0-9]{64}$"))) and
+        ([.[].rack] | unique | length) == 3 and
+        ([.[].node_fingerprint] | unique | length) == 3 and
+        ([.[].host_fingerprint] | unique | length) == 3);
     def scylla_latency_sample:
       .p95_ms | type == "number" and isfinite and . > 0;
     def scylla_sample_p95:
@@ -164,6 +179,7 @@ verify_report() {
         (.diagnostic_tenant_heads as $evidence |
           ($evidence.layout == "shared" and $evidence.project_visibility_by_hub == [[true, true], [true, true], [true, true], [true, true]]) or
           ($evidence.layout == "split" and $evidence.project_visibility_by_hub == [[true, false], [true, false], [false, true], [false, true]])));
+    ($profile == "scylladb-capacity" or $profile == "scylladb-three-host-capacity") as $scylla_capacity |
     length == 1 and (.[0] |
       (.schema == 1) and (.storage.engine == $engine) and (.topology == $topology) and
       (.fixture | type == "string" and test("^[a-f0-9]{12}$")) and
@@ -173,9 +189,10 @@ verify_report() {
       ($engine != "mongodb" or (mongo_failover and mongo_placement)) and
       (($profile != "mongodb-auth-quorum" and $mongo_hosts == 0) or mongo_auth_quorum) and
       (($engine != "scylladb" or $profile == "scylladb") or scylla_team) and
-      (($profile != "scylladb-hotspot" and $profile != "scylladb-capacity") or scylla_hotspot(2)) and
+      (if $profile == "scylladb-three-host-capacity" then scylla_three_hosts else has("scylladb_placement") | not end) and
+      (($profile != "scylladb-hotspot" and ($scylla_capacity | not)) or scylla_hotspot(2)) and
       ($profile != "scylladb-tenant-heads" or scylla_tenant_heads) and
-      ($profile != "scylladb-capacity" or (.write_capacity |
+      (($scylla_capacity | not) or (.write_capacity |
         (has("diagnostic_start_order") or has("diagnostic_project_split") or has("diagnostic_tenant_heads") | not) and
         .passed == true and (.system | .attempted == 80 and .acknowledged == 80 and
           scylla_latency_sample and .p95_ms < 100 and scylla_hub_totals(2) and all(.by_hub[]; .p95_ms < 100)) and

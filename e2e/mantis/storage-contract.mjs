@@ -21,6 +21,7 @@ let temporary;
 let binarySHA256;
 let storageIdentity;
 let storageTopology;
+let scyllaPlacement;
 let ciIdentity;
 let expectedEngine;
 let topology;
@@ -143,7 +144,7 @@ async function scyllaCoordinatorCounters(hosts) {
   assert.equal(new Set(hosts).size, hosts.length, 'ScyllaDB metric hosts must be distinct');
   assert.ok(hosts.every(isIPv4), 'ScyllaDB metric hosts must be fixture IP addresses');
   return Promise.all(hosts.map(async host => {
-    const response = await fetch(`http://${host}:9180/metrics`, { signal: AbortSignal.timeout(5000) });
+    const response = await fetch(`http://${host}:9180/metrics`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
     assert.equal(response.status, 200, 'Read the ScyllaDB coordinator metrics');
     const lines = (await response.text()).split('\n');
     return Object.fromEntries(Object.entries(scyllaCoordinatorMetrics).map(([key, metric]) => {
@@ -195,7 +196,7 @@ async function verifyScyllaWriterTakeover() {
   writerTakeover = { source_exit: 'SIGKILL', original_response_recovered: true, created_events: taskIDs.length };
 }
 
-async function measureScyllaHotspot() {
+async function measureScyllaHotspot(metricsHosts = process.env.MANTIS_SCYLLADB_METRICS_HOSTS?.split(',').filter(Boolean) ?? []) {
   const singleWriter = process.env.MANTIS_SCYLLADB_HTTP_SINGLE_WRITER === "1";
   const firstWriter = process.env.MANTIS_SCYLLADB_HTTP_FIRST_WRITER;
   const tenantLayout = process.env.MANTIS_SCYLLADB_HTTP_TENANT_LAYOUT || '';
@@ -239,7 +240,6 @@ async function measureScyllaHotspot() {
     const agent = await onHub(index % servingHubs.length)('/agents', { project, name: 'Capacity ' + index, scope: 'write' });
     workers.push({ project, token: agent.token, node });
   }
-  const metricsHosts = process.env.MANTIS_SCYLLADB_METRICS_HOSTS?.split(',').filter(Boolean) ?? [];
   const before = metricsHosts.length ? await scyllaCoordinatorCounters(metricsHosts) : null;
   const phases = ['admission', 'pin', 'plan', 'stage', 'witness', 'head', 'cleanup', 'other'];
   const pinParts = ['pin_initial_read', 'pin_register', 'pin_confirm', 'pin_wait', 'pin_other'];
@@ -419,6 +419,9 @@ try {
     ciIdentity = { source_sha, run_id };
   }
   const args = process.argv.slice(2);
+  const scyllaThreeHosts = args[0] === '--scylladb-three-hosts';
+  let inspectPlacement;
+  let initialPlacement;
   if (args[0] === '--endpoints') {
     assert.equal(args.length, 3, 'Supply two independent Hub endpoint URLs');
     endpoints = args.slice(1).map(raw => {
@@ -437,7 +440,7 @@ try {
     binarySHA256 = process.env.MANTIS_CONTRACT_BINARY_SHA256;
     assert.ok(binarySHA256 === undefined || /^[a-f0-9]{64}$/.test(binarySHA256), 'Invalid Hub binary SHA-256');
   } else {
-    const scyllaTeam = args[0] === '--scylladb-team';
+    const scyllaTeam = args[0] === '--scylladb-team' || scyllaThreeHosts;
     const onScylla = args[0] === '--scylladb' || scyllaTeam;
     assert.equal(args.length, onScylla ? 2 : 1, 'Supply a Hub binary or two URLs using --endpoints');
     const binary = resolve(args[onScylla ? 1 : 0]);
@@ -445,6 +448,7 @@ try {
     topology = 'sqlite-two-process-one-host';
     if (onScylla) {
       topology = scyllaTeam ? 'scylladb-three-rack-tls-rf3-two-process-one-host' : 'scylladb-single-node-two-process-one-host';
+      if (scyllaThreeHosts) topology = 'scylladb-three-database-hosts-tls-rf3-two-hub-processes';
     }
     binarySHA256 = createHash('sha256').update(await readFile(binary)).digest('hex');
     owner = randomBytes(32).toString('hex');
@@ -452,7 +456,18 @@ try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('MANTIS_')));
     env.MANTIS_OWNER_TOKEN = owner;
     if (onScylla) {
-      if (scyllaTeam) {
+      if (scyllaThreeHosts) {
+        assert.ok(process.env.MANTIS_SCYLLADB_DEV_MODE === '0' &&
+          (process.env.MANTIS_SCYLLADB_PORT ?? '9042') === '9042' &&
+          /^mantis_test_[a-z0-9_]+$/.test(process.env.MANTIS_SCYLLADB_KEYSPACE ?? '') &&
+          process.env.MANTIS_SCYLLADB_TLS_SERVER_NAME && process.env.MANTIS_SCYLLADB_CA_FILE,
+        'Set verified TLS on port 9042 and a pre-initialized mantis_test_* keyspace');
+        assert.ok(process.env.MANTIS_SCYLLADB_HOST_BINDINGS, 'Supply MANTIS_SCYLLADB_HOST_BINDINGS');
+        const bindings = JSON.parse(process.env.MANTIS_SCYLLADB_HOST_BINDINGS);
+        const { inspectScyllaHostPlacement } = await import('./scylladb-host-placement.mjs');
+        inspectPlacement = () => inspectScyllaHostPlacement(bindings, process.env.MANTIS_SCYLLADB_DATACENTER, fixture);
+        initialPlacement = await inspectPlacement();
+      } else if (scyllaTeam) {
         assert.ok(process.env.MANTIS_SCYLLADB_DEV_MODE === '0' && process.env.MANTIS_SCYLLADB_DATACENTER === 'mantis_dc' &&
           process.env.MANTIS_SCYLLADB_TLS_SERVER_NAME === 'mantis-scylla-fixture' &&
           process.env.MANTIS_SCYLLADB_CA_FILE === '/fixture/ca.crt' &&
@@ -467,22 +482,32 @@ try {
         const name = 'MANTIS_SCYLLADB_' + key;
         env[name] = process.env[name];
       }
+      if (scyllaThreeHosts) {
+        env.MANTIS_SCYLLADB_HOSTS = initialPlacement.addresses.join(',');
+        env.MANTIS_SCYLLADB_PORT = '9042';
+        env.MANTIS_SCYLLADB_SCHEMA_MODE = 'audit';
+        for (const name of ['MANTIS_SCYLLADB_USERNAME', 'MANTIS_SCYLLADB_PASSWORD']) {
+          if (process.env[name] !== undefined) env[name] = process.env[name];
+        }
+      }
       env.MANTIS_TENANT_ID = 'contract-' + fixture;
       env.MANTIS_CONTENT_KEY_FILE = join(temporary, 'content-keys.json');
       await writeFile(env.MANTIS_CONTENT_KEY_FILE, JSON.stringify({
         active: 'fixture', keys: { fixture: randomBytes(32).toString('base64') },
       }), { mode: 0o600, flag: 'wx' });
-      if (scyllaTeam && process.env.MANTIS_SCYLLADB_HTTP_HOTSPOT === '1') env.MANTIS_HUB_TASK_CREATE_AUTH_TIMING = '1';
+      if (scyllaThreeHosts || (scyllaTeam && process.env.MANTIS_SCYLLADB_HTTP_HOTSPOT === '1')) env.MANTIS_HUB_TASK_CREATE_AUTH_TIMING = '1';
       const storageArgs = ['-driver', 'scylladb'];
       const first = await startHub(binary, storageArgs, env);
       const second = await startHub(binary, storageArgs, { ...env, MANTIS_SCYLLADB_SCHEMA_MODE: 'audit' });
       endpoints = [first, second];
-      if (scyllaTeam) {
+      if (scyllaTeam && !scyllaThreeHosts) {
         startScyllaTenantPeers = layout => {
           const peerEnv = { ...env, MANTIS_SCYLLADB_SCHEMA_MODE: 'audit' };
           if (layout === 'split') peerEnv.MANTIS_TENANT_ID += '-second';
           return Promise.all([startHub(binary, storageArgs, peerEnv), startHub(binary, storageArgs, peerEnv)]);
         };
+      }
+      if (scyllaTeam) {
         const { stdout } = await execute(binary, ['db-probe', '-driver', 'scylladb'], { env, timeout: 15_000 });
         storageTopology = JSON.parse(stdout);
         assert.deepEqual(
@@ -932,7 +957,11 @@ try {
     assert.deepEqual(after, { items: [], next_cursor: second.next_cursor });
     assert.equal((await at(1)('/projects/' + project + '/tasks')).length, known.size);
   });
-  if (process.env.MANTIS_SCYLLADB_HTTP_HOTSPOT === '1') {
+  if (scyllaThreeHosts) {
+    await measureScyllaHotspot(initialPlacement.addresses);
+    assert.deepEqual(await inspectPlacement(), initialPlacement, 'ScyllaDB host placement changed during the capacity run');
+    scyllaPlacement = initialPlacement.evidence;
+  } else if (process.env.MANTIS_SCYLLADB_HTTP_HOTSPOT === '1') {
     assert.equal(topology, 'scylladb-three-rack-tls-rf3-two-process-one-host');
     await measureScyllaHotspot();
   }
@@ -963,7 +992,8 @@ try {
   if (passed !== expectedCaseCount || failed > 0) process.exitCode = 1;
   const report = JSON.stringify({
     schema: 1, fixture, topology, storage: storageIdentity, storage_topology: storageTopology,
-    binary_sha256: binarySHA256, ci: ciIdentity, passed, failed, skipped: 0, cases: results, write_capacity: writeCapacity, writer_takeover: writerTakeover,
+    binary_sha256: binarySHA256, ci: ciIdentity, passed, failed, skipped: 0, cases: results,
+    write_capacity: writeCapacity, writer_takeover: writerTakeover, scylladb_placement: scyllaPlacement,
   }, null, 2);
   console.log(report);
   if (process.env.MANTIS_CONTRACT_REPORT) {

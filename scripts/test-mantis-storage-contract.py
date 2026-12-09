@@ -130,10 +130,8 @@ class StorageContractGateTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("Missing storage contract report for scylladb-team", result.stderr)
 
-    def test_scylladb_capacity_requires_both_hubs_and_durable_replay(self):
-        path = self.reports["scylladb-team"]
-        report = json.loads(path.read_text(encoding="utf-8"))
-        original_capacity = {
+    def scylladb_capacity_sample(self):
+        capacity = {
             "agents": 20, "hub_processes": 2, "expected": 80, "attempted": 80,
             "acknowledged": 80, "committed": 80, "replayed": 80,
             "p95_ms": 97.4, "gate_ms": 100, "faults": {}, "passed": True,
@@ -143,12 +141,18 @@ class StorageContractGateTests(unittest.TestCase):
             ],
             "coordinator_cas": {"observed_nodes": 3, "operations": 270, "reads": 90, "writes": 180},
         }
-        original_capacity["system"] = {**{key: original_capacity[key] for key in ("attempted", "acknowledged", "by_hub")}, "p95_ms": 98.1}
-        original_capacity["service_samples"] = [
+        capacity["system"] = {**{key: capacity[key] for key in ("attempted", "acknowledged", "by_hub")}, "p95_ms": 98.1}
+        capacity["service_samples"] = [
             {"hub": row["hub"], "duration_ms": row["p95_ms"]}
-            for row in original_capacity["system"]["by_hub"]
+            for row in capacity["system"]["by_hub"]
             for _ in range(40)
         ]
+        return capacity
+
+    def test_scylladb_capacity_requires_both_hubs_and_durable_replay(self):
+        path = self.reports["scylladb-team"]
+        report = json.loads(path.read_text(encoding="utf-8"))
+        original_capacity = self.scylladb_capacity_sample()
         for label, update, accepted in [
             ("both pass", {}, True),
             ("missing hotspot", None, False),
@@ -179,6 +183,43 @@ class StorageContractGateTests(unittest.TestCase):
                 self.assertEqual(hotspot.returncode == 0, label in {"both pass", "slow peer", "slow aggregate", "missing raw service samples", "wrong sample count per Hub", "wrong raw p95", "missing system timer", "slow system", "staggered writer start", "split project workload"}, hotspot.stderr)
                 # Basic correctness evidence remains independent of the capacity verdict.
                 self.assertEqual(self.verify("scylladb-team", path).returncode, 0)
+
+    def test_scylladb_three_host_capacity_checks_observed_placement_and_service_samples(self):
+        path = self.reports["scylladb-team"]
+        original = json.loads(path.read_text(encoding="utf-8"))
+        capacity = self.scylladb_capacity_sample()
+        same_host = {**original, "write_capacity": capacity}
+        members = [
+            {"rack": f"rack-{member}", "node_fingerprint": str(member) * 64, "host_fingerprint": str(member + 3) * 64}
+            for member in range(1, 4)
+        ]
+        placement = {
+            "method": "ssh-linux-boot-and-nodetool", "data_center": "mantis_dc",
+            "hub_placement": "two-processes-one-host", "members": members,
+        }
+        three_hosts = {
+            **same_host, "topology": "scylladb-three-database-hosts-tls-rf3-two-hub-processes",
+            "scylladb_placement": placement,
+        }
+        for label, version, accepted in [
+            ("valid", three_hosts, True),
+            ("same host", same_host, False),
+            ("relabelled same host", {**three_hosts, "scylladb_placement": None}, False),
+            ("wrong data center", {**three_hosts, "scylladb_placement": {**placement, "data_center": "other"}}, False),
+            ("shared Linux boot", {**three_hosts, "scylladb_placement": {
+                **placement, "members": [members[0], members[1], {**members[2], "host_fingerprint": members[0]["host_fingerprint"]}],
+            }}, False),
+            ("duplicate member", {**three_hosts, "scylladb_placement": {
+                **placement, "members": [members[0], members[1], {**members[2], "node_fingerprint": members[0]["node_fingerprint"]}],
+            }}, False),
+            ("missing timings", {**three_hosts, "write_capacity": {**capacity, "service_samples": []}}, False),
+        ]:
+            with self.subTest(label=label):
+                path.write_text(json.dumps(version), encoding="utf-8")
+                result = self.verify("scylladb-three-host-capacity", path)
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+        path.write_text(json.dumps(three_hosts), encoding="utf-8")
+        self.assertNotEqual(self.verify("scylladb-capacity", path).returncode, 0)
 
     def test_scylladb_tenant_heads_requires_four_writers_and_observed_isolation(self):
         path = self.reports["scylladb-team"]

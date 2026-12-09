@@ -342,3 +342,28 @@ bash e2e/mantis/scylladb-team-atomicity.sh --recovery-contracts
 ```
 
 资源对照可设置 `MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS` 与 `MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB`。默认每节点为 1 个分片、1280 MiB。8 核、32 GB 的专用 Linux 测试机可先用默认配置跑基线，再以每节点 2 个分片、4096 MiB 跑同一构建和负载。报告记录请求的节点配置。两轮仍是单主机三成员，容量门禁继续使用各 Hub 的服务端 p95。
+
+### 三台数据库主机的容量验收
+
+在隔离的三个 Linux 数据库节点上使用同一数据中心、三个机架、TLS 和 RF3。预先用 `init` 初始化独立的 `mantis_test_*` keyspace。压测从测试机运行同一 Hub 二进制的两个本地进程。沿用本页配置的 TLS 名称和 CA 文件，访问节点私网地址的 CQL 9042 与指标 9180。
+
+为每台数据库主机配置可用的 SSH 别名和已知主机密钥。SSH 使用非交互认证。账户需要能读 Linux 启动标识、运行 `ip -o -4 addr show scope global` 和 `nodetool status`。每个数据库地址需要出现在对应主机的接口上。可以用 `MANTIS_SCYLLADB_SSH_CONFIG` 指定本次验收的 OpenSSH 配置文件。
+
+```sh
+export MANTIS_SCYLLADB_DEV_MODE=0
+export MANTIS_SCYLLADB_PORT=9042
+export MANTIS_SCYLLADB_DATACENTER=mantis_dc
+export MANTIS_SCYLLADB_KEYSPACE=mantis_test_capacity
+export MANTIS_SCYLLADB_HOST_BINDINGS='[
+  {"ssh":"scylla-a","address":"10.0.0.11"},
+  {"ssh":"scylla-b","address":"10.0.0.12"},
+  {"ssh":"scylla-c","address":"10.0.0.13"}
+]'
+MANTIS_CONTRACT_REPORT=./scylladb-three-host-capacity.json \
+  node e2e/mantis/storage-contract.mjs --scylladb-three-hosts /path/to/mantis-hub
+bash scripts/verify-mantis-storage-contract.sh scylladb-three-host-capacity ./scylladb-three-host-capacity.json
+```
+
+压测前后都核对三个不同的 Linux 启动标识、节点和机架。三个 SSH 观察点须一致确认节点可用。报告只保留脱敏指纹，不含地址、SSH 别名和访问凭据。两个 Hub 各确认 40 笔，80 笔均须持久化与原回执重放。整体和各 Hub 的服务端写入 p95 均须小于 100 ms。客户端到 Hub 的往返单独记录。
+
+该报告验证三个独立启动的 Linux 内核和正常容量。如果目标是三台物理服务器，按部署清单确认物理故障域，并执行对应的停机恢复测试。

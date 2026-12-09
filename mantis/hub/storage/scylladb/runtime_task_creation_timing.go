@@ -39,10 +39,23 @@ type taskCreationBatchClock struct {
 	attempts      int
 }
 
+// TaskCreationTiming measures elapsed worker time, including repeated phases.
+type TaskCreationTiming struct {
+	Queue, Publication, Started                                time.Duration
+	Attempts                                                   int
+	Admission, Pin, Plan, Stage, Witness, Head, Cleanup, Other time.Duration
+}
+
 // WithTaskCreationTiming reports queue and publication durations for a diagnostic request.
-func WithTaskCreationTiming(ctx context.Context, report func(queue, publication, started time.Duration, attempts int)) context.Context {
+func WithTaskCreationTiming(ctx context.Context, report func(TaskCreationTiming)) context.Context {
 	return context.WithValue(ctx, taskCreationProfileKey{}, func(profile taskCreationProfile) {
-		report(profile.queue, profile.total-profile.queue, profile.started, profile.attempts)
+		report(TaskCreationTiming{
+			Queue: profile.queue, Publication: profile.total - profile.queue, Started: profile.started, Attempts: profile.attempts,
+			Admission: profile.stages[taskCreationAdmission], Pin: profile.stages[taskCreationPin],
+			Plan: profile.stages[taskCreationPlan], Stage: profile.stages[taskCreationStage],
+			Witness: profile.stages[taskCreationWitness], Head: profile.stages[taskCreationHead],
+			Cleanup: profile.stages[taskCreationCleanup], Other: profile.stages[taskCreationOther],
+		})
 	})
 }
 

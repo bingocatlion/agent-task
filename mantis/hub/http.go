@@ -26,7 +26,7 @@ type actorContext struct{}
 type taskCreationTimingContext struct{}
 type taskCreationTimingRequest struct {
 	started      time.Time
-	samples      <-chan taskCreationTiming
+	samples      <-chan scylladb.TaskCreationTiming
 	mongoBackoff *mongoWriteBackoff
 }
 type mongoWriteBackoff struct {
@@ -34,10 +34,6 @@ type mongoWriteBackoff struct {
 	retries  int
 }
 
-type taskCreationTiming struct {
-	queue, publication, started time.Duration
-	attempts                    int
-}
 type empty struct{}
 
 type httpAPI struct {
@@ -121,9 +117,9 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 		if measureAuth && channel == accessREST && r.Method == http.MethodPost && r.URL.Path == APIPrefix+"/tasks/create-batch" {
 			w.Header().Set("Server-Timing", hubTiming("hub_auth", time.Since(authStarted)))
 			// The publication worker may report after the request is canceled.
-			samples := make(chan taskCreationTiming, 1)
-			ctx = scylladb.WithTaskCreationTiming(ctx, func(queue, publication, started time.Duration, attempts int) {
-				samples <- taskCreationTiming{queue, publication, started, attempts}
+			samples := make(chan scylladb.TaskCreationTiming, 1)
+			ctx = scylladb.WithTaskCreationTiming(ctx, func(sample scylladb.TaskCreationTiming) {
+				samples <- sample
 			})
 			ctx = context.WithValue(ctx, taskCreationTimingContext{}, taskCreationTimingRequest{started: start, samples: samples})
 		}
@@ -368,9 +364,19 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 			}
 			select {
 			case sample := <-timing.samples:
-				w.Header().Add("Server-Timing", hubTiming("scylla_queue", sample.queue))
-				w.Header().Add("Server-Timing", hubTiming("scylla_publication", sample.publication))
-				w.Header().Add("Server-Timing", hubTiming("scylla_batch_start", sample.started)+";desc="+strconv.Itoa(sample.attempts))
+				w.Header().Add("Server-Timing", hubTiming("scylla_queue", sample.Queue))
+				w.Header().Add("Server-Timing", hubTiming("scylla_publication", sample.Publication))
+				w.Header().Add("Server-Timing", hubTiming("scylla_batch_start", sample.Started)+";desc="+strconv.Itoa(sample.Attempts))
+				for _, phase := range []struct {
+					name     string
+					duration time.Duration
+				}{
+					{"admission", sample.Admission}, {"pin", sample.Pin}, {"plan", sample.Plan},
+					{"stage", sample.Stage}, {"witness", sample.Witness}, {"head", sample.Head},
+					{"cleanup", sample.Cleanup}, {"other", sample.Other},
+				} {
+					w.Header().Add("Server-Timing", hubTiming("scylla_phase_"+phase.name, phase.duration))
+				}
 			default:
 			}
 		}

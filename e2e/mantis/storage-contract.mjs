@@ -205,6 +205,7 @@ async function measureScyllaHotspot() {
   }
   const metricsHosts = process.env.MANTIS_SCYLLADB_METRICS_HOSTS?.split(',').filter(Boolean) ?? [];
   const before = metricsHosts.length ? await scyllaCoordinatorCounters(metricsHosts) : null;
+  const phases = ['admission', 'pin', 'plan', 'stage', 'witness', 'head', 'cleanup', 'other'];
   const samples = [];
   await Promise.all(tokens.map(async (token, index) => {
     const node = writerHubs[index % writerHubs.length];
@@ -212,7 +213,7 @@ async function measureScyllaHotspot() {
       const ref = `worker-${index}-${round}`;
       const input = { project, request_id: ref, tasks: [{ ref, title: ref }] };
       const begin = performance.now();
-      let id, fault, auth, queue, publication, batchStart, pinAttempts, system;
+      let id, fault, auth, queue, publication, batchStart, pinAttempts, system, phaseDurations;
       try {
         const response = await request(endpoints[node], path, token, input);
         {
@@ -222,6 +223,7 @@ async function measureScyllaHotspot() {
           system = duration('hub_system');
           queue = duration('scylla_queue');
           publication = duration('scylla_publication');
+          phaseDurations = phases.map(phase => duration('scylla_phase_' + phase));
           const batch = entries.find(entry => entry.startsWith('scylla_batch_start;'))?.match(/^scylla_batch_start;dur=(\d+(?:\.\d+)?);desc=(\d+)$/);
           batchStart = Number(batch?.[1]);
           pinAttempts = Number(batch?.[2]);
@@ -232,7 +234,7 @@ async function measureScyllaHotspot() {
       } catch (error) {
         fault = error.name;
       }
-      samples.push({ index, node, input, id, fault, auth, queue, publication, batchStart, pinAttempts, system, elapsed: performance.now() - begin });
+      samples.push({ index, node, input, id, fault, auth, queue, publication, batchStart, pinAttempts, system, phaseDurations, elapsed: performance.now() - begin });
     }
   }));
   const afterWrites = before ? await scyllaCoordinatorCounters(metricsHosts) : null;
@@ -263,13 +265,24 @@ async function measureScyllaHotspot() {
       const tail = rows.slice(0, Math.ceil(rows.length * 0.1));
       const mean = values => Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2));
       const batches = [...new Map(rows.map(row => [row.batchStart, row])).values()];
+      // A comparison baseline may predate the per-phase timing headers.
+      const hasPhaseTiming = batches.some(({ phaseDurations }) => phaseDurations.some(Number.isFinite));
+      assert.ok(!hasPhaseTiming || batches.every(({ phaseDurations, publication }) =>
+        phaseDurations.every(value => Number.isFinite(value) && value >= 0) &&
+        Math.abs(phaseDurations.reduce((sum, value) => sum + value, 0) - publication) <= 0.005),
+      'ScyllaDB phase durations do not reconcile with publication time');
+      const retried = batches.filter(batch => batch.pinAttempts > 1);
+      const phaseMeans = cohort => cohort.length ? Object.fromEntries(phases.map((phase, index) =>
+        [phase, mean(cohort.map(batch => batch.phaseDurations[index]))])) : null;
       const precedingWork = (row, predicate) => batches
         .filter(batch => batch.batchStart < row.batchStart && predicate(batch))
         .reduce((total, batch) => total + Math.max(0, Math.min(row.batchStart, batch.batchStart + batch.publication) -
           Math.max(row.batchStart - row.queue, batch.batchStart)), 0);
       return { hub, samples: rows.length, tail_samples: tail.length,
         sampled_batches: batches.length,
-        multiple_pin_batches: batches.filter(batch => batch.pinAttempts > 1).length,
+        multiple_pin_batches: retried.length,
+        ...(hasPhaseTiming ? { batch_mean_phase_ms: phaseMeans(batches),
+          retried_batch_mean_phase_ms: phaseMeans(retried) } : {}),
         tail_mean_preceding_publication_ms: mean(tail.map(row => precedingWork(row, () => true))),
         tail_mean_preceding_multi_pin_publication_ms: mean(tail.map(row => precedingWork(row, batch => batch.pinAttempts > 1))),
         tail_mean_auth_ms: mean(tail.map(row => row.auth)),

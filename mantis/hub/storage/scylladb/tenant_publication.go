@@ -103,22 +103,35 @@ func (s *TenantStore) prepareTenantPublication(ctx context.Context, pin TenantPi
 		return nil
 	}
 	witness := TenantPublication{Pin: pin, Before: commitPosition(before), After: commitPosition(after)}
-	_, err := changeRuntimeMutationProtection(ctx, s, pin.Tenant, func(state *tenantProtectionState) (struct{}, bool, error) {
+	observation, _ := ctx.Value(competingPublicationKey{}).(*bool)
+	competing, err := changeRuntimeMutationProtection(ctx, s, pin.Tenant, func(state *tenantProtectionState) (bool, bool, error) {
 		if state.Pins[pin.ID] != pin {
-			return struct{}{}, false, ErrTenantPinChanged
+			return false, false, ErrTenantPinChanged
+		}
+		peer := false
+		if observation != nil {
+			for id, other := range state.Pins {
+				if id != pin.ID && other.isStage() {
+					peer = true
+					break
+				}
+			}
 		}
 		if previous, exists := state.Publications[pin.ID]; exists {
 			if previous != witness {
-				return struct{}{}, false, ErrNodeIntegrity
+				return false, false, ErrNodeIntegrity
 			}
-			return struct{}{}, false, nil
+			return peer, false, nil
 		}
 		if state.Publications == nil {
 			state.Publications = make(map[string]TenantPublication)
 		}
 		state.Publications[pin.ID] = witness
-		return struct{}{}, true, nil
+		return peer, true, nil
 	})
+	if err == nil && observation != nil {
+		*observation = competing
+	}
 	if errors.Is(err, ErrCommitUnknown) {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaseClockMargin)
 		defer cancel()

@@ -32,14 +32,18 @@ case "$mode" in
       native_pattern='^TestLiveScyllaTenantReconcilesCutoverProtectionReplies$'
     fi
     ;;
-  --compare-writers)
+  --compare-writers|--compare-writer-order)
     if [[ $# != 2 || ! -d "$2" ]]; then
-      printf 'Usage: %s --compare-writers REPORT_DIRECTORY\n' "$0" >&2
+      printf 'Usage: %s %s REPORT_DIRECTORY\n' "$0" "$mode" >&2
       exit 2
     fi
     command -v jq >/dev/null
     report_dir=$(cd "$2" && pwd -P)
-    compare_order=(dual-a single-a single-b dual-b)
+    if [[ "$mode" == --compare-writers ]]; then
+      compare_order=(dual-a single-a single-b dual-b)
+    else
+      compare_order=(hub-0-a hub-1-a hub-1-b hub-0-b)
+    fi
     for trial in "${compare_order[@]}"; do
       if [[ -e "$report_dir/$trial.json" || -L "$report_dir/$trial.json" ]]; then
         printf 'Report already exists: %s\n' "$report_dir/$trial.json" >&2
@@ -74,7 +78,7 @@ case "$mode" in
     test -f "$web_dir/index.html"
     : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
     ;;
-  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--cutover-receipts|--protection-receipts|--browser-board|--compare-writers REPORT_DIRECTORY|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--cutover-receipts|--protection-receipts|--browser-board|--compare-writers REPORT_DIRECTORY|--compare-writer-order REPORT_DIRECTORY|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
 esac
 node_shards=${MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS:-1}
 node_memory_mib=${MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB:-1280}
@@ -201,6 +205,7 @@ run_storage_contract() {
     -e GITHUB_ACTIONS -e GITHUB_SHA -e GITHUB_RUN_ID \
     "${team_env[@]}" -e MANTIS_SCYLLADB_KEYSPACE="$keyspace" \
     -e MANTIS_SCYLLADB_HTTP_HOTSPOT="$hotspot" -e MANTIS_SCYLLADB_HTTP_SINGLE_WRITER -e MANTIS_SCYLLADB_HTTP_WRITER_TAKEOVER \
+    -e MANTIS_SCYLLADB_HTTP_FIRST_WRITER \
     -e MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS="$node_shards" -e MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB="$node_memory_mib" \
     -e MANTIS_SCYLLADB_METRICS_HOSTS="$metric_hosts" \
     node:22-bookworm-slim node /fixture/storage-contract.mjs --scylladb-team /fixture/mantis-hub \
@@ -248,6 +253,25 @@ if [[ "$mode" == --compare-writers ]]; then
     ' "$report" >/dev/null
   done
   exit 0
+fi
+
+if [[ "$mode" == --compare-writer-order ]]; then
+  sequence=0
+  for trial in "${compare_order[@]}"; do
+    sequence=$((sequence + 1))
+    report="$report_dir/$trial.json"
+    first=0
+    if [[ "$trial" == hub-1-* ]]; then first=1; fi
+    result=0
+    MANTIS_SCYLLADB_HTTP_FIRST_WRITER="$first" run_storage_contract \
+      "$work/mantis-hub" "mantis_test_team_$(( $$ * 10 + sequence ))" "$report" 1 || result=$?
+    if ((result > 1)); then exit "$result"; fi
+    bash "$root/scripts/verify-mantis-storage-contract.sh" scylladb-hotspot "$report"
+    jq -e --argjson first "$first" '
+      .write_capacity.diagnostic_start_order == {first_hub: $first, lead_ms: 20}
+    ' "$report" >/dev/null
+  done
+  exit
 fi
 
 if [[ "$mode" == --compare-hotspot ]]; then

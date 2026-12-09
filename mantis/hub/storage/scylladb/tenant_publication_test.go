@@ -539,3 +539,31 @@ func TestScyllaStageRecoveryCannotAbortAfterPreparationWins(t *testing.T) {
 		t.Fatalf("legacy stage could be retired without proof: %v", err)
 	}
 }
+
+func TestScyllaPublicationObservesACompetingStage(t *testing.T) {
+	for _, scenario := range []struct {
+		name string
+		peer bool
+	}{{"one writer", false}, {"two writers", true}} {
+		t.Run(scenario.name, func(t *testing.T) {
+			store := &TenantStore{db: newProtectionTestBackend()}
+			var competing bool
+			ctx := context.WithValue(t.Context(), competingPublicationKey{}, &competing)
+			if scenario.peer {
+				if _, err := store.holdTenantWrite(ctx, "team"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			view, err := store.Read(ctx, "team")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := view.Apply(ctx, []Mutation{{Key: "task", Value: []byte("created")}}); err != nil {
+				t.Fatal(err)
+			}
+			if competing != scenario.peer {
+				t.Fatalf("competing stage observed = %t, want %t", competing, scenario.peer)
+			}
+		})
+	}
+}

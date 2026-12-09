@@ -20,6 +20,7 @@ const (
 	maxGroupedTaskCommands = 4
 	maxGroupedTaskDrafts   = 64
 	taskCreationGatherTime = time.Millisecond
+	taskCreationPeerWindow = 20 * time.Millisecond
 	taskCreationTimeout    = 15 * time.Second
 	// Bound speculative planning I/O when a batch contains many dependencies.
 	taskCreationPrefetchKeyLimit = 64
@@ -148,8 +149,18 @@ func (s *TenantStore) drainTaskCreations(tenant string) {
 		if len(calls) == 0 {
 			return
 		}
-		s.publishTaskCreations(tenant, calls)
+		if s.publishTaskCreations(tenant, calls) && s.taskCreations.hasPending(tenant) {
+			// The preceding publish observed another active stage. Give that
+			// writer a chance to prepare on the new head before racing again.
+			time.Sleep(taskCreationPeerWindow)
+		}
 	}
+}
+
+func (q *taskCreationQueue) hasPending(tenant string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.pending[tenant]) > 0
 }
 
 func (q *taskCreationQueue) take(tenant string) []*queuedTaskCreation {
@@ -191,16 +202,21 @@ type taskCreationContext struct {
 
 func (ctx taskCreationContext) Value(key any) any { return ctx.values.Value(key) }
 
-func (s *TenantStore) publishTaskCreations(tenant string, calls []*queuedTaskCreation) {
+type competingPublicationKey struct{}
+
+func (s *TenantStore) publishTaskCreations(tenant string, calls []*queuedTaskCreation) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), taskCreationTimeout)
 	defer cancel()
 	ctx, clock := startTaskCreationBatchClock(ctx, calls)
+	var competing bool
+	ctx = context.WithValue(ctx, competingPublicationKey{}, &competing)
 
 	var attempts, results []taskCreationOutcome
 	var err error
 	for range runtimeCASAttempts {
 		attempts = nil
 		results, err = runRuntimeMutationWithStage(ctx, s, tenant, true, func(tx *runtimeMutation) ([]taskCreationOutcome, error) {
+			competing = false
 			var err error
 			attempts, err = planTaskCreations(ctx, tx, calls)
 			return attempts, err
@@ -243,6 +259,7 @@ func (s *TenantStore) publishTaskCreations(tenant string, calls []*queuedTaskCre
 		}
 		call.done <- taskCreationOutcome{receiptKey: prior.receiptKey, err: err}
 	}
+	return err == nil && competing
 }
 
 func planTaskCreations(ctx context.Context, tx *runtimeMutation, calls []*queuedTaskCreation) ([]taskCreationOutcome, error) {

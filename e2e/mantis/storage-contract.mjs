@@ -193,6 +193,10 @@ async function verifyScyllaWriterTakeover() {
 async function measureScyllaHotspot() {
   const singleWriter = process.env.MANTIS_SCYLLADB_HTTP_SINGLE_WRITER === "1";
   const writerHubs = singleWriter ? [0] : endpoints.map((_, hub) => hub);
+  const firstWriter = process.env.MANTIS_SCYLLADB_HTTP_FIRST_WRITER;
+  assert.ok(firstWriter === undefined || (!singleWriter && /^[01]$/.test(firstWriter)),
+    'Writer start-order diagnostics require two Hubs');
+  const writerLeadMs = 20;
   const agents = 20;
   const writes = 4;
   const project = 'contract-' + fixture + '-write-capacity';
@@ -209,6 +213,7 @@ async function measureScyllaHotspot() {
   const samples = [];
   await Promise.all(tokens.map(async (token, index) => {
     const node = writerHubs[index % writerHubs.length];
+    if (firstWriter !== undefined && node !== Number(firstWriter)) await delay(writerLeadMs);
     for (let round = 0; round < writes; round++) {
       const ref = `worker-${index}-${round}`;
       const input = { project, request_id: ref, tasks: [{ ref, title: ref }] };
@@ -252,6 +257,7 @@ async function measureScyllaHotspot() {
     agents, hub_processes: endpoints.length, expected: agents * writes, ...writeLatency(samples),
     by_hub: byHub, gate_ms: 100,
     ...(singleWriter ? { diagnostic_single_writer: true } : {}),
+    ...(firstWriter === undefined ? {} : { diagnostic_start_order: { first_hub: Number(firstWriter), lead_ms: writerLeadMs } }),
     faults: Object.fromEntries(counts), committed: 0, replayed: 0, passed: false,
   };
   {
@@ -327,7 +333,7 @@ async function measureScyllaHotspot() {
   assert.deepEqual(after, { items: [], next_cursor: events.next_cursor }, 'receipt replay advanced the project cursor');
   const withinGate = sample => sample.acknowledged === sample.attempted &&
     sample.p95_ms !== null && sample.p95_ms < writeCapacity.gate_ms;
-  writeCapacity.passed = !singleWriter && writeCapacity.attempted === writeCapacity.expected && Boolean(writeCapacity.system) &&
+  writeCapacity.passed = !singleWriter && firstWriter === undefined && writeCapacity.attempted === writeCapacity.expected && Boolean(writeCapacity.system) &&
     withinGate(writeCapacity.system) && writeCapacity.system.by_hub.every(withinGate) && writeCapacity.committed === writeCapacity.expected && writeCapacity.replayed === writeCapacity.expected &&
     writeCapacity.coordinator_cas?.observed_nodes === 3;
   if (!writeCapacity.passed) process.exitCode = 1;

@@ -380,12 +380,14 @@ class PostgresCapacityGateTests(unittest.TestCase):
             "peer_board": board([390, 450, 460, 440, 490]),
         }
 
-    def verify(self, *reports, functional_only=False):
+    def verify(self, *reports, functional_only=False, mongodb_local=False):
         script = SCRIPT.with_name("verify-mantis-postgres-capacity.sh")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "capacity.json"
             path.write_text("\n".join(map(json.dumps, reports)), encoding="utf-8")
-            args = ["--functional-only"] if functional_only else []
+            args = ["--mongodb-local"] if mongodb_local else []
+            if functional_only:
+                args.append("--functional-only")
             return subprocess.run(["bash", str(script), *args, str(path)], capture_output=True, text=True, timeout=10)
 
     def test_direct_capacity_checks_per_hub_and_committed_events(self):
@@ -427,6 +429,30 @@ class PostgresCapacityGateTests(unittest.TestCase):
         report["writes"]["by_instance"][1]["p95_ms"] = 600
         result = self.verify(report)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_mongodb_local_capacity_requires_observed_failover_and_durability(self):
+        report = self.capacity_report()
+        report.update(
+            engine="mongodb",
+            engine_version="8.0.32",
+            schema_version=len(list(HUB.glob(MIGRATIONS["mongodb"]))),
+            topology="mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss",
+            storage_topology={"engine": "mongodb", "tls_verified": True, "snapshot_read": True,
+                              "reported_data_members": 3, "reported_arbiters": 0, "max_wire_version": 25},
+            mongodb_fault={"stopped_primary": 0, "replacement_primary": 2, "termination": "SIGKILL"},
+            mongodb_journal={
+                "before_primary_loss": {"member_intervals_ms": [5, 5, 5], "majority_journal_default": True},
+                "after_election": {"member_intervals_ms": [None, 5, 5], "majority_journal_default": True},
+            },
+        )
+        result = self.verify(report, mongodb_local=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.verify(report).returncode, 0)
+        report["mongodb_journal"]["after_election"]["member_intervals_ms"][1] = 100
+        self.assertNotEqual(self.verify(report, mongodb_local=True).returncode, 0)
+        report["mongodb_journal"]["after_election"]["member_intervals_ms"][1] = 5
+        report["mongodb_journal"]["after_election"]["majority_journal_default"] = False
+        self.assertNotEqual(self.verify(report, mongodb_local=True, functional_only=True).returncode, 0)
 
     def test_direct_capacity_preserves_the_board_threshold(self):
         report = self.capacity_report()

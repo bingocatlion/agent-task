@@ -184,3 +184,10 @@ bash scripts/verify-mantis-storage-contract.sh mongodb-auth-quorum-ssh-3-hosts /
 校验器检查成员与 Hub 放置、主机指纹、主节点切换和多数派恢复结果。GitHub 托管 CI 继续使用同机认证与多数派报告。
 
 Hub 接受 URI 中小于 10 秒的正数 `serverSelectionTimeoutMS`。默认值和上限均为 10 秒。共享事务用同一个截止时间控制执行与提交，回滚和会话清理另有短时预算。请求在提交前因 MongoDB 不可用而失败时，可用同一请求 ID 在恢复后重试。收到 `COMMIT_UNKNOWN` 时，用原 ID 和参数取回已提交回执或在原操作未提交时重新执行。 [MongoDB Go 驱动超时](https://www.mongodb.com/docs/drivers/go/current/context/)
+
+可独立复核已保存的同机切主容量报告。容量模式从逐笔服务端样本复算 p95，功能模式也接受只含汇总的历史报告。
+
+```sh
+bash scripts/verify-mantis-postgres-capacity.sh --mongodb-local /tmp/mantis-mongodb-capacity.json
+bash scripts/verify-mantis-postgres-capacity.sh --mongodb-local --functional-only /tmp/mantis-mongodb-capacity.json
+```

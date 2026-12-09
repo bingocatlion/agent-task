@@ -193,7 +193,7 @@ async function measureWrites(roots, tasks) {
       tail_mean_retries: mean(tail.map(row => row.retries)) }];
   }));
   return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
-    ...(dsn ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system }) =>
+    ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system }) =>
       ({ instance, command, duration_ms: system })) } : {}), ...(mongoBackoff ? { mongo_backoff: mongoBackoff } : {}),
     expected: activeAgents * iterations, elapsed_ms, failures: measurements.filter(item => !item.ok) };
 }

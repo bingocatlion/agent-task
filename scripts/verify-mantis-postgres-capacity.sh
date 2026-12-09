@@ -3,24 +3,32 @@
 set -euo pipefail
 shopt -s nullglob
 
+engine=postgres
+if [[ "${1:-}" == --mongodb-local ]]; then
+  engine=mongodb
+  shift
+fi
 functional_only=false
 if [[ "${1:-}" == --functional-only ]]; then
   functional_only=true
   shift
 fi
 if [[ "$#" != 1 || "$1" == --* ]]; then
-  printf 'Usage: %s [--functional-only] REPORT.json\n' "$0" >&2
+  printf 'Usage: %s [--mongodb-local] [--functional-only] REPORT.json\n' "$0" >&2
   exit 2
 fi
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 migrations=("$repo_root"/mantis/hub/storage/postgres/migrations/[0-9][0-9][0-9]_*.sql)
+if [[ "$engine" == mongodb ]]; then
+  migrations=("$repo_root"/mantis/hub/storage/mongodb/migrations/[0-9][0-9][0-9]_*.json)
+fi
 if [[ ${#migrations[@]} == 0 ]]; then
-  printf 'PostgreSQL capacity validation requires the migration catalog\n' >&2
+  printf 'Capacity validation requires the migration catalog\n' >&2
   exit 2
 fi
 
-jq -ers --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" '
+jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" '
   def require($valid; $message): if $valid then empty else $message end;
   def sha256: type == "string" and test("^[a-f0-9]{64}$");
   def duration: type == "number" and isfinite and . > 0;
@@ -59,17 +67,36 @@ jq -ers --argjson schema "${#migrations[@]}" --argjson functional_only "$functio
     (.peer_database_tls_evidence | .tls == true and
       (.protocols | type == "array" and length > 0 and all(.[]; . == "TLSv1.2" or . == "TLSv1.3")));
 
+  def mongo_failover:
+    .topology == "mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss" and
+    (.storage_topology | .engine == "mongodb" and .tls_verified == true and .snapshot_read == true and
+      .reported_data_members == 3 and .reported_arbiters == 0 and .max_wire_version == 25) and
+    (.mongodb_fault | .stopped_primary as $old | .replacement_primary as $new |
+      .termination == "SIGKILL" and $old != $new and
+      ([0, 1, 2] | index($old) != null and index($new) != null)) and
+    (.mongodb_fault.stopped_primary as $old | .mongodb_journal |
+      .before_primary_loss.majority_journal_default == true and .after_election.majority_journal_default == true and
+      (.before_primary_loss.member_intervals_ms as $before | .after_election.member_intervals_ms as $after |
+        ($before | type == "array" and length == 3 and all(.[]; type == "number" and . >= 1 and . <= 500 and floor == .)) and
+        ($after | type == "array" and length == 3) and
+        all(range(0; 3); . as $i | $after[$i] == (if $i == $old then null else $before[$i] end))));
+
   if length != 1 or (.[0] | type) != "object" then
-    "Expected one PostgreSQL capacity report\n" | halt_error(1)
+    "Expected one capacity report\n" | halt_error(1)
   else .[0] | [
-    require(.engine == "postgres" and
-      (.engine_version | type == "string" and test("^16\\.[0-9]+( \\([^()\\r\\n]+\\))?$")) and
-      .schema_version == $schema and (.binary_sha256 | sha256);
-      "PostgreSQL version, migration level or build digest does not match the fixture"),
-    require(direct_hosts; "Distinct Hub hosts and direct LAN TLS evidence are required"),
-    require(.database_role == "mantis_runtime" and .database_tls == "verify-full" and
-      .database_schema_mode == "audit" and .database_synchronous_commit == "on";
-      "Database role, TLS verification, schema audit or synchronous commit evidence is missing"),
+    require(.engine == $engine and .schema_version == $schema and (.binary_sha256 | sha256);
+      "Storage engine, migration level or build digest does not match the fixture"),
+    if $engine == "mongodb" then
+      require(.engine_version == "8.0.32" and mongo_failover;
+        "MongoDB three-member TLS failover and majority journal evidence is required")
+    else
+      require((.engine_version | type == "string" and test("^16\\.[0-9]+( \\([^()\\r\\n]+\\))?$"));
+        "PostgreSQL fixture requires version 16"),
+      require(direct_hosts; "Distinct Hub hosts and direct LAN TLS evidence are required"),
+      require(.database_role == "mantis_runtime" and .database_tls == "verify-full" and
+        .database_schema_mode == "audit" and .database_synchronous_commit == "on";
+        "Database role, TLS verification, schema audit or synchronous commit evidence is missing")
+    end,
     require(.fixture | .tasks == 10000 and .agents == 20 and .operations_per_agent == 64 and
       .statuses == {todo:1680, doing:0, review:320, done:8000, blocked:0};
       "The standard 20-Agent and 10,000-task fixture did not finish"),
@@ -93,10 +120,13 @@ jq -ers --argjson schema "${#migrations[@]}" --argjson functional_only "$functio
       require((.board | board_latency) and (.peer_board | board_latency); "Both board p95 values must be below 500 ms")
     end
   ] | if length == 0 then
-    if $functional_only then
+    if $engine == "mongodb" then
+      if $functional_only then "MongoDB local failover writes, events and boards verified."
+      else "MongoDB local failover capacity verified on both Hubs." end
+    elif $functional_only then
       "PostgreSQL direct-LAN writes, events and boards verified on both Hubs. Capacity verdict requires the default mode."
     else "PostgreSQL direct-LAN capacity verified on both Hubs" end
   else
-    map("PostgreSQL capacity: " + .) | join("\n") + "\n" | halt_error(1)
+    map($engine + " capacity: " + .) | join("\n") + "\n" | halt_error(1)
   end end
 ' "$1"

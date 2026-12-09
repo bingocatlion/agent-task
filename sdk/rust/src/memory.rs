@@ -1,5 +1,6 @@
 use super::{Error, HubClient, Memory, SaveMemory};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,7 +54,88 @@ pub struct MemoryDeletion {
     pub deleted_at: String,
 }
 
+#[derive(Clone, Copy, Serialize)]
+pub struct MemoryFileSync<'a> {
+    pub project: &'a str,
+    pub machine: &'a str,
+    pub logical_path: &'a str,
+    pub content: &'a str,
+    pub expected_version: u32,
+    pub request_id: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryFileSyncReceiptQuery {
+    pub project: String,
+    pub request_id: String,
+    pub input_sha256: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct MemoryFileHead {
+    pub version: u32,
+    pub digest: Option<String>,
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryFileSyncState {
+    Applied,
+    Unchanged,
+    Conflict,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct MemoryFileSyncResult {
+    pub state: MemoryFileSyncState,
+    pub head: MemoryFileHead,
+    pub conflict_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+pub struct MemoryFileSyncReceipt {
+    pub result: Option<MemoryFileSyncResult>,
+}
+
+impl MemoryFileSync<'_> {
+    /// Prepares the content-free coordinates of this exact request for later receipt lookup.
+    pub fn receipt_query(&self) -> Result<MemoryFileSyncReceiptQuery, Error> {
+        // Match the field order above and Go encoding/json's default HTML escaping.
+        let json = serde_json::to_string(self)
+            .map_err(|_| Error::Configuration("could not encode memory file synchronization"))?
+            .replace('<', "\\u003c")
+            .replace('>', "\\u003e")
+            .replace('&', "\\u0026")
+            .replace('\u{2028}', "\\u2028")
+            .replace('\u{2029}', "\\u2029");
+        Ok(MemoryFileSyncReceiptQuery {
+            project: self.project.to_owned(),
+            request_id: self.request_id.to_owned(),
+            input_sha256: format!("{:x}", Sha256::digest(json.as_bytes())),
+        })
+    }
+}
+
 impl HubClient {
+    /// Synchronizes one Owner workspace file against the originally observed version.
+    pub async fn sync_memory_file(
+        &self,
+        input: &MemoryFileSync<'_>,
+    ) -> Result<MemoryFileSyncResult, Error> {
+        self.post(&["memory", "files", "sync"], input).await
+    }
+
+    /// Reads the original workspace synchronization result without resending file contents.
+    pub async fn memory_file_sync_receipt(
+        &self,
+        query: &MemoryFileSyncReceiptQuery,
+    ) -> Result<MemoryFileSyncReceipt, Error> {
+        self.post(&["memory", "files", "sync", "receipt"], query)
+            .await
+    }
+
     /// Saves a revision with a stable ID. Reuse the original input to recover a lost reply.
     pub async fn save_memory_with_request_id(
         &self,
@@ -124,6 +206,25 @@ mod tests {
             .unwrap();
         assert_eq!(saved.version, 1);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn workspace_receipt_digest_matches_hub_canonical_json() {
+        let input = MemoryFileSync {
+            project: "demo",
+            machine: "shared",
+            logical_path: "AGENTS.md",
+            content: "修复 <script> & 👋\u{2028}line\u{2029}next\r\n\"",
+            expected_version: 0,
+            request_id: "sync-edge",
+        };
+        let query = input.receipt_query().unwrap();
+        assert_eq!(query.project, "demo");
+        assert_eq!(query.request_id, "sync-edge");
+        assert_eq!(
+            query.input_sha256,
+            "678b6d4d3374baef979c3999515434d4a71e4679ce1348004d1372aa4cf29184"
+        );
     }
 
     fn task_memory() -> MemoryKey<'static> {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createMantisClient, MantisSdkError } from "../dist/index.js";
+import { createMantisClient, MantisSdkError, memoryFileSyncReceiptQuery } from "../dist/index.js";
 
 test("sends the same independent request ID when replaying a Runner cancellation", async () => {
   const requests = [];
@@ -506,4 +506,66 @@ test("presence updates reuse the original request ID and return the receipt", as
     },
   });
   assert.deepEqual((await hub.reportPresence(input)).presence_receipt, receipt);
+});
+
+
+test("workspace sync receipt lookup sends only the original receipt coordinates", async () => {
+  const input = { request_id: "sync-edge", project: "demo", machine: "shared", logical_path: "AGENTS.md",
+    content: "修复 <script> & 👋\u2028line\u2029next\r\n\"", expected_version: 0 };
+  const query = await memoryFileSyncReceiptQuery(input);
+  assert.deepEqual(query, { project: "demo", request_id: "sync-edge",
+    input_sha256: "678b6d4d3374baef979c3999515434d4a71e4679ce1348004d1372aa4cf29184" });
+  const paths = [];
+  const original = { state: "applied", head: { version: 1, digest: "1".repeat(64) } };
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      paths.push(new URL(url).pathname);
+      assert.equal(options.method, "POST");
+      const payload = JSON.parse(options.body);
+      if (url.endsWith("/receipt")) {
+        assert.deepEqual(payload, query);
+        return Response.json({ result: original });
+      }
+      assert.deepEqual(payload, input);
+      return Response.json(original);
+    },
+  });
+  assert.deepEqual(await hub.syncMemoryFile(input), original);
+  assert.deepEqual(await hub.memoryFileSyncReceipt(query), { result: original });
+  assert.deepEqual(paths, ["/api/hub/v1/memory/files/sync", "/api/hub/v1/memory/files/sync/receipt"]);
+});
+
+test("TypeScript SDK reads the original workspace sync receipt after losing the committed reply", {
+  skip: !process.env.MANTIS_WIRE_HUB_URL,
+}, async () => {
+  const baseUrl = process.env.MANTIS_WIRE_HUB_URL;
+  const credentials = { mode: "bearer", getToken: () => process.env.MANTIS_WIRE_OWNER_TOKEN };
+  const project = "typescript-workspace-receipt";
+  const owner = createMantisClient({ baseUrl, credentials }).hub;
+  await owner.createProject({ id: project, deps_unblock_on: "done" }, "typescript-workspace-project");
+
+  const input = { project, machine: "shared", logical_path: "AGENTS.md",
+    content: "修复 <script> & 👋\u2028line\u2029next\r\n\"", expected_version: 0, request_id: "lost-workspace" };
+  const query = await memoryFileSyncReceiptQuery(input);
+  assert.deepEqual(await owner.memoryFileSyncReceipt(query), {});
+
+  let committed;
+  const interrupted = createMantisClient({ baseUrl, credentials, fetch: async (url, options) => {
+    const result = await fetch(url, options);
+    assert.equal(result.status, 200);
+    committed = await result.json();
+    throw new TypeError("fixture lost the committed workspace response");
+  } }).hub;
+  await assert.rejects(interrupted.syncMemoryFile(input), error =>
+    error instanceof MantisSdkError && error.kind === "network");
+  assert.equal(committed.head.version, 1);
+  const newer = await owner.syncMemoryFile({ ...input, content: "Later workspace contents",
+    expected_version: 1, request_id: "later-workspace" });
+  assert.equal(newer.head.version, 2);
+  const prior = (await owner.events(project, 0)).next_cursor;
+  assert.deepEqual(await owner.memoryFileSyncReceipt(query), { result: committed });
+  await assert.rejects(owner.memoryFileSyncReceipt({ ...query, input_sha256: "3".repeat(64) }),
+    error => error instanceof MantisSdkError && error.status === 409 && error.code === "CONFLICT");
+  assert.deepEqual(await owner.events(project, prior), { items: [], next_cursor: prior });
 });

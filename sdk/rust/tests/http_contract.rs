@@ -3,7 +3,9 @@ use mantis_sdk::credentials::{
     ResourceCredentialDraft,
 };
 use mantis_sdk::documents::{DocumentRef, DocumentScope, DocumentWrite};
-use mantis_sdk::memory::{MemoryDelete, MemoryKey, MemoryRef, MemoryScope};
+use mantis_sdk::memory::{
+    MemoryDelete, MemoryFileSync, MemoryFileSyncState, MemoryKey, MemoryRef, MemoryScope,
+};
 use mantis_sdk::platform::{DispatchRequest, PlatformClient};
 use mantis_sdk::project_rules::{
     LegacyRuleBinding, LegacyRuleWrite, RuleDraftBlock, RuleDraftEdit, RuleSetCreation,
@@ -544,4 +546,61 @@ async fn rust_client_matches_the_live_mantis_http_contract() {
     })
     .await
     .expect("the real Runner did not settle the SDK dispatch");
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated live Hub"]
+async fn rust_workspace_sync_receipt_returns_original_head() {
+    let base = setting("MANTIS_WIRE_HUB_URL");
+    let project = "rust-workspace-receipt";
+    let owner = HubClient::new(&base, setting("MANTIS_WIRE_OWNER_TOKEN")).unwrap();
+    owner
+        .create_project(project, "done", Some("rust-workspace-project"))
+        .await
+        .unwrap();
+    let input = MemoryFileSync {
+        project,
+        machine: "shared",
+        logical_path: "AGENTS.md",
+        content: "修复 <script> & 👋\u{2028}line\u{2029}next\r\n\"",
+        expected_version: 0,
+        request_id: "rust-first-workspace",
+    };
+    let query = input.receipt_query().unwrap();
+    assert!(
+        owner
+            .memory_file_sync_receipt(&query)
+            .await
+            .unwrap()
+            .result
+            .is_none()
+    );
+    let first = owner.sync_memory_file(&input).await.unwrap();
+    assert_eq!(first.state, MemoryFileSyncState::Applied);
+    assert_eq!(first.head.version, 1);
+    let next = owner
+        .sync_memory_file(&MemoryFileSync {
+            content: "Later workspace contents",
+            expected_version: 1,
+            request_id: "rust-later-workspace",
+            ..input
+        })
+        .await
+        .unwrap();
+    assert_eq!(next.head.version, 2);
+    let before = owner.events(project, 0).await.unwrap().next_cursor;
+    assert_eq!(
+        owner.memory_file_sync_receipt(&query).await.unwrap().result,
+        Some(first)
+    );
+    let mut changed = query;
+    changed.input_sha256 = "3".repeat(64);
+    fault(
+        owner.memory_file_sync_receipt(&changed).await.unwrap_err(),
+        409,
+        "CONFLICT",
+    );
+    let after = owner.events(project, before).await.unwrap();
+    assert!(after.items.is_empty());
+    assert_eq!(after.next_cursor, before);
 }

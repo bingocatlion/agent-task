@@ -35,6 +35,8 @@ Use `prepare_task_resume_with_request_id` to recover an interrupted ticket issua
 
 The `memory` module provides typed coordinates for a project, task, or Agent memory. Pass a `MemoryRef` with `version: Some(n)` when a token grants only revision `n`. Use `save_memory` to append a revision. For `delete_memory`, persist the request ID and the expected version, then replay the same request if the receipt is lost. Include the active lease fields for task-scoped deletion when the Agent performs it.
 
+For workspace files, compute `upload.receipt_query()?` from the original `MemoryFileSync` before calling `hub.sync_memory_file(&upload)`. Persist the returned query coordinates. If the reply is lost, use `hub.memory_file_sync_receipt(&saved_query)` with the current project Owner credential. The lookup can return the first committed result after the file changes and sends only the project, request ID, and input digest. Keep the upload pending when `result` is `None`.
+
 `PlatformClient` uses separate execution credentials and a configured project. Use `dispatch` with a persisted key and frozen inputs. If the reply is lost, `lookup_dispatch` reconciles the same key in that project. `get_run` checks the run's project, and `artifact` opens a download only for an artifact listed on that checked run. The host service owns local project authorization, operation persistence and the formal test verdict.
 
 The `hub_probe` example reads `MANTIS_URL`, `MANTIS_TOKEN` and `MANTIS_PROJECT` from the environment and verifies identity, tasks, plan and event access against a running Hub.

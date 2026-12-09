@@ -79,6 +79,8 @@ const note = await sdk.hub.memory({ ...ref, version: 2 });
 
 `putMemory` 使用 `expected_version` 追加修订。调用 `deleteMemory` 时传入当前版本和由应用保存的 `request_id`，可使用相同请求重放删除回执。任务范围的写入和删除需提供当前租约参数。精确版本 Token 的读取请求需要明确传入 `version`。
 
+Owner 同步工作区文件前，使用 `memoryFileSyncReceiptQuery(upload)` 计算回执坐标，并持久化返回的 `project`、`request_id` 和 `input_sha256`。随后调用 `sdk.hub.syncMemoryFile(upload)`。应答丢失后，用当前项目的 Owner 凭证调用 `sdk.hub.memoryFileSyncReceipt(savedQuery)`，即使原文件已经修改或删除，也能查询原结果。返回 `{}` 时仍需保留待确认状态；摘要与原输入不符时返回 `409 CONFLICT`。摘要计算需要支持 Web Crypto 的运行环境，例如 HTTPS 页面或支持该接口的 Node.js。
+
 ## 运行事件
 
 ```ts

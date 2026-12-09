@@ -1064,6 +1064,10 @@ async function verifyWorkspaceWriteback(a, b, project, worker, reviewer) {
     assert.equal(reimported[0].status, 'done');
     assert.equal(reimported[1].dependencies[0].satisfied, true);
 
+    const beforeAlternate = await request(a, `/projects/${project}/snapshot`);
+    const alternate = command('link-repo', b, '-remote', 'https://fixture.invalid/example/alternate.git');
+    const newEvents = await request(a, `/projects/${project}/events?after=${beforeAlternate.event_cursor}`);
+    assert.deepEqual(newEvents.items.map(event => event.kind), ['repository_linked']);
     const beforeRejected = await request(a, `/projects/${project}/snapshot`);
     assert.throws(() => command('import', a, '-change', change, '-file', file, '-repository', binding.id), /dependencies changed/i);
     await writeFile(file, expected.replace('Leave this task unchanged', 'Replace checklist content'));
@@ -1071,7 +1075,6 @@ async function verifyWorkspaceWriteback(a, b, project, worker, reviewer) {
     await writeFile(file, expected.replace('- [ ] 1.2 Leave this task unchanged', '- [ ] 1.3 Staged but rolled back'));
     assert.throws(() => importChecklist(a), /omitted existing tasks/i);
     await writeFile(file, expected);
-    const alternate = command('link-repo', b, '-remote', 'https://fixture.invalid/example/alternate.git');
     const wrongBinding = { project, change, repository_id: alternate.id, source_sha256: digest(expected),
       entries: [{ key: '1.1', title, fingerprint: digest(section + '\x00' + title), done: true }] };
     assert.equal((await request(a, '/openspec/import', wrongBinding, owner, 409)).code, 'CONFLICT');

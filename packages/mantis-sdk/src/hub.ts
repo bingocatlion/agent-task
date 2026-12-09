@@ -367,6 +367,45 @@ export interface HubMemoryDeletion extends HubMemoryKey {
   deleted_through_version: number;
   deleted_at: string;
 }
+export interface HubMemoryFileSync {
+  project: string;
+  machine: string;
+  logical_path: string;
+  content: string;
+  expected_version: number;
+  request_id: string;
+}
+export interface HubMemoryFileSyncReceiptQuery {
+  project: string;
+  request_id: string;
+  input_sha256: string;
+}
+export interface HubMemoryFileSyncResult {
+  state: "applied" | "unchanged" | "conflict";
+  head: { version: number; digest?: string; deleted?: boolean };
+  conflict_id?: string;
+}
+export interface HubMemoryFileSyncReceipt {
+  result?: HubMemoryFileSyncResult;
+}
+
+/** Prepare the original request's content-free receipt coordinates before upload. */
+export async function memoryFileSyncReceiptQuery(input: HubMemoryFileSync): Promise<HubMemoryFileSyncReceiptQuery> {
+  const { project, machine, logical_path, content, expected_version, request_id } = input;
+  if (!Number.isSafeInteger(expected_version) || expected_version < 0) {
+    throw new TypeError("Memory file synchronization requires a non-negative, safe integer version");
+  }
+  if ([project, machine, logical_path, content, request_id].some(value => /[\uD800-\uDFFF]/u.test(value))) {
+    throw new TypeError("Memory file synchronization requires valid Unicode");
+  }
+  // The Hub hashes the request serialized by Go's encoding/json, including its default HTML escaping.
+  const json = JSON.stringify({ project, machine, logical_path, content, expected_version, request_id })
+    .replace(/[<>&\u2028\u2029]/gu, value => "\\u" + value.charCodeAt(0).toString(16).padStart(4, "0"));
+  const bytes = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(json));
+  const input_sha256 = Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, "0")).join("");
+  return { project, request_id, input_sha256 };
+}
+
 export type HubRuleTarget = "codex" | "claude" | "cursor";
 export interface HubEffectiveRules {
   filename: string;
@@ -749,6 +788,10 @@ export function createHubApi(http: HttpClient) {
       http.json<HubDispatchReceipt>(`${api}/dispatches/reconcile`, { method: "POST", json: {
         project, request_id: requestId, action, control_request_id: controlRequestId,
       } }),
+    syncMemoryFile: (input: HubMemoryFileSync, options?: CallOptions) =>
+      http.json<HubMemoryFileSyncResult>(`${api}/memory/files/sync`, { ...options, method: "POST", json: input }),
+    memoryFileSyncReceipt: (input: HubMemoryFileSyncReceiptQuery, options?: CallOptions) =>
+      http.json<HubMemoryFileSyncReceipt>(`${api}/memory/files/sync/receipt`, { ...options, method: "POST", json: input }),
     memory: (reference: HubMemoryRef, options?: CallOptions) =>
       http.json<HubMemory>(`${api}/memory/get`, { ...options, method: "POST", json: reference }),
     putMemory: (input: HubMemoryWrite, options?: CallOptions) =>

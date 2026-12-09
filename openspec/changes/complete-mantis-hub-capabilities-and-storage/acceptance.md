@@ -10911,3 +10911,13 @@ Ubuntu ECS 使用同机双 Hub Docker 网桥、PostgreSQL 16.16 TLS、SQL 058、
 已发布二进制的两轮共观察到 4,511 次锁等待，其中 4,510 次在项目写锁语句上。分段构建的两轮观察到的 2,355 和 2,174 次锁等待均在项目写锁语句上。这些是会话采样次数。加延迟轮的 18 个采样点中，阻塞方属于 Hub B，最后执行指定领单业务语句，事务仍打开并等待客户端下一条命令。分段证据支持优先缩短项目写锁持有期间的跨进程往返。提交后的任务详情仅占尾部的一小部分。
 
 分段构建无注入时整体写入 p95 为 98.8 ms，双 Hub 为 100.1 和 97.6 ms。独立验证器按逐 Hub 门槛拒绝。加延迟轮整体为 119.8 ms。两轮通过功能和计时校验。真库定向竞态在首笔领单停在回执插入时，确认另一 Hub 在项目写锁上等待超过 55 ms，最终读取同一租约。数据库中只有一条领单事件和一份回执。报告验证器 24 项通过。Hub SHA-256 为 `7088e8f19db0f2b163829e573e7e1f49252c947bd5e04cce3d164d0c37bcd122`。真库日志 SHA-256 为 `798d1146d49fcf45779327370f31d0520ade80b2e293c3f5702c21c6b66896e0`。
+
+### Hub 通知中继的传输断连对账
+
+平台提交入队后发生 HTTP 连接中断、回复截断或 `COMMIT_UNKNOWN` 时，CLI 按原来源、项目、游标和目标只读查询原投递。投递 ID 与事件类型均匹配后才推进持久水位。平台 POST 成功响应包含事件类型，旧版响应缺少该字段时从 GET 回执校验。权限拒绝保留原错误。回执缺失或对不上时保留原水位。
+
+Ubuntu ECS 上用真实 HTTP Hub、执行平台 API 和 SQLite 队列复验 SQLite、PostgreSQL 16.16 TLS，以及 ScyllaDB 2025.1.17 同机三节点三机架 TLS/RF3。每个后端均验证首次 POST 已提交后断开连接，原 CLI 只发出一次 GET 并写好水位。同一水位的竞争进程在提交前被拒。故意恢复旧水位后，HTTP 200 中的原投递 ID 和错误事件类型被拒，显式 `COMMIT_UNKNOWN` 仍能恢复正确回执。最终均只有一条待发投递和一次受控钉钉发送，发出后可从两端查到同一归档回执。
+
+CLI 竞态覆盖截断响应、回执缺失、类型不符、旧平台响应和权限拒绝。PostgreSQL 与 SQLite 的平台 HTTP 及通知工作进程竞态通过。ScyllaDB 三成员真库联调通过。企业钉钉会话的实际业务送达仍按 2.3 验收。
+
+验收入口为 `e2e/mantis/postgres-schema.sh --notification-relay` 和 `e2e/mantis/scylladb-team-atomicity.sh --notification-relay`。CLI 日志 SHA-256 为 `136ff33ffe1b967a5e7e2638fbcd2b17a29b9121cc465233f6938cab7e8a9abc`。前两个后端的日志 SHA-256 为 `2619f7451dce178c2fd79113a5c2eb3d692ffce34f33aefc1e18a8d8891f203d`。ScyllaDB 日志 SHA-256 为 `e182e5c28a6f04cedef2d0943c6011c7820159d6ff7bc3835fa942daae9fa202`。

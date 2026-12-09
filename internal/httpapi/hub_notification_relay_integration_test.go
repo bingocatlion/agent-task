@@ -332,6 +332,10 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 		if submitted == 1 {
 			handler = primaryHandler
 		}
+		if submitted == 2 {
+			// The fixture will edit the encoded receipt below.
+			r.Header.Del("Accept-Encoding")
+		}
 		handler.ServeHTTP(capture, r)
 		if submitted == 1 && capture.Code == http.StatusOK {
 			// Trigger a transport failure only after the real queue committed.
@@ -345,8 +349,15 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 			t.Error(err)
 		}
 		if submitted == 2 && capture.Code == http.StatusOK {
+			var receipt map[string]any
+			if err := json.Unmarshal(capture.Body.Bytes(), &receipt); err != nil || receipt["eventType"] != "hub_review_requested" {
+				t.Errorf("unexpected platform receipt: %v (%v)", receipt, err)
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			receipt["eventType"] = "hub_lease_expired"
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]string{"id": strings.Repeat("0", 64), "status": "pending"})
+			_ = json.NewEncoder(w).Encode(receipt)
 			return
 		}
 		if submitted == 3 && capture.Code == http.StatusOK {
@@ -380,14 +391,14 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	}
 	output, competingErr := exec.CommandContext(ctx, binary, relay...).CombinedOutput()
 	unblock()
-	if err := <-first; err == nil {
-		t.Fatal("the first receipt must fail after commit")
+	if err := <-first; err != nil {
+		t.Fatalf("the relay could not recover the receipt over HTTP after the connection closed: %v", err)
 	}
 	if competingErr == nil || !bytes.Contains(output, []byte("notification checkpoint is in use by another relay")) {
 		t.Fatalf("another relay process was not rejected before posting: %v (%s)", competingErr, output)
 	}
-	if got := requests.Load(); got != 1 {
-		t.Fatalf("expected one platform request, got %d", got)
+	if requests.Load() != 1 || recoveryReads.Load() != 1 {
+		t.Fatalf("expected one POST and one read-only lookup, got %d POST and %d GET", requests.Load(), recoveryReads.Load())
 	}
 	if driver == "scylladb" || driver == "mongodb" {
 		closeHub()
@@ -395,8 +406,20 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 		relay[2] = restartedURL
 		t.Log("Restarted the source Hub after the committed platform response was lost")
 	}
+	if err := runCLI(relay...); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 1 || recoveryReads.Load() != 1 {
+		t.Fatal("a successful recovery did not persist the checkpoint")
+	}
+	if err := os.Remove(state); err != nil {
+		t.Fatal(err)
+	}
 	if err := runCLI(relay...); err == nil {
-		t.Fatal("the relay accepted a receipt for a different delivery")
+		t.Fatal("the relay accepted a receipt for a different event type with the original delivery ID")
+	}
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Fatalf("the relay persisted a checkpoint for a mismatched receipt: %v", err)
 	}
 	if err := runCLI(relay...); err != nil {
 		t.Fatal(err)
@@ -406,8 +429,8 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	}
 
 	// then
-	if requests.Load() != 3 || recoveryReads.Load() != 1 {
-		t.Fatalf("expected one read-only reconciliation and no request after checkpoint, got %d posts and %d gets", requests.Load(), recoveryReads.Load())
+	if requests.Load() != 3 || recoveryReads.Load() != 2 {
+		t.Fatalf("expected two read-only reconciliations and no request after checkpoint, got %d posts and %d gets", requests.Load(), recoveryReads.Load())
 	}
 	var sentText string
 	channel := &stubPushChannel{stubChannel: stubChannel{botinteraction.ChannelDingTalk},

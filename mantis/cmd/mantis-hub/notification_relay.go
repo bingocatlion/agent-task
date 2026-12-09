@@ -220,22 +220,35 @@ func relayHubNotification(ctx context.Context, platform apiClient, binding hubNo
 	input := hubNoticePayload{Source: binding.Source, Project: binding.Project, Cursor: event.Cursor, Kind: event.Kind, Status: event.Status}
 	var receipt hubNoticeReceipt
 	err := callLoopForge(ctx, platform, http.MethodPost, binding.platformPath(), input, http.StatusOK, &receipt)
-	if err == nil {
-		return binding.checkReceipt(event.Cursor, receipt)
+	if err == nil && receipt.EventType == "" {
+		// Earlier platform versions include the event type on GET only.
+		if err := binding.checkReceipt(event.Cursor, receipt); err != nil {
+			return err
+		}
 	}
-
-	var response *loopForgeHTTPError
-	if ctx.Err() != nil || !errors.As(err, &response) || response.status != http.StatusServiceUnavailable || response.code != "COMMIT_UNKNOWN" {
+	if err != nil || receipt.EventType == "" {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		var response *loopForgeHTTPError
+		if errors.As(err, &response) &&
+			(response.status != http.StatusServiceUnavailable || response.code != "COMMIT_UNKNOWN") {
+			return err
+		}
+		// A transport or decode failure can hide a committed delivery. Check
+		// the original coordinates without submitting the event again.
+		receipt = hubNoticeReceipt{}
+		if lookupErr := callLoopForge(ctx, platform, http.MethodGet, binding.receiptPath(event.Cursor), nil, http.StatusOK, &receipt); lookupErr != nil {
+			return fmt.Errorf("submission could not be confirmed: %w", errors.Join(err, lookupErr))
+		}
+	}
+	if err := binding.checkReceipt(event.Cursor, receipt); err != nil {
 		return err
-	}
-	// Look up the committed delivery without sending the event again.
-	if lookupErr := callLoopForge(ctx, platform, http.MethodGet, binding.receiptPath(event.Cursor), nil, http.StatusOK, &receipt); lookupErr != nil {
-		return fmt.Errorf("submission could not be confirmed: %w", errors.Join(err, lookupErr))
 	}
 	if receipt.EventType != eventType {
 		return fmt.Errorf("notification receipt type does not match event %d", event.Cursor)
 	}
-	return binding.checkReceipt(event.Cursor, receipt)
+	return nil
 }
 
 func saveHubNoticeCheckpoint(root *os.Root, name string, checkpoint hubNoticeCheckpoint) error {

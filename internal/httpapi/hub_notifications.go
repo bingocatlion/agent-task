@@ -63,7 +63,7 @@ func (h *notificationHandlers) hubEvent(c *gin.Context) {
 	case err != nil:
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "notification receipt unavailable"})
 	default:
-		c.JSON(http.StatusOK, gin.H{"id": delivery.ID, "status": delivery.Status,
+		c.JSON(http.StatusOK, gin.H{"id": delivery.ID, "status": delivery.Status, "eventType": delivery.EventType,
 			"sentAt": delivery.SentAt, "receiptSource": delivery.ReceiptSource})
 	}
 }

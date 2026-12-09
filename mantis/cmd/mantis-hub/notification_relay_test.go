@@ -55,7 +55,9 @@ func TestNotificationRelay_DoesNotOverwriteCheckpointFromAnotherProcess(t *testi
 			<-resumeFirst
 		}
 		key := fmt.Sprintf("hub_event\x00platform\x00bot\x00fixture\x00demo\x00%d", event.Cursor)
-		_ = json.NewEncoder(w).Encode(hubNoticeReceipt{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Status: "sent"})
+		_ = json.NewEncoder(w).Encode(hubNoticeReceipt{
+			ID: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Status: "sent", EventType: "hub_review_requested",
+		})
 	}))
 	t.Cleanup(platform.Close)
 	defer release()
@@ -182,7 +184,7 @@ func TestNotificationRelay_ReplaysCommittedReview_WhenFirstReceiptIsLost(t *test
 		if len(accepted) == 2 {
 			id = strings.Repeat("0", 64)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"id": id, "status": "pending"})
+		_ = json.NewEncoder(w).Encode(hubNoticeReceipt{ID: id, Status: "pending", EventType: "hub_review_requested"})
 	}))
 	t.Cleanup(platform.Close)
 	t.Setenv("MANTIS_TOKEN", reader.Token)
@@ -277,18 +279,24 @@ func TestNotificationRelay_ReconcilesUnknownCommitBeforeAdvancing(t *testing.T) 
 	for _, fixture := range []struct {
 		name         string
 		postStatus   int
-		postCode     string
+		postBody     string
 		lookupStatus int
 		receiptID    string
 		eventType    string
 		wantCursor   int64
 	}{
-		{"original receipt", 503, "COMMIT_UNKNOWN", 200, id, "hub_review_requested", event.Cursor},
-		{"receipt absent", 503, "COMMIT_UNKNOWN", 404, "", "", after},
-		{"different delivery", 503, "COMMIT_UNKNOWN", 200, strings.Repeat("0", 64), "hub_review_requested", after},
-		{"different event type", 503, "COMMIT_UNKNOWN", 200, id, "hub_lease_expired", after},
-		{"server unavailable", 503, "", 0, "", "", after},
-		{"forbidden", 403, "", 0, "", "", after},
+		{"original receipt", 503, `{"code":"COMMIT_UNKNOWN"}`, 200, id, "hub_review_requested", event.Cursor},
+		{"receipt absent", 503, `{"code":"COMMIT_UNKNOWN"}`, 404, "", "", after},
+		{"different delivery", 503, `{"code":"COMMIT_UNKNOWN"}`, 200, strings.Repeat("0", 64), "hub_review_requested", after},
+		{"different event type", 503, `{"code":"COMMIT_UNKNOWN"}`, 200, id, "hub_lease_expired", after},
+		{"truncated receipt", 200, `{"id":`, 200, id, "hub_review_requested", event.Cursor},
+		{"truncated receipt not committed", 200, `{"id":`, 404, "", "", after},
+		{"older platform response", 200, fmt.Sprintf(`{"id":%q,"status":"pending"}`, id),
+			200, id, "hub_review_requested", event.Cursor},
+		{"different event type in successful response", 200,
+			fmt.Sprintf(`{"id":%q,"status":"pending","eventType":"hub_lease_expired"}`, id), 0, "", "", after},
+		{"server unavailable", 503, `{}`, 0, "", "", after},
+		{"forbidden", 403, `{}`, 0, "", "", after},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			var posts, lookups atomic.Int32
@@ -305,7 +313,7 @@ func TestNotificationRelay_ReconcilesUnknownCommitBeforeAdvancing(t *testing.T) 
 						t.Errorf("wrong submission: %+v (%v)", input, err)
 					}
 					w.WriteHeader(fixture.postStatus)
-					_ = json.NewEncoder(w).Encode(map[string]string{"code": fixture.postCode})
+					_, _ = w.Write([]byte(fixture.postBody))
 				case http.MethodGet:
 					lookups.Add(1)
 					query := r.URL.Query()

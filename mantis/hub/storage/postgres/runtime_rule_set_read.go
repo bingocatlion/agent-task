@@ -226,16 +226,30 @@ func (s *Schema) ReadRuntimeRuleSet(ctx context.Context, tenant, token string, i
 
 func (s *Schema) ReadRuntimeRuleRendering(ctx context.Context, key storage.ProjectKey, token, repo, task, target string) (storage.RuntimeRuleRendering, error) {
 	var out storage.RuntimeRuleRendering
-	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
-		actor, expires, err := projectSnapshotActor(ctx, tx, key, token)
-		if err != nil {
+	err := retryTaskTransaction(ctx, func() error {
+		// Establish the snapshot and check the actor in one round trip. Keep the
+		// project lock and its post-wait expiry check in the next batch.
+		var authority pgx.Batch
+		authority.BeginTx(pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+		var actor storage.RuntimeActor
+		var expires time.Time
+		authority.Queue(projectSnapshotAuthorizationSQL, key.Tenant, credentialDigest(token)).QueryRow(func(row pgx.Row) error {
+			var err error
+			actor, expires, err = scanProjectSnapshotActor(ctx, key, row)
 			return err
-		}
-		selectedRepo, labels, err := lockRuntimeRuleTaskContext(ctx, tx, key, expires, repo, task)
-		if err != nil {
-			return err
-		}
-		out, err = readRuntimeRuleRenderingForSource(ctx, tx, key, actor, selectedRepo, target, labels)
+		})
+		var err error
+		out, err = withTaskBatchStart(ctx, s.pool, &authority, func(tx pgx.Tx) (storage.RuntimeRuleRendering, error) {
+			selectedRepo, labels, err := lockRuntimeRuleTaskContext(ctx, tx, key, expires, repo, task)
+			if err != nil {
+				return storage.RuntimeRuleRendering{}, taskStatementError(err)
+			}
+			view, err := readRuntimeRuleRenderingForSource(ctx, tx, key, actor, selectedRepo, target, labels)
+			if err != nil {
+				return view, taskStatementError(err)
+			}
+			return view, taskCommitError(tx.Commit(ctx))
+		})
 		return err
 	})
 	return out, err

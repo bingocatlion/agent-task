@@ -208,7 +208,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 			}
 			return view
 		}
-		assertRender(5)
+		assertRender(4)
 
 		if _, err := db.Exec(ctx, `UPDATE mantis.tasks SET labels=ARRAY['fixture']
 			WHERE tenant_id=$1 AND project_id=$2 AND id='revocation-race-task'`, key.Tenant, key.Project); err != nil {
@@ -244,7 +244,7 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 		}, false); err != nil {
 			t.Fatal(err)
 		}
-		view := assertRender(6)
+		view := assertRender(5)
 		var bodies []string
 		for _, block := range view.Blocks {
 			bodies = append(bodies, block.File.Body)

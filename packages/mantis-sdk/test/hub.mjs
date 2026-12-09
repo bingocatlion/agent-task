@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createMantisClient, MantisSdkError, memoryFileSyncReceiptQuery } from "../dist/index.js";
+import { createMantisClient, MantisSdkError, memoryFileResolutionReceiptQuery, memoryFileSyncReceiptQuery } from "../dist/index.js";
 
 test("sends the same independent request ID when replaying a Runner cancellation", async () => {
   const requests = [];
@@ -568,4 +568,24 @@ test("TypeScript SDK reads the original workspace sync receipt after losing the 
   await assert.rejects(owner.memoryFileSyncReceipt({ ...query, input_sha256: "3".repeat(64) }),
     error => error instanceof MantisSdkError && error.status === 409 && error.code === "CONFLICT");
   assert.deepEqual(await owner.events(project, prior), { items: [], next_cursor: prior });
+
+  const candidate = await owner.syncMemoryFile({ ...input, content: "Candidate for review",
+    expected_version: 1, request_id: "workspace-candidate" });
+  assert.equal(candidate.state, "conflict");
+  const resolution = { project, conflict_id: candidate.conflict_id, expected_version: 2, expected_deleted: false,
+    request_id: input.request_id, resolution: "merged", content: "合并 <checked> & 👋\u2028next\r\n\"" };
+  const reviewedQuery = await memoryFileResolutionReceiptQuery(resolution);
+  assert.deepEqual(await owner.memoryFileResolutionReceipt(reviewedQuery), {});
+  await assert.rejects(interrupted.resolveMemoryFileConflict(resolution), error =>
+    error instanceof MantisSdkError && error.kind === "network");
+  const reviewed = committed;
+  assert.equal(reviewed.state, "resolved");
+  assert.equal(reviewed.head.version, 3);
+  assert.equal((await owner.syncMemoryFile({ ...input, content: "Workspace changed after review",
+    expected_version: 3, request_id: "workspace-after-review" })).head.version, 4);
+  const beforeReviewLookup = (await owner.events(project, 0)).next_cursor;
+  assert.deepEqual(await owner.memoryFileResolutionReceipt(reviewedQuery), { result: reviewed });
+  await assert.rejects(owner.memoryFileResolutionReceipt(query), error =>
+    error instanceof MantisSdkError && error.status === 409 && error.code === "CONFLICT");
+  assert.deepEqual(await owner.events(project, beforeReviewLookup), { items: [], next_cursor: beforeReviewLookup });
 });

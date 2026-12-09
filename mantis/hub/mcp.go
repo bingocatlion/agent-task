@@ -229,6 +229,7 @@ func registerHubTools(s *Store) *mcpRegistry {
 	tool(srv, ownerTool, "memory_file_conflicts", "List pending memory file conflicts for Owner review.", s.ListMemoryFileConflicts)
 	tool(srv, ownerTool, "memory_file_conflict", "Read the base, current and incoming copies of a memory file conflict.", s.GetMemoryFileConflict)
 	tool(srv, ownerTool, "memory_file_conflict_resolve", "Record a reviewed decision against the current memory file version.", s.ResolveMemoryFileConflict)
+	tool(srv, ownerTool, "memory_file_resolution_receipt", "Read the original memory file decision receipt using its request ID and input digest.", s.ReadMemoryFileResolutionReceipt)
 	tool(srv, readerTool, "memory_search", "Search the latest visible memory entries.", s.SearchMemory)
 	tool(srv, readerTool, "memory_history", "Read the accessible versions of a memory key.", s.MemoryHistory)
 	tool(srv, readerTool, "list_plans", "List imported plans in one project.", func(ctx context.Context, a Actor, in Project) ([]Plan, error) { return s.Plans(ctx, a, in.ID) })

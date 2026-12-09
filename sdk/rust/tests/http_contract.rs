@@ -4,7 +4,8 @@ use mantis_sdk::credentials::{
 };
 use mantis_sdk::documents::{DocumentRef, DocumentScope, DocumentWrite};
 use mantis_sdk::memory::{
-    MemoryDelete, MemoryFileSync, MemoryFileSyncState, MemoryKey, MemoryRef, MemoryScope,
+    MemoryDelete, MemoryFileDecision, MemoryFileResolution, MemoryFileResolutionState,
+    MemoryFileSync, MemoryFileSyncState, MemoryKey, MemoryRef, MemoryScope,
 };
 use mantis_sdk::platform::{DispatchRequest, PlatformClient};
 use mantis_sdk::project_rules::{
@@ -593,7 +594,7 @@ async fn rust_workspace_sync_receipt_returns_original_head() {
         owner.memory_file_sync_receipt(&query).await.unwrap().result,
         Some(first)
     );
-    let mut changed = query;
+    let mut changed = query.clone();
     changed.input_sha256 = "3".repeat(64);
     fault(
         owner.memory_file_sync_receipt(&changed).await.unwrap_err(),
@@ -603,4 +604,60 @@ async fn rust_workspace_sync_receipt_returns_original_head() {
     let after = owner.events(project, before).await.unwrap();
     assert!(after.items.is_empty());
     assert_eq!(after.next_cursor, before);
+
+    let candidate = owner
+        .sync_memory_file(&MemoryFileSync {
+            content: "Candidate for review",
+            expected_version: 1,
+            request_id: "rust-workspace-candidate",
+            ..input
+        })
+        .await
+        .unwrap();
+    assert_eq!(candidate.state, MemoryFileSyncState::Conflict);
+    let decision = MemoryFileResolution {
+        project,
+        conflict_id: candidate.conflict_id.as_deref().unwrap(),
+        expected_version: 2,
+        expected_deleted: false,
+        request_id: input.request_id,
+        decision: MemoryFileDecision::Merged {
+            content: "合并 <checked> & 👋\u{2028}next\r\n\"",
+        },
+    };
+    let receipt = decision.receipt_query().unwrap();
+    let reviewed = owner.resolve_memory_file_conflict(&decision).await.unwrap();
+    assert_eq!(reviewed.state, MemoryFileResolutionState::Resolved);
+    assert_eq!(reviewed.head.version, 3);
+    let later = owner
+        .sync_memory_file(&MemoryFileSync {
+            content: "Workspace changed after review",
+            expected_version: 3,
+            request_id: "rust-workspace-after-review",
+            ..input
+        })
+        .await
+        .unwrap();
+    assert_eq!(later.head.version, 4);
+    let before = owner.events(project, 0).await.unwrap().next_cursor;
+    assert_eq!(
+        owner
+            .memory_file_resolution_receipt(&receipt)
+            .await
+            .unwrap()
+            .result,
+        Some(reviewed)
+    );
+    fault(
+        owner
+            .memory_file_resolution_receipt(&query)
+            .await
+            .unwrap_err(),
+        409,
+        "CONFLICT",
+    );
+    assert_eq!(
+        owner.events(project, before).await.unwrap().next_cursor,
+        before
+    );
 }

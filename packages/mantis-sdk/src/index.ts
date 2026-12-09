@@ -28,7 +28,7 @@ export type {
   StartRunInput,
   TelemetryFilters,
 } from "./platform.js";
-export { memoryFileSyncReceiptQuery } from "./hub.js";
+export { memoryFileResolutionReceiptQuery, memoryFileSyncReceiptQuery } from "./hub.js";
 export { createHttpClient, MantisSdkError } from "./transport.js";
 export type {
   CallOptions,
@@ -83,6 +83,11 @@ export type {
   HubMemory,
   HubMemoryDelete,
   HubMemoryDeletion,
+  HubMemoryFileHead,
+  HubMemoryFileReceiptQuery,
+  HubMemoryFileResolution,
+  HubMemoryFileResolutionReceipt,
+  HubMemoryFileResolutionResult,
   HubMemoryFileSync,
   HubMemoryFileSyncReceipt,
   HubMemoryFileSyncReceiptQuery,

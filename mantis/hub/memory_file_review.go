@@ -197,7 +197,7 @@ func (s *Store) ResolveMemoryFileConflict(ctx context.Context, actor Actor, in M
 	if err != nil {
 		return MemoryFileSyncResult{}, err
 	}
-	key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: "memory-file-resolve", RequestID: in.RequestID}
+	key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: storage.MemoryFileResolveKind, RequestID: in.RequestID}
 	return executeTaskCommand(ctx, s, actor, key, payload, func(tx *sql.Tx, now int64) (MemoryFileSyncResult, error) {
 		return s.resolveMemoryFileInTx(ctx, tx, actor, in, now)
 	})

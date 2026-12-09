@@ -52,39 +52,38 @@ type MemoryFileSyncResult struct {
 }
 
 const MemoryFileSyncKind = "memory-file-sync"
+const MemoryFileResolveKind = "memory-file-resolve"
 
-type MemoryFileSyncReceiptQuery struct {
+type MemoryFileReceiptQuery struct {
 	Project     string `json:"project"`
 	RequestID   string `json:"request_id"`
 	InputSHA256 string `json:"input_sha256"`
 }
 
-type MemoryFileSyncReceipt struct {
+type MemoryFileReceipt struct {
 	Result *MemoryFileSyncResult `json:"result,omitempty"`
 }
 
-func (in MemoryFileSyncReceiptQuery) ValidFor(project string) bool {
+func (in MemoryFileReceiptQuery) ValidFor(project, kind string) bool {
 	return project == in.Project && ValidRuntimeIdentifier(project) &&
-		ValidRuntimeIdentifier(in.RequestID) && ValidSHA256(in.InputSHA256)
+		ValidRuntimeIdentifier(in.RequestID) && ValidSHA256(in.InputSHA256) &&
+		(kind == MemoryFileSyncKind || kind == MemoryFileResolveKind)
 }
 
-func (in MemoryFileSyncReceiptQuery) Key(principal string) CommandKey {
-	return CommandKey{Project: in.Project, Principal: principal, Kind: MemoryFileSyncKind, RequestID: in.RequestID}
-}
-
-func (in MemoryFileSyncReceiptQuery) Read(ctx context.Context, receipts ReceiptWriter, principal string) (MemoryFileSyncReceipt, error) {
-	prior, found, err := receipts.Find(ctx, in.Key(principal))
+func (in MemoryFileReceiptQuery) Read(ctx context.Context, receipts ReceiptWriter, principal, kind string) (MemoryFileReceipt, error) {
+	key := CommandKey{Project: in.Project, Principal: principal, Kind: kind, RequestID: in.RequestID}
+	prior, found, err := receipts.Find(ctx, key)
 	if err != nil || !found {
-		return MemoryFileSyncReceipt{}, err
+		return MemoryFileReceipt{}, err
 	}
 	if prior.Fingerprint != in.InputSHA256 {
-		return MemoryFileSyncReceipt{}, &TaskClaimError{Code: "CONFLICT", Message: "Request ID was already used with different command parameters."}
+		return MemoryFileReceipt{}, &TaskClaimError{Code: "CONFLICT", Message: "Request ID was already used with different command parameters."}
 	}
 	var result MemoryFileSyncResult
 	if err := json.Unmarshal(prior.Body, &result); err != nil {
-		return MemoryFileSyncReceipt{}, err
+		return MemoryFileReceipt{}, err
 	}
-	return MemoryFileSyncReceipt{Result: &result}, nil
+	return MemoryFileReceipt{Result: &result}, nil
 }
 
 type RuntimeMemoryFileSync struct {

@@ -375,18 +375,40 @@ export interface HubMemoryFileSync {
   expected_version: number;
   request_id: string;
 }
-export interface HubMemoryFileSyncReceiptQuery {
+export interface HubMemoryFileReceiptQuery {
   project: string;
   request_id: string;
   input_sha256: string;
 }
+export type HubMemoryFileSyncReceiptQuery = HubMemoryFileReceiptQuery;
+export interface HubMemoryFileHead {
+  version: number;
+  digest?: string;
+  deleted?: boolean;
+}
 export interface HubMemoryFileSyncResult {
   state: "applied" | "unchanged" | "conflict";
-  head: { version: number; digest?: string; deleted?: boolean };
+  head: HubMemoryFileHead;
   conflict_id?: string;
 }
 export interface HubMemoryFileSyncReceipt {
   result?: HubMemoryFileSyncResult;
+}
+export type HubMemoryFileResolution = {
+  project: string;
+  conflict_id: string;
+  expected_version: number;
+  expected_deleted?: boolean;
+  request_id: string;
+} & ({ resolution: "current" | "incoming"; content?: never } | { resolution: "merged"; content: string });
+
+export interface HubMemoryFileResolutionResult {
+  state: "resolved";
+  head: HubMemoryFileHead;
+  conflict_id: string;
+}
+export interface HubMemoryFileResolutionReceipt {
+  result?: HubMemoryFileResolutionResult;
 }
 
 /** Prepare the original request's content-free receipt coordinates before upload. */
@@ -395,15 +417,30 @@ export async function memoryFileSyncReceiptQuery(input: HubMemoryFileSync): Prom
   if (!Number.isSafeInteger(expected_version) || expected_version < 0) {
     throw new TypeError("Memory file synchronization requires a non-negative, safe integer version");
   }
-  if ([project, machine, logical_path, content, request_id].some(value => /[\uD800-\uDFFF]/u.test(value))) {
-    throw new TypeError("Memory file synchronization requires valid Unicode");
+  return memoryFileReceiptCoordinates({ project, machine, logical_path, content, expected_version, request_id });
+}
+
+/** Prepare the original decision's content-free receipt coordinates before submitting it. */
+export async function memoryFileResolutionReceiptQuery(input: HubMemoryFileResolution): Promise<HubMemoryFileReceiptQuery> {
+  const { project, conflict_id, expected_version, expected_deleted, request_id, resolution, content } = input;
+  if (!Number.isSafeInteger(expected_version) || expected_version < 1) {
+    throw new TypeError("Memory file resolution requires a positive, safe integer version");
+  }
+  return memoryFileReceiptCoordinates({ project, conflict_id, expected_version,
+    expected_deleted: expected_deleted || undefined, request_id, resolution, content });
+}
+
+async function memoryFileReceiptCoordinates(payload: Record<string, string | number | boolean | undefined>
+  & { project: string; request_id: string }): Promise<HubMemoryFileReceiptQuery> {
+  if (Object.values(payload).some(value => typeof value === "string" && /[\uD800-\uDFFF]/u.test(value))) {
+    throw new TypeError("Workspace file commands require valid Unicode");
   }
   // The Hub hashes the request serialized by Go's encoding/json, including its default HTML escaping.
-  const json = JSON.stringify({ project, machine, logical_path, content, expected_version, request_id })
+  const json = JSON.stringify(payload)
     .replace(/[<>&\u2028\u2029]/gu, value => "\\u" + value.charCodeAt(0).toString(16).padStart(4, "0"));
   const bytes = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(json));
   const input_sha256 = Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, "0")).join("");
-  return { project, request_id, input_sha256 };
+  return { project: payload.project, request_id: payload.request_id, input_sha256 };
 }
 
 export type HubRuleTarget = "codex" | "claude" | "cursor";
@@ -792,6 +829,10 @@ export function createHubApi(http: HttpClient) {
       http.json<HubMemoryFileSyncResult>(`${api}/memory/files/sync`, { ...options, method: "POST", json: input }),
     memoryFileSyncReceipt: (input: HubMemoryFileSyncReceiptQuery, options?: CallOptions) =>
       http.json<HubMemoryFileSyncReceipt>(`${api}/memory/files/sync/receipt`, { ...options, method: "POST", json: input }),
+    resolveMemoryFileConflict: (input: HubMemoryFileResolution, options?: CallOptions) =>
+      http.json<HubMemoryFileResolutionResult>(`${api}/memory/files/conflicts/resolve`, { ...options, method: "POST", json: input }),
+    memoryFileResolutionReceipt: (input: HubMemoryFileReceiptQuery, options?: CallOptions) =>
+      http.json<HubMemoryFileResolutionReceipt>(`${api}/memory/files/conflicts/resolve/receipt`, { ...options, method: "POST", json: input }),
     memory: (reference: HubMemoryRef, options?: CallOptions) =>
       http.json<HubMemory>(`${api}/memory/get`, { ...options, method: "POST", json: reference }),
     putMemory: (input: HubMemoryWrite, options?: CallOptions) =>

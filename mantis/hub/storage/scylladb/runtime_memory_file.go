@@ -55,23 +55,23 @@ func (s *TenantStore) SyncRuntimeMemoryFile(ctx context.Context, key storage.Pro
 		})
 }
 
-func (s *TenantStore) ReadRuntimeMemoryFileSyncReceipt(ctx context.Context, key storage.ProjectKey, bearer string,
-	in storage.MemoryFileSyncReceiptQuery,
-) (storage.MemoryFileSyncReceipt, error) {
-	if !validProject(key) || !in.ValidFor(key.Project) {
-		return storage.MemoryFileSyncReceipt{}, runtimeFault("VALIDATION", "Supply the original memory synchronization coordinates.")
+func (s *TenantStore) ReadRuntimeMemoryFileReceipt(ctx context.Context, key storage.ProjectKey, bearer, kind string,
+	in storage.MemoryFileReceiptQuery,
+) (storage.MemoryFileReceipt, error) {
+	if !validProject(key) || !in.ValidFor(key.Project, kind) {
+		return storage.MemoryFileReceipt{}, runtimeFault("VALIDATION", "Supply the original workspace file command coordinates.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	return readRuntimeReceiptSnapshot(ctx, s, key.Tenant, func(tx *runtimeMutation, _ bool) (storage.MemoryFileSyncReceipt, error) {
+	return readRuntimeReceiptSnapshot(ctx, s, key.Tenant, func(tx *runtimeMutation, _ bool) (storage.MemoryFileReceipt, error) {
 		held, err := tx.authorizeKnowledgeWrite(ctx, key, bearer)
 		if err != nil {
-			return storage.MemoryFileSyncReceipt{}, err
+			return storage.MemoryFileReceipt{}, err
 		}
 		if err := requireMemoryScope(held.actor, storage.MemoryRef{Scope: "file"}); err != nil {
-			return storage.MemoryFileSyncReceipt{}, err
+			return storage.MemoryFileReceipt{}, err
 		}
 		receipts := runtimeKeyedReceipts[storage.CommandKey]{tx: tx, coordinate: claimReceiptKey}
-		return in.Read(ctx, receipts, held.actor.ID)
+		return in.Read(ctx, receipts, held.actor.ID, kind)
 	})
 }
 

@@ -878,6 +878,28 @@ try {
     assert.equal((await at(1)(backupPath, { ...backup, content: 'Changed workspace content' }, 409)).code, 'CONFLICT');
     assert.equal((await at(0, reader.token)(backupPath, backup, 403)).code, 'FORBIDDEN');
 
+    const candidate = await at(0)('/memory/files/sync', { ...file, content: 'Proposed workspace edit',
+      expected_version: 2, request_id: 'review-candidate' });
+    assert.equal(candidate.state, 'conflict');
+    const resolutionPath = '/memory/files/conflicts/resolve';
+    const resolutionReceiptPath = `${resolutionPath}/receipt`;
+    const decision = { project, conflict_id: candidate.conflict_id, expected_version: 3,
+      request_id: syncReceipt.request_id, resolution: 'merged', content: 'Reviewed workspace edit' };
+    const decisionReceipt = { project, request_id: decision.request_id,
+      input_sha256: createHash('sha256').update(JSON.stringify(decision)).digest('hex') };
+    assert.deepEqual(await at(1)(resolutionReceiptPath, decisionReceipt), {});
+    const reviewed = await dropCommittedResponse(resolutionPath, owner, decision);
+    assert.deepEqual([reviewed.state, reviewed.head.version, reviewed.conflict_id], ['resolved', 4, candidate.conflict_id]);
+    assert.equal((await at(0)(backupPath, { ...file, content: 'Workspace updated after review' })).version, 5);
+    const beforeReviewLookup = await at(0)(`/projects/${project}/events?after=0`);
+    assert.deepEqual(await at(1)(resolutionReceiptPath, decisionReceipt), { result: reviewed });
+    assert.deepEqual(await at(1)(syncReceiptPath, syncReceipt), { result: initialSync });
+    assert.equal((await at(1)(resolutionReceiptPath, syncReceipt, 409)).code, 'CONFLICT');
+    assert.equal((await at(1, reader.token)(resolutionReceiptPath, decisionReceipt, 403)).code, 'FORBIDDEN');
+    assert.equal((await at(0)('/memory/files/head', file)).version, 5);
+    assert.deepEqual(await at(0)(`/projects/${project}/events?after=${beforeReviewLookup.next_cursor}`),
+      { items: [], next_cursor: beforeReviewLookup.next_cursor });
+
     const cleanupPath = '/memory/files/retention';
     const cleanup = { project, apply: true, request_id: 'cleanup-lost' };
     const originalCleanup = await dropCommittedResponse(cleanupPath, owner, cleanup);

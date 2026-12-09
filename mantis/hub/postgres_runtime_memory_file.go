@@ -13,8 +13,8 @@ func (s *PostgresRuntime) memoryFiles() storage.RuntimeMemoryFiles {
 	return backend
 }
 
-func (s *PostgresRuntime) memoryFileSyncReceipts() storage.RuntimeMemoryFileSyncReceipts {
-	backend, _ := s.schema.(storage.RuntimeMemoryFileSyncReceipts)
+func (s *PostgresRuntime) memoryFileReceipts() storage.RuntimeMemoryFileReceipts {
+	backend, _ := s.schema.(storage.RuntimeMemoryFileReceipts)
 	return backend
 }
 
@@ -60,10 +60,18 @@ func (s *PostgresRuntime) syncMemoryFile(ctx context.Context, actor Actor, in Me
 }
 
 func (s *PostgresRuntime) memoryFileSyncReceipt(ctx context.Context, actor Actor, in MemoryFileSyncReceiptQuery) (MemoryFileSyncReceipt, error) {
-	if err := authorizeMemoryFileSyncReceipt(actor, in); err != nil {
-		return MemoryFileSyncReceipt{}, err
+	return s.readMemoryFileReceipt(ctx, actor, in, storage.MemoryFileSyncKind)
+}
+
+func (s *PostgresRuntime) memoryFileResolutionReceipt(ctx context.Context, actor Actor, in MemoryFileReceiptQuery) (MemoryFileReceipt, error) {
+	return s.readMemoryFileReceipt(ctx, actor, in, storage.MemoryFileResolveKind)
+}
+
+func (s *PostgresRuntime) readMemoryFileReceipt(ctx context.Context, actor Actor, in MemoryFileReceiptQuery, kind string) (MemoryFileReceipt, error) {
+	if err := authorizeMemoryFileReceipt(actor, in, kind); err != nil {
+		return MemoryFileReceipt{}, err
 	}
-	return s.memoryFileSyncReceipts().ReadRuntimeMemoryFileSyncReceipt(ctx, s.projectKey(in.Project), actor.runtimeCredential, in)
+	return s.memoryFileReceipts().ReadRuntimeMemoryFileReceipt(ctx, s.projectKey(in.Project), actor.runtimeCredential, kind, in)
 }
 
 func (s *PostgresRuntime) memoryFileConflicts(ctx context.Context, actor Actor, in MemoryFileConflictsQuery) (MemoryFileConflictPage, error) {

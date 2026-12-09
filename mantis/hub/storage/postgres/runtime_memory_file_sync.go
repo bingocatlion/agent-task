@@ -69,14 +69,14 @@ func (s *Schema) syncRuntimeMemoryFileOn(ctx context.Context, writer transaction
 		})
 }
 
-func (s *Schema) ReadRuntimeMemoryFileSyncReceipt(ctx context.Context, key storage.ProjectKey, token string,
-	in storage.MemoryFileSyncReceiptQuery,
-) (storage.MemoryFileSyncReceipt, error) {
-	if !in.ValidFor(key.Project) {
-		return storage.MemoryFileSyncReceipt{}, claimFault("VALIDATION", "Supply the original memory synchronization coordinates.")
+func (s *Schema) ReadRuntimeMemoryFileReceipt(ctx context.Context, key storage.ProjectKey, token, kind string,
+	in storage.MemoryFileReceiptQuery,
+) (storage.MemoryFileReceipt, error) {
+	if !in.ValidFor(key.Project, kind) {
+		return storage.MemoryFileReceipt{}, claimFault("VALIDATION", "Supply the original workspace file command coordinates.")
 	}
 	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
-	var out storage.MemoryFileSyncReceipt
+	var out storage.MemoryFileReceipt
 	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, _, err := runtimeProjectReader(ctx, tx, key, token)
 		if err != nil {
@@ -85,7 +85,7 @@ func (s *Schema) ReadRuntimeMemoryFileSyncReceipt(ctx context.Context, key stora
 		if err := checkRuntimeMemoryOwner(actor, storage.MemoryRef{Scope: "file"}); err != nil {
 			return err
 		}
-		out, err = in.Read(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor.ID)
+		out, err = in.Read(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor.ID, kind)
 		return err
 	})
 	return out, err

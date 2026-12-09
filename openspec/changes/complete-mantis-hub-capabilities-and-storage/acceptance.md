@@ -10804,3 +10804,11 @@ TypeScript 和 Rust SDK 支持提交工作区文件及查询原回执。客户�
 托管 PostgreSQL CLI 作业发现拒绝导入的断言跨越了两种操作。绑定备用仓库的 CLI 现在携带请求 ID，成功绑定会产生一条 `repository_linked`。验收先单独核对该事件，再记录拒绝导入前的快照。依赖变动、正文变动、漏项、错误绑定和无权限导入仍须保持完整快照一致。
 
 使用本机 PostgreSQL 16 的隔离 TLS 数据库复跑 `postgres-schema.sh --cli-only`。迁移审计、双 Hub CLI、清单回写与 PostgreSQL 转回 SQLite 后的原回执复验通过。
+
+### 工作区文件冲突决定回执
+
+Owner 在合并提交前保存项目、请求 ID 和原决定摘要。应答丢失后，REST `POST /memory/files/conflicts/resolve/receipt` 或 MCP `memory_file_resolution_receipt` 可以查回原决定及当时的版本。查询重新核对当前 Owner 权限。同步和冲突审批有独立的回执坐标，同一个请求 ID 可对应两种命令。
+
+SQLite 两个 Hub 的存储合同在原合并提交后断开应答，随后将文件继续写到版本 5。另一端查回原版本 4。同键换摘要及非 Owner 被拒，回执查询不推进项目游标。SQLite MCP 定向用例查回原决定并拒绝 Worker。TypeScript 与 Rust SDK 的真实 HTTP 用例使用含中文、Emoji、HTML 特殊字符和 CRLF 的合并正文，随后写入更新版本并按原坐标查回决定。
+
+SQLite 与 PostgreSQL 16 TLS 的两个 Hub 各执行七项存储合同。两份报告各通过七项，均为零失败和零跳过。新用例包含同步、合并决定使用相同请求 ID 时的回执隔离。MongoDB 与 ScyllaDB 接入同一合同，真库覆盖以本次提交的托管报告为准。

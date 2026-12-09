@@ -340,6 +340,7 @@ func (a *httpAPI) restRoutes() *http.ServeMux {
 	m.HandleFunc("POST "+APIPrefix+"/memory/files/conflicts/list", action(s.ListMemoryFileConflicts))
 	m.HandleFunc("POST "+APIPrefix+"/memory/files/conflicts/get", action(s.GetMemoryFileConflict))
 	m.HandleFunc("POST "+APIPrefix+"/memory/files/conflicts/resolve", action(s.ResolveMemoryFileConflict))
+	m.HandleFunc("POST "+APIPrefix+"/memory/files/conflicts/resolve/receipt", action(s.ReadMemoryFileResolutionReceipt))
 	m.HandleFunc("POST "+APIPrefix+"/memory/search", action(s.SearchMemory))
 	m.HandleFunc("POST "+APIPrefix+"/memory/search/rebuild", action(s.RebuildMemorySearch))
 	m.HandleFunc("POST "+APIPrefix+"/memory/history", credentialAction("memory_history", s.MemoryHistory))

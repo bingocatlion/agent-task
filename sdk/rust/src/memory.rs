@@ -65,11 +65,12 @@ pub struct MemoryFileSync<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemoryFileSyncReceiptQuery {
+pub struct MemoryFileReceiptQuery {
     pub project: String,
     pub request_id: String,
     pub input_sha256: String,
 }
+pub type MemoryFileSyncReceiptQuery = MemoryFileReceiptQuery;
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct MemoryFileHead {
@@ -99,23 +100,76 @@ pub struct MemoryFileSyncReceipt {
     pub result: Option<MemoryFileSyncResult>,
 }
 
+#[derive(Clone, Copy, Serialize)]
+pub struct MemoryFileResolution<'a> {
+    pub project: &'a str,
+    pub conflict_id: &'a str,
+    pub expected_version: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub expected_deleted: bool,
+    pub request_id: &'a str,
+    #[serde(flatten)]
+    pub decision: MemoryFileDecision<'a>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(tag = "resolution", rename_all = "snake_case")]
+pub enum MemoryFileDecision<'a> {
+    Current,
+    Incoming,
+    Merged { content: &'a str },
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryFileResolutionState {
+    Resolved,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+pub struct MemoryFileResolutionResult {
+    pub state: MemoryFileResolutionState,
+    pub head: MemoryFileHead,
+    pub conflict_id: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+pub struct MemoryFileResolutionReceipt {
+    pub result: Option<MemoryFileResolutionResult>,
+}
+
 impl MemoryFileSync<'_> {
     /// Prepares the content-free coordinates of this exact request for later receipt lookup.
     pub fn receipt_query(&self) -> Result<MemoryFileSyncReceiptQuery, Error> {
-        // Match the field order above and Go encoding/json's default HTML escaping.
-        let json = serde_json::to_string(self)
-            .map_err(|_| Error::Configuration("could not encode memory file synchronization"))?
-            .replace('<', "\\u003c")
-            .replace('>', "\\u003e")
-            .replace('&', "\\u0026")
-            .replace('\u{2028}', "\\u2028")
-            .replace('\u{2029}', "\\u2029");
-        Ok(MemoryFileSyncReceiptQuery {
-            project: self.project.to_owned(),
-            request_id: self.request_id.to_owned(),
-            input_sha256: format!("{:x}", Sha256::digest(json.as_bytes())),
-        })
+        memory_file_receipt_coordinates(self.project, self.request_id, self)
     }
+}
+
+impl MemoryFileResolution<'_> {
+    /// Prepares the exact decision's receipt coordinates before sending it.
+    pub fn receipt_query(&self) -> Result<MemoryFileReceiptQuery, Error> {
+        memory_file_receipt_coordinates(self.project, self.request_id, self)
+    }
+}
+
+fn memory_file_receipt_coordinates(
+    project: &str,
+    request_id: &str,
+    payload: &impl Serialize,
+) -> Result<MemoryFileReceiptQuery, Error> {
+    // Match the Go structs' field order and encoding/json's default HTML escaping.
+    let json = serde_json::to_string(payload)
+        .map_err(|_| Error::Configuration("could not encode workspace file command"))?
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
+    Ok(MemoryFileReceiptQuery {
+        project: project.to_owned(),
+        request_id: request_id.to_owned(),
+        input_sha256: format!("{:x}", Sha256::digest(json.as_bytes())),
+    })
 }
 
 impl HubClient {
@@ -134,6 +188,27 @@ impl HubClient {
     ) -> Result<MemoryFileSyncReceipt, Error> {
         self.post(&["memory", "files", "sync", "receipt"], query)
             .await
+    }
+
+    /// Records an Owner decision against the version and deletion state shown during review.
+    pub async fn resolve_memory_file_conflict(
+        &self,
+        decision: &MemoryFileResolution<'_>,
+    ) -> Result<MemoryFileResolutionResult, Error> {
+        self.post(&["memory", "files", "conflicts", "resolve"], decision)
+            .await
+    }
+
+    /// Retrieves the first committed decision without resending merged contents.
+    pub async fn memory_file_resolution_receipt(
+        &self,
+        query: &MemoryFileReceiptQuery,
+    ) -> Result<MemoryFileResolutionReceipt, Error> {
+        self.post(
+            &["memory", "files", "conflicts", "resolve", "receipt"],
+            query,
+        )
+        .await
     }
 
     /// Saves a revision with a stable ID. Reuse the original input to recover a lost reply.

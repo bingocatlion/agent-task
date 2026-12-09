@@ -37,6 +37,8 @@ The `memory` module provides typed coordinates for a project, task, or Agent mem
 
 For workspace files, compute `upload.receipt_query()?` from the original `MemoryFileSync` before calling `hub.sync_memory_file(&upload)`. Persist the returned query coordinates. If the reply is lost, use `hub.memory_file_sync_receipt(&saved_query)` with the current project Owner credential. The lookup can return the first committed result after the file changes and sends only the project, request ID, and input digest. Keep the upload pending when `result` is `None`.
 
+For a conflict decision, persist `decision.receipt_query()?` before `hub.resolve_memory_file_conflict(&decision)`. Recover the first decision with `hub.memory_file_resolution_receipt(&saved_query)`. The lookup sends receipt coordinates only. Use the resolution lookup for a decision and the sync lookup for an upload.
+
 `PlatformClient` uses separate execution credentials and a configured project. Use `dispatch` with a persisted key and frozen inputs. If the reply is lost, `lookup_dispatch` reconciles the same key in that project. `get_run` checks the run's project, and `artifact` opens a download only for an artifact listed on that checked run. The host service owns local project authorization, operation persistence and the formal test verdict.
 
 The `hub_probe` example reads `MANTIS_URL`, `MANTIS_TOKEN` and `MANTIS_PROJECT` from the environment and verifies identity, tasks, plan and event access against a running Hub.

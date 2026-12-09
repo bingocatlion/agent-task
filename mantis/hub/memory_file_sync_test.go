@@ -2,6 +2,9 @@
 package hub_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -75,5 +78,22 @@ func TestMemoryFileSync_ThreeWayConflictRequiresReviewedResolution(t *testing.T)
 		LogicalPath: "memory/notes.md"}, http.StatusOK, &visible)
 	if visible.Version != 3 || !strings.HasSuffix(visible.Body, "[REDACTED]") {
 		t.Fatal("publishing the reviewed incoming copy did not preserve redaction")
+	}
+	sync(3, "after-approval", "Later workspace revision", &advanced)
+	draft := hub.MemoryFileResolutionInput{
+		MemoryFileConflictRef: hub.MemoryFileConflictRef{Project: "demo", ConflictID: diverged.ConflictID},
+		ExpectedVersion:       2, RequestID: "approve-notes", Resolution: "incoming",
+	}
+	payload, err := json.Marshal(draft)
+	requireNoError(t, err)
+	digest := sha256.Sum256(payload)
+	query := hub.MemoryFileReceiptQuery{Project: draft.Project, RequestID: draft.RequestID, InputSHA256: hex.EncodeToString(digest[:])}
+	if _, err := call[hub.MemoryFileReceipt](t.Context(), worker, "memory_file_resolution_receipt", query); hub.PublicFault(err).Code != "FORBIDDEN" {
+		t.Fatalf("a Worker could look up the decision: %v", err)
+	}
+	receipt, err := call[hub.MemoryFileReceipt](t.Context(), owner, "memory_file_resolution_receipt", query)
+	requireNoError(t, err)
+	if receipt.Result == nil || *receipt.Result != mcpResult || advanced.Head.Version != 4 {
+		t.Fatalf("MCP returned a different decision after a later edit: %+v", receipt.Result)
 	}
 }

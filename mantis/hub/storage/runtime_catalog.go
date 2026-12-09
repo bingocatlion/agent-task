@@ -227,9 +227,9 @@ type RuntimeMemoryFiles interface {
 	ResolveRuntimeMemoryFileConflict(context.Context, ProjectKey, string, RuntimeMemoryFileResolution) (MemoryFileSyncResult, error)
 }
 
-// RuntimeMemoryFileSyncReceipts exposes the original acknowledged sync metadata.
-type RuntimeMemoryFileSyncReceipts interface {
-	ReadRuntimeMemoryFileSyncReceipt(context.Context, ProjectKey, string, MemoryFileSyncReceiptQuery) (MemoryFileSyncReceipt, error)
+// RuntimeMemoryFileReceipts exposes the original acknowledged sync or resolution metadata.
+type RuntimeMemoryFileReceipts interface {
+	ReadRuntimeMemoryFileReceipt(context.Context, ProjectKey, string, string, MemoryFileReceiptQuery) (MemoryFileReceipt, error)
 }
 
 // RuntimeMemoryFileRetention manages exact file-version pins and bounded pruning.

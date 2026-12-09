@@ -1405,7 +1405,7 @@ Codex、Claude Code 和已登录的 Cursor CLI 分别通过 HTTP 和 stdio。每
 
 ## PostgreSQL 心跳详情合批
 
-心跳在同一事务校验读权限并读回任务、检查点、依赖和进度笔记。PG 驱动追踪测得返回详情的续租由 8 次操作降至 4 次。限制为仅心跳的凭证通过续租，要求详情时被拒且保留原租约。同机双 Hub 完成四轮容量样本，每轮 1,280 笔写入。50 ms 写入目标继续验收。 [OpenSpec 心跳详情合批验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-心跳详情合批复验)
+心跳在同一事务校验读权限并读回任务、检查点、依赖和进度笔记。PG 驱动追踪测得返回详情的续租由 8 次操作降至 4 次。限制为仅心跳的凭证通过续租，要求详情时被拒且保留原租约。同机双 Hub 完成四轮容量样本，每轮 1,280 笔写入。该轮沿用当时的 50 ms 写入门槛。 [OpenSpec 心跳详情合批验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-心跳详情合批复验)
 
 ## PostgreSQL 领单候选与签发
 
@@ -1465,14 +1465,14 @@ PostgreSQL 封存后，MongoDB 目标接写失去提交应答时按原封存证�
 
 同一受保护快照的建单准备阶段批量预读凭证、Agent、授权、回执、目录和依赖。实际规划使用原权限检查、批内暂存覆盖与提交期限。批量预读出现缺行时，逐条读取仍按原权限决定哪些记录需要验证。
 
-同机三成员 TLS、RF3 双 Hub 的两组 HTTP 写入 p95 分别下降 21.0% 和 31.7%，为 549.71 和 473.62 ms。四轮各确认并重放 80 笔。50 ms 容量门槛继续验收。 [样本与原生对照](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单规划预读对照)
+同机三成员 TLS、RF3 双 Hub 的两组 HTTP 写入 p95 分别下降 21.0% 和 31.7%，为 549.71 和 473.62 ms。四轮各确认并重放 80 笔。该轮未达到当时的 50 ms 写入门槛。 [样本与原生对照](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单规划预读对照)
 
 ## ScyllaDB 重试暂存复用对照
 
 建单失去提交头比较后沿用原任务 ID。已暂存节点在新的保护期内重新以 quorum 核对。内容一致时复用，节点缺失时重新条件写入并核验，内容不匹配时停止发布。
 
-真实双 Hub 最终候选两组 p95 为 527.49 和 516.13 ms。四轮各确认并重放 80 笔。容量验收保留 50 ms 门槛。 [配对样本与真库复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-重试暂存复用对照)
+真实双 Hub 最终候选两组 p95 为 527.49 和 516.13 ms。四轮各确认并重放 80 笔。该轮未达到当时的 50 ms 写入门槛。 [配对样本与真库复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-重试暂存复用对照)
 
 ## ScyllaDB 建单保护切换复验
 
-在已知建单失去竞争时，下一次保护登记原子退休旧读根及暂存保护。受控的真库竞争中，写入方的保护提交由 6 次降为 5 次。旧头猜测过时、交换应答丢失、请求取消和重试耗尽均有定向回归。两个 Hub 的写入 p95 对照降到 534.85 和 515.91 ms，50 ms 容量门槛继续验收。 [分段计时与双 Hub 对照](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单保护切换复验)
+在已知建单失去竞争时，下一次保护登记原子退休旧读根及暂存保护。受控的真库竞争中，写入方的保护提交由 6 次降为 5 次。旧头猜测过时、交换应答丢失、请求取消和重试耗尽均有定向回归。两个 Hub 的写入 p95 对照降到 534.85 和 515.91 ms。该轮未达到当时的 50 ms 写入门槛。 [分段计时与双 Hub 对照](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单保护切换复验)

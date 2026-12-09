@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -78,6 +79,7 @@ func (a *httpAPI) withActor(channel string, next http.Handler) http.Handler {
 }
 
 func withHubActor(channel string, next http.Handler, authenticate func(context.Context, string) (Actor, error)) http.Handler {
+	measureAuth := os.Getenv("MANTIS_HUB_TASK_CREATE_AUTH_TIMING") == "1"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		defer func() {
@@ -89,6 +91,7 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 			return
 		}
 		ctx := storage.WithCredentialRequestChannel(r.Context(), channel)
+		authStarted := time.Now()
 		actor, err := authenticate(ctx, token)
 		if r.Context().Err() != nil {
 			return
@@ -96,6 +99,10 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 		if err != nil {
 			writeFault(w, err)
 			return
+		}
+		if measureAuth && channel == accessREST && r.Method == http.MethodPost && r.URL.Path == APIPrefix+"/tasks/create-batch" {
+			milliseconds := float64(time.Since(authStarted)) / float64(time.Millisecond)
+			w.Header().Set("Server-Timing", "hub_auth;dur="+strconv.FormatFloat(milliseconds, 'f', 3, 64))
 		}
 		releaseCredential, permitted := permitHubCredential(w, r, token)
 		if !permitted {

@@ -170,6 +170,7 @@ function scyllaCoordinatorDeltas(before, after) {
 }
 
 async function measureScyllaHotspot() {
+  const timing = process.env.MANTIS_SCYLLADB_HTTP_TIMING === "1";
   const agents = 20;
   const writes = 4;
   const project = 'contract-' + fixture + '-write-capacity';
@@ -189,16 +190,17 @@ async function measureScyllaHotspot() {
       const ref = `worker-${index}-${round}`;
       const input = { project, request_id: ref, tasks: [{ ref, title: ref }] };
       const begin = performance.now();
-      let id, fault;
+      let id, fault, auth;
       try {
         const response = await request(endpoints[node], path, token, input);
+        if (timing) auth = Number((response.headers.get("Server-Timing") ?? "").match(/^hub_auth;dur=(\d+(?:\.\d+)?)$/)?.[1]);
         const body = await response.json();
         id = response.ok ? body.tasks?.[0]?.task?.id : undefined;
         if (!id) fault = body.code ?? `HTTP_${response.status}`;
       } catch (error) {
         fault = error.name;
       }
-      samples.push({ index, node, input, id, fault, elapsed: performance.now() - begin });
+      samples.push({ index, node, input, id, fault, auth, elapsed: performance.now() - begin });
     }
   }));
   const afterWrites = before ? await scyllaCoordinatorCounters(metricsHosts) : null;
@@ -217,6 +219,19 @@ async function measureScyllaHotspot() {
     by_hub: byHub, gate_ms: 100,
     faults: Object.fromEntries(counts), committed: 0, replayed: 0, passed: false,
   };
+  if (timing) {
+    writeCapacity.auth_timing = endpoints.map((_, hub) => {
+      const rows = samples.filter(row => row.node === hub && row.id);
+      assert.ok(rows.length && rows.every(({ auth, elapsed }) => Number.isFinite(auth) && auth >= 0 && auth <= elapsed),
+        'Missing or invalid Hub authentication timing');
+      rows.sort((a, b) => b.elapsed - a.elapsed);
+      const tail = rows.slice(0, Math.ceil(rows.length * 0.1));
+      const mean = values => Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2));
+      return { hub, samples: rows.length, tail_samples: tail.length,
+        tail_mean_auth_ms: mean(tail.map(row => row.auth)),
+        tail_mean_other_ms: mean(tail.map(row => row.elapsed - row.auth)) };
+    });
+  }
   if (before) writeCapacity.coordinator_cas = scyllaCoordinatorDeltas(before, afterWrites);
 
   // Capture the published state before any replay can affect an uncommitted request.
@@ -309,6 +324,7 @@ try {
       await writeFile(env.MANTIS_CONTENT_KEY_FILE, JSON.stringify({
         active: 'fixture', keys: { fixture: randomBytes(32).toString('base64') },
       }), { mode: 0o600, flag: 'wx' });
+      if (scyllaTeam && process.env.MANTIS_SCYLLADB_HTTP_TIMING === '1') env.MANTIS_HUB_TASK_CREATE_AUTH_TIMING = '1';
       const storageArgs = ['-driver', 'scylladb'];
       const first = await startHub(binary, storageArgs, env);
       const second = await startHub(binary, storageArgs, { ...env, MANTIS_SCYLLADB_SCHEMA_MODE: 'audit' });

@@ -97,6 +97,12 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 	}()
 	tx := context.WithValue(mongo.NewSessionContext(ctx, session), retryableMongoTransaction{}, retry)
 	backoff := initialWriteConflictDelay
+	maxBackoff := maxWriteConflictDelay
+	if batched, _ := ctx.Value(projectBatchRetryKey{}).(bool); batched {
+		// Each Hub already limits a project to one active batch. Let contenders
+		// retry sooner after a completed project write releases the fence.
+		maxBackoff = projectBatchWriterYield
+	}
 	for ctx.Err() == nil {
 		if err := session.StartTransaction(snapshotTransaction()); err != nil {
 			return zero, publicTransactionError(ctx, err)
@@ -125,7 +131,7 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 				if errors.As(err, &admission) {
 					phase = storage.WriteConflictAdmission
 				}
-				waitAfterWriteConflict(ctx, err, &backoff, phase)
+				waitAfterWriteConflict(ctx, err, &backoff, maxBackoff, phase)
 				continue
 			}
 			return zero, publicTransactionError(ctx, err)
@@ -138,7 +144,7 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 			return result, nil
 		}
 		if retry && ctx.Err() == nil && !ambiguousMongoCommit(err) && hasMongoLabel(err, transientTransaction) {
-			waitAfterWriteConflict(ctx, err, &backoff, storage.WriteConflictCommit)
+			waitAfterWriteConflict(ctx, err, &backoff, maxBackoff, storage.WriteConflictCommit)
 			continue
 		}
 		return zero, commitTransactionError(ctx, requestID, err)
@@ -152,7 +158,7 @@ func isMongoWriteConflict(err error) bool {
 }
 
 // waitAfterWriteConflict spaces retries that would compete for the same hot records.
-func waitAfterWriteConflict(ctx context.Context, err error, backoff *time.Duration, phase storage.WriteConflictPhase) {
+func waitAfterWriteConflict(ctx context.Context, err error, backoff *time.Duration, maxBackoff time.Duration, phase storage.WriteConflictPhase) {
 	if !isMongoWriteConflict(err) {
 		return
 	}
@@ -163,7 +169,7 @@ func waitAfterWriteConflict(ctx context.Context, err error, backoff *time.Durati
 	half := *backoff / 2
 	timer := time.NewTimer(half + rand.N(half))
 	defer timer.Stop()
-	*backoff = min(*backoff*2, maxWriteConflictDelay)
+	*backoff = min(*backoff*2, maxBackoff)
 	select {
 	case <-ctx.Done():
 	case <-timer.C:

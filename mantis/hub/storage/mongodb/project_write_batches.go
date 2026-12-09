@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	projectBatchLimit      = 4
-	projectBatchQueueLimit = 32
-	projectBatchGather     = time.Millisecond
+	projectBatchLimit       = 4
+	projectBatchQueueLimit  = 32
+	projectBatchGather      = time.Millisecond
+	projectBatchWriterYield = 8 * time.Millisecond
 )
 
 const (
@@ -129,6 +130,7 @@ func (s *Store) drainProjectBatches(scope projectID) {
 	gatherStartedAt := time.Now()
 	time.Sleep(projectBatchGather)
 	gatheredAt := time.Now()
+	yield := false
 	for {
 		queue := &s.projectBatches
 		queue.mu.Lock()
@@ -137,6 +139,14 @@ func (s *Store) drainProjectBatches(scope projectID) {
 			delete(queue.pending, scope)
 			queue.mu.Unlock()
 			return
+		}
+		if yield {
+			queue.mu.Unlock()
+			// Let a peer retry admission before this Hub starts another batch.
+			// A finished transaction holds no database locks during this pause.
+			time.Sleep(projectBatchWriterYield)
+			yield = false
+			continue
 		}
 		count := min(len(current), projectBatchLimit)
 		cmds := append([]*projectBatchCommand(nil), current[:count]...)
@@ -167,10 +177,12 @@ func (s *Store) drainProjectBatches(scope projectID) {
 		if len(admitted) == 1 {
 			admitted[0].done <- admitted[0].runAlone()
 		} else if len(admitted) > 1 {
-			s.commitProjectBatch(scope, admitted)
+			yield = s.commitProjectBatch(scope, admitted)
 		}
 	}
 }
+
+type projectBatchRetryKey struct{}
 
 type projectBatchContext struct {
 	context.Context
@@ -184,7 +196,7 @@ func (ctx projectBatchContext) Value(key any) any {
 	return ctx.caller.Value(key)
 }
 
-func (s *Store) commitProjectBatch(scope projectID, cmds []*projectBatchCommand) {
+func (s *Store) commitProjectBatch(scope projectID, cmds []*projectBatchCommand) bool {
 	batch, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stops := make(map[*projectBatchCommand]func() bool, len(cmds))
@@ -192,7 +204,7 @@ func (s *Store) commitProjectBatch(scope projectID, cmds []*projectBatchCommand)
 		stops[cmd] = context.AfterFunc(cmd.ctx, cancel)
 		defer stops[cmd]()
 	}
-	ctx := storage.WithWriteConflictTiming(batch, func(phase storage.WriteConflictPhase, wait time.Duration) {
+	ctx := storage.WithWriteConflictTiming(context.WithValue(batch, projectBatchRetryKey{}, true), func(phase storage.WriteConflictPhase, wait time.Duration) {
 		for _, cmd := range cmds {
 			if observe := storage.WriteConflictTiming(cmd.ctx); observe != nil {
 				observe(phase, wait)
@@ -262,4 +274,5 @@ func (s *Store) commitProjectBatch(scope projectID, cmds []*projectBatchCommand)
 			cmd.done <- err
 		}
 	}
+	return err == nil && len(cmds) > 0
 }

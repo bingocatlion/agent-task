@@ -32,7 +32,9 @@ func TestMongoProjectBatchCommitsTwoCommandsTogether(t *testing.T) {
 			},
 		})
 	}
-	store.commitProjectBatch(projectID{Tenant: "test", Project: "test"}, two)
+	if !store.commitProjectBatch(projectID{Tenant: "test", Project: "test"}, two) {
+		t.Fatal("a committed batch should give the next writer a chance to enter")
+	}
 	for _, command := range two {
 		if err := <-command.done; err != nil {
 			t.Fatal(err)
@@ -77,7 +79,9 @@ func TestMongoProjectBatchAbortsBeforeRetryingIndividually(t *testing.T) {
 			return bad
 		},
 	}
-	store.commitProjectBatch(projectID{Tenant: "test", Project: "test"}, []*projectBatchCommand{first, second})
+	if store.commitProjectBatch(projectID{Tenant: "test", Project: "test"}, []*projectBatchCommand{first, second}) {
+		t.Fatal("an aborted batch should not delay the next batch")
+	}
 	if firstErr, secondErr := <-first.done, <-second.done; firstErr != nil || !errors.Is(secondErr, bad) || replayed != 2 {
 		t.Fatalf("unexpected individual replay results: %v / %v, retries=%d", firstErr, secondErr, replayed)
 	}
@@ -107,7 +111,9 @@ func TestMongoProjectBatchReconcilesEachReceiptAfterUncertainCommit(t *testing.T
 			},
 		})
 	}
-	store.commitProjectBatch(projectID{Tenant: "test", Project: "test"}, batch)
+	if store.commitProjectBatch(projectID{Tenant: "test", Project: "test"}, batch) {
+		t.Fatal("an unknown batch commit should not schedule a new wait")
+	}
 	for _, cmd := range batch {
 		if err := <-cmd.done; err != nil {
 			t.Fatal(err)

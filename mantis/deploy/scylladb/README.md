@@ -254,6 +254,8 @@ bash scripts/verify-mantis-storage-contract.sh scylladb-team /tmp/mantis-scyllad
 
 GitHub Actions 单独运行三成员合同并上传 `mantis-scylladb-team-storage-contract`。存储及发布门禁同时要求单节点报告与三成员报告，核对同次运行、提交、当前 CQL 版本、七项用例和实际拓扑。团队部署支持范围还取决于跨主机故障域和容量验收。
 
+同机三成员 TLS/RF3 已通过双 Hub 热点写入的服务端 100 ms 门槛。使用 `--protection-receipts` 复验分块节点回收、旧格式写入栅栏和一员停机时的格式 4 归档恢复。跨物理主机部署继续分别验收。 [容量记录](../../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单首批入队与格式隔离复验) · [回收与恢复记录](../../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-分块事件回收与归档恢复)
+
 使用 `--browser-board` 在同一拓扑验证一万任务的 MUI 看板。浏览器只访问本机回环的 HTTPS Hub，CQL 保持在私有网络。夹具核对三个机架、TLS 和 RF3，再通过正常 API 导入 8,000 条完成任务和 2,000 条待办。以只读凭证打开五个新浏览器页面，测量点击连接至首张任务卡可见的耗时。最后一轮复验已完成列翻页和全量搜索。命令先保存报告，再判断 p95 是否小于 500 ms。
 
 ```sh

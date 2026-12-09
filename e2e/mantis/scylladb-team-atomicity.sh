@@ -34,7 +34,7 @@ case "$mode" in
       exit 2
     fi
     if [[ "$mode" == --protection-receipts ]]; then
-      native_pattern='^TestLiveScyllaTenant(Reconciles(Cutover|Maintenance)ProtectionReplies|RetriesTaskCreationUsingVerifiedStage|ConditionalNodeBatchRetainsExistingIncarnations|TaskCloseoutReplaysAfterEachLostReply|ReplaysFrozenKnowledgeWhileMutationQueueIsBusy|PackedRootFencesLegacyWriter)$'
+      native_pattern='^TestLiveScyllaTenant(Reconciles(Cutover|Maintenance)ProtectionReplies|RetriesTaskCreationUsingVerifiedStage|ConditionalNodeBatchRetainsExistingIncarnations|TaskCloseoutReplaysAfterEachLostReply|ReplaysFrozenKnowledgeWhileMutationQueueIsBusy|PackedRootFencesLegacyWriter|CollectionRetainsPinnedPackedEvents)$'
     else
       native_pattern='^TestLiveScyllaTenantReconcilesCutoverProtectionReplies$'
     fi
@@ -570,6 +570,7 @@ if [[ "$mode" == --cutover-receipts || "$mode" == --protection-receipts ]]; then
   run_with_replica_outage TestLiveScyllaTenantReconcilesCutoverProtectionReplies source-cutover-receipts
   if [[ "$mode" == --protection-receipts ]]; then
     run_with_replica_outage TestLiveScyllaTenantReconcilesMaintenanceProtectionReplies maintenance-receipts
+    run_with_replica_outage TestLiveScyllaTenantRestoresFrozenArchiveWithAvailableQuorum packed-archives
   fi
   exit
 fi

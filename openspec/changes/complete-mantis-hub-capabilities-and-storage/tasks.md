@@ -918,6 +918,7 @@
   - SQL 044 已暂存提交及返工凭证来源，并以当前授权判断原 Agent 的返工资格。已接通按租户、原冻结代次和目标身份封存及激活，用模拟 ScyllaDB 源与 PostgreSQL 真库验证。见 [ScyllaDB 提交凭证与目标激活](acceptance.md#scylladb-提交凭证与目标激活)。
   - 真实 ScyllaDB 冻结后重连，向 PostgreSQL TLS 真库暂存、封存源并激活目标。原领单和心跳回执完整重放，目标接受新任务。三成员 RF3 冻结后实际停止一员，余下 quorum 完成同引擎文件导出和异 keyspace 恢复，第三成员重启加入后复核并清理。见 [ScyllaDB 冻结归档与真实跨库切换](acceptance.md#scylladb-冻结归档与真实跨库切换)。
 - [ ] 7.6 运行全套真库合同与热点租户压测。记录 CAS 争用、p95、树写放大和回收水位。达标后声明实际支持拓扑。
+  - Ubuntu 同机三成员完成 57 项原生合同和六项实际副本停机复验。共享准入原生热点 p95 为 142.61 ms，80 笔均确认与回放。已记录 CAS、树写入及回收水位，双 Hub HTTP 容量与独立故障域继续验收。见 [Ubuntu 全量原生合同](acceptance.md#scylladb-ubuntu-全量原生合同与-quorum-复验)。
   - 阿里云 Ubuntu 同机三成员复验，单独增加分片后双 Hub 热点 p95 为 513.72 / 537.47 ms。写入与回执均通过完整性校验，100 ms 容量与跨主机拓扑仍待验收。见 [Ubuntu 分片与内存拆分复验](acceptance.md#ubuntu-分片与内存拆分复验)。
   - 热点容量单独按 Hub 服务端写入 p95 判定。本机三成员真库的服务端整体 p95 为 566.1 ms。见 [服务端容量口径](acceptance.md#scylladb-服务端容量口径)。
   - 建单批次上限从 4 提到 8。两组独立队列的热点建单 p95 均下降，仍高于 100 ms。见 [扩大批次对照](acceptance.md#scylladb-热点建单扩大批次)。

@@ -20,6 +20,38 @@ import (
 )
 
 func verifyMongoExpiryBatchReadback(t *testing.T, writer, peer *Store) {
+	t.Run("the second event collision rolls back the whole lease batch", func(t *testing.T) {
+		ctx := t.Context()
+		key, rows := mongoDueLeases(t, writer, "reap-event-collision")
+		before := mongoPlanControlCursor(t, peer, key)
+		conflict := eventID{Scope: keyForProject(key), Cursor: before + 2}
+		events := writer.db.Collection(eventCollection)
+		if _, err := events.InsertOne(ctx, eventDocument{ID: conflict,
+			Value: storage.RuntimeProjectEvent{Cursor: conflict.Cursor, Kind: "fixture_collision"}}); err != nil {
+			t.Fatal(err)
+		}
+		if count, err := writer.Reap(ctx, key, 2); err == nil || count != 0 {
+			t.Fatalf("a conflicting event published part of the expiry batch: %d (%v)", count, err)
+		}
+		assertMongoWorkerEventDelta(t, peer, key, before, 0)
+		for _, row := range rows {
+			current, err := peer.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: row.ID, Credential: reconciliationOwner})
+			if err != nil || current.Status != "doing" || current.LeaseUntil == nil {
+				t.Fatalf("event collision changed task %s before commit: %v", row.ID, err)
+			}
+		}
+		first := eventID{Scope: conflict.Scope, Cursor: before + 1}
+		if count, err := events.CountDocuments(ctx, bson.D{{Key: "_id", Value: first}}); err != nil || count != 0 {
+			t.Fatalf("first expiry event survived the rolled-back batch: %d (%v)", count, err)
+		}
+		if _, err := events.DeleteOne(ctx, bson.D{{Key: "_id", Value: conflict}}); err != nil {
+			t.Fatal(err)
+		}
+		if count, err := peer.Reap(ctx, key, 2); err != nil || count != 2 {
+			t.Fatalf("the second connection could not release both unchanged leases: %d (%v)", count, err)
+		}
+		assertMongoWorkerEventDelta(t, peer, key, before, 2)
+	})
 	t.Run("lease reaper restores the count after another Agent claims", func(t *testing.T) {
 		ctx := t.Context()
 		key, rows := mongoDueLeases(t, writer, "reap-committed")
@@ -31,7 +63,17 @@ func verifyMongoExpiryBatchReadback(t *testing.T, writer, peer *Store) {
 		}
 		before := mongoPlanControlCursor(t, peer, key)
 		var successor *storage.TaskLease
-		monitored, stop := losePlanControlCommitReply(t, writer, func() {
+		var cursorUpdates, eventInserts, taskUpdates atomic.Int64
+		monitored, stop := monitorCommitReplyLoss(t, writer, 0, func(_ context.Context, command *event.CommandStartedEvent) {
+			switch {
+			case command.CommandName == "update" && command.Command.Lookup("update").StringValue() == projectCollection:
+				cursorUpdates.Add(1)
+			case command.CommandName == "insert" && command.Command.Lookup("insert").StringValue() == eventCollection:
+				eventInserts.Add(1)
+			case command.CommandName == "update" && command.Command.Lookup("update").StringValue() == taskCollection:
+				taskUpdates.Add(1)
+			}
+		}, func() {
 			var err error
 			successor, err = peer.Claim(ctx, storage.TaskClaimCommand{ProjectKey: key, TaskID: rows[0].ID,
 				Credential: worker, RequestID: "expiry-successor"})
@@ -43,6 +85,10 @@ func verifyMongoExpiryBatchReadback(t *testing.T, writer, peer *Store) {
 		count, err := monitored.Reap(ctx, key, 2)
 		if err != nil || count != 2 || successor == nil {
 			t.Fatalf("lost lease-reap reply did not restore the two-task count: %d (%v)", count, err)
+		}
+		if cursorUpdates.Load() != 1 || eventInserts.Load() != 1 || taskUpdates.Load() != 1 {
+			t.Fatalf("two lease expiries used %d cursor updates, %d event inserts and %d task updates",
+				cursorUpdates.Load(), eventInserts.Load(), taskUpdates.Load())
 		}
 		current, err := peer.ReadRuntimeTask(ctx, storage.TaskAccess{ProjectKey: key, TaskID: successor.TaskID, Credential: worker})
 		if err != nil || current.Generation != successor.LeaseGeneration || current.Status != "doing" {

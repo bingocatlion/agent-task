@@ -346,16 +346,12 @@ func leaseTaskUpdate(task taskDocument) bson.D {
 
 // appendLeaseEvent writes a project event at the next fenced cursor.
 func (s *Store) appendLeaseEvent(ctx context.Context, project *projectState, task, actor, kind, status string) error {
-	return s.appendLeaseEventWithExpiryBatch(ctx, project, task, actor, kind, status, nil)
-}
-
-func (s *Store) appendLeaseEventWithExpiryBatch(ctx context.Context, project *projectState, task, actor, kind, status string, batch *expiryBatch) error {
-	row, err := nextLeaseEvent(project, task, actor, kind, status, batch)
+	row, err := nextLeaseEvent(project, task, actor, kind, status, nil)
 	if err != nil {
 		return err
 	}
 	update := incrementProjectEventCursor()
-	if batch == nil && s.canBulkWriteProjectEvent(ctx) {
+	if s.canBulkWriteProjectEvent(ctx) {
 		return s.writeCombinedProjectEvent(ctx, project.ID, update, row)
 	}
 	_, err = s.db.Collection(projectCollection).UpdateByID(ctx, project.ID, update)

@@ -638,6 +638,7 @@
   - 已确认第二台 Mac 的已授权 SSH 主机密钥并复测最新构建。局域网直连 TLS 完成全部 1,280 笔写入，混合 p95 515.6 ms，远端首屏 777 ms。容量门槛仍未通过。见 [恢复连接后的双机复验](acceptance.md#恢复连接后的双机协作与容量复验)。
   - PostgreSQL 续租后读取规则上下文，空规则目录的驱动操作 11 → 8，两个已发布规则集 15 → 9。单机双 Hub 续租 p95 49.1 → 46.5 ms，跨机容量继续验收。见 [PostgreSQL 续租规则读取合批](acceptance.md#postgresql-续租规则读取合批)。
   - PostgreSQL 续租规则读取与项目游标写入解耦。ECS 三轮各返回 320 个规则摘要。两次无注入双 Hub 整体写入 p95 为 95.0 和 102.6 ms，100 ms 稳定性仍待通过。见 [续租规则与游标解耦](acceptance.md#postgresql-续租规则与项目游标解耦)。
+  - PostgreSQL 指定领单分段显示，慢端最慢 16 笔的项目写锁区间均值为 111.96 ms，给 Hub B 的数据库连线注入 4 ms 后为 131.54 ms。下一轮验证缩短持锁区间及两端 100 ms 的稳定性。见 [指定领单项目写锁分段](acceptance.md#postgresql-指定领单项目写锁分段)。
   - PostgreSQL Agent 身份检查通过后合批活动记录、规则引用和有权限的租约读取。TLS 真库写权限 Agent 9 → 7 次驱动操作，只读 Agent 8 → 7 次。跨机首屏和写入门槛继续验收。见 [PostgreSQL Agent 会话读取合批](acceptance.md#postgresql-agent-会话读取合批)。
   - PostgreSQL 项目快照鉴权后在同一 MVCC 事务批量读取游标、任务及依赖。TLS 真库的驱动操作数由 6 降至 4，跨机候选远端首屏 p95 为 795 ms，仍待通过 500 ms。见 [PostgreSQL 看板快照读取合批](acceptance.md#postgresql-看板快照读取合批)。
   - 看板快照按 HTTP 请求协商 gzip。真实双机 PostgreSQL TLS 复测中，相同快照的网络正文由 2,930,751 字节降至 479,481，远端下载从 148–236 ms 降至 23–41 ms。首屏 p95 仍为 1,178 ms，继续验收。见 [跨机看板快照压缩复验](acceptance.md#跨机看板快照压缩复验)。

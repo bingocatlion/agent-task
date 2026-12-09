@@ -127,15 +127,28 @@ func (p *taskStore) runKeyedClaim(ctx context.Context, cmd storage.TaskClaimComm
 		fingerprint := credentialDigest(string(query))
 		var receipt pgx.Batch
 		var lease *storage.TaskLease
+		timing := storage.PostgresClaimTimingFrom(ctx)
+		var started time.Time
+		if timing != nil {
+			started = time.Now()
+		}
 		if authorized.receipt != nil {
 			lease, err = replayClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, authorized.now, *authorized.receipt)
 		} else {
 			lease, err = resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, authorized.expiry, false, false, &receipt)
 		}
+		if timing != nil {
+			timing.Mutation += time.Since(started)
+			started = time.Now()
+		}
 		if err != nil {
 			return nil, taskStatementError(err)
 		}
-		if err := commitTaskReceipt(ctx, tx, &receipt); err != nil {
+		err = commitTaskReceipt(ctx, tx, &receipt)
+		if timing != nil {
+			timing.ReceiptCommit += time.Since(started)
+		}
+		if err != nil {
 			return nil, err
 		}
 		return lease, nil

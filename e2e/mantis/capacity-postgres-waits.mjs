@@ -10,10 +10,13 @@ const waitQuery = `SELECT COALESCE(jsonb_agg(jsonb_build_object(
   'pid', pid, 'peer', host(client_addr) <> '127.0.0.1',
   'state', state, 'wait_type', wait_event_type, 'wait_event', wait_event,
   'query_family', CASE
-    WHEN query LIKE 'WITH runtime_read_project%' THEN 'project_rules_read_lock'
+    WHEN query LIKE 'WITH runtime_read_project%' OR
+         query LIKE 'WITH heartbeat_lock_clock%runtime_read_project%FOR KEY SHARE%' THEN 'project_rules_read_lock'
     WHEN query LIKE 'SELECT id FROM mantis.projects%FOR NO KEY UPDATE%' OR
-         query LIKE 'WITH locked AS MATERIALIZED%deps_unblock_on%' THEN 'project_write_lock'
+         query LIKE 'WITH locked AS MATERIALIZED%deps_unblock_on%' OR
+         query LIKE 'WITH heartbeat_lock_clock%FOR NO KEY UPDATE OF p%' THEN 'project_write_lock'
     WHEN query LIKE 'SELECT id FROM mantis.tasks%FOR NO KEY UPDATE%' THEN 'task_write_lock'
+    WHEN query LIKE 'WITH observed AS%claim_receipt_key%claim_window%' THEN 'point_claim'
     WHEN query LIKE 'WITH task_read_credential%' THEN 'credential_or_detail'
     WHEN query LIKE 'WITH observed AS%FROM mantis.cutover_handoff_receipts%' THEN 'handoff'
     WHEN query LIKE 'WITH observed AS%, saved AS (%' THEN 'checkpoint'

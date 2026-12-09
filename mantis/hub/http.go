@@ -30,6 +30,7 @@ type taskCreationTimingRequest struct {
 	mongoBackoff            map[storage.WriteConflictPhase]mongoWriteBackoff
 	mongoQueue              *mongoProjectQueueTiming
 	postgresHeartbeat       *storage.PostgresHeartbeatTiming
+	postgresClaim           *storage.PostgresClaimTiming
 	heartbeatAuthentication time.Duration
 }
 type mongoProjectQueueTiming struct {
@@ -102,6 +103,7 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 	measureMongoBackoff := os.Getenv("MANTIS_HUB_MONGO_BACKOFF_TIMING") == "1"
 	measureWrites := os.Getenv("MANTIS_HUB_LEASE_WRITE_TIMING") == "1"
 	measurePostgresHeartbeat := os.Getenv("MANTIS_HUB_POSTGRES_HEARTBEAT_TIMING") == "1"
+	measurePostgresClaim := os.Getenv("MANTIS_HUB_POSTGRES_CLAIM_TIMING") == "1"
 	measureAuth := os.Getenv("MANTIS_HUB_TASK_CREATE_AUTH_TIMING") == "1"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -123,7 +125,7 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 		authStarted := time.Now()
 		actor, err := authenticate(ctx, token)
 		var authElapsed time.Duration
-		if measureAuth || measurePostgresHeartbeat {
+		if measureAuth || measurePostgresHeartbeat || measurePostgresClaim {
 			authElapsed = time.Since(authStarted)
 		}
 		if r.Context().Err() != nil {
@@ -150,6 +152,10 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 					timing.postgresHeartbeat = &storage.PostgresHeartbeatTiming{}
 					timing.heartbeatAuthentication = authElapsed
 					ctx = storage.WithPostgresHeartbeatTiming(ctx, timing.postgresHeartbeat)
+				}
+				if measurePostgresClaim && r.URL.Path == APIPrefix+"/tasks/claim" {
+					timing.postgresClaim = &storage.PostgresClaimTiming{Authentication: authElapsed}
+					ctx = storage.WithPostgresClaimTiming(ctx, timing.postgresClaim)
 				}
 				if measureMongoBackoff {
 					timing.mongoBackoff = make(map[storage.WriteConflictPhase]mongoWriteBackoff)
@@ -391,6 +397,14 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 		}
 		if timing, ok := r.Context().Value(taskCreationTimingContext{}).(taskCreationTimingRequest); ok {
 			w.Header().Add("Server-Timing", hubTiming("hub_system", time.Since(timing.started)))
+			if claim := timing.postgresClaim; claim != nil && claim.ObservedProjectLock {
+				w.Header().Add("Server-Timing", hubTiming("pg_claim_auth", claim.Authentication))
+				w.Header().Add("Server-Timing", hubTiming("pg_claim_transaction", claim.Transaction))
+				w.Header().Add("Server-Timing", hubTiming("pg_claim_detail", claim.Detail))
+				w.Header().Add("Server-Timing", hubTiming("pg_claim_mutation", claim.Mutation))
+				w.Header().Add("Server-Timing", hubTiming("pg_claim_receipt_commit", claim.ReceiptCommit))
+				w.Header().Add("Server-Timing", hubTiming("pg_claim_project_lock", claim.ProjectLock))
+			}
 			if heartbeat := timing.postgresHeartbeat; heartbeat != nil && heartbeat.Lease > 0 {
 				w.Header().Add("Server-Timing", hubTiming("pg_heartbeat_auth", timing.heartbeatAuthentication))
 				w.Header().Add("Server-Timing", hubTiming("pg_heartbeat_lease", heartbeat.Lease))

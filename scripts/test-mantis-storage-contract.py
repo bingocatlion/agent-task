@@ -502,6 +502,23 @@ class PostgresCapacityGateTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("rule digest evidence", result.stderr)
 
+    def test_postgres_claim_timing_checks_both_hubs_and_atomic_write_intervals(self):
+        report = self.capacity_report()
+        claims = [row for row in report["writes"]["service_samples"] if row["command"] == "claim"]
+        for row in claims:
+            row["postgres_claim"] = {
+                "auth_ms": 2, "transaction_ms": 42, "detail_ms": 8,
+                "mutation_ms": 27, "receipt_commit_ms": 7, "project_lock_ms": 25,
+            }
+        valid = self.verify(report)
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        claims[0]["postgres_claim"]["project_lock_ms"] = 29
+        invalid = self.verify(report)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("claim phase measurements", invalid.stderr)
+        del claims[0]["postgres_claim"]
+        self.assertNotEqual(self.verify(report).returncode, 0)
+
     def test_docker_database_delay_requires_real_samples_and_is_diagnostic_only(self):
         report = self.capacity_report()
         del report["nodes"]

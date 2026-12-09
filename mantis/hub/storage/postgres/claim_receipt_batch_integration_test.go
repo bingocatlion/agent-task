@@ -61,11 +61,15 @@ func verifyClaimReceiptBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a,
 		first <- result{lease, err}
 	}()
 	waitForPostgresLock(t, ctx, a.pool, "INSERT INTO mantis.command_receipts%")
+	timing := &storage.PostgresClaimTiming{}
 	go func() {
-		lease, err := b.TaskClaims().Claim(ctx, input)
+		lease, err := b.TaskClaims().Claim(storage.WithPostgresClaimTiming(ctx, timing), input)
 		replay <- result{lease, err}
 	}()
-	waitForPostgresLock(t, ctx, a.pool, "%SELECT deps_unblock_on FROM mantis.projects%")
+	waitForPostgresLock(t, ctx, a.pool, "WITH heartbeat_lock_clock%FOR NO KEY UPDATE OF p%")
+	if _, err := barrier.Exec(ctx, "SELECT pg_sleep(0.06)"); err != nil {
+		t.Fatal(err)
+	}
 	if err := barrier.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +94,10 @@ func verifyClaimReceiptBatch(t *testing.T, ctx context.Context, db *pgx.Conn, a,
 	}
 	if queries := tracer.count.Load(); queries != 3 {
 		t.Fatalf("keyed point claim used %d database operations, expected three including begin and commit", queries)
+	}
+	if !timing.ObservedProjectLock || timing.ProjectLock < 55*time.Millisecond ||
+		timing.ProjectLock > timing.Mutation || timing.ReceiptCommit <= 0 {
+		t.Fatalf("receipt reconciliation did not measure the held project lock and commit: %+v", timing)
 	}
 	t.Log("Waiting claim observed the committed receipt after the project lock and published one lease, event and receipt in three driver operations")
 

@@ -3,6 +3,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -38,10 +39,26 @@ func lockAndTryKeyedPointClaim(ctx context.Context, tx pgx.Tx, cmd storage.TaskC
 	var out lockedPointClaim
 	token := generateTaskToken("claim_")
 	var batch pgx.Batch
-	batch.Queue(lockTaskProjectSQL, cmd.Tenant, cmd.Project).QueryRow(func(row pgx.Row) error {
-		_, _, err := scanLockedTaskProject(row)
-		return err
-	})
+	if timing := storage.PostgresClaimTimingFrom(ctx); timing != nil {
+		batch.Queue(timedHeartbeatProjectLockSQL, cmd.Tenant, cmd.Project).QueryRow(func(row pgx.Row) error {
+			var project string
+			var started, acquired time.Time
+			err := row.Scan(&project, &started, &acquired)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return claimFault("NOT_FOUND", "Project not found.")
+			}
+			if err == nil {
+				timing.ProjectLock += max(acquired.Sub(started), 0)
+				timing.ObservedProjectLock = true
+			}
+			return err
+		})
+	} else {
+		batch.Queue(lockTaskProjectSQL, cmd.Tenant, cmd.Project).QueryRow(func(row pgx.Row) error {
+			_, _, err := scanLockedTaskProject(row)
+			return err
+		})
+	}
 	batch.Queue(tryKeyedPointClaimSQL, cmd.Tenant, cmd.Project, cmd.TaskID, expires, cmd.Change, cmd.Labels, agent, cmd.RequestID,
 		credentialDigest(token), storage.DefaultTaskLease.Microseconds()).QueryRow(func(row pgx.Row) error {
 		var prior claimReceipt

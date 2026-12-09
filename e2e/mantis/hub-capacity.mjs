@@ -22,6 +22,8 @@ const sampleWaits = process.env.MANTIS_CAPACITY_SAMPLE_POSTGRES_WAITS === '1';
 if (sampleWaits) assert.ok(dsn, 'PostgreSQL wait sampling requires the PostgreSQL capacity fixture');
 const sampleHeartbeat = process.env.MANTIS_CAPACITY_POSTGRES_HEARTBEAT_TIMING === '1';
 if (sampleHeartbeat) assert.ok(dsn, 'PostgreSQL heartbeat sampling requires the PostgreSQL capacity fixture');
+const sampleClaim = process.env.MANTIS_CAPACITY_POSTGRES_CLAIM_TIMING === '1';
+if (sampleClaim) assert.ok(dsn, 'PostgreSQL claim sampling requires the PostgreSQL capacity fixture');
 const schemaMode = process.env.MANTIS_POSTGRES_SCHEMA_MODE || 'auto';
 const sshPeer = process.env.MANTIS_CAPACITY_SSH_PEER;
 const dockerPeer = process.env.MANTIS_CAPACITY_DOCKER_PEER;
@@ -79,6 +81,7 @@ async function start(instance) {
   const child = spawn(resolve(binary), args, { env: { ...env, MANTIS_OWNER_TOKEN: owner, MANTIS_POSTGRES_DSN: dsn ?? '',
     MANTIS_POSTGRES_SCHEMA_MODE: schemaMode, MANTIS_HUB_LEASE_WRITE_TIMING: "1",
     MANTIS_HUB_POSTGRES_HEARTBEAT_TIMING: sampleHeartbeat ? '1' : '0',
+    MANTIS_HUB_POSTGRES_CLAIM_TIMING: sampleClaim ? '1' : '0',
     MANTIS_TENANT_ID: 'capacity-fixture', MANTIS_INSTANCE_ID: instance }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);
   const out = createInterface({ input: child.stdout });
@@ -157,6 +160,21 @@ function readHeartbeatTiming(headers, duration) {
   return timing;
 }
 
+function readClaimTiming(headers, duration) {
+  const phases = ['auth', 'transaction', 'detail', 'mutation', 'receipt_commit', 'project_lock'];
+  const timing = Object.fromEntries(phases.map(phase => {
+    const prefix = `pg_claim_${phase};dur=`;
+    const header = headers.find(value => value.startsWith(prefix));
+    return [`${phase}_ms`, Number(header?.slice(prefix.length))];
+  }));
+  assert.ok(Object.values(timing).every(value => Number.isFinite(value) && value >= 0) &&
+    timing.auth_ms + timing.transaction_ms + timing.detail_ms <= duration + 0.003 &&
+    timing.mutation_ms + timing.receipt_commit_ms <= timing.transaction_ms + 0.002 &&
+    timing.project_lock_ms <= timing.mutation_ms + 0.002,
+  `Missing or invalid PostgreSQL claim timing ${JSON.stringify({ duration, timing })}`);
+  return timing;
+}
+
 async function measureWrites(roots, tasks) {
   const ids = await Promise.all(Array.from({ length: activeAgents }, (_, agent) =>
     call(roots[agent % roots.length], '/agents', { project, name: 'Capacity Agent ' + agent, scope: 'write' })));
@@ -169,11 +187,12 @@ async function measureWrites(roots, tasks) {
     async function write(command, path, body) {
       const begin = performance.now();
       try {
-        let system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming;
+        let system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, claimTiming;
         const result = await call(root, path, body, agent.token, undefined, response => {
           const timings = response.headers.get('Server-Timing')?.split(/,\s*/) ?? [];
           system = Number(timings.find(value => value.startsWith('hub_system;dur='))?.split('=')[1]);
           if (sampleHeartbeat && command === 'heartbeat') heartbeatTiming = readHeartbeatTiming(timings, system);
+          if (sampleClaim && command === 'claim') claimTiming = readClaimTiming(timings, system);
           if (mongoFixture) {
             const entry = timings.find(value => value.startsWith('mongo_backoff;'))?.match(/^mongo_backoff;dur=(\d+(?:\.\d+)?);desc=(\d+)$/);
             backoff = Number(entry?.[1]);
@@ -216,7 +235,7 @@ async function measureWrites(roots, tasks) {
           'Missing or invalid Hub service latency sample');
         assert.ok(!mongoFixture || (Number.isFinite(backoff) && backoff >= 0 && backoff <= system + 0.001 &&
           Number.isSafeInteger(retries) && retries >= 0), 'Missing or invalid MongoDB backoff sample');
-        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, postgresRulesDigest, ok: true });
+        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, claimTiming, postgresRulesDigest, ok: true });
         return result;
       } catch (error) {
         measurements.push({ instance, command, elapsed: performance.now() - begin, ok: false, error: error.message.split('\n')[0] });
@@ -275,9 +294,9 @@ async function measureWrites(roots, tasks) {
         tail_mean_backoff_ms: mean(tail.map(row => row.backoff)) }];
     })));
   return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
-    ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system, heartbeatTiming, postgresRulesDigest }) =>
+    ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system, heartbeatTiming, claimTiming, postgresRulesDigest }) =>
       ({ instance, command, duration_ms: system, postgres_rules_digest: postgresRulesDigest,
-        ...(heartbeatTiming ? { postgres_heartbeat: heartbeatTiming } : {}) })) } : {}),
+        postgres_heartbeat: heartbeatTiming, postgres_claim: claimTiming })) } : {}),
     ...(mongoBackoff ? { mongo_backoff: mongoBackoff } : {}),
     ...(mongoProjectBatch ? { mongo_project_batch: mongoProjectBatch } : {}),
     expected: activeAgents * iterations, elapsed_ms, failures: measurements.filter(item => !item.ok) };
@@ -473,9 +492,9 @@ async function verifyHubCapacity() {
   const a = mongoFixture?.endpoints[0] ?? await start('capacity-a');
   if (sshPeer) {
     peerHub = await startCapacityPeer({ peer: sshPeer, controlPath: process.env.MANTIS_CAPACITY_SSH_CONTROL_PATH,
-      binary, web, dsn, directDSN, owner, digest, ownHostFingerprint: hostFingerprint, binarySHA, sampleHeartbeat });
+      binary, web, dsn, directDSN, owner, digest, ownHostFingerprint: hostFingerprint, binarySHA, sampleHeartbeat, sampleClaim });
   } else if (dockerPeer) {
-    peerHub = await startDockerCapacityPeer({ container: dockerPeer, binary, web, dsn, directDSN, owner, binarySHA, sampleHeartbeat });
+    peerHub = await startDockerCapacityPeer({ container: dockerPeer, binary, web, dsn, directDSN, owner, binarySHA, sampleHeartbeat, sampleClaim });
   }
   const b = mongoFixture?.endpoints[1] ?? peerHub?.url ?? await start('capacity-b');
   const identity = await call(a, '/storage/identity');

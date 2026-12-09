@@ -74,9 +74,20 @@ func (s *PostgresRuntime) claimTask(ctx context.Context, actor Actor, in ClaimTa
 	if err != nil {
 		return nil, err
 	}
+	timing := storage.PostgresClaimTimingFrom(ctx)
+	var started time.Time
+	if timing != nil {
+		started = time.Now()
+	}
 	lease, err := s.schema.TaskClaims().Claim(ctx, storage.TaskClaimCommand{ProjectKey: s.projectKey(in.Project),
 		TaskID: in.TaskID, RequestID: in.RequestID, Credential: actor.runtimeCredential, SQLiteInputSHA256: hash(string(source))})
-	return s.issuedClaim(ctx, actor, in.Project, lease, err)
+	if timing == nil {
+		return s.issuedClaim(ctx, actor, in.Project, lease, err)
+	}
+	timing.Transaction = time.Since(started)
+	claim, err := s.issuedClaim(ctx, actor, in.Project, lease, err)
+	timing.Detail = time.Since(started) - timing.Transaction
+	return claim, err
 }
 
 func (s *PostgresRuntime) heartbeat(ctx context.Context, actor Actor, in heartbeatRuleInput) (heartbeatRuleResult, error) {

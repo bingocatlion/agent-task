@@ -1320,6 +1320,8 @@ PostgreSQL 容量验收核对两端共 320 笔续租的 `postgres_rules_digest`�
 
 设置 `MANTIS_CAPACITY_POSTGRES_HEARTBEAT_TIMING=1` 可同时记录两端续租的鉴权、租约事务和规则读取耗时。报告在原始续租样本中加入 `postgres_heartbeat`。取锁区间使用 PostgreSQL 时钟，包含行定位开销。Agent 的规则读取依赖已锁定的项目授权，项目行取锁耗时记为零。Owner 通过项目键共享锁保护项目身份。两条路径都用数据库时钟检查凭证到期。规则读取返回错误且项目检查未完成时，将规则取锁字段记为 `null`。报告保留规则错误码和数据库序列化冲突次数。独立验证器核对每端 160 条记录及分段耗时边界。
 
+设置 `MANTIS_CAPACITY_POSTGRES_CLAIM_TIMING=1` 可追加带请求 ID 的指定领单分段记录。原始样本的 `postgres_claim` 包含 HTTP 鉴权、领单事务及提交后详情读取。事务内另计业务批次、回执写入与提交。业务批次内的项目取锁区间以 PostgreSQL 时钟测量，包含行定位及排队。回执先查命中且无需取项目写锁的请求不产生该组计时。标准容量夹具只测首次指定领单，独立验证器分别核对两个 Hub 各 160 条记录，并校验子阶段落在所属阶段内。
+
 ## PostgreSQL 跨主机容量复验
 
 2026-12-02（北京时间）。两台独立 Apple Silicon Mac 使用同一 Mantis Hub 二进制，SSH 目标文件校验 SHA-256。PostgreSQL 16.15 SQL 041 位于主机 A，两个 Hub 分别在 A 和 B 以低权限运行角色启动。B 通过 SSH 隧道或局域网直连数据库，`verify-full` 校验服务端证书。直连只对验收数据库、运行角色和授权主机地址开放 SCRAM 登录。数据库服务端核对 B 的实际 TLS 1.3 会话。

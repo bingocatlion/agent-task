@@ -80,6 +80,17 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     [.writes.service_samples[] | select(.command == "heartbeat")] as $heartbeats |
     ($heartbeats | length) == 320 and
     all($heartbeats[]; (.postgres_rules_digest | sha256) and (.postgres_heartbeat.rules_error // "") == "");
+  def postgres_claim_samples:
+    [.writes.service_samples[] | select(has("postgres_claim"))] as $samples |
+    ($samples | length) == 320 and
+    all(range(0; 2); . as $hub | [$samples[] | select(.instance == $hub)] | length == 160) and
+    all($samples[]; .duration_ms as $total | .command == "claim" and
+      (.postgres_claim |
+        all(.auth_ms, .transaction_ms, .detail_ms, .mutation_ms, .receipt_commit_ms, .project_lock_ms;
+          type == "number" and isfinite and . >= 0) and
+        .auth_ms + .transaction_ms + .detail_ms <= $total + 0.003 and
+        .mutation_ms + .receipt_commit_ms <= .transaction_ms + 0.002 and
+        .project_lock_ms <= .mutation_ms + 0.002));
   def board_evidence:
     .paging_verified == true and .full_search_verified == true and
     (.first_render_done_cards | type == "number" and floor == . and . >= 1 and . <= 24) and
@@ -159,6 +170,9 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     else empty end,
     if any(.writes.service_samples[]?; has("postgres_heartbeat")) then
       require($engine == "postgres" and postgres_heartbeat_samples; "PostgreSQL heartbeat phase measurements must match both Hub sample sets")
+    else empty end,
+    if any(.writes.service_samples[]?; has("postgres_claim")) then
+      require($engine == "postgres" and postgres_claim_samples; "PostgreSQL claim phase measurements must match both Hub sample sets")
     else empty end,
     if $functional_only and (has("diagnostic_postgres_peer_delay") | not) then empty else
       require(.writes.system | write_counts(1280) and (.by_instance | type == "array" and length == 2 and all(.[]; write_counts(640)));

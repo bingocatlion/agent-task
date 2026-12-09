@@ -648,6 +648,7 @@ Go CLI 默认读取当前任务代次后提交审核。自动化或重试时传�
 - 发布和绑定规则时，CLI 生成请求 ID，并在提交结果不明时用原参数重试。需要重新运行命令时，使用原来的规则正文或绑定参数，并通过 `-rule-request-id` 指定原请求 ID。
 - `memory_put`、`memory_search` 和 `memory_history` 提供项目、任务和个人记忆。搜索默认读取最新版本。Agent 可以搜索团队项目记忆和自己的私有记忆，Owner 可访问备份数据。
 - Owner 可按工作目录运行 `mantis-hub backup -project demo -machine laptop-a -dir /path/to/workspace -watch 30s` 持续备份。扫描范围覆盖 `AGENTS.md`、`CLAUDE.md`、`CLAUDE.local.md`、`memory/` 下 Markdown 和 `.cursor/rules/` 中的 `.mdc`。备份 Claude 自动记忆时选择包含对应 `memory/` 子目录的父目录。
+- 单次 `backup` 可指定 `-backup-request-id`。重试时沿用该 ID 和原文件内容。使用 `-watch` 时，CLI 会先对账尚未确认的文件写入，再读取下一批本地文件。
 - 目标机器创建工作目录后，运行 `mantis-hub restore -project demo -machine laptop-a -dir /path/to/new-workspace -file AGENTS.md`。存在同名文件时保留原件，恢复内容写到 `.mantis-restore` 后缀文件。
 
 ### 持续同步工作区记忆

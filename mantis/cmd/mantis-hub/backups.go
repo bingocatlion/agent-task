@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,21 +14,49 @@ import (
 	"time"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/memoryfiles"
 )
 
 const maxBackupBytes = 256 * 1024
 
-func backup(ctx context.Context, c apiClient, project, machine, root string, watch time.Duration) error {
+func backup(ctx context.Context, c apiClient, project, machine, root string, watch time.Duration, requestID string) error {
 	if machine == "" || strings.ContainsAny(machine, "/\\:.") || root == "" || watch < 0 {
 		return errors.New("backup requires -dir and a safe -machine name")
+	}
+	if requestID != "" && (watch > 0 || !storage.ValidRuntimeIdentifier(requestID)) {
+		return errors.New("supply a valid -backup-request-id for a one-shot backup")
 	}
 	workspace, err := os.OpenRoot(root)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = workspace.Close() }()
+	var pending *hub.MemoryInput
+	send := func(in hub.MemoryInput) error {
+		var out hub.Memory
+		err := c.postWithReceipt(ctx, "/memory", in, &out)
+		var rejected *hub.Fault
+		if err == nil || (errors.As(err, &rejected) && rejected.Code != "COMMIT_UNKNOWN") {
+			pending = nil
+		} else {
+			pending = &in
+		}
+		return err
+	}
 	sync := func() error {
+		// A later watch scan must resolve the original command before sampling
+		// fresh contents. The local file may have changed or disappeared.
+		resuming := pending
+		if resuming != nil {
+			if err := send(*resuming); err != nil {
+				return err
+			}
+		}
+		scanID := requestID
+		if scanID == "" {
+			scanID = "backup-" + rand.Text()
+		}
 		saved := 0
 		err := fs.WalkDir(workspace.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -46,15 +75,24 @@ func backup(ctx context.Context, c apiClient, project, machine, root string, wat
 			if local.info == nil || local.managed || (local.block != "" && local.body == "") {
 				return nil
 			}
-			var out hub.Memory
-			in := hub.MemoryInput{MemoryQuery: hub.MemoryQuery{Project: project, Scope: "file", Key: machine + "/" + name}, Body: local.body}
-			if err := c.call(ctx, http.MethodPost, "/memory", in, &out); err != nil {
-				return err
+			key := machine + "/" + name
+			if resuming == nil || key != resuming.Key || local.body != resuming.Body {
+				in := hub.MemoryInput{
+					MemoryQuery: hub.MemoryQuery{Project: project, Scope: "file", Key: key},
+					Body:        local.body,
+					RequestID:   "backup-" + ruleChecksum(strings.Join([]string{scanID, project, key}, "\x00")),
+				}
+				if err := send(in); err != nil {
+					return err
+				}
 			}
 			saved++
 			return nil
 		})
 		if err != nil {
+			if watch == 0 {
+				return fmt.Errorf("backup (-backup-request-id %q): %w", scanID, err)
+			}
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(map[string]int{"backed_up": saved})

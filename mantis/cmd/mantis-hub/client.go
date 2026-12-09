@@ -151,6 +151,7 @@ func command(ctx context.Context, name string, args []string) error {
 	reviewRequest := flags.String("review-request-id", "", "Stable request ID for retrying a review")
 	linkRequest := flags.String("repository-request-id", "", "Stable request ID for retrying a repository link")
 	ruleRequest := flags.String("rule-request-id", "", "Stable request ID for retrying a legacy rule publication or binding")
+	backupRequest := flags.String("backup-request-id", "", "Stable request ID for retrying a one-shot workspace backup")
 	projectRequest := flags.String("project-request-id", "", "Stable request ID for retrying project creation")
 	registrationRequest := flags.String("registration-request-id", "", "Stable request ID for retrying enrollment issuance, redemption or registration")
 	credentialRequest := flags.String("credential-request-id", "", "Stable request ID for retrying credential issuance, rotation, renewal or revocation")
@@ -302,7 +303,7 @@ func command(ctx context.Context, name string, args []string) error {
 		result, err = managedRuleCommand(ctx, c, name, hub.RuleQuery{Project: *project, Target: *target, RepositoryID: *repository,
 			ClaudeMode: *claudeMode}, *dir, *gitRemote, *machine, *force)
 	case "backup":
-		return backup(ctx, c, *project, *machine, *dir, *watch)
+		return backup(ctx, c, *project, *machine, *dir, *watch, *backupRequest)
 	case "memory-sync":
 		return syncWorkspaceMemory(ctx, c, *project, *machine, *dir, *stateDir, *watch)
 	case "memory-index-rebuild":

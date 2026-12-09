@@ -10691,3 +10691,11 @@ MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS=2 MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB=40
 CLI 的 `rules-publish` 和 `rules-bind` 生成独立请求 ID，提交结果不明时用原参数重试。调用方可用 `-rule-request-id` 跨进程重放，出错时 CLI 会显示本次的请求 ID。主动再次发布时生成新的请求 ID。
 
 SQLite SQL 060 真库通过两条连接完成复验。首次发布和绑定都先完成提交，再断开 HTTP 应答。第二条连接分别发布新版本或改绑新版本。CLI 每次都以原输入重试，取回版本 1 的原响应，实际生效规则继续指向版本 2。复用原发布 ID 并更改正文返回 `CONFLICT`。用例同时覆盖显式发布 ID 和自动生成的绑定 ID。
+
+### 工作区备份 CLI 回执
+
+CLI 的 `backup` 按备份批次、项目和文件坐标生成写入请求 ID。单次备份可用 `-backup-request-id` 跨进程重试。监视进程在读取下一批本地文件前，先对账上一笔未确认的上传。
+
+真实 SQLite SQL 060 使用两个连接复验。单次备份完成提交后断开 HTTP 应答，另一连接写到版本 2。CLI 重试取回版本 1 的原应答，生效版本保持为 2。重用原 ID 更改同一文件内容返回 `CONFLICT`。
+
+监视用例连续断开两次应答，并在第二次自动重试前删除本地文件。下一轮定时扫描沿用原请求 ID 和内容，取回版本 1。另一连接写入的版本 2 继续可见。

@@ -258,7 +258,8 @@ async function measureScyllaHotspot() {
       assert.ok(rows.length && rows.every(({ auth, queue, publication, batchStart, pinAttempts, system, elapsed }) =>
         Number.isSafeInteger(pinAttempts) && pinAttempts >= 1 && [auth, queue, publication, batchStart, system].every(value => Number.isFinite(value) && value >= 0) && auth + queue + publication <= system + 0.002 && system <= elapsed + 0.002),
         'Missing or invalid Hub request timing');
-      rows.sort((a, b) => b.elapsed - a.elapsed);
+      // Diagnose the same service-side tail used by the capacity gate.
+      rows.sort((a, b) => b.system - a.system);
       const tail = rows.slice(0, Math.ceil(rows.length * 0.1));
       const mean = values => Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2));
       const batches = [...new Map(rows.map(row => [row.batchStart, row])).values()];

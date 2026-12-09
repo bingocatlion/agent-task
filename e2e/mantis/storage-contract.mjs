@@ -258,6 +258,12 @@ async function measureScyllaHotspot() {
       by_hub: endpoints.map((_, hub) => ({ hub, ...writeLatency(samples.filter(row => row.node === hub), 'system') })),
     };
   }
+  if (process.env.MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS) {
+    writeCapacity.requested_node_resources = {
+      shards: Number(process.env.MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS),
+      memory_mib: Number(process.env.MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB),
+    };
+  }
   if (before) writeCapacity.coordinator_cas = scyllaCoordinatorDeltas(before, afterWrites);
 
   // Capture the published state before any replay can affect an uncommitted request.

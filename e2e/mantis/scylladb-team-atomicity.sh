@@ -61,6 +61,13 @@ case "$mode" in
     ;;
   *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--cutover-receipts|--protection-receipts|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
 esac
+node_shards=${MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS:-1}
+node_memory_mib=${MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB:-1280}
+if ! [[ "$node_shards" =~ ^[1-9][0-9]{0,2}$ && "$node_memory_mib" =~ ^[1-9][0-9]{3,5}$ ]] ||
+   ((node_memory_mib < 1280)); then
+  printf 'Invalid ScyllaDB fixture node shards or memory (minimum 1280 MiB)\n' >&2
+  exit 2
+fi
 work=$(mktemp -d /tmp/mantis-scylla-atomicity.XXXXXX)
 work=$(cd "$work" && pwd -P)
 network=$(basename "$work")
@@ -135,7 +142,7 @@ for rack in 1 2 3; do
     -v "$work/rack-$rack:/etc/scylla/cassandra-rackdc.properties:ro" \
     -v "$work/node.crt:/mantis-test-node.crt:ro" -v "$work/node.key:/mantis-test-node.key:ro" \
     -v "$work/ca.crt:/mantis-test-ca.crt:ro" \
-    "$image" --smp=1 --memory=1280M --developer-mode=1 --overprovisioned=1 \
+    "$image" --smp="$node_shards" --memory="${node_memory_mib}M" --developer-mode=1 --overprovisioned=1 \
     --reactor-backend=epoll --endpoint-snitch GossipingPropertyFileSnitch \
     ${seeds[@]+"${seeds[@]}"} >/dev/null
   containers+=("$name")
@@ -179,6 +186,7 @@ run_storage_contract() {
     -e GITHUB_ACTIONS -e GITHUB_SHA -e GITHUB_RUN_ID \
     "${team_env[@]}" -e MANTIS_SCYLLADB_KEYSPACE="$keyspace" \
     -e MANTIS_SCYLLADB_HTTP_HOTSPOT="$hotspot" \
+    -e MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS="$node_shards" -e MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB="$node_memory_mib" \
     -e MANTIS_SCYLLADB_METRICS_HOSTS="$metric_hosts" \
     node:22-bookworm-slim node /fixture/storage-contract.mjs --scylladb-team /fixture/mantis-hub \
     > "$work/storage-contract.json" || result=$?

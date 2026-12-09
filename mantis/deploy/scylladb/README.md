@@ -334,3 +334,5 @@ MANTIS_SCYLLADB_TEST_BOARD=only bash e2e/mantis/scylladb-team-atomicity.sh
 ```sh
 bash e2e/mantis/scylladb-team-atomicity.sh --recovery-contracts
 ```
+
+资源对照可设置 `MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS` 与 `MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB`。默认每节点为 1 个分片、1280 MiB。8 核、32 GB 的专用 Linux 测试机可先用默认配置跑基线，再以每节点 2 个分片、4096 MiB 跑同一构建和负载。报告记录请求的节点配置。两轮仍是单主机三成员，容量门禁继续使用各 Hub 的服务端 p95。

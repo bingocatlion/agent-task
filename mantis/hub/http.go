@@ -25,9 +25,15 @@ const APIPrefix = "/api/hub/" + hubAPIVersion
 type actorContext struct{}
 type taskCreationTimingContext struct{}
 type taskCreationTimingRequest struct {
-	started time.Time
-	samples <-chan taskCreationTiming
+	started      time.Time
+	samples      <-chan taskCreationTiming
+	mongoBackoff *mongoWriteBackoff
 }
+type mongoWriteBackoff struct {
+	duration time.Duration
+	retries  int
+}
+
 type taskCreationTiming struct {
 	queue, publication, started time.Duration
 	attempts                    int
@@ -89,6 +95,7 @@ func (a *httpAPI) withActor(channel string, next http.Handler) http.Handler {
 }
 
 func withHubActor(channel string, next http.Handler, authenticate func(context.Context, string) (Actor, error)) http.Handler {
+	measureMongoBackoff := os.Getenv("MANTIS_HUB_MONGO_BACKOFF_TIMING") == "1"
 	measureWrites := os.Getenv("MANTIS_HUB_LEASE_WRITE_TIMING") == "1"
 	measureAuth := os.Getenv("MANTIS_HUB_TASK_CREATE_AUTH_TIMING") == "1"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -123,7 +130,15 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 		if measureWrites && channel == accessREST && r.Method == http.MethodPost {
 			switch r.URL.Path {
 			case APIPrefix + "/tasks/claim", APIPrefix + "/tasks/heartbeat", APIPrefix + "/tasks/snapshot", APIPrefix + "/tasks/handoff":
-				ctx = context.WithValue(ctx, taskCreationTimingContext{}, taskCreationTimingRequest{started: start})
+				timing := taskCreationTimingRequest{started: start}
+				if measureMongoBackoff {
+					timing.mongoBackoff = &mongoWriteBackoff{}
+					ctx = storage.WithWriteConflictTiming(ctx, func(wait time.Duration) {
+						timing.mongoBackoff.duration += wait
+						timing.mongoBackoff.retries++
+					})
+				}
+				ctx = context.WithValue(ctx, taskCreationTimingContext{}, timing)
 			}
 		}
 		releaseCredential, permitted := permitHubCredential(w, r, token)
@@ -348,6 +363,9 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 		}
 		if timing, ok := r.Context().Value(taskCreationTimingContext{}).(taskCreationTimingRequest); ok {
 			w.Header().Add("Server-Timing", hubTiming("hub_system", time.Since(timing.started)))
+			if delay := timing.mongoBackoff; delay != nil {
+				w.Header().Add("Server-Timing", hubTiming("mongo_backoff", delay.duration)+";desc="+strconv.Itoa(delay.retries))
+			}
 			select {
 			case sample := <-timing.samples:
 				w.Header().Add("Server-Timing", hubTiming("scylla_queue", sample.queue))

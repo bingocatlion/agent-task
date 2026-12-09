@@ -135,14 +135,22 @@ async function measureWrites(roots, tasks) {
     async function write(command, path, body) {
       const begin = performance.now();
       try {
-        let system;
+        let system, backoff, retries;
         const result = await call(root, path, body, agent.token, undefined, response => {
-          system = Number(response.headers.get('Server-Timing')?.match(/^hub_system;dur=(\d+(?:\.\d+)?)$/)?.[1]);
+          const timings = response.headers.get('Server-Timing')?.split(/,\s*/) ?? [];
+          system = Number(timings.find(value => value.startsWith('hub_system;dur='))?.split('=')[1]);
+          if (mongoFixture) {
+            const entry = timings.find(value => value.startsWith('mongo_backoff;'))?.match(/^mongo_backoff;dur=(\d+(?:\.\d+)?);desc=(\d+)$/);
+            backoff = Number(entry?.[1]);
+            retries = Number(entry?.[2]);
+          }
         });
         const elapsed = performance.now() - begin;
         assert.ok(Number.isFinite(system) && system > 0 && system <= elapsed + 0.001,
           'Missing or invalid Hub service latency sample');
-        measurements.push({ instance, command, elapsed, system, ok: true });
+        assert.ok(!mongoFixture || (Number.isFinite(backoff) && backoff >= 0 && backoff <= system + 0.001 &&
+          Number.isSafeInteger(retries) && retries >= 0), 'Missing or invalid MongoDB backoff sample');
+        measurements.push({ instance, command, elapsed, system, backoff, retries, ok: true });
         return result;
       } catch (error) {
         measurements.push({ instance, command, elapsed: performance.now() - begin, ok: false, error: error.message.split('\n')[0] });
@@ -174,7 +182,17 @@ async function measureWrites(roots, tasks) {
       }),
     };
   }
-  return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
+  const mongoBackoff = mongoFixture && Object.fromEntries(['claim', 'heartbeat', 'snapshot', 'handoff'].map(command => {
+    const rows = measurements.filter(row => row.ok && row.command === command).sort((a, b) => b.system - a.system);
+    const tail = rows.slice(0, Math.ceil(rows.length / 10));
+    const mean = values => values.length ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2)) : null;
+    return [command, { samples: rows.length, tail_samples: tail.length,
+      writes_with_backoff: rows.filter(row => row.retries > 0).length,
+      tail_mean_system_ms: mean(tail.map(row => row.system)),
+      tail_mean_backoff_ms: mean(tail.map(row => row.backoff)),
+      tail_mean_retries: mean(tail.map(row => row.retries)) }];
+  }));
+  return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'), ...(mongoBackoff ? { mongo_backoff: mongoBackoff } : {}),
     expected: activeAgents * iterations, elapsed_ms, failures: measurements.filter(item => !item.ok) };
 }
 

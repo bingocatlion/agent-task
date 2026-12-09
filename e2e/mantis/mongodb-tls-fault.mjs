@@ -4305,7 +4305,7 @@ fixture: try {
     if (capacityReport) args.push('-web-dir', resolve(capacityWeb))
     const { child, exit } = start(hubBinary, args, {
       env: { ...baseEnv, MANTIS_TENANT_ID: tenant, MANTIS_MONGODB_SCHEMA_MODE: mode, MANTIS_POSTGRES_SCHEMA_MODE: mode,
-        ...(capacityReport ? { MANTIS_HUB_LEASE_WRITE_TIMING: "1" } : {}) },
+        ...(capacityReport ? { MANTIS_HUB_LEASE_WRITE_TIMING: "1", MANTIS_HUB_MONGO_BACKOFF_TIMING: "1" } : {}) },
       stdio: ['pipe', 'pipe', 'inherit'],
     })
     const lines = createInterface({ input: child.stdout })

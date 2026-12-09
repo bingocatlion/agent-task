@@ -73,7 +73,13 @@ func TestMongoWriteConflictBacksOffBeforeReplaying(t *testing.T) {
 	conflict := mongo.CommandError{Code: 112, Labels: []string{transientTransaction}}
 	start := time.Now()
 	attempts := 0
-	value, err := runTransaction(t.Context(), store.db.Client(), "", func(context.Context) (int, error) {
+	waits := 0
+	var totalWait time.Duration
+	ctx := storage.WithWriteConflictTiming(t.Context(), func(wait time.Duration) {
+		waits++
+		totalWait += wait
+	})
+	value, err := runTransaction(ctx, store.db.Client(), "", func(context.Context) (int, error) {
 		attempts++
 		if attempts <= 6 {
 			return 0, conflict
@@ -85,5 +91,8 @@ func TestMongoWriteConflictBacksOffBeforeReplaying(t *testing.T) {
 	}
 	if spent := time.Since(start); spent < 20*time.Millisecond {
 		t.Fatalf("six write conflicts replayed without backoff in %v", spent)
+	}
+	if waits != 6 || totalWait <= 0 || totalWait > time.Since(start) {
+		t.Fatalf("expected six observed backoff waits, got %d waits in %v", waits, totalWait)
 	}
 }

@@ -143,6 +143,10 @@ func waitAfterWriteConflict(ctx context.Context, err error, backoff *time.Durati
 	if !errors.As(err, &server) || !server.HasErrorCode(mongoWriteConflictCode) {
 		return
 	}
+	if observe := storage.WriteConflictTiming(ctx); observe != nil {
+		started := time.Now()
+		defer func() { observe(time.Since(started)) }()
+	}
 	half := *backoff / 2
 	timer := time.NewTimer(half + rand.N(half))
 	defer timer.Stop()

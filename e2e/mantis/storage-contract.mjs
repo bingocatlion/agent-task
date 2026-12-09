@@ -273,10 +273,12 @@ async function measureScyllaHotspot() {
       const byBatch = new Map();
       for (const row of rows) {
         const batch = byBatch.get(row.batchStart);
-        if (batch) {
-          batch.size++;
+        // A request admitted after publication started has a shorter
+        // measured interval. Use the original member for batch phases.
+        if (!batch || row.publication > batch.publication) {
+          byBatch.set(row.batchStart, { ...row, size: (batch?.size ?? 0) + 1 });
         } else {
-          byBatch.set(row.batchStart, { ...row, size: 1 });
+          batch.size++;
         }
       }
       const batches = [...byBatch.values()].sort((a, b) => a.batchStart - b.batchStart);
@@ -289,10 +291,13 @@ async function measureScyllaHotspot() {
       const retried = batches.filter(batch => batch.pinAttempts > 1);
       const phaseMeans = cohort => cohort.length ? Object.fromEntries(phases.map((phase, index) =>
         [phase, mean(cohort.map(batch => batch.phaseDurations[index]))])) : null;
-      const precedingWork = (row, predicate) => batches
-        .filter(batch => batch.batchStart < row.batchStart && predicate(batch))
-        .reduce((total, batch) => total + Math.max(0, Math.min(row.batchStart, batch.batchStart + batch.publication) -
-          Math.max(row.batchStart - row.queue, batch.batchStart)), 0);
+      const precedingWork = (row, predicate) => {
+        const admitted = row.batchStart + byBatch.get(row.batchStart).publication - row.publication;
+        return batches
+          .filter(batch => batch.batchStart < row.batchStart && predicate(batch))
+          .reduce((total, batch) => total + Math.max(0, Math.min(admitted, batch.batchStart + batch.publication) -
+            Math.max(admitted - row.queue, batch.batchStart)), 0);
+      };
       return { hub, samples: rows.length, tail_samples: tail.length,
         sampled_batches: batches.length,
         batch_sizes: batches.map(batch => batch.size),

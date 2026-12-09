@@ -4,6 +4,7 @@ package scylladb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -227,6 +228,34 @@ func TestScyllaGroupedTaskCreationSkipsCanceledQueuedRequest(t *testing.T) {
 	}
 }
 
+func TestScyllaGroupedTaskCreationTakesAtMostTenSinglesAndPreservesOrder(t *testing.T) {
+	key := storage.ProjectKey{Tenant: "tenant", Project: "project"}
+	for _, mixed := range []bool{false, true} {
+		var calls []*queuedTaskCreation
+		for index := range 12 {
+			input := taskBatch(key, testAgentBearer, fmt.Sprintf("ready-%d", index))
+			if mixed && index == 5 {
+				input.Drafts = append(input.Drafts, storage.RuntimeTaskDraft{Ref: "extra", Title: "Another task"})
+			}
+			calls = append(calls, testQueuedTaskCreation(t, t.Context(), input))
+		}
+		calls[4].status.Store(taskCreationCanceled)
+		queue := taskCreationQueue{pending: map[string][]*queuedTaskCreation{key.Tenant: append([]*queuedTaskCreation(nil), calls...)}}
+		initial := queue.take(key.Tenant)
+		late := queue.takeReadySingles(key.Tenant, initial)
+		if mixed {
+			if len(late) != 0 || queue.pending[key.Tenant][0] != calls[5] {
+				t.Fatal("late admission overtook the first mixed request")
+			}
+			continue
+		}
+		if len(initial)+len(late) != 10 || !reflect.DeepEqual(late, calls[5:11]) ||
+			!reflect.DeepEqual(queue.pending[key.Tenant], calls[11:]) || calls[11].status.Load() != taskCreationWaiting {
+			t.Fatal("late admission changed the queue order or exceeded ten single-task commands")
+		}
+	}
+}
+
 func TestScyllaGroupedTaskCreationCanReplayAfterAcceptedCallerDisconnects(t *testing.T) {
 	store, db, key := runtimeMutationScopeFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -309,7 +338,13 @@ func TestScyllaGroupedTaskCreationRetainsStagedIDsAfterHeadLoss(t *testing.T) {
 	ctx := t.Context()
 	first := taskBatch(project, testAgentBearer, "task-attempt-one")
 	second := taskBatch(project, testOwnerBearer, "task-attempt-two")
-	calls := []*queuedTaskCreation{testQueuedTaskCreation(t, ctx, first), testQueuedTaskCreation(t, ctx, second)}
+	var initialTiming, lateTiming TaskCreationTiming
+	original := testQueuedTaskCreation(t, WithTaskCreationTiming(ctx, func(sample TaskCreationTiming) { initialTiming = sample }), first)
+	late := testQueuedTaskCreation(t, WithTaskCreationTiming(ctx, func(sample TaskCreationTiming) { lateTiming = sample }), second)
+	original.enqueuedAt, late.enqueuedAt = time.Now(), time.Now()
+	calls := []*queuedTaskCreation{original, late}
+	afterPlanning := testQueuedTaskCreation(t, ctx, taskBatch(project, testOwnerBearer, "after-planning"))
+	writer.taskCreations.pending = map[string][]*queuedTaskCreation{project.Tenant: {late}}
 	keys := []string{taskCreationReceiptKey(first, "agent") + "/0", taskCreationReceiptKey(second, runtimeOwner) + "/0"}
 	var submitted [][]storage.RuntimeTask
 	var shared []string
@@ -326,6 +361,7 @@ func TestScyllaGroupedTaskCreationRetainsStagedIDsAfterHeadLoss(t *testing.T) {
 		}
 		submitted = append(submitted, attempted)
 		if len(submitted) == 1 {
+			writer.taskCreations.pending[project.Tenant] = []*queuedTaskCreation{afterPlanning}
 			for _, row := range attempted {
 				_, ref, leaf, err := (nodeTree{snapshot: view}).walk(ctx, next.root, keyDigest(taskRecordKey(project.Project, row.ID)))
 				if err != nil || leaf.Key != taskRecordKey(project.Project, row.ID) {
@@ -340,7 +376,15 @@ func TestScyllaGroupedTaskCreationRetainsStagedIDsAfterHeadLoss(t *testing.T) {
 		}
 	}
 	writer.db = fixture
-	writer.publishTaskCreations(project.Tenant, calls)
+	writer.publishTaskCreations(project.Tenant, calls[:1:1])
+	if afterPlanning.status.Load() != taskCreationWaiting ||
+		!reflect.DeepEqual(writer.taskCreations.pending[project.Tenant], []*queuedTaskCreation{afterPlanning}) {
+		t.Fatal("retry admitted a new command after the first plan")
+	}
+	if lateTiming.Started != initialTiming.Started || lateTiming.Publication >= initialTiming.Publication ||
+		lateTiming.Queue <= initialTiming.Queue || lateTiming.Pin >= initialTiming.Pin {
+		t.Fatalf("late timing included work before admission: initial=%+v late=%+v", initialTiming, lateTiming)
+	}
 	if len(submitted) != 2 {
 		t.Fatalf("expected a conflicting proposal and one retry, got %d proposals", len(submitted))
 	}

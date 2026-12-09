@@ -5,11 +5,58 @@ package scylladb
 
 import (
 	"context"
+	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 
 	"mantis.local/mantis/hub/storage"
 )
+
+func TestLiveScyllaTenantPublishesAtMostTenReadySingleTasks(t *testing.T) {
+	_, writer, peer := liveRuntimeRaceStores(t)
+	key, _ := setupRuntimeFixture(t, writer)
+	ctx := t.Context()
+	before, err := peer.Read(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := make([]*queuedTaskCreation, 0, maxGroupedSingleTasks+1)
+	for i := range maxGroupedSingleTasks + 1 {
+		input := taskBatch(key, testAgentBearer, fmt.Sprintf("ready-native-%d", i))
+		call := testQueuedTaskCreation(t, ctx, input)
+		if i < maxGroupedTaskCommands {
+			call.status.Store(taskCreationAdmitted)
+		}
+		calls = append(calls, call)
+	}
+	writer.taskCreations.pending = map[string][]*queuedTaskCreation{
+		key.Tenant: append([]*queuedTaskCreation(nil), calls[maxGroupedTaskCommands:]...),
+	}
+	writer.publishTaskCreations(key.Tenant, calls[:maxGroupedTaskCommands:maxGroupedTaskCommands])
+	after, err := peer.Read(ctx, key.Tenant)
+	if err != nil || after.head.revision != before.head.revision+1 {
+		t.Fatalf("expected exactly one shared publication: before=%+v after=%+v err=%v", before.head, after.head, err)
+	}
+	for _, call := range calls[:maxGroupedSingleTasks] {
+		select {
+		case result := <-call.done:
+			rows, err := peer.CreateRuntimeTasks(ctx, call.command.input)
+			if err != nil || result.err != nil || len(rows) != 1 || !reflect.DeepEqual(rows, result.tasks) {
+				t.Fatalf("independent CQL session could not replay the original task: %v, %v", err, result.err)
+			}
+		default:
+			t.Fatal("one of the ten admitted commands did not return a result")
+		}
+	}
+	if !reflect.DeepEqual(writer.taskCreations.pending[key.Tenant], calls[maxGroupedSingleTasks:]) {
+		t.Fatal("the eleventh request did not remain queued")
+	}
+	board, err := peer.SnapshotRuntimeProject(ctx, key, testOwnerBearer)
+	if err != nil || len(board.Tasks) != maxGroupedSingleTasks {
+		t.Fatalf("expected ten durable tasks after replays: %v (%d tasks)", err, len(board.Tasks))
+	}
+}
 
 type taskRetryObservation struct {
 	*stagedHeadBackend

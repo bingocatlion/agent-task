@@ -18,6 +18,7 @@ import (
 
 const (
 	maxGroupedTaskCommands = 4
+	maxGroupedSingleTasks  = 10
 	maxGroupedTaskDrafts   = 64
 	taskCreationGatherTime = time.Millisecond
 	taskCreationPeerWindow = 20 * time.Millisecond
@@ -167,17 +168,50 @@ func (q *taskCreationQueue) take(tenant string) []*queuedTaskCreation {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	queue := q.pending[tenant]
-	calls := make([]*queuedTaskCreation, 0, min(len(queue), maxGroupedTaskCommands))
+	calls, remaining := admitTaskCreations(queue, maxGroupedTaskCommands, false)
+	if len(calls) == 0 {
+		delete(q.pending, tenant)
+	} else {
+		q.pending[tenant] = remaining
+	}
+	return calls
+}
+
+func (q *taskCreationQueue) takeReadySingles(tenant string, initial []*queuedTaskCreation) []*queuedTaskCreation {
+	if len(initial) >= maxGroupedSingleTasks || slices.ContainsFunc(initial, func(call *queuedTaskCreation) bool {
+		return len(call.command.input.Drafts) != 1
+	}) {
+		return nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	queue := q.pending[tenant]
+	if len(queue) == 0 {
+		return nil
+	}
+	late, remaining := admitTaskCreations(queue, maxGroupedSingleTasks-len(initial), true)
+	q.pending[tenant] = remaining
+	return late
+}
+
+func admitTaskCreations(queue []*queuedTaskCreation, limit int, singlesOnly bool) ([]*queuedTaskCreation, []*queuedTaskCreation) {
+	calls := make([]*queuedTaskCreation, 0, min(len(queue), limit))
 	drafts := 0
 	i := 0
 	for ; i < len(queue); i++ {
 		call := queue[i]
 		count := len(call.command.input.Drafts)
-		if len(calls) == maxGroupedTaskCommands || drafts+count > maxGroupedTaskDrafts {
+		if len(calls) == limit {
 			break
 		}
 		if call.ctx.Err() != nil {
 			call.status.CompareAndSwap(taskCreationWaiting, taskCreationCanceled)
+		}
+		if call.status.Load() != taskCreationWaiting {
+			continue
+		}
+		if (singlesOnly && count != 1) || drafts+count > maxGroupedTaskDrafts {
+			break
 		}
 		if call.status.CompareAndSwap(taskCreationWaiting, taskCreationAdmitted) {
 			drafts += count
@@ -185,12 +219,7 @@ func (q *taskCreationQueue) take(tenant string) []*queuedTaskCreation {
 		}
 	}
 	clear(queue[:i])
-	if len(calls) == 0 {
-		delete(q.pending, tenant)
-	} else {
-		q.pending[tenant] = queue[i:]
-	}
-	return calls
+	return calls, queue[i:]
 }
 
 // Each command keeps its own authorization context. Only the deadline and
@@ -207,7 +236,8 @@ type competingPublicationKey struct{}
 func (s *TenantStore) publishTaskCreations(tenant string, calls []*queuedTaskCreation) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), taskCreationTimeout)
 	defer cancel()
-	ctx, clock := startTaskCreationBatchClock(ctx, calls)
+	ctx, clock := startTaskCreationBatchClock(ctx)
+	initial, fixed := len(calls), false
 	var competing bool
 	ctx = context.WithValue(ctx, competingPublicationKey{}, &competing)
 
@@ -217,6 +247,16 @@ func (s *TenantStore) publishTaskCreations(tenant string, calls []*queuedTaskCre
 		attempts = nil
 		results, err = runRuntimeMutationWithStage(ctx, s, tenant, true, func(tx *runtimeMutation) ([]taskCreationOutcome, error) {
 			competing = false
+			if !fixed {
+				fixed = true
+				// The pinned root is ready. Admit eligible requests that
+				// arrived while waiting, then keep the cohort across retries.
+				late := s.taskCreations.takeReadySingles(tenant, calls)
+				if len(late) != 0 {
+					clock.markLateAdmission()
+					calls = append(calls, late...)
+				}
+			}
 			var err error
 			attempts, err = planTaskCreations(ctx, tx, calls)
 			return attempts, err
@@ -242,7 +282,7 @@ func (s *TenantStore) publishTaskCreations(tenant string, calls []*queuedTaskCre
 		}
 		break
 	}
-	clock.report(calls)
+	clock.report(calls, initial)
 	for i, call := range calls {
 		if err == nil {
 			call.done <- results[i]

@@ -37,6 +37,8 @@ type taskCreationBatchClock struct {
 	phase         taskCreationPhase
 	stages        [taskCreationPhaseCount]time.Duration
 	attempts      int
+	lateAdmission time.Time
+	beforeLate    [taskCreationPhaseCount]time.Duration
 }
 
 // TaskCreationTiming measures elapsed worker time, including repeated phases.
@@ -64,15 +66,10 @@ func taskCreationProfileSink(ctx context.Context) func(taskCreationProfile) {
 	return sink
 }
 
-func startTaskCreationBatchClock(ctx context.Context, calls []*queuedTaskCreation) (context.Context, *taskCreationBatchClock) {
-	for _, call := range calls {
-		if !call.enqueuedAt.IsZero() {
-			now := time.Now()
-			clock := &taskCreationBatchClock{started: now, last: now}
-			return context.WithValue(ctx, taskCreationBatchClockKey{}, clock), clock
-		}
-	}
-	return ctx, nil
+func startTaskCreationBatchClock(ctx context.Context) (context.Context, *taskCreationBatchClock) {
+	now := time.Now()
+	clock := &taskCreationBatchClock{started: now, last: now}
+	return context.WithValue(ctx, taskCreationBatchClockKey{}, clock), clock
 }
 
 // A clock is owned by one publication worker. Measurements follow its
@@ -92,15 +89,24 @@ func (clock *taskCreationBatchClock) advance(phase taskCreationPhase) {
 	}
 }
 
-func (clock *taskCreationBatchClock) report(calls []*queuedTaskCreation) {
-	if clock == nil {
-		return
-	}
+func (clock *taskCreationBatchClock) markLateAdmission() {
+	clock.advance(taskCreationPlan)
+	clock.lateAdmission, clock.beforeLate = clock.last, clock.stages
+}
+
+func (clock *taskCreationBatchClock) report(calls []*queuedTaskCreation, initial int) {
 	clock.advance(taskCreationOther)
-	for _, call := range calls {
+	for i, call := range calls {
 		if sink := taskCreationProfileSink(call.ctx); sink != nil {
-			sink(taskCreationProfile{started: clock.started.Sub(taskCreationTimingOrigin), queue: clock.started.Sub(call.enqueuedAt), total: clock.last.Sub(call.enqueuedAt),
-				stages: clock.stages, attempts: clock.attempts})
+			admitted, stages := clock.started, clock.stages
+			if i >= initial {
+				admitted = clock.lateAdmission
+				for phase, elapsed := range clock.beforeLate {
+					stages[phase] -= elapsed
+				}
+			}
+			sink(taskCreationProfile{started: clock.started.Sub(taskCreationTimingOrigin), queue: admitted.Sub(call.enqueuedAt), total: clock.last.Sub(call.enqueuedAt),
+				stages: stages, attempts: clock.attempts})
 		}
 	}
 }

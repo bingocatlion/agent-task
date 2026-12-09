@@ -21,6 +21,13 @@ case "$mode" in
     fi
     native_pattern='^TestLiveScyllaTenant(PublishesTasksEventsAndReceiptAtOneHead|Reconciles(ClaimAfterLostCQLReply|TerminalRunnerResultAfterLostCQLReply|OutboxClaimAndReleaseAfterHeadAdvances|RunnerCommandsAfterHeadAdvances|PlanImportAfterHeadAdvances|ReapBatchAfterTakeover|RegistrationExpiryAfterAnotherSweep)|ReplaysOpenSpecAfterWriteFreeze)$'
     ;;
+  --quorum-task-batch)
+    if [[ $# != 1 ]]; then
+      printf 'Usage: %s --quorum-task-batch\n' "$0" >&2
+      exit 2
+    fi
+    native_pattern='^TestLiveScyllaTenant(ConditionalNodeBatchRetainsExistingIncarnations|PublishesAtMostTenReadySingleTasks)$'
+    ;;
   --cutover-receipts|--protection-receipts)
     if [[ $# != 1 ]]; then
       printf 'Usage: %s %s\n' "$0" "$mode" >&2
@@ -78,7 +85,7 @@ case "$mode" in
     test -f "$web_dir/index.html"
     : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
     ;;
-  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--cutover-receipts|--protection-receipts|--browser-board|--compare-writers REPORT_DIRECTORY|--compare-writer-order REPORT_DIRECTORY|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--quorum-task-batch|--cutover-receipts|--protection-receipts|--browser-board|--compare-writers REPORT_DIRECTORY|--compare-writer-order REPORT_DIRECTORY|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
 esac
 node_shards=${MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS:-1}
 node_memory_mib=${MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB:-1280}
@@ -120,7 +127,7 @@ case "$(docker info --format '{{.Architecture}}')" in
   x86_64|amd64) arch=amd64 ;;
   *) printf 'Unsupported Docker host architecture\n' >&2; exit 1 ;;
 esac
-if [[ -n "$mode" && "$mode" != --compare-native-hotspot && "$mode" != --native-contracts && "$mode" != --recovery-contracts && "$mode" != --cutover-receipts && "$mode" != --protection-receipts ]]; then
+if [[ -n "$mode" && "$mode" != --compare-native-hotspot && "$mode" != --native-contracts && "$mode" != --recovery-contracts && "$mode" != --cutover-receipts && "$mode" != --protection-receipts && "$mode" != --quorum-task-batch ]]; then
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" build -o "$work/mantis-hub" ./cmd/mantis-hub
 else
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go -C "$root/mantis" test -c -tags=scylladb_integration \
@@ -457,6 +464,13 @@ run_with_replica_outage() {
   docker exec "${containers[0]}" touch "$gate/replica-rejoined"
   wait "$test_pid"
 }
+
+if [[ "$mode" == --quorum-task-batch ]]; then
+  run_native_contracts
+  run_with_replica_outage TestLiveScyllaTenantConditionalNodeBatchRetainsExistingIncarnations immutable-batch
+  run_with_replica_outage TestLiveScyllaTenantPublishesAtMostTenReadySingleTasks task-batch
+  exit
+fi
 
 if [[ "$mode" == --cutover-receipts || "$mode" == --protection-receipts ]]; then
   run_native_contracts

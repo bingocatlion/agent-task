@@ -5,6 +5,7 @@ package scylladb
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 )
 
@@ -14,6 +15,24 @@ func TestLiveScyllaTenantConditionalNodeBatchRetainsExistingIncarnations(t *test
 	refs, bodies := sameBucketFixtureNodes()
 	const tenant = "batch-fixture"
 	const mixedTenant = "batch-with-existing"
+	waitForFixtureReplicaStop(t)
+
+	other := []byte("different-bucket-node")
+	otherRef := contentRef(other)
+	bucket, err := bucketFor(refs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherBucket, err := bucketFor(otherRef); err != nil || otherBucket == bucket {
+		t.Fatalf("expected fixture content in another partition: %v", err)
+	}
+	crossPartition := map[string][]byte{refs[0]: bodies[refs[0]], otherRef: other}
+	if applied, err := backend.insertNodeGroup(ctx, tenant, []string{refs[0], otherRef}, crossPartition); applied || !errors.Is(err, ErrNodeIntegrity) {
+		t.Fatalf("cross-partition conditional group reached CQL: %t, %v", applied, err)
+	}
+	if row, err := backend.readNode(ctx, tenant, refs[0]); row != nil || err != nil {
+		t.Fatalf("rejecting a cross-partition batch left a staged row: %v", err)
+	}
 	if applied, err := backend.insertNodeGroup(ctx, tenant, refs, bodies); err != nil || !applied {
 		t.Fatalf("new bucket objects did not commit as one conditional batch: %t, %v", applied, err)
 	}

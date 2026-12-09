@@ -18,6 +18,16 @@ type quorumBatchFixture struct {
 	reads      int
 }
 
+func TestScyllaQuorumConditionalNodeBatchRejectsOversizedGroups(t *testing.T) {
+	// The CQL session is absent, so this also verifies the check runs before
+	// constructing or sending a statement.
+	db := &cqlCatalog{}
+	refs := make([]string, maxConditionalNodeGroupRefs+1)
+	if applied, err := db.insertNodeGroup(t.Context(), "tenant", refs, nil); applied || err != nil {
+		t.Fatalf("oversized conditional batch was not left to the single-node path: %t, %v", applied, err)
+	}
+}
+
 type streamedQuorumFixture struct {
 	*memoryTenantBackend
 	blocked  string

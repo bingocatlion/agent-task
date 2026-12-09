@@ -219,7 +219,7 @@ func (db *cqlCatalog) insertNodeStatement() string {
 }
 
 func (db *cqlCatalog) insertNodeGroup(ctx context.Context, tenant string, refs []string, bodies map[string][]byte) (bool, error) {
-	if len(refs) < 2 {
+	if len(refs) < 2 || len(refs) > maxConditionalNodeGroupRefs {
 		return false, nil
 	}
 	bucket, err := bucketFor(refs[0])

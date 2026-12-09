@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
@@ -33,7 +34,10 @@ func TestLiveScyllaTenantPublishesAtMostTenReadySingleTasks(t *testing.T) {
 	writer.taskCreations.pending = map[string][]*queuedTaskCreation{
 		key.Tenant: append([]*queuedTaskCreation(nil), calls[maxGroupedTaskCommands:]...),
 	}
+	waitForFixtureReplicaStop(t)
+	started := time.Now()
 	writer.publishTaskCreations(key.Tenant, calls[:maxGroupedTaskCommands:maxGroupedTaskCommands])
+	published := time.Since(started)
 	after, err := peer.Read(ctx, key.Tenant)
 	if err != nil || after.head.revision != before.head.revision+1 {
 		t.Fatalf("expected exactly one shared publication: before=%+v after=%+v err=%v", before.head, after.head, err)
@@ -56,6 +60,7 @@ func TestLiveScyllaTenantPublishesAtMostTenReadySingleTasks(t *testing.T) {
 	if err != nil || len(board.Tasks) != maxGroupedSingleTasks {
 		t.Fatalf("expected ten durable tasks after replays: %v (%d tasks)", err, len(board.Tasks))
 	}
+	t.Logf("shared publication of ten commands: %.2f ms; all ten receipts verified", float64(published)/float64(time.Millisecond))
 }
 
 type taskRetryObservation struct {

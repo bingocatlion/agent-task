@@ -10652,3 +10652,30 @@ bash e2e/mantis/scylladb-team-atomicity.sh --quorum-task-batch
 八轮各通过七项真库合同，两个 Hub 各确认 40 笔，80 笔持久化并由对端重放。各 Hub p95 均由原始服务端样本复算，八轮容量校验均拒绝。复跑的整体 p95 和 CAS 写高于基线，说明等待期间预读的数据在热点负载下未形成稳定收益。候选留在实验工作树，下一步需减少两个 Hub 对同一提交头的重复准备。
 
 三成员真库额外通过十条共享建单、提交头变化后的暂存重试以及传输鉴权代次变化三项合同。六轮定向竞态验证覆盖前序提交、释放及阻塞时的预读停止，以及冲突后的原任务 ID 和响应重放。
+
+### 通知重试修复后的托管发布复验
+
+提交 `cc9b2a53` 的 GitHub Actions `platform-required` 通过。该运行的安装首启、浏览器、Web、Go 竞态以及四库门禁均成功。Web 作业通过 484 项，行覆盖率 85.58%。SQLite 与 PostgreSQL、MongoDB、ScyllaDB 团队夹具的通知中继作业通过。 [托管平台运行](https://github.com/bingocatlion/agent-task/actions/runs/48355635704)
+
+重新下载 SQLite、PostgreSQL、MongoDB 常规及认证多数派、ScyllaDB 单节点及同机三成员的六份报告。按该运行的源提交和运行号逐份核验，六份各 7 项通过，共 42 项，0 失败、0 跳过。报告覆盖其中声明的部署形态，物理拓扑和容量验收继续执行。
+
+后续提交 `463295c8` 的托管平台和 Windows 安装作业也通过。下载 Windows 安装证据后核对源提交、运行号及安装包摘要。首次启动到 SQL 060，SQL 009 升级到 SQL 060，保留原迁移账本和两条任务。WebView 实际打开迁移的项目，重启保留数据，损坏账本被拒。 [托管平台](https://github.com/bingocatlion/agent-task/actions/runs/48358376062) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/48358375782)
+
+### ScyllaDB 同机 CPU 布局配对对照
+
+Ubuntu ECS 报告 8 个逻辑 CPU，分成四组同核线程。使用同一版 Hub、同机三成员 TLS/RF3、每成员 2 分片、4096 MiB。候选把三个数据库容器分别限制为 CPU 0–1、2–3、4–5，两个 Hub 和负载客户端共用 6–7。基线允许各容器使用 0–7。同组内只调整 CPU 范围，按基线 A、分配 A、分配 B、基线 B 的顺序执行，各轮使用独立 keyspace。
+
+| 对照 | 整体服务端 p95 基线 → 分配 | 较慢 Hub p95 基线 → 分配 | 协调器 CAS 写基线 → 分配 |
+| --- | ---: | ---: | ---: |
+| 首轮 A | 179.79 → 98.60 ms | 179.86 → 140.81 ms | 1454 → 1480 |
+| 首轮 B | 162.18 → 103.82 ms | 162.45 → 123.54 ms | 1545 → 1495 |
+| 复跑 A | 101.91 → 101.51 ms | 145.93 → 101.51 ms | 1460 → 1449 |
+| 复跑 B | 129.15 → 184.88 ms | 129.55 → 185.33 ms | 1442 → 1521 |
+
+八轮均通过七项真库合同。两个 Hub 各写 40 笔，80 笔全部完成持久化和原回执重放。复跑记录来自容器的 CPU 允许列表，四个报告使用同一 Hub 二进制。四组有三组改善较慢端，另一组回退，仍需两个 Hub 各自低于 100 ms。该实验用于量化部署布局的影响。
+
+```sh
+report_dir=$(mktemp -d)
+MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS=2 MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB=4096 \
+  bash e2e/mantis/scylladb-team-atomicity.sh --compare-cpu-layout "$report_dir" 0-1 2-3 4-5 6-7
+```

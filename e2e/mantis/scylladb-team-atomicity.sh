@@ -58,19 +58,34 @@ case "$mode" in
       fi
     done
     ;;
-  --compare-hotspot|--compare-native-hotspot)
-    if [[ $# != 3 || ! -f "$2" || ! -x "$2" || ! -d "$3" ]]; then
-      printf 'Usage: %s %s LINUX_BASELINE_BINARY REPORT_DIRECTORY\n' "$0" "$mode" >&2
-      exit 2
-    fi
-    if [[ "$mode" == --compare-hotspot ]]; then
-      command -v jq >/dev/null
-      suffix=json
+  --compare-hotspot|--compare-native-hotspot|--compare-cpu-layout)
+    suffix=json
+    if [[ "$mode" == --compare-cpu-layout ]]; then
+      if [[ $# != 6 || ! -d "$2" ]]; then
+        printf 'Usage: %s %s REPORT_DIRECTORY MEMBER1_CPUS MEMBER2_CPUS MEMBER3_CPUS HUB_CPUS\n' "$0" "$mode" >&2
+        exit 2
+      fi
+      report_dir=$(cd "$2" && pwd -P)
+      candidate_cpus=("$3" "$4" "$5" "$6")
+      for cpus in "${candidate_cpus[@]}"; do
+        if ! [[ "$cpus" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]]; then
+          printf 'Invalid Docker CPU set: %s\n' "$cpus" >&2
+          exit 2
+        fi
+      done
     else
-      suffix=log
+      if [[ $# != 3 || ! -f "$2" || ! -x "$2" || ! -d "$3" ]]; then
+        printf 'Usage: %s %s LINUX_BASELINE_BINARY REPORT_DIRECTORY\n' "$0" "$mode" >&2
+        exit 2
+      fi
+      baseline=$(cd "$(dirname "$2")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$2")")
+      report_dir=$(cd "$3" && pwd -P)
     fi
-    baseline=$(cd "$(dirname "$2")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$2")")
-    report_dir=$(cd "$3" && pwd -P)
+    if [[ "$mode" == --compare-native-hotspot ]]; then
+      suffix=log
+    else
+      command -v jq >/dev/null
+    fi
     compare_order=(baseline-a candidate-a candidate-b baseline-b)
     for trial in "${compare_order[@]}"; do
       report="$report_dir/$trial.$suffix"
@@ -85,7 +100,7 @@ case "$mode" in
     test -f "$web_dir/index.html"
     : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
     ;;
-  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--quorum-task-batch|--cutover-receipts|--protection-receipts|--browser-board|--compare-writers REPORT_DIRECTORY|--compare-writer-order REPORT_DIRECTORY|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--quorum-task-batch|--cutover-receipts|--protection-receipts|--browser-board|--compare-writers REPORT_DIRECTORY|--compare-writer-order REPORT_DIRECTORY|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY|--compare-cpu-layout REPORT_DIRECTORY MEMBER1_CPUS MEMBER2_CPUS MEMBER3_CPUS HUB_CPUS]\n' "$0" >&2; exit 2 ;;
 esac
 node_shards=${MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS:-1}
 node_memory_mib=${MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB:-1280}
@@ -206,7 +221,9 @@ run_storage_contract() {
   if [[ "$hotspot" == 1 ]]; then
     metric_hosts=$(IFS=,; printf '%s' "${addresses[*]}")
   fi
-  docker run --rm --network "$network" \
+  local cpu_flags=()
+  if [[ -n "${hub_cpus:-}" ]]; then cpu_flags=(--cpuset-cpus "$hub_cpus"); fi
+  docker run --rm --network "$network" ${cpu_flags[@]+"${cpu_flags[@]}"} \
     -v "$binary:/fixture/mantis-hub:ro" -v "$work/ca.crt:/fixture/ca.crt:ro" \
     -v "$root/e2e/mantis/storage-contract.mjs:/fixture/storage-contract.mjs:ro" \
     -e GITHUB_ACTIONS -e GITHUB_SHA -e GITHUB_RUN_ID \
@@ -215,6 +232,7 @@ run_storage_contract() {
     -e MANTIS_SCYLLADB_HTTP_FIRST_WRITER \
     -e MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS="$node_shards" -e MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB="$node_memory_mib" \
     -e MANTIS_SCYLLADB_METRICS_HOSTS="$metric_hosts" \
+    -e MANTIS_SCYLLADB_FIXTURE_MEMBER_CPUS="${observed_member_cpus:-}" \
     node:22-bookworm-slim node /fixture/storage-contract.mjs --scylladb-team /fixture/mantis-hub \
     > "$work/storage-contract.json" || result=$?
   cat "$work/storage-contract.json" || return 2
@@ -281,13 +299,38 @@ if [[ "$mode" == --compare-writer-order ]]; then
   exit
 fi
 
-if [[ "$mode" == --compare-hotspot ]]; then
+read_fixture_cpus() {
+  docker exec "$1" awk '/^Cpus_allowed_list:/ {print $2; found = 1} END {exit !found}' /proc/self/status
+}
+
+if [[ "$mode" == --compare-hotspot || "$mode" == --compare-cpu-layout ]]; then
+  if [[ "$mode" == --compare-cpu-layout ]]; then
+    baseline_cpus=()
+    for container in "${containers[@]}"; do
+      baseline_cpus+=("$(read_fixture_cpus "$container")")
+    done
+  fi
   sequence=0
   compare_result=0
   for trial in "${compare_order[@]}"; do
     sequence=$((sequence + 1))
     binary="$work/mantis-hub"
-    if [[ "$trial" == baseline-* ]]; then binary="$baseline"; fi
+    if [[ "$mode" == --compare-cpu-layout ]]; then
+      member_cpus=("${baseline_cpus[@]}")
+      hub_cpus=''
+      if [[ "$trial" == candidate-* ]]; then
+        member_cpus=("${candidate_cpus[@]:0:3}")
+        hub_cpus=${candidate_cpus[3]}
+      fi
+      actual_cpus=()
+      for i in 0 1 2; do
+        docker update --cpuset-cpus "${member_cpus[i]}" "${containers[i]}" >/dev/null
+        actual_cpus+=("$(read_fixture_cpus "${containers[i]}")")
+      done
+      observed_member_cpus=$(IFS=';'; printf '%s' "${actual_cpus[*]}")
+    elif [[ "$trial" == baseline-* ]]; then
+      binary="$baseline"
+    fi
     report="$report_dir/$trial.json"
     result=0
     printf '%s\n' "$trial"

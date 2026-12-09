@@ -334,6 +334,13 @@ async function measureScyllaHotspot() {
       memory_mib: Number(process.env.MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB),
     };
   }
+  if (process.env.MANTIS_SCYLLADB_FIXTURE_MEMBER_CPUS) {
+    const members = process.env.MANTIS_SCYLLADB_FIXTURE_MEMBER_CPUS.split(';');
+    const hubAndClient = (await readFile('/proc/self/status', 'utf8')).match(/^Cpus_allowed_list:[\t ]+(\S+)$/m)?.[1];
+    assert.ok(members.length === 3 && [...members, hubAndClient].every(set => /^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$/.test(set)),
+      'Missing CPU affinity evidence from the fixture');
+    writeCapacity.fixture_cpu_availability = { members, hub_and_client: hubAndClient };
+  }
   if (before) writeCapacity.coordinator_cas = scyllaCoordinatorDeltas(before, afterWrites);
 
   // Capture the published state before any replay can affect an uncommitted request.

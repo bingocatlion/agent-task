@@ -211,3 +211,62 @@ func TestMongoProjectBatchServesCommittedReceiptBeforeRetryingContendedWrite(t *
 		t.Fatal(err)
 	}
 }
+
+func TestMongoProjectBatchMixedKeyedAndLegacyUncertainCommit(t *testing.T) {
+	write := bson.D{{Key: "ok", Value: 1}, {Key: "n", Value: 1}, {Key: "nModified", Value: 1}}
+	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 1}, {Key: "errmsg", Value: "uncertain fixture commit"},
+		{Key: "errorLabels", Value: bson.A{unknownTransactionCommit}}}
+	rejected := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 2}, {Key: "errmsg", Value: "fixture cannot confirm"}}
+	store, _ := mockTaskStore(t, write, unknown, rejected)
+	store.writeAdmission = true
+	scope := projectID{Tenant: "test", Project: "test"}
+	store.projectBatches.pending = map[projectID][]*projectBatchCommand{scope: nil}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	type response struct {
+		value int
+		err   error
+	}
+	keyed, legacy := make(chan response, 1), make(chan response, 1)
+	go func() {
+		value, err := runProjectBatchCommand(ctx, store, scope, "keyed", true, func(_ context.Context, recoverOnly bool) (int, error) {
+			if recoverOnly {
+				return 42, nil
+			}
+			return 9, nil
+		})
+		keyed <- response{value, err}
+	}()
+	go func() {
+		value, err := runProjectBatchCommand(ctx, store, scope, "", true, func(_ context.Context, recoverOnly bool) (int, error) {
+			if recoverOnly {
+				t.Error("the unkeyed command must not guess a receipt")
+			}
+			return 7, nil
+		})
+		legacy <- response{value, err}
+	}()
+	for {
+		store.projectBatches.mu.Lock()
+		ready := len(store.projectBatches.pending[scope]) == 2
+		store.projectBatches.mu.Unlock()
+		if ready {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("both commands did not enter the project batch")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	go store.drainProjectBatches(scope)
+
+	if got := <-keyed; got.err != nil || got.value != 42 {
+		t.Fatalf("keyed command did not recover its own receipt: %+v", got)
+	}
+	got := <-legacy
+	if got.err == nil || got.err.Error() != "MongoDB could not confirm the transaction" || got.value != 0 {
+		t.Fatalf("legacy command changed its no-receipt semantics: %+v", got)
+	}
+}

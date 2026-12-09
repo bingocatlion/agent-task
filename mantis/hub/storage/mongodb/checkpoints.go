@@ -63,7 +63,7 @@ func (s *Store) saveCheckpoint(ctx context.Context, in storage.RuntimeTaskCheckp
 	if err != nil {
 		return storage.RuntimeTask{}, err
 	}
-	return runTenantMutationWithContendedReceipt(ctx, s, keyForProject(in.ProjectKey), in.RequestID, func(ctx context.Context, replayOnly bool) (storage.RuntimeTask, error) {
+	return runProjectBatchCommand(ctx, s, keyForProject(in.ProjectKey), in.RequestID, true, func(ctx context.Context, replayOnly bool) (storage.RuntimeTask, error) {
 		actor, project, _, err := s.fenceWorkerProject(ctx, in.ProjectKey, in.Credential)
 		if err != nil {
 			return storage.RuntimeTask{}, err

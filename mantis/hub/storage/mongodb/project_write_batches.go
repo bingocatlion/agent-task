@@ -44,7 +44,7 @@ func runProjectBatchCommand[T any](ctx context.Context, s *Store, scope projectI
 	direct := func() (T, error) {
 		return runTenantMutationWithContendedReceipt(ctx, s, scope, requestID, apply)
 	}
-	if !eligible || !s.writeAdmission || requestID == "" {
+	if !eligible || !s.writeAdmission {
 		return direct()
 	}
 	var result T
@@ -56,19 +56,29 @@ func runProjectBatchCommand[T any](ctx context.Context, s *Store, scope projectI
 			result, err = apply(tx, false)
 			return err
 		},
-		lookup: func(snapshot context.Context) (found bool, err error) {
-			result, found, err = resolveContendedReceipt(snapshot, s, readback, nil)
-			return found, err
-		},
 		runAlone: func() (err error) {
 			result, err = direct()
 			return err
 		},
 		recover: func(commitErr error) (err error) {
+			if requestID == "" {
+				// A legacy checkpoint has no durable receipt to recover.
+				var uncertain *storage.TaskClaimError
+				if errors.As(commitErr, &uncertain) && uncertain.Code == "COMMIT_UNKNOWN" {
+					return probeError(ctx, "MongoDB could not confirm the transaction")
+				}
+				return commitErr
+			}
 			var zero T
 			result, err = recoverTenantMutationReceipt(ctx, s, requestID, zero, commitErr, readback)
 			return err
 		},
+	}
+	if requestID != "" {
+		cmd.lookup = func(snapshot context.Context) (found bool, err error) {
+			result, found, err = resolveContendedReceipt(snapshot, s, readback, nil)
+			return found, err
+		}
 	}
 	if !s.enqueueProjectBatchCommand(scope, cmd) {
 		return direct()
@@ -212,7 +222,7 @@ func (s *Store) commitProjectBatch(scope projectID, cmds []*projectBatchCommand)
 			if cmd.ctx.Err() == nil {
 				live = append(live, cmd)
 			} else if reconcile {
-				cmd.done <- err
+				cmd.done <- cmd.recover(err)
 			} else {
 				cmd.done <- publicTransactionError(cmd.ctx, cmd.ctx.Err())
 			}

@@ -10028,3 +10028,9 @@ MongoDB 8.0.32 三成员 TLS 真库先实际终止主节点并选出替代节点
 设置 `MANTIS_SCYLLADB_HTTP_SINGLE_WRITER=1` 和 `MANTIS_SCYLLADB_HTTP_HOTSPOT=1`，运行现有 `--storage-contract` 入口。报告标记单写入 Hub，双 Hub 容量校验拒绝该报告。此模式只改变夹具请求路由，实际多 Hub 写入协调和故障接管尚需实现并验收。
 
 同一三成员 TLS/RF3 集群、同一构建和默认节点资源，按双写 A、单写 A、单写 B、双写 B 顺序复验，各轮使用独立 keyspace。两组整体服务端 p95 为 591.55 → 223.51 ms 和 463.38 → 236.76 ms，CAS 写次数为 3428 → 2630 和 2775 → 2579。单写两轮都无重复固定租户头的观测批次，但最慢八笔仍平均排队 132.44 和 169.40 ms。四轮均通过七项基础合同，各 80 笔确认、持久化和对端重放。复现入口为 `--compare-writers REPORT_DIRECTORY`，用于功能和诊断对照，100 ms 双写容量继续独立验收。
+
+### 写入 Hub 中断后的对端接续
+
+同机三成员 TLS/RF3 真库先由 Hub A 提交建单，代理截断客户端应答，再以 SIGKILL 终止 Hub A。原 Agent 用同一个请求 ID 请求 Hub B，取回原任务与响应，随后经 Hub B 新建一项任务。事件流只包含这两项各一条建单事件。七项基础合同和进程接续检查均通过。
+
+使用 `MANTIS_SCYLLADB_HTTP_WRITER_TAKEOVER=1` 运行 `--storage-contract` 可复现。本轮验证切换请求路由后的恢复与继续写入，自动路由、物理主机切换及 100 ms 容量仍待验收。

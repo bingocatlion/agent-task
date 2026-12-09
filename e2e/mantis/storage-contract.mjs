@@ -25,6 +25,7 @@ let ciIdentity;
 let expectedEngine;
 let topology;
 let writeCapacity;
+let writerTakeover;
 const processes = [];
 const execute = promisify(execFile);
 
@@ -167,6 +168,26 @@ function scyllaCoordinatorDeltas(before, after) {
     totals[key] = deltas.reduce((total, delta) => total + delta, 0);
   }
   return totals;
+}
+
+async function verifyScyllaWriterTakeover() {
+  const { project, a } = await newProject('writer-takeover');
+  const path = '/tasks/create-batch';
+  const pending = { project, request_id: 'takeover-original', tasks: [{ ref: 'original', title: 'Original task' }] };
+  const original = await dropCommittedResponse(path, a.token, pending);
+  const [source] = processes;
+  assert.ok(source.child.kill('SIGKILL'), 'The source Hub must be running before termination');
+  assert.equal((await source.exit).signal, 'SIGKILL');
+  source.expectedSignal = 'SIGKILL';
+  const peer = at(1, a.token);
+  const replay = await peer(path, pending);
+  assert.deepEqual(replay, original);
+  const next = await peer(path, { project, request_id: 'takeover-next', tasks: [{ ref: 'next', title: 'Next task' }] });
+  const taskIDs = [original.tasks[0].task.id, next.tasks[0].task.id];
+  assert.equal(new Set(taskIDs).size, 2);
+  const events = await at(1)(`/projects/${project}/events?after=0`);
+  assert.deepEqual(events.items.filter(event => event.kind === 'task_created').map(event => event.task_id), taskIDs);
+  writerTakeover = { source_exit: 'SIGKILL', original_response_recovered: true, created_events: taskIDs.length };
 }
 
 async function measureScyllaHotspot() {
@@ -785,11 +806,15 @@ try {
     assert.equal(topology, 'scylladb-three-rack-tls-rf3-two-process-one-host');
     await measureScyllaHotspot();
   }
+  if (process.env.MANTIS_SCYLLADB_HTTP_WRITER_TAKEOVER === "1") {
+    assert.equal(topology, "scylladb-three-rack-tls-rf3-two-process-one-host");
+    await verifyScyllaWriterTakeover();
+  }
 } catch (error) {
   results.push({ name: 'fixture setup', status: 'failed', reason: error.name + ': ' + String(error.message).split('\n')[0] });
   process.exitCode = 1;
 } finally {
-  for (const { child, exit, lines } of processes) {
+  for (const { child, exit, lines, expectedSignal } of processes) {
     child.stdin.end();
     lines.close();
     const stopped = await Promise.race([exit, delay(5_000, null, { ref: false })]);
@@ -797,7 +822,7 @@ try {
       child.kill('SIGKILL');
       await exit;
     }
-    if (stopped?.code !== 0) {
+    if (expectedSignal ? stopped?.signal !== expectedSignal : stopped?.code !== 0) {
       results.push({ name: 'fixture shutdown', status: 'failed' });
       process.exitCode = 1;
     }
@@ -808,7 +833,7 @@ try {
   if (passed !== expectedCaseCount || failed > 0) process.exitCode = 1;
   const report = JSON.stringify({
     schema: 1, fixture, topology, storage: storageIdentity, storage_topology: storageTopology,
-    binary_sha256: binarySHA256, ci: ciIdentity, passed, failed, skipped: 0, cases: results, write_capacity: writeCapacity,
+    binary_sha256: binarySHA256, ci: ciIdentity, passed, failed, skipped: 0, cases: results, write_capacity: writeCapacity, writer_takeover: writerTakeover,
   }, null, 2);
   console.log(report);
   if (process.env.MANTIS_CONTRACT_REPORT) {

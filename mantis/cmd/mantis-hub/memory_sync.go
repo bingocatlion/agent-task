@@ -86,6 +86,16 @@ func (w workspaceMemorySync) reconcile(ctx context.Context) ([]memorySyncReport,
 
 func (w workspaceMemorySync) memoryPaths(ctx context.Context) ([]string, error) {
 	paths := map[string]struct{}{}
+	pending, err := pendingMemoryPaths(ctx, w.state)
+	if err != nil {
+		return nil, err
+	}
+	for _, path := range pending {
+		if !allowedSyncMemoryPath(path) {
+			return nil, errors.New("memory sync state contains an invalid pending path")
+		}
+		paths[path] = struct{}{}
+	}
 	if err := fs.WalkDir(w.root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -130,6 +140,11 @@ func (w workspaceMemorySync) reconcileFile(ctx context.Context, name string) (me
 	if err != nil {
 		return memorySyncReport{}, err
 	}
+	ref := w.ref
+	ref.LogicalPath = name
+	if base.Pending != nil {
+		return w.recoverMemoryPush(ctx, tx, ref, base)
+	}
 	local, err := readWorkspaceMemory(w.root, name)
 	if err != nil {
 		return memorySyncReport{}, err
@@ -137,8 +152,6 @@ func (w workspaceMemorySync) reconcileFile(ctx context.Context, name string) (me
 	if local.managed {
 		return memorySyncReport{Path: name, State: "managed"}, nil
 	}
-	ref := w.ref
-	ref.LogicalPath = name
 	var head hub.MemoryFileHead
 	if err := w.client.call(ctx, http.MethodPost, "/memory/files/head", ref, &head); err != nil {
 		return memorySyncReport{}, err
@@ -152,7 +165,13 @@ func (w workspaceMemorySync) reconcileFile(ctx context.Context, name string) (me
 			return report, err
 		}
 	}
-	return report, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return report, err
+	}
+	if next.Pending != nil {
+		return w.sendPreparedMemoryPush(ctx, ref, *next.Pending, local.body)
+	}
+	return report, nil
 }
 
 func (w workspaceMemorySync) syncFile(ctx context.Context, ref hub.MemoryFileRef, local workspaceMemoryFile, base memorySyncBaseline,
@@ -206,7 +225,13 @@ func (w workspaceMemorySync) syncFile(ctx context.Context, ref hub.MemoryFileRef
 	if !head.Deleted && (local.info == nil || (digest == base.LocalDigest && base.LocalDigest == base.RemoteDigest)) {
 		return w.pullMemory(ctx, ref, local, head)
 	}
-	return w.pushMemory(ctx, ref, local.body, digest, base)
+	input := memorySyncInput(ref, local.body, base.Version, digest)
+	fingerprint, err := memorySyncFingerprint(input)
+	if err != nil {
+		return base, report, err
+	}
+	base.Pending = &memorySyncPending{RequestID: input.RequestID, InputSHA256: fingerprint, LocalDigest: digest}
+	return base, report, nil
 }
 
 func (w workspaceMemorySync) pullMemory(ctx context.Context, ref hub.MemoryFileRef, local workspaceMemoryFile,
@@ -226,22 +251,93 @@ func (w workspaceMemorySync) pullMemory(ctx context.Context, ref hub.MemoryFileR
 	return memorySyncBaseline{Version: head.Version, LocalDigest: head.Digest, RemoteDigest: head.Digest}, report, nil
 }
 
-func (w workspaceMemorySync) pushMemory(ctx context.Context, ref hub.MemoryFileRef, body, digest string,
-	base memorySyncBaseline) (memorySyncBaseline, memorySyncReport, error) {
-	requestID := "ms_" + ruleChecksum(strings.Join([]string{ref.Project, ref.Machine, ref.LogicalPath, strconv.Itoa(base.Version), digest}, "\x00"))
-	in := hub.MemoryFileSyncInput{MemoryFileInput: hub.MemoryFileInput{MemoryFileRef: ref, Content: body, ExpectedVersion: &base.Version}, RequestID: requestID}
-	var reply hub.MemoryFileSyncResult
-	if err := w.client.call(ctx, http.MethodPost, "/memory/files/sync", in, &reply); err != nil {
-		return base, memorySyncReport{}, err
+func memorySyncInput(ref hub.MemoryFileRef, body string, version int, digest string) hub.MemoryFileSyncInput {
+	requestID := "ms_" + ruleChecksum(strings.Join([]string{ref.Project, ref.Machine, ref.LogicalPath, strconv.Itoa(version), digest}, "\x00"))
+	return hub.MemoryFileSyncInput{MemoryFileInput: hub.MemoryFileInput{MemoryFileRef: ref, Content: body, ExpectedVersion: &version}, RequestID: requestID}
+}
+
+func memorySyncFingerprint(in hub.MemoryFileSyncInput) (string, error) {
+	payload, err := json.Marshal(in)
+	if err != nil {
+		return "", err
 	}
+	return ruleChecksum(string(payload)), nil
+}
+
+func (w workspaceMemorySync) sendPreparedMemoryPush(ctx context.Context, ref hub.MemoryFileRef,
+	pending memorySyncPending, body string,
+) (memorySyncReport, error) {
+	tx, err := w.state.BeginTx(ctx, nil)
+	if err != nil {
+		return memorySyncReport{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	base, err := memoryBaseline(ctx, tx, ref.LogicalPath)
+	if err != nil {
+		return memorySyncReport{}, err
+	}
+	if base.Pending == nil || *base.Pending != pending {
+		// The write-ahead record was already handled by another process.
+		return memorySyncReport{Path: ref.LogicalPath, State: "current", Version: base.Version}, nil
+	}
+	return w.sendMemoryPush(ctx, tx, ref, base, body)
+}
+
+func (w workspaceMemorySync) recoverMemoryPush(ctx context.Context, tx *sql.Tx, ref hub.MemoryFileRef,
+	base memorySyncBaseline,
+) (memorySyncReport, error) {
+	local, localErr := readWorkspaceMemory(w.root, ref.LogicalPath)
+	if localErr == nil && local.info != nil && !local.managed && ruleChecksum(local.body) == base.Pending.LocalDigest {
+		return w.sendMemoryPush(ctx, tx, ref, base, local.body)
+	}
+	query := hub.MemoryFileSyncReceiptQuery{
+		Project: ref.Project, RequestID: base.Pending.RequestID, InputSHA256: base.Pending.InputSHA256,
+	}
+	var receipt hub.MemoryFileSyncReceipt
+	if err := w.client.call(ctx, http.MethodPost, "/memory/files/sync/receipt", query, &receipt); err != nil {
+		return memorySyncReport{}, err
+	}
+	if receipt.Result != nil {
+		return settleMemoryPush(ctx, tx, ref, base, *receipt.Result)
+	}
+	return memorySyncReport{}, errors.Join(
+		fmt.Errorf("memory upload %s is unconfirmed and its original local contents are unavailable", base.Pending.RequestID), localErr)
+}
+
+func (w workspaceMemorySync) sendMemoryPush(ctx context.Context, tx *sql.Tx, ref hub.MemoryFileRef,
+	base memorySyncBaseline, body string,
+) (memorySyncReport, error) {
+	in := memorySyncInput(ref, body, base.Version, base.Pending.LocalDigest)
+	fingerprint, err := memorySyncFingerprint(in)
+	if err != nil {
+		return memorySyncReport{}, err
+	}
+	if in.RequestID != base.Pending.RequestID || fingerprint != base.Pending.InputSHA256 {
+		return memorySyncReport{}, errors.New("memory sync upload does not match the prepared request")
+	}
+	var reply hub.MemoryFileSyncResult
+	if err := w.client.postWithReceipt(ctx, "/memory/files/sync", in, &reply); err != nil {
+		return memorySyncReport{}, err
+	}
+	return settleMemoryPush(ctx, tx, ref, base, reply)
+}
+
+func settleMemoryPush(ctx context.Context, tx *sql.Tx, ref hub.MemoryFileRef, base memorySyncBaseline,
+	reply hub.MemoryFileSyncResult,
+) (memorySyncReport, error) {
 	report := memorySyncReport{Path: ref.LogicalPath, State: reply.State, ConflictID: reply.ConflictID, Version: reply.Head.Version}
+	digest := base.Pending.LocalDigest
+	base.Pending = nil
 	switch reply.State {
 	case "applied", "unchanged":
-		return memorySyncBaseline{Version: reply.Head.Version, LocalDigest: digest, RemoteDigest: reply.Head.Digest}, report, nil
+		base = memorySyncBaseline{Version: reply.Head.Version, LocalDigest: digest, RemoteDigest: reply.Head.Digest}
 	case "conflict":
 		base.ConflictID, base.ConflictDigest = reply.ConflictID, digest
-		return base, report, nil
 	default:
-		return base, report, errors.New("Hub returned an unknown memory synchronization result")
+		return report, errors.New("Hub returned an unknown memory synchronization result")
 	}
+	if err := saveMemoryBaseline(ctx, tx, ref.LogicalPath, base); err != nil {
+		return report, err
+	}
+	return report, tx.Commit()
 }

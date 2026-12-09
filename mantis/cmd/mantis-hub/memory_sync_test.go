@@ -86,8 +86,8 @@ func TestMemorySync_ReplaysLostUploadAndReviewsDivergedWorkspaces(t *testing.T) 
 	}
 	write(a, "AGENTS.md", files["AGENTS.md"]+managed)
 	write(a, ".cursor/rules/managed.mdc", "<!-- hub:managed project=demo -->\nGenerated rules.\n")
-	if err := run(a); err == nil || !lost.Load() {
-		t.Fatalf("want a lost acknowledgement after commit, got %v", err)
+	if err := run(a); err != nil || !lost.Load() {
+		t.Fatalf("expected the same invocation to recover its lost acknowledgement: %v", err)
 	}
 	if err := run(a); err != nil {
 		t.Fatal(err)
@@ -146,4 +146,108 @@ func TestMemorySync_ReplaysLostUploadAndReviewsDivergedWorkspaces(t *testing.T) 
 	}
 	check(a, "AGENTS.md", merged+managed)
 	check(b, "AGENTS.md", merged)
+}
+
+func TestMemorySync_RecoversDurableUploadAfterLocalDeletion(t *testing.T) {
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "hub.sqlite")
+	open := func() *hub.Store {
+		t.Helper()
+		s, err := hub.Open(path, hub.Options{})
+		check(err)
+		t.Cleanup(func() { check(s.Close()) })
+		return s
+	}
+	writer := open()
+	check(writer.Init(ctx))
+	peer := open()
+	const token = "synthetic-owner-token-memory-sync-restart"
+	t.Setenv("MANTIS_TOKEN", token)
+	owner, err := writer.Authenticate(ctx, token, token)
+	check(err)
+	const project, machine, filename = "demo", "shared", "AGENTS.md"
+	_, err = writer.CreateProject(ctx, owner, hub.Project{ID: project})
+	check(err)
+	firstHandler, err := hub.NewHandler(writer, token)
+	check(err)
+	peerHandler, err := hub.NewHandler(peer, token)
+	check(err)
+	var sends, lookups atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case hub.APIPrefix + "/memory/files/sync":
+			if sends.Add(1) == 1 {
+				committed := httptest.NewRecorder()
+				firstHandler.ServeHTTP(committed, r)
+				if committed.Code != http.StatusOK {
+					t.Errorf("first upload did not commit: %d", committed.Code)
+				}
+			}
+			http.Error(w, "drop upload response", http.StatusBadGateway)
+		case hub.APIPrefix + "/memory/files/sync/receipt":
+			lookups.Add(1)
+			peerHandler.ServeHTTP(w, r)
+		default:
+			peerHandler.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	root, stateDir := t.TempDir(), t.TempDir()
+	file := filepath.Join(root, filename)
+	const original, replacement = "Original workspace memory before loss\n", "Peer published a later memory\n"
+	check(os.WriteFile(file, []byte(original), 0600))
+	args := []string{"-url", server.URL, "-project", project, "-machine", machine, "-dir", root, "-state-dir", stateDir}
+	if err := command(ctx, "memory-sync", args); err == nil || sends.Load() != 2 {
+		t.Fatalf("two lost upload replies did not leave an unresolved attempt: %d sends, %v", sends.Load(), err)
+	}
+	files, err := os.ReadDir(stateDir)
+	check(err)
+	if len(files) != 1 {
+		t.Fatalf("expected the existing SQLite state file, got %d files", len(files))
+	}
+	raw, err := os.ReadFile(filepath.Join(stateDir, files[0].Name()))
+	check(err)
+	if strings.Contains(string(raw), original) {
+		t.Fatal("the sync journal stored the original workspace contents")
+	}
+	ref := hub.MemoryFileRef{Project: project, Machine: machine, LogicalPath: filename}
+	later, err := peer.PutMemoryFile(ctx, owner, hub.MemoryFileInput{MemoryFileRef: ref, Content: replacement})
+	check(err)
+	if later.Version != 2 {
+		t.Fatalf("expected a peer revision after the lost upload, got %d", later.Version)
+	}
+	check(os.Remove(file))
+	check(command(ctx, "memory-sync", args))
+	check(command(ctx, "memory-sync", args))
+	if sends.Load() != 2 || lookups.Load() != 1 {
+		t.Fatalf("restarted sync resent the upload or rechecked a settled receipt: %d sends, %d lookups", sends.Load(), lookups.Load())
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("receipt recovery restored a deliberately deleted local file: %v", err)
+	}
+	current, err := peer.GetMemoryFile(ctx, owner, ref)
+	check(err)
+	if current.Version != later.Version || current.Body != later.Body {
+		t.Fatal("receipt recovery changed the peer's later workspace revision")
+	}
+	canonical, err := filepath.EvalSymlinks(root)
+	check(err)
+	state, err := openMemorySyncState(ctx, stateDir, strings.Join([]string{server.URL, project, machine, canonical}, "\x00"))
+	check(err)
+	t.Cleanup(func() { check(state.Close()) })
+	tx, err := state.BeginTx(ctx, nil)
+	check(err)
+	defer tx.Rollback()
+	base, err := memoryBaseline(ctx, tx, filename)
+	check(err)
+	if base.Version != 1 || base.LocalDigest != ruleChecksum(original) || base.RemoteDigest != ruleChecksum(original) || base.Pending != nil {
+		t.Fatalf("recovery did not record the exact first commit as its baseline: %+v", base)
+	}
 }

@@ -12,11 +12,35 @@ import (
 )
 
 type memorySyncBaseline struct {
-	Version        int    `json:"version"`
-	RemoteDigest   string `json:"remote_digest"`
-	LocalDigest    string `json:"local_digest"`
-	ConflictID     string `json:"conflict_id,omitempty"`
-	ConflictDigest string `json:"conflict_digest,omitempty"`
+	Version        int                `json:"version"`
+	RemoteDigest   string             `json:"remote_digest"`
+	LocalDigest    string             `json:"local_digest"`
+	ConflictID     string             `json:"conflict_id,omitempty"`
+	ConflictDigest string             `json:"conflict_digest,omitempty"`
+	Pending        *memorySyncPending `json:"pending,omitempty"`
+}
+
+type memorySyncPending struct {
+	RequestID   string `json:"request_id"`
+	InputSHA256 string `json:"input_sha256"`
+	LocalDigest string `json:"local_digest"`
+}
+
+func pendingMemoryPaths(ctx context.Context, state *sql.DB) ([]string, error) {
+	rows, err := state.QueryContext(ctx, `SELECT path FROM memory_sync_state WHERE json_type(baseline, '$.pending') = 'object'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, rows.Err()
 }
 
 func openMemorySyncState(ctx context.Context, directory, identity string) (*sql.DB, error) {

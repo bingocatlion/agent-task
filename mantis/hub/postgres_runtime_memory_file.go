@@ -13,6 +13,11 @@ func (s *PostgresRuntime) memoryFiles() storage.RuntimeMemoryFiles {
 	return backend
 }
 
+func (s *PostgresRuntime) memoryFileSyncReceipts() storage.RuntimeMemoryFileSyncReceipts {
+	backend, _ := s.schema.(storage.RuntimeMemoryFileSyncReceipts)
+	return backend
+}
+
 // putMemoryFile forwards workspace backups to the shared keyed memory writer.
 func (s *PostgresRuntime) putMemoryFile(ctx context.Context, actor Actor, in MemoryFileInput) (Memory, error) {
 	draft, err := in.memoryInput(actor)
@@ -52,6 +57,13 @@ func (s *PostgresRuntime) syncMemoryFile(ctx context.Context, actor Actor, in Me
 		MemoryFileRef: in.MemoryFileRef, ExpectedVersion: *in.ExpectedVersion, Body: sanitizeMemory(in.Content),
 		RequestID: in.RequestID, Fingerprint: hash(string(payload)),
 	})
+}
+
+func (s *PostgresRuntime) memoryFileSyncReceipt(ctx context.Context, actor Actor, in MemoryFileSyncReceiptQuery) (MemoryFileSyncReceipt, error) {
+	if err := authorizeMemoryFileSyncReceipt(actor, in); err != nil {
+		return MemoryFileSyncReceipt{}, err
+	}
+	return s.memoryFileSyncReceipts().ReadRuntimeMemoryFileSyncReceipt(ctx, s.projectKey(in.Project), actor.runtimeCredential, in)
 }
 
 func (s *PostgresRuntime) memoryFileConflicts(ctx context.Context, actor Actor, in MemoryFileConflictsQuery) (MemoryFileConflictPage, error) {

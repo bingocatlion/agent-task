@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	memoryFileSyncKind    = "memory-file-sync"
+	memoryFileSyncKind    = storage.MemoryFileSyncKind
 	memoryFileResolveKind = "memory-file-resolve"
 )
 
@@ -47,6 +47,36 @@ func (s *Store) SyncRuntimeMemoryFile(ctx context.Context, key storage.ProjectKe
 		func(ctx context.Context, p *projectState, actor string) (storage.MemoryFileSyncResult, error) {
 			return s.syncMemoryFile(ctx, p, actor, in)
 		})
+}
+
+func (s *Store) ReadRuntimeMemoryFileSyncReceipt(ctx context.Context, key storage.ProjectKey, token string,
+	in storage.MemoryFileSyncReceiptQuery,
+) (storage.MemoryFileSyncReceipt, error) {
+	if !validProjectKey(key) || !in.ValidFor(key.Project) {
+		return storage.MemoryFileSyncReceipt{}, fault("VALIDATION", "Supply the original memory synchronization coordinates.")
+	}
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	return runReceiptSnapshot(ctx, s.db.Client(), func(ctx context.Context) (storage.MemoryFileSyncReceipt, error) {
+		actor, p, err := s.readAuthorizedProject(ctx, key, token)
+		if err != nil {
+			return storage.MemoryFileSyncReceipt{}, err
+		}
+		if err := checkMemoryScope(actor, storage.MemoryRef{Scope: "file"}); err != nil {
+			return storage.MemoryFileSyncReceipt{}, err
+		}
+		id := receiptID{Scope: p.ID, Principal: actor.ID, Kind: memoryFileSyncKind, Request: in.RequestID}
+		out, found, err := readTaskResultReceipt[storage.MemoryFileSyncResult](ctx, s, id, in.InputSHA256)
+		if errors.Is(err, errMutationReceiptUnconfirmed) {
+			return storage.MemoryFileSyncReceipt{}, nil
+		}
+		if err != nil || !found {
+			return storage.MemoryFileSyncReceipt{}, err
+		}
+		if !validMemoryFileResult(memoryFileSyncKind, out) {
+			return storage.MemoryFileSyncReceipt{}, errors.New("MongoDB memory file receipt contains invalid metadata")
+		}
+		return storage.MemoryFileSyncReceipt{Result: &out}, nil
+	})
 }
 
 // readMemoryFileProject checks current Owner authority before touching backup metadata.

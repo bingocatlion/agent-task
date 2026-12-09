@@ -156,6 +156,10 @@ func (s *PostgresRuntime) registerKnowledgeOperations(rest *http.ServeMux, regis
 		tool(registry, ownerTool, "memory_file_conflict", "Read the base, current and incoming copies of a memory file conflict.", s.memoryFileConflict)
 		tool(registry, ownerTool, "memory_file_conflict_resolve", "Record a reviewed decision against the current memory file version.", s.resolveMemoryFileConflict)
 	}
+	if s.memoryFileSyncReceipts() != nil {
+		rest.HandleFunc("POST "+APIPrefix+"/memory/files/sync/receipt", action(s.memoryFileSyncReceipt))
+		tool(registry, ownerTool, "memory_file_sync_receipt", "Read the original workspace sync receipt using its request ID and input digest.", s.memoryFileSyncReceipt)
+	}
 	if s.memoryFileRetention() != nil {
 		rest.HandleFunc("POST "+APIPrefix+"/memory/files/pin", action(s.pinMemoryFile))
 		rest.HandleFunc("POST "+APIPrefix+"/memory/files/retention", action(s.retainMemoryFiles))

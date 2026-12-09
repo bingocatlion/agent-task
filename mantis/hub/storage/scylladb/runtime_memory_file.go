@@ -49,10 +49,30 @@ func (s *TenantStore) SyncRuntimeMemoryFile(ctx context.Context, key storage.Pro
 	if !validRuntimeFile(key, in.MemoryFileRef) || in.Version != 0 || in.ExpectedVersion < 0 || !validMemoryFileCommand(in.RequestID, in.Fingerprint, in.Body) {
 		return storage.MemoryFileSyncResult{}, runtimeFault("VALIDATION", "Supply an expected version, request ID and a supported UTF-8 file.")
 	}
-	return s.memoryFileCommand(ctx, key, bearer, "memory-file-sync", in.RequestID, in.Fingerprint,
+	return s.memoryFileCommand(ctx, key, bearer, storage.MemoryFileSyncKind, in.RequestID, in.Fingerprint,
 		func(tx *runtimeMutation, held *heldTask) (storage.MemoryFileSyncResult, error) {
 			return s.syncMemoryFile(ctx, tx, held, in)
 		})
+}
+
+func (s *TenantStore) ReadRuntimeMemoryFileSyncReceipt(ctx context.Context, key storage.ProjectKey, bearer string,
+	in storage.MemoryFileSyncReceiptQuery,
+) (storage.MemoryFileSyncReceipt, error) {
+	if !validProject(key) || !in.ValidFor(key.Project) {
+		return storage.MemoryFileSyncReceipt{}, runtimeFault("VALIDATION", "Supply the original memory synchronization coordinates.")
+	}
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	return readRuntimeReceiptSnapshot(ctx, s, key.Tenant, func(tx *runtimeMutation, _ bool) (storage.MemoryFileSyncReceipt, error) {
+		held, err := tx.authorizeKnowledgeWrite(ctx, key, bearer)
+		if err != nil {
+			return storage.MemoryFileSyncReceipt{}, err
+		}
+		if err := requireMemoryScope(held.actor, storage.MemoryRef{Scope: "file"}); err != nil {
+			return storage.MemoryFileSyncReceipt{}, err
+		}
+		receipts := runtimeKeyedReceipts[storage.CommandKey]{tx: tx, coordinate: claimReceiptKey}
+		return in.Read(ctx, receipts, held.actor.ID)
+	})
 }
 
 func validMemoryFileCommand(request, fingerprint, body string) bool {

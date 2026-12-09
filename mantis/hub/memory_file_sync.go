@@ -20,6 +20,8 @@ type MemoryFileSyncInput struct {
 }
 
 type MemoryFileSyncResult = storage.MemoryFileSyncResult
+type MemoryFileSyncReceiptQuery = storage.MemoryFileSyncReceiptQuery
+type MemoryFileSyncReceipt = storage.MemoryFileSyncReceipt
 
 func fileHead(head Memory, retired int) MemoryFileHead {
 	return storage.FileMemoryHead(head.Version, retired, head.Body)
@@ -54,12 +56,37 @@ func (s *Store) SyncMemoryFile(ctx context.Context, actor Actor, in MemoryFileSy
 	if err != nil {
 		return MemoryFileSyncResult{}, err
 	}
-	key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: "memory-file-sync", RequestID: in.RequestID}
+	key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: storage.MemoryFileSyncKind, RequestID: in.RequestID}
 	return executeTaskCommand(ctx, s, actor, key, payload, func(tx *sql.Tx, now int64) (MemoryFileSyncResult, error) {
 		if err := requireProject(ctx, tx, in.Project); err != nil {
 			return MemoryFileSyncResult{}, err
 		}
 		return s.syncMemoryFileInTx(ctx, tx, actor, in, ref, now)
+	})
+}
+
+func authorizeMemoryFileSyncReceipt(actor Actor, in MemoryFileSyncReceiptQuery) error {
+	if err := ownerOnly(actor); err != nil {
+		return err
+	}
+	if err := projectAccess(actor, in.Project); err != nil {
+		return err
+	}
+	if !in.ValidFor(in.Project) {
+		return fault("VALIDATION", "Supply a project, original memory synchronization request ID and input SHA-256.")
+	}
+	return nil
+}
+
+func (s *Store) ReadMemoryFileSyncReceipt(ctx context.Context, actor Actor, in MemoryFileSyncReceiptQuery) (MemoryFileSyncReceipt, error) {
+	if err := authorizeMemoryFileSyncReceipt(actor, in); err != nil {
+		return MemoryFileSyncReceipt{}, err
+	}
+	return authorizedRead(ctx, s, actor, func(tx *sql.Tx) (MemoryFileSyncReceipt, error) {
+		if err := requireProject(ctx, tx, in.Project); err != nil {
+			return MemoryFileSyncReceipt{}, err
+		}
+		return in.Read(ctx, sqlite.Receipts(tx), actor.ID)
 	})
 }
 

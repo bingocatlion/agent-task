@@ -63,10 +63,32 @@ func (s *Schema) syncRuntimeMemoryFileOn(ctx context.Context, writer transaction
 		len(in.Fingerprint) != 64 || !utf8.ValidString(in.Body) || len(in.Body) > 256*1024 {
 		return storage.MemoryFileSyncResult{}, claimFault("VALIDATION", "Supply an expected version, request ID and a supported UTF-8 file.")
 	}
-	return s.memoryFileCommand(ctx, writer, key, token, "memory-file-sync", in.RequestID, in.Fingerprint,
+	return s.memoryFileCommand(ctx, writer, key, token, storage.MemoryFileSyncKind, in.RequestID, in.Fingerprint,
 		func(tx pgx.Tx, keys runtimePlanKeys, actor string, now time.Time) (storage.MemoryFileSyncResult, error) {
 			return syncRuntimeMemoryFile(ctx, tx, keys, key, in, actor, now)
 		})
+}
+
+func (s *Schema) ReadRuntimeMemoryFileSyncReceipt(ctx context.Context, key storage.ProjectKey, token string,
+	in storage.MemoryFileSyncReceiptQuery,
+) (storage.MemoryFileSyncReceipt, error) {
+	if !in.ValidFor(key.Project) {
+		return storage.MemoryFileSyncReceipt{}, claimFault("VALIDATION", "Supply the original memory synchronization coordinates.")
+	}
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	var out storage.MemoryFileSyncReceipt
+	err := taskCommand(ctx, s.pool, func(tx pgx.Tx) error {
+		actor, _, err := runtimeProjectReader(ctx, tx, key, token)
+		if err != nil {
+			return err
+		}
+		if err := checkRuntimeMemoryOwner(actor, storage.MemoryRef{Scope: "file"}); err != nil {
+			return err
+		}
+		out, err = in.Read(ctx, commandReceipts{tx: tx, tenant: key.Tenant}, actor.ID)
+		return err
+	})
+	return out, err
 }
 
 func (s *Schema) memoryFileCommand(ctx context.Context, writer transactionStarter, key storage.ProjectKey, token, kind, requestID, fingerprint string,

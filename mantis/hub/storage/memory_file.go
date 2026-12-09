@@ -2,6 +2,7 @@
 package storage
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -48,6 +49,42 @@ type MemoryFileSyncResult struct {
 	State      string         `json:"state"`
 	Head       MemoryFileHead `json:"head"`
 	ConflictID string         `json:"conflict_id,omitempty"`
+}
+
+const MemoryFileSyncKind = "memory-file-sync"
+
+type MemoryFileSyncReceiptQuery struct {
+	Project     string `json:"project"`
+	RequestID   string `json:"request_id"`
+	InputSHA256 string `json:"input_sha256"`
+}
+
+type MemoryFileSyncReceipt struct {
+	Result *MemoryFileSyncResult `json:"result,omitempty"`
+}
+
+func (in MemoryFileSyncReceiptQuery) ValidFor(project string) bool {
+	return project == in.Project && ValidRuntimeIdentifier(project) &&
+		ValidRuntimeIdentifier(in.RequestID) && ValidSHA256(in.InputSHA256)
+}
+
+func (in MemoryFileSyncReceiptQuery) Key(principal string) CommandKey {
+	return CommandKey{Project: in.Project, Principal: principal, Kind: MemoryFileSyncKind, RequestID: in.RequestID}
+}
+
+func (in MemoryFileSyncReceiptQuery) Read(ctx context.Context, receipts ReceiptWriter, principal string) (MemoryFileSyncReceipt, error) {
+	prior, found, err := receipts.Find(ctx, in.Key(principal))
+	if err != nil || !found {
+		return MemoryFileSyncReceipt{}, err
+	}
+	if prior.Fingerprint != in.InputSHA256 {
+		return MemoryFileSyncReceipt{}, &TaskClaimError{Code: "CONFLICT", Message: "Request ID was already used with different command parameters."}
+	}
+	var result MemoryFileSyncResult
+	if err := json.Unmarshal(prior.Body, &result); err != nil {
+		return MemoryFileSyncReceipt{}, err
+	}
+	return MemoryFileSyncReceipt{Result: &result}, nil
 }
 
 type RuntimeMemoryFileSync struct {

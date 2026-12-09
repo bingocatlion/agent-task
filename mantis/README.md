@@ -661,7 +661,9 @@ Go CLI 默认读取当前任务代次后提交审核。自动化或重试时传�
 mantis-hub memory-sync -project demo -machine shared-dev -dir /path/to/workspace -watch 10s
 ```
 
-同步范围与备份相同。Hub 已下发的规则文件跳过，托管区块保留在本机。客户端记录已读版本并重试连接失败的上传。另一端的删除保留本机文件，手动删除本机文件也保留 Hub 的备份。`-state-dir` 可以将本地同步记录放到指定目录。记录仅包含路径、版本、摘要和冲突引用。
+同步范围与备份相同。Hub 已下发的规则文件跳过，托管区块保留在本机。客户端发送前保存请求 ID 和输入摘要。上传应答丢失时，优先重试原请求。重启后原文件已更改或删除时，向 Hub 查询原回执，再保存初次结果。查询无回执且原内容不可用时，该文件报告未确认。另一端的删除保留本机文件，手动删除本机文件也保留 Hub 的备份。`-state-dir` 可指定本地状态目录。状态仅含路径、版本、请求 ID、摘要和冲突引用。
+
+Owner 可通过 `POST /api/hub/v1/memory/files/sync/receipt` 或 MCP `memory_file_sync_receipt` 按 `project`、`request_id`、`input_sha256` 读取原结果。输入摘要对应原同步请求规范化 JSON 的 SHA-256。查不到回执时返回空对象。
 
 出现 `conflict` 时，本地原文件和 Hub 当前版本均可继续使用。Owner 用 MCP `memory_file_conflicts` 找到待审记录，调用 `memory_file_conflict` 查看基础版本、当前版本和候选内容。用 `memory_file_conflict_resolve` 提交查看过的 `expected_version`、`expected_deleted` 及稳定的 `request_id`，选择 `current`、`incoming` 或 `merged`。选择 `merged` 时提供 `content`。带过期版本的决策会被拒绝。批准后的版本在下一轮同步应用。
 

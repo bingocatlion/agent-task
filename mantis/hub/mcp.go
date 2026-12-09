@@ -225,6 +225,7 @@ func registerHubTools(s *Store) *mcpRegistry {
 	tool(srv, ownerTool, "rebuild_memory_search", "Rebuild the local memory search projection from authorized project revisions. Reuse request_id to recover the completed rebuild report.", s.RebuildMemorySearch)
 	tool(srv, ownerTool, "memory_file_head", "Read the current memory file version, digest and deletion state.", s.GetMemoryFileHead)
 	tool(srv, ownerTool, "memory_file_sync", "Publish a memory file against its observed version or stage it for conflict review.", s.SyncMemoryFile)
+	tool(srv, ownerTool, "memory_file_sync_receipt", "Read the original workspace sync receipt using its request ID and input digest.", s.ReadMemoryFileSyncReceipt)
 	tool(srv, ownerTool, "memory_file_conflicts", "List pending memory file conflicts for Owner review.", s.ListMemoryFileConflicts)
 	tool(srv, ownerTool, "memory_file_conflict", "Read the base, current and incoming copies of a memory file conflict.", s.GetMemoryFileConflict)
 	tool(srv, ownerTool, "memory_file_conflict_resolve", "Record a reviewed decision against the current memory file version.", s.ResolveMemoryFileConflict)

@@ -844,8 +844,12 @@ try {
     assert.equal((await at(1, a.token)('/memory', newer, 401)).code, 'UNAUTHORIZED');
 
     const file = { project, machine: 'workspace', logical_path: 'AGENTS.md' };
-    await at(0)('/memory/files/sync', { ...file, content: 'Protected workspace history', expected_version: 0,
-      request_id: 'save-pin-fixture' });
+    const fileSync = { ...file, content: 'Protected workspace history', expected_version: 0, request_id: 'save-pin-fixture' };
+    const initialSync = await dropCommittedResponse('/memory/files/sync', owner, fileSync);
+    assert.equal(initialSync.head.version, 1);
+    const syncReceiptPath = '/memory/files/sync/receipt';
+    const syncReceipt = { project, request_id: fileSync.request_id,
+      input_sha256: createHash('sha256').update(JSON.stringify(fileSync)).digest('hex') };
     const pinPath = '/memory/files/pin';
     const unpin = { ...file, version: 1, pinned: false, request_id: 'unpin-lost' };
     const committed = await dropCommittedResponse(pinPath, owner, unpin);
@@ -863,6 +867,13 @@ try {
     const originalBackup = await dropCommittedResponse(backupPath, owner, backup);
     assert.equal(originalBackup.version, 2);
     assert.equal((await at(0)(backupPath, { ...file, content: 'Later workspace backup' })).version, 3);
+    const beforeReceipt = await at(0)(`/projects/${project}/events?after=0`);
+    assert.deepEqual(await at(1)(syncReceiptPath, syncReceipt), { result: initialSync });
+    assert.equal((await at(1)(syncReceiptPath, { ...syncReceipt, input_sha256: '3'.repeat(64) }, 409)).code, 'CONFLICT');
+    assert.deepEqual(await at(1)(syncReceiptPath, { ...syncReceipt, request_id: 'never-sent' }), {});
+    assert.equal((await at(1, reader.token)(syncReceiptPath, syncReceipt, 403)).code, 'FORBIDDEN');
+    assert.deepEqual(await at(0)(`/projects/${project}/events?after=${beforeReceipt.next_cursor}`),
+      { items: [], next_cursor: beforeReceipt.next_cursor });
     assert.deepEqual(await at(1)(backupPath, backup), originalBackup);
     assert.equal((await at(1)(backupPath, { ...backup, content: 'Changed workspace content' }, 409)).code, 'CONFLICT');
     assert.equal((await at(0, reader.token)(backupPath, backup, 403)).code, 'FORBIDDEN');

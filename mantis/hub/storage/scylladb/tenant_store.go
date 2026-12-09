@@ -54,6 +54,7 @@ type TenantStore struct {
 	db            tenantBackend
 	close         func()
 	taskCreations taskCreationQueue
+	taskAuth      transportAuthQueue
 	graphBlobs    graphblob.LockingStore
 	graphKeys     *storage.ContentKeyring
 	contentKeys   *storage.ContentKeyring

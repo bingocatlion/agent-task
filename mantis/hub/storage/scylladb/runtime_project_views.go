@@ -89,7 +89,11 @@ func (s *TenantStore) AuthenticateRuntime(ctx context.Context, tenant, credentia
 		return storage.RuntimeActor{}, runtimeFault("VALIDATION", "Supply a valid tenant.")
 	}
 	if _, native := s.db.(nativeTenantProtection); native {
-		if actor, checked, err := s.authenticateAtStableHead(ctx, tenant, credential); checked || err != nil {
+		authenticate := s.authenticateAtStableHead
+		if _, batch := s.db.(batchNodeReader); batch && ctx.Value(taskCreationTransportAuthKey{}) != nil && credential != "" {
+			authenticate = s.enqueueTransportAuthentication
+		}
+		if actor, checked, err := authenticate(ctx, tenant, credential); checked || err != nil {
 			return actor, err
 		}
 	}
@@ -115,22 +119,30 @@ func (s *TenantStore) AuthenticateRuntime(ctx context.Context, tenant, credentia
 // snapshot. Command authorization still runs against each command's own root.
 func (s *TenantStore) authenticateAtStableHead(ctx context.Context, tenant, credential string) (storage.RuntimeActor, bool, error) {
 	var empty storage.RuntimeActor
-	protection, err := s.tenantProtection(ctx, tenant)
-	if err != nil || protection.Collection != nil {
+	view, ready, err := s.openTransportAuthView(ctx, tenant)
+	if !ready || err != nil {
 		return empty, false, err
 	}
-	view, err := s.Read(ctx, tenant)
-	if err != nil {
-		return empty, false, err
-	}
-	view.readScope = &snapshotReadScope{}
-	view.verifiedNodes = make(map[string]treeNode)
 	actor, _, authErr := resolveRuntimeActor(ctx, view, "", credential, true)
 	current, err := s.Read(ctx, tenant)
 	if err != nil || !sameTenantHeadPosition(current.head, view.head) {
 		return empty, false, err
 	}
 	return actor, true, authErr
+}
+
+func (s *TenantStore) openTransportAuthView(ctx context.Context, tenant string) (Snapshot, bool, error) {
+	protection, err := s.tenantProtection(ctx, tenant)
+	if err != nil || protection.Collection != nil {
+		return Snapshot{}, false, err
+	}
+	view, err := s.Read(ctx, tenant)
+	if err != nil {
+		return Snapshot{}, false, err
+	}
+	view.readScope = &snapshotReadScope{}
+	view.verifiedNodes = make(map[string]treeNode)
+	return view, true, nil
 }
 
 // CheckRuntimeProjectRead checks whether the credential may open a project-wide stream.

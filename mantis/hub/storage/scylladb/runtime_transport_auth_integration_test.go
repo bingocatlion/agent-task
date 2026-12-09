@@ -24,6 +24,15 @@ func (db *interruptedTransportRead) readNode(ctx context.Context, tenant, ref st
 	return body, err
 }
 
+func (db *interruptedTransportRead) readNodes(ctx context.Context, tenant string, refs []string) (map[string][]byte, error) {
+	rows, err := db.cqlCatalog.readNodes(ctx, tenant, refs)
+	if hook := db.afterRead; err == nil && hook != nil {
+		db.afterRead = nil
+		hook()
+	}
+	return rows, err
+}
+
 func TestLiveScyllaTenantTransportAuthenticationValidatesFreshAuthority(t *testing.T) {
 	catalog, hub, peer := liveRuntimeRaceStores(t)
 	key, _ := setupRuntimeFixture(t, hub)
@@ -69,5 +78,43 @@ func TestLiveScyllaTenantTransportAuthenticationValidatesFreshAuthority(t *testi
 	assertRuntimeFault(t, err, "UNAUTHORIZED")
 	if db.afterRead != nil || actor.ID != "" {
 		t.Fatalf("authentication returned authority from the superseded root: %+v", actor)
+	}
+}
+
+func TestLiveScyllaTenantTransportAuthCohortDiscardsSupersededAuthority(t *testing.T) {
+	catalog, hub, peer := liveRuntimeRaceStores(t)
+	key, _ := setupRuntimeFixture(t, hub)
+	ctx := t.Context()
+	db := &interruptedTransportRead{cqlCatalog: catalog.cqlCatalog}
+	hub.db = db
+	calls := []transportAuthRequest{
+		{ctx: ctx, key: credentialKey(testAgentBearer)},
+		{ctx: ctx, key: credentialKey(testOwnerBearer)},
+	}
+	results := hub.readTransportAuthCohort(key.Tenant, calls)
+	if !results[0].checked || results[0].err != nil || results[0].actor.ID != "agent" ||
+		!results[1].checked || results[1].err != nil || !results[1].actor.Owner {
+		t.Fatalf("authorization cohort lost an active authority: %+v", results)
+	}
+
+	db.afterRead = func() {
+		if err := peer.RevokeRuntimeAgent(ctx, key.Tenant, testOwnerBearer, "agent"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, result := range hub.readTransportAuthCohort(key.Tenant, calls) {
+		if result.checked || result.actor.ID != "" {
+			t.Fatalf("a moved tenant head returned authority from the old root: %+v", result)
+		}
+	}
+	if db.afterRead != nil {
+		t.Fatal("the fixture did not revoke the Agent during the batched read")
+	}
+	marked := WithTaskCreationTransportAuthentication(ctx)
+	_, err := hub.AuthenticateRuntime(marked, key.Tenant, testAgentBearer)
+	assertRuntimeFault(t, err, "UNAUTHORIZED")
+	current, err := hub.AuthenticateRuntime(marked, key.Tenant, testOwnerBearer)
+	if err != nil || !current.Owner {
+		t.Fatalf("unaffected credential did not authenticate against the new root: %+v, %v", current, err)
 	}
 }

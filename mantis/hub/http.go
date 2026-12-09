@@ -111,6 +111,12 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 			return
 		}
 		ctx := storage.WithCredentialRequestChannel(r.Context(), channel)
+		if channel == accessREST && r.Method == http.MethodPost {
+			switch r.URL.Path {
+			case APIPrefix + "/tasks/create", APIPrefix + "/tasks/create-batch":
+				ctx = scylladb.WithTaskCreationTransportAuthentication(ctx)
+			}
+		}
 		authStarted := time.Now()
 		actor, err := authenticate(ctx, token)
 		if r.Context().Err() != nil {

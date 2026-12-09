@@ -199,20 +199,25 @@ async function measureScyllaHotspot() {
   const writerLeadMs = 20;
   const agents = 20;
   const writes = 4;
-  const project = 'contract-' + fixture + '-write-capacity';
+  const projectCount = process.env.MANTIS_SCYLLADB_HTTP_PROJECTS ?? '1';
+  assert.ok(projectCount === '1' || (projectCount === '2' && !singleWriter && firstWriter === undefined),
+    'Project split diagnostics require two Hubs with simultaneous writes');
+  const projects = Array.from({ length: Number(projectCount) }, (_, index) =>
+    'contract-' + fixture + '-write-capacity' + (index === 0 ? '' : '-' + index));
   const path = '/tasks/create-batch';
-  await at(0)('/projects', { id: project });
-  const tokens = [];
+  for (const project of projects) await at(0)('/projects', { id: project });
+  const workers = [];
   for (let index = 0; index < agents; index++) {
+    const project = projects[Math.floor(index / endpoints.length) % projects.length];
     const agent = await at(index % endpoints.length)('/agents', { project, name: 'Capacity ' + index, scope: 'write' });
-    tokens.push(agent.token);
+    workers.push({ project, token: agent.token });
   }
   const metricsHosts = process.env.MANTIS_SCYLLADB_METRICS_HOSTS?.split(',').filter(Boolean) ?? [];
   const before = metricsHosts.length ? await scyllaCoordinatorCounters(metricsHosts) : null;
   const phases = ['admission', 'pin', 'plan', 'stage', 'witness', 'head', 'cleanup', 'other'];
   const pinParts = ['pin_initial_read', 'pin_register', 'pin_confirm', 'pin_wait', 'pin_other'];
   const samples = [];
-  await Promise.all(tokens.map(async (token, index) => {
+  await Promise.all(workers.map(async ({ project, token }, index) => {
     const node = writerHubs[index % writerHubs.length];
     if (firstWriter !== undefined && node !== Number(firstWriter)) await delay(writerLeadMs);
     for (let round = 0; round < writes; round++) {
@@ -258,6 +263,9 @@ async function measureScyllaHotspot() {
   writeCapacity = {
     agents, hub_processes: endpoints.length, expected: agents * writes, ...writeLatency(samples),
     by_hub: byHub, gate_ms: 100,
+    project_attempts_by_hub: projects.map(project => writerHubs.map(hub =>
+      samples.filter(sample => sample.node === hub && sample.input.project === project).length)),
+    ...(projects.length > 1 ? { diagnostic_project_split: true } : {}),
     ...(singleWriter ? { diagnostic_single_writer: true } : {}),
     ...(firstWriter === undefined ? {} : { diagnostic_start_order: { first_hub: Number(firstWriter), lead_ms: writerLeadMs } }),
     faults: Object.fromEntries(counts), committed: 0, replayed: 0, passed: false,
@@ -344,29 +352,32 @@ async function measureScyllaHotspot() {
   if (before) writeCapacity.coordinator_cas = scyllaCoordinatorDeltas(before, afterWrites);
 
   // Capture the published state before any replay can affect an uncommitted request.
-  const [board, events] = await Promise.all([
-    at(1)(`/projects/${project}/tasks`), at(0)(`/projects/${project}/events?after=0`),
-  ]);
-  const byTitle = new Map(board.map(task => [task.title, task.id]));
-  const eventIDs = events.items.filter(item => item.kind === 'task_created').map(item => item.task_id);
-  writeCapacity.committed = board.length;
-  assert.equal(byTitle.size, board.length, 'a request published more than one task');
-  assert.equal(eventIDs.length, board.length, 'each durable task must have one event');
-  assert.deepEqual(new Set(eventIDs), new Set(byTitle.values()), 'task events did not identify the durable tasks');
-  for (const { index, node, input, id } of samples) {
-    const committed = byTitle.get(input.request_id);
-    if (id) assert.equal(committed, id, 'an acknowledged task was missing on its peer');
-    if (!committed) continue;
-    const response = await at(1 - node, tokens[index])(path, input);
-    assert.equal(response.tasks[0].task.id, committed, 'replay must return the task originally committed');
-    writeCapacity.replayed++;
+  for (const project of projects) {
+    const [board, events] = await Promise.all([
+      at(1)(`/projects/${project}/tasks`), at(0)(`/projects/${project}/events?after=0`),
+    ]);
+    const byTitle = new Map(board.map(task => [task.title, task.id]));
+    const eventIDs = events.items.filter(item => item.kind === 'task_created').map(item => item.task_id);
+    writeCapacity.committed += board.length;
+    assert.equal(byTitle.size, board.length, 'a request published more than one task');
+    assert.equal(eventIDs.length, board.length, 'each durable task must have one event');
+    assert.deepEqual(new Set(eventIDs), new Set(byTitle.values()), 'task events did not identify the durable tasks');
+    for (const { index, node, input, id } of samples.filter(sample => sample.input.project === project)) {
+      const committed = byTitle.get(input.request_id);
+      if (id) assert.equal(committed, id, 'an acknowledged task was missing on its peer');
+      if (!committed) continue;
+      const response = await at(1 - node, workers[index].token)(path, input);
+      assert.equal(response.tasks[0].task.id, committed, 'replay must return the task originally committed');
+      writeCapacity.replayed++;
+    }
+    const after = await at(1)(`/projects/${project}/events?after=${events.next_cursor}`);
+    assert.deepEqual(after, { items: [], next_cursor: events.next_cursor }, 'receipt replay advanced the project cursor');
   }
-  assert.equal(writeCapacity.replayed, board.length, 'every durable task must match its originating request');
-  const after = await at(1)(`/projects/${project}/events?after=${events.next_cursor}`);
-  assert.deepEqual(after, { items: [], next_cursor: events.next_cursor }, 'receipt replay advanced the project cursor');
+  assert.equal(writeCapacity.replayed, writeCapacity.committed, 'every durable task must match its originating request');
   const withinGate = sample => sample.acknowledged === sample.attempted &&
     sample.p95_ms !== null && sample.p95_ms < writeCapacity.gate_ms;
-  writeCapacity.passed = !singleWriter && firstWriter === undefined && writeCapacity.attempted === writeCapacity.expected && Boolean(writeCapacity.system) &&
+  writeCapacity.passed = projects.length === 1 && !singleWriter && firstWriter === undefined &&
+    writeCapacity.attempted === writeCapacity.expected && Boolean(writeCapacity.system) &&
     withinGate(writeCapacity.system) && writeCapacity.system.by_hub.every(withinGate) && writeCapacity.committed === writeCapacity.expected && writeCapacity.replayed === writeCapacity.expected &&
     writeCapacity.coordinator_cas?.observed_nodes === 3;
   if (!writeCapacity.passed) process.exitCode = 1;

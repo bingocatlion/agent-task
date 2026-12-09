@@ -28,7 +28,13 @@ type taskCreationTimingRequest struct {
 	started      time.Time
 	samples      <-chan scylladb.TaskCreationTiming
 	mongoBackoff map[storage.WriteConflictPhase]mongoWriteBackoff
+	mongoQueue   *mongoProjectQueueTiming
 }
+type mongoProjectQueueTiming struct {
+	gather, queued time.Duration
+	width          int
+}
+
 type mongoWriteBackoff struct {
 	duration time.Duration
 	retries  int
@@ -129,6 +135,10 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 				timing := taskCreationTimingRequest{started: start}
 				if measureMongoBackoff {
 					timing.mongoBackoff = make(map[storage.WriteConflictPhase]mongoWriteBackoff)
+					timing.mongoQueue = &mongoProjectQueueTiming{}
+					ctx = storage.WithProjectWriteQueueTiming(ctx, func(gather, queued time.Duration, width int) {
+						*timing.mongoQueue = mongoProjectQueueTiming{gather: gather, queued: queued, width: width}
+					})
 					ctx = storage.WithWriteConflictTiming(ctx, func(phase storage.WriteConflictPhase, wait time.Duration) {
 						sample := timing.mongoBackoff[phase]
 						sample.duration += wait
@@ -361,6 +371,10 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 		}
 		if timing, ok := r.Context().Value(taskCreationTimingContext{}).(taskCreationTimingRequest); ok {
 			w.Header().Add("Server-Timing", hubTiming("hub_system", time.Since(timing.started)))
+			if queue := timing.mongoQueue; queue != nil && queue.width > 0 {
+				w.Header().Add("Server-Timing", hubTiming("mongo_batch_gather", queue.gather)+";desc="+strconv.Itoa(queue.width))
+				w.Header().Add("Server-Timing", hubTiming("mongo_batch_queue", queue.queued))
+			}
 			if timing.mongoBackoff != nil {
 				var total mongoWriteBackoff
 				for _, phase := range []storage.WriteConflictPhase{storage.WriteConflictAdmission, storage.WriteConflictMutation, storage.WriteConflictCommit} {

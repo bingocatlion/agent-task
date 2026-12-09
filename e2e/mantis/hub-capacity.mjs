@@ -121,6 +121,10 @@ async function seed(root, credential = owner) {
   return active;
 }
 
+function mean(values) {
+  return values.length ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2)) : null;
+}
+
 function latency(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const pct = n => Math.round(sorted[Math.ceil(n * sorted.length) - 1] * 10) / 10;
@@ -139,7 +143,7 @@ async function measureWrites(roots, tasks) {
     async function write(command, path, body) {
       const begin = performance.now();
       try {
-        let system, backoff, retries, retryPhaseSamples;
+        let system, backoff, retries, retryPhaseSamples, batchTiming;
         const result = await call(root, path, body, agent.token, undefined, response => {
           const timings = response.headers.get('Server-Timing')?.split(/,\s*/) ?? [];
           system = Number(timings.find(value => value.startsWith('hub_system;dur='))?.split('=')[1]);
@@ -160,6 +164,16 @@ async function measureWrites(roots, tasks) {
                 'MongoDB phase backoff durations must match total');
               retryPhaseSamples = samples;
             }
+            const gatherHeader = timings.find(value => value.startsWith('mongo_batch_gather;'));
+            const queueHeader = timings.find(value => value.startsWith('mongo_batch_queue;'));
+            if (gatherHeader !== undefined || queueHeader !== undefined) {
+              const gather = gatherHeader?.match(/^mongo_batch_gather;dur=(\d+(?:\.\d+)?);desc=(\d+)$/);
+              const queue = queueHeader?.match(/^mongo_batch_queue;dur=(\d+(?:\.\d+)?)$/);
+              const width = Number(gather?.[2]);
+              assert.ok(gather && queue && Number.isSafeInteger(width) && width > 0 &&
+                Number(gather[1]) + Number(queue[1]) + backoff <= system + 0.003, 'Invalid MongoDB project batch timing');
+              batchTiming = { gather: Number(gather[1]), queue: Number(queue[1]), width };
+            }
           }
         });
         const elapsed = performance.now() - begin;
@@ -167,7 +181,7 @@ async function measureWrites(roots, tasks) {
           'Missing or invalid Hub service latency sample');
         assert.ok(!mongoFixture || (Number.isFinite(backoff) && backoff >= 0 && backoff <= system + 0.001 &&
           Number.isSafeInteger(retries) && retries >= 0), 'Missing or invalid MongoDB backoff sample');
-        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, ok: true });
+        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, batchTiming, ok: true });
         return result;
       } catch (error) {
         measurements.push({ instance, command, elapsed: performance.now() - begin, ok: false, error: error.message.split('\n')[0] });
@@ -202,7 +216,6 @@ async function measureWrites(roots, tasks) {
   const mongoBackoff = mongoFixture && Object.fromEntries(['claim', 'heartbeat', 'snapshot', 'handoff'].map(command => {
     const rows = measurements.filter(row => row.ok && row.command === command).sort((a, b) => b.system - a.system);
     const tail = rows.slice(0, Math.ceil(rows.length / 10));
-    const mean = values => values.length ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2)) : null;
     const hasPhases = rows.some(row => row.retryPhaseSamples);
     assert.ok(!hasPhases || rows.every(row => row.retryPhaseSamples), 'Missing MongoDB retry phases in part of the workload');
     const phases = hasPhases ? Object.fromEntries(retryPhases.map((phase, index) => [phase, {
@@ -215,9 +228,21 @@ async function measureWrites(roots, tasks) {
       tail_mean_backoff_ms: mean(tail.map(row => row.backoff)),
       tail_mean_retries: mean(tail.map(row => row.retries)), ...(phases ? { phases } : {}) }];
   }));
+  const mongoProjectBatch = mongoFixture && measurements.some(row => row.batchTiming) &&
+    roots.map((_, instance) => Object.fromEntries(['claim', 'heartbeat', 'snapshot', 'handoff'].map(command => {
+      const rows = measurements.filter(row => row.instance === instance && row.command === command && row.batchTiming)
+        .sort((a, b) => b.system - a.system);
+      const tail = rows.slice(0, Math.ceil(rows.length / 10));
+      return [command, { samples: rows.length, max_admitted_width: Math.max(0, ...rows.map(row => row.batchTiming.width)),
+        tail_samples: tail.length, tail_mean_system_ms: mean(tail.map(row => row.system)),
+        tail_mean_gather_ms: mean(tail.map(row => row.batchTiming.gather)),
+        tail_mean_queue_ms: mean(tail.map(row => row.batchTiming.queue)),
+        tail_mean_backoff_ms: mean(tail.map(row => row.backoff)) }];
+    })));
   return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
     ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system }) =>
       ({ instance, command, duration_ms: system })) } : {}), ...(mongoBackoff ? { mongo_backoff: mongoBackoff } : {}),
+    ...(mongoProjectBatch ? { mongo_project_batch: mongoProjectBatch } : {}),
     expected: activeAgents * iterations, elapsed_ms, failures: measurements.filter(item => !item.ok) };
 }
 

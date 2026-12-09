@@ -27,3 +27,15 @@ func WriteConflictTiming(ctx context.Context) func(WriteConflictPhase, time.Dura
 	observe, _ := ctx.Value(writeConflictTimingKey{}).(func(WriteConflictPhase, time.Duration))
 	return observe
 }
+
+type projectWriteQueueTimingKey struct{}
+
+// WithProjectWriteQueueTiming observes a successful admission to a project batch.
+func WithProjectWriteQueueTiming(ctx context.Context, observe func(gather, queued time.Duration, width int)) context.Context {
+	return context.WithValue(ctx, projectWriteQueueTimingKey{}, observe)
+}
+
+func ProjectWriteQueueTiming(ctx context.Context) func(time.Duration, time.Duration, int) {
+	observe, _ := ctx.Value(projectWriteQueueTimingKey{}).(func(time.Duration, time.Duration, int))
+	return observe
+}

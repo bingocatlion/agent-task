@@ -29,13 +29,14 @@ type projectWriteBatches struct {
 }
 
 type projectBatchCommand struct {
-	ctx      context.Context
-	apply    func(context.Context) error
-	lookup   func(context.Context) (bool, error)
-	runAlone func() error
-	recover  func(error) error
-	status   atomic.Uint32
-	done     chan error
+	enqueuedAt time.Time
+	ctx        context.Context
+	apply      func(context.Context) error
+	lookup     func(context.Context) (bool, error)
+	runAlone   func() error
+	recover    func(error) error
+	status     atomic.Uint32
+	done       chan error
 }
 
 func runProjectBatchCommand[T any](ctx context.Context, s *Store, scope projectID, requestID string, eligible bool,
@@ -80,6 +81,9 @@ func runProjectBatchCommand[T any](ctx context.Context, s *Store, scope projectI
 			return found, err
 		}
 	}
+	if storage.ProjectWriteQueueTiming(ctx) != nil {
+		cmd.enqueuedAt = time.Now()
+	}
 	if !s.enqueueProjectBatchCommand(scope, cmd) {
 		return direct()
 	}
@@ -122,7 +126,9 @@ func (s *Store) enqueueProjectBatchCommand(scope projectID, cmd *projectBatchCom
 }
 
 func (s *Store) drainProjectBatches(scope projectID) {
+	gatherStartedAt := time.Now()
 	time.Sleep(projectBatchGather)
+	gatheredAt := time.Now()
 	for {
 		queue := &s.projectBatches
 		queue.mu.Lock()
@@ -142,6 +148,20 @@ func (s *Store) drainProjectBatches(scope projectID) {
 		for _, cmd := range cmds {
 			if cmd.ctx.Err() == nil && cmd.status.CompareAndSwap(projectCommandWaiting, projectCommandAdmitted) {
 				admitted = append(admitted, cmd)
+			}
+		}
+		for _, cmd := range admitted {
+			if !cmd.enqueuedAt.IsZero() {
+				var gather time.Duration
+				wait := time.Since(cmd.enqueuedAt)
+				if cmd.enqueuedAt.Before(gatheredAt) {
+					start := cmd.enqueuedAt
+					if start.Before(gatherStartedAt) {
+						start = gatherStartedAt
+					}
+					gather = gatheredAt.Sub(start)
+				}
+				storage.ProjectWriteQueueTiming(cmd.ctx)(gather, wait-gather, len(admitted))
 			}
 		}
 		if len(admitted) == 1 {

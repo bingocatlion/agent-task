@@ -204,39 +204,8 @@ func (s Snapshot) applyWithStage(ctx context.Context, changes []Mutation, deadli
 			return Snapshot{}, ErrHeadChanged
 		}
 	}
-	tree := nodeTree{snapshot: s, staged: make(map[string][]byte)}
-	root := s.head.root
-	for batch := range slices.Chunk(changes, 64) {
-		// Resolve independent base-root paths together. Edits still apply in their
-		// original order to the copy-on-write tree, including repeated keys.
-		if s.verifiedNodes != nil && len(batch) > 1 {
-			keys := make([]string, 0, len(batch))
-			for _, change := range batch {
-				keys = append(keys, change.Key)
-			}
-			if err := s.prefetchPinnedKeys(ctx, keys, nil); err != nil {
-				return Snapshot{}, err
-			}
-		}
-		for _, change := range batch {
-			root, err = tree.change(ctx, root, change)
-			if err != nil {
-				return Snapshot{}, err
-			}
-		}
-	}
-	if lateHint {
-		// The reserved read pin protects the admitted root. A quorum hint can
-		// discard old staged work, while the final CAS alone authorizes publication.
-		current, err := s.store.readSnapshot(ctx, s.tenant, hintReader.readHeadHint)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		if current.head.revision > s.head.revision || current.head.epoch > s.head.epoch {
-			return Snapshot{}, ErrHeadChanged
-		}
-	}
-	if err := tree.persist(ctx, root); err != nil {
+	root, err := s.stageTenantNodes(ctx, changes, hintReader, lateHint)
+	if err != nil {
 		return Snapshot{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -283,6 +252,92 @@ func (s Snapshot) applyWithStage(ctx context.Context, changes []Mutation, deadli
 	}
 	s.head, s.readScope, s.verifiedNodes, s.verifiedStage = next, nil, nil, nil
 	return s, nil
+}
+
+const stageHeadRecheckInterval = 8 * time.Millisecond
+
+// stageTenantNodes isolates cancelable immutable work from the publication CAS.
+func (s Snapshot) stageTenantNodes(ctx context.Context, changes []Mutation, reader tenantHeadHintReader,
+	lateHint bool,
+) (_ string, resultErr error) {
+	if lateHint && ctx.Value(competingPublicationKey{}) != nil {
+		stage, finish := s.watchStagingHead(ctx, reader)
+		defer func() {
+			if finish() && (resultErr == nil || errors.Is(resultErr, context.Canceled)) {
+				resultErr = ErrHeadChanged
+			}
+		}()
+		ctx = stage
+	}
+	tree := nodeTree{snapshot: s, staged: make(map[string][]byte)}
+	root := s.head.root
+	var err error
+	for batch := range slices.Chunk(changes, 64) {
+		// Resolve independent base-root paths together. Edits still apply in their
+		// original order to the copy-on-write tree, including repeated keys.
+		if s.verifiedNodes != nil && len(batch) > 1 {
+			keys := make([]string, 0, len(batch))
+			for _, change := range batch {
+				keys = append(keys, change.Key)
+			}
+			if err := s.prefetchPinnedKeys(ctx, keys, nil); err != nil {
+				return "", err
+			}
+		}
+		for _, change := range batch {
+			root, err = tree.change(ctx, root, change)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+	if lateHint {
+		// The reserved read pin protects the admitted root. A quorum hint can
+		// discard old staged work, while the final CAS alone authorizes publication.
+		if err := s.checkStagingHead(ctx, reader); err != nil {
+			return "", err
+		}
+	}
+	if err := tree.persist(ctx, root); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
+func (s Snapshot) checkStagingHead(ctx context.Context, reader tenantHeadHintReader) error {
+	current, err := s.store.readSnapshot(ctx, s.tenant, reader.readHeadHint)
+	if err != nil {
+		return err
+	}
+	if current.head.revision > s.head.revision || current.head.epoch > s.head.epoch {
+		return ErrHeadChanged
+	}
+	return nil
+}
+
+func (s Snapshot) watchStagingHead(ctx context.Context, reader tenantHeadHintReader) (context.Context, func() bool) {
+	stage, cancel := context.WithCancelCause(ctx)
+	var watcher sync.WaitGroup
+	watcher.Go(func() {
+		tick := time.NewTicker(stageHeadRecheckInterval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stage.Done():
+				return
+			case <-tick.C:
+				if errors.Is(s.checkStagingHead(stage, reader), ErrHeadChanged) {
+					cancel(ErrHeadChanged)
+					return
+				}
+			}
+		}
+	})
+	return stage, func() bool {
+		cancel(nil)
+		watcher.Wait()
+		return errors.Is(context.Cause(stage), ErrHeadChanged)
+	}
 }
 
 func (s Snapshot) observedTime() time.Time {

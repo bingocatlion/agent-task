@@ -213,3 +213,34 @@ func TestScyllaQuorumBatchVerifiesRecoveredObjectsBeforePublishing(t *testing.T)
 		t.Fatalf("unverified object advanced the tenant root: %+v %v", current.head, err)
 	}
 }
+
+type canceledQuorumReadbackFixture struct {
+	*quorumBatchFixture
+	cancel context.CancelFunc
+}
+
+func (db *canceledQuorumReadbackFixture) readNodes(ctx context.Context, _ string, _ []string) (map[string][]byte, error) {
+	db.cancel()
+	return nil, ctx.Err()
+}
+
+func TestScyllaQuorumBatchPreservesReadbackCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	db := &canceledQuorumReadbackFixture{
+		quorumBatchFixture: &quorumBatchFixture{nativeMutationProtectionFixture: nativeMutationProtectionFixture{
+			protectionTestBackend: newProtectionTestBackend(), group: t.Name(),
+		}},
+		cancel: cancel,
+	}
+	body := []byte("confirmed write before canceled verification")
+	ref := contentRef(body)
+	tree := nodeTree{
+		snapshot: Snapshot{store: &TenantStore{db: db}, tenant: "tenant"},
+		staged:   map[string][]byte{ref: body},
+	}
+	err := tree.persistQuorumBatch(ctx, []string{ref}, db)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrNodeIntegrity) {
+		t.Fatalf("canceled quorum readback returned %v", err)
+	}
+}

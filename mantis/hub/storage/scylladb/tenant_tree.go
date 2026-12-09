@@ -435,6 +435,9 @@ func (t nodeTree) writeQuorumBatch(ctx context.Context, refs []string, reader ba
 	}
 	rows, err := reader.readNodes(ctx, tenant, refs)
 	if err != nil {
+		if errors.Is(err, ctx.Err()) {
+			return ctx.Err()
+		}
 		retried := false
 		for i, writeErr := range failures {
 			if writeErr == nil {

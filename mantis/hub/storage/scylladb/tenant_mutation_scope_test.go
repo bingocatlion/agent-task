@@ -490,3 +490,78 @@ func TestScyllaMutationUsesLateHeadHintOnlyToDiscardObsoleteStaging(t *testing.T
 		})
 	}
 }
+
+type blockedStageHeadFixture struct {
+	nativeMutationProtectionFixture
+	staging chan struct{}
+}
+
+func (db *blockedStageHeadFixture) readHeadHint(ctx context.Context, tenant string) (tenantHead, error) {
+	return db.protectionTestBackend.readHead(ctx, tenant)
+}
+
+func (db *blockedStageHeadFixture) insertNode(ctx context.Context, _ string, _ string, _ []byte) error {
+	select {
+	case db.staging <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestScyllaMutationStopsStagingAfterPeerPublishes(t *testing.T) {
+	store, db, key := runtimeMutationScopeFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	peer := &TenantStore{db: store.db}
+	backend := &blockedStageHeadFixture{
+		nativeMutationProtectionFixture: nativeMutationProtectionFixture{protectionTestBackend: db, group: t.Name()},
+		staging:                         make(chan struct{}, 1),
+	}
+	store.db = backend
+	view, stage, err := store.openRuntimeMutationSnapshot(ctx, key.Tenant, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		var cleanupErr error
+		view.finishRuntimeMutationSnapshot(t.Context(), stage, false, &cleanupErr)
+		if cleanupErr != nil {
+			t.Error(cleanupErr)
+		}
+	}()
+
+	peerDone := make(chan error, 1)
+	go func() {
+		select {
+		case <-ctx.Done():
+			peerDone <- ctx.Err()
+			return
+		case <-backend.staging:
+		}
+		current, err := peer.Read(ctx, key.Tenant)
+		if err == nil {
+			_, err = current.Apply(ctx, []Mutation{{Key: "peer-write", Value: []byte("committed")}})
+		}
+		peerDone <- err
+	}()
+	var competing bool
+	batch := context.WithValue(ctx, competingPublicationKey{}, &competing)
+	_, stageErr := view.applyWithStage(batch, []Mutation{{Key: "candidate-write", Value: []byte("obsolete")}}, time.Time{}, nil, stage)
+	if err := <-peerDone; err != nil {
+		t.Fatalf("peer failed to publish while staging was blocked: %v", err)
+	}
+	if !errors.Is(stageErr, ErrHeadChanged) {
+		t.Fatalf("obsolete staging returned %v, want head changed", stageErr)
+	}
+	state, err := store.tenantProtection(ctx, key.Tenant)
+	if err != nil || state.Pins[stage.ID] != stage || len(state.Publications) != 0 {
+		t.Fatalf("obsolete staging lost its retry protection or prepared a publication: %+v, %v", state, err)
+	}
+	current, err := peer.Read(ctx, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNode(t, current, "peer-write", "committed", true)
+	assertNode(t, current, "candidate-write", "", false)
+}

@@ -27,7 +27,7 @@ type taskCreationTimingContext struct{}
 type taskCreationTimingRequest struct {
 	started      time.Time
 	samples      <-chan scylladb.TaskCreationTiming
-	mongoBackoff *mongoWriteBackoff
+	mongoBackoff map[storage.WriteConflictPhase]mongoWriteBackoff
 }
 type mongoWriteBackoff struct {
 	duration time.Duration
@@ -128,10 +128,12 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 			case APIPrefix + "/tasks/claim", APIPrefix + "/tasks/heartbeat", APIPrefix + "/tasks/snapshot", APIPrefix + "/tasks/handoff":
 				timing := taskCreationTimingRequest{started: start}
 				if measureMongoBackoff {
-					timing.mongoBackoff = &mongoWriteBackoff{}
-					ctx = storage.WithWriteConflictTiming(ctx, func(wait time.Duration) {
-						timing.mongoBackoff.duration += wait
-						timing.mongoBackoff.retries++
+					timing.mongoBackoff = make(map[storage.WriteConflictPhase]mongoWriteBackoff)
+					ctx = storage.WithWriteConflictTiming(ctx, func(phase storage.WriteConflictPhase, wait time.Duration) {
+						sample := timing.mongoBackoff[phase]
+						sample.duration += wait
+						sample.retries++
+						timing.mongoBackoff[phase] = sample
 					})
 				}
 				ctx = context.WithValue(ctx, taskCreationTimingContext{}, timing)
@@ -359,8 +361,15 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 		}
 		if timing, ok := r.Context().Value(taskCreationTimingContext{}).(taskCreationTimingRequest); ok {
 			w.Header().Add("Server-Timing", hubTiming("hub_system", time.Since(timing.started)))
-			if delay := timing.mongoBackoff; delay != nil {
-				w.Header().Add("Server-Timing", hubTiming("mongo_backoff", delay.duration)+";desc="+strconv.Itoa(delay.retries))
+			if timing.mongoBackoff != nil {
+				var total mongoWriteBackoff
+				for _, phase := range []storage.WriteConflictPhase{storage.WriteConflictAdmission, storage.WriteConflictMutation, storage.WriteConflictCommit} {
+					sample := timing.mongoBackoff[phase]
+					total.duration += sample.duration
+					total.retries += sample.retries
+					w.Header().Add("Server-Timing", hubTiming("mongo_backoff_"+string(phase), sample.duration)+";desc="+strconv.Itoa(sample.retries))
+				}
+				w.Header().Add("Server-Timing", hubTiming("mongo_backoff", total.duration)+";desc="+strconv.Itoa(total.retries))
 			}
 			select {
 			case sample := <-timing.samples:

@@ -73,14 +73,17 @@ func TestMongoWriteConflictBacksOffBeforeReplaying(t *testing.T) {
 	conflict := mongo.CommandError{Code: 112, Labels: []string{transientTransaction}}
 	start := time.Now()
 	attempts := 0
-	waits := 0
+	waits := make(map[storage.WriteConflictPhase]int)
 	var totalWait time.Duration
-	ctx := storage.WithWriteConflictTiming(t.Context(), func(wait time.Duration) {
-		waits++
+	ctx := storage.WithWriteConflictTiming(t.Context(), func(phase storage.WriteConflictPhase, wait time.Duration) {
+		waits[phase]++
 		totalWait += wait
 	})
 	value, err := runTransaction(ctx, store.db.Client(), "", func(context.Context) (int, error) {
 		attempts++
+		if attempts <= 3 {
+			return 0, mongoAdmissionError{conflict}
+		}
 		if attempts <= 6 {
 			return 0, conflict
 		}
@@ -92,7 +95,7 @@ func TestMongoWriteConflictBacksOffBeforeReplaying(t *testing.T) {
 	if spent := time.Since(start); spent < 20*time.Millisecond {
 		t.Fatalf("six write conflicts replayed without backoff in %v", spent)
 	}
-	if waits != 6 || totalWait <= 0 || totalWait > time.Since(start) {
-		t.Fatalf("expected six observed backoff waits, got %d waits in %v", waits, totalWait)
+	if waits[storage.WriteConflictAdmission] != 3 || waits[storage.WriteConflictMutation] != 3 || len(waits) != 2 || totalWait <= 0 || totalWait > time.Since(start) {
+		t.Fatalf("expected three waits in each retry phase, got %v in %v", waits, totalWait)
 	}
 }

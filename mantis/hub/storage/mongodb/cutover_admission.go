@@ -233,6 +233,9 @@ func guardedTenantWrite[T any](s *Store, lane mongoWriteLaneID, apply func(conte
 	return func(ctx context.Context) (T, error) {
 		var empty T
 		if err := s.admitTenantWrite(ctx, lane); err != nil {
+			if storage.WriteConflictTiming(ctx) != nil && isMongoWriteConflict(err) {
+				return empty, mongoAdmissionError{err}
+			}
 			return empty, err
 		}
 		return apply(context.WithValue(ctx, mongoMutationEntered{}, true))

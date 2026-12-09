@@ -128,6 +128,7 @@ async function measureWrites(roots, tasks) {
   const ids = await Promise.all(Array.from({ length: activeAgents }, (_, agent) =>
     call(roots[agent % roots.length], '/agents', { project, name: 'Capacity Agent ' + agent, scope: 'write' })));
   const measurements = [];
+  const retryPhases = ['admission', 'mutation', 'commit'];
   const started = performance.now();
   await Promise.all(ids.map(async (agent, index) => {
     const instance = index % roots.length;
@@ -135,7 +136,7 @@ async function measureWrites(roots, tasks) {
     async function write(command, path, body) {
       const begin = performance.now();
       try {
-        let system, backoff, retries;
+        let system, backoff, retries, retryPhaseSamples;
         const result = await call(root, path, body, agent.token, undefined, response => {
           const timings = response.headers.get('Server-Timing')?.split(/,\s*/) ?? [];
           system = Number(timings.find(value => value.startsWith('hub_system;dur='))?.split('=')[1]);
@@ -143,6 +144,19 @@ async function measureWrites(roots, tasks) {
             const entry = timings.find(value => value.startsWith('mongo_backoff;'))?.match(/^mongo_backoff;dur=(\d+(?:\.\d+)?);desc=(\d+)$/);
             backoff = Number(entry?.[1]);
             retries = Number(entry?.[2]);
+            const samples = retryPhases.map(phase => {
+              const header = timings.find(value => value.startsWith('mongo_backoff_' + phase + ';'));
+              const match = header?.match(/;dur=(\d+(?:\.\d+)?);desc=(\d+)$/);
+              return header === undefined ? null : { duration: Number(match?.[1]), retries: Number(match?.[2]) };
+            });
+            if (samples.some(Boolean)) {
+              assert.ok(samples.every(sample => sample && Number.isFinite(sample.duration) && sample.duration >= 0 &&
+                Number.isSafeInteger(sample.retries) && sample.retries >= 0), 'Invalid MongoDB retry phase timing');
+              assert.equal(samples.reduce((sum, sample) => sum + sample.retries, 0), retries, 'MongoDB phase retry counts must match total');
+              assert.ok(Math.abs(samples.reduce((sum, sample) => sum + sample.duration, 0) - backoff) <= 0.003,
+                'MongoDB phase backoff durations must match total');
+              retryPhaseSamples = samples;
+            }
           }
         });
         const elapsed = performance.now() - begin;
@@ -150,7 +164,7 @@ async function measureWrites(roots, tasks) {
           'Missing or invalid Hub service latency sample');
         assert.ok(!mongoFixture || (Number.isFinite(backoff) && backoff >= 0 && backoff <= system + 0.001 &&
           Number.isSafeInteger(retries) && retries >= 0), 'Missing or invalid MongoDB backoff sample');
-        measurements.push({ instance, command, elapsed, system, backoff, retries, ok: true });
+        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, ok: true });
         return result;
       } catch (error) {
         measurements.push({ instance, command, elapsed: performance.now() - begin, ok: false, error: error.message.split('\n')[0] });
@@ -186,11 +200,17 @@ async function measureWrites(roots, tasks) {
     const rows = measurements.filter(row => row.ok && row.command === command).sort((a, b) => b.system - a.system);
     const tail = rows.slice(0, Math.ceil(rows.length / 10));
     const mean = values => values.length ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2)) : null;
+    const hasPhases = rows.some(row => row.retryPhaseSamples);
+    assert.ok(!hasPhases || rows.every(row => row.retryPhaseSamples), 'Missing MongoDB retry phases in part of the workload');
+    const phases = hasPhases ? Object.fromEntries(retryPhases.map((phase, index) => [phase, {
+      retries: rows.reduce((total, row) => total + row.retryPhaseSamples[index].retries, 0),
+      tail_mean_backoff_ms: mean(tail.map(row => row.retryPhaseSamples[index].duration)),
+    }])) : null;
     return [command, { samples: rows.length, tail_samples: tail.length,
       writes_with_backoff: rows.filter(row => row.retries > 0).length,
       tail_mean_system_ms: mean(tail.map(row => row.system)),
       tail_mean_backoff_ms: mean(tail.map(row => row.backoff)),
-      tail_mean_retries: mean(tail.map(row => row.retries)) }];
+      tail_mean_retries: mean(tail.map(row => row.retries)), ...(phases ? { phases } : {}) }];
   }));
   return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
     ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system }) =>

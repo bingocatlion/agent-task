@@ -72,6 +72,10 @@ func runReceiptSnapshot[T any](ctx context.Context, client *mongo.Client, read f
 
 type retryableMongoTransaction struct{}
 
+type mongoAdmissionError struct{ error }
+
+func (err mongoAdmissionError) Unwrap() error { return err.error }
+
 // executeTransaction uses one deadline for database commands and commit retries.
 // An uncommitted transaction gets a short, independent cleanup window.
 func executeTransaction[T any](ctx context.Context, client *mongo.Client, requestID string, retry, readOnly bool,
@@ -116,7 +120,12 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 						return prior, readErr
 					}
 				}
-				waitAfterWriteConflict(ctx, err, &backoff)
+				phase := storage.WriteConflictMutation
+				var admission mongoAdmissionError
+				if errors.As(err, &admission) {
+					phase = storage.WriteConflictAdmission
+				}
+				waitAfterWriteConflict(ctx, err, &backoff, phase)
 				continue
 			}
 			return zero, publicTransactionError(ctx, err)
@@ -129,7 +138,7 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 			return result, nil
 		}
 		if retry && ctx.Err() == nil && !ambiguousMongoCommit(err) && hasMongoLabel(err, transientTransaction) {
-			waitAfterWriteConflict(ctx, err, &backoff)
+			waitAfterWriteConflict(ctx, err, &backoff, storage.WriteConflictCommit)
 			continue
 		}
 		return zero, commitTransactionError(ctx, requestID, err)
@@ -137,15 +146,19 @@ func executeTransaction[T any](ctx context.Context, client *mongo.Client, reques
 	return zero, publicTransactionError(ctx, ctx.Err())
 }
 
-// waitAfterWriteConflict spaces retries that would compete for the same hot records.
-func waitAfterWriteConflict(ctx context.Context, err error, backoff *time.Duration) {
+func isMongoWriteConflict(err error) bool {
 	var server mongo.ServerError
-	if !errors.As(err, &server) || !server.HasErrorCode(mongoWriteConflictCode) {
+	return errors.As(err, &server) && server.HasErrorCode(mongoWriteConflictCode)
+}
+
+// waitAfterWriteConflict spaces retries that would compete for the same hot records.
+func waitAfterWriteConflict(ctx context.Context, err error, backoff *time.Duration, phase storage.WriteConflictPhase) {
+	if !isMongoWriteConflict(err) {
 		return
 	}
 	if observe := storage.WriteConflictTiming(ctx); observe != nil {
 		started := time.Now()
-		defer func() { observe(time.Since(started)) }()
+		defer func() { observe(phase, time.Since(started)) }()
 	}
 	half := *backoff / 2
 	timer := time.NewTimer(half + rand.N(half))

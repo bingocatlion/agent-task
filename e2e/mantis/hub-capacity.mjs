@@ -415,7 +415,7 @@ async function verifyHubCapacity() {
     [status, snapshot.tasks.filter(task => task.status === status).length]));
   const reader = await call(a, '/agents', { project, name: 'Capacity board reader', scope: 'read' });
   const board = await measureBoard(a, reader.token, true);
-  const peerBoard = peerHub || mongoFixture ? await measureBoard(b, reader.token, true) : undefined;
+  const peerBoard = dsn || mongoFixture ? await measureBoard(b, reader.token, true) : undefined;
   const writeEffects = await verifyWriteEffects(b, measuredTasks, snapshot.event_cursor);
   const report = {
     engine, engine_version: identity.engine_version, schema_version: identity.schema_version,

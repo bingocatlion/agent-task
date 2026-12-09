@@ -4,17 +4,18 @@ set -euo pipefail
 shopt -s nullglob
 
 engine=postgres
-if [[ "${1:-}" == --mongodb-local ]]; then
-  engine=mongodb
-  shift
-fi
+postgres_local=false
+case "${1:-}" in
+  --mongodb-local) engine=mongodb; shift ;;
+  --postgres-local) postgres_local=true; shift ;;
+esac
 functional_only=false
 if [[ "${1:-}" == --functional-only ]]; then
   functional_only=true
   shift
 fi
 if [[ "$#" != 1 || "$1" == --* ]]; then
-  printf 'Usage: %s [--mongodb-local] [--functional-only] REPORT.json\n' "$0" >&2
+  printf 'Usage: %s [--mongodb-local | --postgres-local] [--functional-only] REPORT.json\n' "$0" >&2
   exit 2
 fi
 
@@ -28,7 +29,7 @@ if [[ ${#migrations[@]} == 0 ]]; then
   exit 2
 fi
 
-jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" '
+jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" --argjson postgres_local "$postgres_local" '
   def require($valid; $message): if $valid then empty else $message end;
   def sha256: type == "string" and test("^[a-f0-9]{64}$");
   def duration: type == "number" and isfinite and . > 0;
@@ -95,7 +96,10 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     else
       require((.engine_version | type == "string" and test("^16\\.[0-9]+( \\([^()\\r\\n]+\\))?$"));
         "PostgreSQL fixture requires version 16"),
-      require(direct_hosts; "Distinct Hub hosts and direct LAN TLS evidence are required"),
+      if $postgres_local then
+        require(.topology == "two-hub-processes-one-host" and (has("nodes") | not);
+          "PostgreSQL local capacity requires two Hub processes on one host")
+      else require(direct_hosts; "Distinct Hub hosts and direct LAN TLS evidence are required") end,
       require(.database_role == "mantis_runtime" and .database_tls == "verify-full" and
         .database_schema_mode == "audit" and .database_synchronous_commit == "on";
         "Database role, TLS verification, schema audit or synchronous commit evidence is missing")
@@ -126,6 +130,9 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     if $engine == "mongodb" then
       if $functional_only then "MongoDB local failover writes, events and boards verified."
       else "MongoDB local failover capacity verified on both Hubs." end
+    elif $postgres_local then
+      if $functional_only then "PostgreSQL same-host writes, events and boards verified on both Hubs."
+      else "PostgreSQL same-host capacity verified on both Hubs." end
     elif $functional_only then
       "PostgreSQL direct-LAN writes, events and boards verified on both Hubs. Capacity verdict requires the default mode."
     else "PostgreSQL direct-LAN capacity verified on both Hubs" end

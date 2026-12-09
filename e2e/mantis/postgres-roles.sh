@@ -93,6 +93,8 @@ JS
     node "$here/hub-capacity.mjs" "$binary" "${MANTIS_CAPACITY_WEB_DIR:-$here/../../mantis/web/dist}" "$MANTIS_CAPACITY_REPORT"
   if [ -n "$peer_dsn" ]; then
     bash "$here/../../scripts/verify-mantis-postgres-capacity.sh" "$MANTIS_CAPACITY_REPORT"
+  else
+    bash "$here/../../scripts/verify-mantis-postgres-capacity.sh" --postgres-local "$MANTIS_CAPACITY_REPORT"
   fi
   exit
 fi

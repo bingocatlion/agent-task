@@ -358,7 +358,13 @@ class PostgresCapacityGateTests(unittest.TestCase):
                         "statuses": {"todo": 1680, "doing": 0, "review": 320, "done": 8000, "blocked": 0}},
             "writes": {**writes(1280, 85), "expected": 1280, "failures": [],
                        "by_instance": [writes(640, 70), writes(640, 95)],
-                       "system": {**writes(1280, 65), "by_instance": [writes(640, 60), writes(640, 75)]}},
+                       "system": {**writes(1280, 75), "by_instance": [writes(640, 60), writes(640, 75)]},
+                       "service_samples": [
+                           {"instance": hub, "command": command, "duration_ms": latency}
+                           for hub, latency in enumerate((60, 75))
+                           for command in ("claim", "heartbeat", "snapshot", "handoff")
+                           for _ in range(160)
+                       ]},
             "write_effects": {"verified_tasks": 320, "project_events":
                               {"task_claimed": 320, "snapshot_saved": 320, "task_handoff": 320}},
             "thresholds_ms": {"writeP95": 100, "boardP95": 500},
@@ -387,6 +393,8 @@ class PostgresCapacityGateTests(unittest.TestCase):
             (("writes", "system", "by_instance", 1, "p95_ms"), 100, "Both Hub service-side write p95"),
             (("writes", "system", "p95_ms"), 100, "Combined service-side write p95"),
             (("writes", "system"), None, "Complete service-side write samples"),
+            (("writes", "service_samples", 0, "instance"), 2, "Raw service-side samples"),
+            (("writes", "service_samples", 0, "command"), "heartbeat", "Raw service-side samples"),
             (("writes", "by_instance", 1, "commands", "claim", "passed"), 159, "all successful writes"),
             (("write_effects", "project_events", "snapshot_saved"), 319, "all committed task events"),
             (("peer_board",), None, "Both Hub boards"),

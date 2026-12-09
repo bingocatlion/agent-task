@@ -192,7 +192,9 @@ async function measureWrites(roots, tasks) {
       tail_mean_backoff_ms: mean(tail.map(row => row.backoff)),
       tail_mean_retries: mean(tail.map(row => row.retries)) }];
   }));
-  return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'), ...(mongoBackoff ? { mongo_backoff: mongoBackoff } : {}),
+  return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
+    ...(dsn ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system }) =>
+      ({ instance, command, duration_ms: system })) } : {}), ...(mongoBackoff ? { mongo_backoff: mongoBackoff } : {}),
     expected: activeAgents * iterations, elapsed_ms, failures: measurements.filter(item => !item.ok) };
 }
 

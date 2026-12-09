@@ -31,6 +31,22 @@ jq -ers --argjson schema "${#migrations[@]}" --argjson functional_only "$functio
     .attempted == $total and .passed == $total and
     ([.commands.claim, .commands.heartbeat, .commands.snapshot, .commands.handoff] |
       all(.[]; .attempted == ($total / 4) and .passed == ($total / 4)));
+  def sample_p95:
+    sort | .[((length * 0.95 | ceil) - 1)] | (. * 10 | round) / 10;
+  def service_samples:
+    .writes as $writes | $writes.service_samples as $samples |
+    ($samples | type == "array" and length == 1280 and all(.[];
+      (.instance == 0 or .instance == 1) and
+      (.command == "claim" or .command == "heartbeat" or .command == "snapshot" or .command == "handoff") and
+      (.duration_ms | duration))) and
+    ([$samples[].duration_ms] | sample_p95) == $writes.system.p95_ms and
+    all(range(0; 2); . as $hub |
+      [$samples[] | select(.instance == $hub)] as $rows |
+      ($rows | length) == 640 and
+      ([$rows[].duration_ms] | sample_p95) == $writes.system.by_instance[$hub].p95_ms and
+      all("claim", "heartbeat", "snapshot", "handoff"; . as $cmd |
+        [$rows[] | select(.command == $cmd) | .duration_ms] as $durations |
+        ($durations | length) == 160));
   def board_evidence:
     .paging_verified == true and .full_search_verified == true and
     (.first_render_done_cards | type == "number" and floor == . and . >= 1 and . <= 24) and
@@ -70,6 +86,7 @@ jq -ers --argjson schema "${#migrations[@]}" --argjson functional_only "$functio
     if $functional_only then empty else
       require(.writes.system | write_counts(1280) and (.by_instance | type == "array" and length == 2 and all(.[]; write_counts(640)));
         "Complete service-side write samples are required"),
+      require(service_samples; "Raw service-side samples must match the reported p95 and workload"),
       require(.writes.system | write_latency; "Combined service-side write p95 must be below 100 ms"),
       require(.writes.system.by_instance | type == "array" and length == 2 and all(.[]; write_latency);
         "Both Hub service-side write p95 values must be below 100 ms"),

@@ -190,7 +190,7 @@ async function measureScyllaHotspot() {
       const ref = `worker-${index}-${round}`;
       const input = { project, request_id: ref, tasks: [{ ref, title: ref }] };
       const begin = performance.now();
-      let id, fault, auth, queue, publication;
+      let id, fault, auth, queue, publication, batchStart, pinAttempts;
       try {
         const response = await request(endpoints[node], path, token, input);
         if (timing) {
@@ -199,6 +199,9 @@ async function measureScyllaHotspot() {
           auth = duration('hub_auth');
           queue = duration('scylla_queue');
           publication = duration('scylla_publication');
+          const batch = entries.find(entry => entry.startsWith('scylla_batch_start;'))?.match(/^scylla_batch_start;dur=(\d+(?:\.\d+)?);desc=(\d+)$/);
+          batchStart = Number(batch?.[1]);
+          pinAttempts = Number(batch?.[2]);
         }
         const body = await response.json();
         id = response.ok ? body.tasks?.[0]?.task?.id : undefined;
@@ -206,7 +209,7 @@ async function measureScyllaHotspot() {
       } catch (error) {
         fault = error.name;
       }
-      samples.push({ index, node, input, id, fault, auth, queue, publication, elapsed: performance.now() - begin });
+      samples.push({ index, node, input, id, fault, auth, queue, publication, batchStart, pinAttempts, elapsed: performance.now() - begin });
     }
   }));
   const afterWrites = before ? await scyllaCoordinatorCounters(metricsHosts) : null;
@@ -228,13 +231,22 @@ async function measureScyllaHotspot() {
   if (timing) {
     writeCapacity.request_timing = endpoints.map((_, hub) => {
       const rows = samples.filter(row => row.node === hub && row.id);
-      assert.ok(rows.length && rows.every(({ auth, queue, publication, elapsed }) =>
-        [auth, queue, publication].every(value => Number.isFinite(value) && value >= 0) && auth + queue + publication <= elapsed + 0.002),
+      assert.ok(rows.length && rows.every(({ auth, queue, publication, batchStart, pinAttempts, elapsed }) =>
+        Number.isSafeInteger(pinAttempts) && pinAttempts >= 1 && [auth, queue, publication, batchStart].every(value => Number.isFinite(value) && value >= 0) && auth + queue + publication <= elapsed + 0.002),
         'Missing or invalid Hub request timing');
       rows.sort((a, b) => b.elapsed - a.elapsed);
       const tail = rows.slice(0, Math.ceil(rows.length * 0.1));
       const mean = values => Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2));
+      const batches = [...new Map(rows.map(row => [row.batchStart, row])).values()];
+      const precedingWork = (row, predicate) => batches
+        .filter(batch => batch.batchStart < row.batchStart && predicate(batch))
+        .reduce((total, batch) => total + Math.max(0, Math.min(row.batchStart, batch.batchStart + batch.publication) -
+          Math.max(row.batchStart - row.queue, batch.batchStart)), 0);
       return { hub, samples: rows.length, tail_samples: tail.length,
+        sampled_batches: batches.length,
+        multiple_pin_batches: batches.filter(batch => batch.pinAttempts > 1).length,
+        tail_mean_preceding_publication_ms: mean(tail.map(row => precedingWork(row, () => true))),
+        tail_mean_preceding_multi_pin_publication_ms: mean(tail.map(row => precedingWork(row, batch => batch.pinAttempts > 1))),
         tail_mean_auth_ms: mean(tail.map(row => row.auth)),
         tail_mean_queue_ms: mean(tail.map(row => row.queue)),
         tail_mean_publication_ms: mean(tail.map(row => row.publication)),

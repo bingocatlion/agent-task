@@ -23,7 +23,10 @@ const (
 	taskCreationPhaseCount
 )
 
+var taskCreationTimingOrigin = time.Now()
+
 type taskCreationProfile struct {
+	started      time.Duration
 	queue, total time.Duration
 	stages       [taskCreationPhaseCount]time.Duration
 	attempts     int
@@ -37,9 +40,9 @@ type taskCreationBatchClock struct {
 }
 
 // WithTaskCreationTiming reports queue and publication durations for a diagnostic request.
-func WithTaskCreationTiming(ctx context.Context, report func(queue, publication time.Duration)) context.Context {
+func WithTaskCreationTiming(ctx context.Context, report func(queue, publication, started time.Duration, attempts int)) context.Context {
 	return context.WithValue(ctx, taskCreationProfileKey{}, func(profile taskCreationProfile) {
-		report(profile.queue, profile.total-profile.queue)
+		report(profile.queue, profile.total-profile.queue, profile.started, profile.attempts)
 	})
 }
 
@@ -83,7 +86,7 @@ func (clock *taskCreationBatchClock) report(calls []*queuedTaskCreation) {
 	clock.advance(taskCreationOther)
 	for _, call := range calls {
 		if sink := taskCreationProfileSink(call.ctx); sink != nil {
-			sink(taskCreationProfile{queue: clock.started.Sub(call.enqueuedAt), total: clock.last.Sub(call.enqueuedAt),
+			sink(taskCreationProfile{started: clock.started.Sub(taskCreationTimingOrigin), queue: clock.started.Sub(call.enqueuedAt), total: clock.last.Sub(call.enqueuedAt),
 				stages: clock.stages, attempts: clock.attempts})
 		}
 	}

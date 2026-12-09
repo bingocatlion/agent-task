@@ -24,7 +24,10 @@ const APIPrefix = "/api/hub/" + hubAPIVersion
 
 type actorContext struct{}
 type taskCreationTimingContext struct{}
-type taskCreationTiming struct{ queue, publication time.Duration }
+type taskCreationTiming struct {
+	queue, publication, started time.Duration
+	attempts                    int
+}
 type empty struct{}
 
 type httpAPI struct {
@@ -107,8 +110,8 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 			w.Header().Set("Server-Timing", hubTiming("hub_auth", time.Since(authStarted)))
 			// The publication worker may report after the request is canceled.
 			samples := make(chan taskCreationTiming, 1)
-			ctx = scylladb.WithTaskCreationTiming(ctx, func(queue, publication time.Duration) {
-				samples <- taskCreationTiming{queue, publication}
+			ctx = scylladb.WithTaskCreationTiming(ctx, func(queue, publication, started time.Duration, attempts int) {
+				samples <- taskCreationTiming{queue, publication, started, attempts}
 			})
 			ctx = context.WithValue(ctx, taskCreationTimingContext{}, samples)
 		}
@@ -337,6 +340,7 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 			case sample := <-samples:
 				w.Header().Add("Server-Timing", hubTiming("scylla_queue", sample.queue))
 				w.Header().Add("Server-Timing", hubTiming("scylla_publication", sample.publication))
+				w.Header().Add("Server-Timing", hubTiming("scylla_batch_start", sample.started)+";desc="+strconv.Itoa(sample.attempts))
 			default:
 			}
 		}

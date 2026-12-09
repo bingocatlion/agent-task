@@ -68,7 +68,7 @@ async function start(instance) {
   const args = ['serve', '-driver', engine, '-listen', '127.0.0.1:0', '-print-address', '-web-dir', resolve(web)];
   if (!dsn) args.push('-db', join(directory, 'capacity.sqlite'));
   const child = spawn(resolve(binary), args, { env: { ...env, MANTIS_OWNER_TOKEN: owner, MANTIS_POSTGRES_DSN: dsn ?? '',
-    MANTIS_POSTGRES_SCHEMA_MODE: schemaMode, MANTIS_HUB_LEASE_WRITE_TIMING: dsn ? "1" : "", MANTIS_TENANT_ID: 'capacity-fixture', MANTIS_INSTANCE_ID: instance }, stdio: ['ignore', 'pipe', 'pipe'] });
+    MANTIS_POSTGRES_SCHEMA_MODE: schemaMode, MANTIS_HUB_LEASE_WRITE_TIMING: "1", MANTIS_TENANT_ID: 'capacity-fixture', MANTIS_INSTANCE_ID: instance }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);
   const out = createInterface({ input: child.stdout });
   let diagnostic = '';
@@ -137,10 +137,10 @@ async function measureWrites(roots, tasks) {
       try {
         let system;
         const result = await call(root, path, body, agent.token, undefined, response => {
-          if (dsn) system = Number(response.headers.get('Server-Timing')?.match(/^hub_system;dur=(\d+(?:\.\d+)?)$/)?.[1]);
+          system = Number(response.headers.get('Server-Timing')?.match(/^hub_system;dur=(\d+(?:\.\d+)?)$/)?.[1]);
         });
         const elapsed = performance.now() - begin;
-        assert.ok(!dsn || (Number.isFinite(system) && system > 0 && system <= elapsed + 0.001),
+        assert.ok(Number.isFinite(system) && system > 0 && system <= elapsed + 0.001,
           'Missing or invalid Hub service latency sample');
         measurements.push({ instance, command, elapsed, system, ok: true });
         return result;
@@ -174,7 +174,7 @@ async function measureWrites(roots, tasks) {
       }),
     };
   }
-  return { ...summarizeWrites('elapsed'), ...(dsn ? { system: summarizeWrites('system') } : {}),
+  return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
     expected: activeAgents * iterations, elapsed_ms, failures: measurements.filter(item => !item.ok) };
 }
 
@@ -421,7 +421,7 @@ async function verifyHubCapacity() {
   console.log(JSON.stringify(report));
   assert.equal(writes.passed, writes.expected, 'Every Agent write must succeed');
   assert.deepEqual(statuses, { todo: taskCount - archivedTasks - reviewedTasks, doing: 0, review: reviewedTasks, done: archivedTasks, blocked: 0 });
-  const writeGate = dsn ? writes.system : writes;
+  const writeGate = writes.system;
   assert.ok(writeGate.p95_ms < ceilings.writeP95, `Agent writes must have p95 below ${ceilings.writeP95} ms`);
   assert.ok(board.p95_ms < ceilings.boardP95, 'Visible task board must have p95 below 500 ms');
   assert.ok(board.first_render_done_cards <= 24, 'The completed column must paginate');

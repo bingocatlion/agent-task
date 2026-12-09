@@ -10755,3 +10755,22 @@ report_dir=$(mktemp -d)
 MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS=2 MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB=4096 \
   bash e2e/mantis/scylladb-team-atomicity.sh --compare-tenant-heads "$report_dir"
 ```
+
+### ScyllaDB 中断暂存复用对照
+
+候选在较大的暂存流水中记录每个分区已经通过 quorum 字节校验的节点。当其他分区因提交头移动而取消时，已完成的地址归入同一命令的重试提示。下一次固定根后仍按原一致性读取并核对字节，缺失地址继续走条件写。本机竞态用例阻塞 65 个节点中的一个，取消后重试只对阻塞节点发送条件写，并再次读取全部 65 个节点。定向竞态连续五轮通过。
+
+Ubuntu ECS 同机三成员 TLS/RF3，每成员 2 分片和 4096 MiB。以 `af047928` 为基线，按基线 A、候选 A、候选 B、基线 B 顺序使用独立 keyspace。每轮保持单热点项目、20 Agent 与两个 Hub 各写 40 笔。四轮各通过七项合同并确认全部 80 笔已持久化，事件和跨 Hub 原回执均一致。
+
+| 组别 | 整体服务端 p95，基线 → 候选 | 较慢 Hub p95，基线 → 候选 | 协调器 CAS 写，基线 → 候选 |
+| --- | ---: | ---: | ---: |
+| A | 101.57 → 133.65 ms | 101.57 → 133.77 ms | 1,377 → 1,429 |
+| B | 144.58 → 149.21 ms | 144.59 → 149.61 ms | 1,502 → 1,462 |
+
+用每轮 80 个服务端样本独立计算 p95。四轮均未达到 100 ms，候选两轮较慢端均升高。生产继续使用原暂存策略。候选保存在本地实验分支 `codex/scylla-partial-stage-reuse`，快照 `c3047e7e`。本轮容量报告包含 CAS 总量，缺少候选在 HTTP 热点负载实际保留的节点计数，无法据此量化该路径触发频率。
+
+候选的五项三成员真库回归覆盖权威授权变化、冻结后原回执、提交头竞争后的暂存复用、既有节点代次和缺失节点补写。基线与候选 Hub SHA-256 分别为 `8b8c9867ad4612ce371db1215e2eea49735fc0b1424cb19719d7dde240d96173` 和 `8d990f5df473a1b1a131b9a109ab51ff24073436cdcee65202ed7bfdb7882ec5`。对照和定向真库日志 SHA-256 分别为 `fcbf16616c98cbd70434948802b863de7cb3c1f8dddda1bf3e53b82d4d04e18f` 和 `64e55b0673fc5540773ea6df2e782fee7bf9b251aaa5fd6994012c350355faef`。
+
+### 项目分流版本的托管回归
+
+提交 `ee030233` 的 `platform-required` 成功。重新下载 SQLite、PostgreSQL、MongoDB 及其认证多数派、ScyllaDB 单节点及同机三成员的六份报告。按源提交和运行号逐一校验，42 项通过，0 失败、0 跳过。SQLite/PostgreSQL、MongoDB 和 ScyllaDB 的通知中继作业均通过。托管作业验证存储与中继合同，正式容量及声明的独立故障域继续单独验收。 [托管运行](https://github.com/bingocatlion/agent-task/actions/runs/48372040825)

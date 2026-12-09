@@ -270,7 +270,16 @@ async function measureScyllaHotspot() {
       rows.sort((a, b) => b.system - a.system);
       const tail = rows.slice(0, Math.ceil(rows.length * 0.1));
       const mean = values => Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2));
-      const batches = [...new Map(rows.map(row => [row.batchStart, row])).values()];
+      const byBatch = new Map();
+      for (const row of rows) {
+        const batch = byBatch.get(row.batchStart);
+        if (batch) {
+          batch.size++;
+        } else {
+          byBatch.set(row.batchStart, { ...row, size: 1 });
+        }
+      }
+      const batches = [...byBatch.values()].sort((a, b) => a.batchStart - b.batchStart);
       // A comparison baseline may predate the per-phase timing headers.
       const hasPhaseTiming = batches.some(({ phaseDurations }) => phaseDurations.some(Number.isFinite));
       assert.ok(!hasPhaseTiming || batches.every(({ phaseDurations, publication }) =>
@@ -286,6 +295,7 @@ async function measureScyllaHotspot() {
           Math.max(row.batchStart - row.queue, batch.batchStart)), 0);
       return { hub, samples: rows.length, tail_samples: tail.length,
         sampled_batches: batches.length,
+        batch_sizes: batches.map(batch => batch.size),
         multiple_pin_batches: retried.length,
         ...(hasPhaseTiming ? { batch_mean_phase_ms: phaseMeans(batches),
           retried_batch_mean_phase_ms: phaseMeans(retried) } : {}),

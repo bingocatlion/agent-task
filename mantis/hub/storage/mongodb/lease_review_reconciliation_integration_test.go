@@ -206,6 +206,59 @@ func verifyMongoContendedClaimReceipts(t *testing.T, writer, peer *Store) {
 			t.Fatal("a new request acquired a lease while the project was locked")
 		}
 	})
+	t.Run("batch recovers a committed claim while a new claim still waits", func(t *testing.T) {
+		defer lockMongoProjectMutation(t, writer, key)()
+		scope := keyForProject(key)
+		batchPeer := &Store{db: peer.db, contentKeys: peer.contentKeys, instanceID: peer.instanceID,
+			writeAdmission: peer.writeAdmission, bulkProjectEvents: peer.bulkProjectEvents}
+		queue := &batchPeer.projectBatches
+		// Start the worker after both callers have entered the queue.
+		queue.pending = map[projectID][]*projectBatchCommand{scope: nil}
+		type response struct {
+			lease *storage.TaskLease
+			err   error
+		}
+		oldResult, newResult := make(chan response, 1), make(chan response, 1)
+		limited, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		fresh := in
+		fresh.TaskID, fresh.RequestID = rows[1].ID, "batch-new-claim"
+		go func() {
+			lease, err := batchPeer.Claim(limited, in)
+			oldResult <- response{lease, err}
+		}()
+		go func() {
+			lease, err := batchPeer.Claim(limited, fresh)
+			newResult <- response{lease, err}
+		}()
+		for {
+			queue.mu.Lock()
+			ready := len(queue.pending[scope]) == 2
+			queue.mu.Unlock()
+			if ready {
+				break
+			}
+			select {
+			case <-limited.Done():
+				t.Fatal("both callers did not enter the batch")
+			case <-time.After(time.Millisecond):
+			}
+		}
+		go batchPeer.drainProjectBatches(scope)
+		select {
+		case got := <-oldResult:
+			if got.err != nil || !reflect.DeepEqual(got.lease, original) {
+				t.Fatalf("batch did not recover the old receipt independently: %v", got.err)
+			}
+		case <-limited.Done():
+			t.Fatal("receipt lookup waited for a new claim to commit")
+		}
+		got := <-newResult
+		assertClaimFault(t, got.err, "STORAGE_UNAVAILABLE")
+		if got.lease != nil {
+			t.Fatal("a new claim passed the held project lock")
+		}
+	})
 	assertMongoWorkerEventDelta(t, peer, key, before, 0)
 	lease := storage.ActiveTaskLease{TaskAccess: storage.TaskAccess{ProjectKey: key, TaskID: in.TaskID, Credential: credential},
 		ClaimToken: original.Token, LeaseGeneration: original.LeaseGeneration}

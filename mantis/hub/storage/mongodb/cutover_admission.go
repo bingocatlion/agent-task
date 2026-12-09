@@ -147,20 +147,26 @@ func runTenantMutationWithContendedReceipt[T any](ctx context.Context, s *Store,
 	})
 	readback := func(ctx context.Context) (T, error) { return apply(ctx, true) }
 	out, err := executeTransaction(ctx, s.db.Client(), requestID, true, false, write, func(ctx context.Context) (T, bool, error) {
-		prior, found, readErr := lookupTenantMutationReceipt(ctx, s, readback)
-		var rejected *storage.TaskClaimError
-		if errors.As(readErr, &rejected) {
-			switch rejected.Code {
-			case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST":
-				return prior, false, rejected
-			}
-			if slices.Contains(additionalTerminalFaults, rejected.Code) {
-				return prior, false, rejected
-			}
-		}
-		return prior, found, nil
+		return resolveContendedReceipt(ctx, s, readback, additionalTerminalFaults)
 	})
 	return recoverTenantMutationReceipt(ctx, s, requestID, out, err, readback)
+}
+
+func resolveContendedReceipt[T any](ctx context.Context, s *Store, readback func(context.Context) (T, error),
+	additionalTerminalFaults []string,
+) (T, bool, error) {
+	prior, found, readErr := lookupTenantMutationReceipt(ctx, s, readback)
+	var rejected *storage.TaskClaimError
+	if errors.As(readErr, &rejected) {
+		switch rejected.Code {
+		case "UNAUTHORIZED", "FORBIDDEN", "CONFLICT", "LEASE_LOST":
+			return prior, false, rejected
+		}
+		if slices.Contains(additionalTerminalFaults, rejected.Code) {
+			return prior, false, rejected
+		}
+	}
+	return prior, found, nil
 }
 
 func lookupTenantMutationReceipt[T any](ctx context.Context, s *Store, readback func(context.Context) (T, error)) (T, bool, error) {

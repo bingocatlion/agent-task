@@ -26,6 +26,7 @@ type Store struct {
 	instanceID        string
 	writeAdmission    bool
 	bulkProjectEvents *atomic.Bool
+	projectBatches    projectWriteBatches
 }
 
 const (

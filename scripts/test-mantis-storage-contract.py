@@ -175,6 +175,39 @@ class StorageContractGateTests(unittest.TestCase):
                 # Basic correctness evidence remains independent of the capacity verdict.
                 self.assertEqual(self.verify("scylladb-team", path).returncode, 0)
 
+    def test_scylladb_tenant_heads_requires_four_writers_and_observed_isolation(self):
+        path = self.reports["scylladb-team"]
+        report = json.loads(path.read_text(encoding="utf-8"))
+        by_hub = [{"hub": hub, "attempted": 20, "acknowledged": 20, "p95_ms": 90} for hub in range(4)]
+        split_visibility = [[True, False], [True, False], [False, True], [False, True]]
+        shared_visibility = [[True, True]] * 4
+        capacity = {
+            "agents": 20, "hub_processes": 4, "expected": 80, "attempted": 80,
+            "acknowledged": 80, "committed": 80, "replayed": 80, "faults": {},
+            "p95_ms": 95, "gate_ms": 100, "by_hub": by_hub, "passed": False,
+            "project_attempts_by_hub": [[20, 20, 0, 0], [0, 0, 20, 20]],
+            "system": {"attempted": 80, "acknowledged": 80, "by_hub": by_hub, "p95_ms": 90},
+            "service_samples": [{"hub": hub, "duration_ms": 90} for hub in range(4) for _ in range(20)],
+            "coordinator_cas": {"observed_nodes": 3, "operations": 270, "reads": 90, "writes": 180},
+        }
+        for layout, visibility, change, accepted in [
+            ("shared", shared_visibility, {}, True),
+            ("split", split_visibility, {}, True),
+            ("split", shared_visibility, {}, False),
+            ("split", split_visibility, {"project_attempts_by_hub": [[40, 40]]}, False),
+            ("split", split_visibility, {"service_samples": capacity["service_samples"][:-1]}, False),
+            ("split", split_visibility, {"passed": True}, False),
+        ]:
+            with self.subTest(layout=layout, visibility=visibility, change=list(change)):
+                evidence = {
+                    **capacity, **change,
+                    "diagnostic_tenant_heads": {"layout": layout, "project_visibility_by_hub": visibility},
+                }
+                path.write_text(json.dumps({**report, "write_capacity": evidence}), encoding="utf-8")
+                result = self.verify("scylladb-tenant-heads", path)
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                self.assertNotEqual(self.verify("scylladb-capacity", path).returncode, 0)
+
     def test_rejects_scylladb_team_labels_without_verified_topology(self):
         path = self.reports["scylladb-team"]
         original = json.loads(path.read_text(encoding="utf-8"))

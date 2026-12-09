@@ -39,7 +39,7 @@ case "$mode" in
       native_pattern='^TestLiveScyllaTenantReconcilesCutoverProtectionReplies$'
     fi
     ;;
-  --compare-writers|--compare-writer-order|--compare-projects)
+  --compare-writers|--compare-writer-order|--compare-projects|--compare-tenant-heads)
     if [[ $# != 2 || ! -d "$2" ]]; then
       printf 'Usage: %s %s REPORT_DIRECTORY\n' "$0" "$mode" >&2
       exit 2
@@ -50,8 +50,10 @@ case "$mode" in
       compare_order=(dual-a single-a single-b dual-b)
     elif [[ "$mode" == --compare-writer-order ]]; then
       compare_order=(hub-0-a hub-1-a hub-1-b hub-0-b)
-    else
+    elif [[ "$mode" == --compare-projects ]]; then
       compare_order=(one-a two-a two-b one-b)
+    else
+      compare_order=(shared-a split-a split-b shared-b)
     fi
     for trial in "${compare_order[@]}"; do
       if [[ -e "$report_dir/$trial.json" || -L "$report_dir/$trial.json" ]]; then
@@ -102,7 +104,7 @@ case "$mode" in
     test -f "$web_dir/index.html"
     : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
     ;;
-  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--quorum-task-batch|--cutover-receipts|--protection-receipts|--browser-board|--compare-writers REPORT_DIRECTORY|--compare-writer-order REPORT_DIRECTORY|--compare-projects REPORT_DIRECTORY|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY|--compare-cpu-layout REPORT_DIRECTORY MEMBER1_CPUS MEMBER2_CPUS MEMBER3_CPUS HUB_CPUS]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--quorum-task-batch|--cutover-receipts|--protection-receipts|--browser-board|--compare-writers REPORT_DIRECTORY|--compare-writer-order REPORT_DIRECTORY|--compare-projects REPORT_DIRECTORY|--compare-tenant-heads REPORT_DIRECTORY|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY|--compare-cpu-layout REPORT_DIRECTORY MEMBER1_CPUS MEMBER2_CPUS MEMBER3_CPUS HUB_CPUS]\n' "$0" >&2; exit 2 ;;
 esac
 node_shards=${MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS:-1}
 node_memory_mib=${MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB:-1280}
@@ -218,7 +220,7 @@ team_env=(
 )
 
 run_storage_contract() {
-  local binary=$1 keyspace=$2 report=$3 hotspot=$4 projects=${5:-1} result=0
+  local binary=$1 keyspace=$2 report=$3 hotspot=$4 projects=${5:-1} tenant_layout=${6:-} result=0
   local metric_hosts=''
   if [[ "$hotspot" == 1 ]]; then
     metric_hosts=$(IFS=,; printf '%s' "${addresses[*]}")
@@ -232,6 +234,7 @@ run_storage_contract() {
     "${team_env[@]}" -e MANTIS_SCYLLADB_KEYSPACE="$keyspace" \
     -e MANTIS_SCYLLADB_HTTP_HOTSPOT="$hotspot" -e MANTIS_SCYLLADB_HTTP_SINGLE_WRITER -e MANTIS_SCYLLADB_HTTP_WRITER_TAKEOVER \
     -e MANTIS_SCYLLADB_HTTP_FIRST_WRITER -e MANTIS_SCYLLADB_HTTP_PROJECTS="$projects" \
+    -e MANTIS_SCYLLADB_HTTP_TENANT_LAYOUT="$tenant_layout" \
     -e MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS="$node_shards" -e MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB="$node_memory_mib" \
     -e MANTIS_SCYLLADB_METRICS_HOSTS="$metric_hosts" \
     -e MANTIS_SCYLLADB_FIXTURE_MEMBER_CPUS="${observed_member_cpus:-}" \
@@ -326,6 +329,22 @@ if [[ "$mode" == --compare-projects ]]; then
       ((.diagnostic_project_split // false) == ($projects == 2)) and
       ($projects == 1 or .passed == false)
     ' "$report" >/dev/null
+  done
+  exit 0
+fi
+
+if [[ "$mode" == --compare-tenant-heads ]]; then
+  sequence=0
+  for trial in "${compare_order[@]}"; do
+    sequence=$((sequence + 1))
+    report="$report_dir/$trial.json"
+    layout=${trial%-*}
+    result=0
+    printf '%s\n' "$trial"
+    run_storage_contract "$work/mantis-hub" "mantis_test_team_$(( $$ * 10 + sequence ))" "$report" 1 1 "$layout" || result=$?
+    if ((result > 1)); then exit "$result"; fi
+    bash "$root/scripts/verify-mantis-storage-contract.sh" scylladb-tenant-heads "$report"
+    jq -e --arg layout "$layout" '.write_capacity.diagnostic_tenant_heads.layout == $layout' "$report" >/dev/null
   done
   exit 0
 fi

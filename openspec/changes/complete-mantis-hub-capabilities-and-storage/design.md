@@ -1040,6 +1040,8 @@ Owner 读取待回写时取得审批修订、条目摘要和绑定的清单来�
 
 单头可能限制热点租户吞吐。通过批次、有界重试、独立投影、租户分布和树节点写放大测试评估。原型需证明恢复后没有半提交、未发布对象不可见，以及跨项目撤销和争用依赖同时满足业务合同。热点指标达不到目标时保持候选状态，继续重构提交布局并重新验证。禁止通过关闭授权或弱化原子性来达到性能指标。
 
+真库对照保持四个 Hub、两个项目及相同的逐端写入量。把两个项目放到独立租户可同时降低前序等待和 CAS 写。现有同租户项目仍共用一个提交头。后续重构需明确任务和回执的原子提交范围，以及租户级撤权与冻结的作用范围。发布以同一热点项目的双 Hub 服务端 p95 验收为准。见 [独立租户提交头对照](acceptance.md#scylladb-独立租户提交头对照)。
+
 [ScyllaDB LWT 与跨分区限制](https://docs.scylladb.com/manual/stable/features/lwt.html) · [Go 驱动 CAS](https://gocql-driver.docs.scylladb.com/stable/statements/lightweight-transactions.html)
 
 ## 7 配置、迁移、切换和备份

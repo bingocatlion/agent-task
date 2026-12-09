@@ -10732,3 +10732,26 @@ report_dir=$(mktemp -d)
 MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS=2 MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB=4096 \
   bash e2e/mantis/scylladb-team-atomicity.sh --compare-projects "$report_dir"
 ```
+
+### ScyllaDB 独立租户提交头对照
+
+Ubuntu ECS 同机三成员 TLS/RF3，ScyllaDB 2025.1.17，每成员 2 分片和 4096 MiB。四轮使用同一个 Hub 二进制和独立 keyspace，按共享 A、独立 A、独立 B、共享 B 交替。每轮四个 Hub 和两个写入项目。20 个 Agent 共写入 80 笔，每个 Hub 写入 20 笔。一个项目由两个 Hub 共同写入，按项目在同对 Hub 内互查回执。
+
+共享组的两个项目属于同一个租户，四个 Hub 均可读取两项目。独立组的两个项目属于不同租户，两对 Hub 分别仅读到所属的测试项目。两组均从实际项目列表核对可见性。常规七项存储合同由第一对 Hub 执行。独立组的第二租户未执行测量外的七项预置合同，其数据体量与第一租户不同。
+
+| 组别 | 整体服务端 p95，共享 → 独立 | 最慢 Hub p95，共享 → 独立 | 协调器 CAS 写，共享 → 独立 |
+| --- | ---: | ---: | ---: |
+| A | 283.69 → 114.89 ms | 284.53 → 115.90 ms | 2,125 → 1,666 |
+| B | 400.52 → 102.88 ms | 400.56 → 181.03 ms | 2,138 → 1,727 |
+
+独立组 A 的四个 Hub 服务端 p95 为 115.90、105.07、88.97、92.02 ms。独立组 B 为 181.03、102.88、82.04、96.16 ms。每轮从 80 个服务端样本独立复算整体及分 Hub p95。七项存储合同全部通过，80 笔均确认、持久化并由对端重放。每个任务仅产生一条创建事件，重放后项目游标保持原值。
+
+拆成独立租户后，整体 p95 分别下降 59.5% 和 74.3%，CAS 写分别下降 21.6% 和 19.2%。共享组最慢 Hub 的请求尾部平均等待前序批次分别为 130.28 和 229.83 ms。独立组的四个 Hub 中该值最高为 35.47 和 22.10 ms。对照量化了共享提交头与保护状态的争用。正式验收仍要求同一个热点项目由两个 Hub 各写 40 笔，整体及每端服务端 p95 低于 100 ms。四份诊断报告均由正式容量校验拒绝。实验保留既有 CQL、条件写和一致性级别。
+
+Hub 来源提交为 `ee030233`，二进制 SHA-256 为 `fbe6ab75ee91fb4b86731642fc9a9c59b60b3042454612c38731b4c0b4475671`。四轮合并日志 SHA-256 为 `b5e080ed673ad5d588550eac5d930143144a56c31772d018d660a2b5c7042514`。SQLite 双 Hub 的通用七项合同和存储报告校验的 20 项测试也通过。
+
+```sh
+report_dir=$(mktemp -d)
+MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS=2 MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB=4096 \
+  bash e2e/mantis/scylladb-team-atomicity.sh --compare-tenant-heads "$report_dir"
+```

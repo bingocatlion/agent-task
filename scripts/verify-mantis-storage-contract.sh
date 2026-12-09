@@ -36,7 +36,7 @@ verify_report() {
     mongodb-auth-quorum) engine=mongodb ;;
     mongodb-auth-quorum-ssh-2-hosts) engine=mongodb; mongo_hosts=2 ;;
     mongodb-auth-quorum-ssh-3-hosts) engine=mongodb; mongo_hosts=3 ;;
-    scylladb-team|scylladb-hotspot|scylladb-capacity) engine=scylladb ;;
+    scylladb-team|scylladb-hotspot|scylladb-capacity|scylladb-tenant-heads) engine=scylladb ;;
   esac
   directory="$repo_root/mantis/hub/storage/$engine/migrations"
   extension=sql
@@ -62,7 +62,7 @@ verify_report() {
       ;;
     scylladb)
       topology=scylladb-single-node-two-process-one-host
-      if [[ "$profile" == scylladb-team || "$profile" == scylladb-hotspot || "$profile" == scylladb-capacity ]]; then
+      if [[ "$profile" != scylladb ]]; then
         topology=scylladb-three-rack-tls-rf3-two-process-one-host
       fi
       version_pattern='^2025\.1\.17(-[A-Za-z0-9.-]+)?$'
@@ -138,24 +138,33 @@ verify_report() {
       .p95_ms | type == "number" and isfinite and . > 0;
     def scylla_sample_p95:
       sort | .[((length * 0.95 | ceil) - 1)];
-    def scylla_service_samples:
+    def scylla_hub_totals($hub_count):
+      (.by_hub | type == "array" and ([.[].hub] | sort) == [range(0; $hub_count)] and
+        all(.[]; .attempted == 80 / $hub_count and .acknowledged == .attempted and scylla_latency_sample));
+    def scylla_service_samples($hub_count):
       .service_samples as $samples | .system as $system |
-      ($samples | type == "array" and length == 80 and all(.[];
-        (.hub == 0 or .hub == 1) and (.duration_ms | type == "number" and isfinite and . > 0))) and
+      [$system.by_hub[].hub] as $hubs |
+      ($samples | type == "array" and length == 80 and all(.[]; .hub as $hub |
+        ($hubs | index($hub)) != null and (.duration_ms | type == "number" and isfinite and . > 0))) and
       ([$samples[].duration_ms] | scylla_sample_p95) == $system.p95_ms and
-      all(range(0; 2); . as $hub |
+      all(range(0; $hub_count); . as $hub |
         [$samples[] | select(.hub == $hub) | .duration_ms] as $rows |
-        ($rows | length) == 40 and
+        ($rows | length) == 80 / $hub_count and
         ($rows | scylla_sample_p95) == ($system.by_hub[] | select(.hub == $hub) | .p95_ms));
-    def scylla_hotspot:
+    def scylla_hotspot($hub_count):
       .write_capacity |
-      .agents == 20 and .hub_processes == 2 and .expected == 80 and
+      .agents == 20 and .hub_processes == $hub_count and .expected == 80 and
       .attempted == 80 and .acknowledged == 80 and .committed == 80 and .replayed == 80 and
-      .faults == {} and .gate_ms == 100 and scylla_latency_sample and
-      (.by_hub | type == "array" and ([.[].hub] | sort) == [0, 1] and
-        all(.[]; .attempted == 40 and .acknowledged == 40 and scylla_latency_sample)) and
+      .faults == {} and .gate_ms == 100 and scylla_latency_sample and scylla_hub_totals($hub_count) and
       (.coordinator_cas | .observed_nodes == 3 and
         all(.operations, .reads, .writes; type == "number" and . >= 0 and floor == .) and .operations > 0 and .writes > 0);
+    def scylla_tenant_heads:
+      scylla_hotspot(4) and (.write_capacity |
+        .passed == false and .project_attempts_by_hub == [[20, 20, 0, 0], [0, 0, 20, 20]] and
+        (.system | .attempted == 80 and .acknowledged == 80 and scylla_hub_totals(4)) and scylla_service_samples(4) and
+        (.diagnostic_tenant_heads as $evidence |
+          ($evidence.layout == "shared" and $evidence.project_visibility_by_hub == [[true, true], [true, true], [true, true], [true, true]]) or
+          ($evidence.layout == "split" and $evidence.project_visibility_by_hub == [[true, false], [true, false], [false, true], [false, true]])));
     length == 1 and (.[0] |
       (.schema == 1) and (.storage.engine == $engine) and (.topology == $topology) and
       (.fixture | type == "string" and test("^[a-f0-9]{12}$")) and
@@ -164,13 +173,14 @@ verify_report() {
       ($source_sha == "" or (.ci.source_sha == $source_sha and .ci.run_id == $run_id)) and
       ($engine != "mongodb" or (mongo_failover and mongo_placement)) and
       (($profile != "mongodb-auth-quorum" and $mongo_hosts == 0) or mongo_auth_quorum) and
-      (($profile != "scylladb-team" and $profile != "scylladb-hotspot" and $profile != "scylladb-capacity") or scylla_team) and
-      (($profile != "scylladb-hotspot" and $profile != "scylladb-capacity") or scylla_hotspot) and
-      ($profile != "scylladb-capacity" or (.write_capacity | (has("diagnostic_start_order") or has("diagnostic_project_split") | not) and
-        .passed == true and scylla_service_samples and (.system | .attempted == 80 and .acknowledged == 80 and
-        scylla_latency_sample and .p95_ms < 100 and
-        (.by_hub | type == "array" and ([.[].hub] | sort) == [0, 1] and
-          all(.[]; .attempted == 40 and .acknowledged == 40 and scylla_latency_sample and .p95_ms < 100))))) and
+      (($engine != "scylladb" or $profile == "scylladb") or scylla_team) and
+      (($profile != "scylladb-hotspot" and $profile != "scylladb-capacity") or scylla_hotspot(2)) and
+      ($profile != "scylladb-tenant-heads" or scylla_tenant_heads) and
+      ($profile != "scylladb-capacity" or (.write_capacity |
+        (has("diagnostic_start_order") or has("diagnostic_project_split") or has("diagnostic_tenant_heads") | not) and
+        .passed == true and (.system | .attempted == 80 and .acknowledged == 80 and
+          scylla_latency_sample and .p95_ms < 100 and scylla_hub_totals(2) and all(.by_hub[]; .p95_ms < 100)) and
+        scylla_service_samples(2))) and
       (.binary_sha256 | type == "string" and test("^[a-f0-9]{64}$")) and
       (.cases | type == "array") and
       (.passed == 7 and .passed == (.cases | length)) and (.failed == 0 and .skipped == 0) and

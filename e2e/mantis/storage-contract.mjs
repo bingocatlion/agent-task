@@ -26,6 +26,7 @@ let expectedEngine;
 let topology;
 let writeCapacity;
 let writerTakeover;
+let startScyllaTenantPeers;
 const processes = [];
 const execute = promisify(execFile);
 
@@ -40,8 +41,12 @@ function request(url, path, token, body, method) {
 }
 
 function at(node, token = owner) {
+  return atEndpoint(endpoints[node], token);
+}
+
+function atEndpoint(endpoint, token = owner) {
   return async (path, body, status = 200, method) => {
-    const response = await request(endpoints[node], path, token, body, method).catch(error => {
+    const response = await request(endpoint, path, token, body, method).catch(error => {
       throw new Error(path + ' request failed: ' + (error.cause?.code ?? error.name));
     });
     const result = await response.json();
@@ -192,9 +197,9 @@ async function verifyScyllaWriterTakeover() {
 
 async function measureScyllaHotspot() {
   const singleWriter = process.env.MANTIS_SCYLLADB_HTTP_SINGLE_WRITER === "1";
-  const writerHubs = singleWriter ? [0] : endpoints.map((_, hub) => hub);
   const firstWriter = process.env.MANTIS_SCYLLADB_HTTP_FIRST_WRITER;
-  assert.ok(firstWriter === undefined || (!singleWriter && /^[01]$/.test(firstWriter)),
+  const tenantLayout = process.env.MANTIS_SCYLLADB_HTTP_TENANT_LAYOUT || '';
+  assert.ok(firstWriter === undefined || (!singleWriter && !tenantLayout && /^[01]$/.test(firstWriter)),
     'Writer start-order diagnostics require two Hubs');
   const writerLeadMs = 20;
   const agents = 20;
@@ -202,23 +207,44 @@ async function measureScyllaHotspot() {
   const projectCount = process.env.MANTIS_SCYLLADB_HTTP_PROJECTS ?? '1';
   assert.ok(projectCount === '1' || (projectCount === '2' && !singleWriter && firstWriter === undefined),
     'Project split diagnostics require two Hubs with simultaneous writes');
-  const projects = Array.from({ length: Number(projectCount) }, (_, index) =>
-    'contract-' + fixture + '-write-capacity' + (index === 0 ? '' : '-' + index));
+  let servingHubs = endpoints;
+  if (tenantLayout) {
+    assert.ok(['shared', 'split'].includes(tenantLayout) && startScyllaTenantPeers && !singleWriter && projectCount === '1',
+      'Tenant-head comparison requires the managed fixture with four simultaneous Hubs');
+    servingHubs = [...endpoints, ...await startScyllaTenantPeers(tenantLayout)];
+  }
+  const writerHubs = singleWriter ? [0] : servingHubs.map((_, hub) => hub);
+  const onHub = (node, token) => atEndpoint(servingHubs[node], token);
+  const projects = Array.from({ length: tenantLayout ? 2 : Number(projectCount) }, (_, index) => ({
+    id: 'contract-' + fixture + '-write-capacity' + (index === 0 ? '' : '-' + index),
+    firstHub: tenantLayout ? 2 * index : 0,
+  }));
   const path = '/tasks/create-batch';
-  for (const project of projects) await at(0)('/projects', { id: project });
+  for (const { id, firstHub } of projects) await onHub(firstHub)('/projects', { id });
+  let projectVisibility;
+  if (tenantLayout) {
+    projectVisibility = await Promise.all(writerHubs.map(async hub => {
+      const visible = await onHub(hub)('/projects');
+      return projects.map(({ id }) => visible.some(project => project.id === id));
+    }));
+    const expected = writerHubs.map(hub => projects.map(({ firstHub }) =>
+      tenantLayout === 'shared' || Math.floor(hub / 2) === firstHub / 2));
+    assert.deepEqual(projectVisibility, expected, 'Tenant project visibility did not match the requested head layout');
+  }
   const workers = [];
   for (let index = 0; index < agents; index++) {
-    const project = projects[Math.floor(index / endpoints.length) % projects.length];
-    const agent = await at(index % endpoints.length)('/agents', { project, name: 'Capacity ' + index, scope: 'write' });
-    workers.push({ project, token: agent.token });
+    const node = writerHubs[index % writerHubs.length];
+    const projectIndex = tenantLayout ? Math.floor(node / 2) : Math.floor(index / endpoints.length) % projects.length;
+    const project = projects[projectIndex].id;
+    const agent = await onHub(index % servingHubs.length)('/agents', { project, name: 'Capacity ' + index, scope: 'write' });
+    workers.push({ project, token: agent.token, node });
   }
   const metricsHosts = process.env.MANTIS_SCYLLADB_METRICS_HOSTS?.split(',').filter(Boolean) ?? [];
   const before = metricsHosts.length ? await scyllaCoordinatorCounters(metricsHosts) : null;
   const phases = ['admission', 'pin', 'plan', 'stage', 'witness', 'head', 'cleanup', 'other'];
   const pinParts = ['pin_initial_read', 'pin_register', 'pin_confirm', 'pin_wait', 'pin_other'];
   const samples = [];
-  await Promise.all(workers.map(async ({ project, token }, index) => {
-    const node = writerHubs[index % writerHubs.length];
+  await Promise.all(workers.map(async ({ project, token, node }, index) => {
     if (firstWriter !== undefined && node !== Number(firstWriter)) await delay(writerLeadMs);
     for (let round = 0; round < writes; round++) {
       const ref = `worker-${index}-${round}`;
@@ -226,7 +252,7 @@ async function measureScyllaHotspot() {
       const begin = performance.now();
       let id, fault, auth, queue, publication, batchStart, pinAttempts, system, phaseDurations, pinDurations;
       try {
-        const response = await request(endpoints[node], path, token, input);
+        const response = await request(servingHubs[node], path, token, input);
         {
           const entries = (response.headers.get('Server-Timing') ?? '').split(/,\s*/);
           const duration = name => Number(entries.find(entry => entry.startsWith(name + ';dur='))?.split('=')[1]);
@@ -261,11 +287,12 @@ async function measureScyllaHotspot() {
   }
   const byHub = writerHubs.map(hub => ({ hub, ...writeLatency(samples.filter(sample => sample.node === hub)) }));
   writeCapacity = {
-    agents, hub_processes: endpoints.length, expected: agents * writes, ...writeLatency(samples),
+    agents, hub_processes: servingHubs.length, expected: agents * writes, ...writeLatency(samples),
     by_hub: byHub, gate_ms: 100,
-    project_attempts_by_hub: projects.map(project => writerHubs.map(hub =>
-      samples.filter(sample => sample.node === hub && sample.input.project === project).length)),
-    ...(projects.length > 1 ? { diagnostic_project_split: true } : {}),
+    project_attempts_by_hub: projects.map(({ id }) => writerHubs.map(hub =>
+      samples.filter(sample => sample.node === hub && sample.input.project === id).length)),
+    ...(tenantLayout ? { diagnostic_tenant_heads: { layout: tenantLayout, project_visibility_by_hub: projectVisibility } } : {}),
+    ...(!tenantLayout && projects.length > 1 ? { diagnostic_project_split: true } : {}),
     ...(singleWriter ? { diagnostic_single_writer: true } : {}),
     ...(firstWriter === undefined ? {} : { diagnostic_start_order: { first_hub: Number(firstWriter), lead_ms: writerLeadMs } }),
     faults: Object.fromEntries(counts), committed: 0, replayed: 0, passed: false,
@@ -352,9 +379,9 @@ async function measureScyllaHotspot() {
   if (before) writeCapacity.coordinator_cas = scyllaCoordinatorDeltas(before, afterWrites);
 
   // Capture the published state before any replay can affect an uncommitted request.
-  for (const project of projects) {
+  for (const { id: project, firstHub } of projects) {
     const [board, events] = await Promise.all([
-      at(1)(`/projects/${project}/tasks`), at(0)(`/projects/${project}/events?after=0`),
+      onHub(firstHub + 1)(`/projects/${project}/tasks`), onHub(firstHub)(`/projects/${project}/events?after=0`),
     ]);
     const byTitle = new Map(board.map(task => [task.title, task.id]));
     const eventIDs = events.items.filter(item => item.kind === 'task_created').map(item => item.task_id);
@@ -366,11 +393,12 @@ async function measureScyllaHotspot() {
       const committed = byTitle.get(input.request_id);
       if (id) assert.equal(committed, id, 'an acknowledged task was missing on its peer');
       if (!committed) continue;
-      const response = await at(1 - node, workers[index].token)(path, input);
+      const peer = firstHub + 1 - (node - firstHub);
+      const response = await onHub(peer, workers[index].token)(path, input);
       assert.equal(response.tasks[0].task.id, committed, 'replay must return the task originally committed');
       writeCapacity.replayed++;
     }
-    const after = await at(1)(`/projects/${project}/events?after=${events.next_cursor}`);
+    const after = await onHub(firstHub + 1)(`/projects/${project}/events?after=${events.next_cursor}`);
     assert.deepEqual(after, { items: [], next_cursor: events.next_cursor }, 'receipt replay advanced the project cursor');
   }
   assert.equal(writeCapacity.replayed, writeCapacity.committed, 'every durable task must match its originating request');
@@ -450,6 +478,11 @@ try {
       const second = await startHub(binary, storageArgs, { ...env, MANTIS_SCYLLADB_SCHEMA_MODE: 'audit' });
       endpoints = [first, second];
       if (scyllaTeam) {
+        startScyllaTenantPeers = layout => {
+          const peerEnv = { ...env, MANTIS_SCYLLADB_SCHEMA_MODE: 'audit' };
+          if (layout === 'split') peerEnv.MANTIS_TENANT_ID += '-second';
+          return Promise.all([startHub(binary, storageArgs, peerEnv), startHub(binary, storageArgs, peerEnv)]);
+        };
         const { stdout } = await execute(binary, ['db-probe', '-driver', 'scylladb'], { env, timeout: 15_000 });
         storageTopology = JSON.parse(stdout);
         assert.deepEqual(

@@ -24,6 +24,10 @@ const APIPrefix = "/api/hub/" + hubAPIVersion
 
 type actorContext struct{}
 type taskCreationTimingContext struct{}
+type taskCreationTimingRequest struct {
+	started time.Time
+	samples <-chan taskCreationTiming
+}
 type taskCreationTiming struct {
 	queue, publication, started time.Duration
 	attempts                    int
@@ -113,7 +117,7 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 			ctx = scylladb.WithTaskCreationTiming(ctx, func(queue, publication, started time.Duration, attempts int) {
 				samples <- taskCreationTiming{queue, publication, started, attempts}
 			})
-			ctx = context.WithValue(ctx, taskCreationTimingContext{}, samples)
+			ctx = context.WithValue(ctx, taskCreationTimingContext{}, taskCreationTimingRequest{started: start, samples: samples})
 		}
 		releaseCredential, permitted := permitHubCredential(w, r, token)
 		if !permitted {
@@ -335,9 +339,10 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 			writeFault(w, err)
 			return
 		}
-		if samples, ok := r.Context().Value(taskCreationTimingContext{}).(chan taskCreationTiming); ok {
+		if timing, ok := r.Context().Value(taskCreationTimingContext{}).(taskCreationTimingRequest); ok {
+			w.Header().Add("Server-Timing", hubTiming("hub_system", time.Since(timing.started)))
 			select {
-			case sample := <-samples:
+			case sample := <-timing.samples:
 				w.Header().Add("Server-Timing", hubTiming("scylla_queue", sample.queue))
 				w.Header().Add("Server-Timing", hubTiming("scylla_publication", sample.publication))
 				w.Header().Add("Server-Timing", hubTiming("scylla_batch_start", sample.started)+";desc="+strconv.Itoa(sample.attempts))

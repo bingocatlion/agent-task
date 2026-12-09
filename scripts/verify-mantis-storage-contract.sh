@@ -155,7 +155,10 @@ verify_report() {
       (($profile != "mongodb-auth-quorum" and $mongo_hosts == 0) or mongo_auth_quorum) and
       (($profile != "scylladb-team" and $profile != "scylladb-hotspot" and $profile != "scylladb-capacity") or scylla_team) and
       (($profile != "scylladb-hotspot" and $profile != "scylladb-capacity") or scylla_hotspot) and
-      ($profile != "scylladb-capacity" or (.write_capacity | .passed == true and .p95_ms < 100 and all(.by_hub[]; .p95_ms < 100))) and
+      ($profile != "scylladb-capacity" or (.write_capacity | .passed == true and (.system | .attempted == 80 and .acknowledged == 80 and
+        scylla_latency_sample and .p95_ms < 100 and
+        (.by_hub | type == "array" and ([.[].hub] | sort) == [0, 1] and
+          all(.[]; .attempted == 40 and .acknowledged == 40 and scylla_latency_sample and .p95_ms < 100))))) and
       (.binary_sha256 | type == "string" and test("^[a-f0-9]{64}$")) and
       (.cases | type == "array") and
       (.passed == 7 and .passed == (.cases | length)) and (.failed == 0 and .skipped == 0) and

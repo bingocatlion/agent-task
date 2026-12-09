@@ -171,7 +171,7 @@ run_storage_contract() {
     -v "$root/e2e/mantis/storage-contract.mjs:/fixture/storage-contract.mjs:ro" \
     -e GITHUB_ACTIONS -e GITHUB_SHA -e GITHUB_RUN_ID \
     "${team_env[@]}" -e MANTIS_SCYLLADB_KEYSPACE="$keyspace" \
-    -e MANTIS_SCYLLADB_HTTP_HOTSPOT="$hotspot" -e MANTIS_SCYLLADB_HTTP_TIMING \
+    -e MANTIS_SCYLLADB_HTTP_HOTSPOT="$hotspot" \
     -e MANTIS_SCYLLADB_METRICS_HOSTS="$metric_hosts" \
     node:22-bookworm-slim node /fixture/storage-contract.mjs --scylladb-team /fixture/mantis-hub \
     > "$work/storage-contract.json" || result=$?

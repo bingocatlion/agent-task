@@ -912,6 +912,7 @@
   - SQL 044 已暂存提交及返工凭证来源，并以当前授权判断原 Agent 的返工资格。已接通按租户、原冻结代次和目标身份封存及激活，用模拟 ScyllaDB 源与 PostgreSQL 真库验证。见 [ScyllaDB 提交凭证与目标激活](acceptance.md#scylladb-提交凭证与目标激活)。
   - 真实 ScyllaDB 冻结后重连，向 PostgreSQL TLS 真库暂存、封存源并激活目标。原领单和心跳回执完整重放，目标接受新任务。三成员 RF3 冻结后实际停止一员，余下 quorum 完成同引擎文件导出和异 keyspace 恢复，第三成员重启加入后复核并清理。见 [ScyllaDB 冻结归档与真实跨库切换](acceptance.md#scylladb-冻结归档与真实跨库切换)。
 - [ ] 7.6 运行全套真库合同与热点租户压测。记录 CAS 争用、p95、树写放大和回收水位。达标后声明实际支持拓扑。
+  - 热点容量单独按 Hub 服务端写入 p95 判定。本机三成员真库的服务端整体 p95 为 566.1 ms。见 [服务端容量口径](acceptance.md#scylladb-服务端容量口径)。
   - 建单批次上限从 4 提到 8。两组独立队列的热点建单 p95 均下降，仍高于 100 ms。见 [扩大批次对照](acceptance.md#scylladb-热点建单扩大批次)。
   - 两组独立双 Hub HTTP 对照中，扩大批次均使整体 p95 升高，已恢复 4 请求上限。见 [双 Hub HTTP 对照](acceptance.md#scylladb-热点批次双-hub-http-对照)。
   - 热点功能独立复核 80 笔持久化和重放。真实报告通过功能验证，容量仍待达标。见 [热点写入功能独立复核](acceptance.md#scylladb-热点写入功能独立复核)。

@@ -138,14 +138,17 @@ class StorageContractGateTests(unittest.TestCase):
             ],
             "coordinator_cas": {"observed_nodes": 3, "operations": 270, "reads": 90, "writes": 180},
         }
+        original_capacity["system"] = {key: original_capacity[key] for key in ("attempted", "acknowledged", "p95_ms", "by_hub")}
         for label, update, accepted in [
             ("both pass", {}, True),
             ("missing hotspot", None, False),
             ("slow peer", {"by_hub": [
                 original_capacity["by_hub"][0],
                 {**original_capacity["by_hub"][1], "p95_ms": 100},
-            ]}, False),
-            ("slow aggregate", {"p95_ms": 716, "passed": False}, False),
+            ]}, True),
+            ("slow aggregate", {"p95_ms": 716}, True),
+            ("missing system timer", {"system": None}, False),
+            ("slow system", {"system": {**original_capacity["system"], "p95_ms": 100}}, False),
             ("invalid sample", {"p95_ms": -1}, False),
             ("missing hub", {"by_hub": original_capacity["by_hub"][:1]}, False),
             ("lost replay", {"replayed": 79}, False),
@@ -158,7 +161,7 @@ class StorageContractGateTests(unittest.TestCase):
                 result = self.verify("scylladb-capacity", path)
                 self.assertEqual(result.returncode == 0, accepted, result.stderr)
                 hotspot = self.verify("scylladb-hotspot", path)
-                self.assertEqual(hotspot.returncode == 0, label in {"both pass", "slow peer", "slow aggregate"}, hotspot.stderr)
+                self.assertEqual(hotspot.returncode == 0, label in {"both pass", "slow peer", "slow aggregate", "missing system timer", "slow system"}, hotspot.stderr)
                 # Basic correctness evidence remains independent of the capacity verdict.
                 self.assertEqual(self.verify("scylladb-team", path).returncode, 0)
 

@@ -48,13 +48,16 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
       (.command == "claim" or .command == "heartbeat" or .command == "snapshot" or .command == "handoff") and
       (.duration_ms | duration))) and
     ([$samples[].duration_ms] | sample_p95) == $writes.system.p95_ms and
+    all("claim", "heartbeat", "snapshot", "handoff"; . as $cmd |
+      ([$samples[] | select(.command == $cmd) | .duration_ms] | sample_p95) == $writes.system.commands[$cmd].p95_ms) and
     all(range(0; 2); . as $hub |
       [$samples[] | select(.instance == $hub)] as $rows |
       ($rows | length) == 640 and
       ([$rows[].duration_ms] | sample_p95) == $writes.system.by_instance[$hub].p95_ms and
       all("claim", "heartbeat", "snapshot", "handoff"; . as $cmd |
         [$rows[] | select(.command == $cmd) | .duration_ms] as $durations |
-        ($durations | length) == 160));
+        ($durations | length) == 160 and
+        ($durations | sample_p95) == $writes.system.by_instance[$hub].commands[$cmd].p95_ms));
   def board_evidence:
     .paging_verified == true and .full_search_verified == true and
     (.first_render_done_cards | type == "number" and floor == . and . >= 1 and . <= 24) and

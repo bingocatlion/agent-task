@@ -343,7 +343,7 @@ class PostgresCapacityGateTests(unittest.TestCase):
         def writes(total, latency):
             return {
                 "attempted": total, "passed": total, "p95_ms": latency,
-                "commands": {key: {"attempted": total // 4, "passed": total // 4}
+                "commands": {key: {"attempted": total // 4, "passed": total // 4, "p95_ms": latency}
                              for key in ("claim", "heartbeat", "snapshot", "handoff")},
             }
 
@@ -405,6 +405,8 @@ class PostgresCapacityGateTests(unittest.TestCase):
             (("writes", "system"), None, "Complete service-side write samples"),
             (("writes", "service_samples", 0, "instance"), 2, "Raw service-side samples"),
             (("writes", "service_samples", 0, "command"), "heartbeat", "Raw service-side samples"),
+            (("writes", "system", "commands", "claim", "p95_ms"), 74, "Raw service-side samples"),
+            (("writes", "system", "by_instance", 1, "commands", "handoff", "p95_ms"), 74, "Raw service-side samples"),
             (("writes", "by_instance", 1, "commands", "claim", "passed"), 159, "all successful writes"),
             (("write_effects", "project_events", "snapshot_saved"), 319, "all committed task events"),
             (("peer_board",), None, "Both Hub boards"),

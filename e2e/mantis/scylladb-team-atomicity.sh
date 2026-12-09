@@ -32,6 +32,21 @@ case "$mode" in
       native_pattern='^TestLiveScyllaTenantReconcilesCutoverProtectionReplies$'
     fi
     ;;
+  --compare-writers)
+    if [[ $# != 2 || ! -d "$2" ]]; then
+      printf 'Usage: %s --compare-writers REPORT_DIRECTORY\n' "$0" >&2
+      exit 2
+    fi
+    command -v jq >/dev/null
+    report_dir=$(cd "$2" && pwd -P)
+    compare_order=(dual-a single-a single-b dual-b)
+    for trial in "${compare_order[@]}"; do
+      if [[ -e "$report_dir/$trial.json" || -L "$report_dir/$trial.json" ]]; then
+        printf 'Report already exists: %s\n' "$report_dir/$trial.json" >&2
+        exit 2
+      fi
+    done
+    ;;
   --compare-hotspot|--compare-native-hotspot)
     if [[ $# != 3 || ! -f "$2" || ! -x "$2" || ! -d "$3" ]]; then
       printf 'Usage: %s %s LINUX_BASELINE_BINARY REPORT_DIRECTORY\n' "$0" "$mode" >&2
@@ -59,7 +74,7 @@ case "$mode" in
     test -f "$web_dir/index.html"
     : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
     ;;
-  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--cutover-receipts|--protection-receipts|--browser-board|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--cutover-receipts|--protection-receipts|--browser-board|--compare-writers REPORT_DIRECTORY|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY]\n' "$0" >&2; exit 2 ;;
 esac
 node_shards=${MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS:-1}
 node_memory_mib=${MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB:-1280}
@@ -211,6 +226,28 @@ if [[ "$mode" == --notification-relay ]]; then
     node:22-bookworm-slim /fixture/notification-relay.test \
     -test.v -test.timeout=3m -test.run '^TestHubNotificationRelay_ScyllaDBTeam$'
   exit
+fi
+
+if [[ "$mode" == --compare-writers ]]; then
+  sequence=0
+  for trial in "${compare_order[@]}"; do
+    sequence=$((sequence + 1))
+    report="$report_dir/$trial.json"
+    single_writer=0
+    if [[ "$trial" == single-* ]]; then single_writer=1; fi
+    result=0
+    MANTIS_SCYLLADB_HTTP_SINGLE_WRITER="$single_writer" run_storage_contract \
+      "$work/mantis-hub" "mantis_test_team_$(( $$ * 10 + sequence ))" "$report" 1 || result=$?
+    if ((result > 1)); then exit "$result"; fi
+    bash "$root/scripts/verify-mantis-storage-contract.sh" scylladb-team "$report"
+    jq -e --argjson single "$single_writer" '
+      .write_capacity | .attempted == 80 and .acknowledged == 80 and .committed == 80 and .replayed == 80 and
+      .faults == {} and .coordinator_cas.observed_nodes == 3 and (.service_samples | length == 80) and
+      ((.diagnostic_single_writer // false) == ($single == 1)) and
+      ([.system.by_hub[].attempted] == (if $single == 1 then [80] else [40, 40] end))
+    ' "$report" >/dev/null
+  done
+  exit 0
 fi
 
 if [[ "$mode" == --compare-hotspot ]]; then

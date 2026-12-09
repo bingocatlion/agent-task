@@ -61,7 +61,7 @@ export async function startDockerCapacityPeer({ container, binary, web, dsn, dir
   assert.ok(tlsDir?.startsWith('/'), 'Use the isolated peer certificate');
   await docker('exec', container, 'mkdir', '-m', '700', '-p', dir + '/web');
   await Promise.all([
-    docker('cp', resolve(binary), container + ':' + dir + '/mantis-hub'),
+    docker('cp', '-L', resolve(binary), container + ':' + dir + '/mantis-hub'),
     docker('cp', source.searchParams.get('sslrootcert'), container + ':' + dir + '/server.crt'),
     docker('cp', resolve(web) + '/.', container + ':' + dir + '/web'),
     docker('cp', join(tlsDir, 'hub.crt'), container + ':' + dir + '/hub.crt'),

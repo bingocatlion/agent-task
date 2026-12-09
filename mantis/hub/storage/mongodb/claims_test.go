@@ -381,3 +381,22 @@ func assertClaimFault(t *testing.T, err error, code string) {
 		t.Fatalf("wanted %s, got %v", code, err)
 	}
 }
+
+func TestClaimReadsMultiplePrerequisitesInOneQuery(t *testing.T) {
+	task := claimFixtureRow("dependent", "todo")
+	first := claimFixtureRow("first", "done")
+	second := claimFixtureRow("second", "review")
+	edge := func(id taskID) bson.D {
+		return bson.D{{Key: "_id", Value: dependencyID{TaskRef: task.ID, Prerequisite: id.Task}}}
+	}
+	store, commands := mockTaskStore(t, findTasksReply(dependencyCollection, edge(first.ID), edge(second.ID)),
+		findTasksReply(taskCollection, second, first))
+	ready, err := store.claimDependenciesReady(t.Context(), projectState{ID: task.ID.Scope, UnblockOn: "review"}, task.ID)
+	if err != nil || !ready || len(*commands) != 2 {
+		t.Fatalf("expected both prerequisites in two reads, ready=%t, commands=%d: %v", ready, len(*commands), err)
+	}
+	ids, err := (*commands)[1].Command.Lookup("filter", "_id", "$in").Array().Values()
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("expected both scoped prerequisite IDs in one query: %v", err)
+	}
+}

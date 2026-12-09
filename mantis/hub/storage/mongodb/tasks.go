@@ -286,6 +286,9 @@ func (s *Store) loadPrerequisites(ctx context.Context, key projectID, drafts []s
 		return nil, err
 	}
 	for _, row := range rows {
+		if row.ID.Scope != key || !requested[row.ID.Task] || row.Value.ID != row.ID.Task || row.Value.Project != key.Project {
+			return nil, errors.New("MongoDB task record has invalid coordinates")
+		}
 		result[row.ID.Task] = row.Value
 	}
 	if len(result) != len(requested) {

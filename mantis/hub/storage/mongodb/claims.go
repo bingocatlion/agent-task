@@ -230,27 +230,30 @@ func (s *Store) claimDependenciesReady(ctx context.Context, project projectState
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = cursor.Close(ctx) }()
-	for cursor.Next(ctx) {
-		var edge struct {
-			ID dependencyID `bson:"_id"`
-		}
-		if err := cursor.Decode(&edge); err != nil {
-			return false, err
-		}
-		task, err := s.readClaimTask(ctx, project.ID, edge.ID.Prerequisite)
-		var domain *storage.TaskClaimError
-		if errors.As(err, &domain) && domain.Code == "NOT_FOUND" {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if task.Value.Status != "done" && (project.UnblockOn != "review" || task.Value.Status != "review") {
+	var edges []struct {
+		ID dependencyID `bson:"_id"`
+	}
+	if err := cursor.All(ctx, &edges); err != nil || len(edges) == 0 {
+		return err == nil, err
+	}
+	ids := make([]string, 0, len(edges))
+	for _, edge := range edges {
+		ids = append(ids, edge.ID.Prerequisite)
+	}
+	prerequisites, err := s.loadPrerequisites(ctx, project.ID, []storage.RuntimeTaskDraft{{DependsOn: ids}})
+	var domain *storage.TaskClaimError
+	if errors.As(err, &domain) && domain.Code == "NOT_FOUND" {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, task := range prerequisites {
+		if task.Status != "done" && (project.UnblockOn != "review" || task.Status != "review") {
 			return false, nil
 		}
 	}
-	return cursor.Err() == nil, cursor.Err()
+	return true, nil
 }
 
 // issueLease allocates a new lease and advances the event cursor inside the project transaction.

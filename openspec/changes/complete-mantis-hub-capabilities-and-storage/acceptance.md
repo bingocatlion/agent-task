@@ -11092,3 +11092,11 @@ Ubuntu ECS 的三成员 TLS/RF3 使用 ScyllaDB 2025.1.17，每成员 2 分片�
 | B | 1,429 → 861 | 827 → 513 | 1,130 → 876 | 74.40 → 54.53 ms |
 
 两轮节点插入尝试分别下降 38.3% 和 39.7%。发布版的两个水位为 `2026-12-09T22:57:03.701Z` 和 `2026-12-09T22:57:23.112Z`。原生对照日志 SHA-256 为 `04fbcd8a8f401a5c8a6569883ce1f29c5a48f4fc09ba3cc4d0322de1c45f0578`。另下载并按源提交与运行 ID 复核 `2d8b4c32` 的四库六份 GitHub Actions 报告，共 42 项通过、0 失败、0 跳过。 [托管存储报告](https://github.com/bingocatlion/agent-task/actions/runs/48424115419)
+
+### Hub 通知中继的网关错误对账
+
+2026-12-10（北京时间）。回归先证明原 CLI 收到网关 HTTP 502 或 504 时未查询已提交回执。修复后，HTTP 5xx 和无法解码的响应均按原来源、项目、游标和目标只读对账。投递 ID 与事件类型均匹配后才推进水位。回执缺失保留原水位，403 权限拒绝与 409 输入冲突直接返回。CLI 定向竞态复验通过。
+
+Ubuntu ECS 上用 SQLite、PostgreSQL 16.16 TLS、强制切主后的 MongoDB 8.0.32 三成员 TLS，以及 ScyllaDB 2025.1.17 三成员三机架 TLS/RF3 的真实 Hub 复验。执行平台 HTTP 将首笔已提交的入队响应替换为非 JSON 的 HTTP 502。四组各只发出一次 POST 和一次 GET 即恢复原回执。后续复验错误事件类型、`COMMIT_UNKNOWN`、连接关闭与归档后重放。每组执行平台 SQLite 队列均只保留一条投递，受控钉钉通道只调用一次。真实企业会话送达继续验收。
+
+日志 SHA-256：CLI 竞态 `92e8eeaaaa2dab6d278c9d7fa0a70cad53e02b1e61d1130840df1ad80e031fe1`，SQLite 与 PostgreSQL `a5120693fc06f76b43d5b32d21934eaf91f0e7e8f6b3bea63cc1634360c69b81`，MongoDB `f2f2ac7454107dd7230dd1cd33b2ca64f6276c659a078bc416ebf8e73717472c`，ScyllaDB `d169057567a78eae305fb24b03a81e12df8ff429fa9620c8b35e414b1e6e9f33`。

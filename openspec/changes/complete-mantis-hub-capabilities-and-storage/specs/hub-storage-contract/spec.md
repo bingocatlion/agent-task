@@ -218,7 +218,7 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 
 #### Scenario: Recover a project notification enqueue after the response is lost
 
-- **WHEN** the execution platform commits a Hub event notification and the relay loses or cannot decode the HTTP response
+- **WHEN** the execution platform commits a Hub event notification and the relay loses the HTTP response, cannot decode it, or receives an HTTP server error in its place
 - **THEN** the relay looks up the original delivery using the same source, project, cursor and destination
 - **AND** the relay advances its checkpoint only after confirming the original delivery ID and event type
 - **AND** a missing or mismatched receipt leaves the checkpoint available for a safe retry

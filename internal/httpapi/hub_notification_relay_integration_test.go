@@ -338,15 +338,11 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 		}
 		handler.ServeHTTP(capture, r)
 		if submitted == 1 && capture.Code == http.StatusOK {
-			// Trigger a transport failure only after the real queue committed.
+			// Replace the upstream reply only after the real queue committed.
 			close(firstCommitted)
 			<-releaseFirstReceipt
-			conn, _, err := w.(http.Hijacker).Hijack()
-			if err == nil {
-				_ = conn.Close()
-				return
-			}
-			t.Error(err)
+			http.Error(w, "upstream response lost", http.StatusBadGateway)
+			return
 		}
 		if submitted == 2 && capture.Code == http.StatusOK {
 			var receipt map[string]any
@@ -366,6 +362,15 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = json.NewEncoder(w).Encode(map[string]string{"code": "COMMIT_UNKNOWN"})
 			return
+		}
+		if submitted == 4 && capture.Code == http.StatusOK {
+			// Lose a later read of the same committed reply at the transport layer.
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+				return
+			}
+			t.Error(err)
 		}
 		for key, values := range capture.Header() {
 			w.Header()[key] = values
@@ -392,7 +397,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	output, competingErr := exec.CommandContext(ctx, binary, relay...).CombinedOutput()
 	unblock()
 	if err := <-first; err != nil {
-		t.Fatalf("the relay could not recover the receipt over HTTP after the connection closed: %v", err)
+		t.Fatalf("the relay could not recover the original receipt after HTTP 502: %v", err)
 	}
 	if competingErr == nil || !bytes.Contains(output, []byte("notification checkpoint is in use by another relay")) {
 		t.Fatalf("another relay process was not rejected before posting: %v (%s)", competingErr, output)
@@ -400,6 +405,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	if requests.Load() != 1 || recoveryReads.Load() != 1 {
 		t.Fatalf("expected one POST and one read-only lookup, got %d POST and %d GET", requests.Load(), recoveryReads.Load())
 	}
+	t.Log("Platform commit followed by HTTP 502 recovered with one POST and one read-only receipt lookup")
 	if driver == "scylladb" || driver == "mongodb" {
 		closeHub()
 		restartedURL, _ := startHub()
@@ -427,10 +433,19 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	if err := runCLI(relay...); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := runCLI(relay...); err != nil {
+		t.Fatalf("the relay could not recover the receipt after the connection closed: %v", err)
+	}
+	if err := runCLI(relay...); err != nil {
+		t.Fatal(err)
+	}
 
 	// then
-	if requests.Load() != 3 || recoveryReads.Load() != 2 {
-		t.Fatalf("expected two read-only reconciliations and no request after checkpoint, got %d posts and %d gets", requests.Load(), recoveryReads.Load())
+	if requests.Load() != 4 || recoveryReads.Load() != 3 {
+		t.Fatalf("expected three read-only reconciliations and no request after checkpoint, got %d posts and %d gets", requests.Load(), recoveryReads.Load())
 	}
 	var sentText string
 	channel := &stubPushChannel{stubChannel: stubChannel{botinteraction.ChannelDingTalk},
@@ -507,7 +522,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 		archived.SentAt == nil || !archived.SentAt.Equal(*sent.SentAt) || archived.ReceiptSource != sent.ReceiptSource {
 		t.Fatalf("retention did not preserve a redacted delivery receipt: %+v", archived)
 	}
-	if processed, err := service.ProcessOne(ctx); processed || err != nil || requests.Load() != 3 {
+	if processed, err := service.ProcessOne(ctx); processed || err != nil || requests.Load() != 4 {
 		t.Fatalf("read-only audit created outbound work: processed=%t, posts=%d, err=%v", processed, requests.Load(), err)
 	}
 	t.Setenv("MANTIS_TOKEN", ownerToken)
@@ -517,7 +532,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	if err := runCLI(relay...); err != nil {
 		t.Fatal(err)
 	}
-	if processed, err := service.ProcessOne(ctx); processed || err != nil || requests.Load() != 4 {
+	if processed, err := service.ProcessOne(ctx); processed || err != nil || requests.Load() != 5 {
 		t.Fatalf("replay after restoring the initial cursor created outbound work: processed=%t, posts=%d, err=%v", processed, requests.Load(), err)
 	}
 	if replay := readReceipt(); !replay.Archived || replay.ID != archived.ID || replay.Status != archived.Status {

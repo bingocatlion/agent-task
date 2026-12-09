@@ -382,6 +382,7 @@
   - SQLite 与 PostgreSQL TLS Hub 已复验按原事件游标只读查询平台投递。入队应答丢失后仍只有一条投递，受控钉钉通道只调用一次。归档后原状态仍可查。真实企业会话送达继续验收。见 [Hub 通知事件游标与投递回执](acceptance.md#hub-通知事件游标与投递回执)。
   - SQLite、PostgreSQL TLS 与 ScyllaDB 三节点 TLS/RF3 通过真实 HTTP 断连复验。CLI 一次 POST 后只读核对原回执，同一水位保留单条投递。真实企业会话送达继续验收。见 [通知传输断连对账](acceptance.md#hub-通知中继的传输断连对账)。
   - MongoDB 三成员 TLS 强制切主后的真实 Hub 通知中继通过同一断连合同。入队后只读恢复原回执，受控钉钉通道只调用一次。见 [MongoDB 通知断连复验](acceptance.md#mongodb-切主后的通知传输断连复验)。
+  - 平台入队后遇到 HTTP 5xx 时，中继按原游标和目标只读核对投递 ID 与事件类型。回执缺失时保留水位，权限和输入冲突照常返回。见 [网关错误与通知回执对账](acceptance.md#hub-通知中继的网关错误对账)。
   - 通知中继收到 `COMMIT_UNKNOWN` 时，按原游标只读核对投递 ID 和事件类型，核对通过后推进水位。回执缺失、错投递和错事件类型都保留原水位。见 [通知中继未知提交只读对账](acceptance.md#hub-通知中继未知提交只读对账)。
   - 通知中继复验 HTTP 200 错回执后保留水位、重新取回同一投递、坏页零入队，真实 SQLite 与 PostgreSQL TLS 联调纳入 GitHub Actions 平台门禁。见 [Hub 通知回执坐标与事件页复验](acceptance.md#hub-通知回执坐标与事件页复验)。
   - PostgreSQL TLS Hub 与 MySQL 8.4.13 执行平台跨实例复验入队、错回执、工作进程接手、原消息回执与归档。MySQL 夹具加入托管通知门禁，线上企业会话送达继续验收。见 [MySQL 执行平台通知接力](acceptance.md#mysql-执行平台通知接力)。

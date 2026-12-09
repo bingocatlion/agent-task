@@ -168,6 +168,10 @@ func TestNotificationRelay_ReplaysCommittedReview_WhenFirstReceiptIsLost(t *test
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
 		var event map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&event); err != nil {
 			t.Error(err)
@@ -295,8 +299,12 @@ func TestNotificationRelay_ReconcilesUnknownCommitBeforeAdvancing(t *testing.T) 
 			200, id, "hub_review_requested", event.Cursor},
 		{"different event type in successful response", 200,
 			fmt.Sprintf(`{"id":%q,"status":"pending","eventType":"hub_lease_expired"}`, id), 0, "", "", after},
-		{"server unavailable", 503, `{}`, 0, "", "", after},
+		{"gateway replaced the response", 502, "Bad Gateway", 200, id, "hub_review_requested", event.Cursor},
+		{"gateway timed out", 504, "Gateway Timeout", 200, id, "hub_review_requested", event.Cursor},
+		{"server unavailable", 503, `{}`, 404, "", "", after},
+		{"gateway without a receipt", 502, "Bad Gateway", 404, "", "", after},
 		{"forbidden", 403, `{}`, 0, "", "", after},
+		{"input conflict", 409, `{"code":"hub_event_conflict"}`, 0, "", "", after},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			var posts, lookups atomic.Int32

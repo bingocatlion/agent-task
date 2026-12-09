@@ -231,12 +231,11 @@ func relayHubNotification(ctx context.Context, platform apiClient, binding hubNo
 			return ctxErr
 		}
 		var response *loopForgeHTTPError
-		if errors.As(err, &response) &&
-			(response.status != http.StatusServiceUnavailable || response.code != "COMMIT_UNKNOWN") {
+		if errors.As(err, &response) && response.status/100 != 5 {
 			return err
 		}
-		// A transport or decode failure can hide a committed delivery. Check
-		// the original coordinates without submitting the event again.
+		// A gateway can replace an upstream response after the queue commits.
+		// Check the original coordinates without submitting the event again.
 		receipt = hubNoticeReceipt{}
 		if lookupErr := callLoopForge(ctx, platform, http.MethodGet, binding.receiptPath(event.Cursor), nil, http.StatusOK, &receipt); lookupErr != nil {
 			return fmt.Errorf("submission could not be confirmed: %w", errors.Join(err, lookupErr))

@@ -606,6 +606,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - 续租分段真库复验发现，租约写入成功时，随附的规则查询仍可能因 `40001` 耗尽重试。无注入的续租规则查询 318/320 返回错误。项目游标更新已在定向用例中复现该冲突。见 [续租规则序列化诊断](acceptance.md#postgresql-续租规则序列化诊断)。
   - 续租后的规则读取将开启事务与授权合批。ECS 两组数据库链路延迟对照中，整体 p95 为 120.5 → 108.1 ms 和 120.2 → 109.1 ms。无注入的 Docker 网桥候选通过。见 [续租规则事务启动合批](acceptance.md#postgresql-续租规则事务启动合批)。
   - Ubuntu ECS 双 Hub 网桥基线两轮通过。仅为 Hub B 到 PostgreSQL 的流量注入 4 ms 后，Hub B 的续租 p95 从约 48 ms 升到约 133 ms。四轮功能完整。见 [数据库链路延迟对照](acceptance.md#postgresql-docker-数据库链路延迟对照)。
   - Ubuntu Docker 网桥直连 TLS 容量模拟通过，两个 Hub 的服务端 p95 为 87.4 / 89.0 ms。独立验证器核对完整写入、事件、双看板与网络命名空间。物理双机验收继续开放。见 [Docker 网桥直连容量模拟](acceptance.md#postgresql-docker-网桥直连容量模拟)。

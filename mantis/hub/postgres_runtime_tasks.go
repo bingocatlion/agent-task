@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
@@ -90,6 +91,21 @@ func (s *PostgresRuntime) heartbeat(ctx context.Context, actor Actor, in heartbe
 	}
 	command := storage.TaskHeartbeat{ActiveTaskLease: s.activeLease(actor, in.LeaseInput),
 		Machine: in.Machine, Model: in.Model, Progress: in.Progress}
+	timing := storage.PostgresHeartbeatTimingFrom(ctx)
+	var leaseStarted time.Time
+	if timing != nil {
+		leaseStarted = time.Now()
+	}
+	finish := func(detail TaskDetail) heartbeatRuleResult {
+		if timing != nil {
+			timing.Lease = time.Since(leaseStarted)
+		}
+		notice := readTaskRuleNotice(ctx, actor, detail.Task, in.taskRuleBaseline, s.rules)
+		if timing != nil {
+			timing.Rules = time.Since(leaseStarted) - timing.Lease
+		}
+		return heartbeatRuleResult{TaskDetail: detail, taskRuleNotice: notice}
+	}
 	if in.RequestID != "" {
 		payload, err := json.Marshal(in.HeartbeatInput)
 		if err != nil {
@@ -103,7 +119,7 @@ func (s *PostgresRuntime) heartbeat(ctx context.Context, actor Actor, in heartbe
 			return heartbeatRuleResult{}, err
 		}
 		detail = filterTaskOutcome(ctx, actor, detail)
-		return heartbeatRuleResult{TaskDetail: detail, taskRuleNotice: readTaskRuleNotice(ctx, actor, detail.Task, in.taskRuleBaseline, s.rules)}, nil
+		return finish(detail), nil
 	}
 	if backend, ok := s.schema.(storage.RuntimeHeartbeatDetail); ok && canReadCredentialTask(ctx, actor, in.Project, in.TaskID) {
 		row, err := backend.HeartbeatTaskDetail(ctx, command)
@@ -111,14 +127,14 @@ func (s *PostgresRuntime) heartbeat(ctx context.Context, actor Actor, in heartbe
 			return heartbeatRuleResult{}, err
 		}
 		detail := filterTaskCredential(actor, runtimeTaskDetail(row))
-		return heartbeatRuleResult{TaskDetail: detail, taskRuleNotice: readTaskRuleNotice(ctx, actor, detail.Task, in.taskRuleBaseline, s.rules)}, nil
+		return finish(detail), nil
 	}
 	lease, err := s.schema.TaskLeases().Heartbeat(ctx, command)
 	claim, err := s.issuedClaim(ctx, actor, in.Project, lease, err)
 	if err != nil {
 		return heartbeatRuleResult{}, err
 	}
-	return heartbeatRuleResult{TaskDetail: claim.TaskDetail, taskRuleNotice: readTaskRuleNotice(ctx, actor, claim.Task, in.taskRuleBaseline, s.rules)}, nil
+	return finish(claim.TaskDetail), nil
 }
 
 func (s *PostgresRuntime) saveSnapshot(ctx context.Context, actor Actor, in SnapshotInput) (TaskDetail, error) {

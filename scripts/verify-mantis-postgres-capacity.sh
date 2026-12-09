@@ -61,6 +61,21 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
         [$rows[] | select(.command == $cmd) | .duration_ms] as $durations |
         ($durations | length) == 160 and
         ($durations | sample_p95) == $writes.system.by_instance[$hub].commands[$cmd].p95_ms));
+  def postgres_heartbeat_samples:
+    [.writes.service_samples[] | select(has("postgres_heartbeat"))] as $samples |
+    ($samples | length) == 320 and
+    all(range(0; 2); . as $hub | [$samples[] | select(.instance == $hub)] | length == 160) and
+    all($samples[]; .duration_ms as $total | .command == "heartbeat" and
+      (.postgres_heartbeat |
+        all(.auth_ms, .lease_ms, .rules_ms, .lease_lock_ms;
+          type == "number" and isfinite and . >= 0) and
+        (.rule_serialization_conflicts | type == "number" and . == floor and . >= 0) and
+        (.rules_error | type == "string") and
+        has("rules_lock_ms") and
+        .auth_ms + .lease_ms + .rules_ms <= $total + 0.003 and
+        .lease_lock_ms <= .lease_ms + 0.002 and
+        (if .rules_lock_ms == null then .rules_error != ""
+         else (.rules_lock_ms | type == "number" and isfinite and . >= 0) and .rules_lock_ms <= .rules_ms + 0.002 end)));
   def board_evidence:
     .paging_verified == true and .full_search_verified == true and
     (.first_render_done_cards | type == "number" and floor == . and . >= 1 and . <= 24) and
@@ -137,6 +152,9 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     if has("diagnostic_postgres_peer_delay") then
       require($postgres_docker and $functional_only and docker_peer_delay;
         "PostgreSQL peer delay is a Docker diagnostic and cannot satisfy the capacity gate")
+    else empty end,
+    if any(.writes.service_samples[]?; has("postgres_heartbeat")) then
+      require($engine == "postgres" and postgres_heartbeat_samples; "PostgreSQL heartbeat phase measurements must match both Hub sample sets")
     else empty end,
     if $functional_only and (has("diagnostic_postgres_peer_delay") | not) then empty else
       require(.writes.system | write_counts(1280) and (.by_instance | type == "array" and length == 2 and all(.[]; write_counts(640)));

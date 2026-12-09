@@ -20,6 +20,8 @@ assert.ok(binary && web && reportPath, 'Usage: hub-capacity.mjs [--scylla-board 
 const dsn = process.env.MANTIS_CAPACITY_POSTGRES_DSN;
 const sampleWaits = process.env.MANTIS_CAPACITY_SAMPLE_POSTGRES_WAITS === '1';
 if (sampleWaits) assert.ok(dsn, 'PostgreSQL wait sampling requires the PostgreSQL capacity fixture');
+const sampleHeartbeat = process.env.MANTIS_CAPACITY_POSTGRES_HEARTBEAT_TIMING === '1';
+if (sampleHeartbeat) assert.ok(dsn, 'PostgreSQL heartbeat sampling requires the PostgreSQL capacity fixture');
 const schemaMode = process.env.MANTIS_POSTGRES_SCHEMA_MODE || 'auto';
 const sshPeer = process.env.MANTIS_CAPACITY_SSH_PEER;
 const dockerPeer = process.env.MANTIS_CAPACITY_DOCKER_PEER;
@@ -75,7 +77,9 @@ async function start(instance) {
   const args = ['serve', '-driver', engine, '-listen', '127.0.0.1:0', '-print-address', '-web-dir', resolve(web)];
   if (!dsn) args.push('-db', join(directory, 'capacity.sqlite'));
   const child = spawn(resolve(binary), args, { env: { ...env, MANTIS_OWNER_TOKEN: owner, MANTIS_POSTGRES_DSN: dsn ?? '',
-    MANTIS_POSTGRES_SCHEMA_MODE: schemaMode, MANTIS_HUB_LEASE_WRITE_TIMING: "1", MANTIS_TENANT_ID: 'capacity-fixture', MANTIS_INSTANCE_ID: instance }, stdio: ['ignore', 'pipe', 'pipe'] });
+    MANTIS_POSTGRES_SCHEMA_MODE: schemaMode, MANTIS_HUB_LEASE_WRITE_TIMING: "1",
+    MANTIS_HUB_POSTGRES_HEARTBEAT_TIMING: sampleHeartbeat ? '1' : '0',
+    MANTIS_TENANT_ID: 'capacity-fixture', MANTIS_INSTANCE_ID: instance }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);
   const out = createInterface({ input: child.stdout });
   let diagnostic = '';
@@ -135,6 +139,24 @@ function latency(values) {
   return { p50_ms: pct(0.5), p95_ms: pct(0.95), max_ms: pct(1) };
 }
 
+function readHeartbeatTiming(headers, duration) {
+  const phases = ['auth', 'lease', 'rules', 'lease_lock', 'rules_lock'];
+  const timing = Object.fromEntries(phases.map(phase => {
+    const name = `pg_heartbeat_${phase};dur=`;
+    const field = headers.find(header => header.startsWith(name));
+    return [`${phase}_ms`, phase === 'rules_lock' && !field ? null : Number(field?.slice(name.length))];
+  }));
+  const conflicts = headers.find(header => header.startsWith('pg_heartbeat_rule_serialization;'))
+    ?.match(/^pg_heartbeat_rule_serialization;desc=(\d+)$/);
+  timing.rule_serialization_conflicts = Number(conflicts?.[1]);
+  assert.ok(Object.entries(timing).every(([phase, value]) => (phase === 'rules_lock_ms' && value === null) ||
+    (Number.isFinite(value) && value >= 0)) && Number.isSafeInteger(timing.rule_serialization_conflicts) &&
+    timing.auth_ms + timing.lease_ms + timing.rules_ms <= duration + 0.003 &&
+    timing.lease_lock_ms <= timing.lease_ms + 0.002 && (timing.rules_lock_ms === null || timing.rules_lock_ms <= timing.rules_ms + 0.002),
+  `Missing or invalid PostgreSQL heartbeat timing ${JSON.stringify({ duration, timing })}`);
+  return timing;
+}
+
 async function measureWrites(roots, tasks) {
   const ids = await Promise.all(Array.from({ length: activeAgents }, (_, agent) =>
     call(roots[agent % roots.length], '/agents', { project, name: 'Capacity Agent ' + agent, scope: 'write' })));
@@ -147,10 +169,11 @@ async function measureWrites(roots, tasks) {
     async function write(command, path, body) {
       const begin = performance.now();
       try {
-        let system, backoff, retries, retryPhaseSamples, batchTiming;
+        let system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming;
         const result = await call(root, path, body, agent.token, undefined, response => {
           const timings = response.headers.get('Server-Timing')?.split(/,\s*/) ?? [];
           system = Number(timings.find(value => value.startsWith('hub_system;dur='))?.split('=')[1]);
+          if (sampleHeartbeat && command === 'heartbeat') heartbeatTiming = readHeartbeatTiming(timings, system);
           if (mongoFixture) {
             const entry = timings.find(value => value.startsWith('mongo_backoff;'))?.match(/^mongo_backoff;dur=(\d+(?:\.\d+)?);desc=(\d+)$/);
             backoff = Number(entry?.[1]);
@@ -180,12 +203,17 @@ async function measureWrites(roots, tasks) {
             }
           }
         });
+        if (heartbeatTiming) {
+          heartbeatTiming.rules_error = result.rules_error?.code ?? '';
+          assert.ok(heartbeatTiming.rules_lock_ms !== null || heartbeatTiming.rules_error,
+            'Successful rule reads must include the database-clock interval');
+        }
         const elapsed = performance.now() - begin;
         assert.ok(Number.isFinite(system) && system > 0 && system <= elapsed + 0.001,
           'Missing or invalid Hub service latency sample');
         assert.ok(!mongoFixture || (Number.isFinite(backoff) && backoff >= 0 && backoff <= system + 0.001 &&
           Number.isSafeInteger(retries) && retries >= 0), 'Missing or invalid MongoDB backoff sample');
-        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, batchTiming, ok: true });
+        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, ok: true });
         return result;
       } catch (error) {
         measurements.push({ instance, command, elapsed: performance.now() - begin, ok: false, error: error.message.split('\n')[0] });
@@ -244,8 +272,9 @@ async function measureWrites(roots, tasks) {
         tail_mean_backoff_ms: mean(tail.map(row => row.backoff)) }];
     })));
   return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
-    ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system }) =>
-      ({ instance, command, duration_ms: system })) } : {}), ...(mongoBackoff ? { mongo_backoff: mongoBackoff } : {}),
+    ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system, heartbeatTiming }) =>
+      ({ instance, command, duration_ms: system, ...(heartbeatTiming ? { postgres_heartbeat: heartbeatTiming } : {}) })) } : {}),
+    ...(mongoBackoff ? { mongo_backoff: mongoBackoff } : {}),
     ...(mongoProjectBatch ? { mongo_project_batch: mongoProjectBatch } : {}),
     expected: activeAgents * iterations, elapsed_ms, failures: measurements.filter(item => !item.ok) };
 }
@@ -440,9 +469,9 @@ async function verifyHubCapacity() {
   const a = mongoFixture?.endpoints[0] ?? await start('capacity-a');
   if (sshPeer) {
     peerHub = await startCapacityPeer({ peer: sshPeer, controlPath: process.env.MANTIS_CAPACITY_SSH_CONTROL_PATH,
-      binary, web, dsn, directDSN, owner, digest, ownHostFingerprint: hostFingerprint, binarySHA });
+      binary, web, dsn, directDSN, owner, digest, ownHostFingerprint: hostFingerprint, binarySHA, sampleHeartbeat });
   } else if (dockerPeer) {
-    peerHub = await startDockerCapacityPeer({ container: dockerPeer, binary, web, dsn, directDSN, owner, binarySHA });
+    peerHub = await startDockerCapacityPeer({ container: dockerPeer, binary, web, dsn, directDSN, owner, binarySHA, sampleHeartbeat });
   }
   const b = mongoFixture?.endpoints[1] ?? peerHub?.url ?? await start('capacity-b');
   const identity = await call(a, '/storage/identity');

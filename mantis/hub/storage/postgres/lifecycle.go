@@ -61,6 +61,34 @@ func checkActiveLease(valid bool) error {
 }
 
 const projectRowWriteLockSQL = `SELECT id FROM mantis.projects WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`
+const taskHeartbeatWriteLockSQL = `SELECT id FROM mantis.tasks t WHERE ` + taskPointPredicate + ` FOR NO KEY UPDATE`
+
+const heartbeatLockClockSQL = `WITH heartbeat_lock_clock AS MATERIALIZED (SELECT clock_timestamp() AS started)`
+
+const timedHeartbeatTaskLockSQL = heartbeatLockClockSQL + `, locked AS MATERIALIZED (
+	SELECT t.id,c.started FROM mantis.tasks t CROSS JOIN heartbeat_lock_clock c WHERE ` + taskPointPredicate + ` FOR NO KEY UPDATE OF t
+) SELECT id,started,clock_timestamp() FROM locked`
+
+const timedHeartbeatProjectLockSQL = heartbeatLockClockSQL + `, locked AS MATERIALIZED (
+	SELECT p.id,c.started FROM mantis.projects p CROSS JOIN heartbeat_lock_clock c
+	WHERE p.tenant_id=$1 AND p.id=$2 FOR NO KEY UPDATE OF p
+) SELECT id,started,clock_timestamp() FROM locked`
+
+func queueTimedHeartbeatLock(batch *pgx.Batch, query string, timing *storage.PostgresHeartbeatTiming, missing error, args ...any) {
+	batch.Queue(query, args...).QueryRow(func(row pgx.Row) error {
+		var id string
+		var started, acquired time.Time
+		err := row.Scan(&id, &started, &acquired)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return missing
+		}
+		if err == nil {
+			timing.LeaseLock += max(acquired.Sub(started), 0)
+			timing.ObservedLease = true
+		}
+		return err
+	})
+}
 
 func queueProjectRowLock(batch *pgx.Batch, key storage.ProjectKey) {
 	batch.Queue(projectRowWriteLockSQL, key.Tenant, key.Project).
@@ -147,18 +175,27 @@ func renewHeartbeat(ctx context.Context, tx pgx.Tx, in storage.TaskHeartbeat, ag
 	query := renewHeartbeatSQL + readRenewedHeartbeatSQL
 	args := []any{in.Tenant, in.Project, in.TaskID, agent, credentialDigest(in.ClaimToken),
 		in.LeaseGeneration, expiry, storage.DefaultTaskLease.Milliseconds(), in.Machine, in.Model}
+	timing := storage.PostgresHeartbeatTimingFrom(ctx)
 	if progress == "" {
-		batch.Queue(`SELECT id FROM mantis.tasks t WHERE `+taskPointPredicate+` FOR NO KEY UPDATE`, in.Tenant, in.Project, in.TaskID).
-			QueryRow(func(row pgx.Row) error {
-				var task string
-				err := row.Scan(&task)
-				if errors.Is(err, pgx.ErrNoRows) {
-					return checkActiveLease(false)
-				}
-				return err
-			})
+		if timing != nil {
+			queueTimedHeartbeatLock(&batch, timedHeartbeatTaskLockSQL, timing, checkActiveLease(false), in.Tenant, in.Project, in.TaskID)
+		} else {
+			batch.Queue(taskHeartbeatWriteLockSQL, in.Tenant, in.Project, in.TaskID).
+				QueryRow(func(row pgx.Row) error {
+					var task string
+					err := row.Scan(&task)
+					if errors.Is(err, pgx.ErrNoRows) {
+						return checkActiveLease(false)
+					}
+					return err
+				})
+		}
 	} else {
-		queueProjectRowLock(&batch, in.ProjectKey)
+		if timing != nil {
+			queueTimedHeartbeatLock(&batch, timedHeartbeatProjectLockSQL, timing, claimFault("NOT_FOUND", "Project not found."), in.Tenant, in.Project)
+		} else {
+			queueProjectRowLock(&batch, in.ProjectKey)
+		}
 		query = renewHeartbeatSQL + appendHeartbeatProgressSQL + readRenewedHeartbeatSQL
 		args = append(args, progress, storage.TaskProgressInterval.Milliseconds())
 	}

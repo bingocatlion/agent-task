@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"mantis.local/mantis/hub/storage"
 )
 
@@ -226,6 +227,7 @@ func (s *Schema) ReadRuntimeRuleSet(ctx context.Context, tenant, token string, i
 
 func (s *Schema) ReadRuntimeRuleRendering(ctx context.Context, key storage.ProjectKey, token, repo, task, target string) (storage.RuntimeRuleRendering, error) {
 	var out storage.RuntimeRuleRendering
+	timing := storage.PostgresHeartbeatTimingFrom(ctx)
 	err := retryTaskTransaction(ctx, func() error {
 		// Establish the snapshot and check the actor in one round trip. Keep the
 		// project lock and its post-wait expiry check in the next batch.
@@ -250,6 +252,12 @@ func (s *Schema) ReadRuntimeRuleRendering(ctx context.Context, key storage.Proje
 			}
 			return view, taskCommitError(tx.Commit(ctx))
 		})
+		if timing != nil {
+			var fault *pgconn.PgError
+			if errors.As(err, &fault) && fault.Code == "40001" {
+				timing.RuleSerializationConflicts++
+			}
+		}
 		return err
 	})
 	return out, err
@@ -312,6 +320,11 @@ const runtimeRuleTaskContextSQL = `SELECT t.labels,COALESCE(p.repository_id,'')
 	FROM mantis.tasks t LEFT JOIN mantis.plan_sources p USING(tenant_id,project_id,change_key)
 	WHERE t.tenant_id=$1 AND t.project_id=$2 AND t.id=$3`
 
+const timedHeartbeatRulesLockSQL = heartbeatLockClockSQL + `, runtime_read_project AS MATERIALIZED (
+	SELECT p.event_cursor,c.started FROM mantis.projects p CROSS JOIN heartbeat_lock_clock c
+	WHERE p.tenant_id=$1 AND p.id=$2 FOR SHARE OF p
+) SELECT event_cursor,clock_timestamp(),started FROM runtime_read_project`
+
 func lockRuntimeRuleTaskContext(ctx context.Context, tx pgx.Tx, key storage.ProjectKey, expires time.Time, repo, task string) (string, []string, error) {
 	if task == "" {
 		_, _, err := lockRuntimeReadProject(ctx, tx, key, expires)
@@ -320,10 +333,22 @@ func lockRuntimeRuleTaskContext(ctx context.Context, tx pgx.Tx, key storage.Proj
 	// The project lock and its clock check still run before the task query.
 	// Batching them avoids holding the shared lock over a client round trip.
 	var batch pgx.Batch
-	batch.Queue(lockRuntimeReadProjectSQL, key.Tenant, key.Project).QueryRow(func(row pgx.Row) error {
-		_, _, err := scanLockedRuntimeReadProject(row, expires)
-		return err
-	})
+	if timing := storage.PostgresHeartbeatTimingFrom(ctx); timing != nil {
+		batch.Queue(timedHeartbeatRulesLockSQL, key.Tenant, key.Project).QueryRow(func(row pgx.Row) error {
+			var started time.Time
+			_, acquired, err := scanLockedRuntimeReadProject(row, expires, &started)
+			if err == nil {
+				timing.RulesLock += max(acquired.Sub(started), 0)
+				timing.ObservedRules = true
+			}
+			return err
+		})
+	} else {
+		batch.Queue(lockRuntimeReadProjectSQL, key.Tenant, key.Project).QueryRow(func(row pgx.Row) error {
+			_, _, err := scanLockedRuntimeReadProject(row, expires)
+			return err
+		})
+	}
 	var selectedRepo string
 	var labels []string
 	batch.Queue(runtimeRuleTaskContextSQL, key.Tenant, key.Project, task).QueryRow(func(row pgx.Row) error {

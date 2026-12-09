@@ -796,18 +796,26 @@ func TestPostgresTaskLeases_ResumeAndHandoffPreserveWorkAcrossPools(t *testing.T
 			t.Fatal(err)
 		}
 		pending := make(chan error, 1)
+		timing := &storage.PostgresHeartbeatTiming{}
+		timed := storage.WithPostgresHeartbeatTiming(ctx, timing)
 		go func() {
-			_, err := traced.Heartbeat(ctx, storage.TaskHeartbeat{ActiveTaskLease: storage.ActiveTaskLease{
+			_, err := traced.Heartbeat(timed, storage.TaskHeartbeat{ActiveTaskLease: storage.ActiveTaskLease{
 				TaskAccess: preUpgradeTask, LeaseGeneration: 3, ClaimToken: existingToken}, Machine: "stale-machine", Model: "stale-model"})
 			pending <- err
 		}()
-		waitForPostgresLock(t, ctx, a.pool, "SELECT id FROM mantis.tasks t WHERE%FOR NO KEY UPDATE")
+		waitForPostgresLock(t, ctx, a.pool, "WITH heartbeat_lock_clock%FOR NO KEY UPDATE OF t%")
+		if _, err := tx.Exec(ctx, "SELECT pg_sleep(0.06)"); err != nil {
+			t.Fatal(err)
+		}
 		if err := tx.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
 		var fault *storage.TaskClaimError
 		if err := <-pending; !errors.As(err, &fault) || fault.Code != "LEASE_LOST" {
 			t.Fatalf("plain heartbeat renewed a lease that expired while it waited: %v", err)
+		}
+		if !timing.ObservedLease || timing.LeaseLock < 55*time.Millisecond {
+			t.Fatalf("database clock did not capture the held task lock: %v", timing.LeaseLock)
 		}
 		var unchanged bool
 		if err := db.QueryRow(ctx, `SELECT t.lease_until=$1 AND p.last_heartbeat_at=$2 AND p.machine='heartbeat-fixture' AND p.model='fixture-model'

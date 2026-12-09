@@ -25,10 +25,12 @@ const APIPrefix = "/api/hub/" + hubAPIVersion
 type actorContext struct{}
 type taskCreationTimingContext struct{}
 type taskCreationTimingRequest struct {
-	started      time.Time
-	samples      <-chan scylladb.TaskCreationTiming
-	mongoBackoff map[storage.WriteConflictPhase]mongoWriteBackoff
-	mongoQueue   *mongoProjectQueueTiming
+	started                 time.Time
+	samples                 <-chan scylladb.TaskCreationTiming
+	mongoBackoff            map[storage.WriteConflictPhase]mongoWriteBackoff
+	mongoQueue              *mongoProjectQueueTiming
+	postgresHeartbeat       *storage.PostgresHeartbeatTiming
+	heartbeatAuthentication time.Duration
 }
 type mongoProjectQueueTiming struct {
 	gather, queued time.Duration
@@ -99,6 +101,7 @@ func (a *httpAPI) withActor(channel string, next http.Handler) http.Handler {
 func withHubActor(channel string, next http.Handler, authenticate func(context.Context, string) (Actor, error)) http.Handler {
 	measureMongoBackoff := os.Getenv("MANTIS_HUB_MONGO_BACKOFF_TIMING") == "1"
 	measureWrites := os.Getenv("MANTIS_HUB_LEASE_WRITE_TIMING") == "1"
+	measurePostgresHeartbeat := os.Getenv("MANTIS_HUB_POSTGRES_HEARTBEAT_TIMING") == "1"
 	measureAuth := os.Getenv("MANTIS_HUB_TASK_CREATE_AUTH_TIMING") == "1"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -119,6 +122,10 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 		}
 		authStarted := time.Now()
 		actor, err := authenticate(ctx, token)
+		var authElapsed time.Duration
+		if measureAuth || measurePostgresHeartbeat {
+			authElapsed = time.Since(authStarted)
+		}
 		if r.Context().Err() != nil {
 			return
 		}
@@ -127,7 +134,7 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 			return
 		}
 		if measureAuth && channel == accessREST && r.Method == http.MethodPost && r.URL.Path == APIPrefix+"/tasks/create-batch" {
-			w.Header().Set("Server-Timing", hubTiming("hub_auth", time.Since(authStarted)))
+			w.Header().Set("Server-Timing", hubTiming("hub_auth", authElapsed))
 			// The publication worker may report after the request is canceled.
 			samples := make(chan scylladb.TaskCreationTiming, 1)
 			ctx = scylladb.WithTaskCreationTiming(ctx, func(sample scylladb.TaskCreationTiming) {
@@ -139,6 +146,11 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 			switch r.URL.Path {
 			case APIPrefix + "/tasks/claim", APIPrefix + "/tasks/heartbeat", APIPrefix + "/tasks/snapshot", APIPrefix + "/tasks/handoff":
 				timing := taskCreationTimingRequest{started: start}
+				if measurePostgresHeartbeat && r.URL.Path == APIPrefix+"/tasks/heartbeat" {
+					timing.postgresHeartbeat = &storage.PostgresHeartbeatTiming{}
+					timing.heartbeatAuthentication = authElapsed
+					ctx = storage.WithPostgresHeartbeatTiming(ctx, timing.postgresHeartbeat)
+				}
 				if measureMongoBackoff {
 					timing.mongoBackoff = make(map[storage.WriteConflictPhase]mongoWriteBackoff)
 					timing.mongoQueue = &mongoProjectQueueTiming{}
@@ -379,6 +391,18 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 		}
 		if timing, ok := r.Context().Value(taskCreationTimingContext{}).(taskCreationTimingRequest); ok {
 			w.Header().Add("Server-Timing", hubTiming("hub_system", time.Since(timing.started)))
+			if heartbeat := timing.postgresHeartbeat; heartbeat != nil && heartbeat.Lease > 0 {
+				w.Header().Add("Server-Timing", hubTiming("pg_heartbeat_auth", timing.heartbeatAuthentication))
+				w.Header().Add("Server-Timing", hubTiming("pg_heartbeat_lease", heartbeat.Lease))
+				w.Header().Add("Server-Timing", hubTiming("pg_heartbeat_rules", heartbeat.Rules))
+				w.Header().Add("Server-Timing", "pg_heartbeat_rule_serialization;desc="+strconv.Itoa(heartbeat.RuleSerializationConflicts))
+				if heartbeat.ObservedLease {
+					w.Header().Add("Server-Timing", hubTiming("pg_heartbeat_lease_lock", heartbeat.LeaseLock))
+				}
+				if heartbeat.ObservedRules {
+					w.Header().Add("Server-Timing", hubTiming("pg_heartbeat_rules_lock", heartbeat.RulesLock))
+				}
+			}
 			if queue := timing.mongoQueue; queue != nil && queue.width > 0 {
 				w.Header().Add("Server-Timing", hubTiming("mongo_batch_gather", queue.gather)+";desc="+strconv.Itoa(queue.width))
 				w.Header().Add("Server-Timing", hubTiming("mongo_batch_queue", queue.queued))

@@ -467,6 +467,27 @@ class PostgresCapacityGateTests(unittest.TestCase):
         result = self.verify(report)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_postgres_heartbeat_intervals_require_both_hubs_and_fit_the_phases(self):
+        report = self.capacity_report()
+        heartbeats = [sample for sample in report["writes"]["service_samples"] if sample["command"] == "heartbeat"]
+        for sample in heartbeats:
+            sample["postgres_heartbeat"] = {
+                "auth_ms": 3, "lease_ms": 22, "rules_ms": 30, "lease_lock_ms": 1, "rules_lock_ms": 5,
+                "rule_serialization_conflicts": 0, "rules_error": "",
+            }
+        valid = self.verify(report)
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        first = heartbeats[0]
+        first["postgres_heartbeat"]["lease_lock_ms"] = 30
+        invalid = self.verify(report)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("heartbeat phase measurements", invalid.stderr)
+        first["postgres_heartbeat"].update(lease_lock_ms=1, rules_lock_ms=None, rules_error="INTERNAL", rule_serialization_conflicts=3)
+        partial = self.verify(report)
+        self.assertEqual(partial.returncode, 0, partial.stderr)
+        del first["postgres_heartbeat"]
+        self.assertNotEqual(self.verify(report).returncode, 0)
+
     def test_docker_database_delay_requires_real_samples_and_is_diagnostic_only(self):
         report = self.capacity_report()
         del report["nodes"]

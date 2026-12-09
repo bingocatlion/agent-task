@@ -209,6 +209,61 @@ func verifyRuntimeRevocationFence(t *testing.T, ctx context.Context, db *pgx.Con
 			return view
 		}
 		assertRender(4)
+		t.Run("heartbeat context measures the shared project lock on the database clock", func(t *testing.T) {
+			writer, err := db.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = writer.Rollback(context.Background()) }()
+			if _, _, err := lockTaskProject(ctx, writer, key); err != nil {
+				t.Fatal(err)
+			}
+			timing := &storage.PostgresHeartbeatTiming{}
+			pending := make(chan error, 1)
+			go func() {
+				timed := storage.WithPostgresHeartbeatTiming(ctx, timing)
+				_, err := traced.ReadRuntimeRuleRendering(timed, key, bearer, "", "revocation-race-task", "codex")
+				pending <- err
+			}()
+			waitForPostgresLock(t, ctx, a.pool, "WITH heartbeat_lock_clock%runtime_read_project%FOR SHARE OF p%")
+			if _, err := writer.Exec(ctx, "SELECT pg_sleep(0.06)"); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-pending; err != nil || !timing.ObservedRules || timing.RulesLock < 55*time.Millisecond {
+				t.Fatalf("database clock did not capture the project lock: %v (%v)", timing.RulesLock, err)
+			}
+		})
+		t.Run("a concurrent project cursor update retries the heartbeat rule snapshot", func(t *testing.T) {
+			writer, err := db.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = writer.Rollback(context.Background()) }()
+			if _, _, err := lockTaskProject(ctx, writer, key); err != nil {
+				t.Fatal(err)
+			}
+			timing := &storage.PostgresHeartbeatTiming{}
+			pending := make(chan error, 1)
+			go func() {
+				timed := storage.WithPostgresHeartbeatTiming(ctx, timing)
+				_, err := traced.ReadRuntimeRuleRendering(timed, key, bearer, "", "revocation-race-task", "codex")
+				pending <- err
+			}()
+			waitForPostgresLock(t, ctx, a.pool, "WITH heartbeat_lock_clock%runtime_read_project%FOR SHARE OF p%")
+			if _, err := writer.Exec(ctx, `UPDATE mantis.projects SET event_cursor=event_cursor+1 WHERE tenant_id=$1 AND id=$2`,
+				key.Tenant, key.Project); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-pending; err != nil || !timing.ObservedRules || timing.RuleSerializationConflicts != 1 {
+				t.Fatalf("the later rule snapshot did not recover from exactly one cursor conflict: %+v (%v)", timing, err)
+			}
+		})
 
 		if _, err := db.Exec(ctx, `UPDATE mantis.tasks SET labels=ARRAY['fixture']
 			WHERE tenant_id=$1 AND project_id=$2 AND id='revocation-race-task'`, key.Tenant, key.Project); err != nil {

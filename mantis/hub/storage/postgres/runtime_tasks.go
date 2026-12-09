@@ -63,10 +63,10 @@ func lockRuntimeReadProject(ctx context.Context, tx pgx.Tx, key storage.ProjectK
 	return scanLockedRuntimeReadProject(tx.QueryRow(ctx, lockRuntimeReadProjectSQL, key.Tenant, key.Project), expires)
 }
 
-func scanLockedRuntimeReadProject(row pgx.Row, expires time.Time) (int64, time.Time, error) {
+func scanLockedRuntimeReadProject(row pgx.Row, expires time.Time, extra ...any) (int64, time.Time, error) {
 	var cursor int64
 	var now time.Time
-	err := row.Scan(&cursor, &now)
+	err := row.Scan(append([]any{&cursor, &now}, extra...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, time.Time{}, claimFault("NOT_FOUND", "Project not found.")
 	}

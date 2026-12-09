@@ -27,7 +27,7 @@ async function delayDatabaseEgress(pid, endpoint, delayMs) {
   };
 }
 
-export async function startDockerCapacityPeer({ container, binary, web, dsn, directDSN, owner, binarySHA }) {
+export async function startDockerCapacityPeer({ container, binary, web, dsn, directDSN, owner, binarySHA, sampleHeartbeat }) {
   assert.match(container, /^[a-f0-9]{64}$/, 'Use the isolated fixture container ID');
   const source = new URL(dsn);
   const target = new URL(directDSN);
@@ -75,6 +75,7 @@ IFS= read -r MANTIS_OWNER_TOKEN
 IFS= read -r MANTIS_POSTGRES_DSN
 export MANTIS_OWNER_TOKEN MANTIS_POSTGRES_DSN
 export MANTIS_HUB_LEASE_WRITE_TIMING=1 MANTIS_POSTGRES_SCHEMA_MODE=audit MANTIS_TENANT_ID=capacity-fixture MANTIS_INSTANCE_ID=capacity-b
+export MANTIS_HUB_POSTGRES_HEARTBEAT_TIMING=${sampleHeartbeat ? 1 : 0}
 exec ${dir}/mantis-hub serve -driver postgres -listen ${address}:0 -print-address -parent-stdin -web-dir ${dir}/web  \\
   -tls-cert ${dir}/hub.crt -tls-key ${dir}/hub.key`;
   const child = spawn('docker', ['exec', '-i', container, 'sh', '-c', launch], { stdio: ['pipe', 'pipe', 'pipe'] });

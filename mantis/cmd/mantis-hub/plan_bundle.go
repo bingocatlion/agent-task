@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -42,27 +42,30 @@ func importPlanBundle(ctx context.Context, c apiClient, input hub.PlanBundleInpu
 		input.RepositoryID = bound.RepositoryID
 	}
 	input.SourceCommit = matchingBundleCommit(ctx, checklist, files)
+	input.RequestID = cliRequestID(input.RequestID, "import")
 	preview, err := previewBundleWithClient(ctx, c, input)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("import (-import-request-id %q): %w", input.RequestID, err)
 	}
 	if previewOnly {
 		return preview, nil
 	}
 	apply := hub.ApplyPlanBundleInput{Project: input.Project, Change: input.Change, ImportID: preview.ImportID,
 		ManifestSHA256: preview.ManifestSHA256, ExpectedPlanVersion: &preview.ExpectedPlanVersion}
+	return applyPlanBundleWithClient(ctx, c, apply)
+}
+
+func applyPlanBundleWithClient(ctx context.Context, c apiClient, input hub.ApplyPlanBundleInput) (hub.PlanImportResult, error) {
 	var result hub.PlanImportResult
-	err = c.postWithReceipt(ctx, "/openspec/import/apply", apply, &result)
-	return result, err
+	if err := c.postWithReceipt(ctx, "/openspec/import/apply", input, &result); err != nil {
+		return result, fmt.Errorf("apply-import (-import-id %q -manifest-sha256 %q -plan-version %d): %w",
+			input.ImportID, input.ManifestSHA256, *input.ExpectedPlanVersion, err)
+	}
+	return result, nil
 }
 
 func previewBundleWithClient(ctx context.Context, c apiClient, input hub.PlanBundleInput) (hub.PlanImportPreview, error) {
 	var preview hub.PlanImportPreview
-	requestID := input.RequestID
-	if requestID == "" {
-		requestID = "import-" + rand.Text()
-	}
-	input.RequestID = requestID
 	size := 0
 	for path, content := range input.Files {
 		size += len(path) + len(content)
@@ -77,7 +80,7 @@ func previewBundleWithClient(ctx context.Context, c apiClient, input hub.PlanBun
 			return preview, err
 		}
 	}
-	staging := hub.PlanStageInput{Bundle: input, RequestID: requestID, FileProofs: make(map[string]hub.PlanStageFileProof, len(input.Files))}
+	staging := hub.PlanStageInput{Bundle: input, RequestID: input.RequestID, FileProofs: make(map[string]hub.PlanStageFileProof, len(input.Files))}
 	staging.Bundle.Files = nil
 	staging.Bundle.RequestID = ""
 	for path, content := range input.Files {

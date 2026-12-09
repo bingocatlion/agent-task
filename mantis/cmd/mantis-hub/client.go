@@ -181,7 +181,7 @@ func command(ctx context.Context, name string, args []string) error {
 		return err
 	}
 	var result any
-	callAuthority := func(method, path string, input any, requestFlag, requestID string) error {
+	callKeyed := func(method, path string, input any, requestFlag, requestID string) error {
 		if requestID == "" {
 			return c.call(ctx, method, path, input, &result)
 		}
@@ -194,11 +194,11 @@ func command(ctx context.Context, name string, args []string) error {
 	switch name {
 	case "project":
 		requestID := cliRequestID(*projectRequest, name)
-		err = callAuthority(http.MethodPost, "/projects",
+		err = callKeyed(http.MethodPost, "/projects",
 			hub.Project{ID: *project, UnblockOn: *unblock, RequestID: requestID}, "project-request-id", requestID)
 	case "agent":
 		requestID := cliRequestID(*agentRequest, name)
-		err = callAuthority(http.MethodPost, "/agents",
+		err = callKeyed(http.MethodPost, "/agents",
 			hub.AgentInput{Project: *project, Name: *agentName, Scope: *scope, RequestID: requestID}, "agent-request-id", requestID)
 	case "enrollment":
 		path := "/agents/enrollment"
@@ -206,7 +206,7 @@ func command(ctx context.Context, name string, args []string) error {
 			path += "/approval"
 		}
 		requestID := cliRequestID(*registrationRequest, name)
-		err = callAuthority(http.MethodPost, path, hub.AgentInput{Project: *project, Scope: *scope, RequestID: requestID},
+		err = callKeyed(http.MethodPost, path, hub.AgentInput{Project: *project, Scope: *scope, RequestID: requestID},
 			"registration-request-id", requestID)
 	case "enroll":
 		if *code == "" {
@@ -217,38 +217,38 @@ func command(ctx context.Context, name string, args []string) error {
 			input.Proof = os.Getenv("MANTIS_REGISTRATION_PROOF")
 		}
 		c.token = ""
-		err = callAuthority(http.MethodPost, "/agents/enroll", input, "registration-request-id", input.RequestID)
+		err = callKeyed(http.MethodPost, "/agents/enroll", input, "registration-request-id", input.RequestID)
 	case "register":
 		if *code == "" {
 			*code = os.Getenv("MANTIS_ENROLL_CODE")
 		}
 		c.token = ""
-		err = callAuthority(http.MethodPost, "/agents/registrations", hub.BeginRegistrationInput{
+		err = callKeyed(http.MethodPost, "/agents/registrations", hub.BeginRegistrationInput{
 			EnrollInput: hub.EnrollInput{Code: *code, Name: *agentName}, Proof: os.Getenv("MANTIS_REGISTRATION_PROOF"), RequestID: *registrationRequest,
 		}, "registration-request-id", *registrationRequest)
 	case "registration-claim":
 		c.token = ""
-		err = callAuthority(http.MethodPost, "/agents/registrations/claim", hub.ClaimRegistrationInput{
+		err = callKeyed(http.MethodPost, "/agents/registrations/claim", hub.ClaimRegistrationInput{
 			RegistrationReference: hub.RegistrationReference{ID: *id}, Proof: os.Getenv("MANTIS_REGISTRATION_PROOF"), RequestID: *registrationRequest,
 		}, "registration-request-id", *registrationRequest)
 	case "registrations":
 		err = c.call(ctx, http.MethodGet, "/projects/"+p+"/registrations", nil, &result)
 	case "registration-decide":
 		requestID := cliRequestID(*registrationRequest, name)
-		err = callAuthority(http.MethodPost, "/projects/"+p+"/registrations/"+url.PathEscape(*id)+"/decision",
+		err = callKeyed(http.MethodPost, "/projects/"+p+"/registrations/"+url.PathEscape(*id)+"/decision",
 			hub.RegistrationDecision{Decision: *verdict, RequestID: requestID}, "registration-request-id", requestID)
 	case "rotate":
 		path := "/agents/" + url.PathEscape(*id)
 		requestID := cliRequestID(*credentialRequest, name)
 		if *graceSeconds == 0 && *lifetimeSeconds == 0 && *credentialRequest == "" {
-			err = callAuthority(http.MethodPost, path+"/rotate?request_id="+url.QueryEscape(requestID), nil, "credential-request-id", requestID)
+			err = callKeyed(http.MethodPost, path+"/rotate?request_id="+url.QueryEscape(requestID), nil, "credential-request-id", requestID)
 			break
 		}
-		err = callAuthority(http.MethodPost, path+"/credentials/rotate",
+		err = callKeyed(http.MethodPost, path+"/credentials/rotate",
 			hub.RotateCredentialInput{GraceSeconds: *graceSeconds, LifetimeSeconds: *lifetimeSeconds, RequestID: requestID}, "credential-request-id", requestID)
 	case "credential-renew":
 		requestID := cliRequestID(*credentialRequest, name)
-		err = callAuthority(http.MethodPost, "/agents/"+url.PathEscape(*id)+"/credentials/renew",
+		err = callKeyed(http.MethodPost, "/agents/"+url.PathEscape(*id)+"/credentials/renew",
 			hub.RenewCredentialInput{LifetimeSeconds: *lifetimeSeconds, RequestID: requestID}, "credential-request-id", requestID)
 	case "credential-issue":
 		input := hub.IssueCredentialInput{Label: *credentialLabel, Channel: *credentialChannel, Project: *credentialProject,
@@ -264,7 +264,7 @@ func command(ctx context.Context, name string, args []string) error {
 				return errors.New("permissions file must contain one non-empty JSON permission array")
 			}
 		}
-		err = callAuthority(http.MethodPost, "/agents/"+url.PathEscape(*id)+"/credentials", input, "credential-request-id", input.RequestID)
+		err = callKeyed(http.MethodPost, "/agents/"+url.PathEscape(*id)+"/credentials", input, "credential-request-id", input.RequestID)
 	case "credential-list":
 		path := "/agents/" + url.PathEscape(*id) + "/credentials"
 		if *beforeGeneration != 0 {
@@ -277,7 +277,7 @@ func command(ctx context.Context, name string, args []string) error {
 		}
 		path := "/agents/" + url.PathEscape(*id) + "/credentials/" + url.PathEscape(*credentialID)
 		requestID := cliRequestID(*credentialRequest, name)
-		err = callAuthority(http.MethodDelete, path+"?request_id="+url.QueryEscape(requestID), nil, "credential-request-id", requestID)
+		err = callKeyed(http.MethodDelete, path+"?request_id="+url.QueryEscape(requestID), nil, "credential-request-id", requestID)
 	case "project-grant-list":
 		if *id == "" {
 			return errors.New("project-grant-list requires -id")
@@ -297,7 +297,7 @@ func command(ctx context.Context, name string, args []string) error {
 			method = http.MethodPut
 			input["scope"], input["reviewer"] = *scope, *grantReviewer
 		}
-		err = callAuthority(method, path, input, "grant-request-id", requestID)
+		err = callKeyed(method, path, input, "grant-request-id", requestID)
 	case "rules-publish", "rules-bind":
 		requestID := cliRequestID(*ruleRequest, "rule")
 		if name == "rules-publish" {
@@ -331,19 +331,33 @@ func command(ctx context.Context, name string, args []string) error {
 	case "memory-sync":
 		return syncWorkspaceMemory(ctx, c, *project, *machine, *dir, *stateDir, *watch)
 	case "memory-index-rebuild":
-		err = c.call(ctx, http.MethodPost, "/memory/search/rebuild", hub.MemorySearchRebuild{Project: *project, RequestID: *indexRequest}, &result)
-	case "prune-memory-files":
-		err = c.call(ctx, http.MethodPost, "/memory/files/retention", hub.MemoryFileRetentionInput{Project: *project,
-			FileKeepVersions: *keepFileVersions, FileMaxAgeHours: *fileMaxAgeHours, Apply: *applyRetention, RequestID: *retentionRequest}, &result)
-	case "prune-knowledge":
-		err = c.call(ctx, http.MethodPost, "/knowledge/retention", hub.KnowledgeRetentionInput{Project: *project,
-			FileKeepVersions: *keepFileVersions, FileMaxAgeHours: *fileMaxAgeHours, BlobMinAgeHours: *blobMinAgeHours, Apply: *applyRetention, RequestID: *retentionRequest}, &result)
+		requestID := cliRequestID(*indexRequest, name)
+		err = callKeyed(http.MethodPost, "/memory/search/rebuild",
+			hub.MemorySearchRebuild{Project: *project, RequestID: requestID}, "index-request-id", requestID)
+	case "prune-memory-files", "prune-knowledge":
+		requestID := *retentionRequest
+		if *applyRetention {
+			requestID = cliRequestID(requestID, name)
+		}
+		path := "/memory/files/retention"
+		var input any = hub.MemoryFileRetentionInput{Project: *project, FileKeepVersions: *keepFileVersions,
+			FileMaxAgeHours: *fileMaxAgeHours, Apply: *applyRetention, RequestID: requestID}
+		if name == "prune-knowledge" {
+			path = "/knowledge/retention"
+			input = hub.KnowledgeRetentionInput{Project: *project, FileKeepVersions: *keepFileVersions,
+				FileMaxAgeHours: *fileMaxAgeHours, BlobMinAgeHours: *blobMinAgeHours, Apply: *applyRetention, RequestID: requestID}
+		}
+		if *applyRetention {
+			err = callKeyed(http.MethodPost, path, input, "retention-request-id", requestID)
+		} else {
+			err = c.call(ctx, http.MethodPost, path, input, &result)
+		}
 	case "restore":
 		return restore(ctx, c, *project, *machine, *dir, *file)
 	case "revoke":
 		requestID := cliRequestID(*agentRequest, name)
 		path := "/agents/" + url.PathEscape(*id) + "?request_id=" + url.QueryEscape(requestID)
-		err = callAuthority(http.MethodDelete, path, nil, "agent-request-id", requestID)
+		err = callKeyed(http.MethodDelete, path, nil, "agent-request-id", requestID)
 	case "list":
 		err = c.call(ctx, http.MethodGet, "/projects/"+p+"/tasks", nil, &result)
 	case "review":
@@ -353,9 +367,10 @@ func command(ctx context.Context, name string, args []string) error {
 		}
 		result, err = reviewTask(ctx, c, input)
 	case "link-repo":
-		err = c.call(ctx, http.MethodPost, "/repositories", hub.RepositoryInput{
-			Project: *project, Remote: *remote, OpenSpecRoot: *openspecRoot, RequestID: *linkRequest,
-		}, &result)
+		requestID := cliRequestID(*linkRequest, name)
+		err = callKeyed(http.MethodPost, "/repositories", hub.RepositoryInput{
+			Project: *project, Remote: *remote, OpenSpecRoot: *openspecRoot, RequestID: requestID,
+		}, "repository-request-id", requestID)
 	case "sync-branches":
 		ref := hub.RepositoryRef{Project: *project, RepositoryID: *repository}
 		if *indexDefault || *watch != 0 {
@@ -381,7 +396,7 @@ func command(ctx context.Context, name string, args []string) error {
 		if parseErr != nil {
 			return parseErr
 		}
-		input := hub.ImportInput{Project: *project, Change: *change, Goal: *goal, RequestID: *importRequest}
+		input := hub.ImportInput{Project: *project, Change: *change, Goal: *goal, RequestID: cliRequestID(*importRequest, name)}
 		for _, i := range items {
 			input.Entries = append(input.Entries, i.Entry)
 		}
@@ -390,15 +405,11 @@ func command(ctx context.Context, name string, args []string) error {
 				return err
 			}
 		}
-		if input.RequestID == "" {
-			err = c.call(ctx, http.MethodPost, "/openspec/import", input, &result)
-		} else {
-			err = c.postWithReceipt(ctx, "/openspec/import", input, &result)
-		}
+		err = callKeyed(http.MethodPost, "/openspec/import", input, "import-request-id", input.RequestID)
 	case "apply-import":
 		input := hub.ApplyPlanBundleInput{Project: *project, Change: *change, ImportID: *importID,
 			ManifestSHA256: *manifestSHA, ExpectedPlanVersion: planVersion}
-		err = c.call(ctx, http.MethodPost, "/openspec/import/apply", input, &result)
+		result, err = applyPlanBundleWithClient(ctx, c, input)
 	case "import-history":
 		err = c.call(ctx, http.MethodGet, "/projects/"+p+"/changes/"+url.PathEscape(*change)+"/imports", nil, &result)
 	case "import-conflicts":
@@ -443,7 +454,10 @@ func reviewTask(ctx context.Context, c apiClient, input hub.ReviewInput) (hub.Ta
 		if err := c.call(ctx, http.MethodGet, path, nil, &task); err != nil {
 			return hub.TaskDetail{}, err
 		}
-		input.ExpectedRevision = &task.Attempt
+		if task.SubmissionRevision <= 0 {
+			return hub.TaskDetail{}, errors.New("task does not have a submission revision to review")
+		}
+		input.ExpectedRevision = &task.SubmissionRevision
 	}
 	if input.RequestID == "" {
 		payload, err := json.Marshal(input)
@@ -453,8 +467,11 @@ func reviewTask(ctx context.Context, c apiClient, input hub.ReviewInput) (hub.Ta
 		input.RequestID = fmt.Sprintf("review-%x", sha256.Sum256(payload))
 	}
 	var result hub.TaskDetail
-	err := c.call(ctx, http.MethodPost, "/tasks/review", input, &result)
-	return result, err
+	if err := c.postWithReceipt(ctx, "/tasks/review", input, &result); err != nil {
+		return hub.TaskDetail{}, fmt.Errorf("review (-expected-submission-revision %d -review-request-id %q): %w",
+			*input.ExpectedRevision, input.RequestID, err)
+	}
+	return result, nil
 }
 
 // pendingWritebacks reads the approved coordinates for a single change.

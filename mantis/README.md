@@ -399,9 +399,9 @@ PostgreSQL 受管派单在 Hub 服务端配置 `MANTIS_LOOPFORGE_URL` 和 `MANTI
 
 批量建单可调用 `POST /api/hub/v1/tasks/create-batch` 或 MCP `create_tasks`。`depends_on_refs` 指向同一批的任务 `ref`，`depends_on` 指向同一项目的已有任务 ID。两种通道使用相同的 `request_id` 对账规则。运行 `bash e2e/mantis/postgres-schema.sh` 复验共用存储黑盒、会话中断和跨实例恢复。 [验收细节](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-批量建单与共用存储合同)
 
-Owner 可用 `mantis-hub link-repo` 获取仓库绑定 ID，再用 `mantis-hub import -project PROJECT -change CHANGE -file PATH -repository ID -import-request-id FIRST_IMPORT` 导入单个 `tasks.md`。可以加 `-sequential` 让同章节的条目依次依赖。绑定计划要求工作区匹配远端与相对路径。中断后用相同文件、参数和请求 ID 重试可取得原任务结果。发布新的清单使用新请求 ID，既有任务状态与依赖继续保留。REST 和 MCP 使用 `request_id`。[单文件导入回执](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#单文件清单导入回执)
+Owner 可用 `mantis-hub link-repo` 获取仓库绑定 ID，再用 `mantis-hub import -project PROJECT -change CHANGE -file PATH -repository ID -import-request-id FIRST_IMPORT` 导入单个 `tasks.md`。可以加 `-sequential` 让同章节的条目依次依赖。绑定计划要求工作区匹配远端与相对路径。中断后用相同文件、参数和请求 ID 重试可取得原任务结果。发布新的清单使用新请求 ID，既有任务状态与依赖继续保留。未提供请求 ID 时，CLI 会为仓库绑定和单文件导入生成 ID。REST 和 MCP 使用 `request_id`。[单文件导入回执](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#单文件清单导入回执)
 
-多文件导入要求参与处理的 PostgreSQL Hub 实例通过 `MANTIS_CONTENT_KEY_FILE` 加载同一份内容密钥配置。Owner 可用 `mantis-hub import -project PROJECT -change CHANGE -file PATH -bundle -dry-run` 预览。大于 2 MiB 的变更包自动走清单登记、逐文件上传及预览。检查结果后，用 `apply-import` 提交预览 ID、摘要和预期计划版本。任务、文档及应用回执在同一事务发布。项目成员可通过 REST 或 MCP 读取已发布计划文档及指定版本。 [应用与回执验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-009-多文件发布)
+多文件导入要求参与处理的 PostgreSQL Hub 实例通过 `MANTIS_CONTENT_KEY_FILE` 加载同一份内容密钥配置。Owner 可用 `mantis-hub import -project PROJECT -change CHANGE -file PATH -bundle -dry-run` 预览。大于 2 MiB 的变更包自动走清单登记、逐文件上传及预览。检查结果后，用 `apply-import` 提交预览 ID、摘要和预期计划版本。任务、文档及应用回执在同一事务发布。发布应答持续断开时，错误信息会列出预览 ID、摘要与预期版本。对同一项目和变更，用原坐标重试 `apply-import`。项目成员可通过 REST 或 MCP 读取已发布计划文档及指定版本。 [应用与回执验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-009-多文件发布)
 
 审核通过后，Owner 可用 `mantis-hub sync -project PROJECT -change CHANGE -file PATH -dry-run` 预览回写。去掉 `-dry-run` 后在本地 Git 工作区写入并回报确认。确认保存审批版本、文件摘要和稳定 ID。REST 支持查询待回写项、报告冲突及查询原回执，MCP `spec_sync_pending` 与 `mark_spec_synced` 使用相同坐标。 [实际工作区验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-审批与工作区回写)
 
@@ -675,7 +675,7 @@ mantis-hub prune-knowledge -project demo
 mantis-hub prune-knowledge -project demo -apply
 ```
 
-`prune-knowledge` 默认预览。文件保护最近 50 版和 180 天内的版本，同时保留通过 `memory_file_pin` 固定的版本、冲突所引用的版本和软删除边界。图谱对象自最后修改已超过 24 小时且当前无引用时才进入清理。可用 `-file-keep-versions`、`-file-max-age-hours` 和 `-blob-min-age-hours` 覆盖窗口。备份复制图谱期间，清理等待其完成。
+`prune-knowledge` 默认预览。索引重建和带 `-apply` 的清理会在首次应答未知时按原 ID 重试。跨进程恢复可使用错误中给出的 `-index-request-id` 或 `-retention-request-id` 及原参数。文件保护最近 50 版和 180 天内的版本，同时保留通过 `memory_file_pin` 固定的版本、冲突所引用的版本和软删除边界。图谱对象自最后修改已超过 24 小时且当前无引用时才进入清理。可用 `-file-keep-versions`、`-file-max-age-hours` 和 `-blob-min-age-hours` 覆盖窗口。备份复制图谱期间，清理等待其完成。
 
 Rust SDK 在 `sdk/rust/`。TypeScript SDK 在 `packages/mantis-sdk/`，Mantis Hub 接口为 `sdk.hub`，Mantis 执行平台沿用上游工作流接口，通过 `sdk.platform` 调用。
 
@@ -733,7 +733,7 @@ SQLite SQL 11 为迁移前已认领的任务初始化租约代次并保留原凭
 
 Owner 可用 `POST /api/hub/v1/reviewers` 或 `create_reviewer` 签发项目专属 Reviewer 凭证，输入 `project` 和 `name`。Reviewer 使用普通读取范围，并有独立审核授权。Reviewer 不能认领任务、编辑项目或签发凭证。过期、轮换和撤销复用既有 Agent 凭证入口。
 
-`review_task` 和批量 `review_tasks` 都读取具体的提交轮次。REST 批量入口为 `POST /api/hub/v1/tasks/review-batch`，提交 `project` 和 `items`。每项包含 `task_id`、`verdict`、`expected_submission_revision`、`review_request_id`，打回时附 `note`。结果按输入顺序返回已提交决定或该项的错误。
+`review_task` 和批量 `review_tasks` 都读取具体的提交轮次。REST 批量入口为 `POST /api/hub/v1/tasks/review-batch`，提交 `project` 和 `items`。每项包含 `task_id`、`verdict`、`expected_submission_revision`、`review_request_id`，打回时附 `note`。结果按输入顺序返回已提交决定或该项的错误。CLI `review` 默认读取 `submission_revision`。若需跨进程恢复原决定，使用首次请求的 `-expected-submission-revision`、`-review-request-id` 和原审核参数。
 
 ```sh
 mantis-hub sync -project demo -change add-search -file openspec/changes/add-search/tasks.md -dry-run

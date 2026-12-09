@@ -77,7 +77,7 @@ func (s *Store) stageMongoReturnControlReceipts(ctx context.Context, wanted stor
 			storage.ProjectCreationKind, storage.EnrollmentIssuanceKind,
 			storage.AgentDeactivationKind, storage.IdentityPresenceReceiptKind,
 			storage.RuleBindingWriteKind, storage.RuleVariablesWriteKind, storage.RuleGrantWriteKind, storage.RuleOverrideWriteKind, storage.LegacyRuleBindingKind,
-			storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind, storage.RunnerSettledControlKind, storage.GraphPrepareKind, storage.GraphFailureKind, storage.PlanStageStartKind, storage.PlanConflictReviewKind, storage.PlanInlinePreviewKind, storage.TaskRecoveryPreparationKind,
+			storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind, storage.RunnerSettledControlKind, storage.RunnerEmptyReservationKind, storage.GraphPrepareKind, storage.GraphFailureKind, storage.PlanStageStartKind, storage.PlanConflictReviewKind, storage.PlanInlinePreviewKind, storage.TaskRecoveryPreparationKind,
 		}}}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^writeback:"}}},
 		bson.D{{Key: "_id.kind", Value: bson.Regex{Pattern: "^" + storage.ChecklistImportPartPrefix}}},

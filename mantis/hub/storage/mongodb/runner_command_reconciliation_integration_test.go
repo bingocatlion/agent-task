@@ -13,6 +13,44 @@ import (
 
 func verifyMongoRunnerReadback(t *testing.T, writer, peer *Store) {
 	t.Helper()
+	t.Run("empty manual reservation never consumes later work", func(t *testing.T) {
+		ctx := t.Context()
+		key, _, credential := mongoRunnerCommandFixture(t, writer, "empty-runner-readback")
+		binding := putMongoRunnerFixtureBinding(t, writer, key)
+		input := mongoRunnerReservation(key, "", credential, binding, "empty-first")
+		input.Labels = []string{"later"}
+		reserve := func(s *Store) (*storage.Dispatch, error) { return s.ReserveRunnerDispatch(ctx, input) }
+		stop := rejectPlanControlCommit(t, writer)
+		_, err := reserve(writer)
+		stop()
+		assertClaimFault(t, err, "COMMIT_UNKNOWN")
+		var taskID string
+		original := recoverMongoWorkerResult(t, writer, peer, "empty Runner reservation", reserve, func(*storage.Dispatch) {
+			draft := storage.RuntimeTaskBatch{TaskAccess: storage.TaskAccess{ProjectKey: key, Credential: reconciliationOwner},
+				RequestID: "later-task", InputSHA256: digestCredential("later-task"), Drafts: []storage.RuntimeTaskDraft{{Ref: "later", Title: "Late task", Labels: []string{"later"}}}}
+			tasks, err := peer.CreateRuntimeTasks(ctx, draft)
+			if err != nil || len(tasks) != 1 {
+				t.Fatalf("create late task: %v", err)
+			}
+			taskID = tasks[0].ID
+		})
+		if current, err := reserve(peer); original != nil || current != nil || err != nil {
+			t.Fatalf("empty reservation did not replay unchanged: %+v (%v)", current, err)
+		}
+		if pending, err := peer.PendingRunnerDispatches(ctx, key.Tenant, binding.BaseURL); err != nil || len(pending) != 0 {
+			t.Fatalf("empty reservation created pending work: %+v (%v)", pending, err)
+		}
+		input.BindingVersion++
+		_, err = reserve(peer)
+		assertClaimFault(t, err, "CONFLICT")
+		input.BindingVersion, input.RequestID = binding.Version, "next-selection"
+		if next, err := reserve(peer); err != nil || next == nil || next.TaskID != taskID || next.Attempt != 1 {
+			t.Fatalf("new request did not reserve the later task: %+v (%v)", next, err)
+		}
+		ref := storage.RunnerDispatchRef{ProjectKey: key, RequestID: input.RequestID}
+		work := claimMongoRunnerCommand(t, peer, ref, binding)
+		finishMongoRunnerCommand(t, peer, ref, work.ClaimID, "later-fixture-run", "succeeded")
+	})
 	t.Run("Runner receipts under a write lock preserve the disabled target and original dispatch", func(t *testing.T) {
 		verifyMongoLockedRunnerReceipts(t, writer, peer)
 	})

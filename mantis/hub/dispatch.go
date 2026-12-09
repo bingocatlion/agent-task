@@ -99,6 +99,13 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 	}
 	fingerprint := hash(string(payload))
 	automatic := automaticTarget != nil
+	var emptyReceipt storage.RunnerEmptyReservationReceipt
+	if !automatic {
+		emptyReceipt, err = runnerReservation(storage.ProjectKey{Project: in.Project}, in).EmptyReceipt(actor.ID, actor.credentialHash)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var denied bool
 	dispatch, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (*Dispatch, error) {
 		now := s.now().UnixMilli()
@@ -108,6 +115,11 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 		prior, err := readDispatchReservation(ctx, tx, actor, in, fingerprint, automatic, now)
 		if err != nil || prior != nil {
 			return prior, err
+		}
+		if !automatic {
+			if found, err := emptyReceipt.Read(ctx, sqlite.Receipts(tx)); err != nil || found {
+				return nil, err
+			}
 		}
 		if automatic {
 			allowed, err := sqlite.AutomaticRunnerPermitted(ctx, tx, actor.ID, actor.credentialHash, *automaticTarget, policyVersion, now)
@@ -134,8 +146,14 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 			return nil, fault("CONFLICT", "The dispatch binding was updated. Reload it before submitting.")
 		}
 		claim, err := s.claimTx(ctx, tx, actor, in.ClaimInput, in.TaskID, now)
-		if err != nil || claim == nil {
+		if err != nil {
 			return nil, err
+		}
+		if claim == nil {
+			if !automatic {
+				return nil, emptyReceipt.Save(ctx, sqlite.Receipts(tx))
+			}
+			return nil, nil
 		}
 		result := &Dispatch{TaskID: claim.ID, Attempt: claim.Attempt, Status: "submitting", Title: claim.Title,
 			Start: true, Key: randomID(keyPrefix), Target: target, Automatic: automatic}
@@ -163,11 +181,17 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return dispatch, err
 	}
+	var recoveredEmpty bool
 	prior, readErr := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (*Dispatch, error) {
-		return readDispatchReservation(ctx, tx, actor, in, fingerprint, automatic, s.now().UnixMilli())
+		prior, err := readDispatchReservation(ctx, tx, actor, in, fingerprint, automatic, s.now().UnixMilli())
+		if err == nil && prior == nil && !automatic {
+			recoveredEmpty, err = emptyReceipt.Read(ctx, sqlite.Receipts(tx))
+		}
+		return prior, err
 	})
 	var known *Fault
-	if prior != nil || errors.As(readErr, &known) {
+	var knownStorage *storage.TaskClaimError
+	if prior != nil || (readErr == nil && recoveredEmpty) || errors.As(readErr, &known) || errors.As(readErr, &knownStorage) {
 		return prior, readErr
 	}
 	return nil, uncertain

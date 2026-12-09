@@ -166,12 +166,16 @@ func validRunnerControlOutcome(action string, d Dispatch) bool {
 }
 
 func IsRunnerArchiveReceipt(kind string) bool {
-	return kind == RunnerSettledControlKind || IsRunnerSettingsReceipt(kind)
+	return kind == RunnerSettledControlKind || kind == RunnerEmptyReservationKind || IsRunnerSettingsReceipt(kind)
 }
 
 func ValidateRunnerArchiveReceipt(key CommandKey, receipt Receipt) error {
 	if key.Kind == RunnerSettledControlKind {
 		return ValidateRunnerControlReceipt(key, receipt)
+	}
+	if key.Kind == RunnerEmptyReservationKind {
+		_, err := decodeRunnerEmptyReservation(key, receipt)
+		return err
 	}
 	return ValidateRunnerSettingsReceipt(key, receipt)
 }

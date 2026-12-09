@@ -28,6 +28,13 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **WHEN** an Agent replays a receipt key after its original lease has expired, been released, or been replaced
 - **THEN** Hub returns the identifiable lease failure without claiming more work or returning an obsolete lease credential
 
+#### Scenario: Replay a manual Runner selection that found no eligible task
+
+- **WHEN** the Hub commits an empty manual Runner reservation and the Agent repeats the same request after eligible work arrives
+- **THEN** the original authorized request returns its empty result without a new lease, claim event or Runner outbox entry
+- **AND** a different input under the original key returns `CONFLICT`
+- **AND** supported storage transfers preserve the binding to the original result
+
 #### Scenario: Recover the original lease recovery ticket after a lost response
 
 - **WHEN** an authorized Agent retries ticket preparation with the original credential, project, task, lease generation and request ID

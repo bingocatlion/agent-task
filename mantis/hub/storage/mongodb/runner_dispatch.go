@@ -174,6 +174,14 @@ func (s *Store) ReserveRunnerDispatch(ctx context.Context, in storage.RunnerDisp
 		if !errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, err
 		}
+		emptyReceipt, err := in.EmptyReceipt(actor.ID, digest)
+		if err != nil {
+			return nil, err
+		}
+		receipts := credentialReceipts{store: s, tenant: in.Tenant}
+		if found, err := emptyReceipt.Read(ctx, receipts); err != nil || found {
+			return nil, err
+		}
 		if recoverOnly {
 			return nil, errMutationReceiptUnconfirmed
 		}
@@ -182,8 +190,11 @@ func (s *Store) ReserveRunnerDispatch(ctx context.Context, in storage.RunnerDisp
 			return nil, err
 		}
 		task, err := s.selectClaimTask(ctx, in.TaskClaimCommand, &project, actor.ID)
-		if err != nil || task == nil {
+		if err != nil {
 			return nil, err
+		}
+		if task == nil {
+			return nil, emptyReceipt.Save(ctx, receipts)
 		}
 		lease, err := s.issueLease(ctx, &project, *task, actor.ID, id.Request)
 		if err != nil {

@@ -434,6 +434,16 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 		LeaseGeneration: checkpoint.LeaseGeneration, RequestID: "source-recovery-preparation"}
 	sourceTerminal := seedSQLiteTerminalCutover(t, live, owner, ownerToken, false)
 	legacyTerminal := seedSQLiteTerminalCutover(t, live, owner, ownerToken, true)
+	worker, err := live.Authenticate(ctx, sourceTerminal.worker, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetBinding := sourceTerminal.original.Target
+	emptySelection := DispatchInput{ClaimInput: ClaimInput{Project: sourceTerminal.ref.Project, Labels: []string{"after-cutover"}},
+		RequestID: "empty-before-cutover", BaseURL: targetBinding.BaseURL, PlatformProject: targetBinding.PlatformProject, WorkflowID: targetBinding.WorkflowID}
+	if got, err := live.ReserveKeyedDispatch(ctx, worker, emptySelection); err != nil || got != nil {
+		t.Fatalf("save the SQLite empty Runner receipt: %+v (%v)", got, err)
+	}
 	sourceSchema := sqlite.NewSchema(live.db, nil)
 	phase, err := sourceSchema.Cutover(ctx)
 	if err != nil {
@@ -509,8 +519,8 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	if stage.Copied["rule_catalog_receipts"] != 2 {
 		t.Fatalf("expected two SQLite rule catalog receipts, got %d", stage.Copied["rule_catalog_receipts"])
 	}
-	if stage.Copied["runner_settings_receipts"] != 2 {
-		t.Fatalf("expected both SQLite Runner settings receipts, got %d", stage.Copied["runner_settings_receipts"])
+	if stage.Copied["runner_settings_receipts"] != 3 {
+		t.Fatalf("expected both SQLite Runner settings receipts and the empty reservation, got %d", stage.Copied["runner_settings_receipts"])
 	}
 	if stage.Copied["graph_build_receipts"] != 2 {
 		t.Fatalf("expected the original SQLite graph build and failure receipts, got %d", stage.Copied["graph_build_receipts"])
@@ -534,6 +544,22 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	}
 	verifyPostgresRunnerTerminalCutover(t, schema, tenant, sourceTerminal)
 	verifyPostgresRunnerTerminalCutover(t, schema, tenant, legacyTerminal)
+	emptyProject := storage.ProjectKey{Tenant: tenant, Project: emptySelection.Project}
+	newDraft := storage.RuntimeTaskBatch{TaskAccess: storage.TaskAccess{ProjectKey: emptyProject, Credential: ownerToken},
+		RequestID: "late-runner-cutover-task", InputSHA256: hash("late-runner-cutover-task"),
+		Drafts: []storage.RuntimeTaskDraft{{Ref: "new", Title: "Eligible after SQLite cutover", Labels: emptySelection.Labels}}}
+	if _, err := schema.CreateRuntimeTasks(ctx, newDraft); err != nil {
+		t.Fatal(err)
+	}
+	importedEmpty := runnerReservation(emptyProject, emptySelection)
+	importedEmpty.Credential = sourceTerminal.worker
+	if got, err := schema.ReserveRunnerDispatch(ctx, importedEmpty); err != nil || got != nil {
+		t.Fatalf("SQLite empty reservation started new work after migration: %+v (%v)", got, err)
+	}
+	importedEmpty.Labels = []string{"different"}
+	if _, err := schema.ReserveRunnerDispatch(ctx, importedEmpty); PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("different migrated empty reservation parameters were accepted: %v", err)
+	}
 	runtime, err := NewPostgresRuntime(ctx, schema, tenant, ownerToken, "")
 	if err != nil {
 		t.Fatal(err)
@@ -1332,6 +1358,14 @@ func TestPostgresCutover_PreservesTaskWriteReceiptsInBothDirections(t *testing.T
 	t.Cleanup(func() { _ = restored.Close() })
 	verifyReturnedRunnerTerminalCutover(t, restored, sourceTerminal)
 	verifyReturnedRunnerTerminalCutover(t, restored, legacyTerminal)
+	returnedEmptyWorker, err := restored.Authenticate(ctx, sourceTerminal.worker, ownerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restored.ReserveKeyedDispatch(ctx, returnedEmptyWorker, emptySelection); err != nil || got != nil {
+		t.Fatalf("returned SQLite empty reservation started new work: %+v (%v)", got, err)
+	}
+	t.Log("Empty Runner selection survived the SQLite and PostgreSQL authority roundtrip")
 	t.Log("The unmanaged SQLite Runner terminal receipt survived PostgreSQL and the return to SQLite")
 	verifyReturnedRunnerTerminalCutover(t, restored, nativeTerminal)
 	t.Log("SQLite and PostgreSQL preserved the original Runner responses and evidence, including release_pending before the Owner released the native dispatch")

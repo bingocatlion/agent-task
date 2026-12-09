@@ -74,6 +74,29 @@ func TestLiveScyllaTenantReconcilesRunnerCommandsAfterHeadAdvances(t *testing.T)
 	reservation := storage.RunnerDispatchReservation{TaskClaimCommand: storage.TaskClaimCommand{ProjectKey: project, TaskID: task.ID,
 		Credential: testAgentBearer, RequestID: "reserve-first"}, BaseURL: active.BaseURL, PlatformProject: active.PlatformProject,
 		WorkflowID: active.WorkflowID, BindingID: active.ID, BindingVersion: active.Version}
+	t.Run("empty manual reservation never consumes later work", func(t *testing.T) {
+		empty := reservation
+		empty.RequestID, empty.TaskID, empty.Labels = "empty-first", "", []string{"later"}
+		reserve := func(s *TenantStore) (*storage.Dispatch, error) { return s.ReserveRunnerDispatch(ctx, empty) }
+		faults.failBefore = context.DeadlineExceeded
+		_, err := reserve(writer)
+		assertRuntimeFault(t, err, "COMMIT_UNKNOWN")
+		before := liveProjectCursor(t, peer, project)
+		faults.interruptResult = func() error {
+			late := taskBatch(project, testOwnerBearer, "after-empty-runner")
+			late.Drafts[0].Labels = []string{"later"}
+			if _, err := peer.CreateRuntimeTasks(ctx, late); err != nil {
+				t.Fatal(err)
+			}
+			return context.DeadlineExceeded
+		}
+		if got := requireRuntimeCommandReceipt(t, writer, peer, "empty Runner reservation", reserve); got != nil || liveProjectCursor(t, peer, project) != before+1 {
+			t.Fatalf("empty reservation did not preserve the later task and cursor: %+v", got)
+		}
+		empty.BindingVersion++
+		_, err = reserve(peer)
+		assertRuntimeFault(t, err, "CONFLICT")
+	})
 	ref := storage.RunnerDispatchRef{ProjectKey: project, RequestID: reservation.RequestID}
 	reserve := func(s *TenantStore) (*storage.Dispatch, error) { return s.ReserveRunnerDispatch(ctx, reservation) }
 	beforeReservation := liveProjectCursor(t, peer, project)

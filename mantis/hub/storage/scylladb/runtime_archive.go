@@ -141,7 +141,11 @@ func ProjectRuntimeArchiveWithContentKeys(ctx context.Context, archive TenantArc
 		}
 		if storage.IsRunnerArchiveReceipt(family) {
 			project, request, _ := strings.Cut(coordinate, "/")
-			key := storage.CommandKey{Project: project, Principal: "@owner", Kind: family, RequestID: request}
+			principal := "@owner"
+			if family == storage.RunnerEmptyReservationKind {
+				principal = storage.RunnerEmptyReservationPrincipal
+			}
+			key := storage.CommandKey{Project: project, Principal: principal, Kind: family, RequestID: request}
 			receipt, err := decodeArchiveValue[storage.Receipt](body)
 			if err != nil || projects[project] == nil || storage.ValidateRunnerArchiveReceipt(key, receipt) != nil {
 				return empty, ErrNodeIntegrity

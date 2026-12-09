@@ -48,8 +48,8 @@ func TestMongoRunnerReservationCommitsLeaseOutboxAndReplays(t *testing.T) {
 		BaseURL: target.Value.BaseURL, PlatformProject: target.Value.PlatformProject, WorkflowID: target.Value.WorkflowID,
 		BindingID: target.Value.ID, BindingVersion: target.Value.Version}
 	ok := mongoWriteAccepted()
-	start := append(claimFenceReplies(), findTasksReply(runnerDispatchCollection), findTasksReply(runnerBindingCollection, target))
-	replies := append(start[:7:7], findTasksReply(taskCollection), findTasksReply(taskCollection, task), findTasksReply(dependencyCollection),
+	start := append(claimFenceReplies(), findTasksReply(runnerDispatchCollection), findTasksReply(receiptCollection), findTasksReply(runnerBindingCollection, target))
+	replies := append(start[:8:8], findTasksReply(taskCollection), findTasksReply(taskCollection, task), findTasksReply(dependencyCollection),
 		ok, ok, ok, ok, ok)
 	store, commands := mockTaskStore(t, replies...)
 	first, err := store.ReserveRunnerDispatch(t.Context(), in)
@@ -57,15 +57,15 @@ func TestMongoRunnerReservationCommitsLeaseOutboxAndReplays(t *testing.T) {
 		first.Target == nil || *first.Target != target.Value {
 		t.Fatalf("unexpected Runner reservation: %+v (%v)", first, err)
 	}
-	occupancy := mongoUpdateFields(t, (*commands)[10].Command).Lookup("$set", "runner_occupation").Document()
-	selected := handoffReceiptFromInsert[runnerDispatch](t, (*commands)[13].Command)
+	occupancy := mongoUpdateFields(t, (*commands)[11].Command).Lookup("$set", "runner_occupation").Document()
+	selected := handoffReceiptFromInsert[runnerDispatch](t, (*commands)[14].Command)
 	if occupancy.Lookup("request").StringValue() != in.RequestID || occupancy.Lookup("generation").AsInt64() != selected.Generation ||
 		selected.ID.Scope != task.ID.Scope || selected.Work == nil || !selected.Work.Until.Equal(claimTime) ||
-		selected.CredentialDigest != digestCredential(in.Credential) || bytes.Contains((*commands)[13].Command, []byte(in.Credential)) ||
-		(*commands)[14].CommandName != "commitTransaction" {
+		selected.CredentialDigest != digestCredential(in.Credential) || bytes.Contains((*commands)[14].Command, []byte(in.Credential)) ||
+		(*commands)[15].CommandName != "commitTransaction" {
 		t.Fatal("Runner reservation did not atomically publish safe task occupation, dispatch and work")
 	}
-	for _, index := range []int{10, 11, 12, 13, 14} {
+	for _, index := range []int{11, 12, 13, 14, 15} {
 		if (*commands)[index].Command.Lookup("txnNumber").AsInt64() != (*commands)[0].Command.Lookup("txnNumber").AsInt64() {
 			t.Fatal("Runner reservation writes escaped the transaction")
 		}
@@ -76,30 +76,30 @@ func TestMongoRunnerReservationCommitsLeaseOutboxAndReplays(t *testing.T) {
 		t.Fatalf("reservation replay did not reuse the saved execution key: %+v (%v)", replay, err)
 	}
 	in.BindingVersion++
-	store, commands = mockTaskStore(t, append(start[:7:7], ok)...)
+	store, commands = mockTaskStore(t, append(start[:8:8], ok)...)
 	_, err = store.ReserveRunnerDispatch(t.Context(), in)
 	assertClaimFault(t, err, "CONFLICT")
-	if (*commands)[7].CommandName != "abortTransaction" {
+	if (*commands)[8].CommandName != "abortTransaction" {
 		t.Fatal("a stale binding proceeded to task selection")
 	}
 	in.BindingVersion--
 	unknown := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 50},
 		{Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}
-	unknownReplies := append(replies[:14:14], unknown, ok)
+	unknownReplies := append(replies[:15:15], unknown, ok)
 	unknownReplies = append(unknownReplies,
 		findTasksReply(credentialCollection, credentialAuthority{Actor: "agent", Project: claimProject.Project, Channel: "both"}),
 		findTasksReply(agentCollection, bson.M{"name": "Worker"}),
 		findTasksReply(grantCollection, bson.M{"scope": "write"}),
 		findTasksReply(projectCollection, projectState{ID: keyForProject(claimProject), LeaseClock: claimTime}),
-		claimFenceReplies()[4], findTasksReply(runnerDispatchCollection), ok)
+		claimFenceReplies()[4], findTasksReply(runnerDispatchCollection), findTasksReply(receiptCollection), ok)
 	store, commands = mockTaskStore(t, unknownReplies...)
 	unconfirmed, err := store.ReserveRunnerDispatch(t.Context(), in)
 	assertClaimFault(t, err, "COMMIT_UNKNOWN")
-	if unconfirmed != nil || len(*commands) != len(unknownReplies) || (*commands)[15].CommandName != "abortTransaction" ||
+	if unconfirmed != nil || len(*commands) != len(unknownReplies) || (*commands)[16].CommandName != "abortTransaction" ||
 		(*commands)[len(*commands)-1].CommandName != "abortTransaction" {
 		t.Fatal("an unknown commit did not finish a read-only check of the unconfirmed dispatch")
 	}
-	for _, command := range (*commands)[16 : len(*commands)-1] {
+	for _, command := range (*commands)[17 : len(*commands)-1] {
 		if command.CommandName != "find" {
 			t.Fatalf("the receipt lookup issued a %s command", command.CommandName)
 		}

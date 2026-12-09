@@ -116,8 +116,15 @@ func (s *Schema) reserveRunnerDispatchOn(ctx context.Context, writer transaction
 			return err
 		}
 		lease, err := selectClaim(ctx, tx, in.TaskClaimCommand, agent, policy, now)
-		if err != nil || lease == nil {
+		if err != nil {
 			return err
+		}
+		if lease == nil {
+			emptyReceipt, err := in.EmptyReceipt(agent, credential)
+			if err != nil {
+				return err
+			}
+			return emptyReceipt.Save(ctx, commandReceipts{tx: tx, tenant: ref.Tenant})
 		}
 		out, err = createRunnerDispatch(ctx, tx, ref, *lease, target, fingerprint, credential, 0)
 		return err
@@ -141,6 +148,16 @@ func readRunnerReservation(ctx context.Context, tx pgx.Tx, ref storage.RunnerDis
 	agent, credential, fingerprint string,
 ) (*storage.Dispatch, error) {
 	prior, err := loadRunnerDispatch(ctx, tx, ref)
+	if errors.Is(err, pgx.ErrNoRows) {
+		emptyReceipt, err := in.EmptyReceipt(agent, credential)
+		if err != nil {
+			return nil, err
+		}
+		if found, err := emptyReceipt.Read(ctx, commandReceipts{tx: tx, tenant: ref.Tenant}); err != nil || found {
+			return nil, err
+		}
+		return nil, pgx.ErrNoRows
+	}
 	if err != nil {
 		return nil, err
 	}

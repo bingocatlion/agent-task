@@ -49,7 +49,7 @@ func (rows *mongoArchiveRows) visitCommandReceipt(collection string, raw bson.Ra
 		return collectArchiveRow(raw, rows.recoveryReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.PlanStageStartKind, storage.PlanConflictReviewKind, storage.PlanInlinePreviewKind:
 		return collectArchiveRow(raw, rows.planControlReceipts, func(row taskResultReceipt) receiptID { return row.ID })
-	case storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind, storage.RunnerSettledControlKind:
+	case storage.RunnerBindingWriteKind, storage.RunnerAutoPolicyWriteKind, storage.RunnerSettledControlKind, storage.RunnerEmptyReservationKind:
 		return collectArchiveRow(raw, rows.runnerReceipts, func(row taskResultReceipt) receiptID { return row.ID })
 	case storage.LegacyRulePublishKind:
 		return collectArchiveRow(raw, rows.legacyRuleReceipts, func(row taskResultReceipt) receiptID { return row.ID })

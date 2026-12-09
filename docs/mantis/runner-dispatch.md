@@ -37,6 +37,8 @@ The Hub matches the execution instance to its configured credential and resolves
 
 Retry with the same request and target values while the original lease is valid. The Hub looks up the original run by key, submits through the keyed endpoint only when the platform confirms that no association exists, and resumes polling linked runs. A completed request returns its recorded result. Any Hub instance using the same SQLite file and configured execution endpoint can recover pending work after a restart. The foreground request and background worker share a short per-dispatch lease. A receipt with `reconciling: true` means another worker is processing that dispatch and the CLI continues polling. Pending keyed dispatches keep the task occupied if the Agent lease expires. An unresolved record created before the keyed endpoint requires inspection in the execution platform.
 
+The Hub records an empty manual selection under its request ID. Repeating that request returns the same result even after more tasks become eligible. Use a new request ID to select from the current queue. The managed endpoint continues to report an empty selection as `409 CONFLICT` with the message `No eligible Hub task in the selected project or change.`
+
 Apply execution migration `050_mantis_run_dispatch_keys.sql` and deploy the keyed platform API before upgrading the Hub. The platform commits the association and run together. The Hub uses `POST /api/runs/dispatch` for keyed creation and `GET /api/runs/by-dispatch-key/{key}?projectId=...` for lookup. Run lookup requires project read access. A key stays reserved if its run is deleted.
 
 Use the Owner credential to cancel or reconcile an existing request.

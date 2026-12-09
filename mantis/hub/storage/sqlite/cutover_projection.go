@@ -50,7 +50,7 @@ const cutoverPlanControlKinds = "'" + storage.PlanStageStartKind + "','" + stora
 
 const cutoverGraphBuildKinds = "'" + storage.GraphPrepareKind + "','" + storage.GraphFailureKind + "'"
 
-const cutoverRunnerSettingsKinds = "'" + storage.RunnerBindingWriteKind + "','" + storage.RunnerAutoPolicyWriteKind + "','" + storage.RunnerSettledControlKind + "'"
+const cutoverRunnerSettingsKinds = "'" + storage.RunnerBindingWriteKind + "','" + storage.RunnerAutoPolicyWriteKind + "','" + storage.RunnerSettledControlKind + "','" + storage.RunnerEmptyReservationKind + "'"
 
 var cutoverProjections = []cutoverProjection{
 	{"projects", "id deps_unblock_on event_cursor rule_display_name rule_variables rule_variables_revision", `SELECT p.id,p.unblock_on,

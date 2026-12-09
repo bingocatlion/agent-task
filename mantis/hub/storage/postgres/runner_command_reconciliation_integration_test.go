@@ -95,6 +95,43 @@ func verifyPostgresRunnerCommandReadback(t *testing.T, writer, peer *Schema, ten
 		fixture.assertEvents(t, peer, "task_claimed", 1)
 	})
 
+	t.Run("empty manual reservation never consumes later work", func(t *testing.T) {
+		ctx := t.Context()
+		fixture := newPostgresRunnerReadback(t, writer, tenant, owner, "runner-empty-receipt")
+		binding := fixture.putBinding(t, writer, fixture.bindingInput())
+		input := fixture.reservation(binding, fixture.worker, "empty-first")
+		input.TaskID, input.Labels = "", []string{"later"}
+		apply := func(s *Schema, pool transactionStarter) (*storage.Dispatch, error) {
+			return s.reserveRunnerDispatchOn(ctx, pool, input)
+		}
+		_, err := apply(writer, runnerCommitLoss{transactionStarter: writer.pool})
+		assertPostgresReviewFault(t, err, "COMMIT_UNKNOWN")
+		var taskID string
+		original := recoverPostgresCommand(t, writer, peer, apply, func(*storage.Dispatch) {
+			draft := storage.RuntimeTaskBatch{TaskAccess: storage.TaskAccess{ProjectKey: fixture.key, Credential: owner},
+				RequestID: "later-task", InputSHA256: credentialDigest("later-task"), Drafts: []storage.RuntimeTaskDraft{{Ref: "later", Title: "Late task", Labels: []string{"later"}}}}
+			tasks, err := peer.CreateRuntimeTasks(ctx, draft)
+			if err != nil || len(tasks) != 1 {
+				t.Fatalf("create late task: %v", err)
+			}
+			taskID = tasks[0].ID
+		})
+		if current, err := apply(peer, peer.pool); original != nil || current != nil || err != nil {
+			t.Fatalf("empty reservation did not replay unchanged: %+v (%v)", current, err)
+		}
+		fixture.assertEvents(t, peer, "task_claimed", 0)
+		input.BindingVersion++
+		_, err = apply(peer, peer.pool)
+		assertPostgresReviewFault(t, err, "CONFLICT")
+		input.BindingVersion, input.RequestID = binding.Version, "next-selection"
+		if dispatched, err := apply(peer, peer.pool); err != nil || dispatched == nil || dispatched.TaskID != taskID || dispatched.Attempt != 1 {
+			t.Fatalf("new request did not reserve the later task: %+v (%v)", dispatched, err)
+		}
+		ref := storage.RunnerDispatchRef{ProjectKey: fixture.key, RequestID: input.RequestID}
+		work := fixture.claim(t, peer, ref, binding)
+		fixture.finish(t, peer, ref, work, "later-fixture-run", "succeeded")
+	})
+
 	t.Run("replacement binding invalidates an old start grant", func(t *testing.T) {
 		ctx := t.Context()
 		fixture := newPostgresRunnerReadback(t, writer, tenant, owner, "runner-binding-start")

@@ -228,6 +228,14 @@ func (s *TenantStore) ReserveRunnerDispatch(ctx context.Context, in storage.Runn
 			}
 			return &prior.Value, nil
 		}
+		emptyReceipt, err := in.EmptyReceipt(actor.ID, contentRef([]byte(in.Credential)))
+		if err != nil {
+			return nil, err
+		}
+		receipts := credentialReceipts{tx: tx}
+		if found, err := emptyReceipt.Read(ctx, receipts); err != nil || found {
+			return nil, err
+		}
 		if replayOnly {
 			return nil, ErrCommitUnknown
 		}
@@ -251,10 +259,13 @@ func (s *TenantStore) ReserveRunnerDispatch(ctx context.Context, in storage.Runn
 		}
 		if task == nil {
 			if len(tx.changes) != 0 {
-				tx.fenceLeaseTime(at, expiry)
-				return nil, tx.put("project/"+project.ID, project)
+				if err := tx.put("project/"+project.ID, project); err != nil {
+					return nil, err
+				}
 			}
-			return nil, nil
+			tx.fenceLeaseTime(at, expiry)
+			tx.deadline = expiry.Add(-leaseClockMargin)
+			return nil, emptyReceipt.Save(ctx, receipts)
 		}
 		tx.fenceLeaseTime(at, expiry)
 		tx.deadline = expiry.Add(-leaseClockMargin)

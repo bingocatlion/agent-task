@@ -170,6 +170,8 @@ MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-ssh-quorum.json \
 
 测试机与发起端平台相同时，复用本地 `mongod`。混合平台通过 `MANTIS_MONGO_SSH_BINARIES` 指定本机保存的其他平台二进制。键使用对端 `uname -sm` 的结果，例如 `'{"Linux x86_64":"/opt/fixtures/linux-x64/mongod"}'`。适配二进制需在对应测试机上可运行，并与本地 `mongod` 使用同一发布版本。夹具向各测试机的私有临时目录传输压缩后二进制，解压后复核 SHA-256 和 `mongod --version`，随后传输成员证书。
 
+对端已有经过校验的 `mongod` 时，可用 `MANTIS_MONGO_SSH_REMOTE_BINARIES` 按 SSH 对端提供二进制的绝对路径与预先核对的 SHA-256。键与 `MANTIS_MONGO_SSH_PEERS` 中的目标一致，值为包含 `path` 和 `sha256` 的对象。该对端优先使用已有文件。夹具先复制到本次私有临时目录，校验副本摘要后再执行并核对发布版本。已有文件由原部署保管。
+
 可以在 `MANTIS_MONGO_SSH_CONTROL_SOCKETS` 中按 SSH 对端指定已连接的 OpenSSH 控制套接字，例如 `'{"mongo-fixture-b":"/tmp/fixture-b.sock"}'`。原 `MANTIS_MONGO_SSH_CONTROL_SOCKET` 继续支持单个 SSH 对端。复用的主连接由使用者管理，夹具退出时清理测试数据和本次端口转发。
 
 两个 Hub 均在发起端运行。MongoDB 使用 TLS，主机之间通过 SSH 转发。报告包含成员与 Hub 放置、操作系统与 CPU 架构和 MongoDB 发布版本。夹具从各主机读取系统标识，报告只保留每轮随机密钥生成的指纹。恢复多数派后，夹具等待两个原 Hub 在 15 秒内恢复读取并记录实际耗时，随后验证原请求只执行一次。目标部署网络和故障域隔离仍需直接验收。
@@ -181,7 +183,7 @@ bash scripts/verify-mantis-storage-contract.sh mongodb-auth-quorum-ssh-2-hosts /
 bash scripts/verify-mantis-storage-contract.sh mongodb-auth-quorum-ssh-3-hosts /tmp/mantis-mongodb-ssh-quorum.json
 ```
 
-校验器检查成员与 Hub 放置、主机指纹、主节点切换和多数派恢复结果。GitHub 托管 CI 继续使用同机认证与多数派报告。
+校验器检查成员与 Hub 放置、主机指纹、成员平台及发布版本。认证多数派报告还须包含被暂停成员、主节点探测失败、HTTP 503 的实测用时，以及两个原 Hub 的读取恢复计时。HTTP 请求与恢复探测沿用夹具现有的 8 秒和 15 秒时限。旧报告可用其对应提交的校验器复核，当前验收使用新生成的报告。GitHub 托管 CI 继续使用同机认证与多数派报告。
 
 Hub 接受 URI 中小于 10 秒的正数 `serverSelectionTimeoutMS`。默认值和上限均为 10 秒。共享事务用同一个截止时间控制执行与提交，回滚和会话清理另有短时预算。请求在提交前因 MongoDB 不可用而失败时，可用同一请求 ID 在恢复后重试。收到 `COMMIT_UNKNOWN` 时，用原 ID 和参数取回已提交回执或在原操作未提交时重新执行。 [MongoDB Go 驱动超时](https://www.mongodb.com/docs/drivers/go/current/context/)
 

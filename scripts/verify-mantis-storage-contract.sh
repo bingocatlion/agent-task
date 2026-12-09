@@ -106,23 +106,22 @@ verify_report() {
         (.host_fingerprints | type == "object" and keys == $labels and
           all(.[]; type == "string" and test("^[a-f0-9]{64}$")) and
           ([.[]] | unique | length) == $mongo_hosts) and
-        (if has("member_platforms") or has("mongod_version") then
-          .mongod_version == $engine_version and
-          (.member_platforms | type == "array" and length == 3 and
-            all(.[]; type == "string" and test("^(Darwin|Linux) [A-Za-z0-9_]+$")) and
-            ($mongo_hosts != 2 or .[1] == .[2]))
-        else true end)
+        .mongod_version == $engine_version and
+        (.member_platforms | type == "array" and length == 3 and
+          all(.[]; type == "string" and test("^(Darwin|Linux) [A-Za-z0-9_]+$")) and
+          ($mongo_hosts != 2 or .[1] == .[2]))
       end;
     def mongo_auth_quorum:
-      (.mongodb_fault.quorum |
+      .mongodb_fault as $fault | ($fault.quorum |
+        ([$fault.stopped_primary, $fault.replacement_primary, .paused_member] | sort) == [0, 1, 2] and
+        .rejected_probe_exit == 1 and
         .rejected_http_status == 503 and .rejected_code == "STORAGE_UNAVAILABLE" and
+        (.rejected_elapsed_ms | type == "number" and . == floor and . > 0 and . <= 8000) and
         .recovered_http_status == 200 and .replay_http_status == 200 and
         .rejected_project_count == 0 and .recovered_project_count == 1 and
-        (if has("hub_read_recovery") then
-          (.hub_read_recovery | type == "array" and length == 2 and all(.[];
-            (.recovery_ms | type == "number" and . >= 0 and . <= 15000) and
-            (.unavailable_responses | type == "number" and . >= 0 and . == floor)))
-        else true end) and
+        (.hub_read_recovery | type == "array" and ([.[].hub] | sort) == [0, 1] and all(.[];
+          (.recovery_ms | type == "number" and . == floor and . >= 0 and . <= 15000) and
+          (.unavailable_responses | type == "number" and . >= 0 and . == floor))) and
         (.rejected_probes | sort) == ([
           "no runtime credential", "wrong SCRAM password", "wrong certificate name",
           "plaintext", "untrusted-CA", "skip-verification"

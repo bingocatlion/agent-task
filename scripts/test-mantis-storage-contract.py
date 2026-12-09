@@ -73,9 +73,14 @@ class StorageContractGateTests(unittest.TestCase):
             if profile == "mongodb-auth-quorum":
                 report["fixture"] = "a02345678901"
                 report["mongodb_fault"]["quorum"] = {
+                    "paused_member": 2, "rejected_probe_exit": 1, "rejected_elapsed_ms": 3010,
                     "rejected_http_status": 503, "rejected_code": "STORAGE_UNAVAILABLE",
                     "rejected_project_count": 0, "recovered_project_count": 1,
                     "recovered_http_status": 200, "replay_http_status": 200,
+                    "hub_read_recovery": [
+                        {"hub": 0, "unavailable_responses": 0, "recovery_ms": 41},
+                        {"hub": 1, "unavailable_responses": 1, "recovery_ms": 242},
+                    ],
                     "rejected_probes": ["no runtime credential", "wrong SCRAM password", "wrong certificate name",
                                         "plaintext", "untrusted-CA", "skip-verification"],
                 }
@@ -238,9 +243,18 @@ class StorageContractGateTests(unittest.TestCase):
             ("mongodb", "mongodb_fault.stopped_primary", 3),
             ("mongodb-auth-quorum", "mongodb_fault.quorum", None),
             ("mongodb-auth-quorum", "mongodb_fault.quorum.rejected_http_status", 200),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum.paused_member", 1),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum.rejected_probe_exit", 0),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum.rejected_elapsed_ms", 8001),
             ("mongodb-auth-quorum", "mongodb_fault.quorum.rejected_code", "INTERNAL"),
             ("mongodb-auth-quorum", "mongodb_fault.quorum.replay_http_status", 503),
             ("mongodb-auth-quorum", "mongodb_fault.quorum.recovered_project_count", 2),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum.hub_read_recovery", None),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum.hub_read_recovery",
+             [{"hub": 0, "unavailable_responses": 1, "recovery_ms": 100}] * 2),
+            ("mongodb-auth-quorum", "mongodb_fault.quorum.hub_read_recovery",
+             [{"hub": 0, "unavailable_responses": 1, "recovery_ms": 100},
+              {"hub": 1, "unavailable_responses": 4, "recovery_ms": 15001}]),
             ("mongodb-auth-quorum", "mongodb_fault.quorum.rejected_probes", ["wrong SCRAM password"] * 6),
         ]:
             with self.subTest(profile=profile, field=field, value=value):
@@ -265,19 +279,20 @@ class StorageContractGateTests(unittest.TestCase):
         for count, labels in [(2, ["A", "B", "B"]), (3, ["A", "B", "C"])]:
             profile = f"mongodb-auth-quorum-ssh-{count}-hosts"
             topology = f"mongodb-three-member-{count}-host-ssh-x509-scram-after-quorum-recovery"
+            platforms = ["Darwin arm64", "Linux x86_64", "Linux x86_64" if count == 2 else "Linux aarch64"]
+            version = loopback["storage"]["engine_version"]
             fault = {
                 **loopback["mongodb_fault"],
                 "member_hosts": labels, "hub_hosts": ["A", "A"],
                 "host_fingerprints": {label: label.lower() * 64 for label in set(labels)},
                 "interhost_transport": "ssh-loopback-and-mongodb-tls",
+                "member_platforms": platforms, "mongod_version": version,
             }
-            platforms = ["Darwin arm64", "Linux x86_64", "Linux x86_64" if count == 2 else "Linux aarch64"]
-            version = loopback["storage"]["engine_version"]
             for case, overrides, accepted in [
                 ("measured placement", {}, True),
-                ("matched mixed platforms", {"member_platforms": platforms, "mongod_version": version}, True),
                 ("mismatched version", {"member_platforms": platforms, "mongod_version": "8.0.0"}, False),
-                ("missing version", {"member_platforms": platforms}, False),
+                ("missing version", {"mongod_version": None}, False),
+                ("missing member platforms", {"member_platforms": None}, False),
                 ("invalid platform", {"member_platforms": ["Darwin arm64", "invalid", "Linux x86_64"], "mongod_version": version}, False),
                 ("same-host platforms disagree", {"member_platforms": ["Darwin arm64", "Linux x86_64", "Linux aarch64"], "mongod_version": version}, count == 3),
                 ("labels without identities", {"host_fingerprints": None}, False),

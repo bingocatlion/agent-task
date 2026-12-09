@@ -10921,3 +10921,20 @@ Ubuntu ECS 上用真实 HTTP Hub、执行平台 API 和 SQLite 队列复验 SQLi
 CLI 竞态覆盖截断响应、回执缺失、类型不符、旧平台响应和权限拒绝。PostgreSQL 与 SQLite 的平台 HTTP 及通知工作进程竞态通过。ScyllaDB 三成员真库联调通过。企业钉钉会话的实际业务送达仍按 2.3 验收。
 
 验收入口为 `e2e/mantis/postgres-schema.sh --notification-relay` 和 `e2e/mantis/scylladb-team-atomicity.sh --notification-relay`。CLI 日志 SHA-256 为 `136ff33ffe1b967a5e7e2638fbcd2b17a29b9121cc465233f6938cab7e8a9abc`。前两个后端的日志 SHA-256 为 `2619f7451dce178c2fd79113a5c2eb3d692ffce34f33aefc1e18a8d8891f203d`。ScyllaDB 日志 SHA-256 为 `e182e5c28a6f04cedef2d0943c6011c7820159d6ff7bc3835fa942daae9fa202`。
+
+### MongoDB 混合平台与多数派故障报告
+
+MongoDB 8.0.32、BSON 030、三数据成员、零仲裁节点。成员以 X.509 验证身份，Hub 使用 SCRAM 运行账号。两轮分别在 Ubuntu ECS 环回配置及 macOS arm64 与 Ubuntu x86_64 的双机 SSH/TLS 配置验收。混合轮的初始主节点及两个 Hub 在 macOS，两个从节点位于 ECS。夹具复制已校验的 ECS 成员二进制，校验 SHA-256 和版本后启动。退出后原文件摘要一致，借用的 SSH 主连接保持运行。
+
+| 场景 | 成员位置 | 停止 / 新主 / 暂停成员编号 | 少数派返回 HTTP 503 | 达到副本集就绪后 Hub A / B 恢复读取 |
+| --- | --- | --- | ---: | ---: |
+| Ubuntu ECS 环回 | A/A/A | 0 / 2 / 1 | 3,003 ms | 5 / 6 ms |
+| macOS 与 Ubuntu ECS | A/B/B | 0 / 1 / 2 | 3,004 ms | 381 / 382 ms |
+
+两轮均拒绝六类不安全或无凭据连接、失去多数派时的只读拓扑探测和项目写入。恢复后确认少数派写入无残留。同一原请求成功一次，另一 Hub 由原回执读回相同结果。两份实际报告各通过七项 HTTP 存储合同，零失败、零跳过。
+
+当前验证器要求记录实际成员平台、版本、故障成员、少数派探测和两个活动 Hub 的恢复时限。修改实际报告移除 Hub 恢复记录、重复故障成员、改成探测成功或将首次响应改为超过 8 秒，均被拒绝。四项 SSH 夹具测试及 24 项报告校验测试通过。两份报告 SHA-256 分别为 `a03cc54b294190460053747e50cd2e58fd276b7808c10e7eb80100e6f7f1e540` 和 `1a9c992563afb6a9f8abe14e46c76e4e4d3d514351c4140a3dc61dfdb03a064c`。三台独立主机与目标部署网络继续按 6.1、6.5 验收。 [MongoDB 副本集成员](https://www.mongodb.com/docs/v8.0/core/replica-set-members/)
+
+### MongoDB 切主后的通知传输断连复验
+
+ECS 上的 MongoDB 8.0.32 三成员 TLS 真库强制终止主节点。新主节点当选后，真实 Hub 和执行平台 HTTP 重跑通知中继合同。首次入队后断开连接，中继以 GET 找回原回执并推进水位。错误事件类型被拒，归档后保留同一投递。受控钉钉通道只调用一次。验收使用 SQLite 执行平台队列。实际企业会话送达继续跟踪。日志 SHA-256 为 `f19ae54541913718505b016956065122fcf3006695697def4efcae94bf81d54e`。

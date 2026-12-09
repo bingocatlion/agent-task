@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -17,6 +18,11 @@ test('validates SSH socket and platform mappings', () => {
   assert.throws(() => sshFixtureOptions(peers, {MANTIS_MONGO_SSH_CONTROL_SOCKET: '/tmp/fixture-socket'}), /one SSH target/)
   assert.throws(() => sshFixtureOptions(peers, {MANTIS_MONGO_SSH_CONTROL_SOCKETS: '{"unlisted":"/tmp/socket"}'}), /match an SSH target/)
   assert.throws(() => sshFixtureOptions(peers, {MANTIS_MONGO_SSH_BINARIES: '{"Linux x86_64":false}'}), /must be paths/)
+  assert.throws(() => sshFixtureOptions(peers, {MANTIS_MONGO_SSH_REMOTE_BINARIES: '{"unlisted":{"path":"/tmp/mongod","sha256":"invalid"}}'}),
+    /must match an SSH target/)
+  assert.throws(() => sshFixtureOptions(peers, {
+    MANTIS_MONGO_SSH_REMOTE_BINARIES: JSON.stringify({[peers[0]]: {path: 'relative/mongod', sha256: 'a'.repeat(64)}}),
+  }), /requires an absolute path and SHA-256/)
 })
 
 function setup(t, testVersion) {
@@ -61,7 +67,7 @@ if (command === 'uname -sm') {
     MANTIS_MONGO_SSH_BINARIES: JSON.stringify({[otherPlatform]: otherBinary}),
     MANTIS_MONGO_SSH_CONTROL_SOCKETS: JSON.stringify({[peers[0]]: '/tmp/borrowed-fixture-socket'}),
   })
-  return {localBinary, certificate, options, log}
+  return {localBinary, otherBinary, certificate, options, log}
 }
 
 test('stages each platform artifact and keeps a borrowed SSH connection open', t => {
@@ -92,4 +98,30 @@ test('rejects a different MongoDB release even when its transferred hash matches
   } finally {
     fixture.close()
   }
+})
+
+test('copies a pinned remote MongoDB binary and rejects bytes that differ', t => {
+  const {localBinary, otherBinary, certificate, options, log} = setup(t, '8.0.32')
+  const correctHash = createHash('sha256').update(readFileSync(otherBinary)).digest('hex')
+  for (const hash of [correctHash, '0'.repeat(64)]) {
+    const remoteOptions = sshFixtureOptions(peers, {
+      MANTIS_MONGO_SSH_REMOTE_BINARIES: JSON.stringify({[peers[1]]: {path: otherBinary, sha256: hash}}),
+    })
+    const fixture = createSSHMembers(peers, {...options, binaries: new Map(), remoteBinaries: remoteOptions.remoteBinaries})
+    try {
+      const prepare = () => fixture.prepare([29001, 29002, 29003], localBinary, certificate, [certificate, certificate, certificate])
+      if (hash === correctHash) {
+        prepare()
+        assert.equal(fixture.placement().mongod_version, '8.0.32')
+      } else {
+        assert.throws(prepare, /staged MongoDB binary hash did not match/)
+      }
+    } finally {
+      fixture.close()
+    }
+  }
+  const calls = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  const commands = calls.filter(args => args.includes('-T') && args.includes(peers[1])).map(args => args.at(-1))
+  assert.ok(commands.some(command => command.includes('cp ') && command.includes(otherBinary)))
+  assert.ok(commands.every(command => !command.includes('gzip -dc')))
 })

@@ -4516,7 +4516,8 @@ fixture: try {
     })
     assert.equal((await write(second, 'after-primary-change')).status, 200)
     assert.ok((await read(first, '/projects')).some(project => project.id === 'after-primary-change'))
-    const held = members[addresses.findIndex(address => address !== oldPrimary && address !== newPrimary)]
+    const pausedMember = addresses.findIndex(address => address !== oldPrimary && address !== newPrimary)
+    const held = members[pausedMember]
     const rejectedProject = 'rejected-without-majority'
     const requestId = 'create-during-quorum-loss'
     let rejection
@@ -4525,14 +4526,17 @@ fixture: try {
       execFileSync(mongoInit, ['minority', ...addresses], {
         env: {...env, MANTIS_FIXTURE_SURVIVING_MEMBER: newPrimary}, encoding: 'utf8', timeout: 50_000,
       })
-      assert.equal(execProbe(env.MANTIS_MONGODB_URI).status, 1, 'the read-only primary probe must fail without a majority')
+      const probeExit = execProbe(env.MANTIS_MONGODB_URI).status
+      assert.equal(probeExit, 1, 'the read-only primary probe must fail without a majority')
       const disputedAt = performance.now()
       const denied = await write(first, rejectedProject, 8_000, requestId)
+      const rejectedElapsed = Math.round(performance.now() - disputedAt)
       assert.equal(denied.status, 503, 'the Hub must report database unavailability before the client deadline')
       const {code} = await denied.json()
       assert.equal(code, 'STORAGE_UNAVAILABLE')
-      rejection = {rejected_http_status: denied.status, rejected_code: code}
-      console.log('MongoDB without a majority returned HTTP 503 STORAGE_UNAVAILABLE in', Math.round(performance.now() - disputedAt), 'ms')
+      rejection = {paused_member: pausedMember, rejected_probe_exit: probeExit, rejected_http_status: denied.status,
+        rejected_code: code, rejected_elapsed_ms: rejectedElapsed}
+      console.log('MongoDB without a majority returned HTTP 503 STORAGE_UNAVAILABLE in', rejectedElapsed, 'ms')
     } finally {
       held.signal('SIGCONT')
     }
@@ -4564,7 +4568,7 @@ fixture: try {
       assert.ok(ids.includes('before-primary-change') && ids.includes('after-primary-change'))
       rejectedProjectCount += ids.filter(id => id === rejectedProject).length
     }
-    const hubReadRecovery = recoveredReads.map(({unavailable_responses, recovery_ms}) => ({unavailable_responses, recovery_ms}))
+    const hubReadRecovery = recoveredReads.map(({unavailable_responses, recovery_ms}, hub) => ({hub, unavailable_responses, recovery_ms}))
     console.log('Running Hubs recovered reads after MongoDB quorum returned:', JSON.stringify(hubReadRecovery))
     assert.equal(rejectedProjectCount, 0)
     const applied = await write(second, rejectedProject, 8_000, requestId)

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 
 function shellQuote(value) {
   return "'" + String(value).replaceAll("'", "'\\''") + "'"
@@ -62,6 +62,19 @@ function mongoVersion(output) {
 export function sshFixtureOptions(targets, env) {
   const controlSockets = parsePaths(env.MANTIS_MONGO_SSH_CONTROL_SOCKETS, 'SSH control sockets')
   const bins = parsePaths(env.MANTIS_MONGO_SSH_BINARIES, 'SSH platform binaries')
+  const remoteBinaries = new Map()
+  if (env.MANTIS_MONGO_SSH_REMOTE_BINARIES !== undefined) {
+    const configured = JSON.parse(env.MANTIS_MONGO_SSH_REMOTE_BINARIES)
+    assert.ok(configured && typeof configured === 'object' && !Array.isArray(configured),
+      'SSH remote binaries must map targets to paths and hashes')
+    for (const [target, binary] of Object.entries(configured)) {
+      assert.ok(targets.includes(target), 'A remote binary must match an SSH target')
+      assert.ok(binary && typeof binary.path === 'string' && posix.isAbsolute(binary.path) &&
+        typeof binary.sha256 === 'string' && /^[a-f0-9]{64}$/.test(binary.sha256),
+      'A remote binary requires an absolute path and SHA-256')
+      remoteBinaries.set(target, binary)
+    }
+  }
   const legacy = env.MANTIS_MONGO_SSH_CONTROL_SOCKET
   if (legacy) {
     assert.equal(targets.length, 1, 'A single preconnected socket requires one SSH target')
@@ -78,10 +91,10 @@ export function sshFixtureOptions(targets, env) {
     assert.ok(!binaries.has(key), 'Platform binary mappings must be unique')
     binaries.set(key, path)
   }
-  return { controlSockets, binaries }
+  return { controlSockets, binaries, remoteBinaries }
 }
 
-export function createSSHMembers(targets, {controlSockets, binaries}) {
+export function createSSHMembers(targets, {controlSockets, binaries, remoteBinaries = new Map()}) {
   assert.ok(targets.length === 1 || targets.length === 2, 'Provide one or two SSH targets')
   assert.equal(new Set(targets).size, targets.length, 'SSH targets must be distinct')
   for (const target of targets) {
@@ -161,22 +174,32 @@ export function createSSHMembers(targets, {controlSockets, binaries}) {
           peer.ownsSocket = true
         }
         const platform = platformName(remote(peer, 'uname -sm'))
-        const artifact = artifactFor(platform)
         platforms.set(peer.label, platform)
         recordHost(peer.label, remote(peer, identifyHost))
         const directory = remote(peer, 'mktemp -d /tmp/mantis-mongo-peer.XXXXXX').trim()
         assert.match(directory, /^\/tmp\/mantis-mongo-peer\.[a-zA-Z0-9]+$/)
         peer.directory = directory
-        const fd = openSync(artifact.compressed, 'r')
-        try {
-          remote(peer, `umask 077; gzip -dc > ${directory}/mongod && chmod 700 ${directory}/mongod`,
-            { stdio: [fd, 'pipe', 'pipe'], timeout: 240_000 })
-        } finally {
-          closeSync(fd)
+        const stagedBinary = directory + '/mongod'
+        const existing = remoteBinaries.get(peer.target)
+        let expectedHash
+        if (existing) {
+          remote(peer, `umask 077; cp ${shellQuote(existing.path)} ${stagedBinary}`)
+          expectedHash = existing.sha256
+        } else {
+          const artifact = artifactFor(platform)
+          const fd = openSync(artifact.compressed, 'r')
+          try {
+            remote(peer, `umask 077; gzip -dc > ${stagedBinary}`,
+              { stdio: [fd, 'pipe', 'pipe'], timeout: 240_000 })
+          } finally {
+            closeSync(fd)
+          }
+          expectedHash = artifact.hash
         }
-        const remoteHash = remote(peer, `(${checksum}) < ${directory}/mongod`).trim().split(/\s+/)[0]
-        assert.equal(remoteHash, artifact.hash, 'The uploaded MongoDB binary hash did not match')
-        assert.equal(mongoVersion(remote(peer, directory + '/mongod --version')), version, 'The MongoDB members must use the same release version')
+        const remoteHash = remote(peer, `(${checksum}) < ${stagedBinary}`).trim().split(/\s+/)[0]
+        assert.equal(remoteHash, expectedHash, 'The staged MongoDB binary hash did not match')
+        assert.equal(mongoVersion(remote(peer, `chmod 700 ${stagedBinary} && ${stagedBinary} --version`)), version,
+          'The MongoDB members must use the same release version')
         remote(peer, `umask 077; cat > ${directory}/ca.pem`, { input: readFileSync(ca) })
         for (const [id, label] of hosts.entries()) {
           if (label !== peer.label) continue

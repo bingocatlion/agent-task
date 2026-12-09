@@ -7,6 +7,12 @@ mode=${1:-}
 native_pattern='^TestLiveScyllaTenant'
 case "$mode" in
   ''|--storage-contract|--notification-relay) ;;
+  --quorum-recovery)
+    if [[ $# != 1 ]]; then
+      printf 'Usage: %s --quorum-recovery\n' "$0" >&2
+      exit 2
+    fi
+    ;;
   --native-contracts)
     if [[ $# -gt 2 || ( $# == 2 && -z "$2" ) ]]; then
       printf 'Usage: %s --native-contracts [TEST_REGEXP]\n' "$0" >&2
@@ -104,7 +110,7 @@ case "$mode" in
     test -f "$web_dir/index.html"
     : "${MANTIS_CAPACITY_REPORT:?Set MANTIS_CAPACITY_REPORT to a new report path}"
     ;;
-  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--quorum-task-batch|--cutover-receipts|--protection-receipts|--browser-board|--compare-writers REPORT_DIRECTORY|--compare-writer-order REPORT_DIRECTORY|--compare-projects REPORT_DIRECTORY|--compare-tenant-heads REPORT_DIRECTORY|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY|--compare-cpu-layout REPORT_DIRECTORY MEMBER1_CPUS MEMBER2_CPUS MEMBER3_CPUS HUB_CPUS]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [--storage-contract|--notification-relay|--native-contracts [TEST_REGEXP]|--recovery-contracts|--quorum-recovery|--quorum-task-batch|--cutover-receipts|--protection-receipts|--browser-board|--compare-writers REPORT_DIRECTORY|--compare-writer-order REPORT_DIRECTORY|--compare-projects REPORT_DIRECTORY|--compare-tenant-heads REPORT_DIRECTORY|--compare-hotspot LINUX_BASELINE_BINARY REPORT_DIRECTORY|--compare-native-hotspot LINUX_BASELINE_TEST REPORT_DIRECTORY|--compare-cpu-layout REPORT_DIRECTORY MEMBER1_CPUS MEMBER2_CPUS MEMBER3_CPUS HUB_CPUS]\n' "$0" >&2; exit 2 ;;
 esac
 node_shards=${MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS:-1}
 node_memory_mib=${MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB:-1280}
@@ -121,9 +127,15 @@ containers=()
 addresses=()
 network_created=false
 browser_network=
+quorum_container=
+quorum_args=()
 
 cleanup() {
   local result=$?
+  if [[ -n "$quorum_container" ]]; then
+    docker rm -f "$quorum_container" >/dev/null 2>&1 || true
+    rm -rf -- "$work/quorum"
+  fi
   if ((${#containers[@]})); then
     if ((result != 0)); then
       for container in "${containers[@]}"; do docker logs --tail 16 "$container" >&2 || true; done
@@ -228,6 +240,7 @@ run_storage_contract() {
   local cpu_flags=()
   if [[ -n "${hub_cpus:-}" ]]; then cpu_flags=(--cpuset-cpus "$hub_cpus"); fi
   docker run --rm --network "$network" ${cpu_flags[@]+"${cpu_flags[@]}"} \
+    ${quorum_args[@]+"${quorum_args[@]}"} \
     -v "$binary:/fixture/mantis-hub:ro" -v "$work/ca.crt:/fixture/ca.crt:ro" \
     -v "$root/e2e/mantis/storage-contract.mjs:/fixture/storage-contract.mjs:ro" \
     -e GITHUB_ACTIONS -e GITHUB_SHA -e GITHUB_RUN_ID \
@@ -250,6 +263,57 @@ run_storage_contract() {
 if [[ "$mode" == --storage-contract ]]; then
   run_storage_contract "$work/mantis-hub" "mantis_test_team_$$" \
     "${MANTIS_CONTRACT_REPORT:-}" "${MANTIS_SCYLLADB_HTTP_HOTSPOT:-0}"
+  exit
+fi
+
+if [[ "$mode" == --quorum-recovery ]]; then
+  mkdir "$work/quorum"
+  quorum_container="$network-contract"
+  quorum_args=(--name "$quorum_container" -v "$work/quorum:/fixture/quorum" -e MANTIS_SCYLLADB_QUORUM_GATE=/fixture/quorum)
+  unset MANTIS_SCYLLADB_HTTP_WRITER_TAKEOVER
+  run_storage_contract "$work/mantis-hub" "mantis_test_team_$$" "${MANTIS_CONTRACT_REPORT:-}" 0 &
+  quorum_pid=$!
+
+  wait_for_contract_phase() {
+    local marker=$1 attempt
+    for ((attempt = 0; attempt < 45; attempt++)); do
+      if [[ -f "$work/quorum/$marker" ]]; then return; fi
+      if ! kill -0 "$quorum_pid" 2>/dev/null; then break; fi
+      sleep 1
+    done
+    printf 'ScyllaDB quorum test did not reach %s\n' "$marker" >&2
+    return 1
+  }
+
+  publish_member_count() {
+    local marker=$1 expected=$2 attempt member_status observed
+    for ((attempt = 0; attempt < 35; attempt++)); do
+      if member_status=$(docker exec "${containers[0]}" nodetool status 2>/dev/null); then
+        observed=$(awk '$1 == "UN" {up++} $1 == "DN" {down++} END {printf "%d/%d", up+0, down+0}' <<< "$member_status")
+        if [[ "$observed" == "$expected/$((3 - expected))" ]]; then
+          printf '%s\n' "$expected" > "$work/quorum/.member-count"
+          mv "$work/quorum/.member-count" "$work/quorum/$marker"
+          return
+        fi
+      fi
+      sleep 1
+    done
+    printf 'ScyllaDB did not report %s active members\n' "$expected" >&2
+    return 1
+  }
+
+  wait_for_contract_phase baseline-committed
+  docker stop --timeout 3 "${containers[2]}" >/dev/null
+  test "$(docker inspect -f '{{.State.Running}}' "${containers[2]}")" = false
+  publish_member_count two-members 2
+  wait_for_contract_phase quorum-committed
+  docker stop --timeout 3 "${containers[1]}" >/dev/null
+  test "$(docker inspect -f '{{.State.Running}}' "${containers[1]}")" = false
+  publish_member_count one-member 1
+  wait_for_contract_phase minority-rejected
+  docker start "${containers[1]}" "${containers[2]}" >/dev/null
+  publish_member_count three-members 3
+  wait "$quorum_pid"
   exit
 fi
 

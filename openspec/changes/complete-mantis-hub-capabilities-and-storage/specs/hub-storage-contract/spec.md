@@ -29,6 +29,12 @@ The selected authority SHALL commit the applicable state, receipt, event and out
 - **THEN** the bridge may make one recovery call with the same tool, arguments, and authorized session
 - **AND** the bridge does not automatically repeat a write whose receipt identity is missing or whose response definitively rejects the request
 
+#### Scenario: Recover a ScyllaDB write after losing quorum
+
+- **WHEN** a ScyllaDB tenant command cannot read the required quorum before attempting publication
+- **THEN** Hub reports retryable storage unavailability without committing a task, receipt, or event for that request
+- **AND** after quorum recovers the original request can commit once, and a peer can replay its receipt without duplicating the event
+
 #### Scenario: Retry an already superseded claim
 
 - **WHEN** an Agent replays a receipt key after its original lease has expired, been released, or been replaced

@@ -36,7 +36,7 @@ verify_report() {
     mongodb-auth-quorum) engine=mongodb ;;
     mongodb-auth-quorum-ssh-2-hosts) engine=mongodb; mongo_hosts=2 ;;
     mongodb-auth-quorum-ssh-3-hosts) engine=mongodb; mongo_hosts=3 ;;
-    scylladb-team|scylladb-hotspot|scylladb-capacity|scylladb-three-host-capacity|scylladb-tenant-heads) engine=scylladb ;;
+    scylladb-team|scylladb-hotspot|scylladb-capacity|scylladb-three-host-capacity|scylladb-tenant-heads|scylladb-quorum-recovery) engine=scylladb ;;
   esac
   directory="$repo_root/mantis/hub/storage/$engine/migrations"
   extension=sql
@@ -148,6 +148,12 @@ verify_report() {
         ([.[].rack] | unique | length) == 3 and
         ([.[].node_fingerprint] | unique | length) == 3 and
         ([.[].host_fingerprint] | unique | length) == 3);
+    def scylla_quorum_recovery:
+      .scylladb_quorum |
+      .active_members == [3, 2, 1, 3] and .minority_http_status == 503 and
+      (.minority_code == "STORAGE_UNAVAILABLE" or .minority_code == "COMMIT_UNKNOWN") and
+      (.minority_elapsed_ms | type == "number" and . == floor and . >= 0 and . <= 10000) and
+      .minority_task_count_before_retry == 0 and .original_receipts_replayed == 2 and .created_events == 3;
     def scylla_latency_sample:
       .p95_ms | type == "number" and isfinite and . > 0;
     def scylla_sample_p95:
@@ -190,6 +196,7 @@ verify_report() {
       (($profile != "mongodb-auth-quorum" and $mongo_hosts == 0) or mongo_auth_quorum) and
       (($engine != "scylladb" or $profile == "scylladb") or scylla_team) and
       (if $profile == "scylladb-three-host-capacity" then scylla_three_hosts else has("scylladb_placement") | not end) and
+      ($profile != "scylladb-quorum-recovery" or (scylla_quorum_recovery and (has("write_capacity") | not))) and
       (($profile != "scylladb-hotspot" and ($scylla_capacity | not)) or scylla_hotspot(2)) and
       ($profile != "scylladb-tenant-heads" or scylla_tenant_heads) and
       (($scylla_capacity | not) or (.write_capacity |

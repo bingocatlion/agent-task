@@ -341,6 +341,14 @@ MANTIS_SCYLLADB_TEST_BOARD=only bash e2e/mantis/scylladb-team-atomicity.sh
 bash e2e/mantis/scylladb-team-atomicity.sh --recovery-contracts
 ```
 
+同机三成员故障夹具运行七项 HTTP 合同后，按顺序将成员数从三降为二、一，再恢复为三。两成员时继续写入并跨 Hub 核对回执。一成员时验证 503，恢复后检查该请求只有重试时才提交，另一个 Hub 可重放原回执。
+
+```sh
+MANTIS_CONTRACT_REPORT=./scylladb-quorum-recovery.json \
+  bash e2e/mantis/scylladb-team-atomicity.sh --quorum-recovery
+bash scripts/verify-mantis-storage-contract.sh scylladb-quorum-recovery ./scylladb-quorum-recovery.json
+```
+
 资源对照可设置 `MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS` 与 `MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB`。默认每节点为 1 个分片、1280 MiB。8 核、32 GB 的专用 Linux 测试机可先用默认配置跑基线，再以每节点 2 个分片、4096 MiB 跑同一构建和负载。报告记录请求的节点配置。两轮仍是单主机三成员，容量门禁继续使用各 Hub 的服务端 p95。
 
 ### 三台数据库主机的容量验收

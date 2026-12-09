@@ -27,6 +27,7 @@ let expectedEngine;
 let topology;
 let writeCapacity;
 let writerTakeover;
+let scyllaQuorum;
 let startScyllaTenantPeers;
 const processes = [];
 const execute = promisify(execFile);
@@ -194,6 +195,64 @@ async function verifyScyllaWriterTakeover() {
   const events = await at(1)(`/projects/${project}/events?after=0`);
   assert.deepEqual(events.items.filter(event => event.kind === 'task_created').map(event => event.task_id), taskIDs);
   writerTakeover = { source_exit: 'SIGKILL', original_response_recovered: true, created_events: taskIDs.length };
+}
+
+async function verifyScyllaQuorum(gateDir) {
+  const { project, a } = await newProject('replica-outage');
+  const path = '/tasks/create-batch';
+  const input = key => ({ project, request_id: key, tasks: [{ ref: key, title: key }] });
+  const baseline = await at(0, a.token)(path, input('before-outage'));
+  const baselineID = baseline.tasks[0].task.id;
+  const eventPath = `/projects/${project}/events?after=0`;
+  const taskPath = `/projects/${project}/tasks`;
+  const advance = async (completed, observed, expected) => {
+    await writeFile(join(gateDir, completed), '', { flag: 'wx' });
+    const deadline = performance.now() + 45_000;
+    while (performance.now() < deadline) {
+      try {
+        const raw = await readFile(join(gateDir, observed), 'utf8');
+        // The host publishes its verified member count by atomic rename.
+        assert.equal(Number(raw.trim()), expected, 'The observed ScyllaDB member count did not match the fault phase');
+        return;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      await delay(100);
+    }
+    throw new Error('ScyllaDB quorum fault phase did not become ready');
+  };
+
+  await advance('baseline-committed', 'two-members', 2);
+  const oneReplicaDown = input('one-replica-down');
+  const committed = await at(0, a.token)(path, oneReplicaDown);
+  const committedID = committed.tasks[0].task.id;
+  assert.deepEqual(await at(1, a.token)(path, oneReplicaDown), committed, 'Peer replay changed the committed quorum receipt');
+
+  await advance('quorum-committed', 'one-member', 1);
+  const minority = input('minority-attempt');
+  const began = performance.now();
+  const response = await request(endpoints[1], path, a.token, minority);
+  const minorityElapsed = Math.round(performance.now() - began);
+  const failure = await response.json();
+  assert.equal(response.status, 503, `Minority write returned ${failure.code ?? response.status}`);
+  assert.ok(['STORAGE_UNAVAILABLE', 'COMMIT_UNKNOWN'].includes(failure.code), 'Minority write must return a retryable storage failure');
+
+  await advance('minority-rejected', 'three-members', 3);
+  assert.deepEqual((await at(0)(taskPath)).map(task => task.id).sort(), [baselineID, committedID].sort(),
+    'The minority request appeared before retry');
+  assert.deepEqual(await at(0, a.token)(path, oneReplicaDown), committed, 'Recovery changed the committed quorum receipt');
+  const recovered = await at(0, a.token)(path, minority);
+  const recoveredID = recovered.tasks[0].task.id;
+  assert.deepEqual(await at(1, a.token)(path, minority), recovered, 'Peer replay changed the recovered result');
+  const conflict = await at(1, a.token)(path, { ...minority, tasks: [{ ...minority.tasks[0], title: 'changed' }] }, 409);
+  assert.equal(conflict.code, 'CONFLICT');
+  const events = (await at(1)(eventPath)).items.filter(event => event.kind === 'task_created');
+  assert.deepEqual(events.map(event => event.task_id), [baselineID, committedID, recoveredID], 'Each request must publish one task event');
+  scyllaQuorum = {
+    active_members: [3, 2, 1, 3], minority_http_status: response.status, minority_code: failure.code,
+    minority_elapsed_ms: minorityElapsed, minority_task_count_before_retry: 0,
+    original_receipts_replayed: 2, created_events: events.length,
+  };
 }
 
 async function measureScyllaHotspot(metricsHosts = process.env.MANTIS_SCYLLADB_METRICS_HOSTS?.split(',').filter(Boolean) ?? []) {
@@ -969,6 +1028,11 @@ try {
     assert.equal(topology, "scylladb-three-rack-tls-rf3-two-process-one-host");
     await verifyScyllaWriterTakeover();
   }
+  if (process.env.MANTIS_SCYLLADB_QUORUM_GATE) {
+    assert.equal(topology, 'scylladb-three-rack-tls-rf3-two-process-one-host');
+    assert.ok(!writeCapacity && !writerTakeover, 'Run the quorum fault fixture separately from capacity or Hub termination');
+    await verifyScyllaQuorum(process.env.MANTIS_SCYLLADB_QUORUM_GATE);
+  }
 } catch (error) {
   results.push({ name: 'fixture setup', status: 'failed', reason: error.name + ': ' + String(error.message).split('\n')[0] });
   process.exitCode = 1;
@@ -993,7 +1057,7 @@ try {
   const report = JSON.stringify({
     schema: 1, fixture, topology, storage: storageIdentity, storage_topology: storageTopology,
     binary_sha256: binarySHA256, ci: ciIdentity, passed, failed, skipped: 0, cases: results,
-    write_capacity: writeCapacity, writer_takeover: writerTakeover, scylladb_placement: scyllaPlacement,
+    write_capacity: writeCapacity, writer_takeover: writerTakeover, scylladb_placement: scyllaPlacement, scylladb_quorum: scyllaQuorum,
   }, null, 2);
   console.log(report);
   if (process.env.MANTIS_CONTRACT_REPORT) {

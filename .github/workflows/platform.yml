@@ -350,18 +350,22 @@ jobs:
         run: |
           bash e2e/mantis/scylladb-runtime.sh --storage-contract
           bash e2e/mantis/scylladb-team-atomicity.sh --protection-receipts
-      - name: Verify the ScyllaDB three-member TLS storage contract
+      - name: Verify the ScyllaDB three-member TLS storage and quorum recovery contract
         if: matrix.profile == 'scylladb-team'
         env:
           MANTIS_SCYLLADB_FIXTURE_IMAGE: scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
-        run: bash e2e/mantis/scylladb-team-atomicity.sh --storage-contract
+        run: bash e2e/mantis/scylladb-team-atomicity.sh --quorum-recovery
       - name: Require a complete report from the expected backend
         if: matrix.postgres_part != 'go'
         env:
           MANTIS_EXPECTED_PROFILE: ${{ matrix.profile || matrix.engine }}
           MANTIS_EXPECTED_SOURCE_SHA: ${{ github.sha }}
           MANTIS_EXPECTED_RUN_ID: ${{ github.run_id }}
-        run: bash scripts/verify-mantis-storage-contract.sh "$MANTIS_EXPECTED_PROFILE" "$MANTIS_CONTRACT_REPORT"
+        run: |
+          bash scripts/verify-mantis-storage-contract.sh "$MANTIS_EXPECTED_PROFILE" "$MANTIS_CONTRACT_REPORT"
+          if [[ "$MANTIS_EXPECTED_PROFILE" == scylladb-team ]]; then
+            bash scripts/verify-mantis-storage-contract.sh scylladb-quorum-recovery "$MANTIS_CONTRACT_REPORT"
+          fi
       - uses: actions/upload-artifact@v7
         if: always() && matrix.postgres_part != 'go'
         with:

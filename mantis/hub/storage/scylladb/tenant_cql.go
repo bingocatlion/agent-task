@@ -55,13 +55,37 @@ func (db *cqlCatalog) readHeadAt(ctx context.Context, tenant string, consistency
 		return tenantHead{}, nil
 	}
 	if err != nil {
-		return tenantHead{}, probeError(ctx, "could not read the ScyllaDB tenant commit head")
+		return tenantHead{}, cqlReadError(ctx, err, "could not read the ScyllaDB tenant commit head")
 	}
 	head.root, head.packed = strings.CutPrefix(storedRoot, packedRootPrefix)
 	if head == (tenantHead{}) || !validTenantHead(head) {
 		return tenantHead{}, ErrNodeIntegrity
 	}
 	return head, nil
+}
+
+// cqlReadError classifies failures before a publication attempt. Writers
+// retain their separate unknown-commit handling for an uncertain CAS.
+func cqlReadError(ctx context.Context, err error, message string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var requestErr interface {
+		error
+		GetCode() int
+	}
+	if errors.As(err, &requestErr) {
+		switch requestErr.GetCode() {
+		case gocql.ErrCodeUnavailable, gocql.ErrCodeOverloaded, gocql.ErrCodeBootstrapping,
+			gocql.ErrCodeReadTimeout, gocql.ErrCodeReadFailure:
+			return runtimeFault("STORAGE_UNAVAILABLE", message)
+		}
+	}
+	if errors.Is(err, gocql.ErrTimeoutNoResponse) || errors.Is(err, gocql.ErrNoConnections) ||
+		errors.Is(err, gocql.ErrNoConnectionsInPool) || errors.Is(err, gocql.ErrConnectionClosed) {
+		return runtimeFault("STORAGE_UNAVAILABLE", message)
+	}
+	return probeError(ctx, message)
 }
 
 // Older writers reject a prefixed root, and their pre-upgrade head CAS cannot
@@ -113,7 +137,7 @@ func (db *cqlCatalog) readNode(ctx context.Context, tenant, ref string) ([]byte,
 		return nil, nil
 	}
 	if err != nil {
-		return nil, probeError(ctx, "could not read the ScyllaDB tenant node at quorum")
+		return nil, cqlReadError(ctx, err, "could not read the ScyllaDB tenant node at quorum")
 	}
 	if digest != ref || contentRef(body) != ref {
 		return nil, ErrNodeIntegrity
@@ -208,7 +232,7 @@ func (db *cqlCatalog) readNodeBucket(ctx context.Context, tenant string, read no
 		rows[ref] = body
 	}
 	if err := iter.Close(); err != nil {
-		return nil, probeError(ctx, "could not read the ScyllaDB tenant node batch at quorum")
+		return nil, cqlReadError(ctx, err, "could not read the ScyllaDB tenant node batch at quorum")
 	}
 	if requireAll && len(expected) != 0 {
 		return nil, ErrNodeIntegrity
@@ -285,7 +309,7 @@ func (db *cqlCatalog) visitTenantNodes(ctx context.Context, tenant string, visit
 			}
 		}
 		if err := iter.Close(); err != nil {
-			return probeError(ctx, "could not inspect the ScyllaDB tenant node inventory")
+			return cqlReadError(ctx, err, "could not inspect the ScyllaDB tenant node inventory")
 		}
 	}
 	return nil
@@ -314,7 +338,7 @@ func (db *cqlCatalog) readProtectionAt(ctx context.Context, tenant string, consi
 		return tenantProtectionState{}, nil
 	}
 	if err != nil {
-		return tenantProtectionState{}, probeError(ctx, "could not read the ScyllaDB tenant protection state")
+		return tenantProtectionState{}, cqlReadError(ctx, err, "could not read the ScyllaDB tenant protection state")
 	}
 	var state tenantProtectionState
 	if err := json.Unmarshal(body, &state); err != nil || revision <= 0 || state.Revision != revision {
@@ -360,7 +384,7 @@ func (db *cqlCatalog) readCollectionNode(ctx context.Context, tenant, ref string
 		return collectionNode{}, false, nil
 	}
 	if err != nil {
-		return collectionNode{}, false, probeError(ctx, "could not verify the selected ScyllaDB node")
+		return collectionNode{}, false, cqlReadError(ctx, err, "could not verify the selected ScyllaDB node")
 	}
 	if digest != ref {
 		return collectionNode{}, false, ErrNodeIntegrity

@@ -221,6 +221,31 @@ class StorageContractGateTests(unittest.TestCase):
         path.write_text(json.dumps(three_hosts), encoding="utf-8")
         self.assertNotEqual(self.verify("scylladb-capacity", path).returncode, 0)
 
+    def test_scylladb_quorum_recovery_requires_observed_outage_and_durable_replay(self):
+        path = self.reports["scylladb-team"]
+        report = json.loads(path.read_text(encoding="utf-8"))
+        self.assertNotEqual(self.verify("scylladb-quorum-recovery", path).returncode, 0)
+        quorum = {
+            "active_members": [3, 2, 1, 3], "minority_http_status": 503,
+            "minority_code": "STORAGE_UNAVAILABLE", "minority_elapsed_ms": 55,
+            "minority_task_count_before_retry": 0, "original_receipts_replayed": 2, "created_events": 3,
+        }
+        for change, accepted in [
+            ({}, True),
+            ({"active_members": [3, 2, 2, 3]}, False),
+            ({"minority_http_status": 500}, False),
+            ({"minority_code": "INTERNAL"}, False),
+            ({"minority_elapsed_ms": 10001}, False),
+            ({"minority_task_count_before_retry": 1}, False),
+            ({"original_receipts_replayed": 1}, False),
+            ({"created_events": 4}, False),
+        ]:
+            with self.subTest(change=change):
+                path.write_text(json.dumps({**report, "scylladb_quorum": {**quorum, **change}}), encoding="utf-8")
+                result = self.verify("scylladb-quorum-recovery", path)
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                self.assertEqual(self.verify("scylladb-team", path).returncode, 0)
+
     def test_scylladb_tenant_heads_requires_four_writers_and_observed_isolation(self):
         path = self.reports["scylladb-team"]
         report = json.loads(path.read_text(encoding="utf-8"))

@@ -145,6 +145,8 @@ class StorageContractGateTests(unittest.TestCase):
                 original_capacity["by_hub"][0],
                 {**original_capacity["by_hub"][1], "p95_ms": 100},
             ]}, False),
+            ("slow aggregate", {"p95_ms": 716, "passed": False}, False),
+            ("invalid sample", {"p95_ms": -1}, False),
             ("missing hub", {"by_hub": original_capacity["by_hub"][:1]}, False),
             ("lost replay", {"replayed": 79}, False),
             ("incomplete CAS counters", {"coordinator_cas": {"observed_nodes": 2}}, False),
@@ -155,6 +157,8 @@ class StorageContractGateTests(unittest.TestCase):
                 path.write_text(json.dumps({**report, "write_capacity": capacity}), encoding="utf-8")
                 result = self.verify("scylladb-capacity", path)
                 self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                hotspot = self.verify("scylladb-hotspot", path)
+                self.assertEqual(hotspot.returncode == 0, label in {"both pass", "slow peer", "slow aggregate"}, hotspot.stderr)
                 # Basic correctness evidence remains independent of the capacity verdict.
                 self.assertEqual(self.verify("scylladb-team", path).returncode, 0)
 

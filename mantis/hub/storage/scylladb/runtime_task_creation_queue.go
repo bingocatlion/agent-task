@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	maxGroupedTaskCommands = 8
+	maxGroupedTaskCommands = 4
 	maxGroupedTaskDrafts   = 64
 	taskCreationGatherTime = time.Millisecond
 	taskCreationTimeout    = 15 * time.Second

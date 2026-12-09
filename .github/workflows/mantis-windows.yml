@@ -34,7 +34,7 @@ jobs:
         with:
           go-version-file: mantis/go.mod
           cache-dependency-path: mantis/go.sum
-      - uses: actions/setup-python@v5.6.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.12'
       - name: Verify exact migration bytes

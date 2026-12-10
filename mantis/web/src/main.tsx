@@ -1007,8 +1007,9 @@ function App() {
                     owner={owner} ruleEvent={ruleEvent} />}
                   {selectedTab === "documents" && <DocumentsPanel key={project} api={api} project={project} plans={view.plans} tasks={view.tasks} />}
                   {selectedTab === "execution" && <ExecutionOverview runs={view.runs} openTask={setSelected} />}
-                  {selectedTab === "review" && (
-                    <ReviewQueue key={project} api={api} project={project} tasks={view.tasks} onSelect={setSelected} refresh={refresh} />
+                  {selectedTab === "review" && boardWrites?.api === api && (
+                    <ReviewQueue key={JSON.stringify([...boardWrites.scope, project])} api={api} project={project}
+                      scope={boardWrites.scope} tasks={view.tasks} onSelect={setSelected} refresh={refresh} />
                   )}
                   {selectedTab === "activity" && (
                     <ProjectEventLog key={project} audit={false} events={view.events} tasks={view.tasks} agents={view.agents} onSelect={setSelected} />

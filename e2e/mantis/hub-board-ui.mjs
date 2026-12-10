@@ -210,6 +210,7 @@ export async function verifyReviewerQueue(browser, read, write, api) {
   const worker = await api(write, "/agents", "POST", { project: "demo", name: "Batch worker", scope: "write" });
   await api(write, "/whoami", "POST", { machine: "board-machine", model: "fixture-model" }, worker.token);
   const reviewer = await api(write, "/reviewers", "POST", { project: "demo", name: "Independent reviewer" });
+  const peerReviewer = await api(write, "/reviewers", "POST", { project: "demo", name: "Another independent reviewer" });
   const batch = await api(write, "/tasks/create-batch", "POST", {
     project: "demo", request_id: "ui-review-fixtures",
     tasks: [
@@ -231,11 +232,15 @@ export async function verifyReviewerQueue(browser, read, write, api) {
 
   const page = await browser.newPage();
   page.setDefaultTimeout(8_000);
-  try {
-    await page.goto(read);
-    await page.getByLabel("访问 Token").fill(reviewer.token);
+  async function openQueue(token) {
+    await page.getByLabel("访问 Token").fill(token);
     await page.getByRole("button", { name: "连接", exact: true }).click();
     await page.getByRole("tab", { name: "审核队列", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "审核队列", exact: true })).toHaveAttribute("aria-selected", "true");
+  }
+  try {
+    await page.goto(read);
+    await openQueue(reviewer.token);
     await expect(page.getByRole("tab", { name: "审计", exact: true })).toHaveCount(0);
     await page.getByRole("checkbox", { name: "选择 Review retained item" }).check();
     await page.getByRole("checkbox", { name: "选择 Review obsolete item" }).check();
@@ -251,8 +256,14 @@ export async function verifyReviewerQueue(browser, read, write, api) {
     const { next_cursor: beforeReview } = await api(write, "/projects/demo/events?after=0", "GET");
     const attempts = [];
     const replies = [];
+    let recordedBeforeWrite;
     await page.route("**/api/hub/v1/tasks/review-batch", async (route) => {
       attempts.push(route.request().postDataJSON());
+      if (attempts.length === 1) {
+        recordedBeforeWrite = await page.evaluate(() => Object.keys(sessionStorage)
+          .filter((key) => key.startsWith("mantis.hub.review-write.v1:"))
+          .map((key) => JSON.parse(sessionStorage.getItem(key)).items.map(({ input }) => input)));
+      }
       const response = await route.fetch();
       assert.equal(response.status(), 200);
       const body = await response.json();
@@ -272,14 +283,28 @@ export async function verifyReviewerQueue(browser, read, write, api) {
     await decision.getByRole("button", { name: "确认全部通过", exact: true }).click();
     const outcome = page.getByRole("region", { name: "批量审核结果" });
     await expect(outcome.getByRole("article", { name: "Review obsolete item" })).toContainText("CONFLICT");
+    assert.deepEqual(recordedBeforeWrite, [attempts[0].items], "All original items must be recorded before the first HTTP write");
     const retry = page.getByRole("button", { name: "重试原审核", exact: true });
     await expect(retry).toBeEnabled();
+    await page.reload();
+    await openQueue(peerReviewer.token);
+    await expect(page.getByText("暂无待审核任务", { exact: true })).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(outcome).toHaveCount(0);
+    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await openQueue(reviewer.token);
+    await expect(outcome.getByRole("article", { name: "Review obsolete item" })).toContainText("CONFLICT");
+    await expect(retry).toBeEnabled();
+    assert.equal(attempts.length, 1, "Reloading or changing reviewers replayed the batch automatically");
     await retry.click();
     await expect.poll(() => attempts.length).toBe(2);
     await expect(page.getByText("审核应答与原请求不一致。", { exact: true })).toBeVisible();
     await retry.click();
     await expect.poll(() => attempts.length).toBe(3);
     await expect(retry).toBeEnabled();
+    await page.getByRole("tab", { name: "任务看板", exact: true }).click();
+    await page.getByRole("tab", { name: "审核队列", exact: true }).click();
+    await expect(outcome.getByRole("article", { name: "Review obsolete item" })).toContainText("CONFLICT");
     await retry.click();
     await expect(outcome.getByRole("article", { name: "Review retained item" })).toContainText("审核通过");
     assert.equal(attempts.length, 4);
@@ -295,7 +320,11 @@ export async function verifyReviewerQueue(browser, read, write, api) {
     const tasks = await api(write, "/projects/demo/tasks", "GET");
     assert.equal(tasks.find((task) => task.id === submitted[0].id)?.status, "done");
     assert.equal(tasks.find((task) => task.id === stale.id)?.status, "todo");
-    console.log("A real Reviewer batch retried only the unconfirmed original item after COMMIT_UNKNOWN and response loss, while preserving the stale conflict and one review event.");
+    await page.reload();
+    await openQueue(reviewer.token);
+    await expect(page.getByText("暂无待审核任务", { exact: true })).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    console.log("A real Reviewer batch restored only the unconfirmed original item across reloads and tab changes, isolated it from a different reviewer, preserved the stale conflict, and published one review event.");
   } finally {
     await page.close();
   }

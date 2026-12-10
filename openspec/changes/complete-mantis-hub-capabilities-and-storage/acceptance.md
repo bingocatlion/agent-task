@@ -11228,3 +11228,15 @@ Ubuntu ECS 的平台 HTTP、真实 Runner 守护进程和 Bubblewrap 原生沙�
 SQLite 与 PostgreSQL 16.16 TLS 1.3 的真实双向迁移通过。受管和直连 Runner 的首次终态响应均可重放。原响应记录中的释放待定状态在后续人工释放后仍可恢复。29 项 SQLite Runner 和派发竞态用例通过，`go vet ./hub` 和六项 OpenSpec 严格校验通过。
 
 日志 SHA-256 为 `8149d022693c1a4eed1fcce520e3c0e4fecd6685dfded7c5967d2a552896de40`（持锁回归）、`25ab5d5638ed0bc0345fbf3002d80b79f3224f3673b5b44713f350997c05f601`（Hub 竞态）、`e7939f023a7b3649a731bd7f722aa36d6f4d7e7c451e93f5ae3a4325a7b4c64f`（Runner）和 `3859240a5abfec21638e8f3366cbad9752bf23f6c202d0ba74c5994b30e382f3`（双向迁移）。
+
+### 钉钉通知响应完整性复验
+
+2026-12-10（北京时间）。旧版生产钉钉适配器在受控 HTTP 通道复现五种错误确认。目标成员被钉钉过滤、接收人列表类型错误、HTTP 正文比声明的长度短、正文超过读取上限及查询键只含空白时，均返回已送达。官方 SDK 将被过滤、无效和受限成员分列。 [钉钉 Go SDK 回复定义](https://github.com/alibabacloud-go/dingtalk/blob/master/robot_1_0/client.go#L646)
+
+修复后，目标成员被过滤时返回明确拒绝。无法证明结果的应答按现有发送意图记为待核对，且不会自动重复发送。受控 HTTP 复验保留正常查询键、限流和凭证过期处理。
+
+Ubuntu ECS 上，两个通知包共有 141 项顶层 Go 竞态用例通过。MySQL 专用的钉钉和飞书故障夹具及其子进程入口共四项跳过。另用真实 SQLite Hub 与 PostgreSQL 16.16 TLS 1.3 Hub 联调，验证入队后丢失响应、持续单次投递、原回执与归档查询。联调使用受控钉钉通道，实际测试会话的业务送达仍待验收。
+
+已回查 12 月 1 日保存的主动试发证据。原隔离实例的监听端口不可访问，临时目录不再包含平台数据库。继续验收需使用当前已绑定、已验证接收人的测试项目。 [原 Stream 试发记录](../../../docs/mantis/verification.md#openspec-45-高级操作与第三方通道验收)
+
+日志 SHA-256 为 `d024a2e13ece7581f0f734a9e6c59e1900d5d9856b3747c7b097ec4f875077ad`（旧版复现）、`88c32ba3e52bdcb09d747def9c2e9d27b35d60cf6118d071e9f8cc7db0f23380`（通知竞态）和 `527effcf97cefee8696ab27f4fc9f9101ffa578549c71baa895f59c2d8b89452`（通知中继）。

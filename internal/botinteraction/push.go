@@ -187,7 +187,12 @@ func (d *dingtalkChannel) Push(ctx context.Context, bot domain.NotificationBot, 
 		return classifyDingTalkTransport(err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, dingtalkMaxResponse))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, dingtalkMaxResponse+1))
+	if err != nil || len(data) > dingtalkMaxResponse {
+		// An incomplete response cannot prove success even if the received
+		// prefix contains a process query key.
+		data = nil
+	}
 	out := classifyDingTalkPush(resp.StatusCode, data, msg.ChatID)
 	if out.Code == "token_invalid" {
 		forgetDingTalkToken(bot)
@@ -200,12 +205,13 @@ func (d *dingtalkChannel) Push(ctx context.Context, bot domain.NotificationBot, 
 func classifyDingTalkPush(status int, data []byte, staffID string) SendResult {
 	var out struct {
 		ProcessQueryKey           string   `json:"processQueryKey"`
+		FilteredStaffIDList       []string `json:"filteredStaffIdList"`
 		InvalidStaffIDList        []string `json:"invalidStaffIdList"`
 		FlowControlledStaffIDList []string `json:"flowControlledStaffIdList"`
 		Code                      string   `json:"code"`
 		Message                   string   `json:"message"`
 	}
-	_ = json.Unmarshal(data, &out)
+	decodeErr := json.Unmarshal(data, &out)
 	switch {
 	case status == http.StatusTooManyRequests:
 		return SendResult{Outcome: NotDelivered, Code: "429", Retryable: true, SafeDetail: "钉钉限流，稍后重试"}
@@ -220,13 +226,19 @@ func classifyDingTalkPush(status int, data []byte, staffID string) SendResult {
 		}
 		return SendResult{Outcome: Rejected, Code: truncate(code, 64), SafeDetail: "钉钉拒绝了这次发送（" + truncate(code, 64) + "）"}
 	}
+	if decodeErr != nil {
+		return SendResult{Outcome: Unknown, Code: "unparsed", SafeDetail: "钉钉发送响应无法识别，送达结果未知"}
+	}
 	if slices.Contains(out.InvalidStaffIDList, staffID) {
 		return SendResult{Outcome: Rejected, Code: "invalid_staff", SafeDetail: "钉钉不接受该成员：成员不在应用可见范围内或已离职"}
+	}
+	if slices.Contains(out.FilteredStaffIDList, staffID) {
+		return SendResult{Outcome: Rejected, Code: "filtered_staff", SafeDetail: "钉钉过滤了该接收成员，未送达"}
 	}
 	if slices.Contains(out.FlowControlledStaffIDList, staffID) {
 		return SendResult{Outcome: NotDelivered, Code: "flow_controlled", Retryable: true, SafeDetail: "钉钉对该成员限流，稍后重试"}
 	}
-	if out.ProcessQueryKey == "" {
+	if strings.TrimSpace(out.ProcessQueryKey) == "" {
 		return SendResult{Outcome: Unknown, Code: "unparsed", SafeDetail: "钉钉发送响应无法识别，送达结果未知"}
 	}
 	return SendResult{Outcome: Delivered, PlatformMessageID: truncate(out.ProcessQueryKey, 191)}

@@ -125,6 +125,9 @@ func TestDingTalkPushTokenCacheAndClassification(t *testing.T) {
 		{"invalid staff", func(w http.ResponseWriter) {
 			json.NewEncoder(w).Encode(map[string]any{"processQueryKey": "k", "invalidStaffIdList": []string{"staff-1"}})
 		}, Rejected, "invalid_staff"},
+		{"filtered recipient", func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"processQueryKey":"k","filteredStaffIdList":["staff-1"]}`))
+		}, Rejected, "filtered_staff"},
 		{"flow controlled", func(w http.ResponseWriter) {
 			json.NewEncoder(w).Encode(map[string]any{"processQueryKey": "k", "flowControlledStaffIdList": []string{"staff-1"}})
 		}, NotDelivered, "flow_controlled"},
@@ -135,11 +138,28 @@ func TestDingTalkPushTokenCacheAndClassification(t *testing.T) {
 			json.NewEncoder(w).Encode(map[string]any{"code": "resource.not.found", "message": "robot 不存在"})
 		}, Rejected, "resource.not.found"},
 		{"no key", func(w http.ResponseWriter) { json.NewEncoder(w).Encode(map[string]any{}) }, Unknown, "unparsed"},
+		{"invalid recipient fields", func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"processQueryKey":"k","invalidStaffIdList":"staff-1"}`))
+		}, Unknown, "unparsed"},
+		{"missing response bytes after a valid JSON object", func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", "200")
+			_, _ = w.Write([]byte(`{"processQueryKey":"k"}`))
+		}, Unknown, "unparsed"},
+		{"oversized response with a valid JSON prefix", func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"processQueryKey":"k"}` + strings.Repeat(" ", dingtalkMaxResponse) + `{"ignored":true}`))
+		}, Unknown, "unparsed"},
+		{"blank query key", func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"processQueryKey":" "}`))
+		}, Unknown, "unparsed"},
 	}
 	for _, tc := range cases {
 		answer = tc.answer
-		if res := ch.Push(context.Background(), bot, cred, msg); res.Outcome != tc.want || res.Code != tc.code {
+		res := ch.Push(context.Background(), bot, cred, msg)
+		if res.Outcome != tc.want || res.Code != tc.code {
 			t.Errorf("%s = %+v", tc.name, res)
+		}
+		if tc.want == Unknown && (res.PlatformMessageID != "" || res.Retryable) {
+			t.Errorf("%s provided a receipt or allowed retry for an ambiguous send: %+v", tc.name, res)
 		}
 	}
 	// An invalid token is not delivered and is dropped from the cache.

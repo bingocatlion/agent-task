@@ -45,6 +45,8 @@ ScyllaDB 的候选管理入口可用同一组 Makefile 目标初始化、升级�
 
 PostgreSQL 连接数按每处租户实例的连接池上限累加，再预留迁移、备份、恢复和运维连接。存储按数据库、WAL 保留、共享图谱、本地临时投影、目标恢复库与备份保留分别计量。切换演练需同时预留源、目标、备份和校验临时空间。以完整备份落盘大小乘保留份数估算初始备份用量，再用实际压缩率和增长量更新。
 
+在与 8 核 ECS 网桥验收相近的短链路部署中，可先在每个 Hub 的 `MANTIS_POSTGRES_DSN` 查询参数里设置 `pool_max_conns=4`，再用实际项目负载决定上限。安装版网桥复验中，上限 4 和 16 的整体服务端写入 p95 分别为 41.8 和 114.7 ms。观察逐 Hub 的服务端 p95、逐命令 p95、连接获取和数据库项目写锁等待。跨主机配置以实际网络上的复验为准。 [安装版连接池证据](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-安装版连接获取分段复验)
+
 月费用由固定 Hub 实例、数据库实例、数据库和图谱存储、备份保留、网络流量及 Runner 运行组成。模型和 Runner 消耗按各项目的运行记录核算。单机部署使用本机计算、磁盘和单独保留的备份空间。备份频次决定仅靠已完成备份恢复的最大可能数据缺口。恢复耗时从下载、校验、恢复、原凭证登录及运行对账实测得到。为部署单独记录恢复点和恢复时间目标。
 
 [容量与运维验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-检查点优化后的容量验收) · [封存与独占接写](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-封存与-sqlite-独占接写) · [数据库角色](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-数据库角色与权限验收)

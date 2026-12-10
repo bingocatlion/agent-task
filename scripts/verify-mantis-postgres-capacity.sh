@@ -104,6 +104,12 @@ jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --
         .auth_ms + .transaction_ms + .detail_ms <= $total + 0.003 and
         .mutation_ms + .receipt_commit_ms <= .transaction_ms + 0.002 and
         .project_lock_ms <= .mutation_ms + 0.002));
+  def postgres_pool_samples:
+    .diagnostic_postgres_pool_timing == true and
+    (.writes.service_samples | type == "array" and length == 1280 and all(.[];
+      .postgres_pool_acquire |
+      (.duration_ms | type == "number" and isfinite and . >= 0) and
+      (.acquisitions | type == "number" and isfinite and . == floor and . > 0)));
   def board_evidence:
     .paging_verified == true and .full_search_verified == true and
     (.first_render_done_cards | type == "number" and floor == . and . >= 1 and . <= 24) and
@@ -204,6 +210,9 @@ jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --
     else empty end,
     if any(.writes.service_samples[]?; has("postgres_claim")) then
       require($engine == "postgres" and postgres_claim_samples; "PostgreSQL claim phase measurements must match both Hub sample sets")
+    else empty end,
+    if has("diagnostic_postgres_pool_timing") or any(.writes.service_samples[]?; has("postgres_pool_acquire")) then
+      require($engine == "postgres" and postgres_pool_samples; "PostgreSQL pool acquisition timing requires a valid sample for every write")
     else empty end,
     if $functional_only and $mongo_auth_profile == "" and (has("diagnostic_postgres_peer_delay") | not) then empty else
       require(.writes.system | write_counts(1280) and (.by_instance | type == "array" and length == 2 and all(.[]; write_counts(640)));

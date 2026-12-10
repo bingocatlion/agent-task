@@ -671,6 +671,31 @@ class PostgresCapacityGateTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("rule digest evidence", result.stderr)
 
+    def test_postgres_pool_timing_requires_a_measurement_for_every_write(self):
+        report = self.capacity_report()
+        report["diagnostic_postgres_pool_timing"] = True
+        samples = report["writes"]["service_samples"]
+        for row in samples:
+            row["postgres_pool_acquire"] = {"duration_ms": 4.0, "acquisitions": 2}
+        valid = self.verify(report)
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        for change in (
+            None,
+            {"duration_ms": -1, "acquisitions": 2},
+            {"duration_ms": 2, "acquisitions": 0},
+            {"duration_ms": 2, "acquisitions": 0.5},
+        ):
+            with self.subTest(change=change):
+                samples[-1]["postgres_pool_acquire"] = change
+                invalid = self.verify(report)
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertIn("pool acquisition timing", invalid.stderr)
+        samples[-1]["postgres_pool_acquire"] = samples[0]["postgres_pool_acquire"]
+        del report["diagnostic_postgres_pool_timing"]
+        invalid = self.verify(report)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("pool acquisition timing", invalid.stderr)
+
     def test_postgres_claim_timing_checks_both_hubs_and_atomic_write_intervals(self):
         report = self.capacity_report()
         claims = [row for row in report["writes"]["service_samples"] if row["command"] == "claim"]

@@ -24,6 +24,8 @@ const sampleHeartbeat = process.env.MANTIS_CAPACITY_POSTGRES_HEARTBEAT_TIMING ==
 if (sampleHeartbeat) assert.ok(dsn, 'PostgreSQL heartbeat sampling requires the PostgreSQL capacity fixture');
 const sampleClaim = process.env.MANTIS_CAPACITY_POSTGRES_CLAIM_TIMING === '1';
 if (sampleClaim) assert.ok(dsn, 'PostgreSQL claim sampling requires the PostgreSQL capacity fixture');
+const samplePool = process.env.MANTIS_CAPACITY_POSTGRES_POOL_TIMING === '1';
+if (samplePool) assert.ok(dsn, 'PostgreSQL pool sampling requires the PostgreSQL capacity fixture');
 const schemaMode = process.env.MANTIS_POSTGRES_SCHEMA_MODE || 'auto';
 const sshPeer = process.env.MANTIS_CAPACITY_SSH_PEER;
 const dockerPeer = process.env.MANTIS_CAPACITY_DOCKER_PEER;
@@ -87,6 +89,7 @@ async function start(instance) {
     MANTIS_POSTGRES_SCHEMA_MODE: schemaMode, MANTIS_HUB_LEASE_WRITE_TIMING: "1",
     MANTIS_HUB_POSTGRES_HEARTBEAT_TIMING: sampleHeartbeat ? '1' : '0',
     MANTIS_HUB_POSTGRES_CLAIM_TIMING: sampleClaim ? '1' : '0',
+    MANTIS_HUB_POSTGRES_POOL_TIMING: samplePool ? '1' : '0',
     MANTIS_TENANT_ID: 'capacity-fixture', MANTIS_INSTANCE_ID: instance }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);
   const out = createInterface({ input: child.stdout });
@@ -192,12 +195,18 @@ async function measureWrites(roots, tasks) {
     async function write(command, path, body) {
       const begin = performance.now();
       try {
-        let system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, claimTiming;
+        let system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, claimTiming, poolTiming;
         const result = await call(root, path, body, agent.token, undefined, response => {
           const timings = response.headers.get('Server-Timing')?.split(/,\s*/) ?? [];
           system = Number(timings.find(value => value.startsWith('hub_system;dur='))?.split('=')[1]);
           if (sampleHeartbeat && command === 'heartbeat') heartbeatTiming = readHeartbeatTiming(timings, system);
           if (sampleClaim && command === 'claim') claimTiming = readClaimTiming(timings, system);
+          if (samplePool) {
+            const header = timings.find(value => value.startsWith('pg_pool_acquire;'));
+            const entry = header?.match(/^pg_pool_acquire;dur=(\d+(?:\.\d+)?);desc=([1-9]\d*)$/);
+            assert.ok(entry, 'Missing PostgreSQL pool acquisition timing');
+            poolTiming = { duration_ms: Number(entry[1]), acquisitions: Number(entry[2]) };
+          }
           if (mongoFixture) {
             const entry = timings.find(value => value.startsWith('mongo_backoff;'))?.match(/^mongo_backoff;dur=(\d+(?:\.\d+)?);desc=(\d+)$/);
             backoff = Number(entry?.[1]);
@@ -240,7 +249,7 @@ async function measureWrites(roots, tasks) {
           'Missing or invalid Hub service latency sample');
         assert.ok(!mongoFixture || (Number.isFinite(backoff) && backoff >= 0 && backoff <= system + 0.001 &&
           Number.isSafeInteger(retries) && retries >= 0), 'Missing or invalid MongoDB backoff sample');
-        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, claimTiming, postgresRulesDigest, ok: true });
+        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, claimTiming, poolTiming, postgresRulesDigest, ok: true });
         return result;
       } catch (error) {
         measurements.push({ instance, command, elapsed: performance.now() - begin, ok: false, error: error.message.split('\n')[0] });
@@ -299,9 +308,9 @@ async function measureWrites(roots, tasks) {
         tail_mean_backoff_ms: mean(tail.map(row => row.backoff)) }];
     })));
   return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
-    ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system, heartbeatTiming, claimTiming, postgresRulesDigest }) =>
+    ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system, heartbeatTiming, claimTiming, poolTiming, postgresRulesDigest }) =>
       ({ instance, command, duration_ms: system, postgres_rules_digest: postgresRulesDigest,
-        postgres_heartbeat: heartbeatTiming, postgres_claim: claimTiming })) } : {}),
+        postgres_heartbeat: heartbeatTiming, postgres_claim: claimTiming, postgres_pool_acquire: poolTiming })) } : {}),
     ...(mongoBackoff ? { mongo_backoff: mongoBackoff } : {}),
     ...(mongoProjectBatch ? { mongo_project_batch: mongoProjectBatch } : {}),
     expected: activeAgents * iterations, elapsed_ms, failures: measurements.filter(item => !item.ok) };
@@ -407,16 +416,22 @@ async function measureBoard(root, token, verifyHistory = false) {
           const done = page.getByRole('region', { name: '已完成', exact: true });
           const cards = await done.getByRole('article').count();
           const before = await done.getByRole('article').first().getAttribute('aria-label');
+          assert.ok(before, 'the first archived card must be identifiable');
+          const original = done.getByRole('article', { name: before, exact: true });
           await done.getByRole('button', { name: '已完成下一页', exact: true }).click();
+          await original.waitFor({ state: 'hidden' });
           const after = await done.getByRole('article').first().getAttribute('aria-label');
           assert.notEqual(after, before);
           await done.getByRole('button', { name: '已完成上一页', exact: true }).click();
+          await original.waitFor({ state: 'visible' });
           assert.equal(await done.getByRole('article').first().getAttribute('aria-label'), before);
           const search = page.getByRole('textbox', { name: '搜索任务' });
-          await search.fill('Capacity archived task 8000');
+          const [refresh] = await Promise.all([
+            page.waitForResponse(response => response.ok() &&
+              new URL(response.url()).pathname === `/api/hub/v1/projects/${project}/tasks`),
+            search.fill('Capacity archived task 8000'),
+          ]);
           await done.getByRole('article', { name: /Capacity archived task 8000/ }).waitFor({ state: 'visible' });
-          const refresh = await page.waitForResponse(response => response.ok() &&
-            new URL(response.url()).pathname === `/api/hub/v1/projects/${project}/tasks`);
           assert.equal(await refresh.headerValue('content-encoding'), 'gzip', 'board refresh must negotiate gzip');
           assert.equal((await refresh.json()).length, taskCount, 'compressed board refresh must return every task');
           const timing = await page.waitForFunction(url => {
@@ -497,9 +512,9 @@ async function verifyHubCapacity() {
   const a = mongoFixture?.endpoints[0] ?? await start('capacity-a');
   if (sshPeer) {
     peerHub = await startCapacityPeer({ peer: sshPeer, controlPath: process.env.MANTIS_CAPACITY_SSH_CONTROL_PATH,
-      binary, web, dsn, directDSN, owner, digest, ownHostFingerprint: hostFingerprint, binarySHA, sampleHeartbeat, sampleClaim });
+      binary, web, dsn, directDSN, owner, digest, ownHostFingerprint: hostFingerprint, binarySHA, sampleHeartbeat, sampleClaim, samplePool });
   } else if (dockerPeer) {
-    peerHub = await startDockerCapacityPeer({ container: dockerPeer, binary, web, dsn, directDSN, owner, binarySHA, sampleHeartbeat, sampleClaim });
+    peerHub = await startDockerCapacityPeer({ container: dockerPeer, binary, web, dsn, directDSN, owner, binarySHA, sampleHeartbeat, sampleClaim, samplePool });
   }
   const b = mongoFixture?.endpoints[1] ?? peerHub?.url ?? await start('capacity-b');
   const identity = await call(a, '/storage/identity');
@@ -546,6 +561,7 @@ async function verifyHubCapacity() {
       { host_fingerprint: peerHub.host_fingerprint, platform: peerHub.platform, architecture: peerHub.architecture }] } : {}),
     ...(peerBoard ? { peer_board: peerBoard } : {}),
     ...(peerDelayEvidence ? { diagnostic_postgres_peer_delay: peerDelayEvidence } : {}),
+    ...(samplePool ? { diagnostic_postgres_pool_timing: true } : {}),
     ...(mongoFixture ? { storage_topology: mongoFixture.probe, mongodb_fault: mongoFixture.fault,
       mongodb_journal: mongoFixture.journal, mongodb_write_counters: counters,
       ...(mongoFixture.contract ? { mongodb_auth_contract: mongoFixture.contract } : {}) } :

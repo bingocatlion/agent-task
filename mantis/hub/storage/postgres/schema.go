@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -113,6 +114,9 @@ func Open(ctx context.Context, dsn string, options Options) (*Schema, error) {
 		return nil, errors.New("invalid PostgreSQL DSN")
 	}
 	config.ConnConfig.RuntimeParams["search_path"] = "pg_catalog"
+	if os.Getenv("MANTIS_HUB_POSTGRES_POOL_TIMING") == "1" {
+		config.ConnConfig.Tracer = poolTimingTracer{}
+	}
 	if config.ConnConfig.ConnectTimeout == 0 {
 		config.ConnConfig.ConnectTimeout = 5 * time.Second
 	}

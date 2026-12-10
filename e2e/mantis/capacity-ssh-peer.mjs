@@ -38,7 +38,7 @@ export async function peerTLS(source, address) {
   return { tls: true, protocols: [...new Set(sessions.map(item => item.protocol))] };
 }
 
-export async function startCapacityPeer({ peer, controlPath, binary, web, dsn, directDSN, owner, digest, ownHostFingerprint, binarySHA, sampleHeartbeat, sampleClaim }) {
+export async function startCapacityPeer({ peer, controlPath, binary, web, dsn, directDSN, owner, digest, ownHostFingerprint, binarySHA, sampleHeartbeat, sampleClaim, samplePool }) {
   assert.match(peer, /^(?:[A-Za-z0-9_.-]+@)?[A-Za-z0-9][A-Za-z0-9_.-]*$/);
   assert.ok(controlPath?.startsWith('/'), 'Use an existing SSH control connection to the authorized test peer');
   const options = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', `ControlPath=${controlPath}`];
@@ -100,6 +100,7 @@ export MANTIS_OWNER_TOKEN MANTIS_POSTGRES_DSN
 export MANTIS_HUB_LEASE_WRITE_TIMING=1 MANTIS_POSTGRES_SCHEMA_MODE=audit MANTIS_TENANT_ID=capacity-fixture MANTIS_INSTANCE_ID=capacity-b
 export MANTIS_HUB_POSTGRES_HEARTBEAT_TIMING=${sampleHeartbeat ? 1 : 0}
 export MANTIS_HUB_POSTGRES_CLAIM_TIMING=${sampleClaim ? 1 : 0}
+export MANTIS_HUB_POSTGRES_POOL_TIMING=${samplePool ? 1 : 0}
 exec ${directory}/mantis-hub serve -driver postgres -listen 127.0.0.1:0 -print-address -parent-stdin -web-dir ${directory}/web`;
     const child = spawn('ssh', [...options, '-T', peer, launch], {stdio: ['pipe', 'pipe', 'pipe']});
     const ended = once(child, 'exit');

@@ -10,7 +10,49 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"mantis.local/mantis/hub/storage"
 )
+
+func TestPostgresPoolTimingCoversAuthenticationAndSelectedWrites(t *testing.T) {
+	t.Setenv("MANTIS_HUB_LEASE_WRITE_TIMING", "1")
+	for _, tc := range []struct {
+		name, path, setting, want string
+	}{
+		{"enabled", "/tasks/claim", "1", "pg_pool_acquire;dur=3.000;desc=2"},
+		{"disabled", "/tasks/claim", "0", ""},
+		{"other_route", "/tasks/create", "1", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MANTIS_HUB_POSTGRES_POOL_TIMING", tc.setting)
+			record := func(ctx context.Context, elapsed time.Duration) {
+				if timing := storage.PostgresPoolTimingFrom(ctx); timing != nil {
+					timing.Record(elapsed)
+				}
+			}
+			handler := withHubActor(accessREST, readResponse(func(ctx context.Context, _ Actor, _ *http.Request) (empty, error) {
+				record(ctx, 2*time.Millisecond)
+				return empty{}, nil
+			}), func(ctx context.Context, _ string) (Actor, error) {
+				record(ctx, time.Millisecond)
+				return Actor{ID: "worker"}, nil
+			})
+			request := httptest.NewRequest(http.MethodPost, APIPrefix+tc.path, nil)
+			request.Header.Set("Authorization", "Bearer timing-fixture")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			var pool string
+			for _, timing := range response.Header().Values("Server-Timing") {
+				if strings.HasPrefix(timing, "pg_pool_acquire;") {
+					pool = timing
+				}
+			}
+			if response.Code != http.StatusOK || pool != tc.want {
+				t.Fatalf("status %d, pool timing %q, want HTTP 200 and %q", response.Code, pool, tc.want)
+			}
+		})
+	}
+}
 
 func TestRequestGuard_IPAndTokenBudgetsAreIndependent(t *testing.T) {
 	policy := DefaultRequestPolicy()

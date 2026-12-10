@@ -31,6 +31,7 @@ type taskCreationTimingRequest struct {
 	mongoQueue              *mongoProjectQueueTiming
 	postgresHeartbeat       *storage.PostgresHeartbeatTiming
 	postgresClaim           *storage.PostgresClaimTiming
+	postgresPool            *storage.PostgresPoolTiming
 	heartbeatAuthentication time.Duration
 }
 type mongoProjectQueueTiming struct {
@@ -104,6 +105,7 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 	measureWrites := os.Getenv("MANTIS_HUB_LEASE_WRITE_TIMING") == "1"
 	measurePostgresHeartbeat := os.Getenv("MANTIS_HUB_POSTGRES_HEARTBEAT_TIMING") == "1"
 	measurePostgresClaim := os.Getenv("MANTIS_HUB_POSTGRES_CLAIM_TIMING") == "1"
+	measurePostgresPool := measureWrites && os.Getenv("MANTIS_HUB_POSTGRES_POOL_TIMING") == "1"
 	measureAuth := os.Getenv("MANTIS_HUB_TASK_CREATE_AUTH_TIMING") == "1"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -116,6 +118,17 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 			return
 		}
 		ctx := storage.WithCredentialRequestChannel(r.Context(), channel)
+		var writeTiming *taskCreationTimingRequest
+		if measureWrites && channel == accessREST && r.Method == http.MethodPost {
+			switch r.URL.Path {
+			case APIPrefix + "/tasks/claim", APIPrefix + "/tasks/heartbeat", APIPrefix + "/tasks/snapshot", APIPrefix + "/tasks/handoff":
+				writeTiming = &taskCreationTimingRequest{started: start}
+				if measurePostgresPool {
+					writeTiming.postgresPool = &storage.PostgresPoolTiming{}
+					ctx = storage.WithPostgresPoolTiming(ctx, writeTiming.postgresPool)
+				}
+			}
+		}
 		if channel == accessREST && r.Method == http.MethodPost {
 			switch r.URL.Path {
 			case APIPrefix + "/tasks/create", APIPrefix + "/tasks/create-batch":
@@ -144,34 +157,30 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 			})
 			ctx = context.WithValue(ctx, taskCreationTimingContext{}, taskCreationTimingRequest{started: start, samples: samples})
 		}
-		if measureWrites && channel == accessREST && r.Method == http.MethodPost {
-			switch r.URL.Path {
-			case APIPrefix + "/tasks/claim", APIPrefix + "/tasks/heartbeat", APIPrefix + "/tasks/snapshot", APIPrefix + "/tasks/handoff":
-				timing := taskCreationTimingRequest{started: start}
-				if measurePostgresHeartbeat && r.URL.Path == APIPrefix+"/tasks/heartbeat" {
-					timing.postgresHeartbeat = &storage.PostgresHeartbeatTiming{}
-					timing.heartbeatAuthentication = authElapsed
-					ctx = storage.WithPostgresHeartbeatTiming(ctx, timing.postgresHeartbeat)
-				}
-				if measurePostgresClaim && r.URL.Path == APIPrefix+"/tasks/claim" {
-					timing.postgresClaim = &storage.PostgresClaimTiming{Authentication: authElapsed}
-					ctx = storage.WithPostgresClaimTiming(ctx, timing.postgresClaim)
-				}
-				if measureMongoBackoff {
-					timing.mongoBackoff = make(map[storage.WriteConflictPhase]mongoWriteBackoff)
-					timing.mongoQueue = &mongoProjectQueueTiming{}
-					ctx = storage.WithProjectWriteQueueTiming(ctx, func(gather, queued time.Duration, width int) {
-						*timing.mongoQueue = mongoProjectQueueTiming{gather: gather, queued: queued, width: width}
-					})
-					ctx = storage.WithWriteConflictTiming(ctx, func(phase storage.WriteConflictPhase, wait time.Duration) {
-						sample := timing.mongoBackoff[phase]
-						sample.duration += wait
-						sample.retries++
-						timing.mongoBackoff[phase] = sample
-					})
-				}
-				ctx = context.WithValue(ctx, taskCreationTimingContext{}, timing)
+		if timing := writeTiming; timing != nil {
+			if measurePostgresHeartbeat && r.URL.Path == APIPrefix+"/tasks/heartbeat" {
+				timing.postgresHeartbeat = &storage.PostgresHeartbeatTiming{}
+				timing.heartbeatAuthentication = authElapsed
+				ctx = storage.WithPostgresHeartbeatTiming(ctx, timing.postgresHeartbeat)
 			}
+			if measurePostgresClaim && r.URL.Path == APIPrefix+"/tasks/claim" {
+				timing.postgresClaim = &storage.PostgresClaimTiming{Authentication: authElapsed}
+				ctx = storage.WithPostgresClaimTiming(ctx, timing.postgresClaim)
+			}
+			if measureMongoBackoff {
+				timing.mongoBackoff = make(map[storage.WriteConflictPhase]mongoWriteBackoff)
+				timing.mongoQueue = &mongoProjectQueueTiming{}
+				ctx = storage.WithProjectWriteQueueTiming(ctx, func(gather, queued time.Duration, width int) {
+					*timing.mongoQueue = mongoProjectQueueTiming{gather: gather, queued: queued, width: width}
+				})
+				ctx = storage.WithWriteConflictTiming(ctx, func(phase storage.WriteConflictPhase, wait time.Duration) {
+					sample := timing.mongoBackoff[phase]
+					sample.duration += wait
+					sample.retries++
+					timing.mongoBackoff[phase] = sample
+				})
+			}
+			ctx = context.WithValue(ctx, taskCreationTimingContext{}, *timing)
 		}
 		releaseCredential, permitted := permitHubCredential(w, r, token)
 		if !permitted {
@@ -397,6 +406,12 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 		}
 		if timing, ok := r.Context().Value(taskCreationTimingContext{}).(taskCreationTimingRequest); ok {
 			w.Header().Add("Server-Timing", hubTiming("hub_system", time.Since(timing.started)))
+			if pool := timing.postgresPool; pool != nil {
+				duration, count := pool.Sample()
+				if count > 0 {
+					w.Header().Add("Server-Timing", hubTiming("pg_pool_acquire", duration)+";desc="+strconv.FormatInt(count, 10))
+				}
+			}
 			if claim := timing.postgresClaim; claim != nil && claim.ObservedProjectLock {
 				w.Header().Add("Server-Timing", hubTiming("pg_claim_auth", claim.Authentication))
 				w.Header().Add("Server-Timing", hubTiming("pg_claim_transaction", claim.Transaction))

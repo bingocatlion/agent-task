@@ -1307,6 +1307,8 @@ Hub A 和 PostgreSQL 运行于主机。Hub B 位于专用内部 Docker 网桥，
 
 设置 `MANTIS_CAPACITY_POSTGRES_POOL_MAX_CONNS` 可以用相同负载比较每个 Hub 的 pgx 连接池上限。两个 Hub 使用同一个配置值，报告记录 `pool_max_connections_per_hub`。省略设置时沿用验收夹具的 16。各轮使用新的报告路径和临时数据库，并同时查看每个 Hub 的服务端 p95、四类写入的分位数及看板首屏。
 
+设置 `MANTIS_CAPACITY_POSTGRES_POOL_TIMING=1` 为两个 Hub 启用连接获取分段，报告逐笔保存 `postgres_pool_acquire.duration_ms` 和 `acquisitions`。该计时始于 Hub 请求鉴权，累计每次 pgx 的连接获取，可能包含池内排队、建连及健康检查。项目锁等待应结合 PostgreSQL 等待采样检查。容量判定继续使用 `hub_system` 原始样本。
+
 需要定位 Hub 到数据库的往返开销时，在 Linux 测试机上使用 `nsenter` 和支持 `netem` 的 `tc`。用 root 启动同一个 Docker 夹具，报告路径使用新的文件。
 
 ```sh

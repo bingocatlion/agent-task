@@ -161,6 +161,20 @@ func (s *Store) ObserveRunnerDispatch(ctx context.Context, ref RunnerDispatchRef
 	progressMarker := ""
 	if observed.Status == "unresolved" || observed.Status == "running" {
 		progressMarker = randomID("")
+	} else if (Dispatch{Status: observed.Status}).Terminal() {
+		// A settled dispatch no longer has an outbox claim. Its original
+		// response can be replayed without taking the SQLite writer slot.
+		terminal, err := inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (Dispatch, error) {
+			d, err := controlDispatch(ctx, tx, ref.Project, ref.RequestID)
+			if err != nil || !d.Terminal() {
+				return Dispatch{}, err
+			}
+			replay, _, err := readRunnerTerminalReceipt(ctx, tx, ref, d, observed)
+			return replay, err
+		})
+		if err != nil || terminal.TaskID != "" {
+			return terminal, err
+		}
 	}
 	result, err := commandTx(ctx, s.db, ref.RequestID, func(tx *sql.Tx) (Dispatch, error) {
 		d, err := controlDispatch(ctx, tx, ref.Project, ref.RequestID)

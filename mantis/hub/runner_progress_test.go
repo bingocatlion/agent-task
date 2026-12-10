@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -28,6 +30,9 @@ func TestSQLiteRunnerProgressReconcilesOnlyThePublishedObservation(t *testing.T)
 		return store
 	}
 	writer, peer := open(), open()
+	peer.db.SetMaxOpenConns(1)
+	_, err := peer.db.ExecContext(ctx, "PRAGMA busy_timeout=100")
+	check(err)
 	scripts, err := loadMigrations()
 	check(err)
 	priorSchema, err := writer.applyMigrations(ctx, scripts[:56])
@@ -133,6 +138,25 @@ func TestSQLiteRunnerProgressReconcilesOnlyThePublishedObservation(t *testing.T)
 	}
 
 	finished := DispatchUpdate{Status: "succeeded", RunID: running.RunID, Result: "Runner completed the fixture"}
+	t.Run("a new terminal result requires the writer", func(t *testing.T) {
+		lock, err := writer.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lock.Rollback() }()
+		result, err := peer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, finished)
+		if result.TaskID != "" || err == nil || !strings.Contains(err.Error(), "SQLITE_BUSY") {
+			t.Fatalf("a new terminal result bypassed the SQLite writer: %+v (%v)", result, err)
+		}
+		task, err := peer.GetTask(ctx, owner, project, reserved.TaskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if task.Status != "doing" || task.ClaimedBy != after.ClaimedBy || task.LeaseUntil == nil ||
+			!task.LeaseUntil.Equal(*after.LeaseUntil) || len(task.Notes) != 0 {
+			t.Fatalf("the blocked terminal result changed the task or its lease: %s, %d notes", task.Status, len(task.Notes))
+		}
+	})
 	connector.cancel = func() {}
 	settled, err := broken.ObserveRunnerDispatch(ctx, ref, work.ClaimID, finished)
 	check(err)
@@ -142,8 +166,28 @@ func TestSQLiteRunnerProgressReconcilesOnlyThePublishedObservation(t *testing.T)
 	changed := finished
 	changed.Result = "Different evidence for the same run"
 	changed.Project, changed.RequestID = ref.Project, ref.RequestID
+	t.Run("a committed terminal result replays while the writer is held", func(t *testing.T) {
+		lock, err := writer.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lock.Rollback() }()
+		replay, err := peer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, finished)
+		if err != nil || !reflect.DeepEqual(replay, settled) {
+			t.Fatalf("the peer could not recover the published terminal response while the writer is held: %+v (%v)", replay, err)
+		}
+		result, err := peer.ObserveRunnerDispatch(ctx, ref, work.ClaimID, changed)
+		if result.TaskID != "" || PublicFault(err).Code != "CONFLICT" {
+			t.Fatalf("different evidence did not conflict while the writer is held: %+v (%v)", result, err)
+		}
+	})
 	if _, err := peer.ApplyVerifiedDispatchResult(ctx, actor, changed); PublicFault(err).Code != "CONFLICT" {
 		t.Fatalf("verified terminal replay accepted different evidence: %v", err)
+	}
+	closed, err := peer.GetTask(ctx, owner, project, reserved.TaskID)
+	check(err)
+	if closed.Status != "review" || closed.LeaseUntil != nil || len(closed.Notes) != 1 || closed.Notes[0].Kind != "runner_result" {
+		t.Fatalf("the committed terminal response did not produce exactly one review result: %s, %d notes", closed.Status, len(closed.Notes))
 	}
 	page, err := peer.Events(ctx, owner, project, 0)
 	check(err)

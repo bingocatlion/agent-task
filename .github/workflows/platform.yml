@@ -471,8 +471,13 @@ jobs:
         if: matrix.source == 'SQLite and PostgreSQL'
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql-16 postgresql-client-16
+          sudo apt-get install -y postgresql-16 postgresql-client-16 bubblewrap
           echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - name: Verify real Runner review notifications and checklist writeback
+        if: matrix.source == 'SQLite and PostgreSQL'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bash e2e/mantis/postgres-schema.sh --runner-notification
       - name: Verify notification receipts with SQLite, PostgreSQL TLS and MySQL
         if: matrix.source == 'SQLite and PostgreSQL'
         env:

@@ -32,6 +32,14 @@ func TestMantisHubDispatchThroughRunner(t *testing.T) {
 	testMantisHubDispatchThroughRunner(t, "success")
 }
 
+func TestMantisHubDispatchSendsReviewNotice(t *testing.T) {
+	testMantisHubDispatchThroughRunner(t, "review-notice")
+}
+
+func TestMantisPostgresDispatchSendsReviewNotice(t *testing.T) {
+	testMantisHubDispatch(t, "review-notice", postgresRunnerFixture(t))
+}
+
 func TestMantisHubDispatchRecoversRunnerAfterLostReceipt(t *testing.T) {
 	testMantisHubDispatchThroughRunner(t, "lost-receipt")
 }
@@ -126,6 +134,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	restartCancel := managed && scenario == "cancel"
 	sealBeforeCreate := scenario == "seal-before-create"
 	automatic := scenario == "automatic"
+	notify := scenario == "review-notice"
 	binary := os.Getenv("MANTIS_HUB_BIN")
 	if binary == "" {
 		t.Skip("build mantis-hub and set MANTIS_HUB_BIN for the two-module acceptance")
@@ -300,6 +309,9 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	root := t.TempDir()
 	ownerKey := "mantis-runner-acceptance-hub-owner-key"
 	env := append(os.Environ(), "MANTIS_TOKEN=", "MANTIS_LOOPFORGE_TOKEN=")
+	if notify {
+		env = append(env, "MANTIS_NOTIFICATION_PLATFORM_TOKEN="+platformToken)
+	}
 	db := filepath.Join(root, "hub.sqlite")
 	dbArgs := []string{"-db", db}
 	if managed {
@@ -384,13 +396,18 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	runHub("", "project", "-url", hubURL, "-project", "demo")
 	checklist := filepath.Join(root, "tasks.md")
 	content := "## 1. Acceptance\n- [ ] 1.1 Execute via the assigned runner\n"
+	wantImported := 1
+	if notify {
+		content += "- [ ] 1.2 Leave the independent task pending\n"
+		wantImported = 2
+	}
 	if err := os.WriteFile(checklist, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var imported []struct {
 		ID string `json:"id"`
 	}
-	if err := json.Unmarshal(runHub("", "import", "-url", hubURL, "-project", "demo", "-change", "runner", "-file", checklist), &imported); err != nil || len(imported) != 1 {
+	if err := json.Unmarshal(runHub("", "import", "-url", hubURL, "-project", "demo", "-change", "runner", "-file", checklist), &imported); err != nil || len(imported) != wantImported {
 		t.Fatalf("imported tasks: %v, %v", imported, err)
 	}
 	var agent struct {
@@ -925,7 +942,39 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		}
 	}
 	if wantTask == "review" {
-		if !managed {
+		var verifyNoticeReplay func()
+		if notify {
+			var auditor struct {
+				Token string `json:"token"`
+			}
+			if err := json.Unmarshal(runHub("", "agent", "-url", hubURL, "-project", "demo", "-name", "Review notice auditor", "-scope", "read"), &auditor); err != nil || auditor.Token == "" {
+				t.Fatalf("could not issue a read-only Hub credential: %v", err)
+			}
+			var page struct {
+				Items []struct {
+					Cursor int64  `json:"cursor"`
+					TaskID string `json:"task_id"`
+					Kind   string `json:"kind"`
+					Status string `json:"status"`
+				} `json:"items"`
+			}
+			callHub(http.MethodGet, "/projects/demo/events?after=0", auditor.Token, nil, &page)
+			var cursor int64
+			for _, event := range page.Items {
+				if event.TaskID == receipt.TaskID && event.Kind == "task_handoff" && event.Status == "review" {
+					if cursor != 0 {
+						t.Fatal("the real Runner produced more than one review event")
+					}
+					cursor = event.Cursor
+				}
+			}
+			if cursor <= 0 {
+				t.Fatal("the real Runner did not produce an event for its original task entering review")
+			}
+			verifyNoticeReplay = verifyRunnerReviewNotice(t, ctx, store, runHub, user.ID, project, hubURL, platformURL,
+				auditor.Token, cursor, receipt.TaskID, receipt.RunID, marker)
+		}
+		if !managed && !notify {
 			runHub("", "review", "-url", hubURL, "-project", "demo", "-id", receipt.TaskID, "-verdict", "approve")
 		} else {
 			var reviewer struct {
@@ -979,11 +1028,16 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 			if unauthorized.Key != "" {
 				t.Fatal("manual resume exposed a dispatch outside its authorized scope")
 			}
+		}
+		if managed || notify {
 			runHub("", "sync", "-url", hubURL, "-project", "demo", "-change", "runner", "-file", checklist)
 			written, err := os.ReadFile(checklist)
 			if err != nil || string(written) != strings.Replace(content, "[ ]", "[x]", 1) {
-				t.Fatalf("approved team Hub task was not written back to tasks.md: %q (%v)", written, err)
+				t.Fatalf("approved Hub task was not written back to tasks.md: %q (%v)", written, err)
 			}
+		}
+		if verifyNoticeReplay != nil {
+			verifyNoticeReplay()
 		}
 		t.Logf("approval preserved original run %s and its evidence", receipt.RunID)
 	}

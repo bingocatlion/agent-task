@@ -11505,6 +11505,16 @@ Ubuntu ECS 上分别使用 SQLite 和 PostgreSQL 16.16 TLS 1.3，通过真实 Hu
 
 ECS 联调日志 SHA-256 为 `c64a461fba7d15b828c7b74b01b882dd9f148fd7e6c86672a79ab3c6594bbfe5`，脱敏摘要为 `2036df9dcf585f37408e661337bd1632bb6934f325352641b1fcf343fdd31a2c`。通知闭环继续按 OpenSpec 2.3 跟踪。
 
+### 真实 Runner 送审、通知和清单回写复验
+
+2026-12-10（北京时间）。Ubuntu ECS 上以 SQLite SQL 060 和 PostgreSQL 16.16 TLS 1.3 SQL 059 运行 Hub，执行平台使用测试 SQLite 库。两组分别用 Bubblewrap 沙箱内的真实终端 Runner 执行一项任务。原任务保留运行证据，进入审核，并产生一条可按游标查询的送审事件。
+
+通知中继分别建立一条待发记录。真实通知工作者经受控钉钉发送端记录渠道消息 ID 和投递代次。通知正文只包含待审摘要，未暴露运行 ID、任务 ID 或终端输出。只读 Hub 凭证核对原任务、事件游标和原回执。独立审核员批准任务后，`tasks.md` 只勾选 1.1，独立任务 1.2 保持待办。使用空检查点重放同一事件时，投递记录、原消息 ID 和代次保持一致，受控发送次数仍为一次。
+
+两库竞态测试通过。复验命令为 `bash e2e/mantis/postgres-schema.sh --runner-notification`，已接入平台 CI 的通知门禁。Runner 日志 SHA-256 为 `071e0d0c0935b34cb099cac898779289af00f7c359751d55d5a3672fba292954`，脱敏摘要为 `0ef22c68d5906e1f83280e579d2277e6bb9761e7445803cd967e68757dccc396`。真实企业钉钉会话中的同一送审消息继续按 2.3 核对。
+
+另用 `--notification-relay` 复跑两库真实 HTTP 的提交后应答丢失对账及通知工作者的竞态测试，均通过。日志 SHA-256 为 `a6b9074294189b0def90bc4ce8b49ad7f97d9646cb733d0f5fabd7baa9277579`。
+
 ### 第二台 Mac 换址后的双机协作复验
 
 2026-12-10（北京时间）。新地址的 SSH ED25519 主机密钥与已登记的第二台 Apple Silicon Mac 一致。复用已授权的连接，两端硬件指纹不同，同一构建 `8b8ecae2` 的 CLI 校验值均为 `98d6535129c802aaca13ef27b2d9a4244e2342a92432af9c1bad73a78e5242db`。

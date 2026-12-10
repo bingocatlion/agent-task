@@ -298,6 +298,7 @@
   - Hub 通知中继在提交后断开 HTTP 应答时按原坐标只读对账。响应缺少类型时补查，类型或投递 ID 不匹配时保留原水位。见 [通知传输断连对账](acceptance.md#hub-通知中继的传输断连对账)。
   - 其余写命令继续按统一回执合同验收。
 - [ ] 2.3 以同一提交写状态、回执、项目事件、适用审计和 outbox，并接回既有 Runner、回写和通知执行器。
+  - SQLite 与 PostgreSQL TLS 使用真实终端 Runner 复验。原任务送审事件触发一条受控钉钉推送，只读核验绑定原事件和渠道回执。独立审批后只回写获批项，重放原事件仍使用同一投递。已加入平台 CI 入口，真实企业会话收件仍待核对。见 [真实 Runner 送审、通知和清单回写复验](acceptance.md#真实-runner-送审通知和清单回写复验)。
   - `notification-relay -verify-provider-receipt` 将原 Hub 送审事件和渠道成功回执绑定为可复核证据。SQLite 与 PostgreSQL TLS 联调核对原任务、事件游标、原投递和渠道消息 ID，并验证待发送和归档回执被拒。真实企业会话仍须按原事件核对。见 [送审事件与渠道回执核验](acceptance.md#送审事件与渠道回执核验)。
   - SQLite 和 PostgreSQL TLS 双 Hub 复验单项审核提交后丢失应答及回执重放。每次实际审核保留一条批准事件和一项待回写记录。见 [单项审核刷新后的原请求复验](acceptance.md#单项审核刷新后的原请求复验)。
   - 平台创建回执被网关替换后，真实 Runner 的单次执行仍由原出站请求关联和结算。SQLite 与 PostgreSQL TLS 核对原任务审核和执行证据，PostgreSQL 独立审核并回写 `tasks.md`。见 [Runner 超时与不完整创建回执](acceptance.md#runner-超时与不完整创建回执)。

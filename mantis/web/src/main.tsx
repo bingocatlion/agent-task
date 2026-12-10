@@ -482,7 +482,7 @@ function TaskDialog({
           <TaskDependencyGraph task={task} tasks={tasks} onSelect={onSelect} />
           {task.spec_sync_status === "pending" && <Typography variant="body2">等待回写 tasks.md</Typography>}
           {task.spec_sync_status === "synced" && <Typography variant="body2">已同步 tasks.md</Typography>}
-          <TaskDispatchPanel api={api} project={project} task={task} owner={owner} />
+          <TaskDispatchPanel api={api} project={project} task={task} owner={owner} scope={scope} />
           {detail?.documents?.some((doc) => doc.task_id === task.id) && (
             <Stack spacing={1}>
               <Typography variant="subtitle2">任务文档</Typography>

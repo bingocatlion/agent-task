@@ -130,9 +130,10 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
     await page.route("**/api/hub/v1/dispatches/reconcile", async (route) => {
       controls.push(route.request().postDataJSON());
       if (controls.length === 1) {
+        dispatch.cancel_requested = true;
         await route.abort("failed");
       } else {
-        await route.fulfill({ json: dispatch });
+        await route.fulfill({ json: { task_id: runnerTask.id, ...dispatch } });
       }
     });
     await graph.getByRole("button", { name: /Board Alpha/ }).click();
@@ -140,10 +141,10 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
     await expect(dialog).toBeVisible();
     const cancelRunner = dialog.getByRole("button", { name: "取消运行", exact: true });
     await cancelRunner.click();
-    await expect(dialog.getByRole("alert")).toContainText("The connection to the API failed.");
+    await expect(dialog.getByText("The connection to the API failed.", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "检查平台状态", exact: true }).click();
-    await expect(cancelRunner).toBeEnabled();
-    await cancelRunner.click();
+    await expect(cancelRunner).toHaveCount(0);
+    await dialog.getByRole("button", { name: "重试原控制", exact: true }).click();
     await expect.poll(() => controls.length).toBe(3);
     assert.deepEqual(controls.map(({ action }) => action), ["cancel", "inspect", "cancel"]);
     assert.match(controls[0].control_request_id ?? "", /^runner-control-[a-f0-9]{32}$/);
@@ -419,6 +420,98 @@ export async function verifySingleReviewRecovery(browser, read, write, api) {
     await openTask();
     await expect(retry).toHaveCount(0);
     console.log("A single review recovered the original decision and one writeback entry after a committed response was lost, with reviewer isolation and reload recovery.");
+  } finally {
+    await page.close();
+  }
+}
+
+export async function verifyRunnerControlRecovery(browser, read, write, api, ownerToken, platform) {
+  const project = "demo";
+  const title = "Runner control recovery";
+  const worker = await api(write, "/agents", "POST", { project, name: "Runner control worker", scope: "write" });
+  const observer = await api(write, "/agents", "POST", { project, name: "Runner control observer", scope: "read" });
+  const task = await api(write, "/tasks/create", "POST", { project, title, request_id: "runner-control-ui-task" });
+  const taskPath = `/projects/${project}/tasks/${task.id}`;
+  async function run(workflow_id, request_id, taskStatus) {
+    const binding = await api(write, "/dispatches/bindings", "POST", {
+      project, base_url: platform.url, platform_project: "fixture-platform", workflow_id, runner_id: "source-runner", enabled: true,
+    });
+    await api(write, "/dispatches/submit", "POST", {
+      project, task_id: task.id, request_id, base_url: binding.base_url, platform_project: binding.platform_project,
+      workflow_id: binding.workflow_id, binding_id: binding.id, binding_version: binding.version,
+    }, worker.token);
+    await expect.poll(async () => (await api(write, taskPath, "GET")).status).toBe(taskStatus);
+    const { dispatch } = await api(write, taskPath + "/dispatch", "GET");
+    assert.equal(dispatch.request_id, request_id);
+    return dispatch;
+  }
+
+  const first = await run("verify-failed", "runner-control-ui-first", "blocked");
+  const { next_cursor: before } = await api(write, `/projects/${project}/events?after=0`, "GET");
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8_000);
+  const dialog = page.getByRole("dialog", { name: title });
+  const retry = dialog.getByRole("button", { name: "重试原控制", exact: true });
+  async function connect(token) {
+    await page.getByLabel("访问 Token").fill(token);
+    await page.getByRole("button", { name: "连接", exact: true }).click();
+    await page.getByRole("textbox", { name: "搜索任务" }).fill(title);
+    await page.getByRole("article", { name: title, exact: true }).getByRole("button", { name: title }).filter({ hasText: title }).click();
+    await expect(dialog).toBeVisible();
+  }
+
+  try {
+    await page.goto(read);
+    await connect(ownerToken);
+    const attempts = [];
+    const receipts = [];
+    await page.route("**/api/hub/v1/dispatches/reconcile", async (route) => {
+      attempts.push(route.request().postDataJSON());
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      receipts.push(await response.json());
+      if (attempts.length === 1) await route.abort("failed");
+      else if (attempts.length === 2) await route.fulfill({ status: 200, contentType: "application/json", body: "null" });
+      else await route.fulfill({ response });
+    });
+    await dialog.getByRole("button", { name: "恢复待领", exact: true }).click();
+    await expect.poll(async () => (await api(write, taskPath, "GET")).status).toBe("todo");
+    await expect(retry).toBeEnabled();
+
+    const second = await run("verify", "runner-control-ui-second", "review");
+    assert.equal(second.attempt, first.attempt + 1);
+    assert.equal(second.status, "succeeded");
+    await page.reload();
+    await connect(observer.token);
+    await expect(retry).toHaveCount(0);
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await connect(ownerToken);
+    await expect(dialog.getByText("运行成功", { exact: true })).toBeVisible();
+    await expect(retry).toBeEnabled();
+    assert.equal(attempts.length, 1, "Reload and login must not replay an unconfirmed Runner control");
+    await retry.click();
+    await expect(dialog.getByText("执行控制应答与原请求不一致。", { exact: true })).toBeVisible();
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(dialog.getByText("运行成功", { exact: true })).toBeVisible();
+
+    assert.equal(attempts.length, 3);
+    assert.equal(attempts[0].action, "retry");
+    assert.equal(attempts[0].request_id, first.request_id);
+    assert.match(attempts[0].control_request_id, /^runner-control-[a-f0-9]{32}$/);
+    assert.equal(receipts[0].attempt, first.attempt);
+    for (let index = 1; index < attempts.length; index++) {
+      assert.deepEqual(attempts[index], attempts[0]);
+      assert.deepEqual(receipts[index], receipts[0]);
+    }
+    assert.equal((await api(write, taskPath, "GET")).status, "review");
+    const { items: events } = await api(write, `/projects/${project}/events?after=${before}`, "GET");
+    assert.equal(events.filter((event) => event.kind === "dispatch_retry_enabled" && event.task_id === task.id).length, 1);
+    await page.reload();
+    await connect(ownerToken);
+    await expect(retry).toHaveCount(0);
+    console.log("Runner retry recovered the original control receipt after reload and a newer run, with Owner isolation and one retry event.");
   } finally {
     await page.close();
   }

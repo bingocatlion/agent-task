@@ -3,7 +3,10 @@ import { Alert, Box, Button, Chip, Link, MenuItem, Stack, TextField, Typography 
 import { MantisSdkError } from "@mantis/sdk";
 import type { HubApi, HubDispatchAction, HubDispatchStatus, HubTask, HubTaskDispatch } from "@mantis/sdk";
 import { legacyRunHref, muiRunHref } from "./execution/navigation";
-import { newRequestID } from "./taskPresentation";
+import type { ReviewScope } from "./reviewWriteJournal";
+import { clearPendingRunnerControl, readPendingRunnerControl, storePendingRunnerControl } from "./runnerControlJournal";
+import type { PendingRunnerControl } from "./runnerControlJournal";
+import { newRequestID, writeMayHaveCommitted } from "./taskPresentation";
 
 export const dispatchStatusLabels: Record<HubDispatchStatus, string> = {
   submitting: "正在提交",
@@ -16,22 +19,25 @@ export const dispatchStatusLabels: Record<HubDispatchStatus, string> = {
 
 const terminal = (status: HubDispatchStatus) => ["succeeded", "failed", "cancelled"].includes(status);
 const describe = (error: unknown) => error instanceof Error ? error.message : "操作未完成，请重试。";
+const controlLabels: Record<PendingRunnerControl["action"], string> = {
+  cancel: "取消运行",
+  release: "释放占用",
+  retry: "恢复待领",
+};
 
-export function TaskDispatchPanel({ api, project, task, owner }: {
+export function TaskDispatchPanel({ api, project, task, owner, scope }: {
   api: HubApi;
   project: string;
   task: HubTask;
   owner: boolean;
+  scope: ReviewScope;
 }) {
   const [view, setView] = useState<HubTaskDispatch>();
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingControl, setPendingControl] = useState(() => owner ? readPendingRunnerControl(scope, project, task.id) : undefined);
   const request = useRef<{ target: string; id: string }>(undefined);
-  const controlRequests = useRef<{
-    dispatch: string;
-    ids: Partial<Record<Exclude<HubDispatchAction, "inspect">, string>>;
-  }>(undefined);
   const working = useRef(false);
 
   useEffect(() => {
@@ -87,10 +93,12 @@ export function TaskDispatchPanel({ api, project, task, owner }: {
   const targets = view?.targets ?? [];
   const target = targets.find((item) => item.id === selected) ?? targets[0];
   const canDispatch = task.status === "todo" && target && (!d || terminal(d.status));
-  if (!d && !canDispatch && !error) return null;
+  const unresolvedControl = owner ? pendingControl : undefined;
+  const controlsDisabled = busy || Boolean(unresolvedControl);
+  if (!d && !canDispatch && !error && !unresolvedControl) return null;
 
   function dispatch() {
-    if (!target) return;
+    if (!target || unresolvedControl) return;
     const key = `${target.id}:${target.version}:${task.attempt}`;
     if (request.current?.target !== key) {
       const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -102,21 +110,36 @@ export function TaskDispatchPanel({ api, project, task, owner }: {
   }
 
   function control(action: HubDispatchAction) {
-    if (!d) return;
-    const dispatchId = d.request_id;
+    if (!d || !owner || working.current) return;
+    if (action === "inspect") return respond(() => api.controlDispatch(project, d.request_id, action));
+    if (unresolvedControl) return;
+    const command = {
+      project, taskId: task.id, dispatchId: d.request_id, attempt: d.attempt, action,
+      requestId: newRequestID("runner-control"),
+    };
+    storePendingRunnerControl(scope, command);
+    setPendingControl(command);
+    return submitControl(command);
+  }
+
+  function submitControl(command: PendingRunnerControl) {
+    if (!owner) return;
+    function settle() {
+      clearPendingRunnerControl(scope, command);
+      setPendingControl(undefined);
+    }
     return respond(async () => {
-      if (action === "inspect") {
-        await api.controlDispatch(project, dispatchId, action);
-        return;
+      try {
+        const receipt = await api.controlDispatch(command.project, command.dispatchId, command.action, command.requestId);
+        if (receipt?.task_id !== command.taskId || receipt.attempt !== command.attempt ||
+          !Object.hasOwn(dispatchStatusLabels, receipt.status)) {
+          throw new MantisSdkError("protocol", "执行控制应答与原请求不一致。");
+        }
+      } catch (error) {
+        if (!writeMayHaveCommitted(error)) settle();
+        throw error;
       }
-      const dispatch = JSON.stringify([project, task.id, dispatchId]);
-      if (controlRequests.current?.dispatch !== dispatch) {
-        controlRequests.current = { dispatch, ids: {} };
-      }
-      const { ids } = controlRequests.current;
-      const requestId = ids[action] ??= newRequestID("runner-control");
-      await api.controlDispatch(project, dispatchId, action, requestId);
-      delete ids[action];
+      settle();
     });
   }
 
@@ -124,6 +147,13 @@ export function TaskDispatchPanel({ api, project, task, owner }: {
     <Stack component="section" spacing={1} aria-label="执行派发">
       <Typography variant="subtitle2">执行派发</Typography>
       {error && <Alert severity="error">{error}</Alert>}
+      {unresolvedControl && (
+        <Alert severity="warning" action={
+          <Button color="inherit" size="small" disabled={busy} onClick={() => submitControl(unresolvedControl)}>重试原控制</Button>
+        }>
+          第 {unresolvedControl.attempt} 次尝试的「{controlLabels[unresolvedControl.action]}」等待确认。
+        </Alert>
+      )}
       {d && (
         <>
           <Stack direction="row" useFlexGap spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
@@ -150,22 +180,22 @@ export function TaskDispatchPanel({ api, project, task, owner }: {
             )}
             {owner && !terminal(d.status) && <Button size="small" disabled={busy} onClick={() => control("inspect")}>检查平台状态</Button>}
             {owner && !terminal(d.status) && !d.cancel_requested && (
-              <Button size="small" color="error" disabled={busy} onClick={() => control("cancel")}>取消运行</Button>
+              <Button size="small" color="error" disabled={controlsDisabled} onClick={() => control("cancel")}>取消运行</Button>
             )}
-            {owner && d.release_pending && <Button size="small" disabled={busy} onClick={() => control("release")}>释放占用</Button>}
+            {owner && d.release_pending && <Button size="small" disabled={controlsDisabled} onClick={() => control("release")}>释放占用</Button>}
             {owner && !d.release_pending && d.attempt === task.attempt && task.status === "blocked" &&
               (d.status === "failed" || d.status === "cancelled") && (
-                <Button size="small" disabled={busy} onClick={() => control("retry")}>恢复待领</Button>
+                <Button size="small" disabled={controlsDisabled} onClick={() => control("retry")}>恢复待领</Button>
             )}
           </Stack>
         </>
       )}
       {canDispatch && (
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { sm: "center" } }}>
-          <TextField select fullWidth size="small" label="工作流与 Runner" value={target.id} disabled={busy} onChange={(event) => setSelected(event.target.value)}>
+          <TextField select fullWidth size="small" label="工作流与 Runner" value={target.id} disabled={controlsDisabled} onChange={(event) => setSelected(event.target.value)}>
             {targets.map((binding) => <MenuItem key={binding.id} value={binding.id}>{binding.workflow_id} · {binding.runner_id}</MenuItem>)}
           </TextField>
-          <Button variant="contained" disabled={busy} sx={{ whiteSpace: "nowrap" }} onClick={dispatch}>派发此任务</Button>
+          <Button variant="contained" disabled={controlsDisabled} sx={{ whiteSpace: "nowrap" }} onClick={dispatch}>派发此任务</Button>
         </Stack>
       )}
     </Stack>

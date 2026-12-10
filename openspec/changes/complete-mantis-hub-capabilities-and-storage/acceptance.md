@@ -9208,6 +9208,16 @@ ScyllaDB 2025.1.17、CQL 004、同机三机架 TLS 和 RF3。双 Hub 的七项�
 
 同一构建运行 1:120 实际时钟缩时。默认租约的等效回收耗时为 15.138 秒，低于 31 分钟对应的 15.5 秒；stdio 在 60.127 秒内观察到 12 次续租，任务保持进行中。实际等待使用缩时窗口。
 
+## 新地址双机接力和默认租约复验
+
+2026-12-10（北京时间）。第二台 Apple Silicon Mac 更新局域网地址后，复用原有且已授权的 SSH 控制连接。两端硬件指纹不同，运行同一发布源码 `8b8ecae2` 构建的 Mantis Hub CLI，SHA-256 为 `98d6535129c802aaca13ef27b2d9a4244e2342a92432af9c1bad73a78e5242db`。远端 stdio 通过仅监听回环的临时 SSH 转发访问 SQLite SQL 060 Hub。
+
+两台 Agent 并发领取不同任务。A 掉线后，B 在 20.085 秒接手原任务，使用 20 秒测试租约、1 秒回收扫描和 5 秒心跳。A 用旧租约写入收到 HTTP 409 `LEASE_LOST`。B 提交修订 2，Owner 审批通过，CLI 只勾选 `tasks.md` 的 1.1。同期核对固定规则版本、两次共享记忆修订、五类备份文件的哈希及原文件冲突保留。
+
+默认租约的 1:120 缩时单机复验在 15.148 秒回收任务，低于 31 分钟对应的 15.5 秒。stdio 在 60.325 秒内续租 12 次，任务保持进行中。双机功能验收与租约缩时复验分别运行，数据库容量验收沿用 ECS 环境。
+
+双机功能和缩时原始记录的 SHA-256 分别为 `57685237a87e45cdc00324c3bae29c0e97a5afabb85ffce642a701f47c33e7ce` 和 `d94c075bfd49344c0142f04e5098b24b2dd7e8a908b40ca45effa27ab7f140b6`。复现入口为 `e2e/mantis/hub-collaboration.mjs` 和 `e2e/mantis/hub-lease-timing.mjs`。
+
 ## 新地址 PostgreSQL 跨机容量
 
 2026-12-08（北京时间）。同一源提交的两个 Hub 位于不同 Apple Silicon Mac，远端 Hub 通过局域网直连 PostgreSQL 16.15、SQL 058。数据库观察到远端 TLS 1.3 会话，两端使用 `verify-full`，业务角色 `mantis_runtime`、启动审计模式、同步提交和每端 16 条连接。首屏浏览器通过 SSH 转发访问远端 Hub，数据库流量使用直接 TLS。
@@ -11424,3 +11434,13 @@ Hub 二进制 SHA-256 为 `83b71d22b732370777f3ca04f6a9b8caf35ada1a18ceeead2701e
 Ubuntu ECS 上 SQLite SQL 060 与 PostgreSQL 16.16 TLS 1.3 SQL 059 各运行两个 Hub。独立审核人的首次审批在真库提交后关闭浏览器应答。刷新标签页，以另一名审核人登录，任务详情没有原操作提示。原审核人重新登录并打开同一任务，恢复待核对操作。第一次手动重试收到 HTTP 200 `null`，仍可继续核对。第二次手动重试取得首次回执。三个请求的参数和服务器实际回执完全一致，项目中各只有一条 `review_approve` 事件及一项待回写任务。确认后再次刷新验证已清理记录。
 
 两库完整 Chromium 实时回归、TypeScript 检查和 Vite 构建通过。旧版复现及 SQLite、PostgreSQL 日志 SHA-256 依次为 `afd0eda1377df67fdb28d248c1424b4c92d69455cb0a8bcf0a3170fc8bdfd020`、`5765efb47966b6a7f52b300699bcc3b6b5e1345af3ea538fce081afe6afe0840`、`aa43e2ed3d519c184e6d5e30092ec8cc5b082e60b82b299045cfc143408ca6f9`。Hub 为 `83b71d22b732370777f3ca04f6a9b8caf35ada1a18ceeead2701eca2cb7531f3`，Web 入口脚本为 `39e1f769be0cca63006adf5f3fbd05d96532729788fd522cb9788457aad782c5`。
+
+### Runner 控制刷新后的原请求复验
+
+2026-12-10（北京时间）。原版在「恢复待领」已提交而浏览器丢失应答时无法重试。新版本在取消、释放或恢复待领发出前保存原派发 ID、尝试次数、动作和控制请求 ID。记录按 Hub、Owner、项目和任务隔离。Owner 刷新同一标签页后可手动重试原请求。
+
+Ubuntu ECS 使用真实 Chromium 和双 Hub，分别接 SQLite SQL 060 与 PostgreSQL 16.16 TLS 1.3 SQL 059。通过受控执行平台 HTTP 夹具使首次运行失败。真实 Hub 提交恢复待领后，浏览器首次应答被关闭。下一次运行成功并送审后，复验只读身份看不到恢复入口，原 Owner 手动重试遇到 HTTP 200 `null` 时保留请求，随后取回旧运行的原回执。三个真实请求的参数和服务端回执完全一致，每库只有一条 `dispatch_retry_enabled` 事件，当前运行保持成功且任务待审核。确认后回到同一标签页核对记录已清理。
+
+两库完整 Chromium 回归、TypeScript 检查和 Vite 构建通过。取消场景另用浏览器故障夹具验证状态检查可用、重试沿用原 ID。释放使用共享的恢复路径。本批浏览器复验使用受控执行平台，真实 Runner 沙箱证据另见 [Runner 超时与不完整创建回执](#runner-超时与不完整创建回执)。
+
+旧版、SQLite、PostgreSQL 日志 SHA-256 依次为 `4c2fa0772b4d9c70e08c658d4aef0c4ecb3840cf33a0c2b4d03c9a61aa9cb051`、`74509fd02214cecfbd95e03b412bc45be388625cc1ed14a363f7da68f243b2f2`、`5209a19a9685b716f27920bafb47cb7ffefb45797655603ab9fc2e2e3d772915`。Hub 为 `83b71d22b732370777f3ca04f6a9b8caf35ada1a18ceeead2701eca2cb7531f3`，Web 入口脚本为 `c1d8f76979f2bc438e35b9115e3b4eac2f0570b4f417693e397fee325bc93c57`。

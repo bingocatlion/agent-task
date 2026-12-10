@@ -9,8 +9,9 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
-import { verifyHubBoard, verifyReviewerQueue, verifySingleReviewRecovery } from "./hub-board-ui.mjs";
+import { verifyHubBoard, verifyReviewerQueue, verifyRunnerControlRecovery, verifySingleReviewRecovery } from "./hub-board-ui.mjs";
 import { verifyMCPConnection } from "./hub-mcp-connection.mjs";
+import { startRunnerCutoverPlatform } from "./mongo-runner-cutover.mjs";
 
 const [binary, web, mode] = process.argv.slice(2);
 const rulesOnly = mode === "--rules-only";
@@ -28,11 +29,15 @@ const processes = [];
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("MANTIS_")));
 const execute = promisify(execFile);
 
-async function startHub(withWeb) {
+async function startHub(withWeb, runnerPlatform) {
   const storage = postgresDSN ? ["-driver", "postgres"] : ["-db", join(directory, "hub.sqlite")];
   const args = ["serve", ...storage, "-listen", "127.0.0.1:0", "-print-address", "-parent-stdin"];
   if (withWeb) args.push("-web-dir", resolve(web));
-  const child = spawn(resolve(binary), args, { env: { ...env, MANTIS_OWNER_TOKEN: token, ...(postgresDSN && { MANTIS_POSTGRES_DSN: postgresDSN, MANTIS_TENANT_ID: "rule-ui" }) }, stdio: ["pipe", "pipe", "inherit"] });
+  const child = spawn(resolve(binary), args, { env: {
+    ...env, MANTIS_OWNER_TOKEN: token,
+    ...(postgresDSN && { MANTIS_POSTGRES_DSN: postgresDSN, MANTIS_TENANT_ID: "rule-ui" }),
+    ...(runnerPlatform && { MANTIS_LOOPFORGE_URL: runnerPlatform.url, MANTIS_LOOPFORGE_TOKEN: token }),
+  }, stdio: ["pipe", "pipe", "inherit"] });
   child.stdin.on("error", () => {});
   const exit = new Promise((finish) => {
     child.once("error", (error) => finish({ error }));
@@ -289,10 +294,11 @@ async function verifyOfflineOwner(browser, read, write) {
   }
 }
 
-let browser;
+let browser, runnerPlatform;
 try {
-  const read = await startHub(true);
-  const write = await startHub(false);
+  if (!rulesOnly) runnerPlatform = await startRunnerCutoverPlatform();
+  const read = await startHub(true, runnerPlatform);
+  const write = await startHub(false, runnerPlatform);
   await api(write, "/projects", "POST", { id: "demo" });
   const reader = await api(write, "/agents", "POST", { project: "demo", name: "Observer", scope: "read" });
   const add = (title, request_id) => api(write, "/tasks/create", "POST", { project: "demo", title, request_id });
@@ -371,6 +377,7 @@ try {
     await verifyMCPConnection(browser, read, write, api, token, page, binary);
     await verifyReviewerQueue(browser, read, write, api);
     await verifySingleReviewRecovery(browser, read, write, api);
+    await verifyRunnerControlRecovery(browser, read, write, api, token, runnerPlatform);
     await verifyHubBoard(browser, read, write, api, token, page);
     await verifyRulesOverview(browser, page, read, write);
     await verifyRuleManagement(browser, page, read, write);
@@ -408,5 +415,6 @@ try {
     }
     lines.close();
   }
+  runnerPlatform?.close();
   await rm(directory, { recursive: true, force: true });
 }

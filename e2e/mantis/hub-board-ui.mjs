@@ -21,6 +21,7 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
     tasks: [{ ref: "follow-up", title: "Planned follow-up", depends_on: [alpha.id] }],
   });
   const filtered = await api(write, "/projects/demo/tasks?change=planned-release", "GET");
+  assert.deepEqual(filtered.map(({ change }) => change), ["planned-release", "planned-release"]);
   assert.deepEqual(filtered.find(({ id }) => id === planned.tasks[0].task.id)?.dependencies?.map(({ id }) => id), [alpha.id]);
   const isolated = await api(write, "/projects", "POST", { id: "zz-board-peer", request_id: "board-ui-peer-project" });
   const editor = await api(write, "/agents", "POST", { project: "demo", name: "Board replay editor", scope: "write" });
@@ -247,16 +248,54 @@ export async function verifyReviewerQueue(browser, read, write, api) {
       project: "demo", task_id: stale.id, verdict: "reject", note: "A later independent decision",
       expected_submission_revision: stale.attempt, review_request_id: "owner-rejected-first",
     });
+    const { next_cursor: beforeReview } = await api(write, "/projects/demo/events?after=0", "GET");
+    const attempts = [];
+    const replies = [];
+    await page.route("**/api/hub/v1/tasks/review-batch", async (route) => {
+      attempts.push(route.request().postDataJSON());
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      const body = await response.json();
+      replies.push(body);
+      if (attempts.length === 1) {
+        await route.fulfill({ json: { results: body.results.map((item) => item.task_id === submitted[0].id
+          ? { task_id: item.task_id, error: { code: "COMMIT_UNKNOWN", message: "Unknown commit" } }
+          : item) } });
+      } else if (attempts.length === 2) {
+        await route.fulfill({ status: 200, contentType: "application/json", body: "null" });
+      } else if (attempts.length === 3) {
+        await route.abort("failed");
+      } else {
+        await route.fulfill({ response });
+      }
+    });
     await decision.getByRole("button", { name: "确认全部通过", exact: true }).click();
     const outcome = page.getByRole("region", { name: "批量审核结果" });
-    await expect(outcome.getByRole("article", { name: "Review retained item" })).toContainText("审核通过");
     await expect(outcome.getByRole("article", { name: "Review obsolete item" })).toContainText("CONFLICT");
+    const retry = page.getByRole("button", { name: "重试原审核", exact: true });
+    await expect(retry).toBeEnabled();
+    await retry.click();
+    await expect.poll(() => attempts.length).toBe(2);
+    await expect(page.getByText("审核应答与原请求不一致。", { exact: true })).toBeVisible();
+    await retry.click();
+    await expect.poll(() => attempts.length).toBe(3);
+    await expect(retry).toBeEnabled();
+    await retry.click();
+    await expect(outcome.getByRole("article", { name: "Review retained item" })).toContainText("审核通过");
+    assert.equal(attempts.length, 4);
+    const firstItem = attempts[0].items.find(({ task_id }) => task_id === submitted[0].id);
+    assert.deepEqual(attempts[1], { project: "demo", items: [firstItem] });
+    assert.deepEqual(attempts[2], attempts[1]);
+    assert.deepEqual(attempts[3], attempts[1]);
+    assert.deepEqual(replies[3].results[0], replies[0].results.find(({ task_id }) => task_id === submitted[0].id));
+    const { items: reviewEvents } = await api(write, `/projects/demo/events?after=${beforeReview}`, "GET");
+    assert.equal(reviewEvents.filter((event) => event.kind === "review_approve" && event.task_id === submitted[0].id).length, 1);
     const presence = await api(write, "/tasks/create", "POST", { project: "demo", request_id: "presence-fixture", title: "Presence work" });
     await api(write, "/tasks/claim", "POST", { project: "demo", task_id: presence.id, request_id: "presence-claim" }, worker.token);
     const tasks = await api(write, "/projects/demo/tasks", "GET");
     assert.equal(tasks.find((task) => task.id === submitted[0].id)?.status, "done");
     assert.equal(tasks.find((task) => task.id === stale.id)?.status, "todo");
-    console.log("A real Reviewer batch accepted the inspected task and reported the independent stale item.");
+    console.log("A real Reviewer batch retried only the unconfirmed original item after COMMIT_UNKNOWN and response loss, while preserving the stale conflict and one review event.");
   } finally {
     await page.close();
   }

@@ -233,9 +233,7 @@ func registerHubTools(s *Store) *mcpRegistry {
 	tool(srv, readerTool, "memory_search", "Search the latest visible memory entries.", s.SearchMemory)
 	tool(srv, readerTool, "memory_history", "Read the accessible versions of a memory key.", s.MemoryHistory)
 	tool(srv, readerTool, "list_plans", "List imported plans in one project.", func(ctx context.Context, a Actor, in Project) ([]Plan, error) { return s.Plans(ctx, a, in.ID) })
-	tool(srv, readerTool, "list_tasks", "List tasks in one project.", func(ctx context.Context, a Actor, in listTaskInput) ([]Task, error) {
-		return s.ListTasks(ctx, a, in.Project)
-	})
+	tool(srv, readerTool, "list_tasks", "List tasks in one project.", s.listTasks)
 	return srv
 }
 

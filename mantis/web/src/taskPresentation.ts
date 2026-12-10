@@ -1,3 +1,4 @@
+import { MantisSdkError } from "@mantis/sdk";
 import type { HubStatus, HubTask } from "@mantis/sdk";
 
 export const labels: Record<HubStatus, string> = {
@@ -50,6 +51,13 @@ export const syncLabels = {
 };
 export const message = (error: unknown) =>
   error instanceof Error ? error.message : "连接 Hub 失败";
+
+export function writeMayHaveCommitted(error: unknown) {
+  return error instanceof MantisSdkError && (
+    error.code === "COMMIT_UNKNOWN" || ["network", "timeout", "protocol", "cancelled"].includes(error.kind) ||
+    error.status === 408 || (error.status ?? 0) >= 500
+  );
+}
 export const dateTime = (time?: string) =>
   time ? new Date(time).toLocaleString("zh-CN") : "—";
 export const taskTitle = (task: Pick<HubTask, "title" | "spec_key">) =>

@@ -11285,3 +11285,13 @@ Ubuntu ECS 的 SQLite SQL 060 和 PostgreSQL 16.16 TLS 1.3、SQL 059 各运行�
 阻塞任务已提交后向浏览器注入 HTTP 503 `COMMIT_UNKNOWN`。重载并登录后仍可核对原状态请求。两种写入在两库均逐字段核对原请求和原响应，各新增一条对应事件。完整浏览器套件、TypeScript 检查和 Vite 构建通过。此轮使用浏览器同一标签页，会话存储禁用时仍使用页面内存。桌面 WebView 与关闭整个标签页后的恢复未纳入本轮复验。
 
 旧版复现日志 SHA-256 为 `c9f5590245fe7118ddd813ab21290c88b09525221f5b1f33915899a0eac96814`。最终 PostgreSQL 与 SQLite 日志分别为 `777168f2b8b4b8246b33ab74446b5b868842fd1673295211c25cf4076d9ee704` 与 `09c099b363ca80df029ea7c9ee6339366adcc951fb7fcd70ce39773f6267c122`。Web 入口脚本为 `b5eae1ff35446aefe35e4b5cc2091957aafb30eab00e75dcd897999a56eb1c73`。
+
+### 批量审核待确认项对账
+
+2026-12-10（北京时间）。Ubuntu ECS 上的 Chromium 复现旧版批量审核收到单项 `COMMIT_UNKNOWN` 后清空原请求。修复版保留已确认结果。用户重试时，仅发送待核对项的原任务、版本、意见和请求 ID。待核对状态保存在当前审核队列页面内。
+
+独立 Reviewer 选择两项并打开审阅。对端将其一打回，Reviewer 首次批量提交后，真库确认另一项通过，已打回项返回 `CONFLICT`。浏览器夹具依次把已通过项的首个响应替换成 `COMMIT_UNKNOWN`、把下一次应答替换成 JSON `null`，并在再下一次应答时断开。第四次取得首次通过的原回执。三次重试仅包含待确认项且入参完全一致。已打回项的冲突持续可见。通过的任务只有一条 `review_approve` 项目事件。
+
+验收同时纠正了之前列表测试的覆盖缺口。此前 SQLite 测试按已知 ID 从结果找前置依赖，未检查返回列表确实按计划缩小。修复后 REST 与 MCP 共用 SQLite 计划筛选，查询保留计划外的前置依赖。浏览器夹具在 SQLite 和 PostgreSQL 的 REST 列表中核对恰好两项属于指定计划，同时读取跨计划依赖。Go Hub、SQLite 和 PostgreSQL 包测试、TypeScript 检查、Vite 构建及两库的完整双 Hub 浏览器回归通过。
+
+旧版复现日志 SHA-256 为 `75d1f652990d0e0fe945279ccbc2ccc6a97a9d4c98d62ad86e373c3b24e28914`。最终 PostgreSQL 16.16 TLS 及 SQLite 日志分别为 `e43e6b7ca4145f0988d42a9874d61fe479e4df59c4e637032959a32335f3a8c9` 与 `3048cb5397487ce67f5920b25efcb08069e4d03e9bafc5859c8b1171658c7d75`。Hub 和 Web 入口脚本分别为 `f8e5eaebcf8c231100642e7d90ca080478d86dae81d86ea96c9f9f9d2b4d349d` 与 `72fa2cbf28f69784c936d23a960f7e84c2f7324d224f500cb03da36803df92eb`。

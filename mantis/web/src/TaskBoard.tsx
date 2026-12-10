@@ -3,19 +3,11 @@ import type { DragEvent } from "react";
 import {
   Alert, Box, Button, Card, CardActionArea, CardContent, Chip, MenuItem, Stack, TextField, Typography,
 } from "@mui/material";
-import { MantisSdkError } from "@mantis/sdk";
 import type { HubAgent, HubApi, HubPlan, HubStatus, HubTask } from "@mantis/sdk";
 import type { BoardCommand, PendingBoardWrite } from "./boardWriteJournal";
-import { labels, message, newRequestID, syncLabels, taskTitle } from "./taskPresentation";
+import { labels, message, newRequestID, syncLabels, taskTitle, writeMayHaveCommitted } from "./taskPresentation";
 
 const tasksPerColumnPage = 12;
-
-function writeMayHaveCommitted(error: unknown) {
-  return error instanceof MantisSdkError && (
-    error.code === "COMMIT_UNKNOWN" || ["network", "timeout", "protocol", "cancelled"].includes(error.kind) ||
-    error.status === 408 || (error.status ?? 0) >= 500
-  );
-}
 
 function sortable(task: HubTask, owner: boolean, canEdit: boolean) {
   return canEdit && (!task.human_only || owner) && !!task.version && (task.status === "todo" || task.status === "blocked");

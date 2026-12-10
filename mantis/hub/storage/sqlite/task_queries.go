@@ -103,10 +103,16 @@ func ReadTaskBySpec(ctx context.Context, tx *sql.Tx, project, change, key string
 }
 
 // ReadProjectTasks reads board summaries and their prerequisite statuses in one transaction.
-func ReadProjectTasks(ctx context.Context, tx *sql.Tx, project string) ([]storage.RuntimeTask, error) {
+func ReadProjectTasks(ctx context.Context, tx *sql.Tx, project, change string) ([]storage.RuntimeTask, error) {
 	// Full descriptions are available on task detail. Keep board reads bounded
 	// by the number of summaries rather than by the stored Markdown size.
-	rows, err := tx.QueryContext(ctx, "SELECT "+taskSummaryColumns+",'' FROM tasks WHERE project=? ORDER BY change_key,position,id", project)
+	query := "SELECT " + taskSummaryColumns + ",'' FROM tasks WHERE project=?"
+	args := []any{project}
+	if change != "" {
+		query += " AND change_key=?"
+		args = append(args, change)
+	}
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY change_key,position,id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +127,7 @@ func ReadProjectTasks(ctx context.Context, tx *sql.Tx, project string) ([]storag
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	dependencies, err := ReadTaskDependencies(ctx, tx, project, "")
+	dependencies, err := readTaskDependencies(ctx, tx, project, "", change)
 	if err != nil {
 		return nil, err
 	}
@@ -133,10 +139,20 @@ func ReadProjectTasks(ctx context.Context, tx *sql.Tx, project string) ([]storag
 
 // ReadTaskDependencies groups enabled dependencies by task. An empty taskID selects the project.
 func ReadTaskDependencies(ctx context.Context, tx *sql.Tx, project, taskID string) (map[string][]storage.RuntimeDependency, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT t.id,dep.id,dep.change_key,dep.spec_key,dep.title,dep.status,`+dependencySatisfied+`
+	return readTaskDependencies(ctx, tx, project, taskID, "")
+}
+
+func readTaskDependencies(ctx context.Context, tx *sql.Tx, project, taskID, change string) (map[string][]storage.RuntimeDependency, error) {
+	query := `SELECT t.id,dep.id,dep.change_key,dep.spec_key,dep.title,dep.status,` + dependencySatisfied + `
 		FROM tasks t JOIN projects p ON p.id=t.project JOIN task_deps d ON d.task_id=t.id
 		JOIN tasks dep ON dep.id=d.prerequisite AND dep.project=t.project
-		WHERE t.project=? AND d.enabled=1 AND (?='' OR t.id=?) ORDER BY t.id,dep.change_key,dep.position,dep.id`, project, taskID, taskID)
+		WHERE t.project=? AND d.enabled=1 AND (?='' OR t.id=?)`
+	args := []any{project, taskID, taskID}
+	if change != "" {
+		query += " AND t.change_key=?"
+		args = append(args, change)
+	}
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY t.id,dep.change_key,dep.position,dep.id", args...)
 	if err != nil {
 		return nil, err
 	}

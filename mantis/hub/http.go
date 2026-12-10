@@ -226,7 +226,7 @@ func (a *httpAPI) restRoutes() *http.ServeMux {
 		return empty{}, s.revokeAgent(ctx, a, r.PathValue("id"), r.URL.Query().Get("request_id"))
 	}))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks", compressProjectJSON(read(func(ctx context.Context, a Actor, r *http.Request) ([]Task, error) {
-		return s.ListTasks(ctx, a, r.PathValue("project"))
+		return s.listTasks(ctx, a, listTaskInput{Project: r.PathValue("project"), Change: r.URL.Query().Get("change")})
 	})))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks/{task}", readCredentialTask(s.GetTask))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks/{task}/dispatch", read(func(ctx context.Context, actor Actor, r *http.Request) (TaskDispatchView, error) {

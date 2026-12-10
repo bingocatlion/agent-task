@@ -36,7 +36,7 @@ func (s *Store) SnapshotProject(ctx context.Context, actor Actor, project string
 		if err != nil {
 			return ProjectSnapshot{}, err
 		}
-		tasks, err := projectTasksWithDependencies(ctx, tx, project)
+		tasks, err := projectTasksWithDependencies(ctx, tx, project, "")
 		return ProjectSnapshot{Tasks: tasks, EventCursor: cursor}, err
 	})
 }

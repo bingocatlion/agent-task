@@ -61,16 +61,23 @@ func (s *Store) GetTask(ctx context.Context, actor Actor, project, id string) (T
 }
 
 func (s *Store) ListTasks(ctx context.Context, actor Actor, project string) ([]Task, error) {
-	if err := projectAccess(actor, project); err != nil {
+	return s.listTasks(ctx, actor, listTaskInput{Project: project})
+}
+
+func (s *Store) listTasks(ctx context.Context, actor Actor, in listTaskInput) ([]Task, error) {
+	if err := projectAccess(actor, in.Project); err != nil {
 		return nil, err
 	}
+	if in.Change != "" && !validID(in.Change) {
+		return nil, fault("VALIDATION", "Provide a valid change key.")
+	}
 	return authorizedRead(ctx, s, actor, func(tx *sql.Tx) ([]Task, error) {
-		return projectTasksWithDependencies(ctx, tx, project)
+		return projectTasksWithDependencies(ctx, tx, in.Project, in.Change)
 	})
 }
 
-func projectTasksWithDependencies(ctx context.Context, tx *sql.Tx, project string) ([]Task, error) {
-	rows, err := sqlite.ReadProjectTasks(ctx, tx, project)
+func projectTasksWithDependencies(ctx context.Context, tx *sql.Tx, project, change string) ([]Task, error) {
+	rows, err := sqlite.ReadProjectTasks(ctx, tx, project, change)
 	if err != nil {
 		return nil, err
 	}

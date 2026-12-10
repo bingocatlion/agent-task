@@ -1,13 +1,16 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
   Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
   Paper, Stack, TextField, Typography,
 } from "@mui/material";
-import type { HubApi, HubBatchReviewResult, HubTask, HubTaskDetail } from "@mantis/sdk";
-import { message, newRequestID, taskTitle } from "./taskPresentation";
+import { MantisSdkError } from "@mantis/sdk";
+import type { HubApi, HubBatchReviewInput, HubBatchReviewResult, HubTask, HubTaskDetail } from "@mantis/sdk";
+import { message, newRequestID, taskTitle, writeMayHaveCommitted } from "./taskPresentation";
 
 type InspectedTask = { task: HubTaskDetail; revision: number };
 type ReviewOutcome = HubBatchReviewResult & { title: string };
+type PendingReview = { input: HubBatchReviewInput; titles: ReadonlyMap<string, string> };
+const uncertainReviewCodes = new Set(["COMMIT_UNKNOWN", "INTERNAL", "STORAGE_UNAVAILABLE"]);
 
 export function ReviewQueue({ api, project, tasks, onSelect, refresh }: {
   api: HubApi;
@@ -19,11 +22,11 @@ export function ReviewQueue({ api, project, tasks, onSelect, refresh }: {
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [inspection, setInspection] = useState<InspectedTask[]>();
   const [outcome, setOutcome] = useState<ReviewOutcome[]>([]);
+  const [pending, setPending] = useState<PendingReview>();
   const [verdict, setVerdict] = useState<"approve" | "reject">("approve");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const lastDecision = useRef<{ key: string; id: string }>(undefined);
   const waiting = tasks.filter((item) => item.status === "review");
   const queued = waiting.filter((task) => selected.has(task.id));
 
@@ -37,7 +40,7 @@ export function ReviewQueue({ api, project, tasks, onSelect, refresh }: {
   }
 
   async function inspect() {
-    if (!queued.length || busy) return;
+    if (!queued.length || busy || pending) return;
     setBusy(true);
     setError("");
     try {
@@ -66,28 +69,41 @@ export function ReviewQueue({ api, project, tasks, onSelect, refresh }: {
     setInspection(undefined);
   }
 
-  async function decide() {
+  function decide() {
     const feedback = note.trim();
-    if (!inspection?.length || busy || (verdict === "reject" && !feedback)) return;
-    const items = inspection.map(({ task, revision }) => ({
-      task_id: task.id, verdict, note: feedback, expected_submission_revision: revision,
+    if (!inspection?.length || busy || pending || (verdict === "reject" && !feedback)) return;
+    const requestID = newRequestID("review-batch");
+    const items = inspection.map(({ task, revision }, index) => ({
+      task_id: task.id, verdict, note: feedback, expected_submission_revision: revision, review_request_id: `${requestID}-${index}`,
     }));
-    const key = JSON.stringify([project, items]);
-    if (lastDecision.current?.key !== key) lastDecision.current = { key, id: newRequestID("review-batch") };
-    const requestID = lastDecision.current.id;
+    const titles = new Map(inspection.map(({ task }) => [task.id, taskTitle(task)]));
+    setInspection(undefined);
+    setSelected(new Set());
+    void submit({ input: { project, items }, titles });
+  }
+
+  async function submit(command: PendingReview) {
+    setPending(command);
     setBusy(true);
     setError("");
     try {
-      const reply = await api.reviewBatch({
-        project,
-        items: items.map((item, index) => ({ ...item, review_request_id: `${requestID}-${index}` })),
-      });
-      const titles = new Map(inspection.map(({ task }) => [task.id, taskTitle(task)]));
-      setOutcome(reply.results.map((result) => ({ ...result, title: titles.get(result.task_id) ?? result.task_id })));
-      setInspection(undefined);
-      setSelected(new Set());
-      lastDecision.current = undefined;
+      const { input, titles } = command;
+      const reply = await api.reviewBatch(input);
+      const results = reply?.results;
+      if (!Array.isArray(results) || results.length !== input.items.length || results.some((result, index) =>
+        result?.task_id !== input.items[index].task_id || (result.task?.id !== result.task_id && typeof result.error?.code !== "string"))) {
+        throw new MantisSdkError("protocol", "审核应答与原请求不一致。");
+      }
+      const confirmed: ReviewOutcome[] = [];
+      const retry: HubBatchReviewInput["items"] = [];
+      for (const [index, result] of results.entries()) {
+        if (result.error && uncertainReviewCodes.has(result.error.code)) retry.push(input.items[index]);
+        else confirmed.push({ ...result, title: titles.get(result.task_id) ?? result.task_id });
+      }
+      setOutcome((previous) => [...previous, ...confirmed]);
+      setPending(retry.length ? { input: { project: input.project, items: retry }, titles } : undefined);
     } catch (error) {
+      if (!writeMayHaveCommitted(error)) setPending(undefined);
       setError(message(error));
     } finally {
       refresh();
@@ -98,6 +114,13 @@ export function ReviewQueue({ api, project, tasks, onSelect, refresh }: {
   return (
     <Stack spacing={1.25}>
       {error && !inspection && <Alert severity="error">{error}</Alert>}
+      {pending && (
+        <Alert severity="warning" action={(
+          <Button color="inherit" size="small" disabled={busy} onClick={() => void submit(pending)}>重试原审核</Button>
+        )}>
+          {pending.input.items.length} 项审核尚待核对。
+        </Alert>
+      )}
       {outcome.length > 0 && (
         <Stack spacing={0.75} component="section" aria-label="批量审核结果">
           <Typography variant="subtitle2">批量审核结果</Typography>
@@ -117,7 +140,7 @@ export function ReviewQueue({ api, project, tasks, onSelect, refresh }: {
             <Box sx={{ minWidth: 0 }}>
               <FormControlLabel label={taskTitle(task)} control={
                 <Checkbox checked={selected.has(task.id)} onChange={() => toggle(task.id)}
-                  disabled={busy || (!selected.has(task.id) && queued.length >= 100)}
+                  disabled={busy || Boolean(pending) || (!selected.has(task.id) && queued.length >= 100)}
                   slotProps={{ input: { "aria-label": `选择 ${taskTitle(task)}` } }} />
               } />
               <Typography variant="caption" color="text.secondary" sx={{ display: "block", pl: 1 }}>
@@ -129,7 +152,7 @@ export function ReviewQueue({ api, project, tasks, onSelect, refresh }: {
         </Paper>
       ))}
       {waiting.length > 0 && (
-        <Button variant="contained" sx={{ alignSelf: "start" }} disabled={busy || !queued.length} onClick={() => void inspect()}>
+        <Button variant="contained" sx={{ alignSelf: "start" }} disabled={busy || Boolean(pending) || !queued.length} onClick={() => void inspect()}>
           查看并审核 {queued.length} 项
         </Button>
       )}

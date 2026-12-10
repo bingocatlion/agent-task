@@ -77,6 +77,14 @@ class StorageContractGateTests(unittest.TestCase):
                     "rejected_http_status": 503, "rejected_code": "STORAGE_UNAVAILABLE",
                     "rejected_project_count": 0, "recovered_project_count": 1,
                     "recovered_http_status": 200, "replay_http_status": 200,
+                    "member_replication": {
+                        "before_retry": {"read_concern": "local", "members": [
+                            {"member": member, "projects": 0, "receipts": 0, "creation_events": 0} for member in range(3)
+                        ]},
+                        "after_replay": {"read_concern": "majority", "members": [
+                            {"member": member, "projects": 1, "receipts": 1, "creation_events": 1} for member in range(3)
+                        ]},
+                    },
                     "hub_read_recovery": [
                         {"hub": 0, "unavailable_responses": 0, "recovery_ms": 41},
                         {"hub": 1, "unavailable_responses": 1, "recovery_ms": 242},
@@ -381,6 +389,28 @@ class StorageContractGateTests(unittest.TestCase):
                     self.assertNotEqual(self.verify("mongodb-auth-quorum", path).returncode, 0)
         path.write_text(json.dumps(loopback), encoding="utf-8")
         self.assertNotEqual(self.verify("mongodb-auth-quorum-ssh-2-hosts", path).returncode, 0)
+
+    def test_mongodb_quorum_requires_replication_on_all_three_restored_members(self):
+        profile = "mongodb-auth-quorum"
+        path = self.reports[profile]
+        original = path.read_text(encoding="utf-8")
+        for stage, mutation in [
+            ("before_retry", lambda evidence: evidence.update(read_concern="majority")),
+            ("before_retry", lambda evidence: evidence["members"][1].update(projects=1)),
+            ("before_retry", lambda evidence: evidence["members"][1].update(receipts=1)),
+            ("after_replay", lambda evidence: evidence.update(read_concern="local")),
+            ("after_replay", lambda evidence: evidence["members"].pop()),
+            ("after_replay", lambda evidence: evidence["members"][2].update(member=1)),
+            ("after_replay", lambda evidence: evidence["members"][0].update(receipts=0)),
+            ("after_replay", lambda evidence: evidence["members"][1].update(creation_events=2)),
+        ]:
+            with self.subTest(stage=stage):
+                report = json.loads(original)
+                mutation(report["mongodb_fault"]["quorum"]["member_replication"][stage])
+                path.write_text(json.dumps(report), encoding="utf-8")
+                result = self.verify(profile, path)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Invalid storage contract report for {profile}", result.stderr)
 
     def test_rejects_mongodb_auth_quorum_from_different_build_or_same_fixture(self):
         path = self.reports["mongodb-auth-quorum"]

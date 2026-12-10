@@ -157,7 +157,7 @@ MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-auth-quorum.json \
   node e2e/mantis/mongodb-tls-fault.mjs "$(command -v mongod)" bin/mantis/mantis-hub
 ```
 
-夹具拒绝错误证书主机名、缺少账号、错误密码、明文和跳过 TLS 校验的连接。杀掉主节点后，其余两员选举并继续写入。随后暂停另一个成员，验证探测失败，Hub 在客户端截止前返回 HTTP 503 `STORAGE_UNAVAILABLE`。恢复后确认少数派写入没有留下数据，再使用原请求 ID 写入并从另一 Hub 取回同一结果。两个原 Hub 实例还会运行七项存储合同。报告记录同机环回拓扑，目标集群的跨主机网络和故障域继续按 OpenSpec 6.1、6.5 验收。
+夹具拒绝错误证书主机名、缺少账号、错误密码、明文和跳过 TLS 校验的连接。杀掉主节点后，其余两员选举并继续写入。随后暂停另一个成员，验证探测失败，Hub 在客户端截止前返回 HTTP 503 `STORAGE_UNAVAILABLE`。恢复三成员后，在每个成员直连读取项目、请求回执及创建事件。重试前以 `local` 读取确认三种记录均为零。使用原请求 ID 写入并从另一 Hub 重放后，每个成员以 `majority` 读到三种记录各一条。两个原 Hub 实例还会运行七项存储合同。报告记录同机环回拓扑，目标集群的跨主机网络和故障域继续按 OpenSpec 6.1、6.5 验收。[MongoDB 读取关注级别](https://www.mongodb.com/docs/manual/reference/read-concern/)
 
 在已授权的 macOS 或 Linux 主机上，可通过 SSH 复跑同一合同。给出一个 SSH 主机时，该主机运行两个成员。给出两个不同主机时，每个主机各运行一个成员。测试机须允许非交互 SSH 登录、主机密钥验证和环回端口转发。
 
@@ -183,7 +183,7 @@ bash scripts/verify-mantis-storage-contract.sh mongodb-auth-quorum-ssh-2-hosts /
 bash scripts/verify-mantis-storage-contract.sh mongodb-auth-quorum-ssh-3-hosts /tmp/mantis-mongodb-ssh-quorum.json
 ```
 
-校验器检查成员与 Hub 放置、主机指纹、成员平台及发布版本。认证多数派报告还须包含被暂停成员、主节点探测失败、HTTP 503 的实测用时，以及两个原 Hub 的读取恢复计时。HTTP 请求与恢复探测沿用夹具现有的 8 秒和 15 秒时限。旧报告可用其对应提交的校验器复核，当前验收使用新生成的报告。GitHub 托管 CI 继续使用同机认证与多数派报告。
+校验器检查成员与 Hub 放置、主机指纹、成员平台及发布版本。认证多数派报告还须包含被暂停成员、主节点探测失败、HTTP 503 的实测用时、两个原 Hub 的读取恢复计时，以及三个成员在重试前和重放后的逐项直连读数。HTTP 请求与恢复探测沿用夹具现有的 8 秒和 15 秒时限。旧报告可用其对应提交的校验器复核，当前验收使用新生成的报告。GitHub 托管 CI 继续使用同机认证与多数派报告。
 
 Hub 接受 URI 中小于 10 秒的正数 `serverSelectionTimeoutMS`。默认值和上限均为 10 秒。共享事务用同一个截止时间控制执行与提交，回滚和会话清理另有短时预算。请求在提交前因 MongoDB 不可用而失败时，可用同一请求 ID 在恢复后重试。收到 `COMMIT_UNKNOWN` 时，用原 ID 和参数取回已提交回执或在原操作未提交时重新执行。 [MongoDB Go 驱动超时](https://www.mongodb.com/docs/drivers/go/current/context/)
 

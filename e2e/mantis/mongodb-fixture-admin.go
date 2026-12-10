@@ -21,6 +21,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readconcern"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
 	"mantis.local/mantis/hub/storage"
 	storageMongo "mantis.local/mantis/hub/storage/mongodb"
@@ -86,6 +88,8 @@ func main() {
 		awaitFixtureMemberStates(ctx, addresses, tls, false)
 	case "minority":
 		awaitFixtureMemberStates(ctx, []string{os.Getenv("MANTIS_FIXTURE_SURVIVING_MEMBER")}, tls, true)
+	case "project-replication":
+		verifyFixtureProjectReplication(ctx, addresses)
 	case "start-claim-profile":
 		setClaimProfile(ctx, replica, 2)
 	case "stop-claim-profile":
@@ -2263,6 +2267,83 @@ func createFixtureAccounts(ctx context.Context, primary string, addresses []stri
 	defer func() { _ = admin.Disconnect(context.Background()) }()
 	create(admin, database, "fixture-migration", migrationPassword, "dbOwner")
 	create(admin, database, "fixture-runtime", runtimePassword, "readWrite")
+}
+
+func verifyFixtureProjectReplication(ctx context.Context, addresses []string) {
+	const database = "mantis_contract"
+	const tenant = "mongo-contract"
+	project := os.Getenv("MANTIS_FIXTURE_PROJECT")
+	request := os.Getenv("MANTIS_FIXTURE_PROJECT_REQUEST")
+	expected, err := strconv.ParseInt(os.Getenv("MANTIS_FIXTURE_PROJECT_COUNT"), 10, 64)
+	if err != nil || (expected != 0 && expected != 1) || !storage.ValidRuntimeIdentifier(project) ||
+		!storage.ValidRuntimeIdentifier(request) || os.Getenv("MANTIS_MONGODB_DATABASE") != database ||
+		os.Getenv("MANTIS_TENANT_ID") != tenant {
+		panic("expected a project, request and row count in the isolated replica set")
+	}
+	scope := bson.D{{Key: "_id.tenant", Value: tenant}, {Key: "_id.project", Value: project}}
+	receipt := slices.Concat(scope, bson.D{{Key: "_id.principal", Value: "@owner"},
+		{Key: "_id.kind", Value: storage.ProjectCreationKind}, {Key: "_id.request", Value: request}})
+	type memberRows struct {
+		Member         int   `json:"member"`
+		Projects       int64 `json:"projects"`
+		Receipts       int64 `json:"receipts"`
+		CreationEvents int64 `json:"creation_events"`
+	}
+	concern := readconcern.Majority()
+	if expected == 0 {
+		// Inspect what each member actually stores before retry, including writes
+		// that would be hidden by a majority read.
+		concern = readconcern.Local()
+	}
+	rows := make([]memberRows, 0, len(addresses))
+	for member, address := range addresses {
+		cfg := options.Client().ApplyURI(os.Getenv("MANTIS_MONGODB_URI")).SetHosts([]string{address}).
+			SetDirect(true).SetReadPreference(readpref.Nearest()).SetReadConcern(concern).
+			SetServerSelectionTimeout(time.Second)
+		if cfg.TLSConfig == nil || cfg.TLSConfig.InsecureSkipVerify || cfg.Auth == nil || cfg.Auth.Username != "fixture-runtime" {
+			panic("member replication checks require verified TLS and the fixture runtime user")
+		}
+		client, err := mongo.Connect(cfg)
+		if err != nil {
+			panic(err)
+		}
+		defer func() { _ = client.Disconnect(context.Background()) }()
+		db := client.Database(database)
+		var identity struct {
+			Set string `bson:"setName"`
+			Me  string `bson:"me"`
+		}
+		err = client.Database("admin").RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Decode(&identity)
+		if err != nil || identity.Set != "mantis-native" || identity.Me != address {
+			panic(fmt.Sprintf("direct MongoDB member %d did not confirm its replica-set address: %v", member, err))
+		}
+		count := func(collection string, filter bson.D) int64 {
+			n, err := db.Collection(collection).CountDocuments(ctx, filter, options.Count().SetLimit(2))
+			if err != nil || n > expected {
+				panic(fmt.Sprintf("MongoDB member %d collection %s returned %d rows, expected %d: %v", member, collection, n, expected, err))
+			}
+			return n
+		}
+		for {
+			row := memberRows{member, count("projects", scope), count("command_receipts", receipt), count("project_events", scope)}
+			if row.Projects == expected && row.Receipts == expected && row.CreationEvents == expected {
+				rows = append(rows, row)
+				break
+			}
+			select {
+			case <-ctx.Done():
+				panic(fmt.Sprintf("MongoDB member %d did not replicate the project, receipt and creation event: %v", member, ctx.Err()))
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+	}
+	evidence := struct {
+		ReadConcern string       `json:"read_concern"`
+		Members     []memberRows `json:"members"`
+	}{concern.Level, rows}
+	if err := json.NewEncoder(os.Stdout).Encode(evidence); err != nil {
+		panic(err)
+	}
 }
 
 func awaitFixtureMemberStates(ctx context.Context, addresses []string, tls string, minority bool) {

@@ -114,6 +114,10 @@ verify_report() {
           all(.[]; type == "string" and test("^(Darwin|Linux) [A-Za-z0-9_]+$")) and
           ($mongo_hosts != 2 or .[1] == .[2]))
       end;
+    def mongo_member_rows($count; $concern):
+      .read_concern == $concern and
+      (.members | type == "array" and ([.[].member] == [0, 1, 2]) and
+        all(.[]; .projects == $count and .receipts == $count and .creation_events == $count));
     def mongo_auth_quorum:
       .mongodb_fault as $fault | ($fault.quorum |
         ([$fault.stopped_primary, $fault.replacement_primary, .paused_member] | sort) == [0, 1, 2] and
@@ -122,6 +126,8 @@ verify_report() {
         (.rejected_elapsed_ms | type == "number" and . == floor and . > 0 and . <= 8000) and
         .recovered_http_status == 200 and .replay_http_status == 200 and
         .rejected_project_count == 0 and .recovered_project_count == 1 and
+        (.member_replication | (.before_retry | mongo_member_rows(0; "local")) and
+          (.after_replay | mongo_member_rows(1; "majority"))) and
         (.hub_read_recovery | type == "array" and ([.[].hub] | sort) == [0, 1] and all(.[];
           (.recovery_ms | type == "number" and . == floor and . >= 0 and . <= 15000) and
           (.unavailable_responses | type == "number" and . >= 0 and . == floor))) and

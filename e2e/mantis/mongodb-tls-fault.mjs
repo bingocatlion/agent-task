@@ -4608,6 +4608,12 @@ fixture: try {
     const hubReadRecovery = recoveredReads.map(({unavailable_responses, recovery_ms}, hub) => ({hub, unavailable_responses, recovery_ms}))
     console.log('Running Hubs recovered reads after MongoDB quorum returned:', JSON.stringify(hubReadRecovery))
     assert.equal(rejectedProjectCount, 0)
+    const inspectReplicas = count => JSON.parse(execFileSync(mongoInit, ['project-replication', ...addresses], {
+      env: {...env, MANTIS_FIXTURE_PROJECT: rejectedProject, MANTIS_FIXTURE_PROJECT_REQUEST: requestId,
+        MANTIS_FIXTURE_PROJECT_COUNT: String(count)},
+      encoding: 'utf8', timeout: 50_000,
+    }))
+    const beforeRetry = inspectReplicas(0)
     const applied = await write(second, rejectedProject, 8_000, requestId)
     assert.equal(applied.status, 200)
     const replay = await write(first, rejectedProject, 8_000, requestId)
@@ -4615,9 +4621,12 @@ fixture: try {
     assert.deepEqual(await replay.json(), await applied.json())
     const recoveredProjectCount = (await read(first, '/projects')).filter(project => project.id === rejectedProject).length
     assert.equal(recoveredProjectCount, 1)
+    const afterReplay = inspectReplicas(1)
     mongoFault.quorum = {...rejection, hub_read_recovery: hubReadRecovery, rejected_probes: rejectedProbes, rejected_project_count: rejectedProjectCount,
-      recovered_http_status: applied.status, replay_http_status: replay.status, recovered_project_count: recoveredProjectCount}
+      recovered_http_status: applied.status, replay_http_status: replay.status, recovered_project_count: recoveredProjectCount,
+      member_replication: {before_retry: beforeRetry, after_replay: afterReplay}}
     console.log('The original keyed project write succeeded exactly once after quorum recovery')
+    console.log('Each restored MongoDB data member confirmed exactly one project, receipt and creation event:', JSON.stringify(afterReplay.members))
     console.log('MongoDB restored three authenticated members and both original Hub processes recovered without a partial minority write')
   }
   if (!onlyReturnSeal && !onlyReconciliation && !onlyAuthQuorum && !mixedLegacyMongo) {

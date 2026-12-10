@@ -11484,3 +11484,15 @@ Ubuntu ECS 上 SQLite SQL 060 与 PostgreSQL 16.16 TLS 1.3 SQL 059 各运行两�
 最终重试使用原派发键，识别原任务、尝试、固定 Runner、输入摘要和已完成运行。第一次应答可以处于进行中，之后的回执反映同一运行进入待审核。两个数据库各核对一次平台创建、一条领取事件和一条交接事件。确认后刷新，待确认记录已清理。
 
 两库完整 Chromium 回归及 TypeScript、Vite 构建通过。同一 Hub 构建另用执行平台 HTTP、真实 Runner 和 Bubblewrap 0.9.0 复验 SQLite、PostgreSQL 两个丢失回执场景。Go 竞态测试核对单次实际终端执行及审批保留原运行证据。浏览器复现及两库日志 SHA-256 依次为 `342c9703d708f0f63975c93a648e46debf8b02943b28bc7f526c46ffd1910fdd`、`aa861cdc8aacb6f8e37875bb0edb1c766f1fac442cf75918384ed2fe2cb5bd5a`、`c03da50c87b2ac66c9d7148a333fd4c02c2d2226ab61aef2237237ec05db97bb`。真实 Runner 日志为 `a52aa6d05257f66723a5c4506a007bfe6b26005dc6cfce5c45a5f36706dcd485`。Hub 为 `eb15fe20dca09d985d75f072ffae645f85c419806712aefb54f1d5fb6a925394`，Web 入口脚本为 `d68b3fd9b25646492e14937cc42dd0d69935fee6268c3ce2766379f3b8ca769b`。
+
+### 手动派发在写锁期间的回执复验
+
+2026-12-10（北京时间）。旧版 SQLite 在对端持有写事务时，原预留查询返回 `SQLITE_BUSY`，已完成派发的实际 HTTP 重试在忙等待后返回内部错误。PostgreSQL 在对端持有项目写锁时，原预留和原空选择均超过测试请求的一秒限时。
+
+SQLite 从授权后的 WAL 快照查询已提交的派发和空结果。已完成派发的托管 HTTP 入口直接返回原运行。PostgreSQL 在独立可重复读事务中核对凭证、项目授权和原请求，跳过项目写锁。两库首次提交仍在写事务内复核请求与授权，随后提交任务占用、派发、项目事件及出站工作。
+
+两库真库复验显示，写锁持有期间可恢复已提交的原预留和原空选择。原绑定换版、同键异参及 SQLite 凭证撤销均按原语义处理。新请求在写锁持有时等待。释放锁后，新的请求按现行绑定正常领取。SQLite 实际 HTTP 回归确认终态重试取回同一运行，并保留单次平台创建、单次结果回读和原审核证据。
+
+Ubuntu ECS PostgreSQL 16.16 TLS 1.3 的完整 Runner 出站竞态复验通过。同一 Linux Hub 在 Bubblewrap 0.9.0 中通过 SQLite 与 PostgreSQL 的真实 Runner 丢失回执复验，两组各有一次实际终端任务执行并保留原审核关联。
+
+SQLite 修改前与修改后日志 SHA-256 分别为 `9909c9a667d4c7a1a64e8b9a6de048944e59b3f2388110bfd9f9c38a0e641f75` 和 `e77fa983145a9d27e9a9b383b7dec64d321076066d42969817967e6af448bb26`。PostgreSQL 修改前日志为 `b0183539cdc6ca15b737e3d9b88bb84fd580ce6e5e0394673f3c6a50a6e9b939`，真库及真实 Runner 复验日志为 `9e577dd21452a8cf6088fe9e53c4d4f994471bc03754cd9cf5fa4a31940e509b`，Linux Hub 为 `c41df4e14a2ebf8b965ce7a03057936d99ec4dce699639dcb59aa4d3bfb6d0a2`。

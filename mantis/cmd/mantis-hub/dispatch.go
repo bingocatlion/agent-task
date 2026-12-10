@@ -100,6 +100,9 @@ func managedDispatchStep(store *hub.Store, platform apiClient) hub.DispatchStep 
 		if current == nil {
 			return hub.Dispatch{}, &hub.Fault{Code: "CONFLICT", Message: "No eligible Hub task in the selected project or change."}
 		}
+		if current.Terminal() {
+			return *current, nil
+		}
 		return processRunnerDispatch(ctx, store, platform, hub.RunnerDispatchRef{Project: in.Project, RequestID: in.RequestID})
 	}
 }

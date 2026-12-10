@@ -97,50 +97,41 @@ func (s *Schema) reserveRunnerDispatchOn(ctx context.Context, writer transaction
 	}
 	credential := credentialDigest(in.Credential)
 	ref := storage.RunnerDispatchRef{ProjectKey: in.ProjectKey, RequestID: in.RequestID}
-	var out *storage.Dispatch
-	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
+	return runProjectReceiptCommand(ctx, s.pool, writer, in.RequestID, func(tx pgx.Tx, replayOnly bool) (*storage.Dispatch, error) {
+		if replayOnly {
+			agent, expires, err := lockClaimActor(ctx, tx, in.ProjectKey, credential)
+			if err != nil {
+				return nil, err
+			}
+			if err := checkTaskReceiptCredential(ctx, tx, expires); err != nil {
+				return nil, err
+			}
+			return readRunnerReservation(ctx, tx, ref, in, agent, credential, fingerprint)
+		}
 		agent, policy, now, err := lockAuthorizedTaskProject(ctx, tx, in.ProjectKey, credential)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		prior, err := readRunnerReservation(ctx, tx, ref, in, agent, credential, fingerprint)
-		if err == nil {
-			out = prior
-			return nil
-		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
+			return prior, err
 		}
 		target, err := loadRunnerBinding(ctx, tx, in)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		lease, err := selectClaim(ctx, tx, in.TaskClaimCommand, agent, policy, now)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if lease == nil {
 			emptyReceipt, err := in.EmptyReceipt(agent, credential)
 			if err != nil {
-				return err
+				return nil, err
 			}
-			return emptyReceipt.Save(ctx, commandReceipts{tx: tx, tenant: ref.Tenant})
+			return nil, emptyReceipt.Save(ctx, commandReceipts{tx: tx, tenant: ref.Tenant})
 		}
-		out, err = createRunnerDispatch(ctx, tx, ref, *lease, target, fingerprint, credential, 0)
-		return err
-	})
-	if err != nil && !errors.Is(err, errUnknownTaskCommit) {
-		return nil, err
-	}
-	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) (*storage.Dispatch, error) {
-		agent, expires, err := lockClaimActor(ctx, tx, in.ProjectKey, credential)
-		if err != nil {
-			return nil, err
-		}
-		if err := checkTaskReceiptCredential(ctx, tx, expires); err != nil {
-			return nil, err
-		}
-		return readRunnerReservation(ctx, tx, ref, in, agent, credential, fingerprint)
+		return createRunnerDispatch(ctx, tx, ref, *lease, target, fingerprint, credential, 0)
 	})
 }
 

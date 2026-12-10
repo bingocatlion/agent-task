@@ -89,9 +89,20 @@ func verifyPostgresRunnerCommandReadback(t *testing.T, writer, peer *Schema, ten
 		if err != nil || allowed {
 			t.Fatalf("disabled binding granted a new upstream start: %t (%v)", allowed, err)
 		}
-		input.BindingVersion++
-		_, err = apply(peer, peer.pool)
-		assertPostgresReviewFault(t, err, "CONFLICT")
+		t.Run("replay while a peer holds the project writer", func(t *testing.T) {
+			unlock := holdProjectDuringLeaseReadback(t, writer, fixture.key)
+			defer unlock()
+			limited, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			current, err := peer.ReserveRunnerDispatch(limited, input)
+			if err != nil || !reflect.DeepEqual(current, original) {
+				t.Fatalf("project lock prevented the original Runner reservation: %+v (%v)", current, err)
+			}
+			changed := input
+			changed.BindingVersion++
+			_, err = peer.ReserveRunnerDispatch(limited, changed)
+			assertPostgresReviewFault(t, err, "CONFLICT")
+		})
 		fixture.assertEvents(t, peer, "task_claimed", 1)
 	})
 
@@ -116,9 +127,22 @@ func verifyPostgresRunnerCommandReadback(t *testing.T, writer, peer *Schema, ten
 			}
 			taskID = tasks[0].ID
 		})
-		if current, err := apply(peer, peer.pool); original != nil || current != nil || err != nil {
-			t.Fatalf("empty reservation did not replay unchanged: %+v (%v)", current, err)
-		}
+		t.Run("empty reply is recoverable under the project writer", func(t *testing.T) {
+			unlock := holdProjectDuringLeaseReadback(t, writer, fixture.key)
+			defer unlock()
+			limited, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if current, err := peer.ReserveRunnerDispatch(limited, input); original != nil || current != nil || err != nil {
+				t.Fatalf("project lock prevented the original empty result: %+v (%v)", current, err)
+			}
+			fresh := input
+			fresh.RequestID = "next-selection"
+			blocked, stop := context.WithTimeout(t.Context(), 150*time.Millisecond)
+			defer stop()
+			if current, err := peer.ReserveRunnerDispatch(blocked, fresh); current != nil || err == nil {
+				t.Fatalf("a fresh request acquired a task without the project writer: %+v (%v)", current, err)
+			}
+		})
 		fixture.assertEvents(t, peer, "task_claimed", 0)
 		input.BindingVersion++
 		_, err = apply(peer, peer.pool)

@@ -106,20 +106,34 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 			return nil, err
 		}
 	}
+	lookup := func(tx *sql.Tx, now int64) (taskCommandReceipt[*Dispatch], error) {
+		prior, err := readDispatchReservation(ctx, tx, actor, in, fingerprint, automatic, now)
+		if err != nil || prior != nil || automatic {
+			return taskCommandReceipt[*Dispatch]{result: prior, found: prior != nil}, err
+		}
+		found, err := emptyReceipt.Read(ctx, sqlite.Receipts(tx))
+		return taskCommandReceipt[*Dispatch]{found: found}, err
+	}
+	readback := func() (taskCommandReceipt[*Dispatch], error) {
+		return authorizedRead(ctx, s, actor, func(tx *sql.Tx) (taskCommandReceipt[*Dispatch], error) {
+			return lookup(tx, s.now().UnixMilli())
+		})
+	}
+	if !automatic {
+		saved, err := readback()
+		if err != nil || saved.found {
+			return saved.result, err
+		}
+	}
 	var denied bool
 	dispatch, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (*Dispatch, error) {
 		now := s.now().UnixMilli()
 		if err := requireActive(ctx, tx, actor, now); err != nil {
 			return nil, err
 		}
-		prior, err := readDispatchReservation(ctx, tx, actor, in, fingerprint, automatic, now)
-		if err != nil || prior != nil {
-			return prior, err
-		}
-		if !automatic {
-			if found, err := emptyReceipt.Read(ctx, sqlite.Receipts(tx)); err != nil || found {
-				return nil, err
-			}
+		saved, err := lookup(tx, now)
+		if err != nil || saved.found {
+			return saved.result, err
 		}
 		if automatic {
 			allowed, err := sqlite.AutomaticRunnerPermitted(ctx, tx, actor.ID, actor.credentialHash, *automaticTarget, policyVersion, now)
@@ -181,18 +195,11 @@ func (s *Store) reserveDispatch(ctx context.Context, actor Actor, in DispatchInp
 	if !errors.As(err, &uncertain) || uncertain.Code != "COMMIT_UNKNOWN" || ctx.Err() != nil {
 		return dispatch, err
 	}
-	var recoveredEmpty bool
-	prior, readErr := authorizedRead(ctx, s, actor, func(tx *sql.Tx) (*Dispatch, error) {
-		prior, err := readDispatchReservation(ctx, tx, actor, in, fingerprint, automatic, s.now().UnixMilli())
-		if err == nil && prior == nil && !automatic {
-			recoveredEmpty, err = emptyReceipt.Read(ctx, sqlite.Receipts(tx))
-		}
-		return prior, err
-	})
+	saved, readErr := readback()
 	var known *Fault
 	var knownStorage *storage.TaskClaimError
-	if prior != nil || (readErr == nil && recoveredEmpty) || errors.As(readErr, &known) || errors.As(readErr, &knownStorage) {
-		return prior, readErr
+	if (readErr == nil && saved.found) || errors.As(readErr, &known) || errors.As(readErr, &knownStorage) {
+		return saved.result, readErr
 	}
 	return nil, uncertain
 }

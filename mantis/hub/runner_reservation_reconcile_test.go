@@ -76,6 +76,77 @@ func TestSQLiteManualRunnerReplaysEmptyReservation(t *testing.T) {
 	}
 }
 
+func TestSQLiteManualRunnerReplaysWhileAnotherHubHoldsTheWriter(t *testing.T) {
+	ctx := t.Context()
+	writer, peer, _, owner := openProjectEnrollmentReceiptFixture(t)
+	const project = "demo"
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := writer.CreateProject(ctx, owner, Project{ID: project})
+	check(err)
+	agent, err := writer.CreateAgent(ctx, owner, AgentInput{Project: project, Name: "Runner worker", Scope: "write"})
+	check(err)
+	binding, err := writer.PutDispatchBinding(ctx, owner, DispatchBinding{Project: project, BaseURL: "http://127.0.0.1:7412",
+		PlatformProject: "platform", WorkflowID: "verify", RunnerID: "runner-one", Enabled: true})
+	check(err)
+	empty := DispatchInput{ClaimInput: ClaimInput{Project: project}, RequestID: "empty-first",
+		BaseURL: binding.BaseURL, PlatformProject: binding.PlatformProject, WorkflowID: binding.WorkflowID,
+		BindingID: binding.ID, BindingVersion: binding.Version}
+	if reserved, err := writer.ReserveKeyedDispatch(ctx, agent.Actor, empty); err != nil || reserved != nil {
+		t.Fatalf("empty selection: %+v (%v)", reserved, err)
+	}
+	task, err := writer.CreateTask(ctx, owner, CreateTaskInput{Project: project, RequestID: "first-task", TaskDraft: TaskDraft{Title: "Original Runner task"}})
+	check(err)
+	input := empty
+	input.RequestID, input.TaskID = "original-run", task.ID
+	original, err := writer.ReserveKeyedDispatch(ctx, agent.Actor, input)
+	if err != nil || original == nil || original.TaskID != task.ID || !original.Start {
+		t.Fatalf("new selection: %+v (%v)", original, err)
+	}
+	replacement, err := writer.PutDispatchBinding(ctx, owner, DispatchBinding{Project: project, BaseURL: binding.BaseURL,
+		PlatformProject: binding.PlatformProject, WorkflowID: binding.WorkflowID, RunnerID: "runner-two", Enabled: true})
+	check(err)
+	queued, err := writer.CreateTask(ctx, owner, CreateTaskInput{Project: project, RequestID: "queued-task", TaskDraft: TaskDraft{Title: "Still queued"}})
+	check(err)
+	_, err = peer.db.ExecContext(ctx, "PRAGMA busy_timeout=0")
+	check(err)
+	held, err := writer.db.BeginTx(ctx, nil)
+	check(err)
+	defer func() { _ = held.Rollback() }()
+
+	if saved, err := peer.ReserveKeyedDispatch(ctx, agent.Actor, input); err != nil || saved == nil || saved.Start ||
+		saved.Key != original.Key || saved.Attempt != original.Attempt || saved.Target == nil || *saved.Target != binding {
+		t.Fatalf("original reservation under peer writer: %+v (%v)", saved, err)
+	}
+	if saved, err := peer.ReserveKeyedDispatch(ctx, agent.Actor, empty); err != nil || saved != nil {
+		t.Fatalf("original empty selection under peer writer: %+v (%v)", saved, err)
+	}
+	changed := input
+	changed.BindingVersion = replacement.Version
+	if saved, err := peer.ReserveKeyedDispatch(ctx, agent.Actor, changed); saved != nil || PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("changed parameters under peer writer: %+v (%v)", saved, err)
+	}
+	fresh := changed
+	fresh.TaskID, fresh.RequestID = queued.ID, "fresh-request"
+	if saved, err := peer.ReserveKeyedDispatch(ctx, agent.Actor, fresh); saved != nil || err == nil {
+		t.Fatalf("fresh request succeeded without the writer: %+v (%v)", saved, err)
+	}
+	check(held.Rollback())
+
+	if saved, err := peer.ReserveKeyedDispatch(ctx, agent.Actor, fresh); saved == nil || err != nil ||
+		saved.TaskID != queued.ID || saved.Target == nil || *saved.Target != replacement {
+		t.Fatalf("fresh request did not acquire the available task: %+v (%v)", saved, err)
+	}
+	check(writer.RevokeAgent(ctx, owner, agent.ID))
+	if saved, err := peer.ReserveKeyedDispatch(ctx, agent.Actor, input); saved != nil || PublicFault(err).Code != "UNAUTHORIZED" {
+		t.Fatalf("revoked credential recovered a dispatch: %+v (%v)", saved, err)
+	}
+}
+
 func TestSQLiteAutomaticRunnerReservationRecoversItsOriginalDispatch(t *testing.T) {
 	ctx := t.Context()
 	check := func(err error) {

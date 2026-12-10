@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/hub/storage/sqlite"
 )
 
 func TestManagedDispatch_RecoversOriginalRun_WhenResponseIsLostAndHubReopens(t *testing.T) {
@@ -300,7 +301,8 @@ func testDispatchRecovery(t *testing.T, stage string) {
 
 func TestDispatchCommandPollsTheLinkedRunWithoutStartingItAgain(t *testing.T) {
 	ctx := t.Context()
-	store, err := hub.Open(filepath.Join(t.TempDir(), "hub.sqlite"), hub.Options{})
+	path := filepath.Join(t.TempDir(), "hub.sqlite")
+	store, err := hub.Open(path, hub.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,10 +406,21 @@ func TestDispatchCommandPollsTheLinkedRunWithoutStartingItAgain(t *testing.T) {
 	t.Setenv("MANTIS_TOKEN", agent.Token)
 	t.Setenv("MANTIS_LOOPFORGE_TOKEN", "")
 	args := []string{"dispatch", "-url", h.URL, "-project", "demo", "-change", "bridge", "-request-id", "acceptance", "-loopforge-url", platform.URL, "-loopforge-project", "platform", "-workflow", "build"}
-	for range 2 {
-		if err := run(ctx, args); err != nil {
-			t.Fatal(err)
-		}
+	if err := run(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	peer, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+	held, err := peer.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback() }()
+	if err := run(ctx, args); err != nil {
+		t.Fatalf("completed dispatch retry during a peer write: %v", err)
 	}
 	if started.Load() != 1 || polled.Load() != 1 {
 		t.Fatalf("issued %d launches and %d status reads", started.Load(), polled.Load())

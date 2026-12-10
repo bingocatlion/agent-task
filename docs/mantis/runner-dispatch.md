@@ -41,6 +41,8 @@ The Hub records an empty manual selection under its request ID. Repeating that r
 
 In the task details, a write Agent can select a workflow and Runner and dispatch that task. After an interrupted response, reopen the task in the same browser tab as the original Agent and choose **重试原派发**. The Hub reconciles the original request and binding version. The response can reflect the original run's later status. [Browser acceptance](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#手动派发刷新后的原运行复验)
 
+SQLite and PostgreSQL read committed manual reservations and empty results before acquiring the project writer. Active authorization is checked during recovery. A new reservation takes the writer lock and checks the request again before claiming a task. [Write-lock acceptance](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#手动派发在写锁期间的回执复验)
+
 Apply execution migration `050_mantis_run_dispatch_keys.sql` and deploy the keyed platform API before upgrading the Hub. The platform commits the association and run together. The Hub uses `POST /api/runs/dispatch` for keyed creation and `GET /api/runs/by-dispatch-key/{key}?projectId=...` for lookup. Run lookup requires project read access. A key stays reserved if its run is deleted.
 
 Use the Owner credential to cancel or reconcile an existing request.

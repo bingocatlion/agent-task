@@ -62,6 +62,7 @@ type Project struct {
 }
 
 type AgentInput struct {
+	instance  *InstanceRegistration
 	Project   string `json:"project"`
 	Name      string `json:"name"`
 	Scope     string `json:"scope,omitempty"`

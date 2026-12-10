@@ -149,6 +149,15 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return storage.CutoverImage{}, err
 	}
+	if version >= 61 {
+		var instances bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM session_instances)").Scan(&instances); err != nil {
+			return storage.CutoverImage{}, err
+		}
+		if instances {
+			return storage.CutoverImage{}, errors.New("target does not yet support SQLite session instance history")
+		}
+	}
 	projections := cutoverProjections
 	if version < cutoverReturnStageVersion || version >= 47 {
 		projections = append([]cutoverProjection(nil), projections...)

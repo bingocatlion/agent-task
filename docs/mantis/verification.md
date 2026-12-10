@@ -1496,3 +1496,7 @@ PostgreSQL 封存后，MongoDB 目标接写失去提交应答时按原封存证�
 ## ScyllaDB 建单保护切换复验
 
 在已知建单失去竞争时，下一次保护登记原子退休旧读根及暂存保护。受控的真库竞争中，写入方的保护提交由 6 次降为 5 次。旧头猜测过时、交换应答丢失、请求取消和重试耗尽均有定向回归。两个 Hub 的写入 p95 对照降到 534.85 和 515.91 ms。该轮未达到当时的 50 ms 写入门槛。 [分段计时与双 Hub 对照](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-建单保护切换复验)
+
+## 统一 Hub 会话与实例
+
+SQLite 061、平台角色的 Codex 配置入口、两个原生 Codex 子 Agent 的并行租约和浏览器实时看板已完成验收。复验需要已登录的 Codex CLI。构建 mantis-hub 后设置 MANTIS_TEST_HUB_BINARY，运行 `python3 e2e/mantis/session-instances.py`。[验收记录](session-instances/acceptance.html) · [接入方案](session-instances/architecture.html)

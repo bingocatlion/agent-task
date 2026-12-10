@@ -2,11 +2,13 @@ package runtime
 
 import (
 	"agentflow/internal/domain"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -167,6 +169,12 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 	// Repository-local MCP configuration is intentionally not discovered. The
 	// Agent definition is the sole allowlist for tools in unattended runs.
 	mergedMCP := mergeMCPServers(assets.MCPServers, nil)
+	for i, server := range mergedMCP {
+		if filepath.Base(server.Command) == "mantis-hub" && len(server.Args) > 0 && server.Args[0] == "stdio" && slices.Contains(server.Args, "-account") {
+			server.Args = append(slices.Clone(server.Args), "-source", "platform", "-session", rand.Text(), "-definition", a.ID)
+			mergedMCP[i] = server
+		}
+	}
 	if strings.TrimSpace(options.GateResultPath) != "" {
 		gateServer, err := materializeGateMCP(workspace, configRoot, filepath.Join(".agentflow", "config", agentID, "gate-mcp"), options.GateResultPath, driver)
 		if err != nil {

@@ -45,6 +45,15 @@ export interface HubProject {
   deps_unblock_on: "review" | "done";
 }
 export interface HubAgent extends HubIdentity {
+  instance?: {
+    owner_user_id: string;
+    session_id: string;
+    source: "platform" | "console";
+    definition_id?: string;
+    parent_agent_id?: string;
+    started_at: string;
+    exited_at?: string;
+  };
   machine: string;
   model: string;
   state: string;

@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-10",
+  "sqlite_schema": 61,
+  "session": "s_4212e70576f1e9610a591ef0e9fc72d1",
+  "owner": "qa-owner",
+  "parent": "a_14176bb658a3612b456b6d00de2b274bd7049ef93f9e1ba05f6676cfaaa2b454",
+  "children": [
+    {
+      "id": "a_7a5522bc0149133e8deebd813e0edbe3f7505bdef280940d85f9661a2b7c53b8",
+      "task": "t_1cc1f5443f1cf553caec72ff540a5e5debcdd0244a8f78b53595a497b78b2f27",
+      "title": "Implement validation",
+      "heartbeats": 4,
+      "status": "review",
+      "exited": true
+    },
+    {
+      "id": "a_73dcf5964256a2c3092b820eb13dcd287d76ccb24197e1baea0d850348cb0b5f",
+      "task": "t_c7546243e03380a6c726a85c6f1cd8c1f642414f88d96a414ecffd55da742112",
+      "title": "Check validation",
+      "heartbeats": 4,
+      "status": "review",
+      "exited": true
+    }
+  ],
+  "overlap_ms": 36246,
+  "browser": {
+    "two_active": true,
+    "two_exited": true
+  },
+  "platform": {
+    "instance": "a_788a27904c7e52a3674a528a19a20f8fa74c39f0f0a3b8c766884e34b27a19bf",
+    "definition": "qa-role",
+    "exited": true
+  },
+  "repeat": {
+    "session": "s_7df3afe4febb2f24297dcd90e86883d8",
+    "parent": "a_8de0980a1ccd72222944a64dba71a007202d02b86b0506f1e6b1ac8f02bc40c6",
+    "workers": [
+      "a_ba363e85cba39aa512360ed69bc1cec6a4df96360c476ec0d36df152b26b9336",
+      "a_d93b4d7cda294f0a891aac49b51792bcffc8f87cf7cf58a90c6b4a2d0b94a3e7"
+    ],
+    "tasks": [
+      [
+        "t_b2c6fd01b66aa96f9eaaf3455e037f9d77c2a0793dda613e4f3a03b5651c8aeb",
+        "review",
+        "a_ba363e85cba39aa512360ed69bc1cec6a4df96360c476ec0d36df152b26b9336"
+      ],
+      [
+        "t_562f79aae1e8d19ca92848528caf85e8d0a50490efbb61a502eef8110a750bd0",
+        "review",
+        "a_d93b4d7cda294f0a891aac49b51792bcffc8f87cf7cf58a90c6b4a2d0b94a3e7"
+      ]
+    ],
+    "overlap_ms": 31306,
+    "all_exited": true
+  }
+}

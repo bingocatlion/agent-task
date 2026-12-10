@@ -32,7 +32,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: mantis-hub version | init | db-status | db-probe | db-mongo-freeze | db-mongo-inspect | db-mongo-stage | db-mongo-ready | db-scylla-publications | db-scylla-freeze | db-scylla-inspect | db-scylla-stage | db-scylla-cutover | db-scylla-prune-graphs | db-backup | db-restore | db-cutover | serve | project | agent | rotate | credential-renew | credential-issue | credential-list | credential-revoke | project-grant-list | project-grant-put | project-grant-revoke | revoke | enrollment | enroll | register | registrations | registration-decide | registration-claim | link-repo | sync-branches | index-graph | import | review | sync | rules-sync | rules-diff | rules-status | backup | restore | memory-sync | memory-index-rebuild | prune-memory-files | prune-knowledge | dispatch | dispatch-bind | dispatch-reconcile | dispatch-auto | notification-relay")
+		return errors.New("usage: mantis-hub codex-session | stdio | version | init | db-status | db-probe | db-mongo-freeze | db-mongo-inspect | db-mongo-stage | db-mongo-ready | db-scylla-publications | db-scylla-freeze | db-scylla-inspect | db-scylla-stage | db-scylla-cutover | db-scylla-prune-graphs | db-backup | db-restore | db-cutover | serve | project | agent | rotate | credential-renew | credential-issue | credential-list | credential-revoke | project-grant-list | project-grant-put | project-grant-revoke | revoke | enrollment | enroll | register | registrations | registration-decide | registration-claim | link-repo | sync-branches | index-graph | import | review | sync | rules-sync | rules-diff | rules-status | backup | restore | memory-sync | memory-index-rebuild | prune-memory-files | prune-knowledge | dispatch | dispatch-bind | dispatch-reconcile | dispatch-auto | notification-relay")
 	}
 	switch args[0] {
 	case "version", "--version":
@@ -86,6 +86,8 @@ func run(ctx context.Context, args []string) error {
 		return automaticDispatchCommand(ctx, args[1:])
 	case "notification-relay":
 		return notificationRelayCommand(ctx, args[1:])
+	case "codex-session":
+		return codexSession(ctx, args[1:])
 	case "stdio":
 		return stdioProxy(ctx, args[1:])
 	default:
@@ -232,6 +234,15 @@ func serve(ctx context.Context, args []string) error {
 		expireRegistrations = runtime.ExpireRegistrations
 	default:
 		return fmt.Errorf("unknown database driver %q", *driver)
+	}
+	if file := os.Getenv("MANTIS_CONSOLE_ACCOUNTS_FILE"); file != "" {
+		if store == nil {
+			return errors.New("console account registration currently requires SQLite")
+		}
+		handler, err = consoleRegistrationHandler(store, os.Getenv("MANTIS_OWNER_TOKEN"), file, handler)
+		if err != nil {
+			return err
+		}
 	}
 	handler = guard.Wrap(handler)
 	if *web != "" {

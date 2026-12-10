@@ -23,6 +23,7 @@ type PresenceInput struct {
 	Model   string `json:"model,omitempty"`
 }
 type Presence struct {
+	Instance *InstancePresence `json:"instance,omitempty"`
 	Actor
 	Machine       string     `json:"machine"`
 	Model         string     `json:"model"`
@@ -67,6 +68,11 @@ func (s *Store) createAgent(ctx context.Context, actor Actor, in AgentInput, rev
 			created, err := s.issueInTx(ctx, tx, in, reviewer)
 			if err != nil {
 				return storage.RuntimeIssuedCredential{}, err
+			}
+			if in.instance != nil {
+				if err := sqlite.InsertSessionInstance(ctx, tx, created.ID, in.Project, *in.instance, s.now().UnixMilli()); err != nil {
+					return storage.RuntimeIssuedCredential{}, err
+				}
 			}
 			if in.RequestID != "" {
 				if err := event(ctx, tx, in.Project, "", created.ID, "agent_created", "active", s.now().UnixMilli()); err != nil {
@@ -223,19 +229,29 @@ func (s *Store) Agents(ctx context.Context, actor Actor, project string) ([]Pres
 		if err != nil {
 			return nil, err
 		}
+		instances, err := sqlite.SessionInstances(ctx, tx, project)
+		if err != nil {
+			return nil, err
+		}
 		out := make([]Presence, 0, len(rows))
 		for _, row := range rows {
-			p := Presence{
+			p := Presence{Instance: instances[row.ID],
 				Actor:   Actor{ID: row.ID, Project: project, Name: row.Name, Scope: row.Scope, Reviewer: row.Reviewer},
 				Machine: row.Machine, Model: row.Model, TaskID: row.TaskID, LastUsed: row.LastUsed,
 				LastHeartbeat: row.LastHeartbeat, Expires: row.Expires, State: "offline",
 			}
 			switch {
+			case p.Instance != nil && p.Instance.ExitedAt != nil:
+				p.State = "exited"
 			case row.Disabled || !p.Expires.After(now):
 				p.State = "disabled"
+			case p.Instance != nil && p.LastHeartbeat != nil && now.Sub(*p.LastHeartbeat) >= 45*time.Second:
+				p.State = "offline"
 			case p.TaskID != "":
 				p.State = "doing"
-			case p.LastUsed != nil && now.Sub(*p.LastUsed) < 5*time.Minute:
+			case p.Instance != nil && p.LastHeartbeat != nil && now.Sub(*p.LastHeartbeat) < 45*time.Second:
+				p.State = "online"
+			case p.Instance == nil && p.LastUsed != nil && now.Sub(*p.LastUsed) < 5*time.Minute:
 				p.State = "online"
 			}
 			out = append(out, p)

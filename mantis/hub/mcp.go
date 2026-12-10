@@ -167,6 +167,8 @@ func registerHubTools(s *Store) *mcpRegistry {
 	registerHubSession(srv.server, mcpHubSession{instructions: hubInstructions, readRules: s.readPromptRules,
 		readResume: s.readMCPResumeContext, rulesResource: s.mcpRulesResource})
 	registerCollaborationTools(srv, s)
+	tool(srv, workerTool, "instance_heartbeat", "Report liveness for this registered instance.", func(ctx context.Context, a Actor, _ empty) (empty, error) { return s.instanceLifecycle(ctx, a, false) })
+	tool(srv, workerTool, "exit_instance", "Close this instance and invalidate its credential. Submit or release work first.", func(ctx context.Context, a Actor, _ empty) (empty, error) { return s.instanceLifecycle(ctx, a, true) })
 	tool(srv, readerTool, "whoami", "Return the current Hub identity. Supply request_id with machine or model to retry a presence update safely.", s.reportIdentityInput)
 	tool(srv, ownerTool, "import_openspec_checklist", "Import one parsed tasks.md checklist. Reuse request_id after a lost response.", s.Import)
 	tool(srv, ownerTool, "preview_openspec", "Preview an OpenSpec bundle without publishing tasks. Reuse request_id to recover the original preview.", s.PreviewPlanBundle)

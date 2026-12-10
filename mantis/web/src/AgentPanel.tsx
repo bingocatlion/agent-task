@@ -33,6 +33,7 @@ function confirmedCredential(issued: HubIssuedAgent, command: Pick<HubIssuedAgen
 
 export const presenceLabels: Record<string, string> = {
   online: "在线",
+  exited: "已退出",
   doing: "执行中",
   offline: "离线",
   disabled: "已停用",
@@ -50,6 +51,8 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
   registrationEvent?: number;
   refresh: () => void;
 }) {
+  const [ownerFilter, setOwnerFilter] = useState("");
+  const [sessionFilter, setSessionFilter] = useState("");
   const [wizard, setWizard] = useState(false);
   const [registrations, setRegistrations] = useState(false);
   const [capabilities, setCapabilities] = useState<HubCapabilities>();
@@ -182,6 +185,19 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
   const pendingAgent = pending && (pending.action === "issue" ? pending.name :
     agents.find(agent => agent.agent_id === pending.agent)?.name ?? pending.agent);
 
+  const owners = new Set(agents.flatMap(agent => agent.instance ? [agent.instance.owner_user_id] : []));
+  const ownedAgents = agents.filter(agent => !ownerFilter || agent.instance?.owner_user_id === ownerFilter);
+  const sessions = new Set(ownedAgents.flatMap(agent => agent.instance ? [agent.instance.session_id] : []));
+  const visibleAgents = ownedAgents.filter(agent => !sessionFilter || agent.instance?.session_id === sessionFilter);
+  const activeTasks = new Map<string, string[]>();
+  for (const task of tasks) {
+    if (task.status === "doing" && task.claimed_by) {
+      const titles = activeTasks.get(task.claimed_by) ?? [];
+      titles.push(task.title);
+      activeTasks.set(task.claimed_by, titles);
+    }
+  }
+
   return (
     <Stack spacing={1.25}>
       {owner && (
@@ -197,7 +213,19 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
       )}>{pendingAgent} 的{pendingAction}结果待核对。</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice("")}>{notice}</Alert>}
       {agents.length === 0 && <Typography color="text.secondary">暂无 Agent</Typography>}
-      {agents.map((agent) => (
+      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+        <TextField select label="归属人" size="small" value={ownerFilter} sx={{ minWidth: 160 }}
+          onChange={event => { setOwnerFilter(event.target.value); setSessionFilter(""); }}>
+          <MenuItem value="">全部</MenuItem>
+          {Array.from(owners, id => <MenuItem key={id} value={id}>{id}</MenuItem>)}
+        </TextField>
+        <TextField select label="会话" size="small" value={sessionFilter} sx={{ minWidth: 160 }}
+          onChange={event => setSessionFilter(event.target.value)}>
+          <MenuItem value="">全部</MenuItem>
+          {Array.from(sessions, id => <MenuItem key={id} value={id}>{id}</MenuItem>)}
+        </TextField>
+      </Stack>
+      {visibleAgents.map(agent => (
         <Card component="article" aria-label={agent.name} variant="outlined" key={agent.agent_id}>
           <CardContent>
             <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
@@ -207,11 +235,18 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
             <Typography variant="body2" color="text.secondary">
               {[agent.machine, agent.model, agent.scope].filter(Boolean).join(" · ")}
             </Typography>
-            <Typography variant="body2">当前任务 {tasks.find((item) => item.id === agent.task_id)?.title ?? "—"}</Typography>
+            {agent.instance && (
+              <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                归属人 {agent.instance.owner_user_id} · {agent.instance.source === "platform" ? "执行平台" : "控制台"}
+                {agent.instance.definition_id && " · " + agent.instance.definition_id} · {agent.instance.parent_agent_id ? "子实例" : "主实例"} {agent.agent_id}
+                <br />会话 {agent.instance.session_id}{agent.instance.exited_at && " · 退出 " + dateTime(agent.instance.exited_at)}
+              </Typography>
+            )}
+            <Typography variant="body2">当前任务 {activeTasks.get(agent.agent_id)?.join("、") || agent.task_id || "—"}</Typography>
             <Typography variant="caption" color="text.secondary">
               最后心跳 {dateTime(agent.last_heartbeat_at)} · 最近访问 {dateTime(agent.last_used_at)} · 到期 {dateTime(agent.expires_at)}
             </Typography>
-            {owner && (
+            {owner && agent.state !== "exited" && (
               <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
                 {capabilities?.independent_credentials &&
                   <Button size="small" onClick={() => setInventoryAgent(agent)}>管理 Token</Button>}

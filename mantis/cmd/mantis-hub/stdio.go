@@ -164,12 +164,43 @@ func (p *proxyLeases) renewPeriodically(ctx context.Context, interval time.Durat
 func stdioProxy(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("stdio", flag.ContinueOnError)
 	base := flags.String("url", "http://"+defaultAddr, "Hub URL")
+	session := flags.String("session", os.Getenv("MANTIS_SESSION_ID"), "Host-generated random grouping key shared by instances of one conversation")
+	source := flags.String("source", "console", "Instance origin")
+	definition := flags.String("definition", "", "Platform role definition")
+	accountFile := flags.String("account-token-file", "", "Read the scoped account credential from a mounted file")
+	account := flags.Bool("account", false, "Register an isolated session with MANTIS_ACCOUNT_TOKEN")
 	heartbeat := flags.Duration("heartbeat", stdioHeartbeatInterval, "Automatic heartbeat interval")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
+	if *heartbeat <= 0 {
+		return errors.New("heartbeat interval must be positive")
+	}
 	token := os.Getenv("MANTIS_TOKEN")
-	if token == "" || *heartbeat <= 0 {
+	if *account {
+		access := os.Getenv("MANTIS_ACCOUNT_TOKEN")
+		if *accountFile != "" {
+			b, e := os.ReadFile(*accountFile)
+			if e != nil {
+				return e
+			}
+			access = strings.TrimSpace(string(b))
+		}
+		if access == "" {
+			return errors.New("set MANTIS_ACCOUNT_TOKEN for session registration")
+		}
+		client, err := newClient(*base, access)
+		if err != nil {
+			return err
+		}
+		var issued hub.IssuedAgent
+		err = client.postWithReceipt(ctx, "/console/sessions", consoleRegistration{Nonce: rand.Text(), Session: *session, Source: *source, Definition: *definition}, &issued)
+		if err != nil {
+			return err
+		}
+		token = issued.Token
+	}
+	if token == "" {
 		return errors.New("set MANTIS_TOKEN and a positive -heartbeat interval")
 	}
 	c, err := newClient(*base, token)
@@ -185,6 +216,37 @@ func stdioProxy(ctx context.Context, args []string) error {
 		return err
 	}
 	defer remote.Close()
+	if *account {
+		lifecycle := func(callCtx context.Context, name string) error {
+			reply, err := remote.CallTool(callCtx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
+			if err != nil {
+				return err
+			}
+			return stdioToolError(reply)
+		}
+		defer func() {
+			end, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = lifecycle(end, "exit_instance")
+		}()
+		if err := lifecycle(ctx, "instance_heartbeat"); err != nil {
+			return err
+		}
+		live, finish := context.WithCancel(ctx)
+		defer finish()
+		go func() {
+			ticker := time.NewTicker(min(15*time.Second, *heartbeat))
+			defer ticker.Stop()
+			for {
+				select {
+				case <-live.Done():
+					return
+				case <-ticker.C:
+					_ = lifecycle(live, "instance_heartbeat")
+				}
+			}
+		}()
+	}
 	state := &proxyLeases{active: time.Now(), leases: make(map[string]proxyLease)}
 	initialized := remote.InitializeResult()
 	capabilities := &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}

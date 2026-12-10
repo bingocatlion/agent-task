@@ -31,14 +31,18 @@ assert.ok(!sshTargets.length || onlyAuthQuorum, 'SSH members require MANTIS_MONG
 const onlyNotificationRelay = process.env.MANTIS_MONGO_NOTIFICATION_RELAY_ONLY === '1'
 const mixedLegacyMongo = process.env.MANTIS_MONGO_MIXED_LEGACY_BINARY
 const capacityReport = process.env.MANTIS_MONGO_CAPACITY_REPORT
+const contractOutput = process.env.MANTIS_CONTRACT_REPORT
 const capacityWeb = process.env.MANTIS_CAPACITY_WEB_DIR ?? join(root, 'mantis/web/dist')
 const journalOverride = process.env.MANTIS_MONGO_CAPACITY_JOURNAL_MS
 if (journalOverride !== undefined) {
   assert.ok(capacityReport && /^[1-9]\d{0,2}$/.test(journalOverride) && Number(journalOverride) <= 500,
     'MANTIS_MONGO_CAPACITY_JOURNAL_MS must be 1–500 and requires a capacity report')
 }
-assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation, onlyAuthQuorum, onlyNotificationRelay, mixedLegacyMongo, capacityReport].filter(Boolean).length <= 1, 'Select at most one focused fixture')
-if (capacityReport) assert.ok(!existsSync(capacityReport), 'Provide a new MongoDB capacity report path')
+assert.ok([onlyChecklist, onlyReturnSeal, onlyReconciliation, onlyNotificationRelay, mixedLegacyMongo, onlyAuthQuorum || capacityReport].filter(Boolean).length <= 1, 'Select at most one focused fixture')
+if (capacityReport) {
+  assert.ok(!existsSync(capacityReport), 'Provide a new MongoDB capacity report path')
+  assert.ok(!contractOutput || resolve(contractOutput) !== resolve(capacityReport), 'Capacity and contract reports require distinct paths')
+}
 const work = mkdtempSync(join(tmpdir(), 'mantis-mongodb-tls-'))
 let passed = false
 let runnerPlatform
@@ -4392,13 +4396,14 @@ fixture: try {
     env: {...env, MANTIS_MONGODB_URI: uri}, encoding: 'utf8', timeout: 15_000,
   })
   const authenticationRejections = []
+  const monitorEnv = onlyAuthQuorum && capacityReport ? {MANTIS_FIXTURE_MONITOR_PASSWORD: randomBytes(24).toString('hex')} : {}
   if (onlyAuthQuorum) {
     const passwords = {
       MANTIS_FIXTURE_ADMIN_PASSWORD: randomBytes(24).toString('hex'),
       MANTIS_FIXTURE_MIGRATION_PASSWORD: randomBytes(24).toString('hex'),
       MANTIS_FIXTURE_RUNTIME_PASSWORD: randomBytes(24).toString('hex'),
     }
-    console.log(execFileSync(mongoInit, ['configure', ...addresses], {encoding: 'utf8', env: {...env, ...passwords}}).trim())
+    console.log(execFileSync(mongoInit, ['configure', ...addresses], {encoding: 'utf8', env: {...env, ...passwords, ...monitorEnv}}).trim())
     const credentialURI = (user, password) => anonymousURI.replace(plainURI, `${plainURI}${user}:${password}@`) +
       '&authSource=' + env.MANTIS_MONGODB_DATABASE + '&authMechanism=SCRAM-SHA-256&serverSelectionTimeoutMS=3000'
     env.MANTIS_MONGODB_URI = credentialURI('fixture-runtime', passwords.MANTIS_FIXTURE_RUNTIME_PASSWORD)
@@ -4490,7 +4495,7 @@ fixture: try {
   }
   const probeJournal = stopped => {
     const measured = JSON.parse(execFileSync(mongoInit, ['capacity-journal-settings', ...addresses], {
-      encoding: 'utf8', env: {...env, MANTIS_FIXTURE_OLD_PRIMARY: stopped}, timeout: 10_000,
+      encoding: 'utf8', env: {...env, ...monitorEnv, MANTIS_FIXTURE_OLD_PRIMARY: stopped}, timeout: 10_000,
     }))
     assert.deepEqual(measured.member_intervals_ms,
       addresses.map(address => address === stopped ? null : Number(journalOverride ?? 100)))
@@ -4514,14 +4519,13 @@ fixture: try {
     ...(sshMembers ? sshMembers.placement() : {})}
   console.log('Abrupt primary loss and re-election verified:', oldPrimary, '→', newPrimary)
   if (mixedClaim) await mixedClaim()
-  if (capacityReport) {
-    const finalProbe = JSON.parse(execProbe(env.MANTIS_MONGODB_URI).stdout)
-    assert.deepEqual(finalProbe, probe)
-    const journal = {before_primary_loss: journalBefore, after_election: probeJournal(oldPrimary)}
+  const journal = capacityReport ? {before_primary_loss: journalBefore, after_election: probeJournal(oldPrimary)} : undefined
+  const runCapacity = (finalProbe, contract) => {
+    if (contract) journal.after_quorum_recovery = probeJournal('')
     const result = spawnSync(process.execPath, ['e2e/mantis/hub-capacity.mjs', '--mongodb', binary, resolve(capacityWeb), resolve(capacityReport)], {
       cwd: root,
-      env: {...env, MANTIS_CAPACITY_MONGO_OWNER: owner,
-        MANTIS_CAPACITY_MONGO_FIXTURE: JSON.stringify({endpoints: [first, second], probe: finalProbe, fault: mongoFault, journal, admin: mongoInit, addresses})},
+      env: {...env, ...monitorEnv, MANTIS_CAPACITY_MONGO_OWNER: owner,
+        MANTIS_CAPACITY_MONGO_FIXTURE: JSON.stringify({endpoints: [first, second], probe: finalProbe, fault: mongoFault, journal, contract, admin: mongoInit, addresses})},
       timeout: 240_000,
       stdio: 'inherit',
     })
@@ -4529,6 +4533,11 @@ fixture: try {
     assert.ok(existsSync(capacityReport), 'MongoDB capacity fixture stopped before collecting its report')
     passed = true
     process.exitCode = result.status ?? 1
+  }
+  if (capacityReport && !onlyAuthQuorum) {
+    const finalProbe = JSON.parse(execProbe(env.MANTIS_MONGODB_URI).stdout)
+    assert.deepEqual(finalProbe, probe)
+    runCapacity(finalProbe)
     break fixture
   }
   for (const endpoint of [first, second]) {
@@ -4666,12 +4675,15 @@ fixture: try {
     timeout: 150_000,
     stdio: 'inherit',
   })
-  if (process.env.MANTIS_CONTRACT_REPORT) {
+  if (contractOutput || capacityReport) {
     const report = JSON.parse(readFileSync(contractReport, 'utf8'))
     report.storage_topology = finalProbe
     report.mongodb_fault = mongoFault
     if (mixedEvidence) report.mongodb_mixed_version = mixedEvidence
-    writeFileSync(resolve(process.env.MANTIS_CONTRACT_REPORT), JSON.stringify(report, null, 2) + '\n', {flag: 'wx', mode: 0o600})
+    if (contractOutput) {
+      writeFileSync(resolve(contractOutput), JSON.stringify(report, null, 2) + '\n', {flag: 'wx', mode: 0o600})
+    }
+    if (capacityReport) runCapacity(finalProbe, report)
   }
   if (!onlyReturnSeal && !onlyChecklist && !onlyReconciliation && !onlyAuthQuorum && !mixedLegacyMongo) {
     const backup = join(work, 'preflight-backup')

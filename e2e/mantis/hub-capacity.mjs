@@ -45,7 +45,7 @@ const owner = mongoCapacity ? process.env.MANTIS_CAPACITY_MONGO_OWNER : randomBy
 let mongoFixture;
 if (mongoCapacity) {
   assert.ok(!dsn && !sshPeer && owner?.length >= 32, 'MongoDB capacity requires the isolated loopback fixture');
-  const {endpoints, probe, fault, journal, admin, addresses} = JSON.parse(process.env.MANTIS_CAPACITY_MONGO_FIXTURE ?? 'null') ?? {};
+  const {endpoints, probe, fault, journal, contract, admin, addresses} = JSON.parse(process.env.MANTIS_CAPACITY_MONGO_FIXTURE ?? 'null') ?? {};
   assert.equal(endpoints?.length, 2);
   assert.notEqual(endpoints[0], endpoints[1]);
   for (const endpoint of endpoints) {
@@ -61,7 +61,7 @@ if (mongoCapacity) {
   assert.notEqual(fault.stopped_primary, fault.replacement_primary);
   assert.equal(fault.termination, 'SIGKILL');
   assert.ok(admin && addresses?.length === 3);
-  mongoFixture = {endpoints, probe, fault, journal, admin, addresses};
+  mongoFixture = {endpoints, probe, fault, journal, contract, admin, addresses};
 }
 const directory = await mkdtemp(join(tmpdir(), 'mantis-capacity-'));
 const children = [];
@@ -526,10 +526,13 @@ async function verifyHubCapacity() {
   const board = await measureBoard(a, reader.token, true);
   const peerBoard = dsn || mongoFixture ? await measureBoard(b, reader.token, true) : undefined;
   const writeEffects = await verifyWriteEffects(b, measuredTasks, snapshot.event_cursor);
+  const mongoTopology = mongoFixture?.contract
+    ? mongoFixture.contract.topology + '-capacity'
+    : 'mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss';
   const report = {
     engine, engine_version: identity.engine_version, schema_version: identity.schema_version,
     binary_sha256: binarySHA,
-    topology: mongoFixture ? 'mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss' :
+    topology: mongoFixture ? mongoTopology :
       dockerPeer ? 'two-hub-network-namespaces-one-host' : peerHub ? 'two-hub-hosts-ssh-forwarded' : 'two-hub-processes-one-host',
     machine: { platform: platform(), release: release(), cpu: cpus()[0].model, cores: cpus().length, memory_bytes: totalmem() },
     ...(dockerPeer ? { peer_database_route: 'direct-docker-bridge-tls', peer_database_tls_evidence: peerHub.databaseTLS,
@@ -539,7 +542,8 @@ async function verifyHubCapacity() {
     ...(peerBoard ? { peer_board: peerBoard } : {}),
     ...(peerDelayEvidence ? { diagnostic_postgres_peer_delay: peerDelayEvidence } : {}),
     ...(mongoFixture ? { storage_topology: mongoFixture.probe, mongodb_fault: mongoFixture.fault,
-      mongodb_journal: mongoFixture.journal, mongodb_write_counters: counters } :
+      mongodb_journal: mongoFixture.journal, mongodb_write_counters: counters,
+      ...(mongoFixture.contract ? { mongodb_auth_contract: mongoFixture.contract } : {}) } :
       dsn ? { database_tls: new URL(dsn).searchParams.get('sslmode'), database_role: new URL(dsn).username, database_schema_mode: schemaMode,
       database_synchronous_commit: process.env.MANTIS_CAPACITY_POSTGRES_SYNCHRONOUS_COMMIT,
       pool_max_connections_per_hub: Number(new URL(dsn).searchParams.get('pool_max_conns')) }

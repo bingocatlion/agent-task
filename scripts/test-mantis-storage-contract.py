@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import json
 import os
+from copy import deepcopy
 from pathlib import Path
 import subprocess
 import tempfile
@@ -412,6 +413,61 @@ class StorageContractGateTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"Invalid storage contract report for {profile}", result.stderr)
 
+    def test_mongodb_authenticated_capacity_binds_contract_and_service_samples(self):
+        verify_capacity = PostgresCapacityGateTests.verify
+        contract = json.loads(self.reports["mongodb-auth-quorum"].read_text(encoding="utf-8"))
+        report = PostgresCapacityGateTests.capacity_report()
+        journal = {"member_intervals_ms": [100, 100, 100], "majority_journal_default": True}
+        report.update(
+            engine="mongodb", engine_version=contract["storage"]["engine_version"],
+            schema_version=contract["storage"]["schema_version"], binary_sha256=contract["binary_sha256"],
+            topology=contract["topology"] + "-capacity", storage_topology=deepcopy(contract["storage_topology"]),
+            mongodb_fault=deepcopy(contract["mongodb_fault"]), mongodb_auth_contract=contract,
+            mongodb_journal={"before_primary_loss": journal, "after_quorum_recovery": deepcopy(journal),
+                             "after_election": {**journal, "member_intervals_ms": [None, 100, 100]}},
+            mongodb_write_counters={"transactions_committed": 500, "transactions_aborted": 6,
+                                    "write_conflicts": 6, "client_bulk_write_commands": 700},
+        )
+        valid = verify_capacity(report, mode="--mongodb-auth-local")
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        self.assertNotEqual(verify_capacity(report, mode="--mongodb-auth-quorum-ssh-3-hosts").returncode, 0)
+        changed = deepcopy(report)
+        changed["topology"] = "mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss"
+        self.assertNotEqual(verify_capacity(changed, mongodb_local=True).returncode, 0)
+
+        for path, value, expected in [
+            (("mongodb_auth_contract", "passed"), 6, "authenticated storage contract"),
+            (("mongodb_auth_contract", "binary_sha256"), "9" * 64, "must match the authenticated fixture"),
+            (("mongodb_fault", "replacement_primary"), 2, "must match the authenticated fixture"),
+            (("mongodb_journal", "after_quorum_recovery", "member_intervals_ms", 0), None, "restored journal settings"),
+            (("writes", "service_samples"), [], "Raw service-side samples"),
+        ]:
+            with self.subTest(path=path):
+                changed = deepcopy(report)
+                target = changed
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = value
+                result = verify_capacity(changed, mode="--mongodb-auth-local", functional_only=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+
+        for count, hosts in ((2, ["A", "B", "B"]), (3, ["A", "B", "C"])):
+            with self.subTest(physical_hosts=count):
+                changed = deepcopy(report)
+                contract = changed["mongodb_auth_contract"]
+                contract["topology"] = f"mongodb-three-member-{count}-host-ssh-x509-scram-after-quorum-recovery"
+                contract["mongodb_fault"].update(
+                    member_hosts=hosts, hub_hosts=["A", "A"], member_platforms=["Linux x86_64"] * 3,
+                    interhost_transport="ssh-loopback-and-mongodb-tls", mongod_version="8.0.32",
+                    host_fingerprints={host: host.lower() * 64 for host in sorted(set(hosts))},
+                )
+                changed["topology"] = contract["topology"] + "-capacity"
+                changed["mongodb_fault"] = deepcopy(contract["mongodb_fault"])
+                result = verify_capacity(changed, mode=f"--mongodb-auth-quorum-ssh-{count}-hosts")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotEqual(verify_capacity(changed, mode="--mongodb-auth-local").returncode, 0)
+
     def test_rejects_mongodb_auth_quorum_from_different_build_or_same_fixture(self):
         path = self.reports["mongodb-auth-quorum"]
         original = path.read_text(encoding="utf-8")
@@ -485,7 +541,8 @@ class StorageContractGateTests(unittest.TestCase):
 
 
 class PostgresCapacityGateTests(unittest.TestCase):
-    def capacity_report(self):
+    @staticmethod
+    def capacity_report():
         def writes(total, latency):
             return {
                 "attempted": total, "passed": total, "p95_ms": latency,
@@ -527,12 +584,13 @@ class PostgresCapacityGateTests(unittest.TestCase):
             "peer_board": board([390, 450, 460, 440, 490]),
         }
 
-    def verify(self, *reports, functional_only=False, mongodb_local=False, postgres_docker=False):
+    @staticmethod
+    def verify(*reports, functional_only=False, mongodb_local=False, postgres_docker=False, mode=None):
         script = SCRIPT.with_name("verify-mantis-postgres-capacity.sh")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "capacity.json"
             path.write_text("\n".join(map(json.dumps, reports)), encoding="utf-8")
-            args = ["--mongodb-local"] if mongodb_local else ["--postgres-docker"] if postgres_docker else []
+            args = [mode] if mode else ["--mongodb-local"] if mongodb_local else ["--postgres-docker"] if postgres_docker else []
             if functional_only:
                 args.append("--functional-only")
             return subprocess.run(["bash", str(script), *args, str(path)], capture_output=True, text=True, timeout=10)

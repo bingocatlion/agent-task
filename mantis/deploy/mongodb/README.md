@@ -148,6 +148,18 @@ MANTIS_CAPACITY_WEB_DIR=mantis/web/dist \
 
 同一项目包含一万项任务，20 个 Agent 共执行 1,280 笔领单、续租、检查点和送审请求。报告记录成功数、逐类写入延迟、浏览器首屏、数据分布和主节点重选结果。容量门槛为整体与各 Hub 的服务端写入 p95 小于 100 ms、看板首屏 p95 小于 500 ms。服务端写入包含鉴权、业务处理和数据库提交，客户端端到端耗时单列。测量完成后写入报告，未达标时退出码为非零。跨主机容量按 OpenSpec 6.5 另行验收。
 
+启用 `MANTIS_MONGO_AUTH_QUORUM=1` 可让同一容量负载在 X.509、SCRAM、真实切主和多数派恢复之后执行。两个 Hub 以运行账号启动，临时 `clusterMonitor` 账号只读采集刷盘设置和写入计数。报告附带同一轮的七项存储合同和成员位置证据。[MongoDB 内置角色](https://www.mongodb.com/docs/manual/reference/built-in-roles/)
+
+```sh
+MANTIS_MONGO_AUTH_QUORUM=1 \
+MANTIS_MONGO_CAPACITY_REPORT=/tmp/mantis-mongodb-auth-capacity.json \
+  node e2e/mantis/mongodb-tls-fault.mjs "$(command -v mongod)" bin/mantis/mantis-hub
+
+bash scripts/verify-mantis-postgres-capacity.sh --mongodb-auth-local /tmp/mantis-mongodb-auth-capacity.json
+```
+
+同时配置下一节的 `MANTIS_MONGO_SSH_PEERS` 可生成两或三台物理主机经 SSH 转发的容量报告。相应校验选项为 `--mongodb-auth-quorum-ssh-2-hosts` 和 `--mongodb-auth-quorum-ssh-3-hosts`。两种报告都在主机 A 运行两个 Hub 和压测客户端。报告记录 SSH 承载，团队目标私网直连需独立实测。
+
 ## X.509、SCRAM 和多数派故障夹具
 
 复用本机的 MongoDB 8.0 `mongod`、Go、Node.js、OpenSSL 和已构建的 Hub。三个进程使用独立证书和数据目录，成员间使用 X.509。夹具生成两个数据库级 SCRAM 账号。迁移以 `dbOwner` 执行，两个 Hub 使用 `readWrite` 并以审计模式启动。[MongoDB X.509 成员认证](https://www.mongodb.com/docs/manual/tutorial/configure-x509-member-authentication/)
@@ -158,7 +170,7 @@ MANTIS_CONTRACT_REPORT=/tmp/mantis-mongodb-auth-quorum.json \
   node e2e/mantis/mongodb-tls-fault.mjs "$(command -v mongod)" bin/mantis/mantis-hub
 ```
 
-夹具拒绝错误证书主机名、缺少账号、错误密码、明文和跳过 TLS 校验的连接。杀掉主节点后，其余两员选举并继续写入。随后暂停另一个成员，验证探测失败，Hub 在客户端截止前返回 HTTP 503 `STORAGE_UNAVAILABLE`。恢复三成员后，在每个成员直连读取项目、请求回执及创建事件。重试前以 `local` 读取确认三种记录均为零。使用原请求 ID 写入并从另一 Hub 重放后，每个成员以 `majority` 读到三种记录各一条。两个原 Hub 实例还会运行七项存储合同。报告记录同机环回拓扑，目标集群的跨主机网络和故障域继续按 OpenSpec 6.1、6.5 验收。[MongoDB 读取关注级别](https://www.mongodb.com/docs/manual/reference/read-concern/)
+夹具拒绝错误证书主机名、缺少账号、错误密码、明文和跳过 TLS 校验的连接。杀掉主节点后，其余两员选举并继续写入。随后暂停另一个成员，验证探测失败，Hub 在客户端截止前返回 HTTP 503 `STORAGE_UNAVAILABLE`。恢复三成员后，在每个成员直连读取项目、请求回执及创建事件。重试前以 `local` 读取确认三种记录均为零。使用原请求 ID 写入并从另一 Hub 重放后，每个成员以 `majority` 读到三种记录各一条。两个原 Hub 实例还会运行七项存储合同。目标集群的跨主机网络和容量继续按 OpenSpec 6.5 验收。[MongoDB 读取关注级别](https://www.mongodb.com/docs/manual/reference/read-concern/)
 
 在已授权的 macOS 或 Linux 主机上，可通过 SSH 复跑同一合同。给出一个 SSH 主机时，该主机运行两个成员。给出两个不同主机时，每个主机各运行一个成员。测试机须允许非交互 SSH 登录、主机密钥验证和环回端口转发。
 

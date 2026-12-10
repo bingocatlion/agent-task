@@ -37,6 +37,15 @@ func connection(uri string) *mongo.Client {
 	return client
 }
 
+func capacityConnection(uri string) *mongo.Client {
+	if password := os.Getenv("MANTIS_FIXTURE_MONITOR_PASSWORD"); password != "" {
+		credentials := url.UserPassword("fixture-monitor", password).String()
+		uri = strings.Replace(uri, "mongodb://", "mongodb://"+credentials+"@", 1) +
+			"&authSource=admin&authMechanism=SCRAM-SHA-256"
+	}
+	return connection(uri)
+}
+
 func main() {
 	if len(os.Args) != 5 || os.Getenv("MANTIS_FIXTURE_CA") == "" {
 		panic("expected a fixture action, three loopback addresses, and a test CA")
@@ -50,7 +59,11 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	tls := "&tls=true&tlsCAFile=" + url.QueryEscape(os.Getenv("MANTIS_FIXTURE_CA"))
-	replica := connection("mongodb://" + strings.Join(addresses, ",") + "/?replicaSet=mantis-native" + tls)
+	openReplica := connection
+	if os.Args[1] == "capacity-write-counters" || os.Args[1] == "capacity-journal-settings" {
+		openReplica = capacityConnection
+	}
+	replica := openReplica("mongodb://" + strings.Join(addresses, ",") + "/?replicaSet=mantis-native" + tls)
 	defer func() { _ = replica.Disconnect(context.Background()) }()
 	direct := connection("mongodb://" + addresses[0] + "/?directConnection=true" + tls)
 	defer func() { _ = direct.Disconnect(context.Background()) }()
@@ -226,7 +239,7 @@ func printCapacityJournalSettings(ctx context.Context, replica *mongo.Client, ad
 		if address == os.Getenv("MANTIS_FIXTURE_OLD_PRIMARY") {
 			continue
 		}
-		member := connection("mongodb://" + address + "/?directConnection=true" + tls)
+		member := capacityConnection("mongodb://" + address + "/?directConnection=true" + tls)
 		var settings struct {
 			Interval int `bson:"journalCommitInterval"`
 		}
@@ -2267,6 +2280,9 @@ func createFixtureAccounts(ctx context.Context, primary string, addresses []stri
 	defer func() { _ = admin.Disconnect(context.Background()) }()
 	create(admin, database, "fixture-migration", migrationPassword, "dbOwner")
 	create(admin, database, "fixture-runtime", runtimePassword, "readWrite")
+	if password := os.Getenv("MANTIS_FIXTURE_MONITOR_PASSWORD"); password != "" {
+		create(admin, "admin", "fixture-monitor", password, "clusterMonitor")
+	}
 }
 
 func verifyFixtureProjectReplication(ctx context.Context, addresses []string) {

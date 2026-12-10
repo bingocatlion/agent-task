@@ -4,10 +4,14 @@ set -euo pipefail
 shopt -s nullglob
 
 engine=postgres
+mongo_auth_profile=
 postgres_local=false
 postgres_docker=false
 case "${1:-}" in
   --mongodb-local) engine=mongodb; shift ;;
+  --mongodb-auth-local) engine=mongodb; mongo_auth_profile=mongodb-auth-quorum; shift ;;
+  --mongodb-auth-quorum-ssh-2-hosts|--mongodb-auth-quorum-ssh-3-hosts)
+    engine=mongodb; mongo_auth_profile="${1#--}"; shift ;;
   --postgres-local) postgres_local=true; shift ;;
   --postgres-docker) postgres_docker=true; shift ;;
 esac
@@ -17,7 +21,7 @@ if [[ "${1:-}" == --functional-only ]]; then
   shift
 fi
 if [[ "$#" != 1 || "$1" == --* ]]; then
-  printf 'Usage: %s [--mongodb-local | --postgres-local | --postgres-docker] [--functional-only] REPORT.json\n' "$0" >&2
+  printf 'Usage: %s [--mongodb-local | --mongodb-auth-local | --mongodb-auth-quorum-ssh-2-hosts | --mongodb-auth-quorum-ssh-3-hosts | --postgres-local | --postgres-docker] [--functional-only] REPORT.json\n' "$0" >&2
   exit 2
 fi
 
@@ -30,8 +34,17 @@ if [[ ${#migrations[@]} == 0 ]]; then
   printf 'Capacity validation requires the migration catalog\n' >&2
   exit 2
 fi
+if [[ -n "$mongo_auth_profile" ]]; then
+  mongo_contract_report=$(mktemp "${TMPDIR:-/tmp}/mantis-mongo-contract.XXXXXX")
+  trap 'rm -f -- "$mongo_contract_report"' EXIT
+  if ! jq -er '.mongodb_auth_contract | objects' "$1" > "$mongo_contract_report" ||
+    ! bash "$repo_root/scripts/verify-mantis-storage-contract.sh" "$mongo_auth_profile" "$mongo_contract_report" >/dev/null; then
+    printf 'MongoDB capacity requires the authenticated storage contract for %s\n' "$mongo_auth_profile" >&2
+    exit 1
+  fi
+fi
 
-jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" --argjson postgres_local "$postgres_local" --argjson postgres_docker "$postgres_docker" '
+jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" --argjson postgres_local "$postgres_local" --argjson postgres_docker "$postgres_docker" '
   def require($valid; $message): if $valid then empty else $message end;
   def sha256: type == "string" and test("^[a-f0-9]{64}$");
   def duration: type == "number" and isfinite and . > 0;
@@ -117,7 +130,6 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     (.matched_packets | type == "number" and . == floor and . > 0);
 
   def mongo_failover:
-    .topology == "mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss" and
     (.storage_topology | .engine == "mongodb" and .tls_verified == true and .snapshot_read == true and
       .reported_data_members == 3 and .reported_arbiters == 0 and .max_wire_version == 25) and
     (.mongodb_fault | .stopped_primary as $old | .replacement_primary as $new |
@@ -129,6 +141,20 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
         ($before | type == "array" and length == 3 and all(.[]; type == "number" and . >= 1 and . <= 500 and floor == .)) and
         ($after | type == "array" and length == 3) and
         all(range(0; 3); . as $i | $after[$i] == (if $i == $old then null else $before[$i] end))));
+  def mongo_local:
+    .topology == "mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss" and
+    (has("mongodb_auth_contract") | not) and
+    (.mongodb_fault | (has("quorum") or has("member_hosts") or has("host_fingerprints") or has("interhost_transport")) | not);
+  def mongo_authenticated:
+    .mongodb_auth_contract as $contract |
+    .topology == ($contract.topology + "-capacity") and
+    .binary_sha256 == $contract.binary_sha256 and .storage_topology == $contract.storage_topology and
+    .engine_version == $contract.storage.engine_version and .schema_version == $contract.storage.schema_version and
+    .mongodb_fault == $contract.mongodb_fault and
+    (.mongodb_journal | .after_quorum_recovery == .before_primary_loss) and
+    (.mongodb_write_counters | .transactions_committed > 0 and
+      all(.write_conflicts, .transactions_aborted, .transactions_committed, .client_bulk_write_commands;
+        type == "number" and . >= 0 and . == floor));
 
   if length != 1 or (.[0] | type) != "object" then
     "Expected one capacity report\n" | halt_error(1)
@@ -137,7 +163,12 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
       "Storage engine, migration level or build digest does not match the fixture"),
     if $engine == "mongodb" then
       require(.engine_version == "8.0.32" and mongo_failover;
-        "MongoDB three-member TLS failover and majority journal evidence is required")
+        "MongoDB three-member TLS failover and majority journal evidence is required"),
+      if $mongo_auth_profile == "" then
+        require(mongo_local; "Expected the unauthenticated, same-host failover fixture")
+      else
+        require(mongo_authenticated; "Capacity evidence must match the authenticated fixture, restored journal settings and write counters")
+      end
     else
       require((.engine_version | type == "string" and test("^16\\.[0-9]+( \\([^()\\r\\n]+\\))?$"));
         "PostgreSQL fixture requires version 16"),
@@ -174,7 +205,7 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     if any(.writes.service_samples[]?; has("postgres_claim")) then
       require($engine == "postgres" and postgres_claim_samples; "PostgreSQL claim phase measurements must match both Hub sample sets")
     else empty end,
-    if $functional_only and (has("diagnostic_postgres_peer_delay") | not) then empty else
+    if $functional_only and $mongo_auth_profile == "" and (has("diagnostic_postgres_peer_delay") | not) then empty else
       require(.writes.system | write_counts(1280) and (.by_instance | type == "array" and length == 2 and all(.[]; write_counts(640)));
         "Complete service-side write samples are required"),
       require(service_samples; "Raw service-side samples must match the reported p95 and workload"),
@@ -190,7 +221,10 @@ jq -ers --arg engine "$engine" --argjson schema "${#migrations[@]}" --argjson fu
     end
   ] | if length == 0 then
     if $engine == "mongodb" then
-      if $functional_only then "MongoDB local failover writes, events and boards verified."
+      if $mongo_auth_profile != "" then
+        if $functional_only then "MongoDB authenticated writes, events and boards verified for \($mongo_auth_profile)."
+        else "MongoDB authenticated capacity verified on both Hubs for \($mongo_auth_profile)." end
+      elif $functional_only then "MongoDB local failover writes, events and boards verified."
       else "MongoDB local failover capacity verified on both Hubs." end
     elif $postgres_docker then
       if $functional_only then "PostgreSQL Docker bridge writes, events and boards verified."

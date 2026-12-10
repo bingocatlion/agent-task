@@ -36,8 +36,10 @@ import { clearBoardCommand, loadBoardWrites, storeBoardCommand } from "./boardWr
 import type { BoardCommand, BoardWrites, PendingBoardWrite } from "./boardWriteJournal";
 import { ProjectAudit, ProjectEventLog } from "./ProjectEventLog";
 import { ReviewQueue } from "./ReviewQueue";
+import { clearPendingTaskReview, readPendingTaskReview, storePendingTaskReview } from "./reviewWriteJournal";
+import type { PendingTaskReview, ReviewScope } from "./reviewWriteJournal";
 import { TaskDependencyGraph } from "./TaskDependencyGraph";
-import { dateTime, labels, message, newRequestID, taskTitle, timelineLabels } from "./taskPresentation";
+import { dateTime, labels, message, newRequestID, taskTitle, timelineLabels, writeMayHaveCommitted } from "./taskPresentation";
 import { DocumentsPanel, RulesPanel } from "./ProjectResources";
 import type {
   HubAgent,
@@ -341,6 +343,7 @@ function OfflineTaskSnapshot({ tasks, syncedAt }: { tasks: HubTask[]; syncedAt?:
 function TaskDialog({
   api,
   project,
+  scope,
   task,
   plan,
   timeline,
@@ -354,6 +357,7 @@ function TaskDialog({
 }: {
   api: HubApi;
   project: string;
+  scope: ReviewScope;
   task: HubTask;
   plan?: HubPlan;
   timeline: HubEvent[];
@@ -372,7 +376,8 @@ function TaskDialog({
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const reviewRequest = useRef<{ input: string; id: string }>(undefined);
+  const [pendingReview, setPendingReview] = useState(() => canReview ? readPendingTaskReview(scope, project, task.id) : undefined);
+  const reviewing = useRef(false);
   const lastEvent = timeline.at(-1)?.cursor;
   const detail =
     detailState?.version === lastEvent &&
@@ -396,28 +401,39 @@ function TaskDialog({
       });
     return () => controller.abort();
   }, [api, project, task.id, task.attempt, task.status, lastEvent]);
-  async function review(verdict: "approve" | "reject") {
-    if (!submissionRevision) return;
+  function review(verdict: "approve" | "reject") {
     const feedback = note.trim();
-    const input = JSON.stringify([project, task.id, submissionRevision, verdict, feedback]);
-    if (reviewRequest.current?.input !== input) {
-      reviewRequest.current = { input, id: newRequestID("review") };
-    }
+    if (!canReview || !submissionRevision || pendingReview || reviewing.current || (verdict === "reject" && !feedback)) return;
+    const command: PendingTaskReview = {
+      project, task_id: task.id, verdict, note: feedback, expected_submission_revision: submissionRevision,
+      review_request_id: newRequestID("review"),
+    };
+    storePendingTaskReview(scope, command);
+    setPendingReview(command);
+    void submitReview(command);
+  }
+
+  async function submitReview(command: PendingTaskReview) {
+    if (!canReview || reviewing.current) return;
+    reviewing.current = true;
     setSaving(true);
     setError("");
     try {
-      await api.review({
-        project,
-        task_id: task.id,
-        verdict,
-        note: feedback,
-        expected_submission_revision: submissionRevision,
-        review_request_id: reviewRequest.current.id,
-      });
+      const receipt = await api.review(command);
+      if (receipt?.id !== command.task_id || receipt.status !== (command.verdict === "approve" ? "done" : "todo")) {
+        throw new MantisSdkError("protocol", "审核应答与原请求不一致。");
+      }
+      clearPendingTaskReview(scope, command);
+      setPendingReview(undefined);
       onReview();
     } catch (err) {
+      if (!writeMayHaveCommitted(err)) {
+        clearPendingTaskReview(scope, command);
+        setPendingReview(undefined);
+      }
       setError(message(err));
     } finally {
+      reviewing.current = false;
       setSaving(false);
     }
   }
@@ -433,6 +449,11 @@ function TaskDialog({
       <DialogContent dividers>
         <Stack spacing={2}>
           {error && <Alert severity="error">{error}</Alert>}
+          {canReview && pendingReview && (
+            <Alert severity="warning" action={(
+              <Button color="inherit" size="small" disabled={saving} onClick={() => void submitReview(pendingReview)}>重试原审核</Button>
+            )}>提交版本 {pendingReview.expected_submission_revision} 的{pendingReview.verdict === "approve" ? "批准" : "打回"}决定待核对。</Alert>
+          )}
           {task.spec_sync_status === "conflict" && (
             <Alert severity="warning">tasks.md 与已批准的任务不匹配。请核对工作区后重新同步。</Alert>
           )}
@@ -526,7 +547,7 @@ function TaskDialog({
               </Typography>
             )}
           </Box>
-          {canReview && task.status === "review" && (
+          {canReview && task.status === "review" && !pendingReview && (
             <TextField
               label="审核意见"
               multiline
@@ -540,7 +561,7 @@ function TaskDialog({
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>关闭</Button>
-        {canReview && task.status === "review" && (
+        {canReview && task.status === "review" && !pendingReview && (
           <>
             <Button
               color="error"
@@ -1022,11 +1043,12 @@ function App() {
               )}
             </>
           )}
-          {task && !offline && !denied && (
+          {task && !offline && !denied && boardWrites?.api === api && (
             <TaskDialog
-              key={task.id}
+              key={JSON.stringify([...boardWrites.scope, project, task.id])}
               api={api}
               project={project}
+              scope={boardWrites.scope}
               task={task}
               plan={view.plans.find((entry) => entry.change === task.change)}
               timeline={taskEvents}
@@ -1036,7 +1058,7 @@ function App() {
               tasks={view.tasks}
               onSelect={setSelected}
               onClose={() => setSelected("")}
-              onReview={() => { setSelected(""); refresh(); }}
+              onReview={() => { setSelected((current) => current === task.id ? "" : current); refresh(); }}
             />
           )}
           <Dialog

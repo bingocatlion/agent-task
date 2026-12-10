@@ -11412,3 +11412,15 @@ Hub 二进制 SHA-256 为 `83b71d22b732370777f3ca04f6a9b8caf35ada1a18ceeead2701e
 同一提交的 Windows 托管运行 `48467626683` 以真实 NSIS 安装包复验空库 SQL 060、SQL 009→060 升级、九条旧账本和两条旧任务、原生 WebView 选中迁移项目、Owner 凭证、匿名拒绝、重启、损坏账本及夹具清理。安装包摘要为 `fc71069d50bd4d5f4ae1b9ec6e22f35c745ff6ab166d28e180ae5321a3e1a47a`。 [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/48467626683)
 
 新增跨系统的 `desktop-windows.py --verify-report`。复核实际下载回执，并用 16 个篡改样本验证源码、运行 ID、迁移字段、WebView 证据和摘要错误均被拒。临时文件验证了可选安装包字节校验。Windows 作业使用同一校验器在上传前比较当次实际安装包 SHA-256。托管证据清单 SHA-256 为 `56254438f8f74ad70bfdc75c660d04cb2847ba9a1507ae2ff270ea69e5e6975f`。团队跨主机容量继续按各数据库条目验收。
+
+### Windows 托管安装回执自动校验
+
+2026-12-10（北京时间）。提交 `fa372fa4dd47bd01ccd2b38df6ffd565a81d8f0f` 的 Windows 作业 `48469529843` 成功。运行日志确认，作业在安装验证通过后核对了同一构建的实际 NSIS 文件与回执，再上传 JSON。下载后的回执按精确提交和运行 ID 复核，确认 SQL 009→060、九条原账本、两条旧任务、原生 WebView、重启以及篡改账本拒绝。安装包 SHA-256 为 `f8bbd89861f1caab8814e82dfdf502f3a7be39caf96755ebab21424750199e25`，本地证据清单 SHA-256 为 `a18942ff7554096c552613bf4cdd51208b142f0c36f6d843deab31990c660863`。 [Windows 托管作业](https://github.com/bingocatlion/agent-task/actions/runs/48469529843)
+
+### 单项审核刷新后的原请求复验
+
+2026-12-10（北京时间）。旧版在 OpenSpec 任务的审批已提交、浏览器未收到应答时缺少重试入口。新版本发出请求前把原任务、提交版本、决议、意见及请求 ID 保存在按 Hub、审核人、项目和任务划分的会话记录里。任务移到已完成后仍可从详情重试。收到对应回执后清除记录。
+
+Ubuntu ECS 上 SQLite SQL 060 与 PostgreSQL 16.16 TLS 1.3 SQL 059 各运行两个 Hub。独立审核人的首次审批在真库提交后关闭浏览器应答。刷新标签页，以另一名审核人登录，任务详情没有原操作提示。原审核人重新登录并打开同一任务，恢复待核对操作。第一次手动重试收到 HTTP 200 `null`，仍可继续核对。第二次手动重试取得首次回执。三个请求的参数和服务器实际回执完全一致，项目中各只有一条 `review_approve` 事件及一项待回写任务。确认后再次刷新验证已清理记录。
+
+两库完整 Chromium 实时回归、TypeScript 检查和 Vite 构建通过。旧版复现及 SQLite、PostgreSQL 日志 SHA-256 依次为 `afd0eda1377df67fdb28d248c1424b4c92d69455cb0a8bcf0a3170fc8bdfd020`、`5765efb47966b6a7f52b300699bcc3b6b5e1345af3ea538fce081afe6afe0840`、`aa43e2ed3d519c184e6d5e30092ec8cc5b082e60b82b299045cfc143408ca6f9`。Hub 为 `83b71d22b732370777f3ca04f6a9b8caf35ada1a18ceeead2701eca2cb7531f3`，Web 入口脚本为 `39e1f769be0cca63006adf5f3fbd05d96532729788fd522cb9788457aad782c5`。

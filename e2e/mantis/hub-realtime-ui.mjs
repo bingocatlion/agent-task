@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
-import { verifyHubBoard, verifyReviewerQueue } from "./hub-board-ui.mjs";
+import { verifyHubBoard, verifyReviewerQueue, verifySingleReviewRecovery } from "./hub-board-ui.mjs";
 import { verifyMCPConnection } from "./hub-mcp-connection.mjs";
 
 const [binary, web, mode] = process.argv.slice(2);
@@ -370,6 +370,7 @@ try {
 
     await verifyMCPConnection(browser, read, write, api, token, page, binary);
     await verifyReviewerQueue(browser, read, write, api);
+    await verifySingleReviewRecovery(browser, read, write, api);
     await verifyHubBoard(browser, read, write, api, token, page);
     await verifyRulesOverview(browser, page, read, write);
     await verifyRuleManagement(browser, page, read, write);

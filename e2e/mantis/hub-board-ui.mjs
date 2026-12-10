@@ -329,3 +329,97 @@ export async function verifyReviewerQueue(browser, read, write, api) {
     await page.close();
   }
 }
+
+export async function verifySingleReviewRecovery(browser, read, write, api) {
+  const project = "demo";
+  const change = "single-review-recovery";
+  const title = "Single review recovery";
+  await api(write, "/openspec/import", "POST", {
+    project, change, entries: [{ key: "1.1", title, fingerprint: "a".repeat(64) }],
+  });
+  const [{ id }] = await api(write, `/projects/${project}/tasks?change=${change}`, "GET");
+  const worker = await api(write, "/agents", "POST", { project, name: "Review recovery worker", scope: "write" });
+  const reviewer = await api(write, "/reviewers", "POST", { project, name: "Single review owner" });
+  const peer = await api(write, "/reviewers", "POST", { project, name: "Single review peer" });
+  const claim = await api(write, "/tasks/claim", "POST", { project, task_id: id, request_id: "single-review-claim" }, worker.token);
+  await api(write, "/tasks/handoff", "POST", {
+    project, task_id: id, claim_token: claim.claim_token, to_status: "review", note: "Inspect the original evidence",
+    request_id: "single-review-handoff",
+  }, worker.token);
+  const { next_cursor: before } = await api(write, `/projects/${project}/events?after=0`, "GET");
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8_000);
+  const dialog = page.getByRole("dialog", { name: title });
+  const retry = dialog.getByRole("button", { name: "重试原审核", exact: true });
+  async function connect(token) {
+    await page.getByLabel("访问 Token").fill(token);
+    await page.getByRole("button", { name: "连接", exact: true }).click();
+  }
+  async function openTask() {
+    await page.getByRole("textbox", { name: "搜索任务" }).fill(title);
+    await page.getByRole("article", { name: title, exact: true }).getByRole("button", { name: title }).filter({ hasText: title }).click();
+    await expect(dialog).toBeVisible();
+  }
+  try {
+    await page.goto(read);
+    await connect(reviewer.token);
+    await openTask();
+    await dialog.getByLabel("审核意见").fill("Approve this exact revision");
+    const attempts = [];
+    const receipts = [];
+    let recordedBeforeWrite;
+    await page.route("**/api/hub/v1/tasks/review", async (route) => {
+      attempts.push(route.request().postDataJSON());
+      if (attempts.length === 1) {
+        recordedBeforeWrite = await page.evaluate(() => Object.keys(sessionStorage)
+          .filter((key) => key.startsWith("mantis.hub.task-review-write.v1:"))
+          .map((key) => JSON.parse(sessionStorage.getItem(key))));
+      }
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      receipts.push(await response.json());
+      if (attempts.length === 1) await route.abort("failed");
+      else if (attempts.length === 2) await route.fulfill({ status: 200, contentType: "application/json", body: "null" });
+      else await route.fulfill({ response });
+    });
+    await dialog.getByRole("button", { name: "审核通过", exact: true }).click();
+    await expect(retry).toBeEnabled();
+    assert.deepEqual(recordedBeforeWrite, [attempts[0]], "The decision must be recorded before the first HTTP write");
+    await expect.poll(async () => (await api(write, `/projects/${project}/tasks/${id}`, "GET")).status).toBe("done");
+    await expect(dialog.getByText("已完成", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "审核通过", exact: true })).toHaveCount(0);
+
+    await page.reload();
+    await connect(peer.token);
+    await openTask();
+    await expect(retry).toHaveCount(0);
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await connect(reviewer.token);
+    await openTask();
+    await expect(retry).toBeEnabled();
+    assert.equal(attempts.length, 1, "Reload or login must not replay an unconfirmed review automatically");
+    await retry.click();
+    await expect(dialog.getByText("审核应答与原请求不一致。", { exact: true })).toBeVisible();
+    await retry.click();
+    await expect(dialog).toHaveCount(0);
+    assert.equal(attempts.length, 3);
+    assert.match(attempts[0].review_request_id, /^review-[a-f0-9]{32}$/);
+    assert.equal(attempts[0].note, "Approve this exact revision");
+    for (let index = 1; index < attempts.length; index++) {
+      assert.deepEqual(attempts[index], attempts[0]);
+      assert.deepEqual(receipts[index], receipts[0]);
+    }
+    const { items: events } = await api(write, `/projects/${project}/events?after=${before}`, "GET");
+    assert.equal(events.filter((event) => event.kind === "review_approve" && event.task_id === id).length, 1);
+    const pending = await api(write, `/projects/${project}/changes/${change}/pending`, "GET");
+    assert.equal(pending.length, 1);
+    await page.reload();
+    await connect(reviewer.token);
+    await openTask();
+    await expect(retry).toHaveCount(0);
+    console.log("A single review recovered the original decision and one writeback entry after a committed response was lost, with reviewer isolation and reload recovery.");
+  } finally {
+    await page.close();
+  }
+}

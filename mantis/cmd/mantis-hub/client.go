@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"mantis.local/mantis/hub"
 	"mantis.local/mantis/hub/storage"
@@ -114,6 +115,14 @@ func (receipt *checkedReceipt[T]) UnmarshalJSON(raw []byte) error {
 	}
 	receipt.value = value
 	return nil
+}
+
+func checkedJSONReceipt[T any](matches func(T) bool) *checkedReceipt[json.RawMessage] {
+	// Keep the server's full JSON response, including fields added by a newer Hub.
+	return &checkedReceipt[json.RawMessage]{matches: func(raw json.RawMessage) bool {
+		var value T
+		return json.Unmarshal(raw, &value) == nil && matches(value)
+	}}
 }
 
 func cliRequestID(value, prefix string) string {
@@ -213,7 +222,7 @@ func command(ctx context.Context, name string, args []string) error {
 	callKeyed := func(method, path string, input any, requestFlag, requestID string) error {
 		return callReceipt(method, path, input, requestFlag, requestID, &result)
 	}
-	callAuthority := func(path string, input any, requestFlag, requestID string, receipt *checkedReceipt[json.RawMessage]) error {
+	callCheckedPost := func(path string, input any, requestFlag, requestID string, receipt *checkedReceipt[json.RawMessage]) error {
 		if err := callReceipt(http.MethodPost, path, input, requestFlag, requestID, receipt); err != nil {
 			return err
 		}
@@ -232,7 +241,7 @@ func command(ctx context.Context, name string, args []string) error {
 		if expectedScope == "" {
 			expectedScope = "write"
 		}
-		err = callAuthority("/agents", hub.AgentInput{Project: *project, Name: *agentName, Scope: *scope, RequestID: requestID},
+		err = callCheckedPost("/agents", hub.AgentInput{Project: *project, Name: *agentName, Scope: *scope, RequestID: requestID},
 			"agent-request-id", requestID, issuedAgentAcknowledgment("", *project, *agentName, expectedScope))
 	case "enrollment":
 		path := "/agents/enrollment"
@@ -240,10 +249,10 @@ func command(ctx context.Context, name string, args []string) error {
 			path += "/approval"
 		}
 		requestID := cliRequestID(*registrationRequest, name)
-		receipt := authorityAcknowledgment(func(got hub.EnrollCode) bool {
+		receipt := checkedJSONReceipt(func(got hub.EnrollCode) bool {
 			return hubSecretHasFormat(got.Code, "enroll_") && !got.Expires.IsZero()
 		})
-		err = callAuthority(path, hub.AgentInput{Project: *project, Scope: *scope, RequestID: requestID},
+		err = callCheckedPost(path, hub.AgentInput{Project: *project, Scope: *scope, RequestID: requestID},
 			"registration-request-id", requestID, receipt)
 	case "enroll":
 		if *code == "" {
@@ -254,20 +263,20 @@ func command(ctx context.Context, name string, args []string) error {
 			input.Proof = os.Getenv("MANTIS_REGISTRATION_PROOF")
 		}
 		c.token = ""
-		err = callAuthority("/agents/enroll", input, "registration-request-id", input.RequestID,
+		err = callCheckedPost("/agents/enroll", input, "registration-request-id", input.RequestID,
 			issuedAgentAcknowledgment("", "", input.Name, ""))
 	case "register":
 		if *code == "" {
 			*code = os.Getenv("MANTIS_ENROLL_CODE")
 		}
 		c.token = ""
-		receipt := authorityAcknowledgment(func(got hub.RegistrationReference) bool { return storage.ValidRuntimeIdentifier(got.ID) })
-		err = callAuthority("/agents/registrations", hub.BeginRegistrationInput{
+		receipt := checkedJSONReceipt(func(got hub.RegistrationReference) bool { return storage.ValidRuntimeIdentifier(got.ID) })
+		err = callCheckedPost("/agents/registrations", hub.BeginRegistrationInput{
 			EnrollInput: hub.EnrollInput{Code: *code, Name: *agentName}, Proof: os.Getenv("MANTIS_REGISTRATION_PROOF"), RequestID: *registrationRequest,
 		}, "registration-request-id", *registrationRequest, receipt)
 	case "registration-claim":
 		c.token = ""
-		err = callAuthority("/agents/registrations/claim", hub.ClaimRegistrationInput{
+		err = callCheckedPost("/agents/registrations/claim", hub.ClaimRegistrationInput{
 			RegistrationReference: hub.RegistrationReference{ID: *id}, Proof: os.Getenv("MANTIS_REGISTRATION_PROOF"), RequestID: *registrationRequest,
 		}, "registration-request-id", *registrationRequest, issuedAgentAcknowledgment(*id, "", "", ""))
 	case "registrations":
@@ -275,25 +284,25 @@ func command(ctx context.Context, name string, args []string) error {
 	case "registration-decide":
 		requestID := cliRequestID(*registrationRequest, name)
 		expectedState := map[string]string{"approve": "approved", "reject": "rejected"}[*verdict]
-		receipt := authorityAcknowledgment(func(got hub.AgentRegistration) bool {
+		receipt := checkedJSONReceipt(func(got hub.AgentRegistration) bool {
 			return expectedState != "" && got.ID == *id && got.Project == *project && got.State == expectedState && !got.Expires.IsZero()
 		})
-		err = callAuthority("/projects/"+p+"/registrations/"+url.PathEscape(*id)+"/decision",
+		err = callCheckedPost("/projects/"+p+"/registrations/"+url.PathEscape(*id)+"/decision",
 			hub.RegistrationDecision{Decision: *verdict, RequestID: requestID}, "registration-request-id", requestID, receipt)
 	case "rotate":
 		path := "/agents/" + url.PathEscape(*id)
 		requestID := cliRequestID(*credentialRequest, name)
 		if *graceSeconds == 0 && *lifetimeSeconds == 0 && *credentialRequest == "" {
-			err = callAuthority(path+"/rotate?request_id="+url.QueryEscape(requestID), nil, "credential-request-id", requestID,
+			err = callCheckedPost(path+"/rotate?request_id="+url.QueryEscape(requestID), nil, "credential-request-id", requestID,
 				issuedAgentAcknowledgment(*id, "", "", ""))
 			break
 		}
-		err = callAuthority(path+"/credentials/rotate",
+		err = callCheckedPost(path+"/credentials/rotate",
 			hub.RotateCredentialInput{GraceSeconds: *graceSeconds, LifetimeSeconds: *lifetimeSeconds, RequestID: requestID},
 			"credential-request-id", requestID, primaryCredentialAcknowledgment(*id, true))
 	case "credential-renew":
 		requestID := cliRequestID(*credentialRequest, name)
-		err = callAuthority("/agents/"+url.PathEscape(*id)+"/credentials/renew",
+		err = callCheckedPost("/agents/"+url.PathEscape(*id)+"/credentials/renew",
 			hub.RenewCredentialInput{LifetimeSeconds: *lifetimeSeconds, RequestID: requestID}, "credential-request-id", requestID,
 			primaryCredentialAcknowledgment(*id, false))
 	case "credential-issue":
@@ -310,7 +319,7 @@ func command(ctx context.Context, name string, args []string) error {
 				return errors.New("permissions file must contain one non-empty JSON permission array")
 			}
 		}
-		err = callAuthority("/agents/"+url.PathEscape(*id)+"/credentials", input, "credential-request-id", input.RequestID,
+		err = callCheckedPost("/agents/"+url.PathEscape(*id)+"/credentials", input, "credential-request-id", input.RequestID,
 			independentCredentialAcknowledgment(*id, input))
 	case "credential-list":
 		path := "/agents/" + url.PathEscape(*id) + "/credentials"
@@ -352,17 +361,31 @@ func command(ctx context.Context, name string, args []string) error {
 			if readErr != nil {
 				return readErr
 			}
-			input := hub.RuleInput{Slug: *id, Body: string(body), RequestID: requestID}
-			err = c.postWithReceipt(ctx, "/rules", input, &result)
+			literal := string(body)
+			if !utf8.Valid(body) {
+				// Preserve the JSON encoder's replacement of invalid UTF-8 bytes.
+				literal = string([]rune(literal))
+			}
+			input := hub.RuleInput{Slug: *id, Body: literal, RequestID: requestID}
+			receipt := checkedJSONReceipt(func(got hub.Rule) bool {
+				return got.Slug == input.Slug && got.Body == input.Body && got.Version > 0 && got.Author != "" && !got.Created.IsZero()
+			})
+			err = callCheckedPost("/rules", input, "rule-request-id", requestID, receipt)
 		} else {
 			input := hub.RuleBinding{Project: *project, Slug: *id, Priority: *priority, RequestID: requestID}
 			if *version != 0 {
 				input.Version = version
 			}
-			err = c.postWithReceipt(ctx, "/rules/bind", input, &result)
-		}
-		if err != nil {
-			return fmt.Errorf("%s (-rule-request-id %q): %w", name, requestID, err)
+			receipt := checkedJSONReceipt(func(got hub.RuleBinding) bool {
+				if got.Project != input.Project || got.Slug != input.Slug || got.Priority != input.Priority {
+					return false
+				}
+				if input.Version == nil {
+					return got.Version == nil
+				}
+				return got.Version != nil && *got.Version == *input.Version
+			})
+			err = callCheckedPost("/rules/bind", input, "rule-request-id", requestID, receipt)
 		}
 	case "rules-get":
 		err = c.call(ctx, http.MethodPost, "/rules/resolve", hub.RuleQuery{Project: *project, Target: *target, RepositoryID: *repository,

@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/repoidentity"
 )
 
@@ -55,14 +57,25 @@ func observeAndSyncBranches(ctx context.Context, client apiClient, ref hub.Repos
 	}
 	version := latest.Version
 	observation.RepositoryRef, observation.ExpectedVersion = ref, &version
+	ordered, _, err := storage.NormalizeBranchObservation(version, observation.DefaultBranch, observation.Branches)
+	if err != nil {
+		return latest, hub.PublicFault(err)
+	}
 	payload, err := json.Marshal(observation)
 	if err != nil {
 		return latest, err
 	}
 	digest := sha256.Sum256(payload)
 	observation.RequestID = "refs-" + hex.EncodeToString(digest[:])
-	err = client.postWithReceipt(ctx, "/repositories/branches/sync", observation, &latest)
-	return latest, err
+	receipt := checkedReceipt[hub.BranchInventory]{matches: func(got hub.BranchInventory) bool {
+		return got.RepositoryRef == ref && got.Version > 0 && got.Version-1 == version &&
+			got.DefaultBranch == observation.DefaultBranch && got.ObservedAt != nil && !got.ObservedAt.IsZero() &&
+			got.Branches != nil && slices.Equal(got.Branches, ordered)
+	}}
+	if err := client.postWithReceipt(ctx, "/repositories/branches/sync", observation, &receipt); err != nil {
+		return latest, err
+	}
+	return receipt.value, nil
 }
 
 func readBranchRefs(ctx context.Context, directory, remote string) (string, error) {

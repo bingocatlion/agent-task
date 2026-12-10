@@ -9,14 +9,6 @@ import (
 	"mantis.local/mantis/hub/storage"
 )
 
-func authorityAcknowledgment[T any](matches func(T) bool) *checkedReceipt[json.RawMessage] {
-	// Keep the server's full JSON response, including fields added by a newer Hub.
-	return &checkedReceipt[json.RawMessage]{matches: func(raw json.RawMessage) bool {
-		var value T
-		return json.Unmarshal(raw, &value) == nil && matches(value)
-	}}
-}
-
 func hubSecretHasFormat(secret, prefix string) bool {
 	suffix, matches := strings.CutPrefix(secret, prefix)
 	return matches && storage.ValidSHA256(suffix)
@@ -28,7 +20,7 @@ func validCredentialActor(actor hub.Actor) bool {
 }
 
 func issuedAgentAcknowledgment(id, project, name, scope string) *checkedReceipt[json.RawMessage] {
-	return authorityAcknowledgment(func(got hub.IssuedAgent) bool {
+	return checkedJSONReceipt(func(got hub.IssuedAgent) bool {
 		return validCredentialActor(got.Actor) && hubSecretHasFormat(got.Token, "mt_") && !got.Expires.IsZero() &&
 			(id == "" || got.ID == id) && (project == "" || got.Project == project) &&
 			(name == "" || got.Name == name) && (scope == "" || got.Scope == scope)
@@ -41,7 +33,7 @@ func validCredentialAcknowledgment(got hub.AgentCredentialStatus, id string) boo
 }
 
 func primaryCredentialAcknowledgment(id string, rotation bool) *checkedReceipt[json.RawMessage] {
-	return authorityAcknowledgment(func(got hub.AgentCredentialStatus) bool {
+	return checkedJSONReceipt(func(got hub.AgentCredentialStatus) bool {
 		if !validCredentialAcknowledgment(got, id) || got.Independent {
 			return false
 		}
@@ -57,7 +49,7 @@ func independentCredentialAcknowledgment(id string, input hub.IssueCredentialInp
 	if channel == "" {
 		channel = storage.CredentialChannelBoth
 	}
-	return authorityAcknowledgment(func(got hub.AgentCredentialStatus) bool {
+	return checkedJSONReceipt(func(got hub.AgentCredentialStatus) bool {
 		return validCredentialAcknowledgment(got, id) && got.Independent && hubSecretHasFormat(got.Token, "mt_") &&
 			got.Label == strings.TrimSpace(input.Label) && got.Channel == channel && (input.Project == "" || got.Project == input.Project)
 	})

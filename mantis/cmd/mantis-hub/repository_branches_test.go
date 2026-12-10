@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -52,7 +55,8 @@ func TestRepositoryBranchSync_UsesRemoteRefsAndRetainsInventoryOnFailure(t *test
 	git("-C", workspace, "config", "--local", "ssh.variant", "simple")
 	git("-C", workspace, "config", "--local", "core.sshCommand", shellQuoteFixture(transport))
 
-	store, err := hub.Open(filepath.Join(root, "hub.db"), hub.Options{})
+	database := filepath.Join(root, "hub.db")
+	store, err := hub.Open(database, hub.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,17 +84,68 @@ func TestRepositoryBranchSync_UsesRemoteRefsAndRetainsInventoryOnFailure(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
+	peer, err := hub.Open(database, hub.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+	peerHandler, err := hub.NewHandler(peer, ownerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var publications atomic.Int32
+	var committedRequest atomic.Value
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != hub.APIPrefix+"/repositories/branches/sync" || publications.Add(1) != 1 {
+		if r.URL.Path != hub.APIPrefix+"/repositories/branches/sync" {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		attempt := publications.Add(1)
+		if attempt == 3 || attempt == 4 {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if attempt == 4 {
+				if committedRequest.Load() != string(body) {
+					t.Error("branch inventory retry changed the original observation")
+				}
+				peerHandler.ServeHTTP(w, r)
+				return
+			}
+			committedRequest.Store(string(body))
+		}
+		if attempt == 2 {
+			peerHandler.ServeHTTP(w, r)
+			return
+		}
+		if attempt != 1 && attempt != 3 {
 			handler.ServeHTTP(w, r)
 			return
 		}
 		committed := httptest.NewRecorder()
 		handler.ServeHTTP(committed, r)
 		if committed.Code != http.StatusOK {
-			t.Errorf("first publication did not commit: %d %s", committed.Code, committed.Body.String())
+			t.Errorf("publication did not commit: %d %s", committed.Code, committed.Body.String())
 			w.WriteHeader(committed.Code)
+			return
+		}
+		if attempt == 3 {
+			var acknowledgment hub.BranchInventory
+			if err := json.Unmarshal(committed.Body.Bytes(), &acknowledgment); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			acknowledgment.DefaultBranch = "release/v1"
+			acknowledgment.Branches[0].Commit = trunk
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(acknowledgment); err != nil {
+				t.Error(err)
+			}
 			return
 		}
 		conn, _, err := http.NewResponseController(w).Hijack()
@@ -135,6 +190,9 @@ func TestRepositoryBranchSync_UsesRemoteRefsAndRetainsInventoryOnFailure(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
+	if publications.Load() != 4 {
+		t.Fatalf("expected an exact retry of the mismatched branch receipt, got %d total publications", publications.Load())
+	}
 	if published.Version != 2 || published.DefaultBranch != "trunk" || len(published.Branches) != 4 ||
 		published.Branches[1] != (hub.RepositoryBranch{Name: "local-only", Commit: payments}) {
 		t.Fatalf("newly pushed branch is missing from shared inventory: %+v", published)
@@ -152,6 +210,13 @@ func TestRepositoryBranchSync_UsesRemoteRefsAndRetainsInventoryOnFailure(t *test
 		next.Branches[0].Commit != trunk || next.Branches[2] != (hub.RepositoryBranch{Name: "release/current", Commit: payments}) {
 		t.Fatalf("changed remote refs not reflected atomically: %+v", next)
 	}
+	for _, branch := range next.Branches {
+		git("--git-dir="+bare, "update-ref", "-d", "refs/heads/"+branch.Name)
+	}
+	empty, err := sync("origin")
+	if err != nil || empty.Version != 4 || empty.DefaultBranch != "" || empty.Branches == nil || len(empty.Branches) != 0 {
+		t.Fatalf("complete empty inventory did not clear the original refs: %+v %v", empty, err)
+	}
 
 	if err := os.Remove(transport); err != nil {
 		t.Fatal(err)
@@ -160,8 +225,21 @@ func TestRepositoryBranchSync_UsesRemoteRefsAndRetainsInventoryOnFailure(t *test
 		t.Fatal("CLI accepted a failed Git advertisement")
 	}
 	unchanged, err := store.ListRepositoryBranches(ctx, owner, ref)
-	if err != nil || unchanged.Version != next.Version || len(unchanged.Branches) != len(next.Branches) {
+	if err != nil || unchanged.Version != empty.Version || len(unchanged.Branches) != len(empty.Branches) {
 		t.Fatalf("failed Git read modified branch inventory: %+v %v", unchanged, err)
+	}
+	page, err := peer.Events(ctx, owner, ref.Project, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, event := range page.Items {
+		if event.Kind == "repository_branches_observed" {
+			count++
+		}
+	}
+	if count != 4 {
+		t.Fatalf("expected one project event per committed observation, got %d", count)
 	}
 }
 

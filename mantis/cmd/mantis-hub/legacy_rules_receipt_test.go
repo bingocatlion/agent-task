@@ -18,6 +18,12 @@ import (
 )
 
 func TestLegacyRuleCLI_ReplaysCommittedPublicationAndBinding(t *testing.T) {
+	t.Run("disconnected response", func(t *testing.T) { testLegacyRuleCLIReplay(t, false) })
+	t.Run("invalid acknowledgement", func(t *testing.T) { testLegacyRuleCLIReplay(t, true) })
+}
+
+func testLegacyRuleCLIReplay(t *testing.T, invalidAcknowledgment bool) {
+	t.Helper()
 	ctx := t.Context()
 	database := filepath.Join(t.TempDir(), "hub.sqlite")
 	writer, err := hub.Open(database, hub.Options{})
@@ -46,6 +52,10 @@ func TestLegacyRuleCLI_ReplaysCommittedPublicationAndBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	peerHandler, err := hub.NewHandler(peer, token)
+	if err != nil {
+		t.Fatal(err)
+	}
 	type attempt struct {
 		input, result string
 	}
@@ -62,8 +72,12 @@ func TestLegacyRuleCLI_ReplaysCommittedPublicationAndBinding(t *testing.T) {
 		}
 		r.Body = io.NopCloser(bytes.NewReader(input))
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, r)
 		prior := attempts[r.URL.Path]
+		if len(prior) == 0 {
+			handler.ServeHTTP(rec, r)
+		} else {
+			peerHandler.ServeHTTP(rec, r)
+		}
 		attempts[r.URL.Path] = append(prior, attempt{string(input), rec.Body.String()})
 		if len(prior) != 0 || rec.Code != http.StatusOK {
 			w.Header().Set("Content-Type", "application/json")
@@ -82,6 +96,24 @@ func TestLegacyRuleCLI_ReplaysCommittedPublicationAndBinding(t *testing.T) {
 		}
 		if err != nil {
 			t.Error(err)
+		}
+		if invalidAcknowledgment {
+			var acknowledgment map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &acknowledgment); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if r.URL.Path == hub.APIPrefix+"/rules" {
+				acknowledgment["body"] = "Another rule body"
+			} else {
+				acknowledgment["version"] = 2
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(acknowledgment); err != nil {
+				t.Error(err)
+			}
+			return
 		}
 		conn, _, err := http.NewResponseController(w).Hijack()
 		if err != nil {
@@ -132,5 +164,25 @@ func TestLegacyRuleCLI_ReplaysCommittedPublicationAndBinding(t *testing.T) {
 	effective, err := peer.Rules(ctx, owner, hub.RuleQuery{Project: "demo", Target: "codex"})
 	if err != nil || len(effective.Rules) != 1 || effective.Rules[0].Version != 2 {
 		t.Fatalf("receipt replays changed the effective rule: %+v (%v)", effective.Rules, err)
+	}
+	if err := run(ctx, []string{"rules-bind", "-url", server.URL, "-project", "demo", "-id", "review", "-priority", "5"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.PublishRule(ctx, owner, hub.RuleInput{Slug: "review", Body: "Follow this new rule"}); err != nil {
+		t.Fatal(err)
+	}
+	effective, err = peer.Rules(ctx, owner, hub.RuleQuery{Project: "demo", Target: "codex"})
+	if err != nil || len(effective.Rules) != 1 || effective.Rules[0].Version != 3 {
+		t.Fatalf("unpinned binding did not follow the next revision: %+v (%v)", effective.Rules, err)
+	}
+	if err := os.WriteFile(file, []byte{'r', 0xff, 0xfe}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(ctx, []string{"rules-publish", "-url", server.URL, "-id", "review", "-file", file}); err != nil {
+		t.Fatalf("the CLI did not accept the same UTF-8 replacement as JSON encoding: %v", err)
+	}
+	effective, err = peer.Rules(ctx, owner, hub.RuleQuery{Project: "demo", Target: "codex"})
+	if err != nil || len(effective.Rules) != 1 || effective.Rules[0].Body != "r\ufffd\ufffd" {
+		t.Fatalf("the rule body differed from the JSON wire representation: %v", err)
 	}
 }

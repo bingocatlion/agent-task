@@ -207,7 +207,9 @@ async function verifyScyllaQuorum(gateDir) {
   const taskPath = `/projects/${project}/tasks`;
   const advance = async (completed, observed, expected) => {
     await writeFile(join(gateDir, completed), '', { flag: 'wx' });
-    const deadline = performance.now() + 45_000;
+    // Leave time for the host to stop or restart containers and observe gossip
+    // convergence. The HTTP request deadline below is measured separately.
+    const deadline = performance.now() + 120_000;
     while (performance.now() < deadline) {
       try {
         const raw = await readFile(join(gateDir, observed), 'utf8');
@@ -219,7 +221,7 @@ async function verifyScyllaQuorum(gateDir) {
       }
       await delay(100);
     }
-    throw new Error('ScyllaDB quorum fault phase did not become ready');
+    throw new Error(`ScyllaDB quorum fault phase ${observed} did not become ready`);
   };
 
   await advance('baseline-committed', 'two-members', 2);

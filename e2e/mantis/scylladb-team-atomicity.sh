@@ -286,9 +286,14 @@ if [[ "$mode" == --quorum-recovery ]]; then
   }
 
   publish_member_count() {
-    local marker=$1 expected=$2 attempt member_status observed
-    for ((attempt = 0; attempt < 35; attempt++)); do
-      if member_status=$(docker exec "${containers[0]}" nodetool status 2>/dev/null); then
+    local marker=$1 expected=$2 member_status observed=unavailable last_status=
+    # A stopped process may take longer to disappear from gossip on a busy CI host.
+    # Keep waiting for the actual ring state, with a deadline for every probe.
+    local deadline=$((SECONDS + 90))
+    while ((SECONDS < deadline)); do
+      if ! kill -0 "$quorum_pid" 2>/dev/null; then break; fi
+      if member_status=$(docker exec "${containers[0]}" timeout 5s nodetool status 2>/dev/null); then
+        last_status=$member_status
         observed=$(awk '$1 == "UN" {up++} $1 == "DN" {down++} END {printf "%d/%d", up+0, down+0}' <<< "$member_status")
         if [[ "$observed" == "$expected/$((3 - expected))" ]]; then
           printf '%s\n' "$expected" > "$work/quorum/.member-count"
@@ -298,7 +303,8 @@ if [[ "$mode" == --quorum-recovery ]]; then
       fi
       sleep 1
     done
-    printf 'ScyllaDB did not report %s active members\n' "$expected" >&2
+    printf 'ScyllaDB %s expected %s/%s up/down; last observed %s\n%s\n' \
+      "$marker" "$expected" "$((3 - expected))" "$observed" "$last_status" >&2
     return 1
   }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agentflow/internal/domain"
@@ -327,6 +328,10 @@ func TestEvolutionP0CanaryGoalGate(t *testing.T) {
 }
 
 func TestEvolutionP0BudgetPrecheckSleepAndWake(t *testing.T) {
+	synctest.Test(t, testEvolutionP0BudgetPrecheckSleepAndWake)
+}
+
+func testEvolutionP0BudgetPrecheckSleepAndWake(t *testing.T) {
 	env := newEvoTestEnv(t)
 	now := time.Now().UTC()
 
@@ -340,13 +345,13 @@ func TestEvolutionP0BudgetPrecheckSleepAndWake(t *testing.T) {
 		t.Fatalf("unexpected saved budget: %+v", savedBudget)
 	}
 
-	// Seed a replay run today consuming 120k tokens -> exceeds 100k daily limit!
+	// synctest starts at midnight UTC. Put the replay in the current budget day.
 	replayRun := domain.Run{
 		ID: "ev-replay-spend", WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "succeeded",
 		ExecutionContext: domain.TelemetryContext{ProjectID: "evo-p", Purpose: domain.RunPurposeEvolutionReplay},
 		Usage:            domain.TokenUsage{TotalTokens: 120000},
 		Nodes:            map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded"}},
-		CreatedAt:        now.Add(-5 * time.Minute), UpdatedAt: now.Add(-4 * time.Minute),
+		CreatedAt:        now, UpdatedAt: now,
 	}
 	if err := env.store.PutRun(replayRun); err != nil {
 		t.Fatal(err)

@@ -52,6 +52,7 @@ func TestPostgresSchema_ConcurrentMigrationAndPreparedStageRecovery(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = b.Close() })
+	allScripts := a.scripts
 	// Exercise interruption and recovery on the released two-version schema.
 	a.scripts, b.scripts = a.scripts[:readyIndexVersion], b.scripts[:readyIndexVersion]
 	before, err := a.Audit(ctx)
@@ -136,17 +137,101 @@ func TestPostgresSchema_ConcurrentMigrationAndPreparedStageRecovery(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = writer.Close(context.Background()) })
+	cancelConcurrentIndexBuild(t, ctx, a, observe, writer, "tasks", tasksReadyIndex)
+	if state, err := tasksReadyIndex.inspect(ctx, observe); err != nil || !state.exists || state.valid {
+		t.Fatalf("cancelled operation did not leave the expected invalid index: %+v, %v", state, err)
+	}
+	if state, err := b.Migrate(ctx); err != nil || state.Version != readyIndexVersion || len(state.Pending) != 0 {
+		t.Fatalf("could not repair the cancelled external DDL: %+v, %v", state, err)
+	}
+
+	t.Run("task note index upgrades the previous schema and repairs an interrupted build", func(t *testing.T) {
+		a.scripts = allScripts[:expiryBatchVersion]
+		previous, err := a.Migrate(ctx)
+		if err != nil || previous.Version != expiryBatchVersion {
+			t.Fatalf("prepare previous schema: %+v (%v)", previous, err)
+		}
+		if _, err := observe.Exec(ctx, `
+			INSERT INTO mantis.tenants(id) VALUES('notes');
+			INSERT INTO mantis.projects(tenant_id,id,deps_unblock_on,event_cursor)
+				VALUES('notes','project','done',3);
+			INSERT INTO mantis.tasks(tenant_id,project_id,id,change_key,spec_key,title,fingerprint,source,position,status)
+				VALUES ('notes','project','target','fixture','1','Target','target','manual',1,'todo'),
+				       ('notes','project','other','fixture','2','Other','other','manual',2,'todo');
+			INSERT INTO mantis.project_events(tenant_id,project_id,cursor,task_id,actor,kind) VALUES
+				('notes','project',1,'target','owner','task_note_added'),
+				('notes','project',2,'other','owner','task_note_added');
+			INSERT INTO mantis.task_notes(tenant_id,project_id,event_cursor,task_id,author,kind,body,created_at) VALUES
+				('notes','project',1,'target','owner','handoff','Keep the original note',clock_timestamp()),
+				('notes','project',2,'other','owner','handoff','Unrelated note',clock_timestamp());
+			INSERT INTO mantis.imported_task_notes(tenant_id,project_id,note_id,task_id,author,kind,body,created_at)
+				VALUES('notes','project',3,'target','owner','decision','Keep the imported note',clock_timestamp())`); err != nil {
+			t.Fatal(err)
+		}
+		verifyNoteOrder := func() {
+			t.Helper()
+			err := pgx.BeginFunc(ctx, observe, func(tx pgx.Tx) error {
+				in := storage.TaskAccess{ProjectKey: storage.ProjectKey{Tenant: "notes", Project: "project"}, TaskID: "target"}
+				notes, err := runtimeTaskNotes(ctx, tx, in, 2)
+				if err == nil && (len(notes) != 2 || notes[0].Body != "Keep the original note" || notes[1].Body != "Keep the imported note") {
+					t.Errorf("unexpected task note order: %+v", notes)
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		verifyNoteOrder()
+		a.scripts, b.scripts = allScripts, allScripts
+		cancelConcurrentIndexBuild(t, ctx, a, observe, writer, "task_notes", taskNotesCursorIndex)
+		pending, err := b.Audit(ctx)
+		if err != nil || pending.Version != expiryBatchVersion || len(pending.Pending) != 1 ||
+			pending.Pending[0].Version != taskNoteCursorIndexVersion || pending.Pending[0].Origin != "out-of-transaction" {
+			t.Fatalf("interrupted note index should remain pending: %+v (%v)", pending, err)
+		}
+		installed, err := b.Migrate(ctx)
+		if err != nil || installed.Version != taskNoteCursorIndexVersion || len(installed.Recorded) != 1 ||
+			len(installed.Pending) != 0 || !slices.Equal(installed.History[:expiryBatchVersion], previous.History) {
+			t.Fatalf("the notes index did not converge or changed the migration ledger: %+v (%v)", installed, err)
+		}
+		verifyNoteOrder()
+		if _, err := observe.Exec(ctx, `DROP INDEX mantis.task_notes_task_cursor;
+			CREATE INDEX task_notes_task_cursor ON mantis.task_notes(tenant_id,project_id,event_cursor)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.Audit(ctx); err == nil || !strings.Contains(err.Error(), "mantis.task_notes_task_cursor has an unexpected definition") {
+			t.Fatalf("startup audit accepted a wrong notes index definition: %v", err)
+		}
+		if _, err := observe.Exec(ctx, `DROP INDEX mantis.task_notes_task_cursor;
+			CREATE INDEX task_notes_task_cursor ON mantis.task_notes(tenant_id,project_id,task_id,event_cursor)`); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	if _, err := observe.Exec(ctx, `UPDATE mantis.schema_migrations SET sha256=repeat('0',64) WHERE version=2`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Audit(ctx); err == nil || !strings.Contains(err.Error(), "checksum") {
+		t.Fatalf("modified PostgreSQL migration checksum was accepted: %v", err)
+	}
+}
+
+func cancelConcurrentIndexBuild(t *testing.T, ctx context.Context, schema *Schema, observe, writer *pgx.Conn,
+	table string, index migrationIndex,
+) {
+	t.Helper()
 	tx, err := writer.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if _, err := tx.Exec(ctx, "LOCK TABLE mantis.tasks IN ROW EXCLUSIVE MODE"); err != nil {
+	if _, err := tx.Exec(ctx, "LOCK TABLE "+pgx.Identifier{"mantis", table}.Sanitize()+" IN ROW EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
 	interrupted := make(chan error, 1)
 	go func() {
-		_, migrateErr := a.Migrate(ctx)
+		_, migrateErr := schema.Migrate(ctx)
 		interrupted <- migrateErr
 	}()
 	poll := time.NewTicker(25 * time.Millisecond)
@@ -154,9 +239,9 @@ func TestPostgresSchema_ConcurrentMigrationAndPreparedStageRecovery(t *testing.T
 	var builder int
 	for builder == 0 {
 		err := observe.QueryRow(ctx, `SELECT COALESCE((SELECT pid FROM pg_catalog.pg_stat_activity
-			WHERE datname=current_database() AND state='active' AND query LIKE 'CREATE INDEX CONCURRENTLY tasks_ready_order%'
-			AND EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indexrelid=to_regclass('mantis.tasks_ready_order') AND NOT i.indisvalid)
-			LIMIT 1),0)`).Scan(&builder)
+			WHERE datname=current_database() AND state='active' AND query LIKE $1
+			AND EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indexrelid=to_regclass($2) AND NOT i.indisvalid)
+			LIMIT 1),0)`, "%CREATE INDEX CONCURRENTLY "+index.name+"%", "mantis."+index.name).Scan(&builder)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -185,17 +270,5 @@ func TestPostgresSchema_ConcurrentMigrationAndPreparedStageRecovery(t *testing.T
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
-	}
-	if state, err := inspectReadyIndex(ctx, observe); err != nil || !state.exists || state.valid {
-		t.Fatalf("cancelled operation did not leave the expected invalid index: %+v, %v", state, err)
-	}
-	if state, err := b.Migrate(ctx); err != nil || state.Version != readyIndexVersion || len(state.Pending) != 0 {
-		t.Fatalf("could not repair the cancelled external DDL: %+v, %v", state, err)
-	}
-	if _, err := observe.Exec(ctx, `UPDATE mantis.schema_migrations SET sha256=repeat('0',64) WHERE version=2`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.Audit(ctx); err == nil || !strings.Contains(err.Error(), "checksum") {
-		t.Fatalf("modified PostgreSQL migration checksum was accepted: %v", err)
 	}
 }

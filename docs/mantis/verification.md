@@ -1287,6 +1287,8 @@ bash e2e/mantis/postgres-schema.sh
 
 [OpenSpec PostgreSQL 迁移验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-初始化与启动审计)
 
+SQL 059 由迁移账号通过 `mantis-hub init -driver postgres` 构建任务备注索引。升级先登记 `prepared`，索引就绪后记录为 `applied`。中断后重复执行初始化，修复遗留的无效索引。启动审计核对索引归属、列顺序和定义。原生与迁入的备注保留原有游标顺序。 [并发索引规范](https://www.postgresql.org/docs/16/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY) · [SQL 059 验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-交接检查点与任务备注索引)
+
 ## PostgreSQL Docker 网桥容量模拟
 
 在可运行 Docker 的 Linux 主机上运行。需要现有 PostgreSQL 16 验收工具、带 Chromium 的 Playwright、已构建的 Hub Web 资源，以及本机已有的 `node:22-bookworm-slim` 镜像。若以 root 运行，脚本用 `postgres` 系统用户启动临时数据库。

@@ -83,7 +83,8 @@ const (
 	runnerTerminalEvidenceVersion     = 56
 	runnerProgressObservationVersion  = 57
 	expiryBatchVersion                = 58
-	latestSchemaVersion               = expiryBatchVersion
+	taskNoteCursorIndexVersion        = 59
+	latestSchemaVersion               = taskNoteCursorIndexVersion
 )
 
 type Options struct {
@@ -231,8 +232,8 @@ func (s *Schema) Migrate(ctx context.Context) (storage.MigrationStatus, error) {
 	}
 	batch := randomMigrationID("migration")
 	for version := before.Version + 1; version <= before.TargetVersion; version++ {
-		if version == readyIndexVersion {
-			err = s.buildReadyIndex(ctx, conn, batch)
+		if index, ok := concurrentMigrationIndex(version); ok {
+			err = s.buildConcurrentIndex(ctx, conn, version, index, batch)
 		} else {
 			err = s.applyTransactionalMigration(ctx, conn, version, batch)
 		}
@@ -427,35 +428,35 @@ func (s *Schema) applyTransactionalMigration(ctx context.Context, conn *pgx.Conn
 	})
 }
 
-func (s *Schema) buildReadyIndex(ctx context.Context, conn *pgx.Conn, batch string) error {
-	script := s.scripts[readyIndexVersion-1]
+func (s *Schema) buildConcurrentIndex(ctx context.Context, conn *pgx.Conn, version int, index migrationIndex, batch string) error {
+	script := s.scripts[version-1]
 	if _, err := conn.Exec(ctx, `INSERT INTO mantis.schema_migrations
 		(version,filename,sha256,origin,state,prepared_by,prepared_batch)
 		VALUES($1,$2,$3,'out-of-transaction','prepared',$4,$5) ON CONFLICT(version) DO NOTHING`,
-		readyIndexVersion, script.Filename, script.SHA256, s.instanceID, batch); err != nil {
+		version, script.Filename, script.SHA256, s.instanceID, batch); err != nil {
 		return err
 	}
-	index, err := inspectReadyIndex(ctx, conn)
+	state, err := index.inspect(ctx, conn)
 	if err != nil {
 		return err
 	}
-	if index.exists && !index.valid {
-		if _, err := conn.Exec(ctx, "DROP INDEX CONCURRENTLY mantis.tasks_ready_order"); err != nil {
+	if state.exists && !state.valid {
+		if _, err := conn.Exec(ctx, "DROP INDEX CONCURRENTLY "+pgx.Identifier{"mantis", index.name}.Sanitize()); err != nil {
 			return err
 		}
 	}
-	if !index.valid {
+	if !state.valid {
 		if _, err := conn.Exec(ctx, script.SQL); err != nil {
 			return fmt.Errorf("apply PostgreSQL migration %s: %w", script.Filename, err)
 		}
 	}
 	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		if err := requireReadyIndex(ctx, tx); err != nil {
+		if err := index.require(ctx, tx); err != nil {
 			return err
 		}
 		result, err := tx.Exec(ctx, `UPDATE mantis.schema_migrations SET state='applied',
 			applied_by=$2,applied_at=clock_timestamp(),applied_batch=$3
-			WHERE version=$1 AND state='prepared'`, readyIndexVersion, s.instanceID, batch)
+			WHERE version=$1 AND state='prepared'`, version, s.instanceID, batch)
 		if err == nil && result.RowsAffected() != 1 {
 			return errors.New("PostgreSQL migration stage changed before confirmation")
 		}

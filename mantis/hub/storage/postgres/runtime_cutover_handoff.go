@@ -75,8 +75,9 @@ const applyHandoffSQL = handoffAuthoritySQL + `, updated AS (
 	), checkpoint AS (
 		SELECT author_id,payload,saved_at FROM saved
 		UNION ALL
-		SELECT c.author_id,c.payload,c.saved_at FROM mantis.task_checkpoints c JOIN updated ON c.task_id=updated.id
-		WHERE c.tenant_id=$1 AND c.project_id=$2 AND $11::jsonb IS NULL
+		SELECT c.author_id,c.payload,c.saved_at FROM mantis.task_checkpoints c
+		WHERE (c.tenant_id,c.project_id,c.task_id)=($1,$2,$3) AND $11::jsonb IS NULL
+			AND EXISTS(SELECT 1 FROM updated)
 	), recorded AS (
 		INSERT INTO mantis.command_receipts(tenant_id,project_id,principal_id,kind,request_id,fingerprint,body)
 		SELECT $1,$2,$4,'task-handoff',$8,$9,

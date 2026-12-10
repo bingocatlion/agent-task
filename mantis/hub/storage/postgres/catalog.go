@@ -39,7 +39,7 @@ func (s *Schema) inspect(ctx context.Context, db catalog) (storage.MigrationStat
 		}
 	}
 	if status.Version >= readyIndexVersion {
-		if err := requireReadyIndex(ctx, db); err != nil {
+		if err := tasksReadyIndex.require(ctx, db); err != nil {
 			return status, err
 		}
 	}
@@ -257,6 +257,11 @@ func (s *Schema) inspect(ctx context.Context, db catalog) (storage.MigrationStat
 	}
 	if status.Version >= expiryBatchVersion {
 		if err := checkExpiryBatchCatalog(ctx, db); err != nil {
+			return status, err
+		}
+	}
+	if status.Version >= taskNoteCursorIndexVersion {
+		if err := taskNotesCursorIndex.require(ctx, db); err != nil {
 			return status, err
 		}
 	}
@@ -669,13 +674,13 @@ func (s *Schema) readLedger(ctx context.Context, db catalog, status *storage.Mig
 			return fmt.Errorf("PostgreSQL migration checksum or filename mismatch at version %d", item.Version)
 		}
 		item.RecordedAt = at.UTC().Format(time.RFC3339Nano)
-		if item.Version == readyIndexVersion && item.Origin == "out-of-transaction" && item.State == "prepared" {
-			status.Pending = append(status.Pending, item)
-			continue
-		}
 		expected := "transactional"
-		if item.Version == readyIndexVersion {
+		if _, ok := concurrentMigrationIndex(item.Version); ok {
 			expected = "out-of-transaction"
+			if item.Origin == expected && item.State == "prepared" {
+				status.Pending = append(status.Pending, item)
+				continue
+			}
 		}
 		if item.State != "applied" || item.Origin != expected {
 			return fmt.Errorf("invalid PostgreSQL migration stage at version %d", item.Version)
@@ -754,36 +759,61 @@ func checkReviewRelations(ctx context.Context, db catalog) error {
 	return err
 }
 
-type readyIndex struct {
+type indexState struct {
 	exists bool
 	valid  bool
 }
 
-func inspectReadyIndex(ctx context.Context, db catalog) (readyIndex, error) {
+type migrationIndex struct {
+	name       string
+	definition string
+}
+
+var tasksReadyIndex = migrationIndex{
+	name:       "tasks_ready_order",
+	definition: "CREATE INDEX tasks_ready_order ON mantis.tasks USING btree (tenant_id, project_id, priority DESC, \"position\", id) WHERE ((status = 'todo'::text) AND (NOT human_only))",
+}
+
+var taskNotesCursorIndex = migrationIndex{
+	name:       "task_notes_task_cursor",
+	definition: "CREATE INDEX task_notes_task_cursor ON mantis.task_notes USING btree (tenant_id, project_id, task_id, event_cursor)",
+}
+
+func concurrentMigrationIndex(version int) (migrationIndex, bool) {
+	switch version {
+	case readyIndexVersion:
+		return tasksReadyIndex, true
+	case taskNoteCursorIndexVersion:
+		return taskNotesCursorIndex, true
+	default:
+		return migrationIndex{}, false
+	}
+}
+
+func (i migrationIndex) inspect(ctx context.Context, db catalog) (indexState, error) {
 	var valid bool
 	var definition string
 	err := db.QueryRow(ctx, `SELECT i.indisvalid AND i.indisready, pg_get_indexdef(i.indexrelid)
-		FROM pg_catalog.pg_index i WHERE i.indexrelid=to_regclass('mantis.tasks_ready_order')`).Scan(&valid, &definition)
+		FROM pg_catalog.pg_index i WHERE i.indexrelid=to_regclass($1)`, "mantis."+i.name).Scan(&valid, &definition)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return readyIndex{}, nil
+		return indexState{}, nil
 	}
 	if err != nil {
-		return readyIndex{}, err
+		return indexState{}, err
 	}
-	const expected = "CREATE INDEX tasks_ready_order ON mantis.tasks USING btree (tenant_id, project_id, priority DESC, \"position\", id) WHERE ((status = 'todo'::text) AND (NOT human_only))"
-	if definition != expected {
-		return readyIndex{}, errors.New("PostgreSQL index mantis.tasks_ready_order has an unexpected definition")
+	if definition != i.definition {
+		return indexState{}, fmt.Errorf("PostgreSQL index mantis.%s has an unexpected definition", i.name)
 	}
-	return readyIndex{exists: true, valid: valid}, nil
+	return indexState{exists: true, valid: valid}, nil
 }
 
-func requireReadyIndex(ctx context.Context, db catalog) error {
-	index, err := inspectReadyIndex(ctx, db)
+func (i migrationIndex) require(ctx context.Context, db catalog) error {
+	state, err := i.inspect(ctx, db)
 	if err != nil {
 		return err
 	}
-	if !index.valid {
-		return errors.New("PostgreSQL index mantis.tasks_ready_order is missing or invalid")
+	if !state.valid {
+		return fmt.Errorf("PostgreSQL index mantis.%s is missing or invalid", i.name)
 	}
 	return nil
 }

@@ -38,8 +38,9 @@ type loopForgeNode struct {
 
 // startLoopForgeRun creates the exact keyed run and confirms an ambiguous response by lookup.
 func startLoopForgeRun(ctx context.Context, c apiClient, in hub.DispatchInput, task hub.Dispatch) (run loopForgeRun, fromLookup bool, err error) {
-	if !task.KeyedCreation() || task.Target == nil || task.Target.RunnerID == "" ||
-		task.Target.BaseURL != c.base || task.Target.PlatformProject != in.PlatformProject || task.Target.WorkflowID != in.WorkflowID {
+	target := task.Target
+	if !task.KeyedCreation() || target == nil || target.RunnerID == "" ||
+		target.BaseURL != c.base || target.PlatformProject != in.PlatformProject || target.WorkflowID != in.WorkflowID {
 		return loopForgeRun{}, false, errors.New("Hub returned no matching Runner binding for this dispatch")
 	}
 	payload := struct {
@@ -49,25 +50,36 @@ func startLoopForgeRun(ctx context.Context, c apiClient, in hub.DispatchInput, t
 		RunnerID    string `json:"runnerId"`
 		DispatchKey string `json:"dispatchKey"`
 	}{
-		WorkflowID: task.Target.WorkflowID, ProjectID: task.Target.PlatformProject,
-		Input: task.Input, RunnerID: task.Target.RunnerID, DispatchKey: task.Key,
+		WorkflowID: target.WorkflowID, ProjectID: target.PlatformProject,
+		Input: task.Input, RunnerID: target.RunnerID, DispatchKey: task.Key,
 	}
-	if err := callLoopForge(ctx, c, http.MethodPost, loopForgeRuns+"/dispatch", payload, http.StatusCreated, &run); err != nil {
-		var response *loopForgeHTTPError
-		if ctx.Err() != nil || (errors.As(err, &response) && response.status/100 != 5) {
-			return loopForgeRun{}, false, err
+	err = callLoopForge(ctx, c, http.MethodPost, loopForgeRuns+"/dispatch", payload, http.StatusCreated, &run)
+	var receiptID string
+	if err == nil {
+		if run.matchesDispatch(task) {
+			return run, false, nil
 		}
-		// The platform may have committed the run before the response was lost.
-		confirmed, lookupErr := getLoopForgeRunByDispatch(ctx, c, task)
-		if lookupErr != nil {
-			return loopForgeRun{}, false, errors.Join(err, lookupErr)
+		if (run.WorkflowID != "" && run.WorkflowID != target.WorkflowID) ||
+			(run.ExecutionContext.ProjectID != "" && run.ExecutionContext.ProjectID != target.PlatformProject) ||
+			(run.ExecutionContext.RunnerID != "" && run.ExecutionContext.RunnerID != target.RunnerID) {
+			return loopForgeRun{}, false, errors.New("LoopForge returned a run outside the dispatch binding")
 		}
-		return confirmed, true, nil
+		receiptID = run.ID
+		err = errors.New("LoopForge returned an incomplete dispatch receipt")
 	}
-	if !run.matchesDispatch(task) {
-		return loopForgeRun{}, false, errors.New("LoopForge returned a run outside the dispatch binding")
+	var response *loopForgeHTTPError
+	if ctx.Err() != nil || (errors.As(err, &response) && response.status/100 != 5 && response.status != http.StatusRequestTimeout) {
+		return loopForgeRun{}, false, err
 	}
-	return run, false, nil
+	// The platform may have committed before the response was lost or replaced.
+	confirmed, lookupErr := getLoopForgeRunByDispatch(ctx, c, task)
+	if lookupErr != nil {
+		return loopForgeRun{}, false, errors.Join(err, lookupErr)
+	}
+	if receiptID != "" && confirmed.ID != receiptID {
+		return loopForgeRun{}, false, errors.New("LoopForge dispatch lookup returned a different run ID than the receipt")
+	}
+	return confirmed, true, nil
 }
 
 var (

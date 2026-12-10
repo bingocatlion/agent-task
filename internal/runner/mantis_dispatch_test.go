@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -40,11 +41,16 @@ func TestMantisPostgresDispatchRecoversRunnerAfterLostReceipt(t *testing.T) {
 }
 
 func TestMantisHubDispatchRecoversRunnerInSameRequestAfterGatewayError(t *testing.T) {
-	testMantisHubDispatchThroughRunner(t, "gateway-receipt")
+	for _, scenario := range []string{"gateway-receipt", "timeout-receipt", "empty-receipt"} {
+		t.Run(scenario, func(t *testing.T) { testMantisHubDispatchThroughRunner(t, scenario) })
+	}
 }
 
 func TestMantisPostgresDispatchRecoversRunnerInSameRequestAfterGatewayError(t *testing.T) {
-	testMantisHubDispatch(t, "gateway-receipt", postgresRunnerFixture(t))
+	dsn := postgresRunnerFixture(t)
+	for _, scenario := range []string{"gateway-receipt", "timeout-receipt", "empty-receipt"} {
+		t.Run(scenario, func(t *testing.T) { testMantisHubDispatch(t, scenario, dsn) })
+	}
 }
 
 func TestMantisPostgresDispatchBlocksAfterRunnerFailure(t *testing.T) {
@@ -116,7 +122,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	t.Helper()
 	late := scenario == "late-outcome" || scenario == "revoked-agent"
 	loseReceipt := scenario == "lost-receipt" || late
-	gatewayReceipt := scenario == "gateway-receipt"
+	sameRequestRecovery := scenario == "gateway-receipt" || scenario == "timeout-receipt" || scenario == "empty-receipt"
 	restartCancel := managed && scenario == "cancel"
 	sealBeforeCreate := scenario == "seal-before-create"
 	automatic := scenario == "automatic"
@@ -219,7 +225,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	var schedulerKey atomic.Pointer[string]
 	var allowCancel atomic.Bool
 	var allowCreation atomic.Bool
-	if loseReceipt || gatewayReceipt || automatic || restartCancel || sealBeforeCreate {
+	if loseReceipt || sameRequestRecovery || automatic || restartCancel || sealBeforeCreate {
 		upstream, err := url.Parse(platform.URL)
 		if err != nil {
 			t.Fatal(err)
@@ -237,13 +243,26 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 			forward(r)
 		}
 		proxy.ModifyResponse = func(r *http.Response) error {
-			if (loseReceipt || gatewayReceipt || automatic) && r.Request.Method == http.MethodPost && r.Request.URL.Path == "/api/runs/dispatch" &&
+			if (loseReceipt || sameRequestRecovery || automatic) && r.Request.Method == http.MethodPost && r.Request.URL.Path == "/api/runs/dispatch" &&
 				r.StatusCode == http.StatusCreated && discarded.CompareAndSwap(false, true) {
+				if scenario == "empty-receipt" {
+					if err := r.Body.Close(); err != nil {
+						return err
+					}
+					r.Body = io.NopCloser(strings.NewReader("null"))
+					r.ContentLength = 4
+					r.Header.Set("Content-Length", "4")
+					return nil
+				}
 				return errors.New("fixture discarded a committed run response")
 			}
 			return nil
 		}
 		proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
+			if scenario == "timeout-receipt" {
+				w.WriteHeader(http.StatusRequestTimeout)
+				return
+			}
 			w.WriteHeader(http.StatusBadGateway)
 		}
 		var gatewayHandler http.Handler = proxy
@@ -506,13 +525,13 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		return
 	}
 	var lostKey, committedID string
-	if gatewayReceipt {
+	if sameRequestRecovery {
 		submit()
 		if !discarded.Load() || (receipt.Status != "running" && receipt.Status != "succeeded") || receipt.RunID == "" || createRequests.Load() != 1 {
-			t.Fatalf("expected a linked Runner run from the first request after HTTP 502: %+v, creates=%d", receipt, createRequests.Load())
+			t.Fatalf("expected a linked Runner run from the first request after %s: %+v, creates=%d", scenario, receipt, createRequests.Load())
 		}
 		lostKey, committedID = receipt.Key, receipt.RunID
-		t.Log("the first Hub submission recovered a committed Runner run after HTTP 502")
+		t.Logf("the first Hub submission recovered the committed Runner run %s after %s", committedID, scenario)
 	}
 	if loseReceipt {
 		submit()
@@ -728,7 +747,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	if receipt.TaskID != imported[0].ID || receipt.Status != wantRun || receipt.RunID == "" {
 		t.Fatalf("unexpected receipt: %+v, expected %s", receipt, wantRun)
 	}
-	if (loseReceipt || gatewayReceipt) && (receipt.Key != lostKey || receipt.RunID != committedID || createRequests.Load() != 1) {
+	if (loseReceipt || sameRequestRecovery) && (receipt.Key != lostKey || receipt.RunID != committedID || createRequests.Load() != 1) {
 		t.Fatalf("Hub did not recover committed dispatch %s and run %s with a single create request: %+v", lostKey, committedID, receipt)
 	}
 	run, ok := store.Run(receipt.RunID)

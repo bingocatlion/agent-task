@@ -11396,3 +11396,11 @@ Hub 构建 SHA-256 为 `c951f7a7f8d9e6e0418f051488d1a746c59c8adc75b60a57b7bce6ce
 256 和 16,384 桶实验 Hub 的 SHA-256 为 `8c7430d1350535bc8e01fdc2f9449dd8c8b5acba4eb8b4b8d58143ae480ad03b` 和 `5a242ae7b9ee1c66867bfa8b8f0872e5df4b0a46e19aedabef65e858ead30154`。目标三物理主机容量仍按 7.6 验收。
 
 本地验收证据包含四份 HTTP 报告、两份回收日志和实验差异。清单 SHA-256 为 `e4d0afe63feacc3ebc4d01f01ac998a4b4e645b812be5efc75ae7665ceefa47b`。在 `d9da0cd6` 的隔离副本应用差异可重建候选。将差异中的 `immutableNodeBucketCount` 设为 256 可构建同算法的对照版。容量用 `--compare-hotspot`，回收用 `--native-contracts '^TestLiveScyllaTenantCollectionRetainsPinnedPackedEvents$'`。
+
+### Runner 超时与不完整创建回执
+
+2026-12-10（北京时间）。SQLite 用例复现旧版在平台创建已提交后收到 HTTP 408、HTTP 201 `null` 和缺少绑定字段的 HTTP 201 时返回待确认。修复用原派发键和执行平台项目查询已提交运行。回查必须匹配授权的项目、工作流和 Runner，且确认不完整回执已给出的运行 ID。绑定冲突和平台明确拒绝仍返回错误，派发保留待确认。一次处理只发一次创建。
+
+Ubuntu ECS 使用真实执行平台 HTTP、Runner 守护进程和 Bubblewrap 原生沙箱。SQLite 与 PostgreSQL 16.16 TLS 1.3 各复验网关替换首次已提交的创建应答为 HTTP 502、HTTP 408 和 HTTP 201 `null`。六种组合均在首次 Hub 提交内取回原运行。每种组合核对一个平台运行、一次实际终端执行、原任务待审核及一条执行证据。两库均继续复验应答丢失后重启恢复。PostgreSQL 用独立 Reviewer 批准后核对 `tasks.md` 回写。定向测试覆盖明确拒绝、绑定冲突和部分应答中的运行 ID 与原键回查不一致。
+
+Hub 二进制 SHA-256 为 `83b71d22b732370777f3ca04f6a9b8caf35ada1a18ceeead2701eca2cb7531f3`。真实 Runner 竞态验收日志 SHA-256 为 `b1777e095819fedcc41dc0b6dc2a16602b8003aafa8ca80ff88b4a7a3ffbac6b`。

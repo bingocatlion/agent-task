@@ -19,7 +19,60 @@ func TestManagedDispatch_RecoversOriginalRun_WhenResponseIsLostAndHubReopens(t *
 }
 
 func TestManagedDispatch_RecoversOriginalRunInSameRequestAfterGatewayError(t *testing.T) {
-	testDispatchRecovery(t, "gateway-create-response")
+	for _, stage := range []string{"gateway-create-response", "timeout-create-response", "empty-create-response", "partial-create-response"} {
+		t.Run(stage, func(t *testing.T) { testDispatchRecovery(t, stage) })
+	}
+}
+
+func TestStartLoopForgeRunDoesNotLinkAnUnprovenReceipt(t *testing.T) {
+	const key = "d1_recovery-fixture"
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		lookups    int32
+	}{
+		{name: "wrong workflow", body: `{"workflowId":"other"}`, status: http.StatusCreated},
+		{name: "wrong project", body: `{"executionContext":{"projectId":"other"}}`, status: http.StatusCreated},
+		{name: "wrong runner", body: `{"executionContext":{"executionRunnerId":"other"}}`, status: http.StatusCreated},
+		{name: "different run ID", body: `{"id":"run-other"}`, status: http.StatusCreated, lookups: 1},
+		{name: "explicit rejection", body: `{"code":"forbidden"}`, status: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var starts, lookups atomic.Int32
+			platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == "/api/runs/dispatch":
+					starts.Add(1)
+					w.WriteHeader(tc.status)
+					if _, err := w.Write([]byte(tc.body)); err != nil {
+						t.Error(err)
+					}
+				case r.Method == http.MethodGet && r.URL.Path == "/api/runs/by-dispatch-key/"+key && r.URL.Query().Get("projectId") == "platform":
+					lookups.Add(1)
+					if _, err := w.Write([]byte(`{"id":"run-original","workflowId":"build","executionContext":{"projectId":"platform","executionRunnerId":"test-runner"}}`)); err != nil {
+						t.Error(err)
+					}
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(platform.Close)
+			client, err := newClient(platform.URL, "platform-token-fixture")
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := hub.DispatchInput{BaseURL: platform.URL, PlatformProject: "platform", WorkflowID: "build"}
+			dispatch := hub.Dispatch{Key: key, Target: &hub.DispatchBinding{
+				BaseURL: platform.URL, PlatformProject: "platform", WorkflowID: "build", RunnerID: "test-runner",
+			}}
+			run, fromLookup, err := startLoopForgeRun(t.Context(), client, input, dispatch)
+			if err == nil || run.ID != "" || fromLookup || starts.Load() != 1 || lookups.Load() != tc.lookups {
+				t.Fatalf("linked an unproven receipt or sent an unexpected request: run=%+v from_lookup=%t starts=%d lookups=%d err=%v",
+					run, fromLookup, starts.Load(), lookups.Load(), err)
+			}
+		})
+	}
 }
 
 func TestManagedDispatch_RecoversAcrossOtherDurableBoundaries(t *testing.T) {
@@ -93,12 +146,23 @@ func testDispatchRecovery(t *testing.T, stage string) {
 			key := request["dispatchKey"]
 			acceptedKey.Store(&key)
 			starts.Add(1)
-			if stage == "lost-create-response" || stage == "gateway-create-response" {
+			switch stage {
+			case "lost-create-response", "gateway-create-response":
 				w.WriteHeader(http.StatusBadGateway) // The platform commit already happened.
 				return
+			case "timeout-create-response":
+				w.WriteHeader(http.StatusRequestTimeout)
+				return
+			}
+			body := runReply
+			switch stage {
+			case "empty-create-response":
+				body = "null"
+			case "partial-create-response":
+				body = `{"id":"run-original","executionContext":{"projectId":"platform"}}`
 			}
 			w.WriteHeader(http.StatusCreated)
-			if _, err := w.Write([]byte(runReply)); err != nil {
+			if _, err := w.Write([]byte(body)); err != nil {
 				t.Error(err)
 			}
 		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/runs/by-dispatch-key/"):
@@ -158,7 +222,7 @@ func testDispatchRecovery(t *testing.T, stage string) {
 	}
 	var key string
 	switch stage {
-	case "gateway-create-response":
+	case "gateway-create-response", "timeout-create-response", "empty-create-response", "partial-create-response":
 		first, err := managedDispatchStep(store, client)(ctx, actor, in)
 		if err != nil || first.Status != "succeeded" || first.RunID != "run-original" || starts.Load() != 1 {
 			t.Fatalf("expected the original settled run in the first request: %+v, launches=%d, err=%v", first, starts.Load(), err)

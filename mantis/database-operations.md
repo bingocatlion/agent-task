@@ -10,7 +10,7 @@
 
 团队安装和发布使用独立的数据库 schema Owner、运行角色与只读备份角色。数据库连接使用 TLS `verify-full`。在[安装指南](README.md#分离数据库角色)按顺序执行 `init`、应用随包的 `deploy/postgres/roles.sql`、以运行角色启动 `audit` 模式。为各 Hub 设置可区分的 `MANTIS_INSTANCE_ID`。将团队 HTTP 入口置于 TLS 反向代理后。检查每个节点的项目查询和 SSE 重连。
 
-SQLite 安装和升级使用 `make mantis-install` 或 `make mantis-db-upgrade`。团队发布使用数据库 Owner 执行迁移。两种环境均以 `make mantis-db-status MANTIS_DB_DRIVER=<driver>` 核对当前版本、目标版本和 SQL 账本。启动日志记录 SQL 版本、校验和、批次与阶段。账本异常、未完成阶段和新于二进制的数据库版本会阻止启动。保留迁移前的备份，按实际版本核对兼容性。先用隔离恢复库复验同一套升级命令。
+SQLite 安装和升级使用 `make mantis-install` 或 `make mantis-db-upgrade`。团队发布使用数据库 Owner 执行迁移。源码构建可用 `make mantis-db-status MANTIS_DB_DRIVER=<driver>` 核对当前版本、目标版本和 SQL 账本。解包部署从安装目录执行 `./mantis-hub db-status -driver postgres`。启动日志记录 SQL 版本、校验和、批次与阶段。账本异常、未完成阶段和新于二进制的数据库版本会阻止启动。保留迁移前的备份，按实际版本核对兼容性。先用隔离恢复库复验同一套升级命令。
 
 `/healthz` 用于探活。接流量之前，通过已授权的 `GET /api/hub/v1/storage/identity`、项目快照和 SSE 检查实际库、预期 schema、项目归属与事件续读。对恢复环境核对活跃租约、待审核、未决派发及待回写清单。
 
@@ -36,6 +36,8 @@ ScyllaDB 的候选管理入口可用同一组 Makefile 目标初始化、升级�
 容量参考来自 OpenSpec 8.4 的同机双 Hub 测试。单项目 10,000 条任务和 20 个活跃 Agent 下，PostgreSQL 混合写入 p95 为 40.6–45.7 ms，首屏为 99–119 ms，连续五轮共 6,400 次写入成功。SQLite 写入 p95 18.6 ms、首屏 127 ms，1,280 次写入成功。上线前在实际网络、任务分布和并发下复验。分别记录命令及首屏 p95、错误率、活跃 Agent、项目任务规模与 SSE 重连。
 
 2026-12-08 的局域网直连 TLS 复验使用两台物理主机和 SQL 058。1,280 笔写入全部成功，320 项任务的领单、检查点与交接逐项对账。混合写入 p95 为 515.6 ms，两个 Hub 分别为 275.9 ms 和 555.9 ms，首屏分别为 115 ms 和 777 ms。同一构建在单机双 Hub 环境的混合写入 p95 为 59.4 ms、首屏 p95 为 99 ms。 [跨主机样本](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#恢复连接后的双机协作与容量复验) · [同机样本](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-续租规则读取合批)
+
+2026-12-10 使用同一 Linux 安装包，在 Ubuntu ECS 的两个独立网络命名空间部署 Hub。对端经网桥直连 PostgreSQL TLS。两轮整体服务端写入 p95 为 93.5 和 93.1 ms，各 Hub 和两个看板均通过。与上面的真实双机记录分别保留。 [安装包与网桥验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-独立安装包与网桥容量复验)
 
 团队拓扑当前要求整体及每个 Hub 的写入 p95 小于 100 ms，两侧看板首屏 p95 小于 500 ms。还需核对计划写入数、已提交事件和各实例结果。生产等效网络上的容量由 OpenSpec 5.5 签收。 [当前指标](../openspec/changes/complete-mantis-hub-capabilities-and-storage/design.md#8-性能门槛验收与发布) · [双机复现命令](../docs/mantis/verification.md#postgresql-跨主机容量复验)
 

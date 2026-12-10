@@ -112,10 +112,10 @@ mantis-package: mantis-build
 		stage="$$(mktemp -d "$$out/package.XXXXXX")"; \
 		trap 'rm -rf -- "$$stage"' EXIT; \
 		cp "$(MANTIS_OUT)/mantis-hub" mantis/README.md mantis/database-operations.md LICENSE LICENSE.loopforge LICENSES.md THIRD_PARTY_NOTICES.md "$$stage/"; \
-		mkdir -p "$$stage/packages/mantis-sdk" "$$stage/deploy/postgres"; \
+		mkdir -p "$$stage/packages/mantis-sdk" "$$stage/deploy/postgres" "$$stage/web"; \
 		cp packages/mantis-sdk/LOOPFORGE-LICENSE.txt "$$stage/packages/mantis-sdk/"; \
 		cp mantis/deploy/postgres/roles.sql "$$stage/deploy/postgres/"; \
-		cp -R mantis/web/dist "$$stage/web"; \
+		cp -R mantis/web/dist/. "$$stage/web/"; \
 		COPYFILE_DISABLE=1 tar --no-xattrs --no-acls -C "$$stage" -czf "$$stage/mantis-hub.tar.gz" mantis-hub web README.md database-operations.md LICENSE LICENSE.loopforge LICENSES.md THIRD_PARTY_NOTICES.md packages deploy; \
 		mv "$$stage/mantis-hub.tar.gz" "$(MANTIS_OUT)/mantis-hub.tar.gz"
 	@printf '%s\n' "$(MANTIS_OUT)/mantis-hub.tar.gz"

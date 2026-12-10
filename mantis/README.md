@@ -59,7 +59,7 @@ make mantis-db-status MANTIS_DB_DRIVER=postgres
 make mantis-db-upgrade MANTIS_DB_DRIVER=postgres
 ```
 
-这组管理命令使用 PostgreSQL 原生迁移，当前目标版本为 PostgreSQL SQL 058。SQL 056 给新完成的 Runner 派发保存终态证据摘要，SQL 057 为派发 outbox 记录进度观测标识。SQL 058 为后台租约回收和注册过期记录批次标识，支持提交后的断连对账。使用独立运行角色时，升级后重新应用 `mantis/deploy/postgres/roles.sql`。安装时以 `mantis-db-status` 返回的目标版本为准。可运行 `bash e2e/mantis/postgres-schema.sh` 在隔离临时库复验双实例迁移、任务、任务审核、Agent 注册审批、图谱、切库回执和备份恢复。安装 CodeGraph 后可加 `MANTIS_VERIFY_CODEGRAPH=1` 复验真实索引。
+这组管理命令使用 PostgreSQL 原生迁移，当前目标版本为 PostgreSQL SQL 059。SQL 056 给新完成的 Runner 派发保存终态证据摘要，SQL 057 为派发 outbox 记录进度观测标识。SQL 058 为后台租约回收和注册过期记录批次标识，支持提交后的断连对账。SQL 059 并发构建任务备注的游标索引。使用独立运行角色时，升级后重新应用 `mantis/deploy/postgres/roles.sql`。安装时以 `mantis-db-status` 返回的目标版本为准。可运行 `bash e2e/mantis/postgres-schema.sh` 在隔离临时库复验双实例迁移、任务、任务审核、Agent 注册审批、图谱、切库回执和备份恢复。安装 CodeGraph 后可加 `MANTIS_VERIFY_CODEGRAPH=1` 复验真实索引。
 
 启动时同时核对 SQL 账本和数据库的实际结构。即使账本已是 SQL 041，跨库回执类型约束与该版本的清单不一致时，`auto` 与 `audit` 模式都会拒绝启动并保留原账本。 [PostgreSQL 初始化与启动审计验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-初始化与启动审计)
 
@@ -351,10 +351,12 @@ mantis-hub db-mongo-return-activate -id team-return -target-id "$target_id" \
 
 使用与数据库兼容的 `pg_dump`、`pg_restore` 和 `psql`。备份覆盖源数据库的整个 `mantis` schema 及其加密图谱。源 Hub 有图谱时，从同一共享目录提供 `MANTIS_GRAPH_BLOB_DIR`。恢复时选择独立且没有 `mantis` schema 的目标数据库，并提供匹配的 `MANTIS_CONTENT_KEY_FILE`。密钥配置独立保存。备份包记录密钥校验标签。
 
+从解包目录执行。`MANTIS_SOURCE_DSN` 使用源库的只读备份账号，`MANTIS_TARGET_DSN` 使用隔离恢复库的数据库所有者。
+
 ```sh
-MANTIS_POSTGRES_DSN="$MANTIS_SOURCE_DSN" make mantis-db-backup MANTIS_DB_DRIVER=postgres MANTIS_BACKUP_DIR=/path/to/new-backup
-MANTIS_POSTGRES_DSN="$MANTIS_TARGET_DSN" make mantis-db-restore MANTIS_DB_DRIVER=postgres MANTIS_BACKUP_DIR=/path/to/new-backup MANTIS_RESTORE_DIR=/path/to/new-restore
-MANTIS_POSTGRES_DSN="$MANTIS_TARGET_DSN" make mantis-db-status MANTIS_DB_DRIVER=postgres
+MANTIS_POSTGRES_DSN="$MANTIS_SOURCE_DSN" ./mantis-hub db-backup -driver postgres -out /path/to/new-backup
+MANTIS_POSTGRES_DSN="$MANTIS_TARGET_DSN" ./mantis-hub db-restore -driver postgres -backup /path/to/new-backup -out /path/to/new-restore
+MANTIS_POSTGRES_DSN="$MANTIS_TARGET_DSN" ./mantis-hub db-status -driver postgres
 ```
 
 恢复只接受可信来源的归档，提交前核对文件、迁移账本、图谱引用和密钥标签。接下来启动隔离 Hub 时，将 `MANTIS_GRAPH_BLOB_DIR` 指向恢复目录下的 `graphs` 并使用源租户对应的 Owner 凭证。若连接在提交时断开，先核对目标库及已保留的图谱目录。Runner 生产接管仍按切换流程执行。 [真库验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-原生备份与隔离恢复)
@@ -379,14 +381,14 @@ MANTIS_POSTGRES_DSN="$MANTIS_TARGET_DSN" make mantis-db-status MANTIS_DB_DRIVER=
 
 由数据库管理员在专用数据库撤销 `PUBLIC` 的数据库权限，为三个角色保留所需连接权限，并确认 `public` schema 的 CREATE 已撤销。数据库角色无需超级用户、建库、建角色、复制或绕过行权限。角色名称可以自定义。
 
-安装、升级或恢复后，由数据库所有者执行以下顺序。例子中的三个 DSN 分别通过部署系统提供，迁移 DSN 应兼容 `psql`。
+从解包目录执行以下命令。安装或升级时先用数据库所有者初始化。恢复成功后可直接重新授予角色权限。迁移 DSN 应兼容 `psql`。
 
 ```sh
 MANTIS_POSTGRES_DSN="$MANTIS_PG_MIGRATION_DSN" ./mantis-hub init -driver postgres
 psql "$MANTIS_PG_MIGRATION_DSN" -X -v ON_ERROR_STOP=1 \
   -v runtime_role=mantis_runtime -v backup_role=mantis_backup -f deploy/postgres/roles.sql
 MANTIS_POSTGRES_DSN="$MANTIS_PG_RUNTIME_DSN" MANTIS_POSTGRES_SCHEMA_MODE=audit \
-  ./mantis-hub serve -driver postgres
+  ./mantis-hub serve -driver postgres -web-dir ./web
 ```
 
 `audit` 模式在接流量前以只读事务核对 SQL 版本、校验和数据库实体。待升级、待恢复的迁移阶段及账本异常都会阻止启动。发布时先执行迁移，再应用角色权限和启动新版实例。自托管默认 `auto` 模式启动时自动升级并记录 SQL 账本。备份任务使用只读备份 DSN，恢复到独立空库后重新应用角色权限。

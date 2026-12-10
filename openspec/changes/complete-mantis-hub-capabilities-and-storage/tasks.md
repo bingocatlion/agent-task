@@ -621,6 +621,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - Linux 独立安装包包含实际 Web 文件。解包后的 Hub 和权限脚本通过 PostgreSQL TLS 的 SQL 058→059 升级、只读备份和隔离恢复。同包两轮 ECS Docker 网桥容量通过，物理双机门槛继续验收。见 [PostgreSQL 独立安装包与网桥容量复验](acceptance.md#postgresql-独立安装包与网桥容量复验)。
   - SQL 059 为任务备注增加并发索引，交接回读按完整任务主键定位检查点。TLS 真库演练 SQL 058 升级、中断后恢复、启动审计和低权限备份恢复。两轮常规 Docker 容量达标，物理双机继续验收。见 [PostgreSQL 交接检查点与任务备注索引](acceptance.md#postgresql-交接检查点与任务备注索引)。
   - PostgreSQL 指定领单的更新和检查点回读使用完整任务主键。真库采样的更新扫描由 10,000 行降为 1 行，语句中位数由 4.110 降为 1.319 ms。两轮常规 Docker 容量均通过。启用执行计划诊断时，较慢 Hub 为 102.4 ms。真实物理双机继续验收。见 [PostgreSQL 指定领单更新的主键扫描复验](acceptance.md#postgresql-指定领单更新的主键扫描复验)。
   - 当前构建的两轮 Docker 网桥直连完成全部 1,280 笔写入和双看板。分段复验整体 p95 为 99.3 ms，较慢 Hub 为 103.0 ms。2,334 个锁等待观测均落在项目写锁语句上。逐 Hub 容量与物理故障域继续验收。见 [PostgreSQL 当前构建的 Docker 容量与锁等待](acceptance.md#postgresql-当前构建的-docker-容量与锁等待)。
@@ -1099,6 +1100,7 @@
   - SQL 025 原生隔离恢复保留持久记忆投影，并通过授权查询回读原正文。见 [索引恢复验收](acceptance.md#postgresql-sql-025-持久记忆检索与重建)。
   - SQLite → PostgreSQL 暂存的记忆版本、权限、删除和检索均已在真实数据库对照。注入检索写入失败后，记忆与暂存回执整体回滚。正式接写和反向恢复仍待验收。见 [记忆跨库验收](acceptance.md#跨库记忆版本与文件冲突)。
 - [ ] 8.6 汇总真实客户端、双机、Runner、数据库、安装包的证据，更新 OpenSpec、HTML 验收页和数据库支持清单。SQLite 与 PostgreSQL 优先完成核心闭环，再执行 MongoDB 与 ScyllaDB 的最终真库验收。逐个引擎确认门禁再发布。
+  - Linux 安装包在移走 Web 构建目录后通过空库启动、SQLite SQL 009→060 升级和 PostgreSQL TLS SQL 058→059 升级。同包验证 PostgreSQL 分权备份、恢复和双 Hub 网桥容量。见 [安装包验收](acceptance.md#postgresql-独立安装包与网桥容量复验)。
   - 排查托管发布门禁的 ScyllaDB 成员探测超时及进化预算测试日界问题。ECS 上的三成员故障合同与 UTC 午夜竞态定向回归已通过。见 [发布门禁的故障观测与 UTC 日界复验](acceptance.md#发布门禁的故障观测与-utc-日界复验)。
   - 按同一托管构建和运行号重新校验四库六份真库报告，共 42 项通过。托管通知中继四库通过，跨主机容量继续验收。见 [项目分流版本的托管回归](acceptance.md#项目分流版本的托管回归)。
   - 通知重试修复版本的托管平台门禁通过。按同一提交和运行号核验四库六份报告，共 42 项通过。见 [托管发布复验](acceptance.md#通知重试修复后的托管发布复验)。

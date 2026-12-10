@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -155,6 +155,7 @@ try {
   assert.equal(unpack.status, 0, unpack.stderr);
   assert.equal(unpack.stderr, '', 'The archive should unpack without platform metadata warnings');
   accessSync(binary, constants.X_OK);
+  assert.ok(lstatSync(join(installed, 'web')).isDirectory(), 'The archive must contain the browser directory itself');
   for (const name of releaseFiles) assert.ok(readFileSync(join(installed, name)).length > 0, name);
   const index = readFileSync(join(installed, 'web/index.html'));
   assert.match(index.toString(), /<title>Mantis\b/);

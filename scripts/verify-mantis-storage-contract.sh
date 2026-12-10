@@ -6,8 +6,13 @@ shopt -s nullglob
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 source_sha="${MANTIS_EXPECTED_SOURCE_SHA:-}"
 run_id="${MANTIS_EXPECTED_RUN_ID:-}"
+binary_sha="${MANTIS_EXPECTED_BINARY_SHA256:-}"
 if [[ -n "$source_sha$run_id" ]] && [[ ! "$source_sha" =~ ^[a-f0-9]{40}$ || ! "$run_id" =~ ^[1-9][0-9]*$ ]]; then
   printf 'Provide both the expected CI source SHA and run ID\n' >&2
+  exit 2
+fi
+if [[ -n "$binary_sha" && ! "$binary_sha" =~ ^[a-f0-9]{64}$ ]]; then
+  printf 'Expected Hub binary digest must be a lowercase SHA-256\n' >&2
   exit 2
 fi
 
@@ -84,7 +89,8 @@ verify_report() {
   target="$(schema_target "$directory" "$extension")" || return 1
 
   if ! jq -es --arg engine "$engine" --arg profile "$profile" --arg topology "$topology" --arg version "$version_pattern" \
-    --argjson target "$target" --argjson mongo_hosts "$mongo_hosts" --arg source_sha "$source_sha" --arg run_id "$run_id" '
+    --argjson target "$target" --argjson mongo_hosts "$mongo_hosts" --arg source_sha "$source_sha" --arg run_id "$run_id" \
+    --arg binary_sha "$binary_sha" '
     def mongo_failover:
       (.storage_topology |
         .engine == "mongodb" and .replica_set == "mantis-native" and
@@ -192,6 +198,9 @@ verify_report() {
           ($evidence.layout == "shared" and $evidence.project_visibility_by_hub == [[true, true], [true, true], [true, true], [true, true]]) or
           ($evidence.layout == "split" and $evidence.project_visibility_by_hub == [[true, false], [true, false], [false, true], [false, true]])));
     ($profile == "scylladb-capacity" or $profile == "scylladb-three-host-capacity") as $scylla_capacity |
+    if $binary_sha != "" and length == 1 and .[0].binary_sha256 != $binary_sha then
+      "Storage contract report does not match the expected Hub binary.\n" | halt_error(1)
+    else
     length == 1 and (.[0] |
       (.schema == 1) and (.storage.engine == $engine) and (.topology == $topology) and
       (.fixture | type == "string" and test("^[a-f0-9]{12}$")) and
@@ -222,7 +231,7 @@ verify_report() {
         "versioned document receipt survives peers and fences stale leases",
         "memory receipt recovers the original version and respects deletion",
         "project-scoped cursor and rejected mutations publish no partial effects"
-      ] | sort)))
+      ] | sort))) end
   ' "$report" > /dev/null; then
     printf 'Invalid storage contract report for %s: %s\n' "$profile" "$report" >&2
     return 1

@@ -108,7 +108,7 @@ class StorageContractGateTests(unittest.TestCase):
     def verify(self, *args, **expected):
         return subprocess.run(
             ["bash", str(SCRIPT), *(str(arg) for arg in args)],
-            capture_output=True, text=True, timeout=10, env={**os.environ, **expected},
+            capture_output=True, text=True, timeout=10, env={**os.environ, "MANTIS_EXPECTED_BINARY_SHA256": "", **expected},
         )
 
     def test_accepts_complete_evidence_in_both_workflow_modes(self):
@@ -120,6 +120,17 @@ class StorageContractGateTests(unittest.TestCase):
         result = self.verify(self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(result.stdout.splitlines()), 6)
+
+    def test_requires_the_selected_binary_when_a_digest_is_supplied(self):
+        for args in [("postgres", self.reports["postgres"]), (self.root,)]:
+            with self.subTest(args=args):
+                match = self.verify(*args, MANTIS_EXPECTED_BINARY_SHA256="0" * 64)
+                self.assertEqual(match.returncode, 0, match.stderr)
+                stale = self.verify(*args, MANTIS_EXPECTED_BINARY_SHA256="1" * 64)
+                self.assertNotEqual(stale.returncode, 0)
+                self.assertIn("expected Hub binary", stale.stderr)
+                malformed = self.verify(*args, MANTIS_EXPECTED_BINARY_SHA256="invalid")
+                self.assertEqual(malformed.returncode, 2)
 
     def test_rejects_missing_backend(self):
         self.reports["postgres"].unlink()
@@ -585,7 +596,7 @@ class PostgresCapacityGateTests(unittest.TestCase):
         }
 
     @staticmethod
-    def verify(*reports, functional_only=False, mongodb_local=False, postgres_docker=False, mode=None):
+    def verify(*reports, functional_only=False, mongodb_local=False, postgres_docker=False, mode=None, expected_digest=""):
         script = SCRIPT.with_name("verify-mantis-postgres-capacity.sh")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "capacity.json"
@@ -593,7 +604,20 @@ class PostgresCapacityGateTests(unittest.TestCase):
             args = [mode] if mode else ["--mongodb-local"] if mongodb_local else ["--postgres-docker"] if postgres_docker else []
             if functional_only:
                 args.append("--functional-only")
-            return subprocess.run(["bash", str(script), *args, str(path)], capture_output=True, text=True, timeout=10)
+            return subprocess.run(["bash", str(script), *args, str(path)], capture_output=True, text=True, timeout=10,
+                                  env={**os.environ, "MANTIS_EXPECTED_BINARY_SHA256": expected_digest})
+
+    def test_capacity_verifies_the_selected_binary_in_both_verdicts(self):
+        report = self.capacity_report()
+        for functional_only in (False, True):
+            with self.subTest(functional_only=functional_only):
+                match = self.verify(report, functional_only=functional_only, expected_digest="a" * 64)
+                self.assertEqual(match.returncode, 0, match.stderr)
+                stale = self.verify(report, functional_only=functional_only, expected_digest="b" * 64)
+                self.assertNotEqual(stale.returncode, 0)
+                self.assertIn("expected Hub binary", stale.stderr)
+                malformed = self.verify(report, functional_only=functional_only, expected_digest="invalid")
+                self.assertEqual(malformed.returncode, 2)
 
     def test_direct_capacity_checks_per_hub_and_committed_events(self):
         report = self.capacity_report()

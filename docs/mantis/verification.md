@@ -1301,6 +1301,14 @@ bash e2e/mantis/postgres-docker-capacity.sh
 bash scripts/verify-mantis-postgres-capacity.sh --postgres-docker "$REPORT_JSON"
 ```
 
+验收指定发布包时，可从解包后的 Hub 二进制计算摘要，再复核报告。此方式也适用于 `verify-mantis-storage-contract.sh` 的相应报告配置。网桥夹具会在压测前计算所用 Hub 的摘要，并在校验报告时核对同一构建。
+
+```sh
+HUB_SHA256=$(openssl dgst -sha256 -r "$HUB_BIN" | cut -d ' ' -f 1)
+MANTIS_EXPECTED_BINARY_SHA256="$HUB_SHA256" \
+  bash scripts/verify-mantis-postgres-capacity.sh --postgres-docker "$REPORT_JSON"
+```
+
 Hub A 和 PostgreSQL 运行于主机。Hub B 位于专用内部 Docker 网桥，从独立网络命名空间直连 PostgreSQL。数据库只为验收角色及容器地址开放 SCRAM over TLS。驱动校验证书，PostgreSQL 会话记录独立核对对端地址及 TLS 协议。浏览器通过临时证书访问 Hub B，容器无发布端口。
 
 负载和门槛沿用标准双 Hub 验收。退出时清理临时数据库、证书、容器与网桥。该报告标注同一物理主机，使用 `--postgres-docker` 校验。默认物理双机门禁要求独立的主机证据。

@@ -24,6 +24,11 @@ if [[ "$#" != 1 || "$1" == --* ]]; then
   printf 'Usage: %s [--mongodb-local | --mongodb-auth-local | --mongodb-auth-quorum-ssh-2-hosts | --mongodb-auth-quorum-ssh-3-hosts | --postgres-local | --postgres-docker] [--functional-only] REPORT.json\n' "$0" >&2
   exit 2
 fi
+binary_sha="${MANTIS_EXPECTED_BINARY_SHA256:-}"
+if [[ -n "$binary_sha" && ! "$binary_sha" =~ ^[a-f0-9]{64}$ ]]; then
+  printf 'Expected Hub binary digest must be a lowercase SHA-256\n' >&2
+  exit 2
+fi
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 migrations=("$repo_root"/mantis/hub/storage/postgres/migrations/[0-9][0-9][0-9]_*.sql)
@@ -44,7 +49,7 @@ if [[ -n "$mongo_auth_profile" ]]; then
   fi
 fi
 
-jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" --argjson postgres_local "$postgres_local" --argjson postgres_docker "$postgres_docker" '
+jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --arg binary_sha "$binary_sha" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" --argjson postgres_local "$postgres_local" --argjson postgres_docker "$postgres_docker" '
   def require($valid; $message): if $valid then empty else $message end;
   def sha256: type == "string" and test("^[a-f0-9]{64}$");
   def duration: type == "number" and isfinite and . > 0;
@@ -167,6 +172,8 @@ jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --
   else .[0] | [
     require(.engine == $engine and .schema_version == $schema and (.binary_sha256 | sha256);
       "Storage engine, migration level or build digest does not match the fixture"),
+    require($binary_sha == "" or .binary_sha256 == $binary_sha;
+      "Capacity report does not match the expected Hub binary"),
     if $engine == "mongodb" then
       require(.engine_version == "8.0.32" and mongo_failover;
         "MongoDB three-member TLS failover and majority journal evidence is required"),

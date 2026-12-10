@@ -66,6 +66,12 @@ prepare_runtime_database() {
 }
 
 if [ -n "${MANTIS_CAPACITY_REPORT:-}" ]; then
+  fixture_binary_sha=$(openssl dgst -sha256 -r "$binary" | cut -d ' ' -f 1)
+  if [[ -n "${MANTIS_EXPECTED_BINARY_SHA256:-}" && "$MANTIS_EXPECTED_BINARY_SHA256" != "$fixture_binary_sha" ]]; then
+    printf 'PostgreSQL capacity fixture does not use the expected Hub binary\n' >&2
+    exit 1
+  fi
+  export MANTIS_EXPECTED_BINARY_SHA256="$fixture_binary_sha"
   capacity_pool_max=${MANTIS_CAPACITY_POSTGRES_POOL_MAX_CONNS:-16}
   if [[ ! "$capacity_pool_max" =~ ^[1-9][0-9]*$ ]]; then
     printf 'PostgreSQL capacity requires a positive integer pool size\n' >&2

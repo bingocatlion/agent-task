@@ -39,68 +39,56 @@ func (s *Schema) publishRuntimeGraphOn(ctx context.Context, writer transactionSt
 	if err := s.requireGraphBlobs(); err != nil {
 		return storage.GraphPublication{}, err
 	}
-	var out storage.GraphPublication
+	var zero storage.GraphPublication
 	request, err := storage.NewGraphPublicationRequest(storage.RepositoryRef{Project: ref.Project, RepositoryID: ref.RepositoryID},
 		expected.ID, artifact.Digest, artifact.RequestID)
 	if err != nil {
-		return out, err
+		return zero, err
 	}
 	if artifact.RequestID != "" && (len(artifact.Body) == 0 || graphDigest(artifact.Body) != artifact.Digest) {
-		return out, claimFault("VALIDATION", "Graph artifact SHA-256 does not match its bytes.")
+		return zero, claimFault("VALIDATION", "Graph artifact SHA-256 does not match its bytes.")
 	}
-	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
-		if err := lockGraphUse(ctx, tx); err != nil {
-			return err
-		}
-		actor, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
-		if err != nil {
-			return err
-		}
+	return runGraphOwnerReceipt(ctx, s, writer, ref.ProjectKey, credential, artifact.RequestID, true, func(tx pgx.Tx, actor reviewActor, now time.Time, replayOnly bool) (storage.GraphPublication, error) {
 		build, err := readPublicationBuild(ctx, tx, ref, expected)
 		if err != nil {
-			return err
+			return zero, err
 		}
 		receipts := commandReceipts{tx: tx, tenant: ref.Tenant}
+		if replayOnly {
+			return requireTaskCommandReceipt(request.Find(ctx, receipts.Find))
+		}
 		if saved, found, err := request.Find(ctx, receipts.Find); err != nil || found {
-			out = saved
-			return err
+			return saved, err
 		}
 		snapshot, err := s.publishRuntimeGraphSnapshot(ctx, tx, ref, build, artifact, now)
 		if err != nil {
-			return err
+			return zero, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE mantis.repository_graph_builds SET snapshot_id=$5,state='ready',failure_code=''
 			WHERE tenant_id=$1 AND project_id=$2 AND repository_id=$3 AND id=$4`, ref.Tenant, ref.Project, ref.RepositoryID, build.ID, snapshot.ID); err != nil {
-			return err
+			return zero, err
 		}
 		inventory, err := readRuntimeBranchInventory(ctx, tx, ref)
 		if err != nil {
-			return err
+			return zero, err
 		}
-		out = storage.GraphPublication{Snapshot: snapshot}
+		out := storage.GraphPublication{Snapshot: snapshot}
 		if graphBranchHead(inventory, build.Branch) == build.Commit {
 			result, err := tx.Exec(ctx, `UPDATE mantis.repository_graph_targets SET current_snapshot_id=$6
 				WHERE tenant_id=$1 AND project_id=$2 AND repository_id=$3 AND branch=$4 AND desired_build_id=$5`,
 				ref.Tenant, ref.Project, ref.RepositoryID, build.Branch, build.ID, snapshot.ID)
 			if err != nil {
-				return err
+				return zero, err
 			}
 			out.Current = result.RowsAffected() == 1
 		}
 		if artifact.RequestID == "" {
-			return nil
+			return out, nil
 		}
 		if _, err := appendTaskEvent(ctx, tx, ref.ProjectKey, "", actor.id, storage.GraphPublicationEvent, "", now); err != nil {
-			return err
+			return zero, err
 		}
-		return request.Save(ctx, receipts, out)
-	})
-	return recoverProjectOwnerCommand(ctx, s, ref.ProjectKey, credential, artifact.RequestID, out, err, func(tx pgx.Tx) (storage.GraphPublication, error) {
-		if _, err := readPublicationBuild(ctx, tx, ref, expected); err != nil {
-			return storage.GraphPublication{}, err
-		}
-		receipts := commandReceipts{tx, ref.Tenant}
-		return requireTaskCommandReceipt(request.Find(ctx, receipts.Find))
+		return out, request.Save(ctx, receipts, out)
 	})
 }
 

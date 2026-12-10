@@ -5,9 +5,12 @@ package postgres
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/codeindex"
 	"mantis.local/mantis/hub/storage"
@@ -161,6 +164,94 @@ func verifyPostgresGraphCommandReadback(t *testing.T, writer, peer *Schema, tena
 		_, err := peer.PublishRuntimeGraph(ctx, ref, owner, build, postgresGraphReceiptArtifact(t, build, first.RequestID, "Different"))
 		assertPostgresReviewFault(t, err, "CONFLICT")
 		assertPostgresReadbackEvents(t, peer, ref.ProjectKey, storage.GraphPublicationEvent, 2)
+	})
+
+	t.Run("graph commands replay while project and maintenance locks are held", func(t *testing.T) {
+		ctx := t.Context()
+		ref, in := postgresGraphFixture(t, writer, tenant, owner, "graph-replay-held-locks")
+		first, err := writer.PrepareRuntimeGraph(ctx, ref, owner, in)
+		if err != nil || first.State != "building" {
+			t.Fatalf("first preparation failed: %v", err)
+		}
+		failedIn := storage.GraphBuildFailure{RequestID: "first-failure", Code: "indexer_failed"}
+		failed, err := writer.FailRuntimeGraph(ctx, ref, owner, first.ID, failedIn)
+		if err != nil || failed.State != "failed" {
+			t.Fatalf("first failure was not recorded: %v", err)
+		}
+		replacement := preparePostgresGraphFixture(t, writer, ref, owner, in, "build-replacement")
+		artifact := postgresGraphReceiptArtifact(t, replacement, "publish-replacement", "Published")
+		publication, err := writer.PublishRuntimeGraph(ctx, ref, owner, replacement, artifact)
+		if err != nil || !publication.Current {
+			t.Fatalf("first publication failed: %v", err)
+		}
+		observePostgresGraphFixture(t, peer, ref, owner, postgresGraphObservation(1, "main", "b", "observe-next"))
+		latest := preparePostgresGraphFixture(t, peer, ref, owner, in, "build-latest")
+		currentArtifact := postgresGraphReceiptArtifact(t, latest, "publish-latest", "Latest")
+		current, err := peer.PublishRuntimeGraph(ctx, ref, owner, latest, currentArtifact)
+		if err != nil || !current.Current {
+			t.Fatalf("later publication failed: %v", err)
+		}
+		reads, writes := blobs.reads.Load(), blobs.writes.Load()
+		lock, err := peer.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lock.Rollback(ctx) }()
+		if err := lockGraphCleanup(ctx, lock); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := lockTaskProject(ctx, lock, ref.ProjectKey); err != nil {
+			t.Fatal(err)
+		}
+		retry, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		got, err := writer.PrepareRuntimeGraph(retry, ref, owner, in)
+		if err != nil || !reflect.DeepEqual(got, first) {
+			t.Fatalf("original preparation blocked or changed: %v", err)
+		}
+		got, err = writer.FailRuntimeGraph(retry, ref, owner, first.ID, failedIn)
+		if err != nil || !reflect.DeepEqual(got, failed) {
+			t.Fatalf("original failure blocked or changed: %v", err)
+		}
+		gotPublication, err := writer.PublishRuntimeGraph(retry, ref, owner, replacement, artifact)
+		if err != nil || !reflect.DeepEqual(gotPublication, publication) {
+			t.Fatalf("original publication blocked or changed: %v", err)
+		}
+		changed := in
+		changed.ExpectedCommit = latest.Commit
+		_, err = writer.PrepareRuntimeGraph(retry, ref, owner, changed)
+		assertPostgresReviewFault(t, err, "CONFLICT")
+		_, err = writer.FailRuntimeGraph(retry, ref, owner, first.ID, storage.GraphBuildFailure{RequestID: failedIn.RequestID, Code: "invalid_artifact"})
+		assertPostgresReviewFault(t, err, "CONFLICT")
+		_, err = writer.PublishRuntimeGraph(retry, ref, owner, replacement, postgresGraphReceiptArtifact(t, replacement, artifact.RequestID, "Different"))
+		assertPostgresReviewFault(t, err, "CONFLICT")
+		_, err = writer.PublishRuntimeGraph(retry, ref, "wrong-graph-owner-credential", replacement, artifact)
+		assertPostgresReviewFault(t, err, "UNAUTHORIZED")
+		if reads != blobs.reads.Load() || writes != blobs.writes.Load() {
+			t.Fatal("receipt verification accessed the graph object store")
+		}
+		// A new publish request must wait for the lock even if the bytes exist.
+		newWrite, stopWrite := context.WithTimeout(ctx, 250*time.Millisecond)
+		newArtifact := artifact
+		newArtifact.RequestID = "new-publication"
+		if _, err := writer.PublishRuntimeGraph(newWrite, ref, owner, replacement, newArtifact); err == nil || newWrite.Err() != context.DeadlineExceeded {
+			stopWrite()
+			t.Fatalf("new publication did not wait for the graph lock: %v", err)
+		}
+		stopWrite()
+		if err := lock.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertPostgresGraphArtifact(t, peer, ref, owner, "", current.Snapshot.ID, currentArtifact.Body)
+		assertPostgresGraphArtifact(t, peer, ref, owner, replacement.Commit, publication.Snapshot.ID, artifact.Body)
+		assertPostgresReadbackEvents(t, peer, ref.ProjectKey, storage.GraphBuildPreparedEvent, 3)
+		assertPostgresReadbackEvents(t, peer, ref.ProjectKey, storage.GraphBuildFailedEvent, 1)
+		assertPostgresReadbackEvents(t, peer, ref.ProjectKey, storage.GraphPublicationEvent, 2)
+		retried, err := writer.PublishRuntimeGraph(ctx, ref, owner, replacement, newArtifact)
+		if err != nil || retried.Current || retried.Snapshot.ID != publication.Snapshot.ID {
+			t.Fatalf("new request did not settle against its historical snapshot: %v", err)
+		}
+		assertPostgresReadbackEvents(t, peer, ref.ProjectKey, storage.GraphPublicationEvent, 3)
 	})
 }
 

@@ -25,17 +25,16 @@ func (s *Schema) prepareRuntimeGraphOn(ctx context.Context, writer transactionSt
 	if in.RequestID != "" && in.RepositoryRef != graphRepositoryRef(ref) {
 		return storage.GraphBuild{}, claimFault("VALIDATION", "Supply the project and repository for this build.")
 	}
-	var out storage.GraphBuild
-	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
-		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
-		if err != nil {
-			return err
+	return runGraphOwnerReceipt(ctx, s, writer, ref.ProjectKey, credential, in.RequestID, false, func(tx pgx.Tx, owner reviewActor, now time.Time, replayOnly bool) (storage.GraphBuild, error) {
+		var receipts storage.ReceiptWriter = commandReceipts{tx, ref.Tenant}
+		if replayOnly {
+			receipts = requiredCommandReceipt{commandReceipts{tx, ref.Tenant}}
 		}
-		inventory, err := readRuntimeBranchInventory(ctx, tx, ref)
-		if err != nil {
-			return err
-		}
-		out, err = in.Record(ctx, commandReceipts{tx, ref.Tenant}, func(input storage.GraphBuildInput) (storage.GraphBuild, error) {
+		return in.Record(ctx, receipts, func(input storage.GraphBuildInput) (storage.GraphBuild, error) {
+			inventory, err := readRuntimeBranchInventory(ctx, tx, ref)
+			if err != nil {
+				return storage.GraphBuild{}, err
+			}
 			if input.Branch == "" {
 				input.Branch = inventory.DefaultBranch
 			}
@@ -67,12 +66,6 @@ func (s *Schema) prepareRuntimeGraphOn(ctx context.Context, writer transactionSt
 				_, err = appendTaskEvent(ctx, tx, ref.ProjectKey, "", owner.id, storage.GraphBuildPreparedEvent, prepared.State, now)
 			}
 			return prepared, err
-		})
-		return err
-	})
-	return recoverProjectOwnerCommand(ctx, s, ref.ProjectKey, credential, in.RequestID, out, err, func(tx pgx.Tx) (storage.GraphBuild, error) {
-		return in.Record(ctx, commandReceipts{tx, ref.Tenant}, func(storage.GraphBuildInput) (storage.GraphBuild, error) {
-			return storage.GraphBuild{}, errUnknownTaskCommit
 		})
 	})
 }
@@ -145,13 +138,12 @@ func (s *Schema) FailRuntimeGraph(ctx context.Context, ref storage.RuntimeReposi
 }
 
 func (s *Schema) failRuntimeGraphOn(ctx context.Context, writer transactionStarter, ref storage.RuntimeRepositoryRef, credential, id string, in storage.GraphBuildFailure) (storage.GraphBuild, error) {
-	var out storage.GraphBuild
-	err := taskCommand(ctx, writer, func(tx pgx.Tx) error {
-		owner, now, err := lockReviewActor(ctx, tx, ref.ProjectKey, credential, true)
-		if err != nil {
-			return err
+	return runGraphOwnerReceipt(ctx, s, writer, ref.ProjectKey, credential, in.RequestID, false, func(tx pgx.Tx, owner reviewActor, now time.Time, replayOnly bool) (storage.GraphBuild, error) {
+		var receipts storage.ReceiptWriter = commandReceipts{tx, ref.Tenant}
+		if replayOnly {
+			receipts = requiredCommandReceipt{commandReceipts{tx, ref.Tenant}}
 		}
-		out, err = in.Record(ctx, commandReceipts{tx, ref.Tenant}, graphRepositoryRef(ref), id, func() (storage.GraphBuild, error) {
+		return in.Record(ctx, receipts, graphRepositoryRef(ref), id, func() (storage.GraphBuild, error) {
 			changed, err := tx.Exec(ctx, `UPDATE mantis.repository_graph_builds SET state='failed',failure_code=$5
 				WHERE tenant_id=$1 AND project_id=$2 AND repository_id=$3 AND id=$4 AND state='building'`,
 				ref.Tenant, ref.Project, ref.RepositoryID, id, in.Code)
@@ -165,12 +157,30 @@ func (s *Schema) failRuntimeGraphOn(ctx context.Context, writer transactionStart
 			}
 			return readRuntimeGraphBuild(ctx, tx, ref, id)
 		})
-		return err
 	})
-	return recoverProjectOwnerCommand(ctx, s, ref.ProjectKey, credential, in.RequestID, out, err, func(tx pgx.Tx) (storage.GraphBuild, error) {
-		return in.Record(ctx, commandReceipts{tx, ref.Tenant}, graphRepositoryRef(ref), id, func() (storage.GraphBuild, error) {
-			return storage.GraphBuild{}, errUnknownTaskCommit
-		})
+}
+
+// A graph receipt is committed metadata. Only publishing new object references
+// needs the maintenance lock, acquired before the project lock.
+func runGraphOwnerReceipt[T any](ctx context.Context, s *Schema, writer transactionStarter, key storage.ProjectKey, credential, request string,
+	publishesObject bool, record func(pgx.Tx, reviewActor, time.Time, bool) (T, error),
+) (T, error) {
+	return runProjectReceiptCommand(ctx, s.pool, writer, request, func(tx pgx.Tx, replayOnly bool) (T, error) {
+		var zero T
+		if publishesObject && !replayOnly {
+			if err := lockGraphUse(ctx, tx); err != nil {
+				return zero, err
+			}
+		}
+		actor, expiry, err := lockReviewAuthority(ctx, tx, key, credential, true)
+		if err != nil {
+			return zero, err
+		}
+		now, err := projectReceiptCommandClock(ctx, tx, key, expiry, replayOnly)
+		if err != nil {
+			return zero, err
+		}
+		return record(tx, actor, now, replayOnly)
 	})
 }
 

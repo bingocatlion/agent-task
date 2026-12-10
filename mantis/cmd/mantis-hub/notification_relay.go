@@ -59,12 +59,15 @@ type hubNoticeReceipt struct {
 	EventType string `json:"eventType"`
 }
 
-func (b hubNoticeBinding) checkReceipt(cursor int64, receipt hubNoticeReceipt) error {
+func (b hubNoticeBinding) receiptID(cursor int64) string {
 	// The platform hashes these event coordinates to deduplicate its outbox.
 	key := strings.Join([]string{"hub_event", strings.TrimSpace(b.PlatformProject), b.Bot, b.Source, b.Project,
 		strconv.FormatInt(cursor, 10)}, "\x00")
-	expected := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
-	if receipt.ID != expected || receipt.Status == "" {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+}
+
+func (b hubNoticeBinding) checkReceipt(cursor int64, receipt hubNoticeReceipt) error {
+	if receipt.ID != b.receiptID(cursor) || strings.TrimSpace(receipt.Status) == "" {
 		return fmt.Errorf("notification receipt does not match event %d and its destination", cursor)
 	}
 	return nil
@@ -220,26 +223,29 @@ func relayHubNotification(ctx context.Context, platform apiClient, binding hubNo
 	input := hubNoticePayload{Source: binding.Source, Project: binding.Project, Cursor: event.Cursor, Kind: event.Kind, Status: event.Status}
 	var receipt hubNoticeReceipt
 	err := callLoopForge(ctx, platform, http.MethodPost, binding.platformPath(), input, http.StatusOK, &receipt)
-	if err == nil && receipt.EventType == "" {
-		// Earlier platform versions include the event type on GET only.
-		if err := binding.checkReceipt(event.Cursor, receipt); err != nil {
-			return err
+	if err == nil {
+		if receipt.ID != "" && receipt.ID != binding.receiptID(event.Cursor) {
+			return fmt.Errorf("notification receipt does not match event %d and its destination", event.Cursor)
+		}
+		if receipt.EventType != "" && receipt.EventType != eventType {
+			return fmt.Errorf("notification receipt type does not match event %d", event.Cursor)
+		}
+		if receipt.ID != "" && strings.TrimSpace(receipt.Status) != "" && receipt.EventType != "" {
+			return nil
 		}
 	}
-	if err != nil || receipt.EventType == "" {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		var response *loopForgeHTTPError
-		if errors.As(err, &response) && response.status/100 != 5 {
-			return err
-		}
-		// A gateway can replace an upstream response after the queue commits.
-		// Check the original coordinates without submitting the event again.
-		receipt = hubNoticeReceipt{}
-		if lookupErr := callLoopForge(ctx, platform, http.MethodGet, binding.receiptPath(event.Cursor), nil, http.StatusOK, &receipt); lookupErr != nil {
-			return fmt.Errorf("submission could not be confirmed: %w", errors.Join(err, lookupErr))
-		}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	var response *loopForgeHTTPError
+	if errors.As(err, &response) && response.status/100 != 5 && response.status != http.StatusRequestTimeout {
+		return err
+	}
+	// A gateway may replace a committed reply with a timeout or incomplete
+	// receipt. Earlier platform versions also omit the event type on POST.
+	receipt = hubNoticeReceipt{}
+	if lookupErr := callLoopForge(ctx, platform, http.MethodGet, binding.receiptPath(event.Cursor), nil, http.StatusOK, &receipt); lookupErr != nil {
+		return fmt.Errorf("submission could not be confirmed: %w", errors.Join(err, lookupErr))
 	}
 	if err := binding.checkReceipt(event.Cursor, receipt); err != nil {
 		return err

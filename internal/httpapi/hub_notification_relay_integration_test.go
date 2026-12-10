@@ -341,7 +341,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 			// Replace the upstream reply only after the real queue committed.
 			close(firstCommitted)
 			<-releaseFirstReceipt
-			http.Error(w, "upstream response lost", http.StatusBadGateway)
+			http.Error(w, "upstream response lost", http.StatusRequestTimeout)
 			return
 		}
 		if submitted == 2 && capture.Code == http.StatusOK {
@@ -372,6 +372,12 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 			}
 			t.Error(err)
 		}
+		if submitted == 5 && capture.Code == http.StatusOK {
+			// The gateway acknowledges HTTP without returning the archived receipt.
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
 		for key, values := range capture.Header() {
 			w.Header()[key] = values
 		}
@@ -397,7 +403,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	output, competingErr := exec.CommandContext(ctx, binary, relay...).CombinedOutput()
 	unblock()
 	if err := <-first; err != nil {
-		t.Fatalf("the relay could not recover the original receipt after HTTP 502: %v", err)
+		t.Fatalf("the relay could not recover the original receipt after HTTP 408: %v", err)
 	}
 	if competingErr == nil || !bytes.Contains(output, []byte("notification checkpoint is in use by another relay")) {
 		t.Fatalf("another relay process was not rejected before posting: %v (%s)", competingErr, output)
@@ -405,7 +411,7 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	if requests.Load() != 1 || recoveryReads.Load() != 1 {
 		t.Fatalf("expected one POST and one read-only lookup, got %d POST and %d GET", requests.Load(), recoveryReads.Load())
 	}
-	t.Log("Platform commit followed by HTTP 502 recovered with one POST and one read-only receipt lookup")
+	t.Log("Platform commit followed by HTTP 408 recovered with one POST and one read-only receipt lookup")
 	if driver == "scylladb" || driver == "mongodb" {
 		closeHub()
 		restartedURL, _ := startHub()
@@ -529,8 +535,12 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	if err := os.Remove(state); err != nil {
 		t.Fatal(err)
 	}
+	beforeArchiveLookup := recoveryReads.Load()
 	if err := runCLI(relay...); err != nil {
 		t.Fatal(err)
+	}
+	if recoveryReads.Load() != beforeArchiveLookup+1 {
+		t.Fatal("an empty HTTP 200 after archive did not recover the original receipt by GET")
 	}
 	if processed, err := service.ProcessOne(ctx); processed || err != nil || requests.Load() != 5 {
 		t.Fatalf("replay after restoring the initial cursor created outbound work: processed=%t, posts=%d, err=%v", processed, requests.Load(), err)

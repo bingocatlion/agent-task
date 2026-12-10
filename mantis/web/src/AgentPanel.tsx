@@ -221,7 +221,7 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
           close={() => setWizard(false)} onIssued={refresh} />
       )}
       {owner && capabilities?.registration_approval && registrations && (
-        <AgentRegistrationDialog api={api} project={project} eventHead={registrationEvent} close={() => setRegistrations(false)} />
+        <AgentRegistrationDialog api={api} project={project} session={session} eventHead={registrationEvent} close={() => setRegistrations(false)} />
       )}
       {owner && capabilities?.independent_credentials && inventoryAgent && (
         <CredentialInventory api={api} agent={inventoryAgent} tasks={tasks} channels={capabilities.credential_channels === true}

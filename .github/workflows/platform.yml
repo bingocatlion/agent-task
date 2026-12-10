@@ -507,12 +507,41 @@ jobs:
         env:
           MANTIS_SCYLLADB_FIXTURE_IMAGE: scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
         run: bash e2e/mantis/scylladb-team-atomicity.sh --notification-relay
+  mantis-registration-browser:
+    name: Mantis Hub registration in Chromium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: mantis/go.mod
+          cache-dependency-path: mantis/go.sum
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Install PostgreSQL 16 server and client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - name: Install Chromium
+        working-directory: e2e
+        run: |
+          npm ci --no-audit --no-fund
+          bash ../scripts/install-playwright-deps.sh npx playwright
+      - name: Build the Hub and registration web console
+        run: make mantis-build MANTIS_OUT="$RUNNER_TEMP/mantis-registration"
+      - name: Verify SQLite and PostgreSQL TLS registration
+        run: |
+          node e2e/mantis/hub-registration-ui.mjs "$RUNNER_TEMP/mantis-registration/mantis-hub" mantis/web/dist
+          bash e2e/mantis/postgres-schema.sh --registration-ui "$PWD/mantis/web/dist"
   platform-required:
     # Stable check name for branch protection. An admin marks this required
     # in GitHub; the workflow does not change repository settings.
     name: platform-required
     if: always()
-    needs: [core, webtest, browser, first-run, mantis-storage-required, mantis-notification-relay]
+    needs: [core, webtest, browser, first-run, mantis-storage-required, mantis-notification-relay, mantis-registration-browser]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform job to pass
@@ -523,14 +552,16 @@ jobs:
           FIRST_RUN_RESULT: ${{ needs.first-run.result }}
           STORAGE_RESULT: ${{ needs.mantis-storage-required.result }}
           RELAY_RESULT: ${{ needs.mantis-notification-relay.result }}
+          REGISTRATION_RESULT: ${{ needs.mantis-registration-browser.result }}
         run: |
           if [[ "$CORE_RESULT" != "success" ||
                 "$WEBTEST_RESULT" != "success" ||
                 "$BROWSER_RESULT" != "success" ||
                 "$FIRST_RUN_RESULT" != "success" ||
                 "$STORAGE_RESULT" != "success" ||
-                "$RELAY_RESULT" != "success" ]]; then
+                "$RELAY_RESULT" != "success" ||
+                "$REGISTRATION_RESULT" != "success" ]]; then
             echo "core=$CORE_RESULT webtest=$WEBTEST_RESULT browser=$BROWSER_RESULT" \
-                 "first-run=$FIRST_RUN_RESULT Mantis storage=$STORAGE_RESULT relay=$RELAY_RESULT" >&2
+                 "first-run=$FIRST_RUN_RESULT Mantis storage=$STORAGE_RESULT relay=$RELAY_RESULT registration=$REGISTRATION_RESULT" >&2
             exit 1
           fi

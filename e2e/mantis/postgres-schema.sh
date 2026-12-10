@@ -6,9 +6,9 @@ repository=$(cd "$(dirname "$0")/../.." && pwd)
 postgres_migrations=("$repository"/mantis/hub/storage/postgres/migrations/[0-9][0-9][0-9]_*.sql)
 expected_pg_version=${#postgres_migrations[@]}
 case "$#:${1:-}" in
-  0:|1:--go-only|1:--cli-only|1:--notification-relay|2:--hub-ui|3:--mongodb-stage) ;;
+  0:|1:--go-only|1:--cli-only|1:--notification-relay|2:--hub-ui|2:--registration-ui|3:--mongodb-stage) ;;
   *)
-    printf 'Usage: %s [--go-only | --cli-only | --notification-relay | --hub-ui <web-dist> | --mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
+    printf 'Usage: %s [--go-only | --cli-only | --notification-relay | --hub-ui <web-dist> | --registration-ui <web-dist> | --mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
     exit 2
     ;;
 esac
@@ -94,13 +94,21 @@ run_pg pg_ctl -D "$work/data" -l "$work/postgres.log" -w start >/dev/null
 url() {
   printf 'postgresql://mantis_fixture@127.0.0.1:%s/%s?sslmode=verify-full&sslrootcert=%s/server.crt&pool_max_conns=4' "$port" "$1" "$work"
 }
-if [ "${1:-}" = --hub-ui ]; then
-  createdb -h "$work/socket" -p "$port" -U mantis_fixture mantis_test_rules_ui
-  PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$port" -U mantis_fixture -d mantis_test_rules_ui \
+if [[ "${1:-}" == --hub-ui || "${1:-}" == --registration-ui ]]; then
+  if [ "$1" = --registration-ui ]; then
+    database=mantis_test_registration_web
+    dsn_key=MANTIS_REGISTRATION_POSTGRES_DSN
+    scenario=hub-registration-ui.mjs
+  else
+    database=mantis_test_rules_ui
+    dsn_key=MANTIS_RULE_UI_POSTGRES_DSN
+    scenario=hub-realtime-ui.mjs
+  fi
+  createdb -h "$work/socket" -p "$port" -U mantis_fixture "$database"
+  PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$port" -U mantis_fixture -d "$database" \
     -X -Atc "SELECT current_setting('server_version'), version FROM pg_stat_ssl WHERE pid=pg_backend_pid()"
   make -s -C "$repository" MANTIS_OUT="$work/bin" mantis-hub
-  MANTIS_RULE_UI_POSTGRES_DSN="$(url mantis_test_rules_ui)" \
-    node "$repository/e2e/mantis/hub-realtime-ui.mjs" "$work/bin/mantis-hub" "$2"
+  env "$dsn_key=$(url "$database")" node "$repository/e2e/mantis/$scenario" "$work/bin/mantis-hub" "$2"
   exit
 fi
 if [ "${1:-}" = --notification-relay ]; then

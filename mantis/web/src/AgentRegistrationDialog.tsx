@@ -3,6 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { MantisSdkError } from "@mantis/sdk";
 import type { HubAgentRegistration, HubAgentScope, HubApi, HubEnrollmentCode } from "@mantis/sdk";
+import { clearRegistrationWrite, loadRegistrationWrites, storeRegistrationWrite } from "./registrationWriteJournal";
+import type { RegistrationWrite } from "./registrationWriteJournal";
+import type { ReviewScope } from "./reviewWriteJournal";
+import { message, newRequestID, writeMayHaveCommitted } from "./taskPresentation";
 
 const stateLabels: Record<HubAgentRegistration["state"], string> = {
   pending: "待批准",
@@ -13,20 +17,21 @@ const stateLabels: Record<HubAgentRegistration["state"], string> = {
 };
 const scopeLabels: Record<HubAgentScope, string> = { read: "只读", write: "读写", admin: "项目管理" };
 
-export function AgentRegistrationDialog({ api, project, eventHead, close }: {
+export function AgentRegistrationDialog({ api, project, session, eventHead, close }: {
   api: HubApi;
   project: string;
+  session: ReviewScope;
   eventHead?: number;
   close: () => void;
 }) {
   const [records, setRecords] = useState<HubAgentRegistration[]>();
-  const [scope, setScope] = useState<HubAgentScope>("write");
+  const [pending, setPending] = useState(() => loadRegistrationWrites(session, project));
+  const [scope, setScope] = useState<HubAgentScope>(pending.invite?.scope ?? "write");
   const [invitation, setInvitation] = useState<HubEnrollmentCode>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  const decisionRequests = useRef(new Map<string, string>());
-  const invitationRequests = useRef(new Map<string, string>());
+  const inFlight = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -38,48 +43,48 @@ export function AgentRegistrationDialog({ api, project, eventHead, close }: {
     return () => controller.abort();
   }, [api, project, eventHead, revision]);
 
-  async function run(action: () => Promise<void>) {
-    if (busy) return;
+  async function submit(command: RegistrationWrite) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    storeRegistrationWrite(session, project, command);
+    setPending(previous => ({ ...previous, [command.kind]: command }));
     setBusy(true);
     setError("");
+    function complete() {
+      clearRegistrationWrite(session, project, command);
+      setPending(previous => ({ ...previous, [command.kind]: undefined }));
+    }
     try {
-      await action();
+      if (command.kind === "invite") {
+        setInvitation(undefined);
+        const issued = await api.createApprovalEnrollment(project, command.scope, command.requestId);
+        if (typeof issued?.code !== "string" || !issued.code.startsWith("enroll_") ||
+          typeof issued.expires_at !== "string" || !Number.isFinite(Date.parse(issued.expires_at))) {
+          throw new MantisSdkError("protocol", "注册码应答不完整。");
+        }
+        setInvitation(issued);
+      } else {
+        const updated = await api.decideRegistration(project, command.registration, command.decision, command.requestId);
+        if (updated?.registration_id !== command.registration || updated.project !== project ||
+          updated.state !== (command.decision === "approve" ? "approved" : "rejected")) {
+          throw new MantisSdkError("protocol", "注册审批应答与原请求不一致。");
+        }
+        setRecords(previous => previous?.map(item => item.registration_id === command.registration && item.state === "pending" ? updated : item));
+        setRevision(previous => previous + 1);
+      }
+      complete();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "注册操作失败。");
+      if (!writeMayHaveCommitted(failure)) complete();
+      setError(message(failure));
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
 
-  function decide(id: string, decision: "approve" | "reject") {
-    void run(async () => {
-      const key = `${project}/${id}/${decision}`;
-      const requestId = decisionRequests.current.get(key) ?? crypto.randomUUID();
-      decisionRequests.current.set(key, requestId);
-      const updated = await api.decideRegistration(project, id, decision, requestId);
-      decisionRequests.current.delete(key);
-      setRecords(previous => previous?.map(item => item.registration_id === id ? updated : item));
-      setRevision(previous => previous + 1);
-    });
-  }
-
-  function issueInvitation() {
-    void run(async () => {
-      const key = `${project}/${scope}`;
-      const requestId = invitationRequests.current.get(key) ?? crypto.randomUUID();
-      invitationRequests.current.set(key, requestId);
-      setInvitation(undefined);
-      try {
-        setInvitation(await api.createApprovalEnrollment(project, scope, requestId));
-        invitationRequests.current.delete(key);
-      } catch (failure) {
-        if (failure instanceof MantisSdkError && failure.code === "CONFLICT") {
-          invitationRequests.current.delete(key);
-        }
-        throw failure;
-      }
-    });
-  }
+  const retryInvitation = pending.invite;
+  const retryDecision = pending.decision;
+  const applicant = records?.find(item => item.registration_id === retryDecision?.registration)?.name ?? retryDecision?.registration;
 
   return (
     <Dialog open onClose={busy ? undefined : close} fullWidth maxWidth="sm" aria-labelledby="agent-registration-title">
@@ -89,18 +94,24 @@ export function AgentRegistrationDialog({ api, project, eventHead, close }: {
           {error && <Alert severity="error">{error}</Alert>}
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
             <TextField id="registration-scope" select fullWidth label="注册权限" value={scope}
-              disabled={busy} onChange={event => setScope(event.target.value as HubAgentScope)}>
+              disabled={busy || !!retryInvitation} onChange={event => setScope(event.target.value as HubAgentScope)}>
               {Object.entries(scopeLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
             </TextField>
-            <Button variant="contained" sx={{ flexShrink: 0 }} disabled={busy}
-              onClick={issueInvitation}>
+            <Button variant="contained" sx={{ flexShrink: 0 }} disabled={busy || !!retryInvitation}
+              onClick={() => void submit({ kind: "invite", scope, requestId: newRequestID("registration") })}>
               生成注册码
             </Button>
           </Stack>
+          {retryInvitation && <Alert severity="warning" action={(
+            <Button color="inherit" size="small" disabled={busy} onClick={() => void submit(retryInvitation)}>取回原注册码</Button>
+          )}>{scopeLabels[retryInvitation.scope]}注册码的签发结果待核对。</Alert>}
           {invitation && <Stack spacing={0.5}>
             <TextField label="一次性注册码" value={invitation.code} slotProps={{ input: { readOnly: true } }} />
             <Typography variant="caption">到期时间 {new Date(invitation.expires_at).toLocaleString("zh-CN")}</Typography>
           </Stack>}
+          {retryDecision && <Alert severity="warning" action={(
+            <Button color="inherit" size="small" disabled={busy} onClick={() => void submit(retryDecision)}>重试原审批</Button>
+          )}>申请 {applicant} 的{retryDecision.decision === "approve" ? "批准" : "拒绝"}结果待核对。</Alert>}
           {records?.length === 0 && <Typography color="text.secondary">暂无注册申请</Typography>}
           {records?.map(item => (
             <Card key={item.registration_id} component="article" aria-label={item.name} variant="outlined">
@@ -112,8 +123,10 @@ export function AgentRegistrationDialog({ api, project, eventHead, close }: {
                   </Stack>
                   <Typography variant="caption">{scopeLabels[item.scope]} · 到期 {new Date(item.expires_at).toLocaleString("zh-CN")}</Typography>
                   {item.state === "pending" && <Stack direction="row" spacing={1}>
-                    <Button size="small" disabled={busy} onClick={() => decide(item.registration_id, "approve")}>批准</Button>
-                    <Button size="small" color="error" disabled={busy} onClick={() => decide(item.registration_id, "reject")}>拒绝</Button>
+                    <Button size="small" disabled={busy || !!retryDecision} onClick={() => void submit({ kind: "decision",
+                      registration: item.registration_id, decision: "approve", requestId: newRequestID("registration") })}>批准</Button>
+                    <Button size="small" color="error" disabled={busy || !!retryDecision} onClick={() => void submit({ kind: "decision",
+                      registration: item.registration_id, decision: "reject", requestId: newRequestID("registration") })}>拒绝</Button>
                   </Stack>}
                 </Stack>
               </CardContent>

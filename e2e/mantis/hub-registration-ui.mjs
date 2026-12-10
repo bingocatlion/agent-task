@@ -60,9 +60,30 @@ try {
     await expect(page.getByRole('tab', { name: 'Agent', exact: true })).toBeVisible();
   }
   await expect(reader.getByRole('button', { name: '注册审批' })).toHaveCount(0);
-  await admin.getByRole('button', { name: '注册审批', exact: true }).click({ timeout: 5000 });
+  const openRegistration = () => admin.getByRole('button', { name: '注册审批', exact: true }).click({ timeout: 5000 });
+  const connectAdminPage = async credential => {
+    await admin.getByLabel('访问 Token').fill(credential);
+    await admin.getByRole('button', { name: '连接', exact: true }).click();
+    await expect(admin.getByRole('tab', { name: 'Agent', exact: true })).toBeVisible();
+  };
+  const selectProject = async project => {
+    await admin.getByRole('combobox', { name: '项目', exact: true }).click();
+    await admin.getByRole('option', { name: project, exact: true }).click();
+  };
+  const journal = () => admin.evaluate(() => Object.keys(sessionStorage)
+    .filter(key => key.startsWith('mantis.hub.registration-write.v1:'))
+    .map(key => JSON.parse(sessionStorage.getItem(key))));
+  const events = async kind => {
+    const response = await fetch(base + '/api/hub/v1/projects/demo/events?after=0', { headers: { Authorization: 'Bearer ' + owner } });
+    assert.equal(response.status, 200);
+    return (await response.json()).items.filter(event => event.kind === kind);
+  };
+  await openRegistration();
   const dialog = admin.getByRole('dialog', { name: 'Agent 注册审批' });
+  const retryInvite = dialog.getByRole('button', { name: '取回原注册码', exact: true });
+  const retryDecision = dialog.getByRole('button', { name: '重试原审批', exact: true });
   const issuanceURL = base + '/api/hub/v1/agents/enrollment/approval';
+  const beforeInvites = (await events('enrollment_issued')).length;
   const issuanceKeys = [];
   let committedInvite;
   await admin.route(issuanceURL, async route => {
@@ -72,16 +93,38 @@ try {
       assert.equal(committed.status(), 200);
       committedInvite = await committed.json();
       await route.abort('failed');
+    } else if (issuanceKeys.length === 2) {
+      const committed = await route.fetch();
+      assert.equal(committed.status(), 200);
+      await route.fulfill({ response: committed, json: {} });
     } else {
       await route.continue();
     }
   });
   await dialog.getByRole('button', { name: '生成注册码', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toBeVisible();
-  await dialog.getByRole('button', { name: '生成注册码', exact: true }).click();
+  await expect(dialog.getByText('The connection to the API failed.', { exact: true })).toBeVisible();
+  await admin.reload();
+  await connectAdminPage(observer.token);
+  await expect(admin.getByRole('button', { name: '注册审批', exact: true })).toHaveCount(0);
+  await admin.getByRole('button', { name: '退出', exact: true }).click();
+  await connectAdminPage(owner);
+  await selectProject('team-review');
+  await openRegistration();
+  await expect(retryInvite).toHaveCount(0);
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  await selectProject('demo');
+  await openRegistration();
+  await expect(retryInvite).toBeEnabled();
+  assert.equal(issuanceKeys.length, 1, 'Reload, reconnect or project change resubmitted an invitation');
+  assert.deepEqual(await journal(), [{ kind: 'invite', requestId: issuanceKeys[0], scope: 'write' }]);
+  await retryInvite.click();
+  await expect(dialog.getByText('注册码应答不完整。', { exact: true })).toBeVisible();
+  await retryInvite.click();
   await expect(dialog.getByLabel('一次性注册码')).toBeVisible();
-  assert.match(issuanceKeys[0], /^[a-f0-9-]{36}$/);
-  assert.deepEqual(issuanceKeys, [issuanceKeys[0], issuanceKeys[0]]);
+  assert.match(issuanceKeys[0], /^registration-[a-f0-9]{32}$/);
+  assert.deepEqual(issuanceKeys, [issuanceKeys[0], issuanceKeys[0], issuanceKeys[0]]);
+  assert.deepEqual(await journal(), []);
+  assert.equal((await events('enrollment_issued')).length, beforeInvites + 1);
   assert.ok((await dialog.getByLabel('一次性注册码').inputValue()) === committedInvite.code);
   const cliInvitation = await command(['enrollment', '-project', 'demo', '-require-approval',
     '-registration-request-id', issuanceKeys[0]], { MANTIS_OWNER_TOKEN: owner });
@@ -111,12 +154,8 @@ try {
   await expect(row.getByText('待批准', { exact: true })).toBeVisible();
   const inboxURL = base + '/api/hub/v1/projects/demo/registrations';
   const decisionURL = inboxURL + '/' + id + '/decision';
-  const currentInbox = await fetch(inboxURL, { headers: { Authorization: 'Bearer ' + owner } });
-  assert.equal(currentInbox.status, 200);
-  const beforeApproval = await currentInbox.json();
   const sentKeys = [];
-  // Delay the browser's inbox refresh until its response loss has been reconciled.
-  await admin.route(inboxURL, route => sentKeys.length < 2 ? route.fulfill({ json: beforeApproval }) : route.continue());
+  const claimArgs = ['registration-claim', '-id', id, '-registration-request-id', randomBytes(16).toString('hex')];
   await admin.route(decisionURL, async route => {
     sentKeys.push(route.request().postDataJSON().request_id);
     if (sentKeys.length === 1) {
@@ -129,22 +168,30 @@ try {
     }
   });
   await row.getByRole('button', { name: '批准', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog.getByText('The connection to the API failed.', { exact: true })).toBeVisible();
   if (process.env.MANTIS_REGISTRATION_EVIDENCE_DIR) {
     await dialog.screenshot({ path: join(process.env.MANTIS_REGISTRATION_EVIDENCE_DIR, 'approval-connection-lost.png'), mask: [dialog.getByLabel('一次性注册码')] });
   }
-  await row.getByRole('button', { name: '批准', exact: true }).click();
-  await expect(row.getByText('已批准', { exact: true })).toBeVisible();
+  const agent = await command(claimArgs, { MANTIS_REGISTRATION_PROOF: proof });
+  await admin.reload();
+  await connectAdminPage(owner);
+  await openRegistration();
+  await expect(row.getByText('已领取凭证', { exact: true })).toBeVisible();
+  await expect(retryDecision).toBeEnabled();
+  assert.equal(sentKeys.length, 1, 'Reload resubmitted a decision');
+  assert.deepEqual(await journal(), [{ kind: 'decision', requestId: sentKeys[0], registration: id, decision: 'approve' }]);
+  await retryDecision.click();
+  await expect(retryDecision).toHaveCount(0);
+  await expect(row.getByText('已领取凭证', { exact: true })).toBeVisible();
   assert.equal(sentKeys.length, 2);
-  assert.match(sentKeys[0], /^[a-f0-9-]{36}$/);
+  assert.match(sentKeys[0], /^registration-[a-f0-9]{32}$/);
   assert.equal(sentKeys[0], sentKeys[1]);
+  assert.deepEqual(await journal(), []);
+  assert.equal((await events('registration_approved')).length, 1);
   if (process.env.MANTIS_REGISTRATION_EVIDENCE_DIR) {
     await dialog.screenshot({ path: join(process.env.MANTIS_REGISTRATION_EVIDENCE_DIR, 'approval-replayed.png'), mask: [dialog.getByLabel('一次性注册码')] });
   }
-  await admin.unroute(inboxURL);
   await admin.unroute(decisionURL);
-  const claimArgs = ['registration-claim', '-id', id, '-registration-request-id', randomBytes(16).toString('hex')];
-  const agent = await command(claimArgs, { MANTIS_REGISTRATION_PROOF: proof });
   const repeatedClaim = await command(claimArgs, { MANTIS_REGISTRATION_PROOF: proof });
   assert.equal(agent.agent_id, id);
   assert.ok(repeatedClaim.token === agent.token && repeatedClaim.expires_at === agent.expires_at,
@@ -431,10 +478,10 @@ try {
     }
   });
   await newProject.getByRole('button', { name: '创建', exact: true }).click();
-  await expect(newProject.getByRole('alert')).toBeVisible();
-  await newProject.getByRole('button', { name: '创建', exact: true }).click();
   await expect(newProject).toBeHidden();
-  assert.match(projectKeys[0], /^[a-f0-9-]{36}$/);
+  await admin.getByRole('button', { name: '重试原创建', exact: true }).click();
+  await expect(admin.getByRole('combobox', { name: '项目', exact: true })).toContainText('browser-provisioning');
+  assert.match(projectKeys[0], /^project-[a-f0-9]{32}$/);
   assert.deepEqual(projectKeys, [projectKeys[0], projectKeys[0]]);
   await admin.unroute(projectURL);
   const replayedProject = await command(['project', '-project', 'browser-provisioning', '-unblock-on', 'done',
@@ -449,6 +496,8 @@ try {
     ' MUI and CLI credential controls including overlap, renewal and legacy immediate rotation');
   console.log('PASS ' + (postgresDSN ? 'PostgreSQL' : 'SQLite') +
     ' approval inbox, live updates, read-only visibility, CLI registration, approval and rejection audit');
+  console.log('PASS ' + (postgresDSN ? 'PostgreSQL' : 'SQLite') +
+    ' Owner recovered the original invitation and registration decision after reload, with one event each and no stored secrets');
 } finally {
   if (browser) await browser.close();
   hub.stdin.end();

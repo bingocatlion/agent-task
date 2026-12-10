@@ -11530,3 +11530,13 @@ Ubuntu ECS 上 SQLite SQL 060 和 PostgreSQL 16.16 TLS 1.3 SQL 059 各运行两�
 ECS 网桥直连 TLS、每 Hub 4 条数据库连接。两版各完成 20 个 Agent 的 1,280 笔写入及三类各 320 条事件。整体服务端 p95 为 40.4 和 41.5 ms，两版的较慢 Hub 为 40.553 和 44.005 ms。交接服务端 p95 为 44.909 和 44.496 ms。双看板首屏 p95 为 131 / 136 ms 和 129 / 132 ms。两份报告通过网桥容量校验，并被物理双机校验按拓扑拒绝。一对样本用于检查常规负载回归。
 
 旧版及新版竞态日志 SHA-256 为 `3f2196aed31b682c07dabf28b39526211175f712d0bcee8b814f6a5a030e1181` 和 `ff52107c3a659a32326190c7f1d608ef7c5f675b8743308521f6c8844cee4b39`。网桥容量报告分别为 `f19ca6e600b4debf689c32ffe54da90aaebfb4eedd38e05488dcd02beb65454c` 和 `fd14b4f2963a072871786d3da33983ac02348cffa377cee5ea2b1c98c7811d05`。脱敏竞态摘要为 `e44f7ba165a49ce32f668764200eb36d9139d78b5a6382c94d7054901f03892b`。
+
+### 注册审批刷新后的原请求复验
+
+2026-12-10（北京时间）。旧版保存原请求 ID 的范围是打开的注册对话框。新的页面会话记录按 Hub、Owner、项目和操作限定。Owner 可在同标签页刷新并重登后重试。浏览器只保存请求 ID、原权限或原审批参数。注册码、登记证明和访问 Token 均不写入会话记录。
+
+Ubuntu ECS 使用 Chromium、SQLite SQL 060 及 PostgreSQL 16.16 TLS 1.3 SQL 059。签发已提交后丢弃应答，刷新后只读身份和另一项目都无法看到原请求。原 Owner 重试收到空应答时保留待核对记录，再次重试恢复原码和到期时间。真实 CLI 取回相同结果。每库只产生一条 `enrollment_issued`。
+
+审批提交后丢弃应答，申请人先通过 CLI 领取凭证。Owner 刷新后重新发出原审批，当前列表保持「已领取凭证」。重复审批和领证分别返回原有结果，每库只产生一条 `registration_approved`。确认后清除会话记录。注册拒绝、凭证轮换续期、授权撤销、资源权限和项目创建回执在同套浏览器回归通过。
+
+PostgreSQL 复现入口为 `bash e2e/mantis/postgres-schema.sh --registration-ui <web-dist>`。SQLite 与 PostgreSQL TLS 的注册浏览器回归加入 GitHub Actions 的 `platform-required` 门禁。旧版、SQLite 和 PostgreSQL 日志 SHA-256 为 `7c967b512501e9fa778413af55218c67cb1025fcafb02cf97e0ecab5f3a201a7`、`569da8930c5ecd6b3400450765ca649833871f68428e9db241c70e9607259c72` 和 `4b85aa75f9d071be3e6caf2bd1fe4bb84378ad22c210105dc31b81975180f889`，脱敏摘要为 `04dc9674c2645c2828da676614fa9ffcd561bd85a3dd7b61aacdddfc91b0429f`。

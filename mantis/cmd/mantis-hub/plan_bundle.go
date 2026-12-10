@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/repoidentity"
 )
 
@@ -56,51 +57,114 @@ func importPlanBundle(ctx context.Context, c apiClient, input hub.PlanBundleInpu
 }
 
 func applyPlanBundleWithClient(ctx context.Context, c apiClient, input hub.ApplyPlanBundleInput) (hub.PlanImportResult, error) {
-	var result hub.PlanImportResult
+	if input.ExpectedPlanVersion == nil {
+		return hub.PlanImportResult{}, errors.New("supply the inspected OpenSpec plan version")
+	}
+	result := checkedReceipt[hub.PlanImportResult]{matches: func(got hub.PlanImportResult) bool {
+		if got.ImportID != input.ImportID || got.PlanVersion <= 0 || got.PlanVersion-1 != *input.ExpectedPlanVersion || len(got.Tasks) == 0 {
+			return false
+		}
+		for _, task := range got.Tasks {
+			if task.Project != input.Project || task.Change != input.Change || !storage.ValidRuntimeIdentifier(task.ID) || task.SpecKey == "" {
+				return false
+			}
+		}
+		checklist := false
+		for _, doc := range got.Documents {
+			if doc.Project != input.Project || doc.Change != input.Change || doc.TaskID != "" || doc.Name == "" || doc.Version < 1 {
+				return false
+			}
+			checklist = checklist || doc.Name == "tasks.md"
+		}
+		return checklist
+	}}
 	if err := c.postWithReceipt(ctx, "/openspec/import/apply", input, &result); err != nil {
-		return result, fmt.Errorf("apply-import (-import-id %q -manifest-sha256 %q -plan-version %d): %w",
+		return result.value, fmt.Errorf("apply-import (-import-id %q -manifest-sha256 %q -plan-version %d): %w",
 			input.ImportID, input.ManifestSHA256, *input.ExpectedPlanVersion, err)
 	}
-	return result, nil
+	return result.value, nil
+}
+
+type planPreviewAcknowledgment struct {
+	hub.PlanImportPreview
+	ExpectedPlanVersion *int64 `json:"expected_plan_version"`
 }
 
 func previewBundleWithClient(ctx context.Context, c apiClient, input hub.PlanBundleInput) (hub.PlanImportPreview, error) {
-	var preview hub.PlanImportPreview
+	var empty hub.PlanImportPreview
+	proofs := make(map[string]hub.PlanStageFileProof, len(input.Files))
 	size := 0
 	for path, content := range input.Files {
 		size += len(path) + len(content)
+		digest := sha256.Sum256([]byte(content))
+		proofs[path] = hub.PlanStageFileProof{SHA256: hex.EncodeToString(digest[:]), Size: len(content)}
+	}
+	manifest := input
+	manifest.RequestID = ""
+	rawManifest, err := json.Marshal(manifest)
+	if err != nil {
+		return empty, err
+	}
+	digest := sha256.Sum256(rawManifest)
+	manifestSHA := hex.EncodeToString(digest[:])
+	requestPreview := func(path string, body any) (hub.PlanImportPreview, error) {
+		preview := checkedReceipt[planPreviewAcknowledgment]{matches: func(got planPreviewAcknowledgment) bool {
+			return got.ExpectedPlanVersion != nil && *got.ExpectedPlanVersion >= 0 &&
+				storage.ValidRuntimeIdentifier(got.ImportID) && got.ManifestSHA256 == manifestSHA &&
+				len(got.Tasks) > 0 && matchesPlanFiles(got.Files, proofs)
+		}}
+		if err := c.postWithReceipt(ctx, path, body, &preview); err != nil {
+			return empty, err
+		}
+		result := preview.value.PlanImportPreview
+		result.ExpectedPlanVersion = *preview.value.ExpectedPlanVersion
+		return result, nil
 	}
 	if size <= hub.MaxInlinePlanBundleBytes {
 		raw, err := json.Marshal(input)
 		if err != nil {
-			return preview, err
+			return empty, err
 		}
 		if len(raw) <= 4<<20 {
-			err = c.postWithReceipt(ctx, "/openspec/import/preview", input, &preview)
-			return preview, err
+			return requestPreview("/openspec/import/preview", input)
 		}
 	}
-	staging := hub.PlanStageInput{Bundle: input, RequestID: input.RequestID, FileProofs: make(map[string]hub.PlanStageFileProof, len(input.Files))}
+	staging := hub.PlanStageInput{Bundle: manifest, RequestID: input.RequestID, FileProofs: proofs}
 	staging.Bundle.Files = nil
-	staging.Bundle.RequestID = ""
-	for path, content := range input.Files {
-		digest := sha256.Sum256([]byte(content))
-		staging.FileProofs[path] = hub.PlanStageFileProof{SHA256: hex.EncodeToString(digest[:]), Size: len(content)}
-	}
-	var stage hub.PlanStage
+	stage := checkedReceipt[hub.PlanStage]{matches: func(got hub.PlanStage) bool {
+		id, exists := strings.CutPrefix(got.StageID, "stage_")
+		return exists && storage.ValidSHA256(id)
+	}}
 	if err := c.postWithReceipt(ctx, "/openspec/stages", staging, &stage); err != nil {
-		return preview, err
+		return empty, err
 	}
-	ref := hub.PlanStageRef{Project: input.Project, Change: input.Change, StageID: stage.StageID}
+	ref := hub.PlanStageRef{Project: input.Project, Change: input.Change, StageID: stage.value.StageID}
 	for path, content := range input.Files {
 		file := hub.PutPlanStageFileInput{PlanStageRef: ref, Path: path, ContentBase64: base64.StdEncoding.EncodeToString([]byte(content))}
-		var receipt hub.PlanStageFile
+		receipt := checkedReceipt[hub.PlanStageFile]{matches: func(got hub.PlanStageFile) bool {
+			return got.Path == path && got.SHA256 == proofs[path].SHA256
+		}}
 		if err := c.postWithReceipt(ctx, "/openspec/stages/files", file, &receipt); err != nil {
-			return preview, err
+			return empty, err
 		}
 	}
-	err := c.postWithReceipt(ctx, "/openspec/stages/preview", ref, &preview)
-	return preview, err
+	return requestPreview("/openspec/stages/preview", ref)
+}
+
+func matchesPlanFiles(files []hub.ImportFile, proofs map[string]hub.PlanStageFileProof) bool {
+	if len(files) != len(proofs) {
+		return false
+	}
+	seen := make(map[string]struct{}, len(files))
+	for _, file := range files {
+		proof, expected := proofs[file.Path]
+		_, duplicate := seen[file.Path]
+		if !expected || duplicate || file.SHA256 != proof.SHA256 || file.Document != storage.PlanBundleDocumentName(file.Path) {
+			return false
+		}
+		seen[file.Path] = struct{}{}
+	}
+	return true
 }
 
 func inferPlanRepository(ctx context.Context, c apiClient, project, change, checklist string) (string, error) {

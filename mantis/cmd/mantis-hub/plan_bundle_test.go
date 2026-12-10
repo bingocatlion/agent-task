@@ -16,6 +16,13 @@ import (
 )
 
 func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
+	for _, scenario := range []string{"disconnected response", "invalid acknowledgement"} {
+		t.Run(scenario, func(t *testing.T) { testCLIPlanBundleRecovery(t, scenario == "invalid acknowledgement") })
+	}
+}
+
+func testCLIPlanBundleRecovery(t *testing.T, invalidAcknowledgment bool) {
+	t.Helper()
 	ctx := t.Context()
 	root := t.TempDir()
 	dir := filepath.Join(root, "openspec", "changes", "bundle")
@@ -146,6 +153,30 @@ func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
 			w.WriteHeader(committed.Code)
 			return
 		}
+		if invalidAcknowledgment {
+			var acknowledgment map[string]any
+			if err := json.Unmarshal(committed.Body.Bytes(), &acknowledgment); err != nil {
+				t.Errorf("decode original %s acknowledgment: %v", path, err)
+				return
+			}
+			switch path {
+			case "/openspec/stages":
+				delete(acknowledgment, "stage_id")
+			case "/openspec/stages/files":
+				acknowledgment["sha256"] = strings.Repeat("a", 64)
+			case "/openspec/stages/preview":
+				acknowledgment["manifest_sha256"] = strings.Repeat("b", 64)
+			case "/openspec/import/preview":
+				delete(acknowledgment, "expected_plan_version")
+			case "/openspec/import/apply":
+				acknowledgment["import_id"] = "import_another_preview"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(acknowledgment); err != nil {
+				t.Errorf("write invalid %s acknowledgment: %v", path, err)
+			}
+			return
+		}
 		conn, _, err := http.NewResponseController(w).Hijack()
 		if err != nil {
 			t.Errorf("drop staged import response: %v", err)
@@ -223,12 +254,16 @@ func TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	publications := 0
+	stages := 0
 	for _, event := range events.Items {
-		if event.Kind == "plan_imported" {
+		switch event.Kind {
+		case "plan_imported":
 			publications++
+		case "plan_stage_started":
+			stages++
 		}
 	}
-	if publications != 2 {
-		t.Fatalf("expected one publication event for each change, got %d", publications)
+	if publications != 2 || stages != 1 {
+		t.Fatalf("expected one stage event and two publication events, got %d and %d", stages, publications)
 	}
 }

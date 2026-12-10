@@ -96,6 +96,25 @@ func (c apiClient) callWithReceipt(ctx context.Context, method, path string, inp
 	return nil
 }
 
+// Decode each attempt separately so an incomplete acknowledgment cannot
+// inherit fields from an earlier response or bypass request reconciliation.
+type checkedReceipt[T any] struct {
+	value   T
+	matches func(T) bool
+}
+
+func (receipt *checkedReceipt[T]) UnmarshalJSON(raw []byte) error {
+	var value T
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	if !receipt.matches(value) {
+		return errors.New("Hub returned a receipt that does not match the original request")
+	}
+	receipt.value = value
+	return nil
+}
+
 func cliRequestID(value, prefix string) string {
 	if value != "" {
 		return value

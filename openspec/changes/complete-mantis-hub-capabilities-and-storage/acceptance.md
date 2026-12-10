@@ -11505,6 +11505,14 @@ Ubuntu ECS 上分别使用 SQLite 和 PostgreSQL 16.16 TLS 1.3，通过真实 Hu
 
 ECS 联调日志 SHA-256 为 `c64a461fba7d15b828c7b74b01b882dd9f148fd7e6c86672a79ab3c6594bbfe5`，脱敏摘要为 `2036df9dcf585f37408e661337bd1632bb6934f325352641b1fcf343fdd31a2c`。通知闭环继续按 OpenSpec 2.3 跟踪。
 
+### OpenSpec CLI 暂存与发布回执复验
+
+2026-12-10（北京时间）。旧 CLI 在暂存已提交且代理返回缺少 `stage_id` 的 HTTP 200 时，把空 ID 传入分段上传，收到 `VALIDATION`。新版检查各步骤回执，成功响应缺字段或不符合原请求时沿用同一参数重试一次。暂存检查 ID 格式，分段检查路径与内容 SHA-256，预览检查原输入摘要、全部文件证明和显式返回的待发布计划版本。发布回执核对原导入 ID、发布版本以及任务和文档所属项目与变更。
+
+SQLite 双连接分别复验提交后断开，以及内联预览版本缺失、暂存 ID 缺失、分段摘要错误、暂存预览摘要错误和发布导入 ID 错误。PostgreSQL 16.16 TLS 1.3 双 Hub 复验同五种 HTTP 200 故障，第二实例逐个返回原字节回执。大包保留四份文档、一个发布版本，以及各一条暂存和发布事件。
+
+SQLite 竞态复验入口为 `go test -race ./cmd/mantis-hub -run '^TestImportPlanBundle_CLIUsesPreviewAndPublishesAllFiles$'`，从 `mantis/` 运行。旧版复现日志、SQLite 竞态日志、PostgreSQL TLS 日志和脱敏摘要的 SHA-256 依次为 `452a528ffe5be8f48e379bffcd2f954efa2d0407709088a28cafb7c21d148ec8`、`73fefc15d167aaad874a13b00735564f09a8042e827ef45a3891dc5e1ca9cbee`、`fd9959c62ceb8f555d6c7d42504a535e629a5e07b7b8cffe2fc5f8f980c96cb3` 和 `51aa0a3cdf11b44cfbcb0d316966e28b018ca8eaf4d196743c57da1c810b5515`。
+
 ### 真实 Runner 送审、通知和清单回写复验
 
 2026-12-10（北京时间）。Ubuntu ECS 上以 SQLite SQL 060 和 PostgreSQL 16.16 TLS 1.3 SQL 059 运行 Hub，执行平台使用测试 SQLite 库。两组分别用 Bubblewrap 沙箱内的真实终端 Runner 执行一项任务。原任务保留运行证据，进入审核，并产生一条可按游标查询的送审事件。

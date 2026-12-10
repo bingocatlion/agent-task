@@ -22,12 +22,18 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
   });
   const filtered = await api(write, "/projects/demo/tasks?change=planned-release", "GET");
   assert.deepEqual(filtered.find(({ id }) => id === planned.tasks[0].task.id)?.dependencies?.map(({ id }) => id), [alpha.id]);
+  const isolated = await api(write, "/projects", "POST", { id: "zz-board-peer", request_id: "board-ui-peer-project" });
+  const editor = await api(write, "/agents", "POST", { project: "demo", name: "Board replay editor", scope: "write" });
   const page = await browser.newPage();
   page.setDefaultTimeout(8_000);
+  const retryOriginal = page.getByRole("button", { name: "重试原操作", exact: true });
+  async function connect(token) {
+    await page.getByLabel("访问 Token").fill(token);
+    await page.getByRole("button", { name: "连接", exact: true }).click();
+  }
   try {
     await page.goto(read);
-    await page.getByLabel("访问 Token").fill(ownerToken);
-    await page.getByRole("button", { name: "连接", exact: true }).click();
+    await connect(ownerToken);
     const search = page.getByRole("textbox", { name: "搜索任务" });
     const todo = page.getByRole("region", { name: "待办", exact: true });
     await expect(page.getByRole("combobox", { name: "分组方式" })).toContainText("按计划分组");
@@ -67,7 +73,25 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
     await page.getByRole("tab", { name: "任务看板", exact: true }).click();
     await search.fill("Board");
     await expect(raiseGamma).toBeDisabled();
-    await page.getByRole("button", { name: "重试原操作", exact: true }).click();
+
+    await page.reload();
+    await connect(editor.token);
+    await expect(raiseGamma).toBeEnabled();
+    await expect(retryOriginal).toHaveCount(0);
+    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await connect(ownerToken);
+    await expect(retryOriginal).toBeVisible();
+    const project = page.getByRole("combobox", { name: "项目", exact: true });
+    await project.click();
+    await page.getByRole("option", { name: isolated.id, exact: true }).click();
+    await expect(project).toContainText(isolated.id);
+    await expect(retryOriginal).toHaveCount(0);
+    await project.click();
+    await page.getByRole("option", { name: "demo", exact: true }).click();
+    await search.fill("Board");
+    await expect(raiseGamma).toBeDisabled();
+    assert.equal(moves.length, 1, "Changing identities or projects replayed the pending request automatically");
+    await retryOriginal.click();
     await expect.poll(() => moves.length).toBe(2);
     assert.match(moves[0].request_id, /^board-[a-f0-9]{32}$/);
     assert.deepEqual(moves[1], moves[0]);
@@ -77,6 +101,11 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
     const { items: moveEvents } = await api(write, `/projects/demo/events?after=${beforeMove}`, "GET");
     assert.equal(moveEvents.filter((event) => event.kind === "task_reordered" && event.task_id === gamma).length, 1);
     await page.unroute(reorderPath);
+    await page.reload();
+    await connect(ownerToken);
+    await search.fill("Board");
+    await expect(raiseGamma).toBeEnabled();
+    await expect(retryOriginal).toHaveCount(0);
     await expect(task("Board Alpha")).toHaveAttribute("draggable", "true");
     await task("Board Alpha").dragTo(task("Board Beta"), {
       sourcePosition: { x: 1, y: 24 }, targetPosition: { x: 12, y: 24 },
@@ -141,7 +170,11 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
     await expect(blocked.getByRole("article", { name: "Board Alpha" })).toBeVisible();
     const restore = blocked.getByRole("button", { name: "恢复待办 Board Alpha" });
     await expect(restore).toBeDisabled();
-    await page.getByRole("button", { name: "重试原操作", exact: true }).click();
+    await page.reload();
+    await connect(ownerToken);
+    await expect(restore).toBeDisabled();
+    assert.equal(updates.length, 1, "Reload replayed the pending status update automatically");
+    await retryOriginal.click();
     await expect(restore).toBeEnabled();
     assert.equal(updates.length, 2);
     assert.deepEqual(updates[1], updates[0]);
@@ -165,7 +198,7 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
     const presence = page.getByRole("article", { name: "Batch worker", exact: true });
     await expect(presence).toContainText("board-machine · fixture-model");
     await expect(presence).toContainText("Presence work");
-    console.log("MUI board replayed the original reorder and task status update after response loss and COMMIT_UNKNOWN, with one event per change.");
+    console.log("MUI board restored pending writes after reload, isolated them by identity and project, and replayed the original requests with one event per change.");
     console.log("MUI board passed grouping, search, keyboard, drag order, dependencies, workflow guards, Agent Presence and project audit access.");
   } finally {
     await page.close();

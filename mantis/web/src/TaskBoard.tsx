@@ -4,18 +4,11 @@ import {
   Alert, Box, Button, Card, CardActionArea, CardContent, Chip, MenuItem, Stack, TextField, Typography,
 } from "@mui/material";
 import { MantisSdkError } from "@mantis/sdk";
-import type { HubAgent, HubApi, HubPlan, HubStatus, HubTask, HubTaskReorderInput, HubUpdateTaskInput } from "@mantis/sdk";
+import type { HubAgent, HubApi, HubPlan, HubStatus, HubTask } from "@mantis/sdk";
+import type { BoardCommand, PendingBoardWrite } from "./boardWriteJournal";
 import { labels, message, newRequestID, syncLabels, taskTitle } from "./taskPresentation";
 
 const tasksPerColumnPage = 12;
-
-type BoardCommand =
-  | { kind: "reorder"; input: HubTaskReorderInput }
-  | { kind: "update"; input: HubUpdateTaskInput };
-
-export type PendingBoardWrite =
-  | { status: "sending"; command: BoardCommand }
-  | { status: "unconfirmed"; command: BoardCommand; detail: string };
 
 function writeMayHaveCommitted(error: unknown) {
   return error instanceof MantisSdkError && (
@@ -58,7 +51,7 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
   owner: boolean;
   canEdit: boolean;
   pendingWrite: PendingBoardWrite | undefined;
-  onPendingWrite(next: PendingBoardWrite | undefined): void;
+  onPendingWrite(command: BoardCommand, next?: PendingBoardWrite): void;
   onSelect(id: string): void;
   refresh(): void;
 }) {
@@ -81,7 +74,7 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
   async function send(command: BoardCommand) {
     if (inFlight.current || !canEdit) return;
     inFlight.current = true;
-    onPendingWrite({ status: "sending", command });
+    onPendingWrite(command, { status: "sending", command });
     setFeedback(undefined);
     try {
       if (command.kind === "reorder") {
@@ -91,12 +84,12 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
         await api.updateTask(command.input);
         setFeedback({ error: false, text: "任务状态已保存" });
       }
-      onPendingWrite(undefined);
+      onPendingWrite(command);
     } catch (error) {
       if (writeMayHaveCommitted(error)) {
-        onPendingWrite({ status: "unconfirmed", command, detail: message(error) });
+        onPendingWrite(command, { status: "unconfirmed", command, detail: message(error) });
       } else {
-        onPendingWrite(undefined);
+        onPendingWrite(command);
         setFeedback({ error: true, text: message(error) });
       }
     } finally {

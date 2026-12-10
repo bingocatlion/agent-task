@@ -31,7 +31,9 @@ import { TeamWorkspace } from "./TeamWorkspace";
 import { LocalConnectionSettings } from "./LocalConnectionSettings";
 import { LoadFeedback, MantisTheme, MantisHeader, useShell } from "./Shell";
 import { AgentPanel, presenceLabels } from "./AgentPanel";
-import { TaskBoard, type PendingBoardWrite } from "./TaskBoard";
+import { TaskBoard } from "./TaskBoard";
+import { clearBoardCommand, loadBoardWrites, storeBoardCommand } from "./boardWriteJournal";
+import type { BoardCommand, BoardWrites, PendingBoardWrite } from "./boardWriteJournal";
 import { ProjectAudit, ProjectEventLog } from "./ProjectEventLog";
 import { ReviewQueue } from "./ReviewQueue";
 import { TaskDependencyGraph } from "./TaskDependencyGraph";
@@ -650,7 +652,7 @@ function App() {
   const { t } = useShell();
   const [token, setToken] = useState("");
   const [api, setApi] = useState<HubApi | null>(null);
-  const [boardWrites, setBoardWrites] = useState<{ api: HubApi; projects: ReadonlyMap<string, PendingBoardWrite> }>();
+  const [boardWrites, setBoardWrites] = useState<BoardWrites>();
   const [who, setWho] = useState<HubIdentity>();
   const [projects, setProjects] = useState<HubProject[]>([]);
   const [project, setProject] = useState("");
@@ -708,7 +710,7 @@ function App() {
           setProjects(visible);
           setProject(first);
           setSelected("");
-          setBoardWrites({ api: next, projects: new Map() });
+          setBoardWrites(loadBoardWrites(next, window.location.origin, identity, visible));
           setApi(next);
           setToken("");
           return;
@@ -716,7 +718,12 @@ function App() {
           if (!(err instanceof MantisSdkError) || err.status !== 404) throw err;
         }
       }
-      if (desktop) setEndpoint(await invoke<string>("local_address"));
+      let hubScope = window.location.origin;
+      if (desktop) {
+        const info = await invoke<{ address: string; data_dir: string }>("local_connection_info");
+        setEndpoint(info.address);
+        hubScope = `desktop:${info.data_dir}`;
+      }
       const [identity, visible, savedProject] = await Promise.all([
         next.whoami(),
         next.projects(),
@@ -726,7 +733,7 @@ function App() {
       setProjects(visible);
       setProject(visible.find((item) => item.id === savedProject)?.id ?? visible[0]?.id ?? "");
       setSelected("");
-      setBoardWrites({ api: next, projects: new Map() });
+      setBoardWrites(loadBoardWrites(next, hubScope, identity, visible));
       setApi(next);
       setToken("");
     } catch (err) {
@@ -739,13 +746,19 @@ function App() {
     if (desktop) void connect("");
   }, [connect]);
 
-  function rememberBoardWrite(next: PendingBoardWrite | undefined) {
+  function rememberBoardWrite(command: BoardCommand, next?: PendingBoardWrite) {
+    if (!boardWrites || boardWrites.api !== api) return;
+    const requestID = command.input.request_id;
+    const commandProject = command.input.project;
+    if (next?.status === "sending") storeBoardCommand(boardWrites.scope, command);
+    if (!next) clearBoardCommand(boardWrites.scope, commandProject, requestID);
     setBoardWrites((current) => {
       if (!current || current.api !== api) return current;
+      if (next?.status !== "sending" && current.projects.get(commandProject)?.command.input.request_id !== requestID) return current;
       const projects = new Map(current.projects);
-      if (next) projects.set(project, next);
-      else projects.delete(project);
-      return { api: current.api, projects };
+      if (next) projects.set(commandProject, next);
+      else projects.delete(commandProject);
+      return { ...current, projects };
     });
   }
 

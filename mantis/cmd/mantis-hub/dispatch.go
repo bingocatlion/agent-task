@@ -7,11 +7,13 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/hub/storage"
 )
 
 // dispatchCommand invokes one workflow or resumes reconciliation of the same request.
@@ -219,11 +221,18 @@ func dispatchBindingCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	input := hub.DispatchBinding{Project: *project, BaseURL: *platform, PlatformProject: *platformProject,
-		WorkflowID: *workflow, RunnerID: *runner, Enabled: !*disable, RequestID: *request}
-	var result hub.DispatchBinding
-	if err := client.call(ctx, "POST", "/dispatches/bindings", input, &result); err != nil {
-		return err
+	input := hub.DispatchBinding{Project: *project, BaseURL: strings.TrimRight(*platform, "/"), PlatformProject: *platformProject,
+		WorkflowID: *workflow, RunnerID: *runner, Enabled: !*disable, RequestID: cliRequestID(*request, "dispatch-bind")}
+	receipt := checkedJSONReceipt(func(got struct {
+		hub.DispatchBinding
+		Enabled *bool `json:"enabled"`
+	}) bool {
+		return got.Enabled != nil && *got.Enabled == input.Enabled && got.Project == input.Project &&
+			got.BaseURL == input.BaseURL && got.PlatformProject == input.PlatformProject && got.WorkflowID == input.WorkflowID &&
+			got.RunnerID == input.RunnerID && storage.ValidRuntimeIdentifier(got.ID) && got.Version > 0
+	})
+	if err := client.callWithReceipt(ctx, http.MethodPost, "/dispatches/bindings", input, receipt); err != nil {
+		return fmt.Errorf("dispatch-bind (-request-id %q): %w", input.RequestID, err)
 	}
-	return json.NewEncoder(os.Stdout).Encode(result)
+	return json.NewEncoder(os.Stdout).Encode(receipt.value)
 }

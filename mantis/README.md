@@ -878,6 +878,8 @@ MCP `next_task` 和 `heartbeat` 以及 REST 的 `/tasks/next` 和 `/tasks/heartb
 
 Owner 对已结算的 Runner 执行 `release` 或 `retry` 时，可在 `dispatch-reconcile` 传入 `-control-request-id`。`-request-id` 仍标识原派发。REST 字段为 `control_request_id`。重试同一控制请求可取回原响应，即使任务已经开始下一次尝试。 [验收记录](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#runner-已结算释放与重试回执)
 
+`dispatch-bind` 和 `dispatch-auto -action enable|disable` 为每次配置写入生成请求 ID，并核对回执中的绑定目标和启停状态。连接中断或回执不匹配时，CLI 按原参数重试。需要重新运行时，沿用原参数并通过 `-request-id` 指定错误中返回的请求 ID。
+
 取消 Runner 时，同一参数用来取回 Hub 首次接受取消意图的响应。后台继续核对平台状态。通过 `-action inspect` 查询最新执行结果。 [取消验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#runner-取消意图回执)
 
 [通过 Mantis Runner 执行一项 Hub 任务](../docs/mantis/runner-dispatch.md)

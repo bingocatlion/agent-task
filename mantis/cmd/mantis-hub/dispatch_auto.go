@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"time"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/hub/storage"
 )
 
 func runAutomaticDispatch(ctx context.Context, store *hub.Store, platform apiClient, interval time.Duration) {
@@ -99,18 +102,34 @@ func automaticDispatchCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var result hub.AutoDispatchPolicy
 	switch *action {
 	case "status":
-		err = client.call(ctx, "GET", "/projects/"+url.PathEscape(*project)+"/dispatch-auto", nil, &result)
+		var result hub.AutoDispatchPolicy
+		if err := client.call(ctx, http.MethodGet, "/projects/"+url.PathEscape(*project)+"/dispatch-auto", nil, &result); err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
 	case "enable", "disable":
-		in := hub.AutoDispatchPolicy{Project: *project, BindingID: *binding, AgentID: *agent, Enabled: *action == "enable", RequestID: *request}
-		err = client.call(ctx, "POST", "/dispatches/auto-policy", in, &result)
+		in := hub.AutoDispatchPolicy{Project: *project, BindingID: *binding, AgentID: *agent, Enabled: *action == "enable",
+			RequestID: cliRequestID(*request, "dispatch-auto")}
+		receipt := checkedJSONReceipt(func(got struct {
+			hub.AutoDispatchPolicy
+			Enabled *bool `json:"enabled"`
+		}) bool {
+			if got.Enabled == nil || *got.Enabled != in.Enabled || got.Project != in.Project {
+				return false
+			}
+			if in.Enabled {
+				return got.BindingID == in.BindingID && got.AgentID == in.AgentID && got.BindingVersion > 0
+			}
+			return (got.BindingID == "" && got.AgentID == "" && got.BindingVersion == 0) ||
+				(storage.ValidRuntimeIdentifier(got.BindingID) && storage.ValidRuntimeIdentifier(got.AgentID) && got.BindingVersion > 0)
+		})
+		if err := client.callWithReceipt(ctx, http.MethodPost, "/dispatches/auto-policy", in, receipt); err != nil {
+			return fmt.Errorf("dispatch-auto (-request-id %q): %w", in.RequestID, err)
+		}
+		return json.NewEncoder(os.Stdout).Encode(receipt.value)
 	default:
 		return errors.New("use -action status, enable, or disable")
 	}
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(result)
 }

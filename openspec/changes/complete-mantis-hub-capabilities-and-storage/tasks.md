@@ -626,6 +626,7 @@
   - SQLite SQL 052 核对源 Owner 与密钥账本。真库夹具的待转换清单清零。暂存库验证原 Owner，并在复用和启动时校验目标业务行与数据库栅栏。见 [返回暂存权限与完整性](acceptance.md#返回暂存权限与完整性)。
   - PostgreSQL SQL 038 封存只绑定一个 SQLite SQL 053 目标。真库验证原库禁止取消、重复激活返回同一回执、激活失败回滚。实际接写后完成领单、过期接力、审核、`tasks.md` 回写及 SQLite 同路径备份恢复。见 [PostgreSQL 封存与 SQLite 独占接写](acceptance.md#postgresql-封存与-sqlite-独占接写)。
 - [ ] 5.5 记录安装配置、升级与备份。通过声明的团队拓扑和目标负载后标记受支持。
+  - ECS Docker 网桥连接池容量对照中，每 Hub 上限由 16 调为 4 后，两轮服务端整体 p95 从 93.4 / 98.5 ms 降至 45.2 / 45.0 ms。每轮核验 1,280 笔写入、320 条续租规则摘要及双看板。另做五轮 4 ms 数据库链路诊断，上限 8 的两轮远端混合写入 p95 为 85.7 / 82.3 ms，吞吐量为 437 / 445 笔/秒。物理双机继续验收。见 [PostgreSQL 连接池容量对照](acceptance.md#postgresql-连接池容量对照)。
   - Linux 独立安装包包含实际 Web 文件。解包后的 Hub 和权限脚本通过 PostgreSQL TLS 的 SQL 058→059 升级、只读备份和隔离恢复。同包两轮 ECS Docker 网桥容量通过，物理双机门槛继续验收。见 [PostgreSQL 独立安装包与网桥容量复验](acceptance.md#postgresql-独立安装包与网桥容量复验)。
   - SQL 059 为任务备注增加并发索引，交接回读按完整任务主键定位检查点。TLS 真库演练 SQL 058 升级、中断后恢复、启动审计和低权限备份恢复。两轮常规 Docker 容量达标，物理双机继续验收。见 [PostgreSQL 交接检查点与任务备注索引](acceptance.md#postgresql-交接检查点与任务备注索引)。
   - PostgreSQL 指定领单的更新和检查点回读使用完整任务主键。真库采样的更新扫描由 10,000 行降为 1 行，语句中位数由 4.110 降为 1.319 ms。两轮常规 Docker 容量均通过。启用执行计划诊断时，较慢 Hub 为 102.4 ms。真实物理双机继续验收。见 [PostgreSQL 指定领单更新的主键扫描复验](acceptance.md#postgresql-指定领单更新的主键扫描复验)。

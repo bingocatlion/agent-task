@@ -32,8 +32,13 @@ const peerDatabaseDelay = Number(databaseDelaySetting);
 assert.ok(databaseDelaySetting === '0' || (dockerPeer && /^[1-9]\d{0,2}$/.test(databaseDelaySetting) &&
   peerDatabaseDelay <= 100), 'Use an integer PostgreSQL Docker diagnostic delay from 1 to 100 ms');
 const directDSN = process.env.MANTIS_CAPACITY_PEER_DSN;
+const poolMax = dsn && new URL(dsn).searchParams.get('pool_max_conns');
 assert.ok(!sshPeer || !dockerPeer, 'Select one distinct peer fixture');
 if (sshPeer || dockerPeer) assert.ok(dsn && schemaMode === 'audit', 'Networked capacity requires the PostgreSQL runtime-role fixture');
+if (dsn && directDSN) {
+  assert.equal(new URL(directDSN).searchParams.get('pool_max_conns'), poolMax,
+    'Both Hub processes must use the same configured PostgreSQL pool limit');
+}
 if (dsn) {
   const target = new URL(dsn);
   assert.equal(target.hostname, '127.0.0.1');
@@ -546,7 +551,7 @@ async function verifyHubCapacity() {
       ...(mongoFixture.contract ? { mongodb_auth_contract: mongoFixture.contract } : {}) } :
       dsn ? { database_tls: new URL(dsn).searchParams.get('sslmode'), database_role: new URL(dsn).username, database_schema_mode: schemaMode,
       database_synchronous_commit: process.env.MANTIS_CAPACITY_POSTGRES_SYNCHRONOUS_COMMIT,
-      pool_max_connections_per_hub: Number(new URL(dsn).searchParams.get('pool_max_conns')) }
+      pool_max_connections_per_hub: Number(poolMax) }
       : { journal: 'WAL' }),
     fixture: { tasks: taskCount, statuses, agents: activeAgents, operations_per_agent: iterations },
     thresholds_ms: ceilings,

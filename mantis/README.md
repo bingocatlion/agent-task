@@ -393,6 +393,8 @@ MANTIS_POSTGRES_DSN="$MANTIS_PG_RUNTIME_DSN" MANTIS_POSTGRES_SCHEMA_MODE=audit \
 
 `audit` 模式在接流量前以只读事务核对 SQL 版本、校验和数据库实体。待升级、待恢复的迁移阶段及账本异常都会阻止启动。发布时先执行迁移，再应用角色权限和启动新版实例。自托管默认 `auto` 模式启动时自动升级并记录 SQL 账本。备份任务使用只读备份 DSN，恢复到独立空库后重新应用角色权限。
 
+同一主机的两个 Hub 与 PostgreSQL 处理单个热点项目时，可从运行 DSN 的 `pool_max_conns=4` 开始复验。8 核 ECS 的两轮 Docker 网桥标准负载中，较慢 Hub 的服务端写入 p95 分别为 46.8 和 46.3 ms。核定部署值时，也要核对总吞吐量、续租分位数及 Hub 到数据库的链路。 [连接池容量对照](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-连接池容量对照)
+
 加上 `-web-dir mantis/web/dist` 可启用项目页面和 MCP 接入向导。Agent 可用 `hub-start` 和 `hub-resume` 读取工作指引和恢复上下文。MCP 的 `get_latest_snapshot` 读取最新快照，`list_snapshots` 按版本分页读取历史摘要。PostgreSQL 支持版本化文档、规则渲染、工作区记忆、持久检索及提交级图谱。 [身份与向导验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-mcp-身份与接入向导) · [快照历史验收](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-sql-015-任务快照历史)
 
 项目状态可通过 `GET /api/hub/v1/projects/{project}/snapshot` 读取任务和对应的 `event_cursor`。用该游标订阅 `/events/stream`，重连时通过 `Last-Event-ID` 续读，或调用 `/events?after=<cursor>` 轮询，每页最多 200 条。收到 `CURSOR_RESET` 时重新读取快照。相同租户的 Hub 实例可交替处理这些请求。项目成员和只读 Agent 可读已授权项目的状态，`/audit` 由 Owner 读取。

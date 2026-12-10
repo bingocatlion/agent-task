@@ -1305,6 +1305,8 @@ Hub A 和 PostgreSQL 运行于主机。Hub B 位于专用内部 Docker 网桥，
 
 负载和门槛沿用标准双 Hub 验收。退出时清理临时数据库、证书、容器与网桥。该报告标注同一物理主机，使用 `--postgres-docker` 校验。默认物理双机门禁要求独立的主机证据。
 
+设置 `MANTIS_CAPACITY_POSTGRES_POOL_MAX_CONNS` 可以用相同负载比较每个 Hub 的 pgx 连接池上限。两个 Hub 使用同一个配置值，报告记录 `pool_max_connections_per_hub`。省略设置时沿用验收夹具的 16。各轮使用新的报告路径和临时数据库，并同时查看每个 Hub 的服务端 p95、四类写入的分位数及看板首屏。
+
 需要定位 Hub 到数据库的往返开销时，在 Linux 测试机上使用 `nsenter` 和支持 `netem` 的 `tc`。用 root 启动同一个 Docker 夹具，报告路径使用新的文件。
 
 ```sh

@@ -66,12 +66,17 @@ prepare_runtime_database() {
 }
 
 if [ -n "${MANTIS_CAPACITY_REPORT:-}" ]; then
+  capacity_pool_max=${MANTIS_CAPACITY_POSTGRES_POOL_MAX_CONNS:-16}
+  if [[ ! "$capacity_pool_max" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'PostgreSQL capacity requires a positive integer pool size\n' >&2
+    exit 2
+  fi
   prepare_runtime_database mantis_test_capacity
   capacity_dsn=$(db_url mantis_test_capacity "$runtime_role")
   durability=$(sql "$capacity_dsn" -c "SELECT current_setting('synchronous_commit')")
   test "$durability" = on
   test "$(sql "$capacity_dsn" -c 'SELECT current_user, ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()')" = "$runtime_role|t"
-  capacity_dsn="${capacity_dsn%&pool_max_conns=4}&pool_max_conns=16"
+  capacity_dsn="${capacity_dsn%&pool_max_conns=4}&pool_max_conns=$capacity_pool_max"
   peer_dsn=''
   if [ -n "${MANTIS_CAPACITY_POSTGRES_BIND:-}" ]; then
     peer_password=$(openssl rand -hex 32)

@@ -106,6 +106,7 @@ MANTIS_MONGODB_URI='mongodb://localhost:27117,localhost:27118,localhost:27119/?r
 ```
 
 两个夹具只向主机环回接口发布端口，运行数据放在 `tmpfs` 中。结束夹具后数据自动释放。
+成员意外退出时，容器记录端口和退出状态，以非零状态退出，并停止其余成员。正常降级选主时，三个成员继续运行。
 
 ```sh
 docker compose -f mantis/deploy/mongodb/compose.yml --profile dev --profile election down

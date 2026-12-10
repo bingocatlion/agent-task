@@ -27,6 +27,21 @@ trap stop_members EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
+# Bash wait without an operand hides child exit codes, and wait -n can miss
+# a child that exited during startup before it started waiting.
+check_members() {
+  local index status
+  for index in "${!pids[@]}"; do
+    if kill -0 "${pids[index]}" 2>/dev/null; then
+      continue
+    fi
+    status=0
+    wait "${pids[index]}" || status=$?
+    printf 'MongoDB fixture member on port %s exited unexpectedly (status %d)\n' "${ports[index]}" "$status" >&2
+    exit "$((status == 0 ? 1 : status))"
+  done
+}
+
 seeds=()
 for port in "${ports[@]}"; do
   seeds+=("localhost:$port")
@@ -40,6 +55,7 @@ deadline=$((SECONDS + 60))
 for seed in "${seeds[@]}"; do
   until mongosh --norc --quiet "mongodb://$seed/?directConnection=true&serverSelectionTimeoutMS=500" \
     --eval 'if (!db.adminCommand({ping: 1}).ok) quit(1)' >/dev/null 2>&1; do
+    check_members
     if (( SECONDS >= deadline )); then
       printf 'MongoDB fixture member did not start: %s\n' "$seed" >&2
       exit 1
@@ -59,12 +75,17 @@ MANTIS_FIXTURE_REPLICA_SET="$replica_set" MANTIS_FIXTURE_SEEDS="$seed_list" \
 uri="mongodb://$seed_list/?replicaSet=$replica_set&serverSelectionTimeoutMS=1000"
 deadline=$((SECONDS + 60))
 until mongosh --norc --quiet "$uri" --eval 'if (!db.hello().isWritablePrimary) quit(1)' >/dev/null 2>&1; do
+  check_members
   if (( SECONDS >= deadline )); then
     printf 'MongoDB fixture did not elect a primary\n' >&2
     exit 1
   fi
   sleep 1
 done
+check_members
 printf 'MongoDB fixture primary ready in %s\n' "$replica_set"
 
-wait
+while :; do
+  check_members
+  sleep 1
+done

@@ -60,6 +60,17 @@ func (in RunnerControlCommand) ValidateCancellationReceiptID() error {
 	return in.ValidateReceiptID()
 }
 
+// MatchesReply checks that a successful HTTP reply belongs to this dispatch
+// and acknowledges the requested control action.
+func (in RunnerControlCommand) MatchesReply(d Dispatch) bool {
+	if !validRunnerControlReply(in.Project, in.Action, d) {
+		return false
+	}
+	prefix := RunnerDispatchInput(in.Ref(""), d.TaskID, d.Attempt, "")
+	digest := sha256.Sum256([]byte(d.Input))
+	return strings.HasPrefix(d.Input, prefix) && d.InputDigest == hex.EncodeToString(digest[:])
+}
+
 func (in RunnerControlCommand) key() CommandKey {
 	return CommandKey{Project: in.Project, Principal: "@owner", Kind: RunnerSettledControlKind, RequestID: in.ControlRequestID}
 }
@@ -129,17 +140,19 @@ func decodeRunnerControlReceipt(key CommandKey, receipt Receipt) (runnerControlR
 	if err := json.Unmarshal(receipt.Body, &row); err != nil {
 		return row, err
 	}
-	d := row.Result
-	digest, keyed := strings.CutPrefix(d.Key, KeyedDispatchPrefix)
 	if key.Kind != RunnerSettledControlKind || key.Principal != "@owner" || !ValidRuntimeIdentifier(key.Project) ||
 		!ValidRuntimeIdentifier(key.RequestID) || !ValidRuntimeIdentifier(row.DispatchID) || receipt.CredentialFingerprint != "" ||
-		receipt.Fingerprint != row.runnerControlParameters.fingerprint() || !validRunnerControlOutcome(row.Action, d) ||
-		!ValidRuntimeIdentifier(d.TaskID) || d.Attempt < 1 || !keyed || !ValidSHA256(digest) ||
-		(d.RunID != "" && !ValidRuntimeIdentifier(d.RunID)) ||
-		d.Target == nil || d.Target.Project != key.Project || !validRunnerReceiptURL(d.Target.BaseURL) {
+		receipt.Fingerprint != row.runnerControlParameters.fingerprint() || !validRunnerControlReply(key.Project, row.Action, row.Result) {
 		return row, errors.New("invalid Runner control receipt")
 	}
 	return row, nil
+}
+
+func validRunnerControlReply(project, action string, d Dispatch) bool {
+	digest, keyed := strings.CutPrefix(d.Key, KeyedDispatchPrefix)
+	return validRunnerControlOutcome(action, d) && ValidRuntimeIdentifier(d.TaskID) && d.Attempt > 0 && keyed && ValidSHA256(digest) &&
+		(d.RunID == "" || ValidRuntimeIdentifier(d.RunID)) &&
+		d.Target != nil && d.Target.Project == project && validRunnerReceiptURL(d.Target.BaseURL)
 }
 
 func validRunnerControlOutcome(action string, d Dispatch) bool {

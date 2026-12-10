@@ -6,9 +6,9 @@ repository=$(cd "$(dirname "$0")/../.." && pwd)
 postgres_migrations=("$repository"/mantis/hub/storage/postgres/migrations/[0-9][0-9][0-9]_*.sql)
 expected_pg_version=${#postgres_migrations[@]}
 case "$#:${1:-}" in
-  0:|1:--go-only|1:--cli-only|1:--notification-relay|1:--runner-notification|2:--hub-ui|2:--registration-ui|3:--mongodb-stage) ;;
+  0:|1:--go-only|1:--cli-only|1:--notification-relay|1:--runner-notification|1:--runner-control|2:--hub-ui|2:--registration-ui|3:--mongodb-stage) ;;
   *)
-    printf 'Usage: %s [--go-only | --cli-only | --notification-relay | --runner-notification | --hub-ui <web-dist> | --registration-ui <web-dist> | --mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
+    printf 'Usage: %s [--go-only | --cli-only | --notification-relay | --runner-notification | --runner-control | --hub-ui <web-dist> | --registration-ui <web-dist> | --mongodb-stage <mongod> <mantis-hub>]\n' "$0" >&2
     exit 2
     ;;
 esac
@@ -16,7 +16,7 @@ for executable in go make initdb pg_ctl createdb psql pg_dump pg_restore openssl
   command -v "$executable" >/dev/null || { printf 'Missing dependency: %s\n' "$executable" >&2; exit 1; }
 done
 pg_as_postgres=false
-if [[ -n "${MANTIS_CAPACITY_DOCKER_PEER:-}" && $EUID == 0 ]]; then
+if (( EUID == 0 )); then
   pg_as_postgres=true
 fi
 run_pg() {
@@ -94,14 +94,19 @@ run_pg pg_ctl -D "$work/data" -l "$work/postgres.log" -w start >/dev/null
 url() {
   printf 'postgresql://mantis_fixture@127.0.0.1:%s/%s?sslmode=verify-full&sslrootcert=%s/server.crt&pool_max_conns=4' "$port" "$1" "$work"
 }
-if [ "${1:-}" = --runner-notification ]; then
+if [[ "${1:-}" == --runner-notification || "${1:-}" == --runner-control ]]; then
+  if [[ "$1" == --runner-control ]]; then
+    runner_tests='^TestMantis(HubDispatchBlocksAfterRunnerConfirmsCancellation|PostgresDispatch(RecoversCancellationAfterRestart|FencesResultAfterAgentRevocation|SealsCancellationBeforeCreation))$'
+  else
+    runner_tests='^TestMantis(Hub|Postgres)DispatchSendsReviewNotice$'
+  fi
   database=mantis_test_runner_e2e
   createdb -h "$work/socket" -p "$port" -U mantis_fixture "$database"
   PGSSLMODE=verify-full PGSSLROOTCERT="$work/server.crt" psql -h 127.0.0.1 -p "$port" -U mantis_fixture -d "$database" \
     -X -Atc "SELECT current_setting('server_version'), version FROM pg_stat_ssl WHERE pid=pg_backend_pid()"
   make -s -C "$repository" MANTIS_OUT="$work/bin" mantis-hub
   GIN_MODE=release MANTIS_HUB_BIN="$work/bin/mantis-hub" MANTIS_POSTGRES_RUNNER_E2E_DSN="$(url "$database")" \
-    go -C "$repository" test -p 1 -race -count=1 -timeout 2m -v ./internal/runner -run '^TestMantis(Hub|Postgres)DispatchSendsReviewNotice$'
+    go -C "$repository" test -p 1 -race -count=1 -timeout 2m -v ./internal/runner -run "$runner_tests"
   exit
 fi
 if [[ "${1:-}" == --hub-ui || "${1:-}" == --registration-ui ]]; then

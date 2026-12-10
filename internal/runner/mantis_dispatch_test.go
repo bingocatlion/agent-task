@@ -81,6 +81,40 @@ func TestMantisPostgresDispatchAutomaticRecoversAcrossWorkers(t *testing.T) {
 	testMantisHubDispatch(t, "automatic", postgresRunnerFixture(t))
 }
 
+func runRunnerControlWithIncompleteReply(t *testing.T, hubURL string, runHub func(string, ...string) []byte, action, requestID string) []byte {
+	t.Helper()
+	target, err := url.Parse(hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	original := make(chan []byte, 1)
+	var calls atomic.Int32
+	proxy.ModifyResponse = func(response *http.Response) error {
+		if response.StatusCode != http.StatusOK || calls.Add(1) != 1 {
+			return nil
+		}
+		body, err := io.ReadAll(response.Body)
+		if closeErr := response.Body.Close(); err != nil || closeErr != nil {
+			return errors.Join(err, closeErr)
+		}
+		original <- body
+		response.Body = io.NopCloser(strings.NewReader("{}"))
+		response.ContentLength = 2
+		response.Header.Set("Content-Length", "2")
+		return nil
+	}
+	server := httptest.NewServer(proxy)
+	defer server.Close()
+	result := runHub("", "dispatch-reconcile", "-url", server.URL, "-project", "demo",
+		"-request-id", "physical-runner", "-action", action, "-control-request-id", requestID)
+	if calls.Load() != 2 || !bytes.Equal(bytes.TrimSpace(result), bytes.TrimSpace(<-original)) {
+		t.Fatalf("%s did not recover the first committed response", action)
+	}
+	t.Logf("Runner %s replay recovered its committed response after a malformed acknowledgment", action)
+	return result
+}
+
 func postgresRunnerFixture(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv("MANTIS_POSTGRES_RUNNER_E2E_DSN")
@@ -721,7 +755,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 			return []string{"dispatch-reconcile", "-url", hubURL, "-project", "demo", "-request-id", "physical-runner",
 				"-action", "cancel", "-control-request-id", cancelRequestID}
 		}
-		firstCancel := runHub("", cancelArgs()...)
+		firstCancel := runRunnerControlWithIncompleteReply(t, hubURL, runHub, "cancel", cancelRequestID)
 		if err := json.Unmarshal(firstCancel, &receipt); err != nil {
 			t.Fatalf("cancellation receipt: %s (%v)", firstCancel, err)
 		}
@@ -858,7 +892,10 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		callHubStatus(http.StatusConflict, http.MethodPost, "/dispatches/reconcile", ownerKey, control, nil)
 		allowRecoveryLookup.Store(true)
 		waitForRunnerCleanup()
-		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, control, &released)
+		first := runRunnerControlWithIncompleteReply(t, hubURL, runHub, "release", "release-expired-runner")
+		if err := json.Unmarshal(first, &released); err != nil || released.ReleasePending {
+			t.Fatalf("keyed release did not clear Runner occupancy: %+v (%v)", released, err)
+		}
 		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, control, &released)
 		var task struct {
 			Status string `json:"status"`
@@ -874,11 +911,7 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		waitForRunnerCleanup()
 		retry := map[string]string{"project": "demo", "request_id": "physical-runner", "action": "retry"}
 		keyedRetry := map[string]string{"project": "demo", "request_id": "physical-runner", "action": "retry", "control_request_id": "owner-resumes-stopped-run"}
-		originalControl := runHub("", "dispatch-reconcile", "-url", hubURL, "-project", "demo",
-			"-request-id", "physical-runner", "-action", "retry", "-control-request-id", keyedRetry["control_request_id"])
-		if !json.Valid(originalControl) {
-			t.Fatal("Runner control CLI returned an invalid receipt")
-		}
+		originalControl := runRunnerControlWithIncompleteReply(t, hubURL, runHub, "retry", keyedRetry["control_request_id"])
 		callHub(http.MethodPost, "/dispatches/reconcile", ownerKey, retry, &receipt)
 		revised, ok := store.Workflow(workflow)
 		if !ok {

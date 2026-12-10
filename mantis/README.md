@@ -876,7 +876,7 @@ mantis-hub rules-sync -project demo -target codex -dir /path/to/worktree
 
 MCP `next_task` 和 `heartbeat` 以及 REST 的 `/tasks/next` 和 `/tasks/heartbeat` 返回 `rules_digest`。可选字段 `rules_target` 默认为 `codex`，也可选 `claude` 或 `cursor`。传同一任务与客户端上次读到的 `known_rules_digest`，Hub 同时返回 `rules_changed`。变化后调用 `get_rules` 并传任务 ID 和客户端目标。模板错误由 `rules_error` 返回，续租或领单仍生效。Rust SDK 通过 `leases` 模块的 `next_task_with_rules` 和 `heartbeat_with_rules` 访问这项能力，TypeScript SDK 的 `nextTask` 与 `heartbeat` 接受相同字段。
 
-Owner 对已结算的 Runner 执行 `release` 或 `retry` 时，可在 `dispatch-reconcile` 传入 `-control-request-id`。`-request-id` 仍标识原派发。REST 字段为 `control_request_id`。重试同一控制请求可取回原响应，即使任务已经开始下一次尝试。 [验收记录](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#runner-已结算释放与重试回执)
+Owner 执行 `cancel`、已结算任务的 `release` 或 `retry` 时，可在 `dispatch-reconcile` 传入 `-control-request-id` 启用回执对账。`-request-id` 标识原派发，REST 的控制请求字段为 `control_request_id`。应答中断或回执不匹配时，CLI 会用原参数重试。取消回执记录意图，用 `inspect` 查询最终状态。任务开始下一次尝试后，仍可用原请求取回首次控制回执。 [验收记录](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#runner-控制-cli-回执复验)
 
 `dispatch-bind` 和 `dispatch-auto -action enable|disable` 为每次配置写入生成请求 ID，并核对回执中的绑定目标和启停状态。连接中断或回执不匹配时，CLI 按原参数重试。需要重新运行时，沿用原参数并通过 `-request-id` 指定错误中返回的请求 ID。
 

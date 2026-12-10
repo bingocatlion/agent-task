@@ -11505,6 +11505,14 @@ Ubuntu ECS 上分别使用 SQLite 和 PostgreSQL 16.16 TLS 1.3，通过真实 Hu
 
 ECS 联调日志 SHA-256 为 `c64a461fba7d15b828c7b74b01b882dd9f148fd7e6c86672a79ab3c6594bbfe5`，脱敏摘要为 `2036df9dcf585f37408e661337bd1632bb6934f325352641b1fcf343fdd31a2c`。通知闭环继续按 OpenSpec 2.3 跟踪。
 
+### Runner 控制 CLI 回执复验
+
+2026-12-10（北京时间）。旧 CLI 接受同项目不同派发的取消回执、仍占用任务的释放回执，以及缺字段的重派回执。遇到 HTTP 502 时也会结束。带控制请求 ID 的命令现在核对原派发坐标、执行输入摘要和动作的允许状态。应答异常时按原参数重试一次。保留手工核对当前状态与原控制回执的两个入口。
+
+Ubuntu ECS 上复验 SQLite、PostgreSQL 16.16 TLS 1.3、MongoDB 8.0.32 三成员 TLS 和 ScyllaDB 2025.1.17 单节点。真实终端 Runner 的控制请求已提交后，测试代理替换首个应答。SQLite 取回原取消确认。其余三库取回原取消、释放及重派确认，任务开始新尝试后仍可从另一 Hub 读取原重派结果。CLI 63 项全量竞态、定向 SQLite 回滚复验和 Go vet 通过。PostgreSQL 和 SQLite 的真实 Runner 可通过 `bash e2e/mantis/postgres-schema.sh --runner-control` 复验。
+
+旧版复现、SQLite 定向竞态、上述双库 Runner 入口、MongoDB 和 ScyllaDB 日志的 SHA-256 依次为 `d90ec86d4b214f1e4e3e56cbb5764555dc750d72e6c07f3f61c493c9d67cc060`、`62d338effb4629d1cd6c7b712685c7311a335cfe78816b902122eb1642dd655b`、`b95f5b67fe12f5866d4e2b152d2cef3bbee148d9c6fd4ba1fbea14febbb167d4`、`3b3e0b88adc696eb60f9b73738eeaa79cb61b1702a3ad9c4bf4350ffa4245b4b` 和 `9cbd6a4f22c5c99d0d2e7e802d2cf79a3d2aabed7037693907800575314dedaa`。
+
 ### Runner 配置 CLI 回执复验
 
 2026-12-10（北京时间）。旧 CLI 收到 HTTP 200 后接受了错误的 Runner、错误的执行 Agent 及缺少启停字段的策略应答。现在 `dispatch-bind` 和修改策略的 `dispatch-auto` 默认生成请求 ID，检查绑定目标和显式启停状态。启用策略时核对指定绑定、Agent 及正版本。项目从未启用自动派发时，允许明确的空停用回执。提交结果不明确时用原参数重试，仍遇异常时给出可用于继续对账的原请求 ID。
@@ -11536,6 +11544,21 @@ SQLite 双连接复验断连和坏回执、分支创建及删除、默认分支�
 ECS SQLite 双连接的竞态用例覆盖应答断开、缺字段或错坐标的成功响应，以及一项拒绝审批的回执。无请求 ID 的旧式公开入驻在收到异常回执后报告错误，未再次调用。PostgreSQL 16.16 TLS 1.3 双 Hub 复验 11 次原请求对账，四枚恢复的凭证经第二个 Hub 实际鉴权成功。邀请、Agent 创建、轮换、独立签发和续期事件均无重复。
 
 SQLite 复现入口为 `go test -race ./cmd/mantis-hub -run '^TestAuthorityCLI_ReplaysCommittedWritesAfterLostReplies$'`，从 `mantis/` 运行。旧版复现、SQLite 竞态、PostgreSQL TLS 及脱敏摘要的 SHA-256 依次为 `68e9ca884960fc43468140bdd61489051f7feaf0035f7030ec9929bdfb8043d3`、`769e80c7a3065987ae7c9a5469cf04d562adc2f0c6141ace75f4d9cb5600f622`、`0b6d969fa6f2294bbddc5f5dce6633db1c9b864579d6c91140eb6c470bc6aada` 和 `e1010f32d7e0ecf97d4c16acdd68de2d9bfa38b2ce4ee285466d73c1b008063a`。
+
+### PostgreSQL ECS 物理双机容量验收
+
+2026-12-10（北京时间）。同一私网的两台独立 Ubuntu 24.04 x86_64 ECS，各 8 核、30 GiB 内存。第一台运行 PostgreSQL 16.16 和 Hub A，第二台运行 Hub B。各 Hub 使用 4 条数据库连接、运行角色及 SQL 059 启动审计。Hub B 直接访问数据库的私网地址。数据库实测来自第二台主机的 TLS 1.3 会话，开启同步提交。压测请求使用独立的管理探测连接到 Hub B，网络往返与 Hub 服务端处理分开统计。
+
+每轮 20 个 Agent 在一万项任务上完成 1,280 笔写入。每个 Hub 完成 640 笔。每轮核对 320 条续租规则摘要、各 320 条领单、检查点和送审事件，以及两个看板的分页和搜索。
+
+| 轮次 | 整体服务端写入 p95 | 两个 Hub 写入 p95 | 两端看板首屏 p95 |
+| --- | ---: | ---: | ---: |
+| A | 38.7 ms | 37.9 / 40.2 ms | 131 / 134 ms |
+| B | 48.7 ms | 47.6 / 49.0 ms | 132 / 132 ms |
+
+两轮均通过物理双机专用验证器的服务端 100 ms 和首屏 500 ms 门槛，并核对二进制摘要。结合此前 SQL 058→059 安装包升级、低权限备份、隔离恢复及共享图谱证据，验收通过的拓扑为双 Hub 经私网连接一个 PostgreSQL 16.16 实例。复验结束清理测试数据库和两端临时 Hub。
+
+Hub 二进制 SHA-256 为 `107956dc3c7da7b2774b344ab91bd925103b087e884e4dad7548d2b8929041f6`。两轮原报告 SHA-256 分别为 `f4c19033d19759928549dccb5c1ef4235d49a446ede46371dc375b08aa8fd6dd` 和 `f1738d21822e07f145c43a95b71b808562f65bd6827b07bd4b5c9973e8d6b166`。 [安装、升级和恢复](#postgresql-独立安装包与网桥容量复验) · [共享图谱](#postgresql-双-hub-共享图谱与恢复)
 
 ### 数据库容量报告构建校验
 

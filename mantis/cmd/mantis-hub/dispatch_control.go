@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 
 	"mantis.local/mantis/hub"
@@ -107,8 +109,17 @@ func dispatchControlCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	const path = "/dispatches/reconcile"
+	input := hub.DispatchControlInput{Project: *project, RequestID: *request, Action: *action, ControlRequestID: *controlID}
+	if input.ControlRequestID != "" {
+		receipt := checkedReceipt[hub.Dispatch]{matches: input.MatchesReply}
+		if err := client.postWithReceipt(ctx, path, input, &receipt); err != nil {
+			return fmt.Errorf("dispatch-reconcile (-control-request-id %q): %w", input.ControlRequestID, err)
+		}
+		return json.NewEncoder(os.Stdout).Encode(receipt.value)
+	}
 	var result hub.Dispatch
-	if err := client.call(ctx, "POST", "/dispatches/reconcile", hub.DispatchControlInput{Project: *project, RequestID: *request, Action: *action, ControlRequestID: *controlID}, &result); err != nil {
+	if err := client.call(ctx, http.MethodPost, path, input, &result); err != nil {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(result)

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/hub/storage"
 )
 
 func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
@@ -100,11 +101,11 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var publishAttempts, prepareAttempts atomic.Int32
-	var prepareInput, originalPublishPath atomic.Value
+	var publishAttempts, prepareAttempts, failureAttempts atomic.Int32
+	var prepareInput, publishInput, failureInput, originalPublishPath atomic.Value
 	var replayHistorical atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var first bool
+		var faulty string
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == hub.APIPrefix+"/graphs/builds":
 			attempt := prepareAttempts.Add(1)
@@ -126,16 +127,52 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 					t.Error("CLI changed the graph preparation request on retry")
 				}
 			}
-			first = attempt == 1
+			if attempt == 1 {
+				faulty = "wrong preparation"
+			} else if attempt == 3 {
+				faulty = "disconnect"
+			}
 		case strings.HasSuffix(r.URL.Path, "/publish"):
-			first = publishAttempts.Add(1) == 1
-			if first {
+			attempt := publishAttempts.Add(1)
+			if attempt <= 2 {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read graph publication request: %v", err)
+					return
+				}
+				_ = r.Body.Close()
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				if attempt == 1 {
+					publishInput.Store(string(body))
+				} else if publishInput.Load() != string(body) {
+					t.Error("CLI changed the graph publication body on retry")
+				}
+			}
+			if attempt == 1 {
+				faulty = "empty publication"
 				originalPublishPath.Store(r.URL.Path)
-			} else if replayHistorical.Load() && originalPublishPath.Load() != r.URL.Path {
+			} else if attempt == 3 {
+				faulty = "disconnect"
+			}
+			if (attempt == 2 || replayHistorical.Load()) && originalPublishPath.Load() != r.URL.Path {
 				t.Error("historical replay prepared a different build")
 			}
+		case strings.HasSuffix(r.URL.Path, "/fail"):
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read graph failure request: %v", err)
+				return
+			}
+			_ = r.Body.Close()
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if failureAttempts.Add(1) == 1 {
+				failureInput.Store(string(body))
+				faulty = "empty graph receipt"
+			} else if failureInput.Load() != string(body) {
+				t.Error("CLI changed the graph failure request on retry")
+			}
 		}
-		if !first {
+		if faulty == "" {
 			handler.ServeHTTP(w, r)
 			return
 		}
@@ -144,6 +181,22 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 		if committed.Code != http.StatusOK {
 			t.Errorf("the initial graph write did not commit: %d %s", committed.Code, committed.Body.String())
 			w.WriteHeader(committed.Code)
+			return
+		}
+		switch faulty {
+		case "wrong preparation":
+			var original hub.GraphBuild
+			if err := json.Unmarshal(committed.Body.Bytes(), &original); err != nil {
+				t.Errorf("decode original graph preparation: %v", err)
+				return
+			}
+			original.Commit, original.State, original.SnapshotID = feature, "ready", "different-snapshot"
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(original)
+			return
+		case "empty publication", "empty graph receipt":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{}`)
 			return
 		}
 		conn, _, err := http.NewResponseController(w).Hijack()
@@ -201,6 +254,15 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 	if main.Snapshot.Commit != commit || main.Snapshot.Coverage.Files != 1 {
 		t.Fatalf("unexpected default index %+v", main.Snapshot)
 	}
+	events, err := store.Events(ctx, owner, ref.Project, 0)
+	counts := make(map[string]int)
+	for _, event := range events.Items {
+		counts[event.Kind]++
+	}
+	if err != nil || counts[storage.GraphBuildPreparedEvent] != 1 || counts[storage.GraphPublicationEvent] != 1 {
+		t.Fatalf("reconciled graph commands did not publish exactly one event each: %v, %v", counts, err)
+	}
+	t.Log("Wrong-commit preparation and empty publication replies recovered using the same inputs, with one event per command")
 	reader, err := store.CreateAgent(ctx, owner, hub.AgentInput{Project: "demo", Name: "Graph reader", Scope: "read"})
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +280,9 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 		t.Fatalf("default graph was unavailable before indexing the development branch: %+v", baseline)
 	}
 	dev := run("feature/refund")
+	if prepareAttempts.Load() != 4 || publishAttempts.Load() != 4 {
+		t.Fatalf("expected one retry after each committed disconnect, prepare=%d publish=%d", prepareAttempts.Load(), publishAttempts.Load())
+	}
 	expectCall(dev, "CheckNewLedger")
 	if dev.Snapshot.Commit != feature || dev.Snapshot.ID == main.Snapshot.ID {
 		t.Fatalf("development branch resolved the wrong artifact %+v", dev.Snapshot)
@@ -240,6 +305,40 @@ func TestIndexGraph_PublishesActualGraphFromPinnedGitCommit(t *testing.T) {
 	if reused := run("review"); reused.Snapshot.ID != main.Snapshot.ID {
 		t.Fatal("identical commit/catalog profile did not reuse the ready snapshot")
 	}
+	failureProfile := main.Snapshot.Profile
+	failureProfile.IndexConfigSHA256 = strings.Repeat("a", 64)
+	failing, err := store.PrepareGraphBuild(ctx, owner, hub.GraphBuildInput{
+		RepositoryRef: ref, Branch: "review", ExpectedCommit: commit, Profile: failureProfile,
+	})
+	if err != nil || failing.State != "building" {
+		t.Fatalf("prepare independent failure fixture: %v", err)
+	}
+	client, err := newClient(server.URL, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failingPath := "/projects/" + ref.Project + "/repositories/" + ref.RepositoryID + "/graphs/builds/" + failing.ID
+	if err := reportGraphFailure(ctx, client, failingPath, failing, "indexer_failed"); err != nil || failureAttempts.Load() != 2 {
+		t.Fatalf("empty failure response did not recover the original result: attempts=%d, %v", failureAttempts.Load(), err)
+	}
+	failure, err := store.RepositoryGraphStatus(ctx, owner, hub.GraphStatusInput{RepositoryRef: ref, Branch: "review"})
+	if err != nil || failure.State != "failed" || failure.FailureCode != "indexer_failed" {
+		t.Fatalf("missing the original failure status after retry: %v, %v", failure, err)
+	}
+	events, err = store.Events(ctx, owner, ref.Project, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failures := 0
+	for _, event := range events.Items {
+		if event.Kind == storage.GraphBuildFailedEvent {
+			failures++
+		}
+	}
+	if failures != 1 {
+		t.Fatalf("expected one failed-build event, got %d", failures)
+	}
+	t.Log("Empty failure reply recovered the original failed build and one event")
 	// The updater only has the original Git object store. Put a newer head in
 	// a second repository so the watch cycle must fetch it to the scratch clone.
 	remoteBare, publisher := filepath.Join(tmp, "remote.git"), filepath.Join(tmp, "publisher")

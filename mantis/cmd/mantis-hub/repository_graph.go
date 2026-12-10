@@ -18,6 +18,7 @@ import (
 
 	"mantis.local/mantis/codeindex"
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/repoidentity"
 )
 
@@ -86,16 +87,21 @@ func indexRepositoryGraph(ctx context.Context, client apiClient, ref hub.Reposit
 				input.Branch, input.ExpectedCommit, input.RequestID, resultErr)
 		}
 	}()
-	if err := client.postWithReceipt(ctx, "/graphs/builds", input, &build); err != nil {
+	prepared := graphReceipt[hub.GraphBuild]{matches: func(got hub.GraphBuild) bool {
+		return matchesGraphBuild(got, input, "") &&
+			((got.State == "building" && got.SnapshotID == "") || (got.State == "ready" && storage.ValidRuntimeIdentifier(got.SnapshotID)))
+	}}
+	if err := client.postWithReceipt(ctx, "/graphs/builds", input, &prepared); err != nil {
 		return build, err
 	}
+	build = prepared.value
 	if build.State == "ready" {
 		return build, nil
 	}
 	buildPath := path + "/graphs/builds/" + url.PathEscape(build.ID)
 	artifact, err := indexer.Build(indexContext, root, build.Commit, profile)
 	if err != nil {
-		return build, errors.Join(err, reportGraphFailure(ctx, client, buildPath, build.ID, "indexer_failed"))
+		return build, errors.Join(err, reportGraphFailure(ctx, client, buildPath, build, "indexer_failed"))
 	}
 	raw, err := json.Marshal(artifact)
 	if err != nil {
@@ -103,23 +109,57 @@ func indexRepositoryGraph(ctx context.Context, client apiClient, ref hub.Reposit
 	}
 	if len(raw) > codeindex.MaxArtifactBytes {
 		return build, errors.Join(errors.New("normalized code graph exceeds the Hub artifact limit"),
-			reportGraphFailure(ctx, client, buildPath, build.ID, "invalid_artifact"))
+			reportGraphFailure(ctx, client, buildPath, build, "invalid_artifact"))
 	}
 	digest := sha256.Sum256(raw)
 	proof := hub.GraphArtifactInput{ContentSHA256: hex.EncodeToString(digest[:]), Artifact: raw, RequestID: "publish-" + build.ID}
-	var published hub.GraphPublication
+	published := graphReceipt[hub.GraphPublication]{matches: func(got hub.GraphPublication) bool {
+		snapshot := got.Snapshot
+		return storage.ValidRuntimeIdentifier(snapshot.ID) && snapshot.Commit == build.Commit && snapshot.Profile == profile &&
+			snapshot.ContentSHA256 == proof.ContentSHA256 && snapshot.ContentBytes == int64(len(proof.Artifact))
+	}}
 	if err := client.postWithReceipt(ctx, buildPath+"/publish", proof, &published); err != nil {
 		return build, err
 	}
-	build.State, build.SnapshotID = "ready", published.Snapshot.ID
+	build.State, build.SnapshotID = "ready", published.value.Snapshot.ID
 	return build, nil
 }
 
-func reportGraphFailure(ctx context.Context, client apiClient, buildPath, id, code string) error {
+func reportGraphFailure(ctx context.Context, client apiClient, buildPath string, build hub.GraphBuild, code string) error {
 	reportContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	var build hub.GraphBuild
-	return client.postWithReceipt(reportContext, buildPath+"/fail", hub.GraphBuildFailure{Code: code, RequestID: "fail-" + id}, &build)
+	expected := build.GraphBuildInput
+	expected.ExpectedCommit = build.Commit
+	receipt := graphReceipt[hub.GraphBuild]{matches: func(got hub.GraphBuild) bool {
+		return matchesGraphBuild(got, expected, build.ID) &&
+			((got.State == "failed" && got.SnapshotID == "" && got.FailureCode != "") ||
+				(got.State == "ready" && storage.ValidRuntimeIdentifier(got.SnapshotID)))
+	}}
+	return client.postWithReceipt(reportContext, buildPath+"/fail", hub.GraphBuildFailure{Code: code, RequestID: "fail-" + build.ID}, &receipt)
+}
+
+func matchesGraphBuild(got hub.GraphBuild, expected hub.GraphBuildInput, id string) bool {
+	return storage.ValidRuntimeIdentifier(got.ID) && (id == "" || got.ID == id) && got.RepositoryRef == expected.RepositoryRef &&
+		got.Branch == expected.Branch && got.Commit == expected.ExpectedCommit && got.Profile == expected.Profile
+}
+
+// Decode each response into a fresh value. An invalid acknowledgment is an
+// ambiguous outcome, so postWithReceipt retries it with the original input.
+type graphReceipt[T any] struct {
+	value   T
+	matches func(T) bool
+}
+
+func (receipt *graphReceipt[T]) UnmarshalJSON(raw []byte) error {
+	var value T
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	if !receipt.matches(value) {
+		return errors.New("Hub returned a graph receipt that does not match the original request")
+	}
+	receipt.value = value
+	return nil
 }
 
 // graphCheckout uses a scratch clone with an alternate object store. No refs,

@@ -87,6 +87,20 @@ func TestBackupCLI_ReplaysCommittedFileWithoutOverwritingLaterVersion(t *testing
 					}
 				}
 				if len(attempts) <= drops && rec.Code == http.StatusOK {
+					if mode == "watch" {
+						var acknowledgment hub.Memory
+						if err := json.Unmarshal(rec.Body.Bytes(), &acknowledgment); err != nil {
+							t.Error(err)
+							w.WriteHeader(http.StatusInternalServerError)
+							return
+						}
+						acknowledgment.Body = "An unrelated successful backup"
+						w.Header().Set("Content-Type", "application/json")
+						if err := json.NewEncoder(w).Encode(acknowledgment); err != nil {
+							t.Error(err)
+						}
+						return
+					}
 					conn, _, err := http.NewResponseController(w).Hijack()
 					if err != nil {
 						t.Error(err)

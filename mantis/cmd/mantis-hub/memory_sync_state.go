@@ -21,9 +21,10 @@ type memorySyncBaseline struct {
 }
 
 type memorySyncPending struct {
-	RequestID   string `json:"request_id"`
-	InputSHA256 string `json:"input_sha256"`
-	LocalDigest string `json:"local_digest"`
+	RequestID    string `json:"request_id"`
+	InputSHA256  string `json:"input_sha256"`
+	LocalDigest  string `json:"local_digest"`
+	StoredDigest string `json:"stored_digest,omitempty"`
 }
 
 func pendingMemoryPaths(ctx context.Context, state *sql.DB) ([]string, error) {

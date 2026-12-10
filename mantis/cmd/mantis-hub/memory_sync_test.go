@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -40,15 +41,27 @@ func TestMemorySync_ReplaysLostUploadAndReviewsDivergedWorkspaces(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	var lost atomic.Bool
+	var uploads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == hub.APIPrefix+"/memory/files/sync" && lost.CompareAndSwap(false, true) {
+		if r.URL.Path == hub.APIPrefix+"/memory/files/sync" && uploads.Add(1) == 1 {
 			finished := httptest.NewRecorder()
 			handler.ServeHTTP(finished, r)
 			if finished.Code != http.StatusOK {
-				t.Errorf("interrupted upload did not commit: %d", finished.Code)
+				t.Errorf("upload did not commit: %d", finished.Code)
+				w.WriteHeader(finished.Code)
+				return
 			}
-			http.Error(w, "simulated response loss", http.StatusBadGateway)
+			var response hub.MemoryFileSyncResult
+			if err := json.Unmarshal(finished.Body.Bytes(), &response); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			response.Head.Digest = strings.Repeat("a", 64)
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(response); err != nil {
+				t.Error(err)
+			}
 			return
 		}
 		handler.ServeHTTP(w, r)
@@ -86,8 +99,8 @@ func TestMemorySync_ReplaysLostUploadAndReviewsDivergedWorkspaces(t *testing.T) 
 	}
 	write(a, "AGENTS.md", files["AGENTS.md"]+managed)
 	write(a, ".cursor/rules/managed.mdc", "<!-- hub:managed project=demo -->\nGenerated rules.\n")
-	if err := run(a); err != nil || !lost.Load() {
-		t.Fatalf("expected the same invocation to recover its lost acknowledgement: %v", err)
+	if err := run(a); err != nil || uploads.Load() != int32(len(files)+1) {
+		t.Fatalf("expected one retry of the upload with an incorrect digest, got %d writes: %v", uploads.Load(), err)
 	}
 	if err := run(a); err != nil {
 		t.Fatal(err)
@@ -191,7 +204,22 @@ func TestMemorySync_RecoversDurableUploadAfterLocalDeletion(t *testing.T) {
 			}
 			http.Error(w, "drop upload response", http.StatusBadGateway)
 		case hub.APIPrefix + "/memory/files/sync/receipt":
-			lookups.Add(1)
+			if lookups.Add(1) == 1 {
+				committed := httptest.NewRecorder()
+				peerHandler.ServeHTTP(committed, r)
+				var response hub.MemoryFileSyncReceipt
+				if err := json.Unmarshal(committed.Body.Bytes(), &response); err != nil || response.Result == nil {
+					t.Errorf("read the committed upload receipt: %v", err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				response.Result.Head.Digest = strings.Repeat("b", 64)
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode(response); err != nil {
+					t.Error(err)
+				}
+				return
+			}
 			peerHandler.ServeHTTP(w, r)
 		default:
 			peerHandler.ServeHTTP(w, r)
@@ -201,7 +229,8 @@ func TestMemorySync_RecoversDurableUploadAfterLocalDeletion(t *testing.T) {
 
 	root, stateDir := t.TempDir(), t.TempDir()
 	file := filepath.Join(root, filename)
-	const original, replacement = "Original workspace memory before loss\n", "Peer published a later memory\n"
+	const original, redacted = "Original workspace memory\npassword=synthetic-test-only\n", "Original workspace memory\n[REDACTED]\n"
+	const replacement = "Peer published a later memory\n"
 	check(os.WriteFile(file, []byte(original), 0600))
 	args := []string{"-url", server.URL, "-project", project, "-machine", machine, "-dir", root, "-state-dir", stateDir}
 	if err := command(ctx, "memory-sync", args); err == nil || sends.Load() != 2 {
@@ -226,7 +255,7 @@ func TestMemorySync_RecoversDurableUploadAfterLocalDeletion(t *testing.T) {
 	check(os.Remove(file))
 	check(command(ctx, "memory-sync", args))
 	check(command(ctx, "memory-sync", args))
-	if sends.Load() != 2 || lookups.Load() != 1 {
+	if sends.Load() != 2 || lookups.Load() != 2 {
 		t.Fatalf("restarted sync resent the upload or rechecked a settled receipt: %d sends, %d lookups", sends.Load(), lookups.Load())
 	}
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
@@ -247,7 +276,32 @@ func TestMemorySync_RecoversDurableUploadAfterLocalDeletion(t *testing.T) {
 	defer tx.Rollback()
 	base, err := memoryBaseline(ctx, tx, filename)
 	check(err)
-	if base.Version != 1 || base.LocalDigest != ruleChecksum(original) || base.RemoteDigest != ruleChecksum(original) || base.Pending != nil {
+	if base.Version != 1 || base.LocalDigest != ruleChecksum(original) || base.RemoteDigest != ruleChecksum(redacted) || base.Pending != nil {
 		t.Fatalf("recovery did not record the exact first commit as its baseline: %+v", base)
+	}
+
+	// Older releases persisted the original digest and request identity, but not
+	// the digest of the server's redacted representation.
+	legacyRef := hub.MemoryFileRef{Project: project, Machine: machine, LogicalPath: "CLAUDE.md"}
+	legacyInput := memorySyncInput(legacyRef, original, 0, ruleChecksum(original))
+	legacyPayload, err := memorySyncFingerprint(legacyInput)
+	check(err)
+	_, err = writer.SyncMemoryFile(ctx, owner, legacyInput)
+	check(err)
+	check(saveMemoryBaseline(ctx, tx, legacyRef.LogicalPath, memorySyncBaseline{Pending: &memorySyncPending{
+		RequestID: legacyInput.RequestID, InputSHA256: legacyPayload, LocalDigest: ruleChecksum(original),
+	}}))
+	check(tx.Commit())
+	check(command(ctx, "memory-sync", args))
+	if sends.Load() != 2 || lookups.Load() != 3 {
+		t.Fatalf("could not recover a prior-release journal read-only: %d sends, %d lookups", sends.Load(), lookups.Load())
+	}
+	legacyTx, err := state.BeginTx(ctx, nil)
+	check(err)
+	defer legacyTx.Rollback()
+	legacyBase, err := memoryBaseline(ctx, legacyTx, legacyRef.LogicalPath)
+	check(err)
+	if legacyBase.Version != 1 || legacyBase.RemoteDigest != ruleChecksum(redacted) || legacyBase.Pending != nil {
+		t.Fatal("legacy pending data no longer recovers after the original file is removed")
 	}
 }

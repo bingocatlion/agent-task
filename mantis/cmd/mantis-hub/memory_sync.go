@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/hub/storage"
+	"mantis.local/mantis/memoryfiles"
 )
 
 type workspaceMemorySync struct {
@@ -230,7 +232,8 @@ func (w workspaceMemorySync) syncFile(ctx context.Context, ref hub.MemoryFileRef
 	if err != nil {
 		return base, report, err
 	}
-	base.Pending = &memorySyncPending{RequestID: input.RequestID, InputSHA256: fingerprint, LocalDigest: digest}
+	base.Pending = &memorySyncPending{RequestID: input.RequestID, InputSHA256: fingerprint, LocalDigest: digest,
+		StoredDigest: ruleChecksum(memoryfiles.RedactSecrets(local.body))}
 	return base, report, nil
 }
 
@@ -293,12 +296,14 @@ func (w workspaceMemorySync) recoverMemoryPush(ctx context.Context, tx *sql.Tx, 
 	query := hub.MemoryFileSyncReceiptQuery{
 		Project: ref.Project, RequestID: base.Pending.RequestID, InputSHA256: base.Pending.InputSHA256,
 	}
-	var receipt hub.MemoryFileSyncReceipt
-	if err := w.client.call(ctx, http.MethodPost, "/memory/files/sync/receipt", query, &receipt); err != nil {
+	receipt := checkedReceipt[hub.MemoryFileSyncReceipt]{matches: func(got hub.MemoryFileSyncReceipt) bool {
+		return got.Result == nil || matchesMemoryPush(ref, base.Version, base.Pending.StoredDigest, *got.Result)
+	}}
+	if err := w.client.postWithReceipt(ctx, "/memory/files/sync/receipt", query, &receipt); err != nil {
 		return memorySyncReport{}, err
 	}
-	if receipt.Result != nil {
-		return settleMemoryPush(ctx, tx, ref, base, *receipt.Result)
+	if receipt.value.Result != nil {
+		return settleMemoryPush(ctx, tx, ref, base, *receipt.value.Result)
 	}
 	return memorySyncReport{}, errors.Join(
 		fmt.Errorf("memory upload %s is unconfirmed and its original local contents are unavailable", base.Pending.RequestID), localErr)
@@ -315,11 +320,45 @@ func (w workspaceMemorySync) sendMemoryPush(ctx context.Context, tx *sql.Tx, ref
 	if in.RequestID != base.Pending.RequestID || fingerprint != base.Pending.InputSHA256 {
 		return memorySyncReport{}, errors.New("memory sync upload does not match the prepared request")
 	}
-	var reply hub.MemoryFileSyncResult
+	storedDigest := base.Pending.StoredDigest
+	if storedDigest == "" {
+		// Journals made before stored_digest can still verify a file present locally.
+		storedDigest = ruleChecksum(memoryfiles.RedactSecrets(body))
+	}
+	reply := checkedReceipt[hub.MemoryFileSyncResult]{matches: func(got hub.MemoryFileSyncResult) bool {
+		return matchesMemoryPush(ref, base.Version, storedDigest, got)
+	}}
 	if err := w.client.postWithReceipt(ctx, "/memory/files/sync", in, &reply); err != nil {
 		return memorySyncReport{}, err
 	}
-	return settleMemoryPush(ctx, tx, ref, base, reply)
+	return settleMemoryPush(ctx, tx, ref, base, reply.value)
+}
+
+func matchesMemoryPush(ref hub.MemoryFileRef, expected int, storedDigest string, reply hub.MemoryFileSyncResult) bool {
+	head := reply.Head
+	if head.Version <= 0 || head.Version < expected || (head.Deleted && head.Digest != "") ||
+		(!head.Deleted && !storage.ValidSHA256(head.Digest)) {
+		return false
+	}
+	switch reply.State {
+	case "applied", "unchanged":
+		if reply.ConflictID != "" || head.Deleted || (storedDigest != "" && head.Digest != storedDigest) {
+			return false
+		}
+		return reply.State == "unchanged" || head.Version-1 == expected
+	case "conflict":
+		if !head.Deleted && (head.Version == expected || head.Digest == storedDigest) {
+			return false
+		}
+		if storedDigest != "" {
+			return reply.ConflictID == storage.FileMemoryConflictID(ref, expected, head.Version, storedDigest)
+		}
+		// An older journal with a missing local file has no redacted digest to compare.
+		id, hasPrefix := strings.CutPrefix(reply.ConflictID, "mfc_")
+		return hasPrefix && storage.ValidSHA256(id)
+	default:
+		return false
+	}
 }
 
 func settleMemoryPush(ctx context.Context, tx *sql.Tx, ref hub.MemoryFileRef, base memorySyncBaseline,

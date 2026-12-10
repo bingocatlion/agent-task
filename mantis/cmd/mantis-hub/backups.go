@@ -34,8 +34,12 @@ func backup(ctx context.Context, c apiClient, project, machine, root string, wat
 	defer func() { _ = workspace.Close() }()
 	var pending *hub.MemoryInput
 	send := func(in hub.MemoryInput) error {
-		var out hub.Memory
-		err := c.postWithReceipt(ctx, "/memory", in, &out)
+		expectedBody := memoryfiles.RedactSecrets(in.Body)
+		receipt := checkedReceipt[hub.Memory]{matches: func(got hub.Memory) bool {
+			return got.Project == in.Project && got.Scope == in.Scope && got.Key == in.Key && got.TaskID == in.TaskID &&
+				got.Version > 0 && got.Author != "" && !got.Created.IsZero() && got.Body == expectedBody
+		}}
+		err := c.postWithReceipt(ctx, "/memory", in, &receipt)
 		var rejected *hub.Fault
 		if err == nil || (errors.As(err, &rejected) && rejected.Code != "COMMIT_UNKNOWN") {
 			pending = nil

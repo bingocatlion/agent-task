@@ -667,7 +667,7 @@ Go CLI 默认读取当前任务代次后提交审核。自动化或重试时传�
 - 发布和绑定规则时，CLI 生成请求 ID，并核对发布回执的正文或绑定回执的目标版本。提交结果不明时用原参数重试。需要重新运行命令时，使用原来的规则正文或绑定参数，并通过 `-rule-request-id` 指定原请求 ID。
 - `memory_put`、`memory_search` 和 `memory_history` 提供项目、任务和个人记忆。搜索默认读取最新版本。Agent 可以搜索团队项目记忆和自己的私有记忆，Owner 可访问备份数据。
 - Owner 可按工作目录运行 `mantis-hub backup -project demo -machine laptop-a -dir /path/to/workspace -watch 30s` 持续备份。扫描范围覆盖 `AGENTS.md`、`CLAUDE.md`、`CLAUDE.local.md`、`memory/` 下 Markdown 和 `.cursor/rules/` 中的 `.mdc`。备份 Claude 自动记忆时选择包含对应 `memory/` 子目录的父目录。
-- 单次 `backup` 可指定 `-backup-request-id`。重试时沿用该 ID 和原文件内容。使用 `-watch` 时，CLI 会先对账尚未确认的文件写入，再读取下一批本地文件。
+- 单次 `backup` 可指定 `-backup-request-id`。CLI 核对服务端返回的文件记录和脱敏后的正文。重试时沿用原 ID 和原文件内容。使用 `-watch` 时，CLI 会先对账尚未确认的文件写入，再读取下一批本地文件。
 - 目标机器创建工作目录后，运行 `mantis-hub restore -project demo -machine laptop-a -dir /path/to/new-workspace -file AGENTS.md`。存在同名文件时保留原件，恢复内容写到 `.mantis-restore` 后缀文件。
 
 ### 持续同步工作区记忆
@@ -678,7 +678,7 @@ Go CLI 默认读取当前任务代次后提交审核。自动化或重试时传�
 mantis-hub memory-sync -project demo -machine shared-dev -dir /path/to/workspace -watch 10s
 ```
 
-同步范围与备份相同。Hub 已下发的规则文件跳过，托管区块保留在本机。客户端发送前保存请求 ID 和输入摘要。上传应答丢失时，优先重试原请求。重启后原文件已更改或删除时，向 Hub 查询原回执，再保存初次结果。查询无回执且原内容不可用时，该文件报告未确认。另一端的删除保留本机文件，手动删除本机文件也保留 Hub 的备份。`-state-dir` 可指定本地状态目录。状态仅含路径、版本、请求 ID、摘要和冲突引用。
+同步范围与备份相同。Hub 已下发的规则文件跳过，托管区块保留在本机。客户端发送前保存请求 ID、输入摘要和脱敏后正文的摘要。上传应答丢失或核对失败时，优先重试原请求。重启后原文件已更改或删除时，向 Hub 查询原回执，核对版本及内容摘要或冲突引用后保存初次结果。查询无回执且原内容不可用时，该文件报告未确认。另一端的删除保留本机文件，手动删除本机文件也保留 Hub 的备份。`-state-dir` 可指定本地状态目录。状态仅含路径、版本、请求 ID、摘要和冲突引用。
 
 Owner 可通过 `POST /api/hub/v1/memory/files/sync/receipt` 或 MCP `memory_file_sync_receipt` 按 `project`、`request_id`、`input_sha256` 读取原结果。输入摘要对应原同步请求规范化 JSON 的 SHA-256。查不到回执时返回空对象。
 

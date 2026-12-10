@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"regexp"
 	"time"
 
 	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/hub/storage/sqlite"
+	"mantis.local/mantis/memoryfiles"
 )
 
 const maxMemoryBytes = 256 * 1024
@@ -46,17 +46,8 @@ func runtimeMemory(row storage.RuntimeMemoryRecord) Memory {
 	return out
 }
 
-var secretPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)\b(?:bearer\s+|(?:api[_ -]?key|password|secret|access[_ -]?token)\s*[:=]\s*)[^\s,"';]{8,}`),
-	regexp.MustCompile(`\b(?:mt_|claim_|enroll_|recovery_)[a-fA-F0-9]{48,}\b`),
-	regexp.MustCompile(`(?s)-----BEGIN [^-\n]*PRIVATE KEY-----.*?-----END [^-\n]*PRIVATE KEY-----`),
-}
-
 func sanitizeMemory(body string) string {
-	for _, p := range secretPatterns {
-		body = p.ReplaceAllString(body, "[REDACTED]")
-	}
-	return body
+	return memoryfiles.RedactSecrets(body)
 }
 
 func validMemoryKey(key string) bool {

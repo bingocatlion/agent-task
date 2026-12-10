@@ -11496,3 +11496,17 @@ SQLite 从授权后的 WAL 快照查询已提交的派发和空结果。已完�
 Ubuntu ECS PostgreSQL 16.16 TLS 1.3 的完整 Runner 出站竞态复验通过。同一 Linux Hub 在 Bubblewrap 0.9.0 中通过 SQLite 与 PostgreSQL 的真实 Runner 丢失回执复验，两组各有一次实际终端任务执行并保留原审核关联。
 
 SQLite 修改前与修改后日志 SHA-256 分别为 `9909c9a667d4c7a1a64e8b9a6de048944e59b3f2388110bfd9f9c38a0e641f75` 和 `e77fa983145a9d27e9a9b383b7dec64d321076066d42969817967e6af448bb26`。PostgreSQL 修改前日志为 `b0183539cdc6ca15b737e3d9b88bb84fd580ce6e5e0394673f3c6a50a6e9b939`，真库及真实 Runner 复验日志为 `9e577dd21452a8cf6088fe9e53c4d4f994471bc03754cd9cf5fa4a31940e509b`，Linux Hub 为 `c41df4e14a2ebf8b965ce7a03057936d99ec4dce699639dcb59aa4d3bfb6d0a2`。
+
+### 送审事件与渠道回执核验
+
+2026-12-10（北京时间）。`notification-relay -verify-provider-receipt` 使用对应绑定、原事件游标及同项目只读凭证，把 Hub 待审核事件与执行平台保存的渠道消息标识对账。输出包含原任务、事件、成功投递时间及渠道消息 ID。待发送、人工确认和归档回执均不属于渠道成功回执。核验只发起读取请求，保持中继检查点。
+
+Ubuntu ECS 上分别使用 SQLite 和 PostgreSQL 16.16 TLS 1.3，通过真实 Hub HTTP、执行平台 HTTP、数据库队列及受控钉钉发送端进行竞态复验。两组均核对原任务、原事件及原投递，拒绝待发送和归档回执。核验未增加发送次数。实际企业钉钉会话中的同一送审消息仍须独立复核。
+
+ECS 联调日志 SHA-256 为 `c64a461fba7d15b828c7b74b01b882dd9f148fd7e6c86672a79ab3c6594bbfe5`，脱敏摘要为 `2036df9dcf585f37408e661337bd1632bb6934f325352641b1fcf343fdd31a2c`。通知闭环继续按 OpenSpec 2.3 跟踪。
+
+### 第二台 Mac 换址后的双机协作复验
+
+2026-12-10（北京时间）。新地址的 SSH ED25519 主机密钥与已登记的第二台 Apple Silicon Mac 一致。复用已授权的连接，两端硬件指纹不同，同一构建 `8b8ecae2` 的 CLI 校验值均为 `98d6535129c802aaca13ef27b2d9a4244e2342a92432af9c1bad73a78e5242db`。
+
+两台 stdio Agent 并发领取两个任务。A 断开后，B 在 20.259 秒接手。A 用旧租约写入返回 HTTP 409 `LEASE_LOST`。审核批准第 2 次尝试，回写仅勾选 `tasks.md` 的 1.1。固定规则版本、两次记忆修订和脱敏备份通过核对。双机功能报告 SHA-256 为 `2bd1b182985cd1bcaa257286cfce8d479eb95df87297c6532b1e8ed315007c1d`。本轮使用 20 秒测试租约。

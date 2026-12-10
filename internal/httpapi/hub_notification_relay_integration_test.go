@@ -262,6 +262,8 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	}
 	var agent struct{ Token string }
 	post(ownerToken, "/agents", map[string]string{"project": "demo", "name": "test agent", "scope": "write"}, &agent)
+	var reader struct{ Token string }
+	post(ownerToken, "/agents", map[string]string{"project": "demo", "name": "receipt verifier", "scope": "read"}, &reader)
 	var claim struct {
 		ID              string `json:"id"`
 		ClaimToken      string `json:"claim_token"`
@@ -487,6 +489,27 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 	if got := readReceipt(); got.Status != "pending" || got.SentAt != nil || got.PlatformMessageID != "" || got.Archived {
 		t.Fatalf("pending receipt reported a send: %+v", got)
 	}
+	type verifiedNotice struct {
+		Cursor  int64        `json:"cursor"`
+		TaskID  string       `json:"task_id"`
+		Kind    string       `json:"hub_event_kind"`
+		Status  string       `json:"hub_event_status"`
+		Receipt auditReceipt `json:"receipt"`
+	}
+	verifyReceipt := func() ([]byte, error) {
+		t.Helper()
+		args := append(append([]string(nil), lookup...), "-url", relay[2], "-state", state, "-verify-provider-receipt")
+		command := exec.CommandContext(ctx, binary, args...)
+		command.Env = append(os.Environ(), "MANTIS_TOKEN="+reader.Token)
+		return command.CombinedOutput()
+	}
+	checkpointBefore, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := verifyReceipt(); err == nil || !bytes.Contains(data, []byte("no complete provider receipt")) {
+		t.Fatalf("pending delivery satisfied provider verification: %s (%v)", data, err)
+	}
 	if err := store.DB.Exec("ALTER TABLE notification_bots RENAME TO unavailable_notification_bots").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -520,6 +543,17 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 		sent.DeliveryGeneration != receipts[0].DeliveryGeneration || sent.DeliveryGeneration <= 0 {
 		t.Fatalf("CLI did not return the same provider receipt: %+v", sent)
 	}
+	data, err := verifyReceipt()
+	var verified verifiedNotice
+	if err != nil || json.Unmarshal(data, &verified) != nil || verified.Cursor != eventCursor.Load() ||
+		verified.TaskID != claim.ID || verified.Kind != "task_handoff" || verified.Status != "review" ||
+		verified.Receipt.ID != sent.ID || verified.Receipt.EventType != sent.EventType ||
+		verified.Receipt.PlatformMessageID != messageID || verified.Receipt.SentAt == nil ||
+		!verified.Receipt.SentAt.Equal(*sent.SentAt) || bytes.Contains(data, []byte(recipient)) ||
+		bytes.Contains(data, []byte("private handoff")) || bytes.Contains(data, []byte(reader.Token)) ||
+		bytes.Contains(data, []byte(`"actor"`)) {
+		t.Fatalf("provider verification did not match the original review event and safe receipt: %s (%v)", data, err)
+	}
 	if _, err := store.PurgeBotNotifications(ctx, now.Add(3*time.Hour), repo.BotRetentionPolicy{Body: time.Hour, Record: 2 * time.Hour}); err != nil {
 		t.Fatal(err)
 	}
@@ -528,6 +562,13 @@ func testHubNotificationRelay(t *testing.T, binary, driver, dsn, mysqlDSN string
 		archived.SentAt == nil || !archived.SentAt.Equal(*sent.SentAt) || archived.ReceiptSource != sent.ReceiptSource {
 		t.Fatalf("retention did not preserve a redacted delivery receipt: %+v", archived)
 	}
+	if data, err := verifyReceipt(); err == nil || !bytes.Contains(data, []byte("no complete provider receipt")) {
+		t.Fatalf("archived delivery satisfied provider verification: %s (%v)", data, err)
+	}
+	if checkpointAfter, err := os.ReadFile(state); err != nil || !bytes.Equal(checkpointBefore, checkpointAfter) {
+		t.Fatalf("verification changed the relay checkpoint: %v", err)
+	}
+	t.Log("Provider verification matched the original review event and rejected pending and archived receipts without sending")
 	if processed, err := service.ProcessOne(ctx); processed || err != nil || requests.Load() != 4 {
 		t.Fatalf("read-only audit created outbound work: processed=%t, posts=%d, err=%v", processed, requests.Load(), err)
 	}

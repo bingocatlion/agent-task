@@ -592,6 +592,17 @@ Owner 审批注册时可在 REST 请求中传入 `request_id`，在 CLI 中使�
 
 回执包含投递 ID、事件类型、状态、发送时间、回执来源和发送代次。渠道已返回成功且提供消息标识时，回执包含 `platformMessageId`。归档后该标识按保留策略清除，原投递 ID、状态和时间仍可查询。缺失的游标返回 HTTP 404。查询仅返回与当前绑定和事件游标一致的回执，不推进水位、创建投递或重新发送。企业会话实际送达以对应会话的记录为准。
 
+核对待审核事件与渠道的成功回执时，使用原绑定和原 Hub 地址，提供相同项目的只读 `MANTIS_TOKEN`。加入 `-verify-provider-receipt` 可把原任务 ID、事件游标和渠道消息标识汇总到一份 JSON。
+
+```sh
+"$hub" notification-relay \
+  -url https://hub.example.test -platform-url https://execution.example.test \
+  -source team-hub-v1 -project demo -platform-project demo-execution \
+  -bot bot-config-id -receipt-cursor 42 -verify-provider-receipt
+```
+
+核验要求事件类型匹配、有渠道消息标识及发送时间、来源为渠道成功回执。等待中的投递、人工确认及已归档的脱敏回执会返回非零退出状态。可用渠道消息标识与会话记录核对。
+
 ## 导入、协作和回写
 
 在管理员终端沿用已保存的 `MANTIS_OWNER_TOKEN`，使用 `make mantis-hub` 构建的 CLI。

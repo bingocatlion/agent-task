@@ -59,6 +59,25 @@ type hubNoticeReceipt struct {
 	EventType string `json:"eventType"`
 }
 
+type hubProviderReceipt struct {
+	hubNoticeReceipt
+	SentAt             *time.Time `json:"sentAt,omitempty"`
+	ReceiptSource      string     `json:"receiptSource,omitempty"`
+	DeliveryGeneration int64      `json:"deliveryGeneration,omitempty"`
+	PlatformMessageID  string     `json:"platformMessageId,omitempty"`
+	Archived           bool       `json:"archived,omitempty"`
+}
+
+type hubNoticeEvidence struct {
+	Binding     hubNoticeBinding   `json:"binding"`
+	Cursor      int64              `json:"cursor"`
+	TaskID      string             `json:"task_id,omitempty"`
+	Kind        string             `json:"hub_event_kind"`
+	Status      string             `json:"hub_event_status"`
+	CommittedAt time.Time          `json:"hub_event_at"`
+	Receipt     hubProviderReceipt `json:"receipt"`
+}
+
 func (b hubNoticeBinding) receiptID(cursor int64) string {
 	// The platform hashes these event coordinates to deduplicate its outbox.
 	key := strings.Join([]string{"hub_event", strings.TrimSpace(b.PlatformProject), b.Bot, b.Source, b.Project,
@@ -86,12 +105,16 @@ func notificationRelayCommand(ctx context.Context, args []string) (err error) {
 	initial := flags.Int64("after", -1, "Last event to skip when creating the checkpoint")
 	watch := flags.Duration("watch", 5*time.Second, "Polling interval, 0 to process one page")
 	receiptCursor := flags.String("receipt-cursor", "", "Read the receipt for this Hub event without relaying")
+	verifyProvider := flags.Bool("verify-provider-receipt", false, "Match the Hub event and its provider receipt for -receipt-cursor")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if !hubNoticeID.MatchString(binding.Source) || !hubNoticeID.MatchString(binding.Project) ||
 		binding.PlatformProject == "" || binding.Bot == "" {
 		return errors.New("supply the Hub source and project and the destination project and bot")
+	}
+	if *verifyProvider && *receiptCursor == "" {
+		return errors.New("set -receipt-cursor with -verify-provider-receipt")
 	}
 	botToken := os.Getenv("MANTIS_NOTIFICATION_PLATFORM_TOKEN")
 	if botToken == "" {
@@ -100,6 +123,20 @@ func notificationRelayCommand(ctx context.Context, args []string) (err error) {
 	botClient, err := newClient(*platform, botToken)
 	if err != nil {
 		return err
+	}
+	if *receiptCursor == "" && *state == "" {
+		return errors.New("supply the notification checkpoint file with -state")
+	}
+	var hubClient apiClient
+	if *receiptCursor == "" || *verifyProvider {
+		hubToken := os.Getenv("MANTIS_TOKEN")
+		if hubToken == "" {
+			return errors.New("set MANTIS_TOKEN")
+		}
+		hubClient, err = newClient(*base, hubToken)
+		if err != nil {
+			return err
+		}
 	}
 	if *receiptCursor != "" {
 		cursor, err := strconv.ParseInt(*receiptCursor, 10, 64)
@@ -110,6 +147,17 @@ func notificationRelayCommand(ctx context.Context, args []string) (err error) {
 		if err := callLoopForge(ctx, botClient, http.MethodGet, binding.receiptPath(cursor), nil, http.StatusOK, &receipt); err != nil {
 			return fmt.Errorf("event %d notification receipt: %w", cursor, err)
 		}
+		if *verifyProvider {
+			var provider hubProviderReceipt
+			if err := json.Unmarshal(receipt, &provider); err != nil {
+				return err
+			}
+			evidence, err := binding.verifyProviderReceipt(ctx, hubClient, cursor, provider)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(evidence)
+		}
 		var coordinates hubNoticeReceipt
 		if err := json.Unmarshal(receipt, &coordinates); err != nil {
 			return err
@@ -118,17 +166,6 @@ func notificationRelayCommand(ctx context.Context, args []string) (err error) {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(receipt)
-	}
-	if *state == "" {
-		return errors.New("supply the notification checkpoint file with -state")
-	}
-	hubToken := os.Getenv("MANTIS_TOKEN")
-	if hubToken == "" {
-		return errors.New("set MANTIS_TOKEN")
-	}
-	hubClient, err := newClient(*base, hubToken)
-	if err != nil {
-		return err
 	}
 	stateRoot, err := os.OpenRoot(filepath.Dir(*state))
 	if err != nil {
@@ -181,6 +218,48 @@ func notificationRelayCommand(ctx context.Context, args []string) (err error) {
 	})
 }
 
+func (b hubNoticeBinding) verifyProviderReceipt(ctx context.Context, client apiClient, cursor int64, receipt hubProviderReceipt) (hubNoticeEvidence, error) {
+	var evidence hubNoticeEvidence
+	if err := b.checkReceipt(cursor, receipt.hubNoticeReceipt); err != nil {
+		return evidence, err
+	}
+	if receipt.Status != "sent" || receipt.ReceiptSource != "platform" || receipt.Archived ||
+		receipt.DeliveryGeneration < 1 || strings.TrimSpace(receipt.PlatformMessageID) == "" || receipt.SentAt == nil || receipt.SentAt.IsZero() {
+		return evidence, fmt.Errorf("event %d has no complete provider receipt", cursor)
+	}
+	path := "/projects/" + url.PathEscape(b.Project) + "/events?after=" + strconv.FormatInt(cursor-1, 10)
+	var page hub.EventPage
+	if err := client.call(ctx, http.MethodGet, path, nil, &page); err != nil {
+		return evidence, fmt.Errorf("read Hub event %d: %w", cursor, err)
+	}
+	if len(page.Items) == 0 || page.Items[0].Cursor != cursor || page.Items[0].At.IsZero() {
+		return evidence, fmt.Errorf("the original Hub event %d could not be verified", cursor)
+	}
+	event := page.Items[0]
+	if expected := hubNoticeEventType(event); expected == "" || receipt.EventType != expected {
+		return evidence, fmt.Errorf("notification receipt type does not match event %d", cursor)
+	}
+	return hubNoticeEvidence{
+		Binding: b, Cursor: cursor, TaskID: event.TaskID, Kind: event.Kind, Status: event.Status,
+		CommittedAt: event.At, Receipt: receipt,
+	}, nil
+}
+
+func hubNoticeEventType(event hub.Event) string {
+	switch {
+	case event.Kind == "task_handoff" && event.Status == "review":
+		return "hub_review_requested"
+	case event.Kind == "lease_expired" && event.Status == "todo":
+		return "hub_lease_expired"
+	case event.Kind == "lease_expired" && event.Status == "blocked":
+		return "hub_lease_blocked"
+	case event.Kind == "registration_pending" && event.Status == "pending":
+		return "hub_registration_pending"
+	default:
+		return ""
+	}
+}
+
 func relayHubNotificationPage(ctx context.Context, hubClient, platform apiClient, binding hubNoticeBinding, after int64) (int64, error) {
 	path := "/projects/" + url.PathEscape(binding.Project) + "/events?validate_cursor=1&after=" + strconv.FormatInt(after, 10)
 	var page hub.EventPage
@@ -199,17 +278,8 @@ func relayHubNotificationPage(ctx context.Context, hubClient, platform apiClient
 	}
 	// Validate the whole page before accepting any external side effect.
 	for _, event := range page.Items {
-		var eventType string
-		switch {
-		case event.Kind == "task_handoff" && event.Status == "review":
-			eventType = "hub_review_requested"
-		case event.Kind == "lease_expired" && event.Status == "todo":
-			eventType = "hub_lease_expired"
-		case event.Kind == "lease_expired" && event.Status == "blocked":
-			eventType = "hub_lease_blocked"
-		case event.Kind == "registration_pending" && event.Status == "pending":
-			eventType = "hub_registration_pending"
-		default:
+		eventType := hubNoticeEventType(event)
+		if eventType == "" {
 			continue
 		}
 		if err := relayHubNotification(ctx, platform, binding, event, eventType); err != nil {

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub"
 	"mantis.local/mantis/internal/filelock"
@@ -230,6 +232,63 @@ func TestNotificationRelay_ReplaysCommittedReview_WhenFirstReceiptIsLost(t *test
 			event["kind"] != "task_handoff" || event["status"] != "review" || event["cursor"] != accepted[0]["cursor"] {
 			t.Fatalf("unexpected event coordinates: %#v", event)
 		}
+	}
+}
+
+func TestNotificationRelay_MatchesOnlyACompleteProviderReceiptToTheOriginalEvent(t *testing.T) {
+	binding := hubNoticeBinding{Source: "fixture", Project: "demo", PlatformProject: "platform", Bot: "bot"}
+	now := time.Now().UTC()
+	event := hub.Event{Cursor: 5, TaskID: "task-first", Actor: "private-actor", Kind: "task_handoff", Status: "review", At: now}
+	valid := hubProviderReceipt{
+		hubNoticeReceipt: hubNoticeReceipt{ID: binding.receiptID(event.Cursor), Status: "sent", EventType: "hub_review_requested"},
+		SentAt:           &now, ReceiptSource: "platform", DeliveryGeneration: 1, PlatformMessageID: "provider-receipt",
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*hub.Event, *hubProviderReceipt)
+		want   string
+	}{
+		{name: "matched"},
+		{name: "wrong delivery", change: func(_ *hub.Event, r *hubProviderReceipt) { r.ID = binding.receiptID(6) }, want: "does not match"},
+		{name: "pending", change: func(_ *hub.Event, r *hubProviderReceipt) { r.Status = "pending" }, want: "no complete provider receipt"},
+		{name: "manual", change: func(_ *hub.Event, r *hubProviderReceipt) { r.ReceiptSource = "manual" }, want: "no complete provider receipt"},
+		{name: "archived", change: func(_ *hub.Event, r *hubProviderReceipt) { r.Archived = true }, want: "no complete provider receipt"},
+		{name: "missing message", change: func(_ *hub.Event, r *hubProviderReceipt) { r.PlatformMessageID = "" }, want: "no complete provider receipt"},
+		{name: "missing generation", change: func(_ *hub.Event, r *hubProviderReceipt) { r.DeliveryGeneration = 0 }, want: "no complete provider receipt"},
+		{name: "missing time", change: func(_ *hub.Event, r *hubProviderReceipt) { r.SentAt = nil }, want: "no complete provider receipt"},
+		{name: "wrong event", change: func(e *hub.Event, _ *hubProviderReceipt) { e.Cursor++ }, want: "could not be verified"},
+		{name: "wrong type", change: func(_ *hub.Event, r *hubProviderReceipt) { r.EventType = "hub_lease_expired" }, want: "type does not match"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate, receipt := event, valid
+			if tc.change != nil {
+				tc.change(&candidate, &receipt)
+			}
+			source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/hub/v1/projects/demo/events" || r.URL.Query().Get("after") != "4" {
+					t.Error("receipt verification used an unexpected Hub request")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(hub.EventPage{Items: []hub.Event{candidate}, Next: candidate.Cursor})
+			}))
+			t.Cleanup(source.Close)
+			proof, err := binding.verifyProviderReceipt(t.Context(), apiClient{base: source.URL}, event.Cursor, receipt)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) || proof.Cursor != 0 {
+					t.Fatalf("receipt verification did not reject %s: %+v (%v)", tc.name, proof, err)
+				}
+				return
+			}
+			if err != nil || proof.Cursor != 5 || proof.Binding != binding || proof.TaskID != event.TaskID ||
+				proof.Kind != event.Kind || proof.Status != event.Status || proof.Receipt.PlatformMessageID != valid.PlatformMessageID {
+				t.Fatalf("verification did not return the matched event and receipt: %+v (%v)", proof, err)
+			}
+			encoded, err := json.Marshal(proof)
+			if err != nil || bytes.Contains(encoded, []byte(event.Actor)) {
+				t.Fatalf("verification exposed the event actor: %s (%v)", encoded, err)
+			}
+		})
 	}
 }
 

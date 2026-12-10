@@ -2,6 +2,87 @@
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 
+export async function verifyProjectCreationRecovery(browser, read, write, api, ownerToken) {
+  const project = "zz-project-create-replay";
+  const agent = await api(write, "/agents", "POST", { project: "demo", name: "Project-scoped administrator", scope: "admin" });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8_000);
+  const path = "**/api/hub/v1/projects";
+  const journalKeys = () => page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("mantis.hub.project-create.v1:")));
+  const create = page.getByRole("button", { name: "新建项目", exact: true });
+  const retry = page.getByRole("button", { name: "重试原创建", exact: true });
+  const attempts = [];
+  async function connect(token) {
+    await page.getByLabel("访问 Token").fill(token);
+    await page.getByRole("button", { name: "连接", exact: true }).click();
+    await expect(page.getByRole("button", { name: "退出", exact: true })).toBeVisible();
+  }
+  try {
+    await page.goto(read);
+    await connect(ownerToken);
+    await page.route(path, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const input = route.request().postDataJSON();
+      const saved = await page.evaluate(() => {
+        const key = Object.keys(sessionStorage).find((entry) => entry.startsWith("mantis.hub.project-create.v1:"));
+        return key && JSON.parse(sessionStorage.getItem(key));
+      });
+      attempts.push({ input, saved });
+      const response = await route.fetch();
+      if (attempts.length === 1) await route.abort("failed");
+      else if (attempts.length === 2) await route.fulfill({ response, json: { id: project, deps_unblock_on: "done" } });
+      else await route.fulfill({ response });
+    });
+    await create.click();
+    const dialog = page.getByRole("dialog", { name: "新建项目" });
+    await dialog.getByLabel("项目 ID").fill(project);
+    await dialog.getByRole("combobox", { name: "下游任务解锁时机" }).click();
+    await page.getByRole("option", { name: "提交审核后" }).click();
+    await dialog.getByRole("button", { name: "创建", exact: true }).click();
+    await expect.poll(async () => (await api(write, "/projects", "GET")).find(({ id }) => id === project))
+      .toEqual({ id: project, deps_unblock_on: "review" });
+
+    await page.reload();
+    await connect(agent.token);
+    await expect(create).toHaveCount(0);
+    await expect(retry).toHaveCount(0);
+    await expect(page.getByText(`项目 ${project} 的创建结果待核对。`, { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await connect(ownerToken);
+    await expect(retry).toBeEnabled();
+    await expect(create).toBeDisabled();
+    assert.equal(attempts.length, 1, "A reload or login must not resend the original creation");
+    await retry.click();
+    await expect(page.getByText("项目创建应答与原请求不一致。", { exact: true })).toBeVisible();
+    await expect(retry).toBeEnabled();
+    await retry.click();
+    await expect(page.getByRole("combobox", { name: "项目", exact: true })).toContainText(project);
+    await expect(retry).toHaveCount(0);
+    assert.deepEqual(await journalKeys(), []);
+
+    const first = attempts[0];
+    assert.match(first.input.request_id, /^project-[a-f0-9]{32}$/);
+    assert.deepEqual(first.saved, { project: { id: project, deps_unblock_on: "review" }, requestId: first.input.request_id });
+    assert.deepEqual(attempts, [first, first, first]);
+    const { items } = await api(write, `/projects/${project}/events?after=0`, "GET");
+    assert.equal(items.filter(({ kind }) => kind === "project_created").length, 1);
+
+    await page.reload();
+    await connect(ownerToken);
+    await expect(retry).toHaveCount(0);
+    await create.click();
+    await dialog.getByLabel("项目 ID").fill(project);
+    await dialog.getByRole("button", { name: "创建", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    assert.equal(attempts.length, 4);
+    assert.notEqual(attempts[3].input.request_id, first.input.request_id);
+    assert.deepEqual(await journalKeys(), []);
+    console.log("Project creation recovered one original project and one event after reload, isolated the Owner command, and retained it after a mismatched receipt.");
+  } finally {
+    await page.close();
+  }
+}
+
 export async function verifyHubBoard(browser, read, write, api, ownerToken, readerPage) {
   await api(write, "/openspec/import", "POST", {
     project: "demo", change: "planned-release",

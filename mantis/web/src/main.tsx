@@ -35,6 +35,8 @@ import { TaskBoard } from "./TaskBoard";
 import { clearBoardCommand, loadBoardWrites, storeBoardCommand } from "./boardWriteJournal";
 import type { BoardCommand, BoardWrites, PendingBoardWrite } from "./boardWriteJournal";
 import { ProjectAudit, ProjectEventLog } from "./ProjectEventLog";
+import { clearPendingProjectCreation, projectIDPattern, readPendingProjectCreation, storePendingProjectCreation } from "./projectWriteJournal";
+import type { PendingProjectCreation } from "./projectWriteJournal";
 import { ReviewQueue } from "./ReviewQueue";
 import { clearPendingTaskReview, readPendingTaskReview, storePendingTaskReview } from "./reviewWriteJournal";
 import type { PendingTaskReview, ReviewScope } from "./reviewWriteJournal";
@@ -693,7 +695,8 @@ function App() {
   const [id, setID] = useState("");
   const [unblock, setUnblock] = useState<HubProject["deps_unblock_on"]>("done");
   const [creating, setCreating] = useState(false);
-  const pendingProjects = useRef(new Map<string, string>());
+  const [pendingProject, setPendingProject] = useState<PendingProjectCreation>();
+  const projectWriteInFlight = useRef(false);
   const initialBoard = useRef<InitialBoard>(undefined);
   const { view, loading, loadingDetails, error: syncError, denied, syncedAt, refresh } = useProject(api, project, initialBoard);
   const offline = Boolean(syncError) && !denied;
@@ -733,7 +736,9 @@ function App() {
           setProjects(visible);
           setProject(first);
           setSelected("");
-          setBoardWrites(loadBoardWrites(next, window.location.origin, identity, visible));
+          const writes = loadBoardWrites(next, window.location.origin, identity, visible);
+          setBoardWrites(writes);
+          setPendingProject(identity.owner ? readPendingProjectCreation(writes.scope) : undefined);
           setApi(next);
           setToken("");
           return;
@@ -756,7 +761,9 @@ function App() {
       setProjects(visible);
       setProject(visible.find((item) => item.id === savedProject)?.id ?? visible[0]?.id ?? "");
       setSelected("");
-      setBoardWrites(loadBoardWrites(next, hubScope, identity, visible));
+      const writes = loadBoardWrites(next, hubScope, identity, visible);
+      setBoardWrites(writes);
+      setPendingProject(identity.owner ? readPendingProjectCreation(writes.scope) : undefined);
       setApi(next);
       setToken("");
     } catch (err) {
@@ -785,25 +792,46 @@ function App() {
     });
   }
 
-  async function createProject(event: FormEvent) {
+  function createProject(event: FormEvent) {
     event.preventDefault();
-    if (!api || offline || denied) return;
+    if (pendingProject || !projectIDPattern.test(id.trim())) return;
+    void submitProjectCreation({ project: { id: id.trim(), deps_unblock_on: unblock }, requestId: newRequestID("project") });
+  }
+
+  async function submitProjectCreation(command: PendingProjectCreation) {
+    if (!owner || !api || boardWrites?.api !== api || offline || denied || projectWriteInFlight.current) return;
+    projectWriteInFlight.current = true;
+    const { scope } = boardWrites;
+    storePendingProjectCreation(scope, command);
+    setPendingProject(command);
     setCreating(true);
     setError("");
-    const input = { id: id.trim(), deps_unblock_on: unblock };
-    const signature = JSON.stringify(input);
-    const requestID = pendingProjects.current.get(signature) ?? crypto.randomUUID();
-    pendingProjects.current.set(signature, requestID);
     try {
-      const item = await api.createProject(input, requestID);
-      setProjects(await api.projects());
-      pendingProjects.current.delete(signature);
+      const item = await api.createProject(command.project, command.requestId);
+      if (item?.id !== command.project.id || item.deps_unblock_on !== command.project.deps_unblock_on) {
+        throw new MantisSdkError("protocol", "项目创建应答与原请求不一致。");
+      }
+      clearPendingProjectCreation(scope, command.requestId);
+      setPendingProject(undefined);
+      const visible = await api.projects().catch(() => undefined);
+      setProjects((current) => {
+        const projects = visible ?? current;
+        return projects.some((entry) => entry.id === item.id) ? projects : [...projects, item];
+      });
       setProject(item.id);
+      setSelected("");
       setAdd(false);
       setID("");
     } catch (err) {
+      if (writeMayHaveCommitted(err)) {
+        setAdd(false);
+      } else {
+        clearPendingProjectCreation(scope, command.requestId);
+        setPendingProject(undefined);
+      }
       setError(message(err));
     } finally {
+      projectWriteInFlight.current = false;
       setCreating(false);
     }
   }
@@ -833,9 +861,13 @@ function App() {
               </Typography>
               {!desktop && (
                 <Button
+                  disabled={creating}
                   onClick={() => {
                     setApi(null);
                     setBoardWrites(undefined);
+                    setPendingProject(undefined);
+                    setAdd(false);
+                    setID("");
                     setProject("");
                     setWho(undefined);
                     setError("");
@@ -933,6 +965,7 @@ function App() {
             {owner && !offline && !denied && !loading && (
               <Button
                 variant="outlined"
+                disabled={creating || !!pendingProject}
                 onClick={() => {
                   setError("");
                   setAdd(true);
@@ -945,6 +978,13 @@ function App() {
               <Alert severity="warning" action={offline && <Button size="small" onClick={refresh}>重试</Button>}>同步中断 · {syncError}</Alert>
             )}
           </Stack>
+          {!add && error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+          {owner && pendingProject && !add && (
+            <Alert severity="warning" sx={{ mb: 2 }} action={(
+              <Button color="inherit" size="small" disabled={creating || offline || denied}
+                onClick={() => void submitProjectCreation(pendingProject)}>重试原创建</Button>
+            )}>项目 {pendingProject.project.id} 的创建结果待核对。</Alert>
+          )}
           {!project && <Alert severity="info">暂无可访问项目</Alert>}
           {project && offline && <OfflineTaskSnapshot tasks={view.tasks} syncedAt={syncedAt} />}
           {project && !denied && !offline && (
@@ -1068,8 +1108,8 @@ function App() {
             />
           )}
           <Dialog
-            open={add && !offline && !denied}
-            onClose={() => setAdd(false)}
+            open={owner && add && !offline && !denied}
+            onClose={() => { if (!creating) setAdd(false); }}
             aria-labelledby="new-project-title"
           >
             <Box component="form" onSubmit={createProject}>
@@ -1080,11 +1120,14 @@ function App() {
                   <TextField
                     label="项目 ID"
                     required
+                    disabled={creating}
+                    error={id.trim() !== "" && !projectIDPattern.test(id.trim())}
                     value={id}
                     onChange={(event) => setID(event.target.value)}
                   />
                   <TextField
                     select
+                    disabled={creating}
                     label="下游任务解锁时机"
                     value={unblock}
                     onChange={(event) =>
@@ -1099,8 +1142,8 @@ function App() {
                 </Stack>
               </DialogContent>
               <DialogActions>
-                <Button onClick={() => setAdd(false)}>取消</Button>
-                <Button type="submit" variant="contained" disabled={creating}>
+                <Button disabled={creating} onClick={() => setAdd(false)}>取消</Button>
+                <Button type="submit" variant="contained" disabled={creating || !projectIDPattern.test(id.trim())}>
                   创建
                 </Button>
               </DialogActions>

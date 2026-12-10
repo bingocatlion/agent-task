@@ -11510,3 +11510,11 @@ ECS 联调日志 SHA-256 为 `c64a461fba7d15b828c7b74b01b882dd9f148fd7e6c86672a7
 2026-12-10（北京时间）。新地址的 SSH ED25519 主机密钥与已登记的第二台 Apple Silicon Mac 一致。复用已授权的连接，两端硬件指纹不同，同一构建 `8b8ecae2` 的 CLI 校验值均为 `98d6535129c802aaca13ef27b2d9a4244e2342a92432af9c1bad73a78e5242db`。
 
 两台 stdio Agent 并发领取两个任务。A 断开后，B 在 20.259 秒接手。A 用旧租约写入返回 HTTP 409 `LEASE_LOST`。审核批准第 2 次尝试，回写仅勾选 `tasks.md` 的 1.1。固定规则版本、两次记忆修订和脱敏备份通过核对。双机功能报告 SHA-256 为 `2bd1b182985cd1bcaa257286cfce8d479eb95df87297c6532b1e8ed315007c1d`。本轮使用 20 秒测试租约。
+
+### 新建项目刷新后的原请求复验
+
+2026-12-10（北京时间）。旧 Web 版收到创建项目的断连应答后，刷新标签页即失去原请求 ID。新版在发送前将项目 ID、依赖解锁策略和请求 ID 写入当前标签页的会话存储。原 Owner 可登录后手动核对待确认创建。连接、刷新和切换身份均不触发写入。
+
+Ubuntu ECS 上 SQLite SQL 060 和 PostgreSQL 16.16 TLS 1.3 SQL 059 各运行两个 Hub，使用 Chromium 丢弃首次已提交应答。项目级管理员登录后无法看到待确认操作。Owner 重登后收到策略不匹配的应答，原请求继续保留。再次按同一请求返回原项目及原依赖解锁策略，选中项目并清除会话记录。每库只有一条 `project_created` 事件。以新请求 ID 重建同名项目被拒，并清除该次已明确失败的记录。
+
+两套完整 Hub Chromium 回归均通过。PostgreSQL 复现入口为 `bash e2e/mantis/postgres-schema.sh --hub-ui <web-dist>`。修改前、SQLite 和 PostgreSQL 完整日志的 SHA-256 为 `3196f07b4d2921fc77f4eb79cd8c207449a7267544490b0e0adf3bc974a8fb1d`、`8a0c1d29949ee0bb14c24ec4b7e17d0caf15867b3120f2580e99ff9a8d87fbdd` 和 `3b98a7033ea58889ddf146258d2a8d13ac37f30d6bd8744ce5391a3b0a35581c`。脱敏摘要为 `5190a0024fc1f21ceff3c59ed376bd9292f181d739bc37243620a06145c09139`。

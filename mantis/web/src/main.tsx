@@ -989,8 +989,11 @@ function App() {
                       refresh={refresh}
                     />
                   )}
-                  {selectedTab === "agents" && <AgentPanel key={project} api={api} project={project} owner={owner} agents={view.agents}
-                    tasks={view.tasks} endpoint={desktop ? endpoint : window.location.origin} desktop={desktop} registrationEvent={registrationEvent} refresh={refresh} />}
+                  {selectedTab === "agents" && boardWrites?.api === api && (
+                    <AgentPanel key={JSON.stringify([...boardWrites.scope, project])} api={api} project={project} owner={owner} agents={view.agents}
+                      session={boardWrites.scope} tasks={view.tasks} endpoint={desktop ? endpoint : window.location.origin}
+                      desktop={desktop} registrationEvent={registrationEvent} refresh={refresh} />
+                  )}
                   {selectedTab === "plans" && (
                     <Stack spacing={1.25}>
                       {view.plans.length === 0 && (

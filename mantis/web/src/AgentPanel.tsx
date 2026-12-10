@@ -5,6 +5,7 @@ import type { HubAgent, HubAgentProjectGrant, HubAgentScope, HubApi, HubCapabili
 import { MCPConnectionWizard } from "./MCPConnectionWizard";
 import { AgentRegistrationDialog } from "./AgentRegistrationDialog";
 import { credentialChannelLabels as credentialChannels, credentialPermissionLabel } from "./credentialPermissions";
+import type { ReviewScope } from "./reviewWriteJournal";
 
 const CredentialPermissionEditor = lazy(() => import("./CredentialPermissionEditor"));
 
@@ -26,7 +27,7 @@ export const presenceLabels: Record<string, string> = {
   disabled: "已停用",
 };
 
-export function AgentPanel({ api, project, owner, agents, tasks, endpoint, desktop, registrationEvent, refresh }: {
+export function AgentPanel({ api, project, owner, agents, tasks, endpoint, desktop, session, registrationEvent, refresh }: {
   api: HubApi;
   project: string;
   owner: boolean;
@@ -34,6 +35,7 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
   tasks: HubTask[];
   endpoint: string;
   desktop: boolean;
+  session: ReviewScope;
   registrationEvent?: number;
   refresh: () => void;
 }) {
@@ -215,7 +217,7 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
         </DialogActions>
       </Dialog>
       {owner && wizard && (
-        <MCPConnectionWizard api={api} base={endpoint} desktop={desktop} project={project} agents={agents}
+        <MCPConnectionWizard api={api} base={endpoint} desktop={desktop} project={project} agents={agents} session={session}
           close={() => setWizard(false)} onIssued={refresh} />
       )}
       {owner && capabilities?.registration_approval && registrations && (

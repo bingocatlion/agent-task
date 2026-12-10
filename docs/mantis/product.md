@@ -59,6 +59,8 @@ SQLite 和 PostgreSQL 均已通过分支清单、索引发布和图谱查询验�
 
 Owner 从项目的 Agent 页打开 MCP 接入向导。选择已有身份，或创建指定权限的 Agent 和独立 Reviewer。选择客户端及连接方式后，复制引用环境变量的配置。使用对应身份的 Token 运行只读检查，可核对项目、权限和可用工具。 [向导验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mui-mcp-接入向导验收)
 
+签发应答丢失时，在同一浏览器标签页重新打开原项目的向导，点击「重试原签发请求」。Hub 可返回仍有效的原凭证。向导只在当前窗口显示新 Token，关闭已显示凭证的向导后完成此次查看。 [签发恢复验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mcp-向导签发刷新后的原请求复验)
+
 ## 4 工作台页面
 
 | 页面 | MVP 的信息与操作 |

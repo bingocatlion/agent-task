@@ -14,9 +14,14 @@ import {
   Typography,
 } from "@mui/material";
 import { invoke } from "@tauri-apps/api/core";
+import { MantisSdkError } from "@mantis/sdk";
 import type { HubAgent, HubAgentScope, HubApi, HubIdentity } from "@mantis/sdk";
 import { hubConnection, hubMCPURL, mcpConfig, mcpConfigPaths, probeMCP } from "./mcpConnection";
 import type { MCPClient, MCPMode } from "./mcpConnection";
+import { clearPendingMCPIdentity, readPendingMCPIdentity, storePendingMCPIdentity } from "./mcpIdentityJournal";
+import type { PendingMCPIdentity } from "./mcpIdentityJournal";
+import type { ReviewScope } from "./reviewWriteJournal";
+import { newRequestID, writeMayHaveCommitted } from "./taskPresentation";
 
 const scopes: Record<HubAgentScope, string> = { read: "只读", write: "读写", admin: "项目管理" };
 
@@ -26,6 +31,7 @@ export function MCPConnectionWizard({
   desktop,
   project,
   agents,
+  session,
   close,
   onIssued,
 }: {
@@ -34,6 +40,7 @@ export function MCPConnectionWizard({
   desktop: boolean;
   project: string;
   agents: HubAgent[];
+  session: ReviewScope;
   close: () => void;
   onIssued: () => void;
 }) {
@@ -44,7 +51,8 @@ export function MCPConnectionWizard({
   const [scope, setScope] = useState<HubAgentScope>("read");
   const existing = agents.find((item) => item.agent_id === target && item.state !== "disabled");
   const [identity, setIdentity] = useState<HubIdentity>();
-  const [issued, setIssued] = useState(false);
+  const [issued, setIssued] = useState<PendingMCPIdentity>();
+  const [pendingIdentity, setPendingIdentity] = useState(() => readPendingMCPIdentity(session, project));
   const [exposed, setExposed] = useState(false);
   const [token, setToken] = useState("");
   const [client, setClient] = useState<MCPClient>("Codex");
@@ -58,7 +66,6 @@ export function MCPConnectionWizard({
   const [copied, setCopied] = useState(false);
   const check = useRef<AbortController | null>(null);
   const testButton = useRef<HTMLButtonElement>(null);
-  const creationRequests = useRef(new Map<string, string>());
   const restoreTestFocus = useRef(false);
 
   useEffect(() => {
@@ -99,36 +106,62 @@ export function MCPConnectionWizard({
 
   const snippet = mcpURL ? mcpConfig(client, mode, connection.base, mcpURL, command) : "";
   const available = transports.includes("streamable-http") || transports.includes("stdio");
-  const canContinue = connection.safe && available && !!mcpURL && (target === "new" ? !!name.trim() : !!existing);
+  const ready = connection.safe && available && !!mcpURL;
+  const canContinue = ready && (target === "new" ? !!name.trim() : !!existing);
 
   async function next(event: FormEvent) {
     event.preventDefault();
-    if (!canContinue || busy) return;
+    if (!canContinue || busy || pendingIdentity) return;
     setError("");
     if (existing) {
       setIdentity(existing);
       return;
     }
+    const command: PendingMCPIdentity = {
+      project, name: name.trim(), reviewer: role === "reviewer", scope: role === "reviewer" ? "read" : scope,
+      requestId: newRequestID("mcp-identity"),
+    };
+    storePendingMCPIdentity(session, command);
+    setPendingIdentity(command);
+    await issue(command);
+  }
+
+  async function issue(command: PendingMCPIdentity) {
+    if (busy || !ready) return;
+    setError("");
     setBusy(true);
     try {
-      const signature = JSON.stringify([project, name.trim(), role, role === "reviewer" ? null : scope]);
-      const requestId = creationRequests.current.get(signature) ?? crypto.randomUUID();
-      creationRequests.current.set(signature, requestId);
       const created =
-        role === "reviewer"
-          ? await api.createReviewer(project, name.trim(), requestId)
-          : await api.createAgent(project, name.trim(), scope, requestId);
+        command.reviewer
+          ? await api.createReviewer(command.project, command.name, command.requestId)
+          : await api.createAgent(command.project, command.name, command.scope, command.requestId);
+      if (created?.project !== command.project || created.name !== command.name || created.owner ||
+        created.scope !== command.scope || Boolean(created.reviewer) !== command.reviewer ||
+        typeof created.agent_id !== "string" || !created.agent_id ||
+        typeof created.token !== "string" || !created.token || !Number.isFinite(Date.parse(created.expires_at))) {
+        throw new MantisSdkError("protocol", "签发应答与原身份请求不一致。");
+      }
       const { token: credential, ...createdIdentity } = created;
       setIdentity(createdIdentity);
       setToken(credential);
-      setIssued(true);
+      setIssued(command);
       onIssued();
-      creationRequests.current.delete(signature);
-    } catch {
-      setError("凭证签发失败。请核对项目权限后重试。");
+    } catch (err) {
+      if (writeMayHaveCommitted(err)) {
+        setError("凭证签发结果待确认。请重试原签发请求。");
+      } else {
+        clearPendingMCPIdentity(session, command);
+        setPendingIdentity(undefined);
+        setError(err instanceof Error ? err.message : "凭证签发失败。");
+      }
     } finally {
       setBusy(false);
     }
+  }
+
+  function closeWizard() {
+    if (issued) clearPendingMCPIdentity(session, issued);
+    close();
   }
 
   async function testConnection() {
@@ -189,7 +222,7 @@ export function MCPConnectionWizard({
   return (
     <Dialog
       open
-      onClose={() => !busy && close()}
+      onClose={() => !busy && closeWizard()}
       fullWidth
       maxWidth="sm"
       aria-labelledby="mcp-connection-title"
@@ -206,81 +239,95 @@ export function MCPConnectionWizard({
               <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
                 {connection.base} · {connection.security}
               </Typography>
-              <TextField
-                select
-                label="选择身份"
-                value={target}
-                disabled={busy}
-                onChange={(event) => setTarget(event.target.value)}
-              >
-                <MenuItem value="new">新建身份</MenuItem>
-                {agents
-                  .filter((item) => item.state !== "disabled")
-                  .map((item) => (
-                    <MenuItem key={item.agent_id} value={item.agent_id}>
-                      {item.name}
-                    </MenuItem>
-                  ))}
-              </TextField>
-              {target === "new" ? (
+              {pendingIdentity ? (
+                <Alert severity="warning">
+                  等待确认「{pendingIdentity.name}」的凭证签发 · {pendingIdentity.reviewer ? "Reviewer" : scopes[pendingIdentity.scope]}
+                </Alert>
+              ) : (
                 <>
                   <TextField
-                    required
-                    label="身份名称"
-                    value={name}
-                    autoComplete="off"
-                    disabled={busy}
-                    onChange={(event) => setName(event.target.value)}
-                    slotProps={{ htmlInput: { maxLength: 128 } }}
-                  />
-                  <TextField
                     select
-                    label="角色"
-                    value={role}
+                    label="选择身份"
+                    value={target}
                     disabled={busy}
-                    onChange={(event) => setRole(event.target.value as typeof role)}
+                    onChange={(event) => setTarget(event.target.value)}
                   >
-                    <MenuItem value="agent">Agent</MenuItem>
-                    <MenuItem value="reviewer">Reviewer</MenuItem>
-                  </TextField>
-                  {role === "agent" ? (
-                    <TextField
-                      select
-                      label="权限"
-                      value={scope}
-                      disabled={busy}
-                      onChange={(event) => setScope(event.target.value as HubAgentScope)}
-                    >
-                      {Object.entries(scopes).map(([key, label]) => (
-                        <MenuItem key={key} value={key}>
-                          {label}
+                    <MenuItem value="new">新建身份</MenuItem>
+                    {agents
+                      .filter((item) => item.state !== "disabled")
+                      .map((item) => (
+                        <MenuItem key={item.agent_id} value={item.agent_id}>
+                          {item.name}
                         </MenuItem>
                       ))}
-                    </TextField>
+                  </TextField>
+                  {target === "new" ? (
+                    <>
+                      <TextField
+                        required
+                        label="身份名称"
+                        value={name}
+                        autoComplete="off"
+                        disabled={busy}
+                        onChange={(event) => setName(event.target.value)}
+                        slotProps={{ htmlInput: { maxLength: 128 } }}
+                      />
+                      <TextField
+                        select
+                        label="角色"
+                        value={role}
+                        disabled={busy}
+                        onChange={(event) => setRole(event.target.value as typeof role)}
+                      >
+                        <MenuItem value="agent">Agent</MenuItem>
+                        <MenuItem value="reviewer">Reviewer</MenuItem>
+                      </TextField>
+                      {role === "agent" ? (
+                        <TextField
+                          select
+                          label="权限"
+                          value={scope}
+                          disabled={busy}
+                          onChange={(event) => setScope(event.target.value as HubAgentScope)}
+                        >
+                          {Object.entries(scopes).map(([key, label]) => (
+                            <MenuItem key={key} value={key}>
+                              {label}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      ) : (
+                        <Typography variant="body2" color="text.secondary">
+                          Reviewer 可读取项目并独立审核提交。
+                        </Typography>
+                      )}
+                    </>
                   ) : (
-                    <Typography variant="body2" color="text.secondary">
-                      Reviewer 可读取项目并独立审核提交。
-                    </Typography>
+                    <TextField
+                      label="当前权限"
+                      value={
+                        existing?.reviewer ? "Reviewer · 只读与独立审核" : existing?.scope ? scopes[existing.scope] : ""
+                      }
+                      slotProps={{ input: { readOnly: true } }}
+                    />
                   )}
                 </>
-              ) : (
-                <TextField
-                  label="当前权限"
-                  value={
-                    existing?.reviewer ? "Reviewer · 只读与独立审核" : existing?.scope ? scopes[existing.scope] : ""
-                  }
-                  slotProps={{ input: { readOnly: true } }}
-                />
               )}
             </Stack>
           </DialogContent>
           <DialogActions>
-            <Button onClick={close} disabled={busy}>
+            <Button onClick={closeWizard} disabled={busy}>
               关闭
             </Button>
-            <Button type="submit" variant="contained" loading={busy} disabled={!canContinue}>
-              {target === "new" ? "签发并生成配置" : "生成配置"}
-            </Button>
+            {pendingIdentity ? (
+              <Button variant="contained" loading={busy} disabled={!ready} onClick={() => void issue(pendingIdentity)}>
+                重试原签发请求
+              </Button>
+            ) : (
+              <Button type="submit" variant="contained" loading={busy} disabled={!canContinue}>
+                {target === "new" ? "签发并生成配置" : "生成配置"}
+              </Button>
+            )}
           </DialogActions>
         </Box>
       ) : (
@@ -395,7 +442,7 @@ export function MCPConnectionWizard({
             </Stack>
           </DialogContent>
           <DialogActions>
-            <Button onClick={close} disabled={busy}>
+            <Button onClick={closeWizard} disabled={busy}>
               关闭
             </Button>
             <Button

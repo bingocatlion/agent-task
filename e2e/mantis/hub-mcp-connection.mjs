@@ -169,47 +169,119 @@ export async function verifyMCPConnection(browser, read, write, api, ownerToken,
     await choose("选择身份", "新建身份");
     await choose("角色", "Reviewer");
     await wizard.getByRole("textbox", { name: "身份名称" }).fill("MCP guided reviewer");
-    let firstCreation;
-    let originalRequestId;
-    await page.route("**/api/hub/v1/reviewers", async route => {
-      const draft = route.request().postDataJSON();
-      if (!originalRequestId) {
-        originalRequestId = draft.request_id;
-        assert.ok(originalRequestId);
-        const committed = await route.fetch();
-        assert.equal(committed.status(), 200);
-        firstCreation = await committed.json();
-        await route.abort("failed");
-      } else {
-        assert.equal(draft.request_id, originalRequestId);
-        await route.continue();
-      }
+    const { next_cursor: before } = await api(write, "/projects/demo/events?after=0", "GET");
+    const requests = [];
+    const receipts = [];
+    const reviewerRoute = "**/api/hub/v1/reviewers";
+    await page.route(reviewerRoute, async route => {
+      requests.push(route.request().postDataJSON());
+      const committed = await route.fetch();
+      assert.equal(committed.status(), 200);
+      receipts.push(await committed.json());
+      if (requests.length === 1) await route.abort("failed");
+      else if (requests.length === 2) await route.fulfill({ status: 200, contentType: "application/json", body: "null" });
+      else await route.fulfill({ response: committed });
     });
     await wizard.getByRole("button", { name: "签发并生成配置", exact: true }).click();
-    await expect(wizard.getByRole("alert").filter({ hasText: "凭证签发失败" })).toBeVisible();
-    await wizard.getByRole("button", { name: "签发并生成配置", exact: true }).click();
+    await expect(wizard.getByText(/凭证签发失败|凭证签发结果待确认/)).toBeVisible();
+    await expect.poll(() => receipts.length).toBe(1);
+    const firstCreation = receipts[0];
+    const openWizard = () => page.getByRole("button", { name: "MCP 接入向导", exact: true }).click();
+    const closeWizard = () => wizard.getByRole("button", { name: "关闭", exact: true }).click();
+    const retry = wizard.getByRole("button", { name: "重试原签发请求", exact: true });
+    async function connect(credential) {
+      await page.getByLabel("访问 Token").fill(credential);
+      await page.getByRole("button", { name: "连接", exact: true }).click();
+      await expect(page.getByRole("tab", { name: "Agent", exact: true })).toBeVisible();
+    }
+    async function selectProject(project) {
+      await page.getByRole("combobox", { name: "项目", exact: true }).click();
+      await page.getByRole("option", { name: project, exact: true }).click();
+    }
+
+    await page.reload();
+    await connect(other.token);
+    await expect(page.getByRole("button", { name: "MCP 接入向导", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await connect(ownerToken);
+    await selectProject("other-connection-project");
+    await openWizard();
+    await expect(retry).toHaveCount(0);
+    await closeWizard();
+    await selectProject("demo");
+    await openWizard();
+    await expect(retry).toBeEnabled();
+    assert.equal(requests.length, 1, "Reload and project switching must leave recovery under Owner control");
+    assert.match(requests[0].request_id, /^mcp-identity-[a-f0-9]{32}$/);
+    await retry.click();
+    await expect(wizard.getByRole("alert").filter({ hasText: "凭证签发结果待确认" })).toBeVisible();
+    await expect(wizard.getByLabel("新 Agent Token")).toHaveCount(0);
+    await retry.click();
+    await expect(wizard.getByText("新 Token 仅在此处显示", { exact: true })).toBeVisible();
+    await page.reload();
+    await connect(ownerToken);
+    await openWizard();
+    await expect(retry).toBeEnabled();
+    assert.equal(requests.length, 3, "A credential lost during reload must only be recovered when requested");
+    await retry.click();
     await expect(wizard.getByText("新 Token 仅在此处显示", { exact: true })).toBeVisible();
     const issued = await wizard.getByLabel("新 Agent Token").inputValue();
     assert.ok(issued.length >= 32 && issued === firstCreation.token, "wizard did not recover the first credential");
-    const projectAgents = await api(read, "/projects/demo/agents");
+    assert.equal(receipts.length, 4);
+    for (let index = 1; index < requests.length; index++) {
+      assert.deepEqual(requests[index], requests[0]);
+      assert.ok(receipts[index].agent_id === firstCreation.agent_id && receipts[index].token === firstCreation.token &&
+        receipts[index].expires_at === firstCreation.expires_at, "creation replay returned a different receipt");
+    }
+    const projectAgents = await api(write, "/projects/demo/agents", "GET");
     assert.deepEqual(projectAgents.filter(agent => agent.name === "MCP guided reviewer").map(agent => agent.agent_id),
       [firstCreation.agent_id]);
-    await page.unroute("**/api/hub/v1/reviewers");
+    const { items: events } = await api(write, `/projects/demo/events?after=${before}`, "GET");
+    assert.equal(events.filter(event => event.kind === "agent_created" && event.actor === firstCreation.agent_id).length, 1);
+    await page.unroute(reviewerRoute);
     assert.ok(!(await preview.inputValue()).includes(issued), "configuration contained an issued credential");
+    assert.equal(await page.evaluate(credential => [...Object.values(localStorage), ...Object.values(sessionStorage)]
+      .some(value => value.includes(credential)), issued), false, "browser storage contained an issued credential");
     await wizard.getByRole("button", { name: "测试 Hub 连接", exact: true }).click();
     await expect(wizard.getByRole("status").filter({ hasText: "HTTP MCP 已连通" })).toContainText("Reviewer");
-    await wizard.getByRole("button", { name: "关闭", exact: true }).click();
+    await closeWizard();
     await expect(page.getByLabel("新 Agent Token")).toHaveCount(0);
-    assert.equal(
-      await page.evaluate(
-        (safeToCompare) => Object.values(localStorage).some((item) => item.includes(safeToCompare)),
-        issued,
-      ),
-      false,
-    );
+    await openWizard();
+    await expect(retry).toHaveCount(0);
+
+    const revokedName = "MCP guided Agent revoked before recovery";
+    const agentRoute = "**/api/hub/v1/agents";
+    const ordinaryRequests = [];
+    let revokedAgentID;
+    await page.route(agentRoute, async route => {
+      ordinaryRequests.push(route.request().postDataJSON());
+      if (ordinaryRequests.length === 1) {
+        const committed = await route.fetch();
+        assert.equal(committed.status(), 200);
+        revokedAgentID = (await committed.json()).agent_id;
+        await route.abort("failed");
+      } else {
+        await route.continue();
+      }
+    });
+    await wizard.getByRole("textbox", { name: "身份名称" }).fill(revokedName);
+    await wizard.getByRole("button", { name: "签发并生成配置", exact: true }).click();
+    await expect(wizard.getByText(/凭证签发结果待确认/)).toBeVisible();
+    assert.ok(revokedAgentID);
+    await api(write, `/agents/${revokedAgentID}`, "DELETE");
+    await closeWizard();
+    await openWizard();
+    await retry.click();
+    await expect(wizard.getByText("The originally issued primary credential is no longer active.", { exact: true })).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(wizard.getByLabel("新 Agent Token")).toHaveCount(0);
+    assert.deepEqual(ordinaryRequests, [ordinaryRequests[0], ordinaryRequests[0]]);
+    await page.unroute(agentRoute);
+    const afterRevocation = await api(write, "/projects/demo/agents", "GET");
+    assert.deepEqual(afterRevocation.filter(agent => agent.name === revokedName).map(agent => agent.agent_id), [revokedAgentID]);
 
     console.log(
-      "MUI MCP wizard verified in Chromium with six environment-only templates, remote stdio revocation and Reviewer credential replay after a committed response was dropped.",
+      "MUI MCP wizard recovered the original Reviewer credential after reload and an empty reply, verified isolation and one creation event, and rejected the revoked Agent credential.",
     );
   } finally {
     await context.close();

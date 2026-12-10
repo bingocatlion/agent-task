@@ -11444,3 +11444,13 @@ Ubuntu ECS 使用真实 Chromium 和双 Hub，分别接 SQLite SQL 060 与 Postg
 两库完整 Chromium 回归、TypeScript 检查和 Vite 构建通过。取消场景另用浏览器故障夹具验证状态检查可用、重试沿用原 ID。释放使用共享的恢复路径。本批浏览器复验使用受控执行平台，真实 Runner 沙箱证据另见 [Runner 超时与不完整创建回执](#runner-超时与不完整创建回执)。
 
 旧版、SQLite、PostgreSQL 日志 SHA-256 依次为 `4c2fa0772b4d9c70e08c658d4aef0c4ecb3840cf33a0c2b4d03c9a61aa9cb051`、`74509fd02214cecfbd95e03b412bc45be388625cc1ed14a363f7da68f243b2f2`、`5209a19a9685b716f27920bafb47cb7ffefb45797655603ab9fc2e2e3d772915`。Hub 为 `83b71d22b732370777f3ca04f6a9b8caf35ada1a18ceeead2701eca2cb7531f3`，Web 入口脚本为 `c1d8f76979f2bc438e35b9115e3b4eac2f0570b4f417693e397fee325bc93c57`。
+
+### MCP 向导签发刷新后的原请求复验
+
+2026-12-10（北京时间）。旧版向导签发后丢失应答，刷新标签页时找不到原签发入口。现于发出请求前把项目、身份名称、角色、权限和请求 ID 保存到浏览器会话，按 Hub、身份和项目隔离。新凭证仅保存在向导的显示状态中。Owner 可手动取回原回执，关闭已显示凭证的向导后清除该请求。
+
+Ubuntu ECS 上 SQLite SQL 060 和 PostgreSQL 16.16 TLS 1.3 SQL 059 各运行两个 Hub。真实 Chromium 创建 Reviewer，实际存储提交后关闭首个应答。刷新后检查其他身份和项目的隔离，再由原 Owner 重试，注入 HTTP 200 `null` 后继续保留请求。随后恢复原凭证，再刷新一次并按原键取回。四个请求的参数、身份 ID、凭证和到期时间一致，每库只有一个身份和一条 `agent_created` 事件。用原凭证连接真实 HTTP MCP 并核对 Reviewer 权限，浏览器两类存储与生成的配置均无该凭证。
+
+普通 Agent 创建提交后也关闭首次应答。第二个 Hub 撤销身份后，向导以原请求重试，两个后端均拒绝发回凭证。列表核对原身份仍只有一条。两库完整 Chromium 回归、TypeScript 检查和 Vite 构建通过。
+
+旧版、SQLite、PostgreSQL 日志 SHA-256 依次为 `a813187fa32b90eaa49ef4b22092d3caf977fd77ae7083ca50c76720cfe9b4d6`、`43f1727be806a617fae59b6bfbe4df76c0433b83acd16ea3322487b70412797c`、`f727150d87a18f7352daf9f9631e13bf84512ac1667bf7987d01423d0751cc70`。Hub 为 `83b71d22b732370777f3ca04f6a9b8caf35ada1a18ceeead2701eca2cb7531f3`，Web 入口脚本为 `4669c812c80e7fd77a006640250c3346afc95e508319164a3b7389cff9d43f53`。复现入口为 `e2e/mantis/hub-realtime-ui.mjs`。

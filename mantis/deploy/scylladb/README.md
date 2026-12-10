@@ -351,6 +351,8 @@ bash scripts/verify-mantis-storage-contract.sh scylladb-quorum-recovery ./scylla
 
 资源对照可设置 `MANTIS_SCYLLADB_FIXTURE_NODE_SHARDS` 与 `MANTIS_SCYLLADB_FIXTURE_NODE_MEMORY_MIB`。默认每节点为 1 个分片、1280 MiB。8 核、32 GB 的专用 Linux 测试机可先用默认配置跑基线，再以每节点 2 个分片、4096 MiB 跑同一构建和负载。报告记录请求的节点配置。两轮仍是单主机三成员，容量门禁继续使用各 Hub 的服务端 p95。
 
+当前以 `(tenant_id, bucket)` 划分不可变节点，每个租户有 256 个可能的桶。租户提交头以 `tenant_id` 为分区键。单分区条件批次合并同桶节点；增加桶数会改变既有节点的寻址规则，也会扩大现行逐桶回收扫描的范围。20 Agent 单租户热点对照中，256 桶两轮通过容量门槛。16,384 桶两轮的协调器 CAS 写约增加 34%，其中一轮超出门槛。更大数据集应同时核对分区大小、协调器写入和回收时长。 [分桶真库对照](../../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-256-与-16384-桶的容量和回收对照) · [ScyllaDB 轻量事务](https://docs.scylladb.com/manual/stable/features/lwt.html)
+
 ### 三台数据库主机的容量验收
 
 在隔离的三个 Linux 数据库节点上使用同一数据中心、三个机架、TLS 和 RF3。预先用 `init` 初始化独立的 `mantis_test_*` keyspace。压测从测试机运行同一 Hub 二进制的两个本地进程。沿用本页配置的 TLS 名称和 CA 文件，访问节点私网地址的 CQL 9042 与指标 9180。

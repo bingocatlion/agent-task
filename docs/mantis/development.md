@@ -41,7 +41,14 @@ Mantis 包含协作任务中心与执行平台。Mantis Hub 管理 Agent 协作�
 
 当前本地验收版本为 **0.1.0**。创建 macOS 安装映像时，把 `mantis/web/src-tauri/target/debug/bundle/macos/Mantis.app` 和指向 `/Applications` 的链接放进独立目录，再用 `hdiutil create -volname 'Mantis 0.1.0' -srcfolder <目录> -format UDZO <输出映像>` 创建 DMG。用 `hdiutil verify` 校验映像，并从映像实际复制应用做启动验证。归档、ZIP 和 DMG 的 SHA-256 及验证条件见 [打包与验收记录](verification.md#go-mvp-当前构建打包和发布验收)。
 
-Windows x64 的安装验收由 GitHub Actions 的 `Mantis Windows installation` 工作流执行。工作流构建 NSIS 安装包，在临时目录安装并启动桌面应用，核对原生 WebView、随包 Hub、SQL 009 升级、重启和账本校验。可在专用 Windows 测试账号下用 `python e2e/mantis/desktop-windows.py <setup.exe>` 复验同一安装包。工作流上传含源码提交及安装包 SHA-256 的 JSON 验收记录。
+Windows x64 的安装验收由 GitHub Actions 的 `Mantis Windows installation` 工作流执行。工作流构建 NSIS 安装包，在临时目录安装并启动桌面应用，核对原生 WebView、随包 Hub、SQL 009 升级、重启和账本校验。可在专用 Windows 测试账号下用 `python e2e/mantis/desktop-windows.py <setup.exe>` 复验同一安装包。工作流核对当次安装包的 SHA-256 后上传 JSON 验收记录。
+
+在验收对应的源码版本检出后，可用提交 SHA 和 Windows 工作流的运行 ID 复核下载的报告。有安装包时，在命令末尾附上路径可同时校验文件字节。
+
+```sh
+MANTIS_EXPECTED_SOURCE_SHA="$SOURCE_SHA" MANTIS_EXPECTED_RUN_ID="$WINDOWS_RUN_ID" \
+  python3 e2e/mantis/desktop-windows.py --verify-report mantis-windows-install.json
+```
 
 Hub 与执行平台可独立调试。需要完整工作流时按 [执行平台部署说明](../deployment.md) 启动平台和 Runner，再使用 [单项任务派发指南](runner-dispatch.md)。当前本地桌面包启动的是 Go Hub sidecar。执行平台的标准部署有自己的 MySQL 与执行环境。
 

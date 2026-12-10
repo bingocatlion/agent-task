@@ -1112,6 +1112,7 @@
   - SQL 025 原生隔离恢复保留持久记忆投影，并通过授权查询回读原正文。见 [索引恢复验收](acceptance.md#postgresql-sql-025-持久记忆检索与重建)。
   - SQLite → PostgreSQL 暂存的记忆版本、权限、删除和检索均已在真实数据库对照。注入检索写入失败后，记忆与暂存回执整体回滚。正式接写和反向恢复仍待验收。见 [记忆跨库验收](acceptance.md#跨库记忆版本与文件冲突)。
 - [ ] 8.6 汇总真实客户端、双机、Runner、数据库、安装包的证据，更新 OpenSpec、HTML 验收页和数据库支持清单。SQLite 与 PostgreSQL 优先完成核心闭环，再执行 MongoDB 与 ScyllaDB 的最终真库验收。逐个引擎确认门禁再发布。
+  - 已复核 `a447ea40` 同一提交的四个托管工作流、四库六份报告和 Windows 安装回执。六份报告共 42 项通过。Windows 作业在上传前可验证构建包摘要和运行坐标，离线校验复用同一入口。见 [Windows 安装回执独立校验](acceptance.md#windows-安装回执独立校验与同版本存储证据)。
   - 重新下载同一源码版本的四库六份报告和 Windows 安装回执，校验运行号、版本和原生 WebView 证据。支持清单标明网桥容量、真实双机功能及独立数据库主机容量的对应记录。见 [数据库支持清单与托管安装复核](acceptance.md#数据库支持清单与托管安装复核)。
   - Linux 安装包在移走 Web 构建目录后通过空库启动、SQLite SQL 009→060 升级和 PostgreSQL TLS SQL 058→059 升级。同包验证 PostgreSQL 分权备份、恢复和双 Hub 网桥容量。见 [安装包验收](acceptance.md#postgresql-独立安装包与网桥容量复验)。
   - 排查托管发布门禁的 ScyllaDB 成员探测超时及进化预算测试日界问题。ECS 上的三成员故障合同与 UTC 午夜竞态定向回归已通过。见 [发布门禁的故障观测与 UTC 日界复验](acceptance.md#发布门禁的故障观测与-utc-日界复验)。

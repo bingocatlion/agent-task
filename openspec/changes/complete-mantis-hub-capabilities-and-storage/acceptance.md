@@ -11404,3 +11404,11 @@ Hub 构建 SHA-256 为 `c951f7a7f8d9e6e0418f051488d1a746c59c8adc75b60a57b7bce6ce
 Ubuntu ECS 使用真实执行平台 HTTP、Runner 守护进程和 Bubblewrap 原生沙箱。SQLite 与 PostgreSQL 16.16 TLS 1.3 各复验网关替换首次已提交的创建应答为 HTTP 502、HTTP 408 和 HTTP 201 `null`。六种组合均在首次 Hub 提交内取回原运行。每种组合核对一个平台运行、一次实际终端执行、原任务待审核及一条执行证据。两库均继续复验应答丢失后重启恢复。PostgreSQL 用独立 Reviewer 批准后核对 `tasks.md` 回写。定向测试覆盖明确拒绝、绑定冲突和部分应答中的运行 ID 与原键回查不一致。
 
 Hub 二进制 SHA-256 为 `83b71d22b732370777f3ca04f6a9b8caf35ada1a18ceeead2701eca2cb7531f3`。真实 Runner 竞态验收日志 SHA-256 为 `b1777e095819fedcc41dc0b6dc2a16602b8003aafa8ca80ff88b4a7a3ffbac6b`。
+
+### Windows 安装回执独立校验与同版本存储证据
+
+2026-12-10（北京时间）。提交 `a447ea4084bc2b65aa788ee55bc5f8060586da7f` 的四个托管工作流均成功。下载平台运行 `48467626633` 的四库六份报告，分别核对源码、运行 ID、当前迁移版本、部署拓扑和七项存储合同。合计 42 项通过，0 失败、0 跳过。 [平台](https://github.com/bingocatlion/agent-task/actions/runs/48467626633) · [校验](https://github.com/bingocatlion/agent-task/actions/runs/48467626658) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/48467626748)
+
+同一提交的 Windows 托管运行 `48467626683` 以真实 NSIS 安装包复验空库 SQL 060、SQL 009→060 升级、九条旧账本和两条旧任务、原生 WebView 选中迁移项目、Owner 凭证、匿名拒绝、重启、损坏账本及夹具清理。安装包摘要为 `fc71069d50bd4d5f4ae1b9ec6e22f35c745ff6ab166d28e180ae5321a3e1a47a`。 [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/48467626683)
+
+新增跨系统的 `desktop-windows.py --verify-report`。复核实际下载回执，并用 16 个篡改样本验证源码、运行 ID、迁移字段、WebView 证据和摘要错误均被拒。临时文件验证了可选安装包字节校验。Windows 作业使用同一校验器在上传前比较当次实际安装包 SHA-256。托管证据清单 SHA-256 为 `56254438f8f74ad70bfdc75c660d04cb2847ba9a1507ae2ff270ea69e5e6975f`。团队跨主机容量继续按各数据库条目验收。

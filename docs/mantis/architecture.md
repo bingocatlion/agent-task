@@ -201,7 +201,7 @@ Hub 按任务命令、身份、文档和项目事件划分存储边界。任务�
 | ScyllaDB | Hub 适配器，待团队拓扑验收 | ScyllaDB 2025.1.17、CQL 004 的同机三成员 TLS/RF3 通过七项 HTTP 合同。每成员 2 分片、4096 MiB 的两轮热点建单通过容量，较慢 Hub p95 分别为 83.43 和 93.63 ms。三台独立数据库主机的容量与故障域仍待验收。 [同机复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-三数据库主机容量证据) · [三主机验收入口](../../mantis/deploy/scylladb/README.md#三台数据库主机的容量验收) |
 | MySQL | Mantis 执行平台标准数据库 | 沿用执行平台独立的部署和迁移流程。 |
 
-Windows Server 2025 x64 的 Tauri NSIS 安装包已复验 SQLite 首启到 060、SQL 009 到 060 自动升级、重启及损坏账本拒绝。安装后的原生 WebView 登录随包 Hub 并读回迁移项目。 [Windows 安装回执](https://github.com/bingocatlion/agent-task/actions/runs/48452854260)
+Windows Server 2025 x64 的 Tauri NSIS 安装包已复验 SQLite 首启到 060、SQL 009 到 060 自动升级、重启及损坏账本拒绝。安装后的原生 WebView 登录随包 Hub 并读回迁移项目。报告已按源码提交与工作流运行复核。 [Windows 安装回执](https://github.com/bingocatlion/agent-task/actions/runs/48467626683) · [同版本存储核验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#windows-安装回执独立校验与同版本存储证据)
 
 SQLite 独立 Hub 压缩包已验证 Linux arm64、Linux amd64 和 macOS arm64 的首次启动、SQL 009 到 060 自动升级、重启及损坏账本拒绝。Linux amd64 采用仿真环境，桌面安装从 Tauri 安装包单独验收。 [SQL 060 跨平台安装复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sql-060-macos-安装与-postgresql-验收夹具复验)
 

@@ -68,6 +68,8 @@ jobs:
           if ($installers.Count -ne 1) { throw "Expected one NSIS installer" }
           python e2e/mantis/desktop-windows.py $installers[0].FullName | Tee-Object -FilePath "$env:RUNNER_TEMP/mantis-windows-install.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python e2e/mantis/desktop-windows.py --verify-report "$env:RUNNER_TEMP/mantis-windows-install.json" $installers[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:
           name: mantis-windows-install-evidence

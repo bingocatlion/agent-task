@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/hub/storage/sqlite"
@@ -47,13 +48,23 @@ func (s *Store) executeClaim(ctx context.Context, actor Actor, key storage.Comma
 			return nil, err
 		}
 		if readbackOnly {
-			return nil, sql.ErrNoRows
+			return nil, errSQLiteReceiptMissing
 		}
 		issued, err := selectClaim(tx, now)
 		if err != nil {
 			return nil, err
 		}
 		return issued, saveClaimReceipt(ctx, writer, actor, key, fingerprint, issued)
+	}
+	if key.RequestID != "" {
+		// An existing receipt and its lease can be checked in one committed
+		// snapshot while another Hub owns the writer slot.
+		prior, err := inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (*Claim, error) {
+			return apply(tx, true)
+		})
+		if !errors.Is(err, errSQLiteReceiptMissing) {
+			return prior, err
+		}
 	}
 	claim, err := commandTx(ctx, s.db, key.RequestID, func(tx *sql.Tx) (*Claim, error) {
 		return apply(tx, false)

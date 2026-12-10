@@ -7,9 +7,45 @@ import (
 	"net/url"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
+
+func TestSQLiteHandoff_ReplaysTheNextLeaseWhilePeerWrites(t *testing.T) {
+	ctx := t.Context()
+	writer, peer, _, actor, first, following := prepareSQLiteTaskPair(t)
+	if _, err := peer.db.ExecContext(ctx, "PRAGMA busy_timeout=0"); err != nil {
+		t.Fatal(err)
+	}
+	input := handoffCommitInput(first)
+	committed, err := writer.Handoff(ctx, actor, input)
+	if err != nil || committed.Next == nil || committed.Next.ID != following {
+		t.Fatalf("initial handoff did not issue the next lease: %v", err)
+	}
+	pending, err := writer.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pending.Rollback() }()
+	readCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	replayed, err := peer.Handoff(readCtx, actor, input)
+	if err != nil || replayed.Task.ID != first.ID || replayed.Task.Version != committed.Task.Version ||
+		replayed.Next == nil || replayed.Next.Token != committed.Next.Token || replayed.Next.LeaseGeneration != committed.Next.LeaseGeneration {
+		t.Fatalf("handoff receipt could not recover the original task and lease while the writer holds the lock: %v", err)
+	}
+	changed := input
+	changed.Note = "A different handoff note"
+	if replay, err := peer.Handoff(readCtx, actor, changed); replay.Next != nil || PublicFault(err).Code != "CONFLICT" {
+		t.Fatalf("handoff accepted new input or failed to report the conflict: %v", err)
+	}
+	if err := pending.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	countOwnerProvisioningEvents(t, writer, "task_handoff", 1)
+	countOwnerProvisioningEvents(t, writer, "task_claimed", 2)
+}
 
 func TestSQLiteHandoff_ReconcilesBothCommits_WhenReplyIsLost(t *testing.T) {
 	for _, scenario := range []struct {

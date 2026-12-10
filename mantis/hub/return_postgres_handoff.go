@@ -77,7 +77,7 @@ func (s *Store) resolveReturnedPostgresHandoff(ctx context.Context, tx *sql.Tx, 
 		return out, err
 	}
 	if readbackOnly {
-		return HandoffResult{}, sql.ErrNoRows
+		return HandoffResult{}, errSQLiteReceiptMissing
 	}
 	out.Next, err = s.claimTx(ctx, tx, actor, ClaimInput{Project: in.Project}, "", now)
 	if err != nil {

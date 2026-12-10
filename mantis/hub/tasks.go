@@ -276,6 +276,19 @@ func (s *Store) Handoff(ctx context.Context, actor Actor, in HandoffInput) (Hand
 		}
 		return true, nil
 	}
+	prior, err := inTxOptions(ctx, s.db, &sql.TxOptions{ReadOnly: true}, func(tx *sql.Tx) (HandoffResult, error) {
+		found, err := findReceipt(tx, s.now().UnixMilli())
+		if err != nil {
+			return HandoffResult{}, err
+		}
+		if !found {
+			return HandoffResult{}, errSQLiteReceiptMissing
+		}
+		return s.resolveHandoff(ctx, tx, actor, in, fingerprint, replayNative, true)
+	})
+	if !errors.Is(err, errSQLiteReceiptMissing) {
+		return prior, err
+	}
 	// Commit the handoff first. A second transaction returns or durably records one next claim.
 	committed, err := commandTx(ctx, s.db, in.RequestID, func(tx *sql.Tx) (struct{}, error) {
 		now := s.now().UnixMilli()

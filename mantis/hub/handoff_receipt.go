@@ -35,7 +35,7 @@ func (s *Store) resolveHandoff(ctx context.Context, tx *sql.Tx, actor Actor, in 
 		out.Next = nil
 		if legacy != nil {
 			if readbackOnly {
-				return HandoffResult{}, sql.ErrNoRows
+				return HandoffResult{}, errSQLiteReceiptMissing
 			}
 			// Historical rows can only be sealed once the original request is
 			// replayed with an authenticated credential.
@@ -67,7 +67,7 @@ func (s *Store) resolveHandoff(ctx context.Context, tx *sql.Tx, actor Actor, in 
 		return out, err
 	}
 	if readbackOnly {
-		return HandoffResult{}, sql.ErrNoRows
+		return HandoffResult{}, errSQLiteReceiptMissing
 	}
 	out.Next, err = s.claimTx(ctx, tx, actor, ClaimInput{Project: in.Project}, "", now)
 	if err != nil {

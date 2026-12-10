@@ -445,12 +445,14 @@ func generateTaskToken(prefix string) string {
 
 // All writes depend on an issued row. An empty candidate produces no event
 // or presence update. The caller holds the project lock before this statement.
-const issueClaimSQL = `issued AS (
+const issueClaimUpdateSQL = `issued AS (
 	UPDATE mantis.tasks t SET status='doing',attempt=attempt+1,version=version+1,
 		lease_generation=lease_generation+1,holder_id=$7,claim_digest=$9,lease_until=w.deadline,
 		preferred_agent_id=NULL,preferred_until=NULL
 	FROM candidate CROSS JOIN claim_window w
-	WHERE (t.tenant_id,t.project_id,t.id)=($1,$2,candidate.id) AND t.status='todo'
+	WHERE `
+
+const issueClaimEffectsSQL = ` AND t.status='todo'
 	RETURNING t.id,t.holder_id,t.attempt,t.version,t.lease_generation,t.lease_until,w.at
 ), advanced AS (
 	UPDATE mantis.projects SET event_cursor=event_cursor+1
@@ -463,16 +465,29 @@ const issueClaimSQL = `issued AS (
 	SELECT $1,$7,issued.at,'','' FROM issued ` + updateAgentPresenceConflictSQL + `
 )`
 
+const issueClaimSQL = issueClaimUpdateSQL + `(t.tenant_id,t.project_id,t.id)=($1,$2,candidate.id)` + issueClaimEffectsSQL
+
+// Keep the complete point key on the UPDATE itself. PostgreSQL can otherwise
+// scan every task in the project before joining the materialized candidate.
+const issuePointClaimSQL = issueClaimUpdateSQL + taskPointPredicate + ` AND t.id=candidate.id` + issueClaimEffectsSQL
+
 const claimCheckpointJoinSQL = ` LEFT JOIN mantis.task_checkpoints c
 	ON (c.tenant_id,c.project_id,c.task_id)=($1,$2,issued.id)`
 
+const pointClaimCheckpointJoinSQL = ` LEFT JOIN mantis.task_checkpoints c
+	ON issued.id IS NOT NULL AND (c.tenant_id,c.project_id,c.task_id)=($1,$2,$3)`
+
 func issueLease(ctx context.Context, tx pgx.Tx, cmd storage.TaskClaimCommand, candidate, agent, policy string, now time.Time) (*storage.TaskLease, error) {
 	token := generateTaskToken("claim_")
+	issue, checkpoint := issueClaimSQL, claimCheckpointJoinSQL
+	if cmd.TaskID != "" {
+		issue, checkpoint = issuePointClaimSQL, pointClaimCheckpointJoinSQL
+	}
 	query := `WITH claim_window AS MATERIALIZED (
 		SELECT $4::text AS policy,$8::timestamptz AS at,$10::timestamptz AS deadline
-	), candidate AS MATERIALIZED (` + candidate + `), ` + issueClaimSQL + `
+	), candidate AS MATERIALIZED (` + candidate + `), ` + issue + `
 	SELECT issued.id,issued.holder_id,issued.attempt,issued.version,issued.lease_generation,issued.lease_until,
-		c.author_id,c.saved_at,c.payload FROM issued` + claimCheckpointJoinSQL
+		c.author_id,c.saved_at,c.payload FROM issued` + checkpoint
 	var id string
 	row := tx.QueryRow(ctx, query, cmd.Tenant, cmd.Project, cmd.TaskID, policy, cmd.Change, cmd.Labels, agent, now,
 		credentialDigest(token), now.Add(storage.DefaultTaskLease))

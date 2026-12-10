@@ -24,12 +24,12 @@ const tryKeyedPointClaimSQL = `WITH observed AS MATERIALIZED (
 ), prior AS MATERIALIZED (` + claimReceiptSelectSQL + `), claim_window AS MATERIALIZED (
 	SELECT policy,at,at+($10::bigint * interval '1 microsecond') AS deadline FROM observed
 	WHERE at<$4::timestamptz AND NOT EXISTS (SELECT 1 FROM prior)
-), candidate AS MATERIALIZED (` + pointClaimCandidateSQL + `), ` + issueClaimSQL + `
+), candidate AS MATERIALIZED (` + pointClaimCandidateSQL + `), ` + issuePointClaimSQL + `
 SELECT observed.policy,observed.at,prior.fingerprint IS NOT NULL,
 	COALESCE(prior.fingerprint,''),COALESCE(prior.credential_fingerprint,''),prior.body,COALESCE(prior.imported,false),
 	issued.id IS NOT NULL,COALESCE(issued.holder_id,''),COALESCE(issued.attempt,0),COALESCE(issued.version,0),
 	COALESCE(issued.lease_generation,0),COALESCE(issued.lease_until,observed.at),c.author_id,c.saved_at,c.payload
-FROM observed LEFT JOIN prior ON true LEFT JOIN issued ON true` + claimCheckpointJoinSQL
+FROM observed LEFT JOIN prior ON true LEFT JOIN issued ON true` + pointClaimCheckpointJoinSQL
 
 // Run separate statements in one batch so receipt and eligibility reads see
 // commits that happened while the first statement waited on the project lock.

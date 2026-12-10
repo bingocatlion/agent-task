@@ -11295,3 +11295,11 @@ Ubuntu ECS 的 SQLite SQL 060 和 PostgreSQL 16.16 TLS 1.3、SQL 059 各运行�
 验收同时纠正了之前列表测试的覆盖缺口。此前 SQLite 测试按已知 ID 从结果找前置依赖，未检查返回列表确实按计划缩小。修复后 REST 与 MCP 共用 SQLite 计划筛选，查询保留计划外的前置依赖。浏览器夹具在 SQLite 和 PostgreSQL 的 REST 列表中核对恰好两项属于指定计划，同时读取跨计划依赖。Go Hub、SQLite 和 PostgreSQL 包测试、TypeScript 检查、Vite 构建及两库的完整双 Hub 浏览器回归通过。
 
 旧版复现日志 SHA-256 为 `75d1f652990d0e0fe945279ccbc2ccc6a97a9d4c98d62ad86e373c3b24e28914`。最终 PostgreSQL 16.16 TLS 及 SQLite 日志分别为 `e43e6b7ca4145f0988d42a9874d61fe479e4df59c4e637032959a32335f3a8c9` 与 `3048cb5397487ce67f5920b25efcb08069e4d03e9bafc5859c8b1171658c7d75`。Hub 和 Web 入口脚本分别为 `f8e5eaebcf8c231100642e7d90ca080478d86dae81d86ea96c9f9f9d2b4d349d` 与 `72fa2cbf28f69784c936d23a960f7e84c2f7324d224f500cb03da36803df92eb`。
+
+### 数据库支持清单与托管安装复核
+
+2026-12-10（北京时间）。从成功的托管平台运行 `48452854234` 下载源码 `f01035962f553dd03b5fe9dc1cc5a4e2903a561c` 的四库六份报告。用仓库的发布校验器重新核对每份报告的源码、运行号、真实拓扑、迁移版本及业务用例。SQLite 3.51.2 SQL 060、PostgreSQL 16.16 SQL 059、MongoDB 8.0.32 BSON 030 与 ScyllaDB 2025.1.17 CQL 004 各场景合计 42 项通过，0 项失败和跳过。ScyllaDB 含单节点及同机三成员，MongoDB 含正常切主及认证多数派恢复。 [平台报告](https://github.com/bingocatlion/agent-task/actions/runs/48452854234)
+
+同一源码的 Windows 安装运行 `48452854260` 实际安装 NSIS 包。复核空库 060、SQL 009→060、九条原账本、两条原任务、原生 WebView 读回已迁移项目、重启、损坏账本拒绝及夹具清理。安装包 SHA-256 为 `2b67a2e4e45e88547d72df5a06088fbebd72816fb1e917bca50fd2b5197c0306`。 [Windows 安装报告](https://github.com/bingocatlion/agent-task/actions/runs/48452854260)
+
+支持清单引用独立 Linux 包的 PostgreSQL 058→059 安装备份恢复及两轮网桥容量、MongoDB 双物理主机认证及同机容量、ScyllaDB 同机三成员容量。当前仓库的 27 项存储报告门禁和 8 项 MongoDB、ScyllaDB 主机夹具测试均通过。第二台已授权 Mac 的 TCP 22 可达，两次 SSH 握手分别超时和提前关闭，均未取得主机认证。物理主机容量、三数据库主机故障域和 Apple 公证继续验收。 [支持范围](../../../docs/mantis/architecture.md#支持范围与升级路径)

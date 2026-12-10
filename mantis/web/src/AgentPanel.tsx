@@ -1,24 +1,35 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Alert, Box, Button, Card, CardContent, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import { MantisSdkError } from "@mantis/sdk";
 import type { HubAgent, HubAgentProjectGrant, HubAgentScope, HubApi, HubCapabilities, HubCredentialChannel, HubCredentialPage, HubCredentialPermission, HubCredentialRecord, HubIssuedAgent, HubProject, HubTask } from "@mantis/sdk";
 import { MCPConnectionWizard } from "./MCPConnectionWizard";
 import { AgentRegistrationDialog } from "./AgentRegistrationDialog";
 import { credentialChannelLabels as credentialChannels, credentialPermissionLabel } from "./credentialPermissions";
+import { clearCredentialWrite, readCredentialWrite, secondsPerDay, secondsPerMinute, storeCredentialWrite } from "./credentialWriteJournal";
+import type { CredentialWrite } from "./credentialWriteJournal";
 import type { ReviewScope } from "./reviewWriteJournal";
+import { message, newRequestID, writeMayHaveCommitted } from "./taskPresentation";
 
 const CredentialPermissionEditor = lazy(() => import("./CredentialPermissionEditor"));
 
 type Intent = { action: "issue" } | { action: "rotate" | "renew" | "revoke"; agent: HubAgent };
 const dateTime = (value?: string) => value ? new Date(value).toLocaleString("zh-CN") : "—";
-const secondsPerMinute = 60;
-const secondsPerDay = 24 * 60 * secondsPerMinute;
 const credentialActions = {
   issue: { title: "签发 Agent 凭证", submit: "签发" },
   rotate: { title: "轮换凭证", submit: "确认轮换" },
   renew: { title: "续期凭证", submit: "确认续期" },
   revoke: { title: "撤销凭证", submit: "确认撤销" },
 };
+
+function confirmedCredential(issued: HubIssuedAgent, command: Pick<HubIssuedAgent, "agent_id"> | { project: string; name: string; scope: HubAgentScope }) {
+  const valid = typeof issued?.agent_id === "string" && !!issued.agent_id &&
+    typeof issued.token === "string" && issued.token.startsWith("mt_") && Number.isFinite(Date.parse(issued.expires_at));
+  const matched = valid && ("agent_id" in command ? issued.agent_id === command.agent_id :
+    issued.project === command.project && issued.name === command.name && issued.scope === command.scope);
+  if (!matched) throw new MantisSdkError("protocol", "凭证应答与原请求不一致。");
+  return issued;
+}
 
 export const presenceLabels: Record<string, string> = {
   online: "在线",
@@ -52,8 +63,14 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
   const [notice, setNotice] = useState("");
   const [graceMinutes, setGraceMinutes] = useState("0");
   const [validityDays, setValidityDays] = useState("30");
-  const credentialRequests = useRef(new Map<string, string>());
+  const [pending, setPending] = useState(() => owner ? readCredentialWrite(session, project) : undefined);
+  const inFlight = useRef(false);
+  const mounted = useRef(false);
   const credentialLifecycle = capabilities?.credential_lifecycle === true;
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useEffect(() => {
     if (!owner) return;
     const controller = new AbortController();
@@ -66,70 +83,118 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
   }, [api, owner]);
 
   function begin(next: Intent) {
-    credentialRequests.current.clear();
     setError("");
     setNotice("");
     setGraceMinutes("0");
     setValidityDays("30");
     setIntent(next);
   }
-  function credentialRequestId(key: string) {
-    const requestId = credentialRequests.current.get(key) ?? crypto.randomUUID();
-    credentialRequests.current.set(key, requestId);
-    return requestId;
-  }
-  async function confirm(event: FormEvent) {
+  function confirm(event: FormEvent) {
     event.preventDefault();
-    if (!owner || !intent || busy) return;
+    if (!owner || !intent || pending || inFlight.current) return;
+    const requestId = newRequestID("credential");
+    if (intent.action === "issue") {
+      void submit({ action: "issue", name: name.trim(), scope, requestId });
+      return;
+    }
+    const agent = intent.agent.agent_id;
+    const lifetime = Number(validityDays) * secondsPerDay;
+    switch (intent.action) {
+      case "rotate":
+        void submit(credentialLifecycle ? { action: "rotate", agent, grace: Number(graceMinutes) * secondsPerMinute, lifetime, requestId }
+          : { action: "rotate-legacy", agent, requestId });
+        break;
+      case "renew":
+        void submit({ action: "renew", agent, lifetime, requestId });
+        break;
+      case "revoke":
+        void submit({ action: "revoke", agent, requestId });
+        break;
+    }
+  }
+
+  async function submit(command: CredentialWrite) {
+    if (!owner || inFlight.current) return;
+    inFlight.current = true;
+    storeCredentialWrite(session, project, command);
+    setPending(command);
     setError("");
+    setNotice("");
     setBusy(true);
+    const { requestId } = command;
+    function complete() {
+      clearCredentialWrite(session, project, requestId);
+      setPending(undefined);
+    }
     try {
-      switch (intent.action) {
-        case "issue":
-          setIssued(await api.createAgent(project, name.trim(), scope,
-            credentialRequestId(JSON.stringify(["issue", project, name.trim(), scope]))));
+      switch (command.action) {
+        case "issue": {
+          const result = await api.createAgent(project, command.name, command.scope, requestId);
+          if (!mounted.current) return;
+          setIssued(confirmedCredential(result, { ...command, project }));
           setName("");
           break;
-        case "rotate": {
-          const grace = Number(graceMinutes) * secondsPerMinute;
-          const seconds = Number(validityDays) * secondsPerDay;
-          setIssued(credentialLifecycle ? await api.rotateAgentCredentials(intent.agent.agent_id, {
-            grace_seconds: grace,
-            lifetime_seconds: seconds,
-            request_id: credentialRequestId(`rotate:${grace}:${seconds}`),
-          }) : await api.rotateAgent(intent.agent.agent_id));
+        }
+        case "rotate":
+        case "rotate-legacy": {
+          const result = command.action === "rotate" ? await api.rotateAgentCredentials(command.agent, {
+            grace_seconds: command.grace, lifetime_seconds: command.lifetime, request_id: requestId,
+          }) : await api.rotateAgent(command.agent, requestId);
+          if (!mounted.current) return;
+          setIssued(confirmedCredential(result, { agent_id: command.agent }));
           break;
         }
         case "renew": {
-          const seconds = Number(validityDays) * secondsPerDay;
-          await api.renewAgentCredentials(intent.agent.agent_id, seconds, credentialRequestId(`renew:${seconds}`));
+          const result = await api.renewAgentCredentials(command.agent, command.lifetime, requestId);
+          if (!mounted.current) return;
+          if (result?.agent_id !== command.agent || !Number.isFinite(Date.parse(result.expires_at))) {
+            throw new MantisSdkError("protocol", "续期应答与原请求不一致。");
+          }
           setNotice("凭证到期时间已更新");
           break;
         }
-        case "revoke":
-          await api.revokeAgent(intent.agent.agent_id, credentialRequestId(`revoke:${intent.agent.agent_id}`));
+        case "revoke": {
+          const result = await api.revokeAgent(command.agent, requestId);
+          if (!mounted.current) return;
+          if (!result || typeof result !== "object" || Array.isArray(result) || Object.keys(result).length !== 0) {
+            throw new MantisSdkError("protocol", "撤销应答与原请求不一致。");
+          }
+          setNotice("已确认原凭证撤销结果");
           break;
+        }
       }
+      complete();
       setIntent(undefined);
       refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "凭证操作失败。");
+      if (!mounted.current) return;
+      if (writeMayHaveCommitted(err)) setIntent(undefined);
+      else complete();
+      setError(message(err));
     } finally {
-      setBusy(false);
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
     }
   }
   const action = intent && credentialActions[intent.action];
   const offerLifetime = intent?.action === "renew" || (intent?.action === "rotate" && credentialLifecycle);
+  const pendingAction = pending && credentialActions[pending.action === "rotate-legacy" ? "rotate" : pending.action].title;
+  const pendingAgent = pending && (pending.action === "issue" ? pending.name :
+    agents.find(agent => agent.agent_id === pending.agent)?.name ?? pending.agent);
 
   return (
     <Stack spacing={1.25}>
       {owner && (
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
           <Button variant="contained" onClick={() => setWizard(true)}>MCP 接入向导</Button>
-          <Button variant="outlined" onClick={() => begin({ action: "issue" })}>签发凭证</Button>
+          <Button variant="outlined" disabled={busy || !!pending} onClick={() => begin({ action: "issue" })}>签发凭证</Button>
           {capabilities?.registration_approval && <Button variant="outlined" onClick={() => setRegistrations(true)}>注册审批</Button>}
         </Stack>
       )}
+      {owner && !intent && error && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
+      {owner && pending && !intent && <Alert severity="warning" action={(
+        <Button size="small" color="inherit" disabled={busy} onClick={() => void submit(pending)}>重试原凭证操作</Button>
+      )}>{pendingAgent} 的{pendingAction}结果待核对。</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice("")}>{notice}</Alert>}
       {agents.length === 0 && <Typography color="text.secondary">暂无 Agent</Typography>}
       {agents.map((agent) => (
@@ -150,9 +215,9 @@ export function AgentPanel({ api, project, owner, agents, tasks, endpoint, deskt
               <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: "wrap" }}>
                 {capabilities?.independent_credentials &&
                   <Button size="small" onClick={() => setInventoryAgent(agent)}>管理 Token</Button>}
-                <Button size="small" onClick={() => begin({ action: "rotate", agent })}>轮换</Button>
-                {credentialLifecycle && <Button size="small" disabled={agent.state === "disabled"} onClick={() => begin({ action: "renew", agent })}>续期</Button>}
-                <Button color="error" size="small" disabled={agent.state === "disabled"} onClick={() => begin({ action: "revoke", agent })}>撤销</Button>
+                <Button size="small" disabled={busy || !!pending} onClick={() => begin({ action: "rotate", agent })}>轮换</Button>
+                {credentialLifecycle && <Button size="small" disabled={busy || !!pending || agent.state === "disabled"} onClick={() => begin({ action: "renew", agent })}>续期</Button>}
+                <Button color="error" size="small" disabled={busy || !!pending || agent.state === "disabled"} onClick={() => begin({ action: "revoke", agent })}>撤销</Button>
               </Stack>
             )}
           </CardContent>

@@ -215,6 +215,46 @@ try {
   await admin.getByRole('option', { name: '权限与凭证' }).click();
   await expect(admin.getByRole('region', { name: '项目审计' }).getByText('拒绝 Agent 注册', { exact: true })).toBeVisible();
   await admin.getByRole('tab', { name: 'Agent', exact: true }).click();
+  const retryCredential = admin.getByRole('button', { name: '重试原凭证操作', exact: true });
+  const waitForCredentialDisconnect = () => expect.poll(() => admin.getByRole('alert')
+    .getByText('The connection to the API failed.', { exact: true }).count()).toBeGreaterThan(0);
+  const credentialJournal = () => admin.evaluate(() => Object.keys(sessionStorage)
+    .filter(key => key.startsWith('mantis.hub.credential-write.v1:'))
+    .map(key => JSON.parse(sessionStorage.getItem(key))));
+  const reconnectOwner = async () => { await admin.reload(); await connectAdminPage(owner); };
+  const credential = admin.getByRole('dialog', { name: '保存访问 Token' });
+  const issueURL = base + '/api/hub/v1/agents';
+  const issueAttempts = [];
+  let committedIssue;
+  await admin.route(issueURL, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    issueAttempts.push(route.request().postDataJSON());
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    if (issueAttempts.length === 1) {
+      committedIssue = await response.json();
+      await route.abort('failed');
+    } else await route.fulfill({ response });
+  });
+  await admin.getByRole('button', { name: '签发凭证', exact: true }).click();
+  const issue = admin.getByRole('dialog', { name: '签发 Agent 凭证' });
+  await issue.getByLabel('Agent 名称').fill('Browser issued worker');
+  await issue.getByRole('button', { name: '签发', exact: true }).click();
+  await waitForCredentialDisconnect();
+  await reconnectOwner();
+  await expect(retryCredential).toBeEnabled();
+  assert.equal(issueAttempts.length, 1);
+  assert.match(issueAttempts[0].request_id, /^credential-[a-f0-9]{32}$/);
+  assert.deepEqual(await credentialJournal(), [{ action: 'issue', name: 'Browser issued worker', scope: 'write', requestId: issueAttempts[0].request_id }]);
+  await retryCredential.click();
+  await expect(credential).toBeVisible();
+  assert.ok((await credential.getByLabel('访问 Token').inputValue()) === committedIssue.token, 'Issuance must return the original credential');
+  assert.deepEqual(issueAttempts, [issueAttempts[0], issueAttempts[0]]);
+  assert.deepEqual(await credentialJournal(), []);
+  assert.equal((await events('agent_created')).filter(({ actor }) => actor === committedIssue.agent_id).length, 1);
+  await credential.getByRole('button', { name: '关闭' }).click();
+  await admin.unroute(issueURL);
+
   const card = admin.getByRole('article', { name: 'CLI applicant' });
   await card.getByRole('button', { name: '轮换', exact: true }).click();
   const rotation = admin.getByRole('dialog', { name: '轮换凭证' });
@@ -222,34 +262,55 @@ try {
   await rotation.getByLabel('宽限期（分钟）').fill('1');
   await rotation.getByLabel('新有效期（天）').fill('1');
   const rotationURL = base + '/api/hub/v1/agents/' + id + '/credentials/rotate';
-  const rotationKeys = [];
+  const rotationAttempts = [];
   let committedRotation;
   await admin.route(rotationURL, async route => {
-    rotationKeys.push(route.request().postDataJSON().request_id);
-    if (rotationKeys.length === 1) {
+    rotationAttempts.push(route.request().postDataJSON());
+    if (rotationAttempts.length === 1) {
       const committed = await route.fetch();
       assert.equal(committed.status(), 200);
       committedRotation = await committed.json();
       await route.abort('failed');
+    } else if (rotationAttempts.length === 2) {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.fulfill({ response, json: { ...await response.json(), agent_id: 'incorrect-agent' } });
     } else {
       await route.continue();
     }
   });
   await rotation.getByRole('button', { name: '确认轮换' }).click();
-  await expect(rotation.getByRole('alert')).toBeVisible();
-  await rotation.getByRole('button', { name: '确认轮换' }).click();
-  const credential = admin.getByRole('dialog', { name: '保存访问 Token' });
+  await waitForCredentialDisconnect();
+  await admin.reload();
+  await connectAdminPage(observer.token);
+  await expect(retryCredential).toHaveCount(0);
+  await admin.getByRole('button', { name: '退出', exact: true }).click();
+  await connectAdminPage(owner);
+  await selectProject('team-review');
+  await expect(admin.getByRole('combobox', { name: '项目', exact: true })).toContainText('team-review');
+  await expect(retryCredential).toHaveCount(0);
+  await selectProject('demo');
+  await expect(retryCredential).toBeEnabled();
+  assert.equal(rotationAttempts.length, 1, 'Reload or switching identity or project must not resubmit a rotation');
+  const rotationRequestId = rotationAttempts[0].request_id;
+  assert.match(rotationRequestId, /^credential-[a-f0-9]{32}$/);
+  assert.deepEqual(await credentialJournal(), [{ action: 'rotate', agent: id, grace: 60, lifetime: 86400, requestId: rotationRequestId }]);
+  await retryCredential.click();
+  await expect(admin.getByText('凭证应答与原请求不一致。', { exact: true })).toBeVisible();
+  await expect(credential).toHaveCount(0);
+  await retryCredential.click();
+  await expect(credential).toBeVisible();
   const replacement = await credential.getByLabel('访问 Token').inputValue();
-  assert.equal(rotationKeys.length, 2);
-  assert.match(rotationKeys[0], /^[a-f0-9-]{36}$/);
-  assert.equal(rotationKeys[0], rotationKeys[1]);
+  assert.deepEqual(rotationAttempts, [rotationAttempts[0], rotationAttempts[0], rotationAttempts[0]]);
+  assert.deepEqual(await credentialJournal(), []);
+  assert.equal((await events('agent_credential_rotated')).filter(({ actor }) => actor === id).length, 1);
   assert.ok(replacement && replacement !== agent.token && replacement === committedRotation.token,
     'rotation recovery did not preserve the replacement token');
   await expect(credential.getByText('上一代凭证有效至', { exact: false })).toBeVisible();
   await credential.getByRole('button', { name: '关闭' }).click();
   await admin.unroute(rotationURL);
   const rotationArgs = ['rotate', '-id', id, '-grace-seconds', '60', '-lifetime-seconds', '86400',
-    '-credential-request-id', rotationKeys[0]];
+    '-credential-request-id', rotationRequestId];
   const originalRotation = await command(rotationArgs, { MANTIS_OWNER_TOKEN: owner });
   assert.ok(originalRotation.token === replacement && originalRotation.token_id === committedRotation.token_id &&
     originalRotation.expires_at === committedRotation.expires_at && originalRotation.generation === committedRotation.generation,
@@ -276,12 +337,18 @@ try {
     }
   });
   await renewal.getByRole('button', { name: '确认续期' }).click();
-  await expect(renewal.getByRole('alert')).toBeVisible();
-  await renewal.getByRole('button', { name: '确认续期' }).click();
+  await waitForCredentialDisconnect();
+  await reconnectOwner();
+  await expect(retryCredential).toBeEnabled();
+  assert.equal(renewalKeys.length, 1);
+  assert.deepEqual(await credentialJournal(), [{ action: 'renew', agent: id, lifetime: 172800, requestId: renewalKeys[0] }]);
+  await retryCredential.click();
   await expect(admin.getByText('凭证到期时间已更新', { exact: true })).toBeVisible();
   assert.equal(renewalKeys.length, 2);
-  assert.match(renewalKeys[0], /^[a-f0-9-]{36}$/);
+  assert.match(renewalKeys[0], /^credential-[a-f0-9]{32}$/);
   assert.equal(renewalKeys[0], renewalKeys[1]);
+  assert.deepEqual(await credentialJournal(), []);
+  assert.equal((await events('agent_credential_renewed')).filter(({ actor }) => actor === id).length, 1);
   await admin.unroute(renewalURL);
   const originalRenewal = await command(['credential-renew', '-id', id, '-lifetime-seconds', '172800',
     '-credential-request-id', renewalKeys[0]], { MANTIS_OWNER_TOKEN: owner });
@@ -446,14 +513,20 @@ try {
   });
   const deactivateButton = deactivate.getByRole('button', { name: '确认撤销', exact: true });
   await deactivateButton.click();
-  await expect(deactivate.getByRole('alert')).toBeVisible();
+  await waitForCredentialDisconnect();
   assert.equal((await identify(immediate.token)).status, 401);
-  await deactivateButton.click();
-  await expect(deactivate).toBeHidden();
-  assert.match(deactivateKeys[0], /^[a-f0-9-]{36}$/);
-  assert.deepEqual(deactivateKeys, [deactivateKeys[0], deactivateKeys[0]]);
-  await admin.unroute(deactivateURL);
   const restoredAgent = await command(['rotate', '-id', id], { MANTIS_OWNER_TOKEN: owner });
+  await reconnectOwner();
+  await expect(retryCredential).toBeEnabled();
+  assert.equal(deactivateKeys.length, 1);
+  assert.deepEqual(await credentialJournal(), [{ action: 'revoke', agent: id, requestId: deactivateKeys[0] }]);
+  await retryCredential.click();
+  await expect(admin.getByText('已确认原凭证撤销结果', { exact: true })).toBeVisible();
+  assert.match(deactivateKeys[0], /^credential-[a-f0-9]{32}$/);
+  assert.deepEqual(deactivateKeys, [deactivateKeys[0], deactivateKeys[0]]);
+  assert.deepEqual(await credentialJournal(), []);
+  assert.equal((await events('agent_revoked')).filter(({ actor }) => actor === id).length, 1);
+  await admin.unroute(deactivateURL);
   assert.deepEqual(await command(['revoke', '-id', id, '-agent-request-id', deactivateKeys[0]],
     { MANTIS_OWNER_TOKEN: owner }), {});
   assert.equal((await identify(restoredAgent.token)).status, 200);
@@ -498,6 +571,8 @@ try {
     ' approval inbox, live updates, read-only visibility, CLI registration, approval and rejection audit');
   console.log('PASS ' + (postgresDSN ? 'PostgreSQL' : 'SQLite') +
     ' Owner recovered the original invitation and registration decision after reload, with one event each and no stored secrets');
+  console.log('PASS ' + (postgresDSN ? 'PostgreSQL' : 'SQLite') +
+    ' Owner recovered issue, rotation, renewal and deactivation after reload without exposing secrets or revoking the replacement');
 } finally {
   if (browser) await browser.close();
   hub.stdin.end();

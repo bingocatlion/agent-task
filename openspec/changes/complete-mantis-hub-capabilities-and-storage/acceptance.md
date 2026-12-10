@@ -11540,3 +11540,13 @@ Ubuntu ECS 使用 Chromium、SQLite SQL 060 及 PostgreSQL 16.16 TLS 1.3 SQL 059
 审批提交后丢弃应答，申请人先通过 CLI 领取凭证。Owner 刷新后重新发出原审批，当前列表保持「已领取凭证」。重复审批和领证分别返回原有结果，每库只产生一条 `registration_approved`。确认后清除会话记录。注册拒绝、凭证轮换续期、授权撤销、资源权限和项目创建回执在同套浏览器回归通过。
 
 PostgreSQL 复现入口为 `bash e2e/mantis/postgres-schema.sh --registration-ui <web-dist>`。SQLite 与 PostgreSQL TLS 的注册浏览器回归加入 GitHub Actions 的 `platform-required` 门禁。旧版、SQLite 和 PostgreSQL 日志 SHA-256 为 `7c967b512501e9fa778413af55218c67cb1025fcafb02cf97e0ecab5f3a201a7`、`569da8930c5ecd6b3400450765ca649833871f68428e9db241c70e9607259c72` 和 `4b85aa75f9d071be3e6caf2bd1fe4bb84378ad22c210105dc31b81975180f889`，脱敏摘要为 `04dc9674c2645c2828da676614fa9ffcd561bd85a3dd7b61aacdddfc91b0429f`。
+
+### 主凭证操作刷新后的原请求复验
+
+2026-12-10（北京时间）。旧版主凭证控制将请求键存在当前表单，后台提交后刷新无法取回原凭证。Agent 管理台现在按 Hub、Owner 和项目保存待确认的请求键与表单参数。原 Owner 刷新后可手动重试。记录仅含原请求参数，令牌只在确认结果后显示。旧版立即轮换端点也使用稳定请求 ID。
+
+Ubuntu ECS 上 SQLite SQL 060 与 PostgreSQL 16.16 TLS 1.3 SQL 059 的 Chromium 回归通过直接签发、带宽限期轮换、续期及 Agent 停用四条路径。分别丢弃首次已提交应答，手动重试保留原参数和请求 ID。轮换时核对只读身份和另一项目无法看到原请求，错误 Agent 的成功应答未释放原记录，也未显示 Token。随后正确应答与 CLI 返回同一代凭证。每类操作只新增一条事件。
+
+停用应答丢失后，先从 CLI 签发替代凭证，再用浏览器重放原停用请求。替代凭证仍可使用，被停用的原凭证继续被拒。确认后清除待核对记录。全套注册和资源权限浏览器回归同时通过。
+
+旧版、SQLite 和 PostgreSQL 日志 SHA-256 为 `a6f72ad0555fa8c6fff95bf02a90c6d839fc92487a0b20d45cda876beb0943b7`、`4b0b274c10bfb2c26cc593cf58694ef675952115be05d8ca2ddde5679e3639fe` 和 `7ba7d678e678366108ff5b0a5a2b3e2f892e194b51b8558f38c6dd9aa961f02a`。脱敏摘要为 `9df5a36a52ab6b0b9cf0c8d2666e63883bd7f37ebd9a5ed8b797e60ce8e118d1`。

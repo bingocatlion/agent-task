@@ -15,6 +15,13 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
       { ref: "gamma", title: "Board Gamma" },
     ],
   });
+  const { task: alpha } = board.tasks.find((entry) => entry.task.title === "Board Alpha");
+  const planned = await api(write, "/tasks/create-batch", "POST", {
+    project: "demo", change: "planned-release", request_id: "board-ui-planned-dependency",
+    tasks: [{ ref: "follow-up", title: "Planned follow-up", depends_on: [alpha.id] }],
+  });
+  const filtered = await api(write, "/projects/demo/tasks?change=planned-release", "GET");
+  assert.deepEqual(filtered.find(({ id }) => id === planned.tasks[0].task.id)?.dependencies?.map(({ id }) => id), [alpha.id]);
   const page = await browser.newPage();
   page.setDefaultTimeout(8_000);
   try {
@@ -39,13 +46,46 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
       (cards) => cards.map((card) => card.getAttribute("aria-label")),
     );
     await expect.poll(order).toEqual(["Board Alpha", "Board Beta", "Board Gamma"]);
-    await task("Board Gamma").getByRole("button", { name: "将 Board Gamma 上移" }).press("Enter");
+    const gamma = board.tasks.find((item) => item.task.title === "Board Gamma").task.id;
+    const { next_cursor: beforeMove } = await api(write, "/projects/demo/events?after=0", "GET");
+    const reorderPath = "**/api/hub/v1/tasks/reorder";
+    const moves = [];
+    const moveReceipts = [];
+    await page.route(reorderPath, async (route) => {
+      moves.push(route.request().postDataJSON());
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      moveReceipts.push(await response.json());
+      if (moves.length === 1) await route.abort("failed");
+      else await route.fulfill({ response });
+    });
+    const raiseGamma = task("Board Gamma").getByRole("button", { name: "将 Board Gamma 上移" });
+    await raiseGamma.press("Enter");
     await expect.poll(order).toEqual(["Board Alpha", "Board Gamma", "Board Beta"]);
-    await task("Board Alpha").dragTo(task("Board Beta"));
+    await expect(raiseGamma).toBeDisabled();
+    await page.getByRole("tab", { name: "审计", exact: true }).click();
+    await page.getByRole("tab", { name: "任务看板", exact: true }).click();
+    await search.fill("Board");
+    await expect(raiseGamma).toBeDisabled();
+    await page.getByRole("button", { name: "重试原操作", exact: true }).click();
+    await expect.poll(() => moves.length).toBe(2);
+    assert.match(moves[0].request_id, /^board-[a-f0-9]{32}$/);
+    assert.deepEqual(moves[1], moves[0]);
+    await expect(page.getByText("任务顺序已保存", { exact: true })).toBeVisible();
+    assert.deepEqual(moveReceipts[1], moveReceipts[0]);
+    await expect.poll(order).toEqual(["Board Alpha", "Board Gamma", "Board Beta"]);
+    const { items: moveEvents } = await api(write, `/projects/demo/events?after=${beforeMove}`, "GET");
+    assert.equal(moveEvents.filter((event) => event.kind === "task_reordered" && event.task_id === gamma).length, 1);
+    await page.unroute(reorderPath);
+    await expect(task("Board Alpha")).toHaveAttribute("draggable", "true");
+    await task("Board Alpha").dragTo(task("Board Beta"), {
+      sourcePosition: { x: 1, y: 24 }, targetPosition: { x: 12, y: 24 },
+    });
     await expect.poll(order).toEqual(["Board Gamma", "Board Beta", "Board Alpha"]);
     const saved = await api(write, "/projects/demo/tasks", "GET");
     assert.deepEqual(saved.filter((row) => board.tasks.some((item) => item.task.id === row.id)).map((row) => row.title),
       ["Board Gamma", "Board Beta", "Board Alpha"]);
+    assert.deepEqual(saved.find(({ title }) => title === "Board Beta")?.dependencies?.map(({ id }) => id), [alpha.id]);
 
     await task("Board Beta").getByRole("button", { name: /Board Beta/ }).filter({ hasText: "Board Beta" }).click();
     await expect(page.getByText("任务时间线", { exact: true })).toBeVisible();
@@ -81,10 +121,35 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
     assert.deepEqual(controls[2], controls[0]);
     await page.getByRole("button", { name: "关闭", exact: true }).click();
 
+    const { next_cursor: beforeBlock } = await api(write, "/projects/demo/events?after=0", "GET");
+    const updatePath = "**/api/hub/v1/tasks/update";
+    const updates = [];
+    const updateReceipts = [];
+    await page.route(updatePath, async (route) => {
+      updates.push(route.request().postDataJSON());
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      updateReceipts.push(await response.json());
+      if (updates.length === 1) {
+        await route.fulfill({ status: 503, json: { code: "COMMIT_UNKNOWN", error: "Unknown commit" } });
+      } else {
+        await route.fulfill({ response });
+      }
+    });
     await task("Board Alpha").getByRole("button", { name: "阻塞 Board Alpha" }).click();
     const blocked = page.getByRole("region", { name: "已阻塞", exact: true });
     await expect(blocked.getByRole("article", { name: "Board Alpha" })).toBeVisible();
-    await blocked.getByRole("button", { name: "恢复待办 Board Alpha" }).click();
+    const restore = blocked.getByRole("button", { name: "恢复待办 Board Alpha" });
+    await expect(restore).toBeDisabled();
+    await page.getByRole("button", { name: "重试原操作", exact: true }).click();
+    await expect(restore).toBeEnabled();
+    assert.equal(updates.length, 2);
+    assert.deepEqual(updates[1], updates[0]);
+    assert.deepEqual(updateReceipts[1], updateReceipts[0]);
+    const { items: blockEvents } = await api(write, `/projects/demo/events?after=${beforeBlock}`, "GET");
+    assert.equal(blockEvents.filter((event) => event.kind === "task_updated" && event.task_id === runnerTask.id).length, 1);
+    await page.unroute(updatePath);
+    await restore.click();
     await expect(task("Board Alpha")).toBeVisible();
 
     await expect(readerPage.getByRole("article", { name: "Board Alpha" })).toBeVisible();
@@ -100,6 +165,7 @@ export async function verifyHubBoard(browser, read, write, api, ownerToken, read
     const presence = page.getByRole("article", { name: "Batch worker", exact: true });
     await expect(presence).toContainText("board-machine · fixture-model");
     await expect(presence).toContainText("Presence work");
+    console.log("MUI board replayed the original reorder and task status update after response loss and COMMIT_UNKNOWN, with one event per change.");
     console.log("MUI board passed grouping, search, keyboard, drag order, dependencies, workflow guards, Agent Presence and project audit access.");
   } finally {
     await page.close();

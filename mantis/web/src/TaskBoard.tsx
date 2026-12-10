@@ -3,10 +3,26 @@ import type { DragEvent } from "react";
 import {
   Alert, Box, Button, Card, CardActionArea, CardContent, Chip, MenuItem, Stack, TextField, Typography,
 } from "@mui/material";
-import type { HubAgent, HubApi, HubPlan, HubStatus, HubTask } from "@mantis/sdk";
+import { MantisSdkError } from "@mantis/sdk";
+import type { HubAgent, HubApi, HubPlan, HubStatus, HubTask, HubTaskReorderInput, HubUpdateTaskInput } from "@mantis/sdk";
 import { labels, message, newRequestID, syncLabels, taskTitle } from "./taskPresentation";
 
 const tasksPerColumnPage = 12;
+
+type BoardCommand =
+  | { kind: "reorder"; input: HubTaskReorderInput }
+  | { kind: "update"; input: HubUpdateTaskInput };
+
+export type PendingBoardWrite =
+  | { status: "sending"; command: BoardCommand }
+  | { status: "unconfirmed"; command: BoardCommand; detail: string };
+
+function writeMayHaveCommitted(error: unknown) {
+  return error instanceof MantisSdkError && (
+    error.code === "COMMIT_UNKNOWN" || ["network", "timeout", "protocol", "cancelled"].includes(error.kind) ||
+    error.status === 408 || (error.status ?? 0) >= 500
+  );
+}
 
 function sortable(task: HubTask, owner: boolean, canEdit: boolean) {
   return canEdit && (!task.human_only || owner) && !!task.version && (task.status === "todo" || task.status === "blocked");
@@ -33,7 +49,7 @@ function queueNeighbors(tasks: HubTask[], owner: boolean, canEdit: boolean) {
   return { previous, next };
 }
 
-export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, onSelect, refresh }: {
+export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, pendingWrite, onPendingWrite, onSelect, refresh }: {
   api: HubApi;
   project: string;
   tasks: HubTask[];
@@ -41,6 +57,8 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
   agents: HubAgent[];
   owner: boolean;
   canEdit: boolean;
+  pendingWrite: PendingBoardWrite | undefined;
+  onPendingWrite(next: PendingBoardWrite | undefined): void;
   onSelect(id: string): void;
   refresh(): void;
 }) {
@@ -48,10 +66,10 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
   const [query, setQuery] = useState("");
   const [groupByPlan, setGroupByPlan] = useState(true);
   const [pages, setPages] = useState<Partial<Record<HubStatus, number>>>({});
-  const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ error: boolean; text: string }>();
   const [dragged, setDragged] = useState<HubTask>();
-  const lastCommand = useRef<{ key: string; requestID: string }>(undefined);
+  const inFlight = useRef(false);
+  const writesBlocked = pendingWrite !== undefined;
   const selectedPlan = plans.find((plan) => plan.change === filter);
   const term = query.trim().toLocaleLowerCase();
   const visible = useMemo(() => tasks.filter((task) =>
@@ -60,36 +78,46 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
   ).sort((a, b) => b.priority - a.priority || Number(b.attempt > 0) - Number(a.attempt > 0)), [tasks, selectedPlan, term]);
   const neighbors = useMemo(() => queueNeighbors(visible, owner, canEdit), [visible, owner, canEdit]);
 
-  async function change(key: string, note: string, send: (requestID: string) => Promise<unknown>) {
-    if (busy) return;
-    if (lastCommand.current?.key !== key) lastCommand.current = { key, requestID: newRequestID("board") };
-    setBusy(true);
+  async function send(command: BoardCommand) {
+    if (inFlight.current || !canEdit) return;
+    inFlight.current = true;
+    onPendingWrite({ status: "sending", command });
     setFeedback(undefined);
     try {
-      await send(lastCommand.current.requestID);
-      lastCommand.current = undefined;
-      setFeedback({ error: false, text: note });
+      if (command.kind === "reorder") {
+        await api.reorderTask(command.input);
+        setFeedback({ error: false, text: "任务顺序已保存" });
+      } else {
+        await api.updateTask(command.input);
+        setFeedback({ error: false, text: "任务状态已保存" });
+      }
+      onPendingWrite(undefined);
     } catch (error) {
-      setFeedback({ error: true, text: message(error) });
+      if (writeMayHaveCommitted(error)) {
+        onPendingWrite({ status: "unconfirmed", command, detail: message(error) });
+      } else {
+        onPendingWrite(undefined);
+        setFeedback({ error: true, text: message(error) });
+      }
     } finally {
+      inFlight.current = false;
       refresh();
-      setBusy(false);
     }
   }
 
   function move(task: HubTask, anchor: HubTask, side: "before" | "after") {
-    if (!task.version || !anchor.version || queueGroup(task) !== queueGroup(anchor) || task.id === anchor.id) return;
-    const input = {
+    if (writesBlocked || !task.version || !anchor.version || queueGroup(task) !== queueGroup(anchor) || task.id === anchor.id) return;
+    void send({ kind: "reorder", input: {
       project, task_id: task.id, expected_version: task.version,
-      anchor_id: anchor.id, expected_anchor_version: anchor.version, side,
-    };
-    void change(JSON.stringify(input), "任务顺序已保存", (request_id) => api.reorderTask({ ...input, request_id }));
+      anchor_id: anchor.id, expected_anchor_version: anchor.version, side, request_id: newRequestID("board"),
+    } });
   }
 
   function changeStatus(task: HubTask, status: "todo" | "blocked") {
-    if (!owner || !task.version || !sortable(task, owner, canEdit) || task.status === status) return;
-    const input = { project, task_id: task.id, expected_version: task.version, status };
-    void change(JSON.stringify(input), "任务状态已保存", (request_id) => api.updateTask({ ...input, request_id }));
+    if (writesBlocked || !owner || !task.version || !sortable(task, owner, canEdit) || task.status === status) return;
+    void send({ kind: "update", input: {
+      project, task_id: task.id, expected_version: task.version, status, request_id: newRequestID("board"),
+    } });
   }
 
   function permitsDrop(event: DragEvent<HTMLElement>) {
@@ -114,6 +142,13 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
       </Stack>
       {selectedPlan?.goal && <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>{selectedPlan.goal}</Typography>}
       {feedback && <Alert severity={feedback.error ? "error" : "success"}>{feedback.text}</Alert>}
+      {pendingWrite?.status === "unconfirmed" && (
+        <Alert severity="warning" action={(
+          <Button color="inherit" size="small" disabled={!canEdit} onClick={() => void send(pendingWrite.command)}>重试原操作</Button>
+        )}>
+          上次任务操作待核对。{pendingWrite.detail}
+        </Alert>
+      )}
       <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))", lg: "repeat(5, minmax(0, 1fr))" } }}>
         {(Object.keys(labels) as HubStatus[]).map((status) => {
           const column = visible.filter((task) => task.status === status);
@@ -137,7 +172,7 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
             position += members.length;
             if (position >= pageEnd) break;
           }
-          const acceptsStatus = !busy && !!dragged && owner && (status === "todo" || status === "blocked") && dragged.status !== status;
+          const acceptsStatus = !writesBlocked && !!dragged && owner && (status === "todo" || status === "blocked") && dragged.status !== status;
           return (
             <Box component="section" aria-label={labels[status]} key={status}
               onDragOver={acceptsStatus ? permitsDrop : undefined}
@@ -157,12 +192,12 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
                       const canMove = sortable(task, owner, canEdit);
                       const before = neighbors.previous.get(task.id);
                       const after = neighbors.next.get(task.id);
-                      const acceptsOrder = !busy && !!dragged && canMove && dragged.id !== task.id && queueGroup(dragged) === queueGroup(task);
+                      const acceptsOrder = !writesBlocked && !!dragged && canMove && dragged.id !== task.id && queueGroup(dragged) === queueGroup(task);
                       const unmet = task.dependencies?.filter((dep) => !dep.satisfied).length ?? 0;
                       return (
                         <Card component="article" aria-label={title} variant="outlined" key={task.id}
-                          draggable={canMove && !busy}
-                          onDragStart={canMove ? (event) => {
+                          draggable={canMove && !writesBlocked}
+                          onDragStart={canMove && !writesBlocked ? (event) => {
                             event.dataTransfer.effectAllowed = "move";
                             event.dataTransfer.setData("text/plain", task.id);
                             setDragged(task);
@@ -190,9 +225,9 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
                           </CardActionArea>
                           {canMove && (
                             <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", px: 0.5, pb: 0.5 }}>
-                              {before && <Button size="small" aria-label={`将 ${title} 上移`} disabled={busy} onClick={() => move(task, before, "before")}>上移</Button>}
-                              {after && <Button size="small" aria-label={`将 ${title} 下移`} disabled={busy} onClick={() => move(task, after, "after")}>下移</Button>}
-                              {owner && <Button size="small" aria-label={`${status === "todo" ? "阻塞" : "恢复待办"} ${title}`} disabled={busy} onClick={() => changeStatus(task, status === "todo" ? "blocked" : "todo")}>{status === "todo" ? "阻塞" : "恢复待办"}</Button>}
+                              {before && <Button size="small" aria-label={`将 ${title} 上移`} disabled={writesBlocked} onClick={() => move(task, before, "before")}>上移</Button>}
+                              {after && <Button size="small" aria-label={`将 ${title} 下移`} disabled={writesBlocked} onClick={() => move(task, after, "after")}>下移</Button>}
+                              {owner && <Button size="small" aria-label={`${status === "todo" ? "阻塞" : "恢复待办"} ${title}`} disabled={writesBlocked} onClick={() => changeStatus(task, status === "todo" ? "blocked" : "todo")}>{status === "todo" ? "阻塞" : "恢复待办"}</Button>}
                             </Stack>
                           )}
                         </Card>

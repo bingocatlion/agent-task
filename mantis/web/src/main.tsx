@@ -31,7 +31,7 @@ import { TeamWorkspace } from "./TeamWorkspace";
 import { LocalConnectionSettings } from "./LocalConnectionSettings";
 import { LoadFeedback, MantisTheme, MantisHeader, useShell } from "./Shell";
 import { AgentPanel, presenceLabels } from "./AgentPanel";
-import { TaskBoard } from "./TaskBoard";
+import { TaskBoard, type PendingBoardWrite } from "./TaskBoard";
 import { ProjectAudit, ProjectEventLog } from "./ProjectEventLog";
 import { ReviewQueue } from "./ReviewQueue";
 import { TaskDependencyGraph } from "./TaskDependencyGraph";
@@ -650,6 +650,7 @@ function App() {
   const { t } = useShell();
   const [token, setToken] = useState("");
   const [api, setApi] = useState<HubApi | null>(null);
+  const [boardWrites, setBoardWrites] = useState<{ api: HubApi; projects: ReadonlyMap<string, PendingBoardWrite> }>();
   const [who, setWho] = useState<HubIdentity>();
   const [projects, setProjects] = useState<HubProject[]>([]);
   const [project, setProject] = useState("");
@@ -707,6 +708,7 @@ function App() {
           setProjects(visible);
           setProject(first);
           setSelected("");
+          setBoardWrites({ api: next, projects: new Map() });
           setApi(next);
           setToken("");
           return;
@@ -724,6 +726,7 @@ function App() {
       setProjects(visible);
       setProject(visible.find((item) => item.id === savedProject)?.id ?? visible[0]?.id ?? "");
       setSelected("");
+      setBoardWrites({ api: next, projects: new Map() });
       setApi(next);
       setToken("");
     } catch (err) {
@@ -735,6 +738,16 @@ function App() {
   useEffect(() => {
     if (desktop) void connect("");
   }, [connect]);
+
+  function rememberBoardWrite(next: PendingBoardWrite | undefined) {
+    setBoardWrites((current) => {
+      if (!current || current.api !== api) return current;
+      const projects = new Map(current.projects);
+      if (next) projects.set(project, next);
+      else projects.delete(project);
+      return { api: current.api, projects };
+    });
+  }
 
   async function createProject(event: FormEvent) {
     event.preventDefault();
@@ -786,6 +799,7 @@ function App() {
                 <Button
                   onClick={() => {
                     setApi(null);
+                    setBoardWrites(undefined);
                     setProject("");
                     setWho(undefined);
                     setError("");
@@ -935,6 +949,8 @@ function App() {
                       agents={view.agents}
                       owner={owner}
                       canEdit={canEdit}
+                      pendingWrite={boardWrites?.api === api ? boardWrites.projects.get(project) : undefined}
+                      onPendingWrite={rememberBoardWrite}
                       onSelect={setSelected}
                       refresh={refresh}
                     />

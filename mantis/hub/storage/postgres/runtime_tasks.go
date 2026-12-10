@@ -243,6 +243,10 @@ const runtimeDependencySource = ` FROM mantis.task_dependencies d
 	WHERE d.tenant_id=$1 AND d.project_id=$2 AND d.enabled`
 
 func (s *Schema) ListRuntimeTasks(ctx context.Context, key storage.ProjectKey, token, change string) ([]storage.RuntimeTask, error) {
+	if change == "" {
+		snapshot, err := s.SnapshotRuntimeProject(ctx, key, token)
+		return snapshot.Tasks, err
+	}
 	var out []storage.RuntimeTask
 	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
 		if _, err := readProjectSnapshotCursor(ctx, tx, key, token); err != nil {
@@ -250,7 +254,10 @@ func (s *Schema) ListRuntimeTasks(ctx context.Context, key storage.ProjectKey, t
 		}
 		var err error
 		out, err = listRuntimeTasks(ctx, tx, key, change)
-		return err
+		if err != nil {
+			return err
+		}
+		return loadRuntimeProjectDependencies(ctx, tx, key, out)
 	})
 	return out, err
 }

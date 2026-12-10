@@ -391,7 +391,28 @@ func TestDispatchCommandPollsTheLinkedRunWithoutStartingItAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := httptest.NewServer(handler)
+	var submissions atomic.Int32
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply := httptest.NewRecorder()
+		handler.ServeHTTP(reply, r)
+		if r.URL.Path == hub.APIPrefix+"/dispatches/submit" && reply.Code == http.StatusOK {
+			switch submissions.Add(1) {
+			case 1:
+				http.Error(w, "response lost after the Hub committed", http.StatusBadGateway)
+				return
+			case 3:
+				_, err := w.Write([]byte(`{"status":"succeeded","run_id":"unrelated-execution"}`))
+				if err != nil {
+					t.Error(err)
+				}
+				return
+			}
+		}
+		w.WriteHeader(reply.Code)
+		if _, err := w.Write(reply.Body.Bytes()); err != nil {
+			t.Error(err)
+		}
+	}))
 	t.Cleanup(h.Close)
 	// Managed Hub servers do not accept caller-provided terminal verdicts.
 	forged := httptest.NewRequest("POST", hub.APIPrefix+"/dispatches/update", bytes.NewBufferString(
@@ -421,6 +442,9 @@ func TestDispatchCommandPollsTheLinkedRunWithoutStartingItAgain(t *testing.T) {
 	defer func() { _ = held.Rollback() }()
 	if err := run(ctx, args); err != nil {
 		t.Fatalf("completed dispatch retry during a peer write: %v", err)
+	}
+	if submissions.Load() != 4 {
+		t.Fatalf("wanted one reconciliation for each bad Hub response, got %d successful submissions", submissions.Load())
 	}
 	if started.Load() != 1 || polled.Load() != 1 {
 		t.Fatalf("issued %d launches and %d status reads", started.Load(), polled.Load())

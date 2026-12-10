@@ -70,6 +70,13 @@ type RunnerDispatchRef struct {
 	RequestID string
 }
 
+// MatchesInput binds a dispatch reply to its original immutable execution input.
+func (ref RunnerDispatchRef) MatchesInput(d Dispatch) bool {
+	prefix := RunnerDispatchInput(ref, d.TaskID, d.Attempt, "")
+	digest := sha256.Sum256([]byte(d.Input))
+	return strings.HasPrefix(d.Input, prefix) && d.InputDigest == hex.EncodeToString(digest[:])
+}
+
 type RunnerDispatchReservation struct {
 	TaskClaimCommand
 	BaseURL, PlatformProject, WorkflowID, BindingID string

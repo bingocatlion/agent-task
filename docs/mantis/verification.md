@@ -471,6 +471,8 @@ Owner 使用 `memory_file_pin` 或 `POST /api/hub/v1/memory/files/pin` 时可以
 
 Owner 可通过 REST 的 `POST /api/hub/v1/openspec/import/preview` 或 MCP 的 `preview_openspec` 提交小于等于 2 MiB 的 OpenSpec 文件清单，并附上可重用的 `request_id`。CLI 使用 `mantis-hub import -bundle -import-request-id <id>` 为多次调用保留该键。原请求重放返回首次预览及当时的计划版本。需要基于最新计划生成新预览时使用新请求 ID。应用原预览仍校验原摘要和预期版本。 [直接预览回执验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#openspec-直接预览回执)
 
+2026-12-10 完成 OpenSpec 2.2。验收记录按领域覆盖 32 个持久回执与副作用场景，并补齐手动派发 CLI 在提交后丢失应答时的原请求恢复。 [2.2 写入回执验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#22-写入回执验收)
+
 ### Runner 事务出站与恢复
 
 2026-12-01（北京时间）。Hub/SQLite 在本机独立进程运行，执行平台通过真实原生终端 Runner 运行。Hub 构建 SHA-256 为 `3ee17cc9537746a42839a19bc7527caeb2988adea01bb65e929589b2d58a45dd`。SQLite 3.51.2 账本校验 SQL 22，迁移 SHA-256 为 `c927bb637d8bfa4462105c8d03ef98f8021baeac527900a67133965b930427e8`。
@@ -1406,6 +1408,8 @@ SQLite 与 PostgreSQL TLS 的 Hub 进程各提交一次任务送审。平台端�
 复验入口为 `bash e2e/mantis/postgres-schema.sh --notification-relay`。中继校验投递 ID 和事件类型，两项均匹配后才推进水位。响应正文截断、连接中断或平台返回 `COMMIT_UNKNOWN` 时，检查原回执。旧平台的提交响应缺少事件类型时，经当前绑定的只读接口补查。重复游标和错误的页末游标在发送前拒绝。GitHub Actions 的 `Mantis Hub notification relay` 作业覆盖真库联调。
 
 2026-12-10，SQLite Hub 的真实 Runner 送审事件经通知中继送达真实企业钉钉私聊。平台记录渠道回执，接收人确认收到。独立审核只回写获批项，重放取回原投递。 [真实企业钉钉送审与签收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#真实企业钉钉送审与签收)
+
+OpenSpec 2.3 已通过事务边界和端到端复验。SQLite 与 PostgreSQL TLS 在 Hub 已提交派发后注入 HTTP 502，各取回原 Runner 运行，完成送审、通知及清单回写。 [2.3 事务、回写与通知验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#23-事务回写与通知验收)
 
 [OpenSpec 通知验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#hub-通知事件游标与投递回执)
 

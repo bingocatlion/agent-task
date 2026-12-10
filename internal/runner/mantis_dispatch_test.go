@@ -710,7 +710,35 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		}
 		receipt.Status, receipt.RunID = view.Dispatch.Status, view.Dispatch.RunID
 	} else if wantRun == "succeeded" {
-		first := runHub(agent.Token, args...)
+		firstArgs := args
+		var failedReply atomic.Bool
+		if notify {
+			target, err := url.Parse(hubURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			proxy := httputil.NewSingleHostReverseProxy(target)
+			proxy.ModifyResponse = func(response *http.Response) error {
+				if response.StatusCode == http.StatusOK && failedReply.CompareAndSwap(false, true) {
+					return errors.New("discard the first committed Hub dispatch response")
+				}
+				return nil
+			}
+			proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+			}
+			gateway := httptest.NewServer(proxy)
+			t.Cleanup(gateway.Close)
+			firstArgs = append([]string(nil), args...)
+			firstArgs[2] = gateway.URL
+		}
+		first := runHub(agent.Token, firstArgs...)
+		if notify {
+			if !failedReply.Load() {
+				t.Fatal("the first Hub acknowledgment was not discarded")
+			}
+			t.Log("the CLI recovered the original dispatch after its committed response was replaced by HTTP 502")
+		}
 		if err := json.Unmarshal(first, &receipt); err != nil {
 			t.Fatalf("unexpected receipt: %s, %v", first, err)
 		}

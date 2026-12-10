@@ -63,12 +63,7 @@ func (in RunnerControlCommand) ValidateCancellationReceiptID() error {
 // MatchesReply checks that a successful HTTP reply belongs to this dispatch
 // and acknowledges the requested control action.
 func (in RunnerControlCommand) MatchesReply(d Dispatch) bool {
-	if !validRunnerControlReply(in.Project, in.Action, d) {
-		return false
-	}
-	prefix := RunnerDispatchInput(in.Ref(""), d.TaskID, d.Attempt, "")
-	digest := sha256.Sum256([]byte(d.Input))
-	return strings.HasPrefix(d.Input, prefix) && d.InputDigest == hex.EncodeToString(digest[:])
+	return validRunnerControlReply(in.Project, in.Action, d) && in.Ref("").MatchesInput(d)
 }
 
 func (in RunnerControlCommand) key() CommandKey {

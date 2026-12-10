@@ -61,11 +61,29 @@ func dispatchCommand(ctx context.Context, args []string) error {
 
 // executeDispatch asks the Hub to advance one authenticated server-side dispatch at a time.
 func executeDispatch(ctx context.Context, client apiClient, in hub.DispatchInput, poll time.Duration) (hub.Dispatch, error) {
+	ref := storage.RunnerDispatchRef{ProjectKey: storage.ProjectKey{Project: in.Project}, RequestID: in.RequestID}
 	for {
-		var current hub.Dispatch
-		if err := client.call(ctx, "POST", "/dispatches/submit", in, &current); err != nil {
-			return current, err
+		receipt := checkedReceipt[hub.Dispatch]{matches: func(got hub.Dispatch) bool {
+			if got.Target == nil || got.Target.Project != in.Project || got.Target.BaseURL != in.BaseURL ||
+				got.Target.WorkflowID != in.WorkflowID || got.Target.PlatformProject != in.PlatformProject ||
+				!got.KeyedCreation() || !storage.ValidRuntimeIdentifier(got.TaskID) || got.Attempt <= 0 || !ref.MatchesInput(got) {
+				return false
+			}
+			switch got.Status {
+			case "submitting", "unresolved":
+				return got.RunID == ""
+			case "running", "succeeded", "failed":
+				return storage.ValidRuntimeIdentifier(got.RunID)
+			case "cancelled":
+				return got.RunID == "" || storage.ValidRuntimeIdentifier(got.RunID)
+			default:
+				return false
+			}
+		}}
+		if err := client.postWithReceipt(ctx, "/dispatches/submit", in, &receipt); err != nil {
+			return hub.Dispatch{}, fmt.Errorf("dispatch (-request-id %q): %w", in.RequestID, err)
 		}
+		current := receipt.value
 		pending := current.Status == "running" || current.Status == "submitting" || current.Reconciling
 		if !pending || current.CancelRequested {
 			return current, nil

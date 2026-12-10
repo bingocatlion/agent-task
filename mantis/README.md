@@ -473,6 +473,8 @@ Owner 可从 Agent 页立即轮换、设置宽限窗口、续期或撤销。默�
 
 CLI 为创建项目、管理 Agent、签发邀请码、审批注册和变更项目授权等 Owner 写入生成请求 ID。提交结果不明时，CLI 按原输入重试。跨进程重试可沿用错误提示中对应的请求 ID 参数。公开入驻、申请及领证使用原客户端证明和调用方提供的 `-registration-request-id` 恢复回执。
 
+签发、注册、审批、轮换和续期命令会核对成功响应的必要字段及可确认的身份坐标。回执缺字段或与原请求不符时，CLI 仅对带请求 ID 的写入重试一次。旧式公开入驻若省略请求 ID，无法确认的结果会报告错误。 [CLI 回执复验](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#身份与凭证-cli-不完整回执复验)
+
 ```sh
 mantis-hub rotate -id AGENT_ID
 mantis-hub rotate -id AGENT_ID -grace-seconds 600 -lifetime-seconds 2592000 -credential-request-id ROTATION_REQUEST_ID

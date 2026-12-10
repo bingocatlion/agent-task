@@ -11505,6 +11505,14 @@ Ubuntu ECS 上分别使用 SQLite 和 PostgreSQL 16.16 TLS 1.3，通过真实 Hu
 
 ECS 联调日志 SHA-256 为 `c64a461fba7d15b828c7b74b01b882dd9f148fd7e6c86672a79ab3c6594bbfe5`，脱敏摘要为 `2036df9dcf585f37408e661337bd1632bb6934f325352641b1fcf343fdd31a2c`。通知闭环继续按 OpenSpec 2.3 跟踪。
 
+### 身份与凭证 CLI 不完整回执复验
+
+2026-12-10（北京时间）。旧 CLI 在 Hub 已保存注册码、HTTP 200 缺少 `code` 时误报成功。新版在返回给调用方前检查签发、注册申请、审批、领证、轮换和续期回执。身份已知的入口核对 Agent 或申请 ID，独立凭证另核对绑定项目、标签及通道。恢复请求沿用原方法、路径、请求 ID 和参数，输出原服务端 JSON。
+
+ECS SQLite 双连接的竞态用例覆盖应答断开、缺字段或错坐标的成功响应，以及一项拒绝审批的回执。无请求 ID 的旧式公开入驻在收到异常回执后报告错误，未再次调用。PostgreSQL 16.16 TLS 1.3 双 Hub 复验 11 次原请求对账，四枚恢复的凭证经第二个 Hub 实际鉴权成功。邀请、Agent 创建、轮换、独立签发和续期事件均无重复。
+
+SQLite 复现入口为 `go test -race ./cmd/mantis-hub -run '^TestAuthorityCLI_ReplaysCommittedWritesAfterLostReplies$'`，从 `mantis/` 运行。旧版复现、SQLite 竞态、PostgreSQL TLS 及脱敏摘要的 SHA-256 依次为 `68e9ca884960fc43468140bdd61489051f7feaf0035f7030ec9929bdfb8043d3`、`769e80c7a3065987ae7c9a5469cf04d562adc2f0c6141ace75f4d9cb5600f622`、`0b6d969fa6f2294bbddc5f5dce6633db1c9b864579d6c91140eb6c470bc6aada` 和 `e1010f32d7e0ecf97d4c16acdd68de2d9bfa38b2ce4ee285466d73c1b008063a`。
+
 ### 数据库容量报告构建校验
 
 2026-12-10（北京时间）。旧验证器接受摘要格式正确、实际属于另一 Hub 构建的报告。现在存储合同及 PostgreSQL 和 MongoDB 容量验证器可通过 `MANTIS_EXPECTED_BINARY_SHA256` 核对独立取得的二进制摘要。PostgreSQL 容量夹具在压测前计算实际执行文件的摘要，并在校验报告时核对。报告的拓扑、写入计数和延迟门槛继续独立验证。

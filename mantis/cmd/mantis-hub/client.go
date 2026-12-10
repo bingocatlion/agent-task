@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"mantis.local/mantis/hub"
+	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/openspecfile"
 )
 
@@ -200,13 +201,23 @@ func command(ctx context.Context, name string, args []string) error {
 		return err
 	}
 	var result any
-	callKeyed := func(method, path string, input any, requestFlag, requestID string) error {
+	callReceipt := func(method, path string, input any, requestFlag, requestID string, output any) error {
 		if requestID == "" {
-			return c.call(ctx, method, path, input, &result)
+			return c.call(ctx, method, path, input, output)
 		}
-		if err := c.callWithReceipt(ctx, method, path, input, &result); err != nil {
+		if err := c.callWithReceipt(ctx, method, path, input, output); err != nil {
 			return fmt.Errorf("%s (-%s %q): %w", name, requestFlag, requestID, err)
 		}
+		return nil
+	}
+	callKeyed := func(method, path string, input any, requestFlag, requestID string) error {
+		return callReceipt(method, path, input, requestFlag, requestID, &result)
+	}
+	callAuthority := func(path string, input any, requestFlag, requestID string, receipt *checkedReceipt[json.RawMessage]) error {
+		if err := callReceipt(http.MethodPost, path, input, requestFlag, requestID, receipt); err != nil {
+			return err
+		}
+		result = receipt.value
 		return nil
 	}
 	p := url.PathEscape(*project)
@@ -217,16 +228,23 @@ func command(ctx context.Context, name string, args []string) error {
 			hub.Project{ID: *project, UnblockOn: *unblock, RequestID: requestID}, "project-request-id", requestID)
 	case "agent":
 		requestID := cliRequestID(*agentRequest, name)
-		err = callKeyed(http.MethodPost, "/agents",
-			hub.AgentInput{Project: *project, Name: *agentName, Scope: *scope, RequestID: requestID}, "agent-request-id", requestID)
+		expectedScope := *scope
+		if expectedScope == "" {
+			expectedScope = "write"
+		}
+		err = callAuthority("/agents", hub.AgentInput{Project: *project, Name: *agentName, Scope: *scope, RequestID: requestID},
+			"agent-request-id", requestID, issuedAgentAcknowledgment("", *project, *agentName, expectedScope))
 	case "enrollment":
 		path := "/agents/enrollment"
 		if *requireApproval {
 			path += "/approval"
 		}
 		requestID := cliRequestID(*registrationRequest, name)
-		err = callKeyed(http.MethodPost, path, hub.AgentInput{Project: *project, Scope: *scope, RequestID: requestID},
-			"registration-request-id", requestID)
+		receipt := authorityAcknowledgment(func(got hub.EnrollCode) bool {
+			return hubSecretHasFormat(got.Code, "enroll_") && !got.Expires.IsZero()
+		})
+		err = callAuthority(path, hub.AgentInput{Project: *project, Scope: *scope, RequestID: requestID},
+			"registration-request-id", requestID, receipt)
 	case "enroll":
 		if *code == "" {
 			*code = os.Getenv("MANTIS_ENROLL_CODE")
@@ -236,39 +254,48 @@ func command(ctx context.Context, name string, args []string) error {
 			input.Proof = os.Getenv("MANTIS_REGISTRATION_PROOF")
 		}
 		c.token = ""
-		err = callKeyed(http.MethodPost, "/agents/enroll", input, "registration-request-id", input.RequestID)
+		err = callAuthority("/agents/enroll", input, "registration-request-id", input.RequestID,
+			issuedAgentAcknowledgment("", "", input.Name, ""))
 	case "register":
 		if *code == "" {
 			*code = os.Getenv("MANTIS_ENROLL_CODE")
 		}
 		c.token = ""
-		err = callKeyed(http.MethodPost, "/agents/registrations", hub.BeginRegistrationInput{
+		receipt := authorityAcknowledgment(func(got hub.RegistrationReference) bool { return storage.ValidRuntimeIdentifier(got.ID) })
+		err = callAuthority("/agents/registrations", hub.BeginRegistrationInput{
 			EnrollInput: hub.EnrollInput{Code: *code, Name: *agentName}, Proof: os.Getenv("MANTIS_REGISTRATION_PROOF"), RequestID: *registrationRequest,
-		}, "registration-request-id", *registrationRequest)
+		}, "registration-request-id", *registrationRequest, receipt)
 	case "registration-claim":
 		c.token = ""
-		err = callKeyed(http.MethodPost, "/agents/registrations/claim", hub.ClaimRegistrationInput{
+		err = callAuthority("/agents/registrations/claim", hub.ClaimRegistrationInput{
 			RegistrationReference: hub.RegistrationReference{ID: *id}, Proof: os.Getenv("MANTIS_REGISTRATION_PROOF"), RequestID: *registrationRequest,
-		}, "registration-request-id", *registrationRequest)
+		}, "registration-request-id", *registrationRequest, issuedAgentAcknowledgment(*id, "", "", ""))
 	case "registrations":
 		err = c.call(ctx, http.MethodGet, "/projects/"+p+"/registrations", nil, &result)
 	case "registration-decide":
 		requestID := cliRequestID(*registrationRequest, name)
-		err = callKeyed(http.MethodPost, "/projects/"+p+"/registrations/"+url.PathEscape(*id)+"/decision",
-			hub.RegistrationDecision{Decision: *verdict, RequestID: requestID}, "registration-request-id", requestID)
+		expectedState := map[string]string{"approve": "approved", "reject": "rejected"}[*verdict]
+		receipt := authorityAcknowledgment(func(got hub.AgentRegistration) bool {
+			return expectedState != "" && got.ID == *id && got.Project == *project && got.State == expectedState && !got.Expires.IsZero()
+		})
+		err = callAuthority("/projects/"+p+"/registrations/"+url.PathEscape(*id)+"/decision",
+			hub.RegistrationDecision{Decision: *verdict, RequestID: requestID}, "registration-request-id", requestID, receipt)
 	case "rotate":
 		path := "/agents/" + url.PathEscape(*id)
 		requestID := cliRequestID(*credentialRequest, name)
 		if *graceSeconds == 0 && *lifetimeSeconds == 0 && *credentialRequest == "" {
-			err = callKeyed(http.MethodPost, path+"/rotate?request_id="+url.QueryEscape(requestID), nil, "credential-request-id", requestID)
+			err = callAuthority(path+"/rotate?request_id="+url.QueryEscape(requestID), nil, "credential-request-id", requestID,
+				issuedAgentAcknowledgment(*id, "", "", ""))
 			break
 		}
-		err = callKeyed(http.MethodPost, path+"/credentials/rotate",
-			hub.RotateCredentialInput{GraceSeconds: *graceSeconds, LifetimeSeconds: *lifetimeSeconds, RequestID: requestID}, "credential-request-id", requestID)
+		err = callAuthority(path+"/credentials/rotate",
+			hub.RotateCredentialInput{GraceSeconds: *graceSeconds, LifetimeSeconds: *lifetimeSeconds, RequestID: requestID},
+			"credential-request-id", requestID, primaryCredentialAcknowledgment(*id, true))
 	case "credential-renew":
 		requestID := cliRequestID(*credentialRequest, name)
-		err = callKeyed(http.MethodPost, "/agents/"+url.PathEscape(*id)+"/credentials/renew",
-			hub.RenewCredentialInput{LifetimeSeconds: *lifetimeSeconds, RequestID: requestID}, "credential-request-id", requestID)
+		err = callAuthority("/agents/"+url.PathEscape(*id)+"/credentials/renew",
+			hub.RenewCredentialInput{LifetimeSeconds: *lifetimeSeconds, RequestID: requestID}, "credential-request-id", requestID,
+			primaryCredentialAcknowledgment(*id, false))
 	case "credential-issue":
 		input := hub.IssueCredentialInput{Label: *credentialLabel, Channel: *credentialChannel, Project: *credentialProject,
 			LifetimeSeconds: *lifetimeSeconds, RequestID: cliRequestID(*credentialRequest, name)}
@@ -283,7 +310,8 @@ func command(ctx context.Context, name string, args []string) error {
 				return errors.New("permissions file must contain one non-empty JSON permission array")
 			}
 		}
-		err = callKeyed(http.MethodPost, "/agents/"+url.PathEscape(*id)+"/credentials", input, "credential-request-id", input.RequestID)
+		err = callAuthority("/agents/"+url.PathEscape(*id)+"/credentials", input, "credential-request-id", input.RequestID,
+			independentCredentialAcknowledgment(*id, input))
 	case "credential-list":
 		path := "/agents/" + url.PathEscape(*id) + "/credentials"
 		if *beforeGeneration != 0 {

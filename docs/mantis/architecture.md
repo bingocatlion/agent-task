@@ -195,13 +195,15 @@ Hub 按任务命令、身份、文档和项目事件划分存储边界。任务�
 
 | 后端 | 使用范围 | 真库证据与发布条件 |
 |---|---|---|
-| SQLite | Hub 桌面和单实例默认 | 已通过双机 Agent 接力、审核和回写，以及备份恢复。macOS arm64 Tauri 已验收 SQL 009 到 060 自动升级、Keychain 迁移、重启审计及原生 WebView。 [桌面安装与迁移](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sql-060-macos-安装与-postgresql-验收夹具复验) |
+| SQLite | Hub 桌面和单实例默认 | 已通过双机 Agent 接力、审核和回写，以及备份恢复。当前 macOS arm64 自签名安装包已验收 SQL 009 到 060 自动升级、Keychain 迁移、重启审计及原生 WebView。 [桌面安装与迁移](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#当前-macos-自签名安装包) |
 | PostgreSQL | Hub 团队双实例，私网连接 PostgreSQL 16.16 | SQL 059 通过 ECS 双机与三机容量。三机中数据库与两个 Hub 各占一台，私网 TLS。每 Hub 4 条连接，两轮各 1,280 笔，较慢 Hub 的服务端写入 p95 为 47.5 和 47.1 ms。两端看板首屏均低于 135 ms。安装包已通过 SQL 058→059、分权备份和隔离恢复。 [安装包](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-独立安装包与网桥容量复验) · [三机容量](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-ecs-三机容量验收) · [共享图谱](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-双-hub-共享图谱与恢复) |
 | MongoDB | Hub 团队副本集，三个独立私网数据库成员 | MongoDB 8.0.32、BSON 030 通过节点 X.509、Hub SCRAM、切主与多数派恢复。20 个 Agent 完成 1,280 笔写入，两个 Hub 的服务端 p95 为 90.0 和 86.4 ms。PostgreSQL SQL 059 往返通过冻结、唯一接写、隔离恢复和原回执重放。 [三机故障、容量和迁移](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#mongodb-ecs-三机验收) |
 | ScyllaDB | Hub 团队 TLS/RF3，三个独立私网成员 | ScyllaDB 2025.1.17、CQL 004，三机架，每成员 2 分片、4096 MiB。保留每租户 256 桶。双 Hub 两轮热点建单的较慢 Hub 服务端 p95 为 72.52 和 81.07 ms。选定的三机布局通过实际停节点、恢复多数派、原回执重放及 62 项原生合同。 [三机容量与故障](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#scylladb-ecs-三机验收) · [验收入口](../../mantis/deploy/scylladb/README.md#三台数据库主机的容量验收) |
 | MySQL | Mantis 执行平台标准数据库 | 沿用执行平台独立的部署和迁移流程。 |
 
 Windows Server 2025 x64 的 Tauri NSIS 安装包已复验 SQLite 首启到 060、SQL 009 到 060 自动升级、重启及损坏账本拒绝。安装后的原生 WebView 登录随包 Hub 并读回迁移项目。报告已按源码提交与工作流运行复核。 [Windows 安装回执](https://github.com/bingocatlion/agent-task/actions/runs/48467626683) · [同版本存储核验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#windows-安装回执独立校验与同版本存储证据)
+
+本地自签名安装包、Windows 安装、三台 ECS 真库、客户端和 Runner 证据已统一签收。 [8.6 发布验收](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#86-发布验收证据汇总)
 
 SQLite 独立 Hub 压缩包已验证 Linux arm64、Linux amd64 和 macOS arm64 的首次启动、SQL 009 到 060 自动升级、重启及损坏账本拒绝。Linux amd64 采用仿真环境，桌面安装从 Tauri 安装包单独验收。 [SQL 060 跨平台安装复验](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#sql-060-macos-安装与-postgresql-验收夹具复验)
 

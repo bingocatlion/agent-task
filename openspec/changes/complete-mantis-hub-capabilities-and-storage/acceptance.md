@@ -11748,3 +11748,27 @@ Hub SHA-256 为 `bd9adeddf8f24ee657a584b17e59833990634321ac2ffb3d5bda7136e7a129a
 同配置的原生 CQL 复验完成 62 项，0 失败、0 跳过。单进程双会话的原生热点样本全部确认和持久化 80 笔，p95 为 47.61 ms，记录 8 次提交头 CAS、零冲突和 888 次树节点插入尝试。回收预览识别 513 个可达节点与 903 个候选，截止水位为 `2026-12-10T08:34:39.695Z`。独立事件分块回收在水位 `2026-12-10T08:38:58.224Z` 保留 57 个可达节点，回收 42 个，待回收为零。万任务浏览器功能和首屏门槛已有 [独立 Chromium 记录](#scylladb-看板节点并行校验)。
 
 容量报告 A、B 和故障报告的 SHA-256 分别为 `01e60b0f9889f8ddae4b3131b2479a6516db15a0720987474e3732b8ea202388`、`df5642905db284d8ba5554ca629360d9fa55dfcd44925f7081be29a699d4ed82` 和 `df61b3bed9a35d42f8bc0f79a778062d14be7eff360c8b338945df8f10be752d`。原生测试日志为 `52b0fe709f4bd0e8c50e44fae6238aaf7c1792a8c746ad205e0b7416aca22909`。
+
+## 8.6 发布验收证据汇总
+
+2026-12-10（北京时间）。候选源码 `ab59eb09416d01b8a430f3ec0933d80a82a7af42`。四个数据库后端的运行时源码与已验收的 `96c78984` 相同。候选更新了实际三机的测试入口、报告校验器和支持清单。
+
+| 验收范围 | 证据 |
+| --- | --- |
+| 真实 MCP 客户端 | 候选二进制在 Codex 0.170.0、Claude Code 2.1.308、Cursor 2026.12.04 各运行 HTTP 和 stdio，六组通过。复验项目隔离、只读权限和工具发现。Cursor 两组都通过真实对话工具调用。当前报告 SHA-256 为 `9d30e85a1d60fa96718b1e3c617116979c1580b9e43445a98f15352a6b1b43e0`。 [三种客户端签收](#三种-mcp-客户端验收签收) |
+| 同构建双机与租约 | 两台独立 Apple Silicon Mac 使用当前候选构建。两个 stdio Agent 并行领取不同任务。第一台断开后，第二台在 20.229 秒接手。旧租约返回 409 `LEASE_LOST`。Owner 审核通过修订 2，`tasks.md` 仅勾选 1.1。二进制 SHA-256 为 `80ffdc00e3e2d3b8fdbeac4c061a70bf2a9780112c8d173c9ce0e856b1dc48a5`，双机报告为 `cd265f78d4b1d54acb3ffe7b58bb0d2bdafa3c066c7bf2f017cc14b1d89740ac`。1:120 租约复验在 15.142 秒回收，60.115 秒内自动续租 12 次。缩时日志 SHA-256 为 `8a03e771cfa67ef0398dcc3811ae7e6598db46edf4b2930a1a5f28f8ede0069c`。 |
+| 执行链路 | 真实 Runner 完成原派发、单次执行、送审、独立审核和清单回写。已验证企业钉钉的真实签收与原渠道回执。 [真实 Runner 复验](#真实-runner-送审通知和清单回写复验) · [企业钉钉签收](#真实企业钉钉送审与签收) · [事务验收](#23-事务回写与通知验收) |
+| 四库 | SQLite 060、PostgreSQL 059、MongoDB BSON 030、ScyllaDB CQL 004。按候选支持拓扑核对合同、容量、迁移和恢复。候选的托管运行 `48507041012` 四库六份报告已按提交与运行号复核，共 42 项通过，0 失败、0 跳过。 [托管记录](https://github.com/bingocatlion/agent-task/actions/runs/48507041012) · [PostgreSQL 三机](#postgresql-ecs-三机容量验收) · [MongoDB 三机](#mongodb-ecs-三机验收) · [ScyllaDB 三机](#scylladb-ecs-三机验收) |
+| 安装与迁移 | 独立 Linux Hub 已验收 SQLite 009→060、PostgreSQL 058→059、分权备份及恢复。候选的 Windows NSIS 安装回执按提交与运行号校验。候选的 macOS 自签名 DMG 经只读挂载及复制后实际运行，完成首次启动、迁移和 WebView 验收。 [Linux 安装](#postgresql-独立安装包与网桥容量复验) · [Windows 安装](https://github.com/bingocatlion/agent-task/actions/runs/48507041004) · [当前 macOS 自签名安装包](#当前-macos-自签名安装包) |
+
+数据库支持清单已更新。三台 ECS 的容量和故障报告已保存。候选的 Runner 送审通知与清单回写步骤在托管平台通过，并从发布回归链接复核。 [候选真实 Runner 作业](https://github.com/bingocatlion/agent-task/actions/runs/48507041012/job/149015458257)
+
+候选的 `platform` 23 个作业全部通过，`validate`、`e2e` 和 `Mantis Windows installation` 也完成。同一报告目录中的证据核对了提交、运行号、数据库实际版本、拓扑及安装回执。按本地自签名交付范围签收 8.6。 [平台](https://github.com/bingocatlion/agent-task/actions/runs/48507041012) · [端到端](https://github.com/bingocatlion/agent-task/actions/runs/48507041045) · [严格校验](https://github.com/bingocatlion/agent-task/actions/runs/48507041202)
+
+### 当前 macOS 自签名安装包
+
+使用候选 `ab59eb09` 和 `make mantis-package-desktop MANTIS_TAURI_FLAGS='--bundles app'` 构建 arm64 Tauri Release。按本次交付约定，应用和 Hub sidecar 使用本机 ad hoc 签名，用只读 DMG 提供本地安装。公开分发所需的 Developer ID 签名和 Apple 公证留在公开发行流程。
+
+`desktop-package.py` 从只读映像复制应用至隔离目录，卸载映像后实际启动。空库首启至 SQL 060，旧库从 SQL 009 升至 060，保留原九条账本。凭证迁入 Keychain，重启保留账本和原数据，原生 WebView 选中迁移项目。篡改账本后，随包工具拒绝继续。
+
+DMG SHA-256 为 `8cfa99bf2f112f93e1a5db5dec76a1494d90da455427db5c97cf0a977f0f6478`，内含 Hub SHA-256 为 `79a1a548924d67458cff244e217eefdd7c531a8b29632a5c321d28b783aeadc5`。已复核 DMG 校验和及应用签名完整性。

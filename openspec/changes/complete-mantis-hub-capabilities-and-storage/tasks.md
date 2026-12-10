@@ -1140,7 +1140,8 @@
   - PostgreSQL SQL 024 隔离恢复保留文件固定标记，恢复库解锁后可独立清理。见 [文件保留验收](acceptance.md#postgresql-sql-024-工作区文件版本保留)。
   - SQL 025 原生隔离恢复保留持久记忆投影，并通过授权查询回读原正文。见 [索引恢复验收](acceptance.md#postgresql-sql-025-持久记忆检索与重建)。
   - SQLite → PostgreSQL 暂存的记忆版本、权限、删除和检索均已在真实数据库对照。注入检索写入失败后，记忆与暂存回执整体回滚。正式接写和反向恢复仍待验收。见 [记忆跨库验收](acceptance.md#跨库记忆版本与文件冲突)。
-- [ ] 8.6 汇总真实客户端、双机、Runner、数据库、安装包的证据，更新 OpenSpec、HTML 验收页和数据库支持清单。SQLite 与 PostgreSQL 优先完成核心闭环，再执行 MongoDB 与 ScyllaDB 的最终真库验收。逐个引擎确认门禁再发布。
+- [x] 8.6 汇总真实客户端、双机、Runner、数据库、安装包的证据，更新 OpenSpec、HTML 验收页和数据库支持清单。SQLite 与 PostgreSQL 优先完成核心闭环，再执行 MongoDB 与 ScyllaDB 的最终真库验收。逐个引擎确认门禁再发布。
+  - 四库门禁和三机真库证据已汇总。当前候选的双 Mac stdio 并发领单、接力、旧租约拒绝及审核回写已复验。按交付约定，macOS 使用本机自签名安装包。公开分发需要 Developer ID 签名和 Apple 公证。见 [8.6 发布验收证据汇总](acceptance.md#86-发布验收证据汇总)。
   - 存储合同和容量报告可由独立提供的 Hub 二进制摘要约束。PostgreSQL 网桥新报告以及已有 MongoDB、ScyllaDB 真库报告均复验匹配构建通过、不同构建拒绝。开发文档对齐 SQLite SQL 060 和 PostgreSQL 当前验收范围。见 [数据库容量报告构建校验](acceptance.md#数据库容量报告构建校验)。
   - 第二台 Mac 更新地址后，复用已授权 SSH 控制连接。SQLite SQL 060 的双机 stdio 验收确认并发领单、20.085 秒掉线接力、旧租约拒绝和审批后精确回写。1:120 缩时复验确认 15.148 秒回收和 12 次自动续租。见 [新地址双机接力和默认租约复验](acceptance.md#新地址双机接力和默认租约复验)。
   - Windows 托管作业已在实际 NSIS 安装后执行回执验证，并核对原安装包字节。下载的回执通过提交、运行 ID 和 SQL 009→060 复核。见 [Windows 托管安装回执自动校验](acceptance.md#windows-托管安装回执自动校验)。

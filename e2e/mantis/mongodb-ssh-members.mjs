@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { isIPv4 } from 'node:net'
 import { join, posix, resolve } from 'node:path'
 
 function shellQuote(value) {
@@ -91,10 +92,22 @@ export function sshFixtureOptions(targets, env) {
     assert.ok(!binaries.has(key), 'Platform binary mappings must be unique')
     binaries.set(key, path)
   }
-  return { controlSockets, binaries, remoteBinaries }
+  const privateHosts = env.MANTIS_MONGO_PRIVATE_HOSTS?.split(',') ?? []
+  if (privateHosts.length) {
+    assert.equal(targets.length, 2, 'Private placement requires two distinct SSH peers')
+    assert.ok(privateHosts.length === 3 && new Set(privateHosts).size === 3 && privateHosts.every(host => {
+      if (!isIPv4(host)) return false
+      const [first, second] = host.split('.').map(Number)
+      return first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168)
+    }), 'Supply three distinct private IPv4 addresses in host order')
+  }
+  const privatePort = env.MANTIS_MONGO_PRIVATE_PORT
+  assert.ok(Boolean(privatePort) === Boolean(privateHosts.length) && (!privatePort || (/^\d+$/.test(privatePort) &&
+    Number(privatePort) >= 1024 && Number(privatePort) <= 65535)), 'Private placement requires an isolated TCP port')
+  return { controlSockets, binaries, remoteBinaries, privateHosts, privatePort: privatePort ? Number(privatePort) : undefined }
 }
 
-export function createSSHMembers(targets, {controlSockets, binaries, remoteBinaries = new Map()}) {
+export function createSSHMembers(targets, {controlSockets, binaries, remoteBinaries = new Map(), privateHosts = []}) {
   assert.ok(targets.length === 1 || targets.length === 2, 'Provide one or two SSH targets')
   assert.equal(new Set(targets).size, targets.length, 'SSH targets must be distinct')
   for (const target of targets) {
@@ -115,6 +128,11 @@ export function createSSHMembers(targets, {controlSockets, binaries, remoteBinar
     label: hosts[index + 1], target,
     socket: controlSockets.get(target) ?? join(sockets, String(index)),
   }))
+  const interfaceAddresses = 'ip -o -4 addr show scope global'
+  const verifyAddress = (network, expected, platform) => {
+    assert.ok(platform.startsWith('Linux ') && network.trim().split('\n').some(line => line.trim().split(/\s+/)[3]?.split('/')[0] === expected),
+      'The expected private IPv4 address is missing from the MongoDB host')
+  }
   const platforms = new Map()
   let version
   const forwards = []
@@ -138,7 +156,7 @@ export function createSSHMembers(targets, {controlSockets, binaries, remoteBinar
         host_fingerprints: Object.fromEntries(fingerprints),
         member_platforms: hosts.map(host => platforms.get(host)),
         mongod_version: version,
-        interhost_transport: 'ssh-loopback-and-mongodb-tls',
+        interhost_transport: privateHosts.length ? 'direct-private-mongodb-tls' : 'ssh-loopback-and-mongodb-tls',
       }
     },
     prepare(ports, mongod, ca, certificates) {
@@ -146,6 +164,7 @@ export function createSSHMembers(targets, {controlSockets, binaries, remoteBinar
       version = mongoVersion(execFileSync(mongod, ['--version'], {encoding: 'utf8', timeout: 10_000}))
       platforms.set('A', localPlatform)
       recordHost('A', execFileSync('sh', ['-c', identifyHost], {encoding: 'utf8'}))
+      if (privateHosts.length) verifyAddress(execFileSync('sh', ['-c', interfaceAddresses], {encoding: 'utf8'}), privateHosts[0], localPlatform)
       const checksum = 'if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi'
       const artifacts = new Map()
       function artifactFor(platform) {
@@ -166,7 +185,7 @@ export function createSSHMembers(targets, {controlSockets, binaries, remoteBinar
         artifacts.set(platform, artifact)
         return artifact
       }
-      for (const peer of peers) {
+      for (const [index, peer] of peers.entries()) {
         if (controlSockets.has(peer.target)) {
           ssh(peer, ['-O', 'check'], {stdio: 'ignore'})
         } else {
@@ -176,6 +195,7 @@ export function createSSHMembers(targets, {controlSockets, binaries, remoteBinar
         const platform = platformName(remote(peer, 'uname -sm'))
         platforms.set(peer.label, platform)
         recordHost(peer.label, remote(peer, identifyHost))
+        if (privateHosts.length) verifyAddress(remote(peer, interfaceAddresses), privateHosts[index + 1], platform)
         const directory = remote(peer, 'mktemp -d /tmp/mantis-mongo-peer.XXXXXX').trim()
         assert.match(directory, /^\/tmp\/mantis-mongo-peer\.[a-zA-Z0-9]+$/)
         peer.directory = directory
@@ -205,9 +225,10 @@ export function createSSHMembers(targets, {controlSockets, binaries, remoteBinar
           if (label !== peer.label) continue
           remote(peer, `umask 077; mkdir ${directory}/member-${id} && cat > ${directory}/member-${id}.pem`,
             { input: readFileSync(certificates[id]) })
-          forward(peer, '-L', ports[id])
+          if (!privateHosts.length) forward(peer, '-L', ports[id])
         }
       }
+      if (privateHosts.length) return
       for (const peer of peers) {
         for (const [id, label] of hosts.entries()) {
           if (label !== peer.label) forward(peer, '-R', ports[id])

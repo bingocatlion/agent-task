@@ -40,8 +40,8 @@ verify_report() {
   case "$profile" in
     mongodb-auth-quorum) engine=mongodb ;;
     mongodb-auth-quorum-ssh-2-hosts) engine=mongodb; mongo_hosts=2 ;;
-    mongodb-auth-quorum-ssh-3-hosts) engine=mongodb; mongo_hosts=3 ;;
-    scylladb-team|scylladb-hotspot|scylladb-capacity|scylladb-three-host-capacity|scylladb-tenant-heads|scylladb-quorum-recovery) engine=scylladb ;;
+    mongodb-auth-quorum-ssh-3-hosts|mongodb-auth-quorum-private-3-hosts) engine=mongodb; mongo_hosts=3 ;;
+    scylladb-team|scylladb-hotspot|scylladb-capacity|scylladb-three-host-capacity|scylladb-three-host-quorum|scylladb-tenant-heads|scylladb-quorum-recovery) engine=scylladb ;;
   esac
   directory="$repo_root/mantis/hub/storage/$engine/migrations"
   extension=sql
@@ -57,7 +57,9 @@ verify_report() {
       ;;
     mongodb)
       topology=mongodb-three-member-loopback-tls-after-loss
-      if ((mongo_hosts != 0)); then
+      if [[ "$profile" == mongodb-auth-quorum-private-3-hosts ]]; then
+        topology=mongodb-three-member-3-host-private-x509-scram-after-quorum-recovery
+      elif ((mongo_hosts != 0)); then
         topology="mongodb-three-member-${mongo_hosts}-host-ssh-x509-scram-after-quorum-recovery"
       elif [[ "$profile" == mongodb-auth-quorum ]]; then
         topology=mongodb-three-member-loopback-x509-scram-after-quorum-recovery
@@ -70,7 +72,7 @@ verify_report() {
       if [[ "$profile" != scylladb ]]; then
         topology=scylladb-three-rack-tls-rf3-two-process-one-host
       fi
-      if [[ "$profile" == scylladb-three-host-capacity ]]; then
+      if [[ "$profile" == scylladb-three-host-capacity || "$profile" == scylladb-three-host-quorum ]]; then
         topology=scylladb-three-database-hosts-tls-rf3-two-hub-processes
       fi
       version_pattern='^2025\.1\.17(-[A-Za-z0-9.-]+)?$'
@@ -110,7 +112,8 @@ verify_report() {
         (if $mongo_hosts == 2 then ["A", "B", "B"] else ["A", "B", "C"] end) as $members |
         ($members | unique) as $labels |
         .member_hosts == $members and .hub_hosts == ["A", "A"] and
-        .interhost_transport == "ssh-loopback-and-mongodb-tls" and
+        (.interhost_transport == (if $profile == "mongodb-auth-quorum-private-3-hosts"
+          then "direct-private-mongodb-tls" else "ssh-loopback-and-mongodb-tls" end)) and
         .stopped_primary == 0 and
         (.host_fingerprints | type == "object" and keys == $labels and
           all(.[]; type == "string" and test("^[a-f0-9]{64}$")) and
@@ -146,7 +149,7 @@ verify_report() {
       (.storage_topology |
         .engine == "scylladb" and .engine_version == $reported_version and
         (.write_data_center | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_.-]*$")) and
-        ($profile == "scylladb-three-host-capacity" or .write_data_center == "mantis_dc") and
+        ($profile == "scylladb-three-host-capacity" or $profile == "scylladb-three-host-quorum" or .write_data_center == "mantis_dc") and
         .development == false and
         .reported_members == 3 and .reported_racks == 3 and .replication_factor == 3 and
         .tls_verified == true and .schema_agreement == true and .keyspace_replication_verified == true);
@@ -210,8 +213,11 @@ verify_report() {
       ($engine != "mongodb" or (mongo_failover and mongo_placement)) and
       (($profile != "mongodb-auth-quorum" and $mongo_hosts == 0) or mongo_auth_quorum) and
       (($engine != "scylladb" or $profile == "scylladb") or scylla_team) and
-      (if $profile == "scylladb-three-host-capacity" then scylla_three_hosts else has("scylladb_placement") | not end) and
-      ($profile != "scylladb-quorum-recovery" or (scylla_quorum_recovery and (has("write_capacity") | not))) and
+      (if ($profile == "scylladb-three-host-capacity" or $profile == "scylladb-three-host-quorum") then scylla_three_hosts
+        else has("scylladb_placement") | not end) and
+      (($profile != "scylladb-quorum-recovery" and $profile != "scylladb-three-host-quorum") or
+        (scylla_quorum_recovery and (has("write_capacity") | not))) and
+      ($profile != "scylladb-three-host-capacity" or (has("scylladb_quorum") | not)) and
       (($profile != "scylladb-hotspot" and ($scylla_capacity | not)) or scylla_hotspot(2)) and
       ($profile != "scylladb-tenant-heads" or scylla_tenant_heads) and
       (($scylla_capacity | not) or (.write_capacity |

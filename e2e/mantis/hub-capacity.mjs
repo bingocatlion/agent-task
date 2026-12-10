@@ -28,6 +28,7 @@ const samplePool = process.env.MANTIS_CAPACITY_POSTGRES_POOL_TIMING === '1';
 if (samplePool) assert.ok(dsn, 'PostgreSQL pool sampling requires the PostgreSQL capacity fixture');
 const schemaMode = process.env.MANTIS_POSTGRES_SCHEMA_MODE || 'auto';
 const sshPeer = process.env.MANTIS_CAPACITY_SSH_PEER;
+const firstSSHPeer = process.env.MANTIS_CAPACITY_FIRST_SSH_PEER;
 const dockerPeer = process.env.MANTIS_CAPACITY_DOCKER_PEER;
 const databaseDelaySetting = process.env.MANTIS_CAPACITY_DOCKER_DB_DELAY_MS ?? '0';
 const peerDatabaseDelay = Number(databaseDelaySetting);
@@ -36,6 +37,10 @@ assert.ok(databaseDelaySetting === '0' || (dockerPeer && /^[1-9]\d{0,2}$/.test(d
 const directDSN = process.env.MANTIS_CAPACITY_PEER_DSN;
 const poolMax = dsn && new URL(dsn).searchParams.get('pool_max_conns');
 assert.ok(!sshPeer || !dockerPeer, 'Select one distinct peer fixture');
+if (firstSSHPeer) {
+  assert.ok(sshPeer && firstSSHPeer !== sshPeer && directDSN && !dockerPeer,
+    'Three-host PostgreSQL capacity requires two distinct SSH Hubs and direct database TLS');
+}
 if (sshPeer || dockerPeer) assert.ok(dsn && schemaMode === 'audit', 'Networked capacity requires the PostgreSQL runtime-role fixture');
 if (dsn && directDSN) {
   assert.equal(new URL(directDSN).searchParams.get('pool_max_conns'), poolMax,
@@ -79,7 +84,7 @@ const archivedTasks = 8000;
 const boardSamples = 5;
 const ceilings = { writeP95: 100, boardP95: 500 };
 const digest = input => createHash('sha256').update(input).digest('hex');
-let peerHub;
+let firstPeerHub, peerHub;
 
 async function start(instance) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('MANTIS_')));
@@ -509,13 +514,20 @@ async function verifyHubCapacity() {
   // Start serially so SQLite's first initializer completes before its peer opens the file.
   const binarySHA = digest(await readFile(resolve(binary)));
   const hostFingerprint = digest(hostname().toLowerCase());
-  const a = mongoFixture?.endpoints[0] ?? await start('capacity-a');
+  const sshOptions = {binary, web, dsn, directDSN, owner, digest, ownHostFingerprint: hostFingerprint, binarySHA,
+    sampleHeartbeat, sampleClaim, samplePool};
+  if (firstSSHPeer) {
+    firstPeerHub = await startCapacityPeer({...sshOptions, peer: firstSSHPeer,
+      controlPath: process.env.MANTIS_CAPACITY_FIRST_SSH_CONTROL_PATH, instance: 'capacity-a',
+      databasePeerAddress: process.env.MANTIS_CAPACITY_POSTGRES_FIRST_PEER_IP});
+  }
+  const a = mongoFixture?.endpoints[0] ?? firstPeerHub?.url ?? await start('capacity-a');
   if (sshPeer) {
-    peerHub = await startCapacityPeer({ peer: sshPeer, controlPath: process.env.MANTIS_CAPACITY_SSH_CONTROL_PATH,
-      binary, web, dsn, directDSN, owner, digest, ownHostFingerprint: hostFingerprint, binarySHA, sampleHeartbeat, sampleClaim, samplePool });
+    peerHub = await startCapacityPeer({...sshOptions, peer: sshPeer, controlPath: process.env.MANTIS_CAPACITY_SSH_CONTROL_PATH});
   } else if (dockerPeer) {
     peerHub = await startDockerCapacityPeer({ container: dockerPeer, binary, web, dsn, directDSN, owner, binarySHA, sampleHeartbeat, sampleClaim, samplePool });
   }
+  if (firstPeerHub) assert.notEqual(firstPeerHub.host_fingerprint, peerHub.host_fingerprint, 'The two Hub hosts must be distinct');
   const b = mongoFixture?.endpoints[1] ?? peerHub?.url ?? await start('capacity-b');
   const identity = await call(a, '/storage/identity');
   assert.deepEqual(await call(b, '/storage/identity'), identity);
@@ -549,16 +561,20 @@ async function verifyHubCapacity() {
   const mongoTopology = mongoFixture?.contract
     ? mongoFixture.contract.topology + '-capacity'
     : 'mongodb-two-hub-processes-one-host-three-member-tls-after-primary-loss';
+  const hubNode = ({host_fingerprint, platform, architecture}) => ({host_fingerprint, platform, architecture});
   const report = {
     engine, engine_version: identity.engine_version, schema_version: identity.schema_version,
     binary_sha256: binarySHA,
     topology: mongoFixture ? mongoTopology :
-      dockerPeer ? 'two-hub-network-namespaces-one-host' : peerHub ? 'two-hub-hosts-ssh-forwarded' : 'two-hub-processes-one-host',
+      firstPeerHub ? 'three-hosts-postgres-two-hubs-direct-tls' : dockerPeer ? 'two-hub-network-namespaces-one-host'
+        : peerHub ? 'two-hub-hosts-ssh-forwarded' : 'two-hub-processes-one-host',
     machine: { platform: platform(), release: release(), cpu: cpus()[0].model, cores: cpus().length, memory_bytes: totalmem() },
     ...(dockerPeer ? { peer_database_route: 'direct-docker-bridge-tls', peer_database_tls_evidence: peerHub.databaseTLS,
       docker_peer: peerHub.placement } : peerHub ? { peer_database_route: directDSN ? 'direct-lan-tls' : 'ssh-tunnel-tls', peer_database_tls_evidence: peerHub.databaseTLS,
-      nodes: [{ host_fingerprint: hostFingerprint, platform: platform(), architecture: arch() },
-      { host_fingerprint: peerHub.host_fingerprint, platform: peerHub.platform, architecture: peerHub.architecture }] } : {}),
+      nodes: [firstPeerHub ? hubNode(firstPeerHub) : { host_fingerprint: hostFingerprint, platform: platform(), architecture: arch() },
+        hubNode(peerHub)],
+      ...(firstPeerHub ? {database_host_fingerprint: hostFingerprint, first_database_tls_evidence: firstPeerHub.databaseTLS} : {}),
+    } : {}),
     ...(peerBoard ? { peer_board: peerBoard } : {}),
     ...(peerDelayEvidence ? { diagnostic_postgres_peer_delay: peerDelayEvidence } : {}),
     ...(samplePool ? { diagnostic_postgres_pool_timing: true } : {}),
@@ -599,7 +615,9 @@ try {
   else await verifyHubCapacity();
 } finally {
   try {
-    await peerHub?.close();
+    const closed = await Promise.allSettled([firstPeerHub?.close(), peerHub?.close()]);
+    const failures = closed.filter(result => result.status === 'rejected');
+    if (failures.length) throw new AggregateError(failures.map(result => result.reason), 'Failed to close capacity peers');
   } finally {
     await Promise.all(children.map(child => {
       if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();

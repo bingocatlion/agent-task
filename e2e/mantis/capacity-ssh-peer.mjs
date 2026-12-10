@@ -38,8 +38,10 @@ export async function peerTLS(source, address) {
   return { tls: true, protocols: [...new Set(sessions.map(item => item.protocol))] };
 }
 
-export async function startCapacityPeer({ peer, controlPath, binary, web, dsn, directDSN, owner, digest, ownHostFingerprint, binarySHA, sampleHeartbeat, sampleClaim, samplePool }) {
+export async function startCapacityPeer({ peer, controlPath, binary, web, dsn, directDSN, owner, digest, ownHostFingerprint, binarySHA, sampleHeartbeat, sampleClaim, samplePool,
+  instance = 'capacity-b', databasePeerAddress = process.env.MANTIS_CAPACITY_POSTGRES_PEER_IP }) {
   assert.match(peer, /^(?:[A-Za-z0-9_.-]+@)?[A-Za-z0-9][A-Za-z0-9_.-]*$/);
+  assert.ok(instance === 'capacity-a' || instance === 'capacity-b');
   assert.ok(controlPath?.startsWith('/'), 'Use an existing SSH control connection to the authorized test peer');
   const options = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', `ControlPath=${controlPath}`];
   const sshControl = (...args) => exec('ssh', [...options, ...args, peer], { timeout: 10_000 });
@@ -97,7 +99,7 @@ export async function startCapacityPeer({ peer, controlPath, binary, web, dsn, d
 IFS= read -r MANTIS_OWNER_TOKEN
 IFS= read -r MANTIS_POSTGRES_DSN
 export MANTIS_OWNER_TOKEN MANTIS_POSTGRES_DSN
-export MANTIS_HUB_LEASE_WRITE_TIMING=1 MANTIS_POSTGRES_SCHEMA_MODE=audit MANTIS_TENANT_ID=capacity-fixture MANTIS_INSTANCE_ID=capacity-b
+export MANTIS_HUB_LEASE_WRITE_TIMING=1 MANTIS_POSTGRES_SCHEMA_MODE=audit MANTIS_TENANT_ID=capacity-fixture MANTIS_INSTANCE_ID=${instance}
 export MANTIS_HUB_POSTGRES_HEARTBEAT_TIMING=${sampleHeartbeat ? 1 : 0}
 export MANTIS_HUB_POSTGRES_CLAIM_TIMING=${sampleClaim ? 1 : 0}
 export MANTIS_HUB_POSTGRES_POOL_TIMING=${samplePool ? 1 : 0}
@@ -121,7 +123,7 @@ exec ${directory}/mantis-hub serve -driver postgres -listen 127.0.0.1:0 -print-a
     const forward = `127.0.0.1:${localPort}:${address}`;
     await sshControl('-O', 'forward', '-L', forward);
     cleanup.push(() => sshControl('-O', 'cancel', '-L', forward));
-    const databaseTLS = directDSN ? await peerTLS(source, process.env.MANTIS_CAPACITY_POSTGRES_PEER_IP) : undefined;
+    const databaseTLS = directDSN ? await peerTLS(source, databasePeerAddress) : undefined;
     return { url: `http://127.0.0.1:${localPort}`, close, host_fingerprint: hostFingerprint, platform: platform[0], architecture: platform[1], databaseTLS };
   } catch (error) {
     try { await close(); } catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Capacity peer setup failed'); }

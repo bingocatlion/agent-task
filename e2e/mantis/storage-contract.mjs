@@ -480,7 +480,8 @@ try {
     ciIdentity = { source_sha, run_id };
   }
   const args = process.argv.slice(2);
-  const scyllaThreeHosts = args[0] === '--scylladb-three-hosts';
+  const scyllaThreeHostQuorum = args[0] === '--scylladb-three-hosts-quorum';
+  const scyllaThreeHosts = args[0] === '--scylladb-three-hosts' || scyllaThreeHostQuorum;
   let inspectPlacement;
   let initialPlacement;
   if (args[0] === '--endpoints') {
@@ -518,6 +519,8 @@ try {
     env.MANTIS_OWNER_TOKEN = owner;
     if (onScylla) {
       if (scyllaThreeHosts) {
+        assert.equal(Boolean(process.env.MANTIS_SCYLLADB_QUORUM_GATE), scyllaThreeHostQuorum,
+          'Use the three-host quorum option with the member-state gate');
         assert.ok(process.env.MANTIS_SCYLLADB_DEV_MODE === '0' &&
           (process.env.MANTIS_SCYLLADB_PORT ?? '9042') === '9042' &&
           /^mantis_test_[a-z0-9_]+$/.test(process.env.MANTIS_SCYLLADB_KEYSPACE ?? '') &&
@@ -1018,7 +1021,7 @@ try {
     assert.deepEqual(after, { items: [], next_cursor: second.next_cursor });
     assert.equal((await at(1)('/projects/' + project + '/tasks')).length, known.size);
   });
-  if (scyllaThreeHosts) {
+  if (scyllaThreeHosts && !scyllaThreeHostQuorum) {
     await measureScyllaHotspot(initialPlacement.addresses);
     assert.deepEqual(await inspectPlacement(), initialPlacement, 'ScyllaDB host placement changed during the capacity run');
     scyllaPlacement = initialPlacement.evidence;
@@ -1031,9 +1034,13 @@ try {
     await verifyScyllaWriterTakeover();
   }
   if (process.env.MANTIS_SCYLLADB_QUORUM_GATE) {
-    assert.equal(topology, 'scylladb-three-rack-tls-rf3-two-process-one-host');
+    assert.ok(scyllaThreeHostQuorum || topology === 'scylladb-three-rack-tls-rf3-two-process-one-host');
     assert.ok(!writeCapacity && !writerTakeover, 'Run the quorum fault fixture separately from capacity or Hub termination');
     await verifyScyllaQuorum(process.env.MANTIS_SCYLLADB_QUORUM_GATE);
+    if (scyllaThreeHostQuorum) {
+      assert.deepEqual(await inspectPlacement(), initialPlacement, 'ScyllaDB members must return to their original hosts after recovery');
+      scyllaPlacement = initialPlacement.evidence;
+    }
   }
 } catch (error) {
   results.push({ name: 'fixture setup', status: 'failed', reason: error.name + ': ' + String(error.message).split('\n')[0] });

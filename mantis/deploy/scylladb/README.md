@@ -377,3 +377,15 @@ bash scripts/verify-mantis-storage-contract.sh scylladb-three-host-capacity ./sc
 压测前后都核对三个不同的 Linux 启动标识、节点和机架。三个 SSH 观察点须一致确认节点可用。报告只保留脱敏指纹，不含地址、SSH 别名和访问凭据。两个 Hub 各确认 40 笔，80 笔均须持久化与原回执重放。整体和各 Hub 的服务端写入 p95 均须小于 100 ms。客户端到 Hub 的往返单独记录。
 
 该报告验证三个独立启动的 Linux 内核和正常容量。如果目标是三台物理服务器，按部署清单确认物理故障域，并执行对应的停机恢复测试。
+
+### 三主机多数派恢复验收
+
+使用独立的测试 keyspace 和新的标记目录。设置 `MANTIS_SCYLLADB_QUORUM_GATE` 指向该目录，将容量入口切换成 `--scylladb-three-hosts-quorum`。本轮只运行功能与故障合同。
+
+| 等待夹具写入标记 | 操作 | 随后发布标记及文件内容 |
+| --- | --- | --- |
+| `baseline-committed` | 停止一台测试成员。等待两台成员可用。 | `two-members`，`2` |
+| `quorum-committed` | 停止第二台测试成员。等待观察点只报告一台成员可用。 | `one-member`，`1` |
+| `minority-rejected` | 重新启动两台测试成员，等待三台成员和原节点身份全部恢复。 | `three-members`，`3` |
+
+按实际 `nodetool status` 确认后原子写入标记。最后用 `bash scripts/verify-mantis-storage-contract.sh scylladb-three-host-quorum REPORT.json` 核对节点数、HTTP 503、恢复后的原回执和单次项目事件。该脚本同时核对三台主机的放置证据。

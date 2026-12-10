@@ -27,7 +27,14 @@ const onlyAuthQuorum = process.env.MANTIS_MONGO_AUTH_QUORUM === '1'
 const sshPeers = process.env.MANTIS_MONGO_SSH_PEERS?.trim()
 const sshTargets = sshPeers ? sshPeers.split(/\s+/) : []
 const sshOptions = sshFixtureOptions(sshTargets, process.env)
+const {privateHosts, privatePort} = sshOptions
 assert.ok(!sshTargets.length || onlyAuthQuorum, 'SSH members require MANTIS_MONGO_AUTH_QUORUM=1')
+const privateMigration = privateHosts.length > 0 && Boolean(process.env.MANTIS_MONGO_STAGE_POSTGRES_DSN)
+if (privateMigration) {
+  for (const name of ['READY_POSTGRES', 'COMPETING_POSTGRES', 'ACTIVATED_COPY', 'RETURN_COPY', 'CLOCK_SKEW', 'RETURN_SEAL', 'RETURN_SEAL_COPY']) {
+    assert.ok(process.env[`MANTIS_MONGO_${name}_DSN`], `Private round trip requires MANTIS_MONGO_${name}_DSN`)
+  }
+}
 const onlyNotificationRelay = process.env.MANTIS_MONGO_NOTIFICATION_RELAY_ONLY === '1'
 const mixedLegacyMongo = process.env.MANTIS_MONGO_MIXED_LEGACY_BINARY
 const capacityReport = process.env.MANTIS_MONGO_CAPACITY_REPORT
@@ -4284,17 +4291,19 @@ fixture: try {
   })
   const ca = work + '/ca.pem'
   const ext = work + '/server.cnf'
-  writeFileSync(ext, 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth,clientAuth\n')
   function openssl(args) { execFileSync('openssl', args, {stdio: 'ignore'}) }
   openssl(['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', work + '/ca.key', '-out', ca, '-days', '1', '-subj', '/CN=Mantis Test CA'])
-  function memberCertificate(name) {
+  function memberCertificate(name, privateHost) {
+    const addresses = ['127.0.0.1', ...(privateHost ? [privateHost] : [])]
+    writeFileSync(ext, `subjectAltName=${addresses.map(address => 'IP:' + address).join(',')}\nextendedKeyUsage=serverAuth,clientAuth\n`)
     const [key, cert, csr, leaf] = ['key', 'crt', 'csr', 'pem'].map(ext => join(work, name + '.' + ext))
     openssl(['req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', csr, '-subj', '/O=Mantis Fixture/CN=' + name])
     openssl(['x509', '-req', '-in', csr, '-CA', ca, '-CAkey', work + '/ca.key', '-CAcreateserial', '-days', '1', '-out', cert, '-extfile', ext])
     writeFileSync(leaf, Buffer.concat([readFileSync(cert), readFileSync(key)]), {mode: 0o600})
     return leaf
   }
-  const certificates = onlyAuthQuorum ? [1, 2, 3].map(n => memberCertificate('mantis-member-' + n)) : [memberCertificate('mantis-fixture')]
+  const certificates = onlyAuthQuorum ? [0, 1, 2].map(id => memberCertificate('mantis-member-' + (id + 1), privateHosts[id])) :
+    [memberCertificate('mantis-fixture')]
   const plainURI = 'mongodb://'
   const keyFile = work + '/content-keys.json'
   writeFileSync(keyFile, JSON.stringify({active: 'fixture-v1', keys: {'fixture-v1': randomBytes(32).toString('base64')}}), { mode: 0o600 })
@@ -4308,13 +4317,13 @@ fixture: try {
       })
     })
   }
-  const ports = []
-  for (let i = 0; i < 3; i++) {
+  const ports = privateHosts.map(() => privatePort)
+  while (ports.length < 3) {
     let port
     do { port = await freePort() } while (ports.includes(port))
     ports.push(port)
   }
-  const addresses = ports.map(port => '127.0.0.1:' + port)
+  const addresses = ports.map((port, id) => `${privateHosts[id] ?? '127.0.0.1'}:${port}`)
   if (sshTargets.length) {
     sshMembers = createSSHMembers(sshTargets, sshOptions)
     sshMembers.prepare(ports, embedded, ca, certificates)
@@ -4326,6 +4335,7 @@ fixture: try {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('MANTIS_'))),
     MANTIS_MONGODB_URI: plainURI + addresses.join(',') + '/?replicaSet=mantis-native&tls=true&tlsCAFile=' + encodeURIComponent(ca),
     MANTIS_FIXTURE_CA: ca,
+    ...(privateHosts.length ? {MANTIS_FIXTURE_MONGO_PRIVATE_ENDPOINTS: addresses.join(',')} : {}),
     MANTIS_MONGODB_DATABASE: 'mantis_contract',
     MANTIS_TENANT_ID: 'mongo-contract',
     MANTIS_OWNER_TOKEN: owner,
@@ -4359,9 +4369,9 @@ fixture: try {
     }
   }
   const trustedCA = readFileSync(ca)
-  function canConnectWithTLS(port) {
+  function canConnectWithTLS(port, id) {
     return new Promise(resolve => {
-      const socket = connectTLS({port, host: '127.0.0.1', ca: trustedCA, rejectUnauthorized: true})
+      const socket = connectTLS({port, host: privateHosts[id] ?? '127.0.0.1', ca: trustedCA, rejectUnauthorized: true})
       socket.setTimeout(500, () => { socket.destroy(); resolve(false) })
       socket.once('error', () => resolve(false))
       socket.once('secureConnect', () => { socket.end(); resolve(true) })
@@ -4371,7 +4381,8 @@ fixture: try {
     const member = join(work, 'member-' + id)
     mkdirSync(member, { mode: 0o700, recursive: true })
     const certificate = certificates[onlyAuthQuorum ? id : 0]
-    const args = ['--dbpath', member, '--bind_ip', '127.0.0.1', '--port', String(ports[id]),
+    const bind = privateHosts.length ? '127.0.0.1,' + privateHosts[id] : '127.0.0.1'
+    const args = ['--dbpath', member, '--bind_ip', bind, '--port', String(ports[id]),
       '--replSet', 'mantis-native', '--wiredTigerCacheSizeGB', '0.25',
       '--setParameter', 'enableTestCommands=1', '--logpath', member + '/mongod.log', '--tlsMode', 'requireTLS',
       ...(journalOverride === undefined ? [] : ['--journalCommitInterval', journalOverride]),
@@ -4390,29 +4401,35 @@ fixture: try {
     }
     await delay(200)
   }
-  assert.ok(ready, 'native MongoDB did not complete a verified TLS handshake on loopback')
+  assert.ok(ready, 'native MongoDB did not complete a verified TLS handshake on the fixture endpoints')
   const anonymousURI = env.MANTIS_MONGODB_URI
   const execProbe = uri => spawnSync(binary, ['db-probe', '-driver', 'mongodb'], {
     env: {...env, MANTIS_MONGODB_URI: uri}, encoding: 'utf8', timeout: 15_000,
   })
   const authenticationRejections = []
   const monitorEnv = onlyAuthQuorum && capacityReport ? {MANTIS_FIXTURE_MONITOR_PASSWORD: randomBytes(24).toString('hex')} : {}
+  let migrationEnv, migrationAdminEnv
   if (onlyAuthQuorum) {
     const passwords = {
       MANTIS_FIXTURE_ADMIN_PASSWORD: randomBytes(24).toString('hex'),
       MANTIS_FIXTURE_MIGRATION_PASSWORD: randomBytes(24).toString('hex'),
       MANTIS_FIXTURE_RUNTIME_PASSWORD: randomBytes(24).toString('hex'),
+      ...(privateMigration ? {MANTIS_FIXTURE_ROUNDTRIP_PASSWORD: randomBytes(24).toString('hex')} : {}),
     }
     console.log(execFileSync(mongoInit, ['configure', ...addresses], {encoding: 'utf8', env: {...env, ...passwords, ...monitorEnv}}).trim())
-    const credentialURI = (user, password) => anonymousURI.replace(plainURI, `${plainURI}${user}:${password}@`) +
-      '&authSource=' + env.MANTIS_MONGODB_DATABASE + '&authMechanism=SCRAM-SHA-256&serverSelectionTimeoutMS=3000'
+    const credentialURI = (user, password, database = env.MANTIS_MONGODB_DATABASE) => anonymousURI.replace(plainURI, `${plainURI}${user}:${password}@`) +
+      '&authSource=' + database + '&authMechanism=SCRAM-SHA-256&serverSelectionTimeoutMS=3000'
     env.MANTIS_MONGODB_URI = credentialURI('fixture-runtime', passwords.MANTIS_FIXTURE_RUNTIME_PASSWORD)
+    if (privateMigration) {
+      migrationEnv = {...env, MANTIS_MONGODB_URI: credentialURI('fixture-roundtrip', passwords.MANTIS_FIXTURE_ROUNDTRIP_PASSWORD, 'admin')}
+      migrationAdminEnv = {...migrationEnv, MANTIS_FIXTURE_ADMIN_PASSWORD: passwords.MANTIS_FIXTURE_ADMIN_PASSWORD}
+    }
     execFileSync(binary, ['init', '-driver', 'mongodb'], {
       env: {...env, MANTIS_MONGODB_URI: credentialURI('fixture-migration', passwords.MANTIS_FIXTURE_MIGRATION_PASSWORD)},
       stdio: 'inherit', timeout: 60_000,
     })
     authenticationRejections.push(['no runtime credential', anonymousURI], ['wrong SCRAM password', credentialURI('fixture-runtime', 'wrong-password')],
-      ['wrong certificate name', env.MANTIS_MONGODB_URI.replaceAll('127.0.0.1:', 'localhost:')])
+      ['wrong certificate name', env.MANTIS_MONGODB_URI.replace(addresses.join(','), 'localhost:' + ports[0])])
     execFileSync(mongoInit, ['members-ready', ...addresses], {encoding: 'utf8', env, timeout: 50_000})
   } else {
     console.log(execFileSync(mongoInit, ['configure', ...addresses], {encoding: 'utf8', env}).trim())
@@ -4654,7 +4671,12 @@ fixture: try {
       stdio: 'inherit',
     })
   }
-  if (!onlyChecklist && !onlyReconciliation && !onlyAuthQuorum && !mixedLegacyMongo) {
+  if (privateMigration) {
+    const bootMigration = (mode, tenant, driver, baseEnv = migrationEnv, hubBinary) => boot(mode, tenant, driver, baseEnv, hubBinary)
+    const migrationAdmin = (action, overrides) => fixtureAdmin(action, {...migrationAdminEnv, ...overrides})
+    await verifyMongoWriteFreeze(first, second, bootMigration, migrationEnv, owner, migrationAdmin)
+    console.log('Direct private three-host MongoDB completed the PostgreSQL round trip')
+  } else if (!onlyChecklist && !onlyReconciliation && !onlyAuthQuorum && !mixedLegacyMongo) {
     await verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAdmin)
   }
   const finalProbe = JSON.parse(execProbe(env.MANTIS_MONGODB_URI).stdout)
@@ -4665,7 +4687,8 @@ fixture: try {
       ...env,
       MANTIS_CONTRACT_OWNER_TOKEN: owner,
       MANTIS_CONTRACT_ENGINE: 'mongodb',
-      MANTIS_CONTRACT_TOPOLOGY: mixedLegacyMongo ? 'mongodb-three-member-loopback-tls-mixed-v8-to-v7' :
+      MANTIS_CONTRACT_TOPOLOGY: privateHosts.length ? 'mongodb-three-member-3-host-private-x509-scram-after-quorum-recovery' :
+        mixedLegacyMongo ? 'mongodb-three-member-loopback-tls-mixed-v8-to-v7' :
         sshMembers ? `mongodb-three-member-${sshTargets.length + 1}-host-ssh-x509-scram-after-quorum-recovery` :
         onlyAuthQuorum ? 'mongodb-three-member-loopback-x509-scram-after-quorum-recovery' : 'mongodb-three-member-loopback-tls-after-loss',
       MANTIS_CONTRACT_BINARY_SHA256: createHash('sha256').update(readFileSync(binary)).digest('hex'),

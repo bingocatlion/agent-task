@@ -661,6 +661,19 @@ class PostgresCapacityGateTests(unittest.TestCase):
         result = self.verify(report)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_postgres_three_host_capacity_requires_a_separate_database_and_both_tls_routes(self):
+        report = dict(self.capacity_report(), topology="three-hosts-postgres-two-hubs-direct-tls",
+                      database_host_fingerprint="c" * 64,
+                      first_database_tls_evidence={"tls": True, "protocols": ["TLSv1.3"]})
+        mode = "--postgres-three-hosts"
+        result = self.verify(report, mode=mode)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.verify(report).returncode, 0)
+        for mutation in ({"database_host_fingerprint": report["nodes"][0]["host_fingerprint"]},
+                         {"first_database_tls_evidence": None}, {"topology": "two-hub-hosts-ssh-forwarded"}):
+            with self.subTest(mutation=mutation):
+                self.assertNotEqual(self.verify({**report, **mutation}, mode=mode).returncode, 0)
+
     def test_postgres_heartbeat_intervals_require_both_hubs_and_fit_the_phases(self):
         report = self.capacity_report()
         heartbeats = [sample for sample in report["writes"]["service_samples"] if sample["command"] == "heartbeat"]

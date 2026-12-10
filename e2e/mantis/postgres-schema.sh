@@ -40,18 +40,24 @@ trap cleanup EXIT
 
 capacity_bind=${MANTIS_CAPACITY_POSTGRES_BIND:-}
 capacity_peer_ip=${MANTIS_CAPACITY_POSTGRES_PEER_IP:-}
+capacity_first_peer_ip=${MANTIS_CAPACITY_POSTGRES_FIRST_PEER_IP:-}
+if [[ -n "${MANTIS_CAPACITY_FIRST_SSH_PEER:-}$capacity_first_peer_ip" ]]; then
+  : "${MANTIS_CAPACITY_FIRST_SSH_PEER:?Three-host capacity requires the first SSH Hub}"
+  : "${capacity_first_peer_ip:?Three-host capacity requires the first Hub private address}"
+  : "${capacity_bind:?Three-host capacity requires a private database address}"
+fi
 if [ -n "$capacity_bind$capacity_peer_ip" ]; then
   : "${MANTIS_CAPACITY_REPORT:?Direct LAN binding requires a capacity report}"
   if [[ -z "${MANTIS_CAPACITY_DOCKER_PEER:-}" ]]; then
     : "${MANTIS_CAPACITY_SSH_PEER:?Direct LAN binding requires an authorized SSH peer}"
   fi
-  python3 - "$capacity_bind" "$capacity_peer_ip" <<'PY'
+  python3 - "$capacity_bind" "$capacity_peer_ip" "$capacity_first_peer_ip" <<'PY'
 import ipaddress
 import sys
 private = [ipaddress.IPv4Network(net) for net in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]
-listen, peer = [ipaddress.IPv4Address(value) for value in sys.argv[1:]]
-if listen == peer or not any(listen in net and peer in net for net in private):
-    raise SystemExit('Capacity LAN fixture requires two distinct RFC 1918 addresses')
+addresses = [ipaddress.IPv4Address(value) for value in sys.argv[1:3] + ([sys.argv[3]] if sys.argv[3] else [])]
+if len(set(addresses)) != len(addresses) or not any(all(address in net for address in addresses) for net in private):
+    raise SystemExit('Capacity LAN fixture requires distinct RFC 1918 addresses in the same private range')
 PY
 fi
 
@@ -79,6 +85,9 @@ fi
 run_pg initdb -D "$work/data" -U mantis_fixture --encoding=UTF8 --no-locale --auth=trust >"$work/init.log"
 if [ -n "$capacity_bind" ]; then
   printf '\nhostssl mantis_test_capacity mantis_runtime %s/32 scram-sha-256\n' "$capacity_peer_ip" >> "$work/data/pg_hba.conf"
+  if [ -n "$capacity_first_peer_ip" ]; then
+    printf 'hostssl mantis_test_capacity mantis_runtime %s/32 scram-sha-256\n' "$capacity_first_peer_ip" >> "$work/data/pg_hba.conf"
+  fi
 fi
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 cat >> "$work/data/postgresql.conf" <<CONF

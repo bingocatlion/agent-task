@@ -196,6 +196,17 @@ bash scripts/verify-mantis-storage-contract.sh mongodb-auth-quorum-ssh-2-hosts /
 bash scripts/verify-mantis-storage-contract.sh mongodb-auth-quorum-ssh-3-hosts /tmp/mantis-mongodb-ssh-quorum.json
 ```
 
+### 三数据库主机私网验收
+
+私网夹具使用两条预先固定主机密钥的 SSH 连接管理远端 MongoDB。数据库成员直接通过私网地址互通。为测试端和两台 SSH 主机按顺序设置 `MANTIS_MONGO_PRIVATE_HOSTS`，使用逗号分隔三个 RFC 1918 地址。设置三端一致的空闲 `MANTIS_MONGO_PRIVATE_PORT`，并把该端口的访问范围限制到验收机私网。保留 `MANTIS_MONGO_AUTH_QUORUM=1` 和现有的两个 SSH 对端设置。
+
+容量与故障报告用私网配置校验。跨库迁移可在相同设置下运行 `e2e/mantis/postgres-schema.sh --mongodb-stage <mongod> <mantis-hub>`。该入口创建隔离的 PostgreSQL TLS 数据库，再执行 MongoDB 的冻结、暂存、封存、接写和回迁。夹具为迁移生成专用账号，授予本次临时库的权限。
+
+```sh
+bash scripts/verify-mantis-storage-contract.sh mongodb-auth-quorum-private-3-hosts /tmp/mantis-mongodb-private-contract.json
+bash scripts/verify-mantis-postgres-capacity.sh --mongodb-auth-quorum-private-3-hosts /tmp/mantis-mongodb-private-capacity.json
+```
+
 校验器检查成员与 Hub 放置、主机指纹、成员平台及发布版本。认证多数派报告还须包含被暂停成员、主节点探测失败、HTTP 503 的实测用时、两个原 Hub 的读取恢复计时，以及三个成员在重试前和重放后的逐项直连读数。HTTP 请求与恢复探测沿用夹具现有的 8 秒和 15 秒时限。旧报告可用其对应提交的校验器复核，当前验收使用新生成的报告。GitHub 托管 CI 继续使用同机认证与多数派报告。
 
 Hub 接受 URI 中小于 10 秒的正数 `serverSelectionTimeoutMS`。默认值和上限均为 10 秒。共享事务用同一个截止时间控制执行与提交，回滚和会话清理另有短时预算。请求在提交前因 MongoDB 不可用而失败时，可用同一请求 ID 在恢复后重试。收到 `COMMIT_UNKNOWN` 时，用原 ID 和参数取回已提交回执或在原操作未提交时重新执行。 [MongoDB Go 驱动超时](https://www.mongodb.com/docs/drivers/go/current/context/)

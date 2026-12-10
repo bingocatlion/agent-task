@@ -7,13 +7,15 @@ engine=postgres
 mongo_auth_profile=
 postgres_local=false
 postgres_docker=false
+postgres_three_hosts=false
 case "${1:-}" in
   --mongodb-local) engine=mongodb; shift ;;
   --mongodb-auth-local) engine=mongodb; mongo_auth_profile=mongodb-auth-quorum; shift ;;
-  --mongodb-auth-quorum-ssh-2-hosts|--mongodb-auth-quorum-ssh-3-hosts)
+  --mongodb-auth-quorum-ssh-2-hosts|--mongodb-auth-quorum-ssh-3-hosts|--mongodb-auth-quorum-private-3-hosts)
     engine=mongodb; mongo_auth_profile="${1#--}"; shift ;;
   --postgres-local) postgres_local=true; shift ;;
   --postgres-docker) postgres_docker=true; shift ;;
+  --postgres-three-hosts) postgres_three_hosts=true; shift ;;
 esac
 functional_only=false
 if [[ "${1:-}" == --functional-only ]]; then
@@ -21,7 +23,7 @@ if [[ "${1:-}" == --functional-only ]]; then
   shift
 fi
 if [[ "$#" != 1 || "$1" == --* ]]; then
-  printf 'Usage: %s [--mongodb-local | --mongodb-auth-local | --mongodb-auth-quorum-ssh-2-hosts | --mongodb-auth-quorum-ssh-3-hosts | --postgres-local | --postgres-docker] [--functional-only] REPORT.json\n' "$0" >&2
+  printf 'Usage: %s [--mongodb-local | --mongodb-auth-local | --mongodb-auth-quorum-ssh-2-hosts | --mongodb-auth-quorum-ssh-3-hosts | --mongodb-auth-quorum-private-3-hosts | --postgres-local | --postgres-docker | --postgres-three-hosts] [--functional-only] REPORT.json\n' "$0" >&2
   exit 2
 fi
 binary_sha="${MANTIS_EXPECTED_BINARY_SHA256:-}"
@@ -49,7 +51,7 @@ if [[ -n "$mongo_auth_profile" ]]; then
   fi
 fi
 
-jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --arg binary_sha "$binary_sha" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" --argjson postgres_local "$postgres_local" --argjson postgres_docker "$postgres_docker" '
+jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --arg binary_sha "$binary_sha" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" --argjson postgres_local "$postgres_local" --argjson postgres_docker "$postgres_docker" --argjson postgres_three_hosts "$postgres_three_hosts" '
   def require($valid; $message): if $valid then empty else $message end;
   def sha256: type == "string" and test("^[a-f0-9]{64}$");
   def duration: type == "number" and isfinite and . > 0;
@@ -120,14 +122,20 @@ jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --
     (.first_render_done_cards | type == "number" and floor == . and . >= 1 and . <= 24) and
     (.p95_ms as $p95 | .samples |
       type == "array" and length == 5 and all(.[]; duration) and max == $p95);
-  def peer_tls:
-    .peer_database_tls_evidence | .tls == true and
+  def tls_evidence:
+    .tls == true and
     (.protocols | type == "array" and length > 0 and all(.[]; . == "TLSv1.2" or . == "TLSv1.3"));
+  def peer_tls: .peer_database_tls_evidence | tls_evidence;
   def direct_hosts:
     .topology == "two-hub-hosts-ssh-forwarded" and .peer_database_route == "direct-lan-tls" and
     (.nodes | type == "array" and length == 2 and all(.[]; .host_fingerprint | sha256) and
       ([.[].host_fingerprint] | unique | length) == 2) and
     peer_tls;
+  def three_hosts:
+    .topology == "three-hosts-postgres-two-hubs-direct-tls" and .peer_database_route == "direct-lan-tls" and
+    (.nodes | type == "array" and length == 2) and
+    ([.database_host_fingerprint, .nodes[].host_fingerprint] | all(.[]; sha256) and (unique | length) == 3) and
+    (.first_database_tls_evidence | tls_evidence) and peer_tls;
   def docker_peer:
     .topology == "two-hub-network-namespaces-one-host" and .peer_database_route == "direct-docker-bridge-tls" and
     (has("nodes") | not) and peer_tls and
@@ -190,6 +198,8 @@ jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --
           "PostgreSQL local capacity requires two Hub processes on one host")
       elif $postgres_docker then
         require(docker_peer; "Separate network namespaces on a private Docker bridge and direct TLS evidence are required")
+      elif $postgres_three_hosts then
+        require(three_hosts; "A distinct PostgreSQL host and two distinct Hub hosts with direct database TLS are required")
       else require(direct_hosts; "Distinct Hub hosts and direct LAN TLS evidence are required") end,
       require(.database_role == "mantis_runtime" and .database_tls == "verify-full" and
         .database_schema_mode == "audit" and .database_synchronous_commit == "on";
@@ -248,6 +258,9 @@ jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --
     elif $postgres_local then
       if $functional_only then "PostgreSQL same-host writes, events and boards verified on both Hubs."
       else "PostgreSQL same-host capacity verified on both Hubs." end
+    elif $postgres_three_hosts then
+      if $functional_only then "PostgreSQL three-host writes, events and boards verified."
+      else "PostgreSQL three-host direct-TLS capacity verified on both Hubs." end
     elif $functional_only then
       "PostgreSQL direct-LAN writes, events and boards verified on both Hubs. Capacity verdict requires the default mode."
     else "PostgreSQL direct-LAN capacity verified on both Hubs" end

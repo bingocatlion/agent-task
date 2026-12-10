@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -46,14 +47,27 @@ func capacityConnection(uri string) *mongo.Client {
 	return connection(uri)
 }
 
+func mongoFixtureEndpoint(address string) bool {
+	endpoint, err := netip.ParseAddrPort(address)
+	if err != nil || !endpoint.Addr().Is4() || endpoint.Port() == 0 {
+		return false
+	}
+	return endpoint.Addr() == netip.MustParseAddr("127.0.0.1") || (endpoint.Addr().IsPrivate() &&
+		slices.Contains(strings.Split(os.Getenv("MANTIS_FIXTURE_MONGO_PRIVATE_ENDPOINTS"), ","), address))
+}
+
 func main() {
 	if len(os.Args) != 5 || os.Getenv("MANTIS_FIXTURE_CA") == "" {
-		panic("expected a fixture action, three loopback addresses, and a test CA")
+		panic("expected a fixture action, three configured addresses, and a test CA")
 	}
 	addresses := os.Args[2:]
+	private := os.Getenv("MANTIS_FIXTURE_MONGO_PRIVATE_ENDPOINTS")
+	if private != "" && strings.Join(addresses, ",") != private {
+		panic("private endpoints do not match the isolated MongoDB fixture")
+	}
 	for _, address := range addresses {
-		if !strings.HasPrefix(address, "127.0.0.1:") {
-			panic("fixture admin requires loopback MongoDB endpoints")
+		if !mongoFixtureEndpoint(address) {
+			panic("fixture admin requires isolated MongoDB endpoints")
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -62,16 +76,30 @@ func main() {
 	openReplica := connection
 	if os.Args[1] == "capacity-write-counters" || os.Args[1] == "capacity-journal-settings" {
 		openReplica = capacityConnection
+	} else if os.Args[1] != "configure" && os.Getenv("MANTIS_FIXTURE_ADMIN_PASSWORD") != "" {
+		openReplica = func(uri string) *mongo.Client {
+			credentials := url.UserPassword("fixture-admin", os.Getenv("MANTIS_FIXTURE_ADMIN_PASSWORD")).String()
+			return connection(strings.Replace(uri, "mongodb://", "mongodb://"+credentials+"@", 1) +
+				"&authSource=admin&authMechanism=SCRAM-SHA-256")
+		}
 	}
 	replica := openReplica("mongodb://" + strings.Join(addresses, ",") + "/?replicaSet=mantis-native" + tls)
 	defer func() { _ = replica.Disconnect(context.Background()) }()
-	direct := connection("mongodb://" + addresses[0] + "/?directConnection=true" + tls)
+	bootstrap := addresses[0]
+	if private != "" {
+		bootstrap = fmt.Sprintf("127.0.0.1:%d", netip.MustParseAddrPort(addresses[0]).Port())
+	}
+	direct := connection("mongodb://" + bootstrap + "/?directConnection=true" + tls)
 	defer func() { _ = direct.Disconnect(context.Background()) }()
 	switch os.Args[1] {
 	case "configure":
 		var members bson.A
 		for i, address := range addresses {
-			members = append(members, bson.D{{Key: "_id", Value: i}, {Key: "host", Value: address}})
+			member := bson.D{{Key: "_id", Value: i}, {Key: "host", Value: address}}
+			if i == 0 && private != "" {
+				member = append(member, bson.E{Key: "priority", Value: 2})
+			}
+			members = append(members, member)
 		}
 		if err := direct.Database("admin").RunCommand(ctx, bson.D{{Key: "replSetInitiate", Value: bson.D{
 			{Key: "_id", Value: "mantis-native"}, {Key: "members", Value: members},
@@ -80,7 +108,14 @@ func main() {
 		}
 		primary := awaitPrimary(ctx, replica, "")
 		if os.Getenv("MANTIS_FIXTURE_RUNTIME_PASSWORD") != "" {
-			createFixtureAccounts(ctx, primary, addresses, tls)
+			if !slices.Contains(addresses, primary) || (private != "" && primary != addresses[0]) {
+				panic("expected the primary of the isolated replica set")
+			}
+			accountEndpoint := primary
+			if private != "" {
+				accountEndpoint = bootstrap
+			}
+			createFixtureAccounts(ctx, accountEndpoint, tls)
 		}
 		fmt.Println("MongoDB fixture primary ready", primary)
 	case "primary":
@@ -2249,10 +2284,7 @@ func changeFixtureReceipt(ctx context.Context, client *mongo.Client, delta int32
 	}
 }
 
-func createFixtureAccounts(ctx context.Context, primary string, addresses []string, tls string) {
-	if primary != addresses[0] && primary != addresses[1] && primary != addresses[2] {
-		panic("expected the primary of the isolated replica set")
-	}
+func createFixtureAccounts(ctx context.Context, endpoint, tls string) {
 	database := os.Getenv("MANTIS_MONGODB_DATABASE")
 	adminPassword := os.Getenv("MANTIS_FIXTURE_ADMIN_PASSWORD")
 	migrationPassword := os.Getenv("MANTIS_FIXTURE_MIGRATION_PASSWORD")
@@ -2260,7 +2292,7 @@ func createFixtureAccounts(ctx context.Context, primary string, addresses []stri
 	if database != "mantis_contract" || len(adminPassword) < 32 || len(migrationPassword) < 32 || len(runtimePassword) < 32 {
 		panic("expected generated credentials for the isolated MongoDB fixture")
 	}
-	uri := "mongodb://" + primary + "/?directConnection=true" + tls
+	uri := "mongodb://" + endpoint + "/?directConnection=true" + tls
 	direct := connection(uri)
 	defer func() { _ = direct.Disconnect(context.Background()) }()
 	create := func(client *mongo.Client, database, user, password, role string) {
@@ -2280,6 +2312,22 @@ func createFixtureAccounts(ctx context.Context, primary string, addresses []stri
 	defer func() { _ = admin.Disconnect(context.Background()) }()
 	create(admin, database, "fixture-migration", migrationPassword, "dbOwner")
 	create(admin, database, "fixture-runtime", runtimePassword, "readWrite")
+	if password := os.Getenv("MANTIS_FIXTURE_ROUNDTRIP_PASSWORD"); password != "" {
+		if os.Getenv("MANTIS_FIXTURE_MONGO_PRIVATE_ENDPOINTS") == "" || len(password) < 32 {
+			panic("expected a generated round-trip credential for the isolated private fixture")
+		}
+		roles := bson.A{}
+		for _, name := range []string{database, database + "_frozen_clone", database + "_ready_clone", database + "_sealed_clone",
+			database + "_return_target", database + "_return_target_occupied", database + "_return_target_copy",
+			"mantis_return_seal_a", "mantis_return_seal_b", "mantis_return_activated_copy"} {
+			roles = append(roles, bson.D{{Key: "role", Value: "dbOwner"}, {Key: "db", Value: name}})
+		}
+		if err := admin.Database("admin").RunCommand(ctx, bson.D{{Key: "createUser", Value: "fixture-roundtrip"},
+			{Key: "pwd", Value: password}, {Key: "roles", Value: roles},
+			{Key: "writeConcern", Value: bson.D{{Key: "w", Value: "majority"}}}}).Err(); err != nil {
+			panic("could not grant the isolated round-trip roles")
+		}
+	}
 	if password := os.Getenv("MANTIS_FIXTURE_MONITOR_PASSWORD"); password != "" {
 		create(admin, "admin", "fixture-monitor", password, "clusterMonitor")
 	}
@@ -2365,8 +2413,8 @@ func verifyFixtureProjectReplication(ctx context.Context, addresses []string) {
 func awaitFixtureMemberStates(ctx context.Context, addresses []string, tls string, minority bool) {
 	clients := make([]*mongo.Client, 0, len(addresses))
 	for _, address := range addresses {
-		if !strings.HasPrefix(address, "127.0.0.1:") {
-			panic("expected a loopback address for the isolated MongoDB fixture")
+		if !mongoFixtureEndpoint(address) {
+			panic("expected an address from the isolated MongoDB fixture")
 		}
 		client := connection("mongodb://" + address + "/?directConnection=true" + tls)
 		clients = append(clients, client)

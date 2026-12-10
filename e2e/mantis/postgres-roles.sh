@@ -108,6 +108,8 @@ JS
       capacity_flags+=(--functional-only)
     fi
     bash "$here/../../scripts/verify-mantis-postgres-capacity.sh" "${capacity_flags[@]}" "$MANTIS_CAPACITY_REPORT"
+  elif [ -n "${MANTIS_CAPACITY_FIRST_SSH_PEER:-}" ]; then
+    bash "$here/../../scripts/verify-mantis-postgres-capacity.sh" --postgres-three-hosts "$MANTIS_CAPACITY_REPORT"
   elif [ -n "$peer_dsn" ]; then
     bash "$here/../../scripts/verify-mantis-postgres-capacity.sh" "$MANTIS_CAPACITY_REPORT"
   else

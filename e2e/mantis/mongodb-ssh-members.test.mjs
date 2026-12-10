@@ -25,6 +25,16 @@ test('validates SSH socket and platform mappings', () => {
   }), /requires an absolute path and SHA-256/)
 })
 
+test('limits direct membership to isolated private endpoints', () => {
+  const config = {MANTIS_MONGO_PRIVATE_HOSTS: '172.17.1.10,172.17.1.11,172.17.1.12', MANTIS_MONGO_PRIVATE_PORT: '27183'}
+  assert.equal(sshFixtureOptions(peers, config).privatePort, 27183)
+  assert.throws(() => sshFixtureOptions(peers.slice(0, 1), config), /two distinct SSH peers/)
+  for (const addresses of ['172.17.1.10,172.17.1.10,172.17.1.12', '172.17.1.10,192.0.2.11,172.17.1.12']) {
+    assert.throws(() => sshFixtureOptions(peers, {...config, MANTIS_MONGO_PRIVATE_HOSTS: addresses}), /distinct private IPv4/)
+  }
+  assert.throws(() => sshFixtureOptions(peers, {...config, MANTIS_MONGO_PRIVATE_PORT: '0'}), /isolated TCP port/)
+})
+
 function setup(t, testVersion) {
   const dir = mkdtempSync(join(tmpdir(), 'mantis-mongo-ssh-test.'))
   const log = join(dir, 'ssh.log')

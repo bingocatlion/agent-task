@@ -211,6 +211,52 @@ func verifyPostgresLeaseReadback(t *testing.T, writer, peer *Schema) {
 		fixture.assertEvents(t, peer, "review_approve", 1)
 	})
 
+	t.Run("explicit handoff and settled continuations replay without a project write lock", func(t *testing.T) {
+		for _, fixtureCase := range []struct {
+			name  string
+			tasks int
+			next  bool
+		}{
+			{name: "handoff-only", tasks: 1},
+			{name: "empty-queue", tasks: 1, next: true},
+			{name: "issued-lease", tasks: 2, next: true},
+		} {
+			t.Run(fixtureCase.name, func(t *testing.T) {
+				fixture := newPostgresLeaseReadback(t, writer, "handoff-locked-"+fixtureCase.name, fixtureCase.tasks)
+				in := fixture.handoff(t, writer, fixtureCase.next)
+				original, err := writer.TaskLeases().Handoff(t.Context(), in)
+				if err != nil || original.Status != "review" || (original.Next != nil) != (fixtureCase.tasks == 2) {
+					t.Fatalf("original handoff or continuation not committed: %v", err)
+				}
+				if fixtureCase.name == "empty-queue" {
+					fixture.createTasks(t, peer, 1)
+				}
+				unlock := holdProjectDuringLeaseReadback(t, peer, fixture.key)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				replay, err := writer.TaskLeases().Handoff(ctx, in)
+				if err != nil || !reflect.DeepEqual(replay, original) {
+					t.Fatalf("committed handoff replay waited for the project lock or changed: %v", err)
+				}
+				altered := in
+				altered.Note = "A different handoff note"
+				_, err = writer.TaskLeases().Handoff(ctx, altered)
+				assertPostgresReviewFault(t, err, "CONFLICT")
+				unlock()
+				if fixtureCase.tasks == 2 {
+					fixture.takeOver(t, peer, original.Next.TaskID)
+					unlock = holdProjectDuringLeaseReadback(t, peer, fixture.key)
+					lost, err := writer.TaskLeases().Handoff(ctx, in)
+					if err != nil || lost.TaskID != original.TaskID || !lost.NextLeaseLost || lost.Next != nil {
+						t.Fatalf("locked replay exposed the superseded continuation: %v", err)
+					}
+					unlock()
+				}
+				fixture.assertEvents(t, peer, "task_handoff", 1)
+			})
+		}
+	})
+
 	t.Run("unconfirmed continuation requires an explicit retry", func(t *testing.T) {
 		fixture := newPostgresLeaseReadback(t, writer, "handoff-next-rejected", 2)
 		in := fixture.handoff(t, writer, true)

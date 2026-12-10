@@ -20,8 +20,27 @@ type handoffWriter func(context.Context, storage.TaskHandoff, string, string, []
 func (p *taskStore) writeHandoff(ctx context.Context, in storage.TaskHandoff, digest, fingerprint string, snapshot []byte) (handoffConfirmation, error) {
 	var out handoffConfirmation
 	err := retryTaskTransaction(ctx, func() error {
+		var authority pgx.Batch
+		authority.BeginTx(pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+		var agent string
+		var expiry time.Time
+		var active bool
+		var prior handoffReceipt
+		authority.Queue(handoffActorReceiptSQL, in.Tenant, digest, in.Project, in.RequestID).QueryRow(func(row pgx.Row) error {
+			var err error
+			agent, expiry, _, err = scanClaimActor(ctx, in.Project, row, append([]any{&active}, prior.columns()...)...)
+			return err
+		})
 		var err error
-		out, err = withTaskActorBatch(ctx, p.pool, in.ProjectKey, digest, func(tx pgx.Tx, agent string, expiry time.Time, _ string) (handoffConfirmation, error) {
+		out, err = withTaskBatchStart(ctx, p.pool, &authority, func(tx pgx.Tx) (handoffConfirmation, error) {
+			if !active {
+				return handoffConfirmation{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
+			}
+			if prior.exists() {
+				return prior.confirm(in, fingerprint)
+			}
+			// A peer may have committed since the initial read. The writing
+			// statement checks the same receipt again after acquiring the lock.
 			return commitHandoffBatch(ctx, tx, in, agent, expiry, digest, fingerprint, snapshot)
 		})
 		return err
@@ -82,7 +101,7 @@ func (p *taskStore) handoffOn(ctx context.Context, write handoffWriter, continua
 	}
 	// A follow-up can be retried independently once the handoff is durable.
 	applyNext := func(tx pgx.Tx, readbackOnly bool) (storage.TaskHandoffResult, error) {
-		next, lost, err := resolveHandoffNext(ctx, tx, in, digest, fingerprint, confirmed.nextState == "sealed", readbackOnly)
+		next, lost, err := resolveHandoffNext(ctx, tx, in, digest, fingerprint, confirmed.nextState == "sealed", readbackOnly, confirmed.replayed)
 		if err != nil {
 			return storage.TaskHandoffResult{}, err
 		}
@@ -128,14 +147,20 @@ func checkMongoReturnSubmissionCredential(row pgx.Row) error {
 	return err
 }
 
-func resolveHandoffNext(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, digest, fingerprint string, requireImported, readbackOnly bool) (*storage.TaskLease, bool, error) {
+func resolveHandoffNext(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, digest, fingerprint string, requireImported, readbackOnly, replayed bool) (*storage.TaskLease, bool, error) {
 	agent, expires, err := lockClaimActor(ctx, tx, in.ProjectKey, digest)
 	if err != nil {
 		return nil, false, err
 	}
 	key := storage.CommandKey{Project: in.Project, Principal: agent, Kind: "handoff-next", RequestID: in.RequestID}
 	cmd := storage.TaskClaimCommand{ProjectKey: in.ProjectKey, Labels: []string{}, Credential: in.Credential, SQLiteInputSHA256: in.SQLiteInputSHA256}
-	next, err := resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, expires, requireImported, readbackOnly, nil)
+	var next *storage.TaskLease
+	if readbackOnly || replayed {
+		next, err = resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, expires, requireImported, true, nil)
+	}
+	if !readbackOnly && (!replayed || errors.Is(err, errUnknownTaskCommit)) {
+		next, err = resolveClaimReceipt(ctx, tx, cmd, key, digest, fingerprint, expires, requireImported, false, nil)
+	}
 	var fault *storage.TaskClaimError
 	if errors.As(err, &fault) && fault.Code == "LEASE_LOST" {
 		return nil, true, nil

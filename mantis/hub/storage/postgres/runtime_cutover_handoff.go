@@ -14,19 +14,24 @@ import (
 type handoffConfirmation struct {
 	result    storage.TaskHandoffResult
 	nextState string
+	replayed  bool
 }
 
 // SQLite deduplicates handoffs per Agent across projects. Its archived
 // receipt takes precedence over a project-scoped native receipt.
-const findHandoffReceiptSQL = `SELECT project_id,task_id,fingerprint,convert_to(body::text,'UTF8') AS body,next_state,true AS imported
-	FROM mantis.cutover_handoff_receipts WHERE tenant_id=$1 AND principal_id=$4 AND request_id=$8
+const handoffReceiptLookupSQL = `SELECT project_id,task_id,fingerprint,convert_to(body::text,'UTF8') AS body,next_state,true AS imported
+	FROM mantis.cutover_handoff_receipts WHERE tenant_id=receipt_key.tenant AND principal_id=receipt_key.principal AND request_id=receipt_key.request
 	UNION ALL
 	SELECT project_id,'',fingerprint,body,'',false FROM mantis.command_receipts
-	WHERE tenant_id=$1 AND principal_id=$4 AND request_id=$8 AND project_id=$2 AND kind='task-handoff'
+	WHERE tenant_id=receipt_key.tenant AND principal_id=receipt_key.principal AND request_id=receipt_key.request
+		AND project_id=receipt_key.project AND kind='task-handoff'
 	ORDER BY imported DESC LIMIT 1`
 
 const handoffAuthoritySQL = `WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at),
-	prior AS MATERIALIZED (` + findHandoffReceiptSQL + `),
+	prior AS MATERIALIZED (
+		SELECT prior.* FROM (VALUES ($1::text,$2::text,$4::text,$8::text)) AS receipt_key(tenant,project,principal,request)
+		CROSS JOIN LATERAL (` + handoffReceiptLookupSQL + `) prior
+	),
 	authority AS MATERIALIZED (
 		SELECT $7::timestamptz>observed.at AS credential_active,
 			EXISTS(SELECT 1 FROM mantis.tasks t WHERE ` + activeLeasePredicate + ` AND lease_until>observed.at) AS lease_active
@@ -35,6 +40,12 @@ const handoffAuthoritySQL = `WITH observed AS MATERIALIZED (SELECT clock_timesta
 
 const handoffPriorColumnsSQL = `COALESCE(prior.project_id,''),COALESCE(prior.task_id,''),COALESCE(prior.fingerprint,''),prior.body,
 	COALESCE(prior.next_state,''),COALESCE(prior.imported,false)`
+
+const handoffActorReceiptSQL = `WITH actor AS MATERIALIZED (` + claimActorSQL + `),
+	receipt_key(tenant,project,principal,request) AS MATERIALIZED (SELECT $1::text,$3::text,id,$4::text FROM actor)
+	SELECT actor.*,actor.expires_at>clock_timestamp(),` + handoffPriorColumnsSQL + `
+	FROM actor JOIN receipt_key ON receipt_key.principal=actor.id
+	LEFT JOIN LATERAL (` + handoffReceiptLookupSQL + `) prior ON true`
 
 const readHandoffSQL = handoffAuthoritySQL + `
 	SELECT authority.credential_active,authority.lease_active,true,` + handoffPriorColumnsSQL + `,NULL::bytea
@@ -132,29 +143,18 @@ func commitHandoffBatch(ctx context.Context, tx pgx.Tx, in storage.TaskHandoff, 
 
 func scanHandoffConfirmation(row pgx.Row, in storage.TaskHandoff, fingerprint string, readbackOnly bool) (handoffConfirmation, error) {
 	var out handoffConfirmation
-	var credentialActive, leaseActive, provenanceComplete, imported bool
-	var project, task, previousFingerprint, nextState string
-	var previous, recorded []byte
-	if err := row.Scan(&credentialActive, &leaseActive, &provenanceComplete, &project, &task,
-		&previousFingerprint, &previous, &nextState, &imported, &recorded); err != nil {
+	var credentialActive, leaseActive, provenanceComplete bool
+	var prior handoffReceipt
+	var recorded []byte
+	columns := append([]any{&credentialActive, &leaseActive, &provenanceComplete}, prior.columns()...)
+	if err := row.Scan(append(columns, &recorded)...); err != nil {
 		return out, err
 	}
 	if !credentialActive {
 		return out, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 	}
-	if imported {
-		if project != in.Project || task != in.TaskID || previousFingerprint != in.SQLiteInputSHA256 {
-			return out, claimFault("CONFLICT", "Request ID was used for a different handoff.")
-		}
-		out.result.ImportedResponse, out.result.NextLeaseLost, out.nextState = previous, nextState == "lost", nextState
-		return out, nil
-	}
-	if previous != nil {
-		if previousFingerprint != fingerprint {
-			return out, claimFault("CONFLICT", "Request ID was used for a different handoff.")
-		}
-		err := json.Unmarshal(previous, &out.result)
-		return out, err
+	if prior.exists() {
+		return prior.confirm(in, fingerprint)
 	}
 	if readbackOnly {
 		return out, errUnknownTaskCommit
@@ -170,4 +170,36 @@ func scanHandoffConfirmation(row pgx.Row, in storage.TaskHandoff, fingerprint st
 	}
 	err := json.Unmarshal(recorded, &out.result)
 	return out, err
+}
+
+type handoffReceipt struct {
+	project, task, fingerprint string
+	body                       []byte
+	nextState                  string
+	imported                   bool
+}
+
+func (r *handoffReceipt) columns() []any {
+	return []any{&r.project, &r.task, &r.fingerprint, &r.body, &r.nextState, &r.imported}
+}
+
+func (r handoffReceipt) exists() bool { return r.imported || r.body != nil }
+
+func (r handoffReceipt) confirm(in storage.TaskHandoff, fingerprint string) (handoffConfirmation, error) {
+	var out handoffConfirmation
+	if r.imported {
+		if r.project != in.Project || r.task != in.TaskID || r.fingerprint != in.SQLiteInputSHA256 {
+			return out, claimFault("CONFLICT", "Request ID was used for a different handoff.")
+		}
+		out.result.ImportedResponse, out.result.NextLeaseLost, out.nextState = r.body, r.nextState == "lost", r.nextState
+	} else {
+		if r.fingerprint != fingerprint {
+			return out, claimFault("CONFLICT", "Request ID was used for a different handoff.")
+		}
+		if err := json.Unmarshal(r.body, &out.result); err != nil {
+			return out, err
+		}
+	}
+	out.replayed = true
+	return out, nil
 }

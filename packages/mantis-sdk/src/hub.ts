@@ -629,6 +629,7 @@ export interface HubDispatchReceipt {
   attempt: number;
   status: HubDispatchStatus;
   run_id?: string;
+  target?: HubDispatchTarget;
 }
 
 const api = "/api/hub/v1";

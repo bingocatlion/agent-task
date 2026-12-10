@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
-import { verifyHubBoard, verifyReviewerQueue, verifyRunnerControlRecovery, verifySingleReviewRecovery } from "./hub-board-ui.mjs";
+import { verifyHubBoard, verifyManualDispatchRecovery, verifyReviewerQueue, verifyRunnerControlRecovery, verifySingleReviewRecovery } from "./hub-board-ui.mjs";
 import { verifyMCPConnection } from "./hub-mcp-connection.mjs";
 import { startRunnerCutoverPlatform } from "./mongo-runner-cutover.mjs";
 
@@ -377,6 +377,7 @@ try {
     await verifyMCPConnection(browser, read, write, api, token, page, binary);
     await verifyReviewerQueue(browser, read, write, api);
     await verifySingleReviewRecovery(browser, read, write, api);
+    await verifyManualDispatchRecovery(browser, read, write, api, token, runnerPlatform);
     await verifyRunnerControlRecovery(browser, read, write, api, token, runnerPlatform);
     await verifyHubBoard(browser, read, write, api, token, page);
     await verifyRulesOverview(browser, page, read, write);

@@ -348,6 +348,7 @@ function TaskDialog({
   plan,
   timeline,
   canReview,
+  canDispatch,
   owner,
   agents,
   tasks,
@@ -362,6 +363,7 @@ function TaskDialog({
   plan?: HubPlan;
   timeline: HubEvent[];
   canReview: boolean;
+  canDispatch: boolean;
   owner: boolean;
   agents: HubAgent[];
   tasks: HubTask[];
@@ -482,7 +484,7 @@ function TaskDialog({
           <TaskDependencyGraph task={task} tasks={tasks} onSelect={onSelect} />
           {task.spec_sync_status === "pending" && <Typography variant="body2">等待回写 tasks.md</Typography>}
           {task.spec_sync_status === "synced" && <Typography variant="body2">已同步 tasks.md</Typography>}
-          <TaskDispatchPanel api={api} project={project} task={task} owner={owner} scope={scope} />
+          <TaskDispatchPanel api={api} project={project} task={task} owner={owner} canDispatch={canDispatch} scope={scope} />
           {detail?.documents?.some((doc) => doc.task_id === task.id) && (
             <Stack spacing={1}>
               <Typography variant="subtitle2">任务文档</Typography>
@@ -1057,6 +1059,7 @@ function App() {
               timeline={taskEvents}
               agents={view.agents}
               canReview={canReview}
+              canDispatch={!owner && canEdit}
               owner={owner}
               tasks={view.tasks}
               onSelect={setSelected}

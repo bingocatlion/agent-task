@@ -4,8 +4,11 @@ import { MantisSdkError } from "@mantis/sdk";
 import type { HubApi, HubDispatchAction, HubDispatchStatus, HubTask, HubTaskDispatch } from "@mantis/sdk";
 import { legacyRunHref, muiRunHref } from "./execution/navigation";
 import type { ReviewScope } from "./reviewWriteJournal";
-import { clearPendingRunnerControl, readPendingRunnerControl, storePendingRunnerControl } from "./runnerControlJournal";
-import type { PendingRunnerControl } from "./runnerControlJournal";
+import {
+  clearPendingRunnerControl, clearPendingRunnerDispatch, readPendingRunnerControl,
+  readPendingRunnerDispatch, storePendingRunnerControl, storePendingRunnerDispatch,
+} from "./runnerWriteJournal";
+import type { PendingRunnerControl, PendingRunnerDispatch } from "./runnerWriteJournal";
 import { newRequestID, writeMayHaveCommitted } from "./taskPresentation";
 
 export const dispatchStatusLabels: Record<HubDispatchStatus, string> = {
@@ -25,11 +28,12 @@ const controlLabels: Record<PendingRunnerControl["action"], string> = {
   retry: "恢复待领",
 };
 
-export function TaskDispatchPanel({ api, project, task, owner, scope }: {
+export function TaskDispatchPanel({ api, project, task, owner, canDispatch, scope }: {
   api: HubApi;
   project: string;
   task: HubTask;
   owner: boolean;
+  canDispatch: boolean;
   scope: ReviewScope;
 }) {
   const [view, setView] = useState<HubTaskDispatch>();
@@ -37,7 +41,7 @@ export function TaskDispatchPanel({ api, project, task, owner, scope }: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [pendingControl, setPendingControl] = useState(() => owner ? readPendingRunnerControl(scope, project, task.id) : undefined);
-  const request = useRef<{ target: string; id: string }>(undefined);
+  const [pendingDispatch, setPendingDispatch] = useState(() => canDispatch ? readPendingRunnerDispatch(scope, project, task.id) : undefined);
   const working = useRef(false);
 
   useEffect(() => {
@@ -92,21 +96,49 @@ export function TaskDispatchPanel({ api, project, task, owner, scope }: {
   const d = view?.dispatch;
   const targets = view?.targets ?? [];
   const target = targets.find((item) => item.id === selected) ?? targets[0];
-  const canDispatch = task.status === "todo" && target && (!d || terminal(d.status));
+  const canStart = canDispatch && task.status === "todo" && target && (!d || terminal(d.status));
   const unresolvedControl = owner ? pendingControl : undefined;
-  const controlsDisabled = busy || Boolean(unresolvedControl);
-  if (!d && !canDispatch && !error && !unresolvedControl) return null;
+  const unresolvedDispatch = canDispatch ? pendingDispatch : undefined;
+  const unresolvedWrite = unresolvedControl || unresolvedDispatch;
+  const controlsDisabled = busy || Boolean(unresolvedWrite);
+  if (!d && !canStart && !error && !unresolvedWrite) return null;
 
   function dispatch() {
-    if (!target || unresolvedControl) return;
-    const key = `${target.id}:${target.version}:${task.attempt}`;
-    if (request.current?.target !== key) {
-      const bytes = crypto.getRandomValues(new Uint8Array(16));
-      const id = Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
-      request.current = { target: key, id: `web-${id}` };
+    if (!target || !canStart || unresolvedWrite || working.current) return;
+    const { id, version, base_url, platform_project, workflow_id, runner_id } = target;
+    const command: PendingRunnerDispatch = {
+      project, taskId: task.id, requestId: newRequestID("runner-dispatch"),
+      target: { id, version, base_url, platform_project, workflow_id, runner_id },
+    };
+    storePendingRunnerDispatch(scope, command);
+    setPendingDispatch(command);
+    return submitDispatch(command);
+  }
+
+  function submitDispatch(command: PendingRunnerDispatch) {
+    if (!canDispatch) return;
+    function settle() {
+      clearPendingRunnerDispatch(scope, command);
+      setPendingDispatch(undefined);
     }
-    const { id } = request.current;
-    return respond(() => api.dispatchTask(project, task.id, id, target));
+    return respond(async () => {
+      try {
+        const receipt = await api.dispatchTask(command.project, command.taskId, command.requestId, command.target);
+        const pinned = receipt?.target;
+        const original = command.target;
+        if (receipt?.task_id !== command.taskId || !Number.isSafeInteger(receipt.attempt) || receipt.attempt < 1 ||
+          !Object.hasOwn(dispatchStatusLabels, receipt.status) || pinned?.id !== original.id ||
+          pinned.version !== original.version || pinned.base_url !== original.base_url ||
+          pinned.platform_project !== original.platform_project || pinned.workflow_id !== original.workflow_id ||
+          pinned.runner_id !== original.runner_id) {
+          throw new MantisSdkError("protocol", "执行派发应答与原请求不一致。");
+        }
+      } catch (error) {
+        if (!writeMayHaveCommitted(error)) settle();
+        throw error;
+      }
+      settle();
+    });
   }
 
   function control(action: HubDispatchAction) {
@@ -147,6 +179,13 @@ export function TaskDispatchPanel({ api, project, task, owner, scope }: {
     <Stack component="section" spacing={1} aria-label="执行派发">
       <Typography variant="subtitle2">执行派发</Typography>
       {error && <Alert severity="error">{error}</Alert>}
+      {unresolvedDispatch && (
+        <Alert severity="warning" action={
+          <Button color="inherit" size="small" disabled={busy} onClick={() => submitDispatch(unresolvedDispatch)}>重试原派发</Button>
+        }>
+          「{unresolvedDispatch.target.workflow_id} · {unresolvedDispatch.target.runner_id}」的派发等待确认。
+        </Alert>
+      )}
       {unresolvedControl && (
         <Alert severity="warning" action={
           <Button color="inherit" size="small" disabled={busy} onClick={() => submitControl(unresolvedControl)}>重试原控制</Button>
@@ -190,7 +229,7 @@ export function TaskDispatchPanel({ api, project, task, owner, scope }: {
           </Stack>
         </>
       )}
-      {canDispatch && (
+      {canStart && (
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { sm: "center" } }}>
           <TextField select fullWidth size="small" label="工作流与 Runner" value={target.id} disabled={controlsDisabled} onChange={(event) => setSelected(event.target.value)}>
             {targets.map((binding) => <MenuItem key={binding.id} value={binding.id}>{binding.workflow_id} · {binding.runner_id}</MenuItem>)}

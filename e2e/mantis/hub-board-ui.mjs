@@ -516,3 +516,104 @@ export async function verifyRunnerControlRecovery(browser, read, write, api, own
     await page.close();
   }
 }
+
+export async function verifyManualDispatchRecovery(browser, read, write, api, ownerToken, platform) {
+  const project = "demo";
+  const title = "Manual Runner dispatch recovery";
+  const workflow_id = "manual-ui-success";
+  const firstWorker = await api(write, "/agents", "POST", { project, name: "Manual dispatch Agent", scope: "write" });
+  const secondWorker = await api(write, "/agents", "POST", { project, name: "Peer dispatch Agent", scope: "write" });
+  const task = await api(write, "/tasks/create", "POST", { project, title, request_id: "runner-manual-ui-task" });
+  const taskPath = `/projects/${project}/tasks/${task.id}`;
+  const bind = (runner_id, enabled) => api(write, "/dispatches/bindings", "POST", {
+    project, base_url: platform.url, platform_project: "fixture-platform", workflow_id, runner_id, enabled,
+  });
+  const original = await bind("source-runner", true);
+  const starts = platform.starts();
+  const { next_cursor: before } = await api(write, `/projects/${project}/events?after=0`, "GET");
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8_000);
+  const dialog = page.getByRole("dialog", { name: title });
+  const dispatchTask = dialog.getByRole("button", { name: "派发此任务", exact: true });
+  const retry = dialog.getByRole("button", { name: "重试原派发", exact: true });
+  const closeTask = () => dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  async function connect(token) {
+    await page.getByLabel("访问 Token").fill(token);
+    await page.getByRole("button", { name: "连接", exact: true }).click();
+    await page.getByRole("textbox", { name: "搜索任务" }).fill(title);
+    await page.getByRole("article", { name: title, exact: true }).getByRole("button", { name: title }).filter({ hasText: title }).click();
+    await expect(dialog).toBeVisible();
+  }
+
+  try {
+    await page.goto(read);
+    await connect(firstWorker.token);
+    await dialog.getByRole("combobox", { name: "工作流与 Runner", exact: true }).click();
+    await page.getByRole("option", { name: "manual-ui-success · source-runner", exact: true }).click();
+    const attempts = [];
+    const receipts = [];
+    await page.route("**/api/hub/v1/dispatches/submit", async route => {
+      const input = route.request().postDataJSON();
+      if (input.resume) return route.continue();
+      attempts.push(input);
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      const receipt = await response.json();
+      receipts.push(receipt);
+      if (attempts.length === 1) await route.abort("failed");
+      else if (attempts.length === 2) {
+        await route.fulfill({ json: { ...receipt, target: { ...receipt.target, version: receipt.target.version + 1 } } });
+      } else await route.fulfill({ response });
+    });
+    await dispatchTask.click();
+    await expect(dialog.getByText("The connection to the API failed.", { exact: true })).toBeVisible();
+    await expect.poll(async () => (await api(write, taskPath, "GET")).status).toBe("review");
+    const { dispatch: settled } = await api(write, taskPath + "/dispatch", "GET");
+    assert.equal(settled.status, "succeeded");
+    assert.equal(settled.request_id, attempts[0].request_id);
+    assert.ok(settled.run_id);
+    const replaced = await bind("updated-runner", false);
+    assert.equal(replaced.id, original.id);
+    assert.equal(replaced.version, original.version + 1);
+
+    await page.reload();
+    await connect(secondWorker.token);
+    await expect(retry).toHaveCount(0);
+    await closeTask();
+    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await connect(firstWorker.token);
+    await expect(dialog.getByText("运行成功", { exact: true })).toBeVisible();
+    await expect(retry).toBeEnabled();
+    assert.equal(attempts.length, 1, "Reload and a different Agent must not submit the original dispatch automatically");
+    await retry.click();
+    await expect(dialog.getByText("执行派发应答与原请求不一致。", { exact: true })).toBeVisible();
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(dialog.getByText("运行成功", { exact: true })).toBeVisible();
+
+    assert.equal(attempts.length, 3);
+    assert.match(attempts[0].request_id, /^runner-dispatch-[a-f0-9]{32}$/);
+    assert.equal(attempts[0].binding_id, original.id);
+    assert.equal(attempts[0].binding_version, original.version);
+    const identity = ({ task_id, attempt, dispatch_key, target, input_digest }) => ({ task_id, attempt, dispatch_key, target, input_digest });
+    assert.ok(receipts[0].dispatch_key);
+    for (let index = 1; index < attempts.length; index++) {
+      assert.deepEqual(attempts[index], attempts[0]);
+      assert.deepEqual(identity(receipts[index]), identity(receipts[0]));
+      assert.equal(receipts[index].run_id, settled.run_id);
+      assert.equal(receipts[index].status, "succeeded");
+    }
+    assert.equal(receipts[0].target.runner_id, "source-runner");
+    assert.equal(platform.starts() - starts, 1);
+    const { items: events } = await api(write, `/projects/${project}/events?after=${before}`, "GET");
+    assert.deepEqual(events.filter(event => event.task_id === task.id &&
+      ["task_claimed", "task_handoff"].includes(event.kind)).map(event => event.kind), ["task_claimed", "task_handoff"]);
+    await page.reload();
+    await connect(firstWorker.token);
+    await expect(retry).toHaveCount(0);
+    assert.equal((await api(write, taskPath, "GET", undefined, ownerToken)).status, "review");
+    console.log("Manual Runner dispatch recovered the original binding and settled run after reload and binding replacement, with one platform start and one handoff event.");
+  } finally {
+    await page.close();
+  }
+}

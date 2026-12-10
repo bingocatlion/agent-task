@@ -11474,3 +11474,13 @@ Ubuntu ECS 上 SQLite SQL 060 和 PostgreSQL 16.16 TLS 1.3 SQL 059 各运行两�
 安装包 SHA-256 为 `90f7244540d7e2efa1c3f2808670bd8e01dca0013d0f667fac67438449795937`，包内 Hub 为 `eb15fe20dca09d985d75f072ffae645f85c419806712aefb54f1d5fb6a925394`，七轮汇总为 `202371670f0d0db0ad61401b5460d0b60e5d2899dc0fc7cd14aeef7b699de868`。Go 竞态测试验证为指定 REST 写入启用连接获取统计，并包含鉴权获取。29 项报告校验测试均通过。
 
 同一包使用独立迁移角色从 PostgreSQL SQL 058 升到 059。运行角色以审计模式在升级前被拒，升级后可启动。只读角色备份并在隔离库恢复后，复验加密查询、工作区文件与独立凭证。安装与 PostgreSQL 角色日志 SHA-256 分别为 `18e989dbb7fa45d0a4c1d60b4b00e2fffd82f03575376c3abe5503f9850d46e1` 和 `0956d6e366d5be8b8385d52560f48455ab5784033a391ddf9408995b5615918c`。
+
+### 手动派发刷新后的原运行复验
+
+2026-12-10（北京时间）。旧版在手动派发已提交、浏览器丢失应答后，刷新无法找回原派发请求。新版本在写入前把项目、任务、目标绑定版本和派发请求 ID 保存在当前浏览器标签页。原 Agent 可重新打开详情并手动重试。Hub 核对原任务与固定目标，任务详情继续展示当前执行状态。
+
+Ubuntu ECS 上 SQLite SQL 060 与 PostgreSQL 16.16 TLS 1.3 SQL 059 各运行两个 Hub。真实 Chromium 通过受控执行平台夹具派发任务。首次 Hub 应答在写入后丢弃，随后 Owner 替换 Runner 并禁用该绑定。刷新后另一位具有写权限的 Agent 看不到原重试入口。原 Agent 恢复后遇到错误版本应答，继续保留原请求。
+
+最终重试使用原派发键，识别原任务、尝试、固定 Runner、输入摘要和已完成运行。第一次应答可以处于进行中，之后的回执反映同一运行进入待审核。两个数据库各核对一次平台创建、一条领取事件和一条交接事件。确认后刷新，待确认记录已清理。
+
+两库完整 Chromium 回归及 TypeScript、Vite 构建通过。同一 Hub 构建另用执行平台 HTTP、真实 Runner 和 Bubblewrap 0.9.0 复验 SQLite、PostgreSQL 两个丢失回执场景。Go 竞态测试核对单次实际终端执行及审批保留原运行证据。浏览器复现及两库日志 SHA-256 依次为 `342c9703d708f0f63975c93a648e46debf8b02943b28bc7f526c46ffd1910fdd`、`aa861cdc8aacb6f8e37875bb0edb1c766f1fac442cf75918384ed2fe2cb5bd5a`、`c03da50c87b2ac66c9d7148a333fd4c02c2d2226ab61aef2237237ec05db97bb`。真实 Runner 日志为 `a52aa6d05257f66723a5c4506a007bfe6b26005dc6cfce5c45a5f36706dcd485`。Hub 为 `eb15fe20dca09d985d75f072ffae645f85c419806712aefb54f1d5fb6a925394`，Web 入口脚本为 `d68b3fd9b25646492e14937cc42dd0d69935fee6268c3ce2766379f3b8ca769b`。

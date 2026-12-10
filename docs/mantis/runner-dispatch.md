@@ -39,6 +39,8 @@ Retry with the same request and target values while the original lease is valid.
 
 The Hub records an empty manual selection under its request ID. Repeating that request returns the same result even after more tasks become eligible. Use a new request ID to select from the current queue. The managed endpoint continues to report an empty selection as `409 CONFLICT` with the message `No eligible Hub task in the selected project or change.`
 
+In the task details, a write Agent can select a workflow and Runner and dispatch that task. After an interrupted response, reopen the task in the same browser tab as the original Agent and choose **重试原派发**. The Hub reconciles the original request and binding version. The response can reflect the original run's later status. [Browser acceptance](../../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#手动派发刷新后的原运行复验)
+
 Apply execution migration `050_mantis_run_dispatch_keys.sql` and deploy the keyed platform API before upgrading the Hub. The platform commits the association and run together. The Hub uses `POST /api/runs/dispatch` for keyed creation and `GET /api/runs/by-dispatch-key/{key}?projectId=...` for lookup. Run lookup requires project read access. A key stays reserved if its run is deleted.
 
 Use the Owner credential to cancel or reconcile an existing request.
@@ -61,7 +63,7 @@ Run `MANTIS_VERIFY_REAL_RUNNER=1 bash e2e/mantis/postgres-schema.sh` to exercise
 | Endpoint | Authorization and behavior |
 | --- | --- |
 | `POST /api/hub/v1/dispatches/bindings` | Owner only. Writes `project`, `base_url`, `platform_project`, `workflow_id`, `runner_id` and `enabled`. Returns the binding ID and version. Accepts a stable `request_id`. |
-| `POST /api/hub/v1/dispatches/submit` | Project Agent credential with write access. Sends `project`, optional `change`, `request_id`, `base_url`, `platform_project` and `workflow_id`. Advances the dispatch using server-held credentials and returns the current receipt. |
+| `POST /api/hub/v1/dispatches/submit` | Project Agent credential with write access. Sends `project`, `request_id`, `base_url`, `platform_project` and `workflow_id`. Accepts an optional `change`, `task_id`, and the paired `binding_id` and `binding_version`. Advances the dispatch using server-held credentials and returns the current receipt. |
 | `POST /api/hub/v1/dispatches/reconcile` | Owner only. Sends `project`, `request_id` and `action` (`inspect`, `cancel`, `release`, `retry`). An optional `control_request_id` names a cancellation, settled release or retry. Reusing it for another action or dispatch in the project returns `409 CONFLICT`. |
 | `POST /api/hub/v1/dispatches/auto-policy` | Owner only. Enables or disables the project policy. Enabling requires `project`, `binding_id`, `agent_id` and `enabled: true`. Accepts a stable `request_id`. |
 | `GET /api/hub/v1/projects/{project}/dispatch-auto` | Owner only. Reads the configured policy. The default is disabled. |

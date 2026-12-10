@@ -44,6 +44,9 @@ func TestPlatformRoleRegistersHubInstance(t *testing.T) {
 	if err = json.Unmarshal(raw, &config); err != nil {
 		t.Fatal(err)
 	}
+	if !slices.Contains(cfg.Args, `mcp_servers.mantis.tools.whoami.approval_mode="approve"`) {
+		t.Fatal("unattended Codex cannot verify its Hub identity")
+	}
 	m := config.MCPServers["mantis"]
 	for _, value := range []string{"-session", "-source", "platform", "-definition", agent.ID} {
 		if !slices.Contains(m.Args, value) {
@@ -58,7 +61,7 @@ func TestPlatformRoleRegistersHubInstance(t *testing.T) {
 		defer cancel()
 		args := []string{"exec", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral", "-s", "read-only"}
 		args = append(args, cfg.Args...)
-		args = append(args, "-c", `mcp_servers.mantis.enabled_tools=["whoami"]`, "-c", `mcp_servers.mantis.tools.whoami.approval_mode="approve"`, "Call mantis.whoami and return only the agent_id. Do not use shell.")
+		args = append(args, "-c", `mcp_servers.mantis.enabled_tools=["whoami"]`, "Call mantis.whoami and return only the agent_id. Do not use shell.")
 		cmd := exec.CommandContext(ctx, "codex", args...)
 		cmd.Dir = workspace
 		out, err := cmd.Output()

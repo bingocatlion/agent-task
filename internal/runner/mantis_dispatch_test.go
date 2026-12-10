@@ -232,6 +232,9 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	verifySDK := !managed && scenario == "success" && os.Getenv("MANTIS_SDK_CONTRACT") == "1"
 	verifyZYMI := !managed && scenario == "success" && os.Getenv("MANTIS_ZYMI_WORKSPACE_BIN") != ""
 	timeout := 45 * time.Second
+	if scenario == "web-review" {
+		timeout = 4 * time.Minute
+	}
 	if verifySDK || verifyZYMI {
 		timeout = 3 * time.Minute
 	}
@@ -346,6 +349,11 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	if notify {
 		env = append(env, "MANTIS_NOTIFICATION_PLATFORM_TOKEN="+platformToken)
 	}
+	var webAccount string
+	if scenario == "web-review" {
+		webAccount = setupWebReviewAccount(t, root)
+		env = append(env, "MANTIS_CONSOLE_ACCOUNTS_FILE="+filepath.Join(root, "accounts.json"))
+	}
 	db := filepath.Join(root, "hub.sqlite")
 	dbArgs := []string{"-db", db}
 	if managed {
@@ -386,6 +394,9 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		t.Helper()
 		starts++
 		args := append([]string{"serve", "-listen", "127.0.0.1:0", "-print-address", "-parent-stdin"}, dbArgs...)
+		if scenario == "web-review" {
+			args = append(args, "-web-dir", "../../mantis/web/dist", "-dispatch-interval", "1s")
+		}
 		if managed {
 			interval := "1h"
 			if starts > 1 || automatic {
@@ -459,6 +470,10 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 	originalBinding := runHub("", bindingArgs...)
 	if err := json.Unmarshal(originalBinding, &binding); err != nil || binding.ID == "" {
 		t.Fatalf("unexpected Runner binding: %+v (%v)", binding, err)
+	}
+	if scenario == "web-review" {
+		verifyPlatformWebReview(t, ctx, store, definition, platform.URL, hubURL, binary, webAccount, agent.Token, ownerKey, imported[0].ID, user)
+		return
 	}
 	if replay := runHub("", bindingArgs...); string(replay) != string(originalBinding) {
 		t.Fatalf("CLI changed the original Runner binding receipt: %s", replay)

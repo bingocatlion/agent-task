@@ -132,6 +132,11 @@ func securityHeaders() gin.HandlerFunc {
 		path := c.Request.URL.Path
 		frameOptions := "DENY"
 		csp := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; frame-src 'self' blob:"
+		if path == "/execution/" {
+			if hub := configuredHubWeb(); hub != nil {
+				csp += " " + hub.Scheme + "://" + hub.Host
+			}
+		}
 		if strings.HasPrefix(path, "/chatbot/") {
 			frameOptions = "SAMEORIGIN"
 			csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; frame-src 'self' blob:; form-action 'self'"

@@ -173,6 +173,9 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 		if filepath.Base(server.Command) == "mantis-hub" && len(server.Args) > 0 && server.Args[0] == "stdio" && slices.Contains(server.Args, "-account") {
 			server.Args = append(slices.Clone(server.Args), "-source", "platform", "-session", rand.Text(), "-definition", a.ID)
 			mergedMCP[i] = server
+			if ex.Kind == "codex" {
+				compiled.Args = append(compiled.Args, "-c", "mcp_servers."+safeID(server.ID)+`.tools.whoami.approval_mode="approve"`)
+			}
 		}
 	}
 	if strings.TrimSpace(options.GateResultPath) != "" {
@@ -181,6 +184,11 @@ func materializeInvocationForDriver(workspace, invocationID string, ex domain.Ex
 			return compiled, err
 		}
 		mergedMCP = append(mergedMCP, gateServer)
+		// The generated tool reports this node's result. Workflow approval
+		// nodes still require a separate authenticated human decision.
+		if ex.Kind == "codex" {
+			compiled.Args = append(compiled.Args, "-c", "mcp_servers."+gateMCPServerID+`.tools.submit_gate_result.approval_mode="approve"`)
+		}
 	}
 	if options.BrowserMCP != nil {
 		mergedMCP = append(mergedMCP, *options.BrowserMCP)

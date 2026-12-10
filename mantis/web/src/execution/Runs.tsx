@@ -40,6 +40,8 @@ export function Runs({ id, project, projects, session, approvals = false }: {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [create, setCreate] = useState(false);
+  const [dispatch, setDispatch] = useState(false);
+  const hubURL = document.querySelector<HTMLMetaElement>('meta[name="mantis-hub-web"]')?.content;
   const editable = projects.filter(item => canWrite(session, item));
   const runs = useQuery(useCallback((signal: AbortSignal) => id ? Promise.resolve([]) : executionApi.runsIn(project, { signal }), [id, project]), id ? 0 : 4000);
   const items = (runs.value ?? []).filter(run => (!approvals || run.status === "waiting") &&
@@ -57,6 +59,7 @@ export function Runs({ id, project, projects, session, approvals = false }: {
             {["queued", "running", "waiting", "succeeded", "failed", "cancelled"].map(value =>
               <MenuItem key={value} value={value}>{t(...statuses[value])}</MenuItem>)}
           </TextField>
+          {hubURL && <Button variant="outlined" onClick={() => setDispatch(true)}>{t("派发 Hub 任务", "Dispatch Hub task")}</Button>}
           {(project ? editable.some(item => item.id === project) : editable.length > 0) &&
             <Button variant="contained" onClick={() => setCreate(true)}>{t("发起运行", "Start run")}</Button>}
         </>}
@@ -69,6 +72,11 @@ export function Runs({ id, project, projects, session, approvals = false }: {
           { label: t("状态", "Status"), render: run => <Status status={run.status} /> },
           { label: t("更新时间", "Updated"), render: run => timestamp(run.updatedAt) },
         ]} />)}
+      {dispatch && hubURL && <Dialog open fullScreen onClose={() => setDispatch(false)} aria-labelledby="hub-dispatch-title">
+        <DialogTitle id="hub-dispatch-title">{t("派发 Hub 任务", "Dispatch Hub task")}</DialogTitle>
+        <Box component="iframe" src={hubURL} title={t("Hub 任务看板", "Hub task board")} sx={{ flex: 1, border: 0 }} />
+        <DialogActions><Button onClick={() => setDispatch(false)}>{t("关闭", "Close")}</Button></DialogActions>
+      </Dialog>}
       {create && <StartRun projects={editable} project={project} close={() => setCreate(false)} started={run => {
         setCreate(false); location.hash = routeHref("runs", run.id, runProject(run));
       }} />}

@@ -106,3 +106,17 @@ MANTIS_HUB_BIN="$bin_dir/mantis-hub" go test ./internal/runner \
 The acceptance uses a temporary execution-platform control-plane store, the real Runner daemon with a native terminal workflow, and a separate Mantis Hub process. It verifies one upstream execution, a repeatable dispatch receipt, execution evidence on the original Hub task, and the transition to review. The fault-injection case discards a committed platform response and restarts the Hub before retrying the same request.
 
 [Go architecture](architecture.md) · [Go development guide](development.md)
+
+## Dispatch and approve from the execution workbench
+
+Configure the platform's `MANTIS_HUB_WEB_URL` to point to the Hub web build. Under **Runs → Dispatch Hub task**, connect a project writer and dispatch the selected task using its workflow and Runner binding. Open the linked run to approve its human gate. When the run succeeds the original Hub task enters review. An authorized Hub reviewer can then approve it in the task board.
+
+For the SQLite browser acceptance, build both web bundles and the Hub binary, supply an authenticated local Codex Runner and Chrome, then run the following from the repository root. The fixture creates temporary projects, bindings and accounts.
+
+```sh
+MANTIS_LIVE_CODEX=1 MANTIS_HUB_BIN=/absolute/path/to/mantis-hub \
+MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
+go test -count=1 -timeout 5m -run '^TestPlatformWebReviewWithCodex$' -v ./internal/runner
+```
+
+[Browser acceptance and retained instance](session-instances/platform-web-review.html)

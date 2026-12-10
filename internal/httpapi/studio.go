@@ -254,8 +254,7 @@ func serveMantisExecution(static fs.FS, w http.ResponseWriter, r *http.Request) 
 			http.NotFound(w, r)
 			return
 		}
-		if hub, err := url.Parse(strings.TrimSpace(os.Getenv("MANTIS_HUB_WEB_URL"))); err == nil &&
-			(hub.Scheme == "https" || hub.Scheme == "http") && hub.Hostname() != "" && hub.User == nil && hub.RawQuery == "" && hub.Fragment == "" {
+		if hub := configuredHubWeb(); hub != nil {
 			body = []byte(strings.Replace(string(body), "</head>", `<meta name="mantis-hub-web" content="`+htmlpkg.EscapeString(hub.String())+`"></head>`, 1))
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -274,4 +273,16 @@ func serveMantisExecution(static fs.FS, w http.ResponseWriter, r *http.Request) 
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
 	http.ServeFileFS(w, r, static, "mantis-execution/"+name)
+}
+
+// Restrict the frame source to the configured HTTP origin. Host syntax is also
+// checked because the origin is interpolated into a CSP source expression.
+var hubFrameHost = regexp.MustCompile(`^[a-zA-Z0-9.:[\]\-]+$`)
+
+func configuredHubWeb() *url.URL {
+	hub, err := url.Parse(strings.TrimSpace(os.Getenv("MANTIS_HUB_WEB_URL")))
+	if err != nil || (hub.Scheme != "https" && hub.Scheme != "http") || hub.Hostname() == "" || !hubFrameHost.MatchString(hub.Host) || hub.User != nil || hub.RawQuery != "" || hub.Fragment != "" {
+		return nil
+	}
+	return hub
 }

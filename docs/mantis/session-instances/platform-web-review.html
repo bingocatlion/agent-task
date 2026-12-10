@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mantis 执行工作台网页审批验收</title><style>
+body{font:16px/1.7 system-ui;color:#18372b;max-width:830px;margin:36px auto;padding:0 18px}h1{border-bottom:3px solid #198558;padding-bottom:12px}th,td{text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid #cadbd0}table{border-collapse:collapse;width:100%}code{overflow-wrap:anywhere}dt{font-weight:600}dd{margin:0 0 10px}
+</style></head><body><main><h1>执行工作台网页审批验收</h1>
+<p>2026-12-10 · 通过 · Chromium、原生 Runner、真实 Codex、独立 SQLite Hub。完整测试耗时 28.52 秒。</p>
+<table><thead><tr><th>网页操作</th><th>服务端核对结果</th></tr></thead><tbody>
+<tr><td>在执行工作台选择「派发 Hub 任务」，打开原任务并点击「派发此任务」。</td><td>任务从 <code>todo</code> 进入 <code>doing</code>。绑定的 Runner 领取 Codex 节点。</td></tr>
+<tr><td>从原任务打开对应运行，查看 Codex 的结果。</td><td>Codex 调用 Hub 身份工具，计算 19 + 23。节点日志同一条记录包含真实实例 ID 和结果 42。</td></tr>
+<tr><td>在运行详情选择人工关卡并确认批准。</td><td>网页提交的节点为 <code>gate</code>，服务端返回 HTTP 200。运行成功，Hub 按相同运行 ID 将原任务送审。</td></tr>
+<tr><td>用 Hub 审核人身份填写意见并点击「审核通过」，再次打开原任务。</td><td>页面和 Hub API 均显示已完成。实例记录保留了平台来源、角色、归属人、会话及退出时间。</td></tr></tbody></table>
+<h2>本次运行</h2><dl><dt>Hub 原任务</dt><dd><code>t_fe10986c784c2f101aaca8c35ce69717991523983884de542d33525b6a20f52f</code></dd>
+<dt>执行平台运行</dt><dd><code>run-1796918317603144000</code></dd>
+<dt>Hub 实例</dt><dd><code>a_77214958ca8ee7fdc319584221eb42454b6accf7c8bde6346cd662165bb84c33</code></dd>
+<dt>实例所属会话</dt><dd><code>s_fae5b78ee400924a36500e052ca8e1fa</code></dd>
+<dt>归属账户</dt><dd><code>workbench-owner</code></dd>
+<dt>退出时间（UTC）</dt><dd><code>2026-12-10T15:58:58.745Z</code></dd>
+</dl><p>角色为 <code>web-review-codex</code>。工作台加载管理员配置的 Hub 网页；派单和审核分别使用各自已有权限的 Hub 凭据。复验使用本机已有的 Codex 登录态。</p></main></body></html>

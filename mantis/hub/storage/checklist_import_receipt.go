@@ -43,7 +43,8 @@ func (in RuntimePlanImport) RecordChecklistImport(ctx context.Context, receipts 
 	params, err := json.Marshal(struct {
 		Change, Goal, Repository, Digest string
 		Entries                          []codec.Entry
-	}{in.Change, in.Goal, in.RepositoryID, strings.ToLower(in.Digest), in.Entries})
+		Stage                            *MVPStage `json:"mvp_stage,omitempty"`
+	}{in.Change, in.Goal, in.RepositoryID, strings.ToLower(in.Digest), in.Entries, in.MVPStage})
 	if err != nil {
 		return nil, err
 	}

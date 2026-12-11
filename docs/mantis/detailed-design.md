@@ -142,3 +142,13 @@ MVP 保留现有打包、数据库初始化、升级和状态检查命令。升�
 每项关键场景用固定输入、独立任务与真实权限验证。单元覆盖状态、时序和版本，契约覆盖 HTTP/MCP 与存储边界，集成覆盖真实 SQLite、进程中断和 Runner。产品验收跑双机接力、审核、回写、本地安装和 ZYMI 试点。缩时用例、运行环境、使用的真实组件和证据分别记录。
 
 [产品方案](product.md) · [技术架构](architecture.md) · [开发指南](development.md) · [OpenSpec MVP 任务](../../openspec/changes/complete-mantis-go-mvp/tasks.md)
+
+## MVP 阶段归属
+
+SQLite 062 提供独立的项目阶段 ID 和显示名。OpenSpec change 保存默认阶段，任务可以单独覆盖，也可恢复继承。旧记录默认未分配。阶段不改变 checklist 坐标、依赖、执行租约或 run ID。
+
+在计划页选择 tasks.md、change 和阶段后，预览并确认。CLI 支持 `import -mvp-stage mvp-1 -mvp-stage-name 核心协作`。无阶段重导保留默认值与任务覆盖；已有默认与请求阶段冲突时，使用显式计划归属修改。相同导入请求 ID 携带不同阶段会返回冲突。
+
+Hub 通过 `mvp_stages` 能力声明支持。Owner 可向 `POST /api/hub/v1/mvp-stage` 提交 project、change 或 task_id，以及 stage 对象。单任务设置 inherit=true 可清除覆盖。API 与 MCP 的计划、任务和领单结果包含可选的 mvp_stage。项目进度可从 `GET /api/hub/v1/projects/{project}/mvp-stages` 或 MCP 工具 `list_mvp_stages` 读取。按有效阶段汇总全部任务；分子仅包括当前 done 且具有批准记录的任务。写回数以成功确认事件和当前同步状态为准。源文件自带的勾选不计为 Hub 批准。
+
+本轮范围为 SQLite，其他驱动的 MVP 阶段适配待开发。有阶段数据时，向未支持该数据合同的后端切换将被拒绝。

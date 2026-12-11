@@ -23,6 +23,7 @@ type EventPage struct {
 	Next  int64   `json:"next_cursor"`
 }
 type Plan struct {
+	MVPStage  *MVPStage `json:"mvp_stage,omitempty"`
 	Change    string    `json:"change"`
 	Goal      string    `json:"goal"`
 	Updated   time.Time `json:"updated_at"`
@@ -73,7 +74,7 @@ func (s *Store) Plans(ctx context.Context, actor Actor, project string) ([]Plan,
 }
 
 func runtimePlan(row storage.RuntimePlan) Plan {
-	return Plan{Change: row.Change, Goal: row.Goal, Updated: row.Updated.UTC(), TaskCount: row.TaskCount}
+	return Plan{MVPStage: row.MVPStage, Change: row.Change, Goal: row.Goal, Updated: row.Updated.UTC(), TaskCount: row.TaskCount}
 }
 
 func (s *Store) getChange(ctx context.Context, actor Actor, in changeRef) (Plan, error) {

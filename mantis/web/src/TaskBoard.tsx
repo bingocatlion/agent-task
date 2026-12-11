@@ -48,6 +48,8 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
   refresh(): void;
 }) {
   const [filter, setFilter] = useState("");
+  const [stage,setStage]=useState("");
+  const stages = new Map(tasks.flatMap(task => task.mvp_stage ? [[task.mvp_stage.id, task.mvp_stage.name] as const] : []));
   const [query, setQuery] = useState("");
   const [groupByPlan, setGroupByPlan] = useState(true);
   const [pages, setPages] = useState<Partial<Record<HubStatus, number>>>({});
@@ -58,9 +60,9 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
   const selectedPlan = plans.find((plan) => plan.change === filter);
   const term = query.trim().toLocaleLowerCase();
   const visible = useMemo(() => tasks.filter((task) =>
-    (!selectedPlan || task.change === selectedPlan.change) &&
+    (!stage || (task.mvp_stage?.id ?? "@none")===stage) && (!selectedPlan || task.change === selectedPlan.change) &&
     (!term || [task.title, task.spec_key, task.change, ...(task.labels ?? [])].some((value) => value.toLocaleLowerCase().includes(term))),
-  ).sort((a, b) => b.priority - a.priority || Number(b.attempt > 0) - Number(a.attempt > 0)), [tasks, selectedPlan, term]);
+  ).sort((a, b) => b.priority - a.priority || Number(b.attempt > 0) - Number(a.attempt > 0)), [tasks, selectedPlan, term,stage]);
   const neighbors = useMemo(() => queueNeighbors(visible, owner, canEdit), [visible, owner, canEdit]);
 
   async function send(command: BoardCommand) {
@@ -113,6 +115,9 @@ export function TaskBoard({ api, project, tasks, plans, agents, owner, canEdit, 
   return (
     <Stack spacing={2}>
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25}>
+        <TextField select size="small" label="MVP 阶段" value={stage} sx={{minWidth:150}} onChange={e=>{setStage(e.target.value);setPages({})}}>
+          <MenuItem value="">全部阶段</MenuItem><MenuItem value="@none">未分配阶段</MenuItem>
+          {Array.from(stages,([id,name])=><MenuItem key={id} value={id}>{name}</MenuItem>)}</TextField>
         <TextField size="small" label="搜索任务" value={query} onChange={(event) => { setQuery(event.target.value); setPages({}); }} />
         {plans.length > 0 && (
           <TextField select size="small" label="计划筛选" value={selectedPlan?.change ?? ""} onChange={(event) => { setFilter(event.target.value); setPages({}); }} sx={{ minWidth: 166 }}>

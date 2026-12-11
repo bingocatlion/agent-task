@@ -20,6 +20,7 @@ const (
 
 // PlanBundleInput supplies the exact project-scoped files inspected for import.
 type PlanBundleInput struct {
+	MVPStage     *MVPStage           `json:"mvp_stage,omitempty"`
 	Project      string              `json:"project"`
 	Change       string              `json:"change"`
 	Goal         string              `json:"goal,omitempty"`

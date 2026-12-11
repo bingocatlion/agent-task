@@ -80,6 +80,7 @@ func newHandler(api *httpAPI) (http.Handler, error) {
 	mux.Handle(hubMCPPath, api.withActor(accessMCP, registry.handler()))
 	mux.Handle("GET "+APIPrefix+"/capabilities", api.withActor(accessREST, readResponse(func(ctx context.Context, actor Actor, _ *http.Request) (Capabilities, error) {
 		capabilities, err := registry.capabilities(ctx, actor)
+		capabilities.MVPStages = true
 		capabilities.RegistrationApproval = actor.Owner
 		capabilities.CredentialLifecycle = actor.Owner
 		capabilities.IndependentCredentials = actor.Owner
@@ -287,6 +288,10 @@ func (a *httpAPI) restRoutes() *http.ServeMux {
 			return a.dispatchControl(ctx, actor, in)
 		}))
 	}
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/mvp-stages", read(func(ctx context.Context, a Actor, r *http.Request) ([]StageProgress, error) {
+		return s.stageProgress(ctx, a, projectRef{Project: r.PathValue("project")})
+	}))
+	m.HandleFunc("POST "+APIPrefix+"/mvp-stage", action(s.SetMVPStage))
 	m.HandleFunc("POST "+APIPrefix+"/openspec/import", action(s.Import))
 	m.HandleFunc("POST "+APIPrefix+"/openspec/import/preview", action(s.PreviewPlanBundle))
 	m.HandleFunc("POST "+APIPrefix+"/openspec/import/apply", action(s.ApplyPlanBundle))

@@ -81,21 +81,31 @@ func ReadProjectEventPage(ctx context.Context, tx *sql.Tx, project string, after
 	return out, rows.Err()
 }
 
-const planFields = `SELECT p.change_key,p.goal,p.updated,
+const planCounts = `SELECT p.change_key,p.goal,p.updated,
 	(SELECT COUNT(*) FROM tasks t WHERE t.project=p.project AND t.change_key=p.change_key)
-	FROM plans p`
+	`
+const planFields = planCounts + `,s.id,s.name FROM plans p LEFT JOIN plan_mvp_stages x ON x.project=p.project AND x.change_key=p.change_key
+    LEFT JOIN mvp_stages s ON s.project=x.project AND s.id=x.stage_id`
 
 func scanPlan(row interface{ Scan(...any) error }) (storage.RuntimePlan, error) {
 	var p storage.RuntimePlan
 	var at int64
-	err := row.Scan(&p.Change, &p.Goal, &at, &p.TaskCount)
+	var id, name sql.NullString
+	err := row.Scan(&p.Change, &p.Goal, &at, &p.TaskCount, &id, &name)
+	if id.Valid {
+		p.MVPStage = &storage.MVPStage{ID: id.String, Name: name.String}
+	}
 	p.Updated = time.UnixMilli(at).UTC()
 	return p, err
 }
 
 // ListProjectPlans reads summaries ordered by most recent import.
 func ListProjectPlans(ctx context.Context, tx *sql.Tx, project string) ([]storage.RuntimePlan, error) {
-	rows, err := tx.QueryContext(ctx, planFields+" WHERE p.project=? ORDER BY p.updated DESC,p.change_key", project)
+	fields, err := versionedStageSQL(ctx, tx, planFields, planCounts+",NULL,NULL FROM plans p")
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, fields+" WHERE p.project=? ORDER BY p.updated DESC,p.change_key", project)
 	if err != nil {
 		return nil, err
 	}
@@ -111,5 +121,9 @@ func ListProjectPlans(ctx context.Context, tx *sql.Tx, project string) ([]storag
 }
 
 func ReadPlan(ctx context.Context, tx *sql.Tx, project, change string) (storage.RuntimePlan, error) {
-	return scanPlan(tx.QueryRowContext(ctx, planFields+" WHERE p.project=? AND p.change_key=?", project, change))
+	fields, err := versionedStageSQL(ctx, tx, planFields, planCounts+",NULL,NULL FROM plans p")
+	if err != nil {
+		return storage.RuntimePlan{}, err
+	}
+	return scanPlan(tx.QueryRowContext(ctx, fields+" WHERE p.project=? AND p.change_key=?", project, change))
 }

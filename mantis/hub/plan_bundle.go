@@ -265,7 +265,7 @@ func parsePlanBundle(in PlanBundleInput) (ImportInput, []ImportFile, []ImportTas
 	if err != nil {
 		return invalid(fault("VALIDATION", err.Error()))
 	}
-	outline := ImportInput{Project: in.Project, Change: in.Change, Goal: in.Goal, RepositoryID: in.RepositoryID, allowCrossChange: true}
+	outline := ImportInput{MVPStage: in.MVPStage, Project: in.Project, Change: in.Change, Goal: in.Goal, RepositoryID: in.RepositoryID, allowCrossChange: true}
 	if in.RepositoryID != "" {
 		outline.SourceSHA256 = hash(tasks)
 	}

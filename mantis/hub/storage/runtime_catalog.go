@@ -76,12 +76,14 @@ type RuntimeProject struct{ ID, UnblockOn string }
 type RuntimeRepository struct{ ID, Project, Remote, OpenSpecRoot string }
 
 type RuntimePlan struct {
+	MVPStage     *MVPStage `json:"mvp_stage,omitempty"`
 	Change, Goal string
 	Updated      time.Time
 	TaskCount    int
 }
 
 type RuntimePlanImport struct {
+	MVPStage *MVPStage `json:"mvp_stage,omitempty"`
 	ProjectKey
 	Credential                         string `json:"-"`
 	Change, Goal, RepositoryID, Digest string
@@ -110,7 +112,14 @@ type RuntimeTaskDraft struct {
 	Labels, DependsOn, DependsRefs []string
 }
 
+type MVPStage struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type RuntimeTask struct {
+	ReviewedDone                                                         bool      `json:"reviewed_done,omitempty"`
+	MVPStage                                                             *MVPStage `json:"mvp_stage,omitempty"`
 	ID, Project, Change, Key, Title, Status, Source, Description, Holder string
 	SyncStatus                                                           string
 	Priority                                                             int

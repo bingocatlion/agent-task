@@ -149,6 +149,8 @@ func command(ctx context.Context, name string, args []string) error {
 	agentName := flags.String("name", "", "Agent name")
 	id := flags.String("id", "", "Task or Agent ID")
 	note := flags.String("note", "", "Review feedback")
+	stageID := flags.String("mvp-stage", "", "Project MVP stage ID for checklist import")
+	stageName := flags.String("mvp-stage-name", "", "Display name of the MVP stage")
 	goal := flags.String("goal", "", "Plan objective")
 	dir := flags.String("dir", "", "Local workspace or memory directory")
 	machine := flags.String("machine", "", "Machine name for memory backup or workspace rule status")
@@ -455,6 +457,9 @@ func command(ctx context.Context, name string, args []string) error {
 	case "import":
 		if *bundle || *dryRun {
 			input := hub.PlanBundleInput{Project: *project, Change: *change, Goal: *goal, Sequential: *seq, RequestID: *importRequest}
+			if *stageID != "" || *stageName != "" {
+				input.MVPStage = &hub.MVPStage{ID: *stageID, Name: *stageName}
+			}
 			result, err = importPlanBundle(ctx, c, input, *file, *repository, *dryRun)
 			break
 		}
@@ -467,6 +472,9 @@ func command(ctx context.Context, name string, args []string) error {
 			return parseErr
 		}
 		input := hub.ImportInput{Project: *project, Change: *change, Goal: *goal, RequestID: cliRequestID(*importRequest, name)}
+		if *stageID != "" || *stageName != "" {
+			input.MVPStage = &hub.MVPStage{ID: *stageID, Name: *stageName}
+		}
 		for _, i := range items {
 			input.Entries = append(input.Entries, i.Entry)
 		}

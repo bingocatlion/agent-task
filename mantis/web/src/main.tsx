@@ -31,6 +31,7 @@ import { TeamWorkspace } from "./TeamWorkspace";
 import { LocalConnectionSettings } from "./LocalConnectionSettings";
 import { LoadFeedback, MantisTheme, MantisHeader, useShell } from "./Shell";
 import { AgentPanel, presenceLabels } from "./AgentPanel";
+import { StageProgress } from "./StageProgress";
 import { TaskBoard } from "./TaskBoard";
 import { clearBoardCommand, loadBoardWrites, storeBoardCommand } from "./boardWriteJournal";
 import type { BoardCommand, BoardWrites, PendingBoardWrite } from "./boardWriteJournal";
@@ -464,7 +465,7 @@ function TaskDialog({
           <Box>
             <Chip label={labels[task.status]} size="small" />{" "}
             <Typography component="span" variant="body2">
-              {task.change} · {task.spec_key} · 尝试 {task.attempt}
+              {task.mvp_stage?.name ?? "未分配阶段"} · {task.change} · {task.spec_key} · 尝试 {task.attempt}
             </Typography>
           </Box>
           {plan?.goal && (
@@ -1038,6 +1039,7 @@ function App() {
                   )}
                   {selectedTab === "plans" && (
                     <Stack spacing={1.25}>
+                      <StageProgress key={project} tasks={view.tasks} plans={view.plans} api={api} owner={owner} project={project} refresh={refresh} />
                       {view.plans.length === 0 && (
                         <Typography color="text.secondary">
                           尚未导入计划
@@ -1047,7 +1049,7 @@ function App() {
                         <Card variant="outlined" key={plan.change}>
                           <CardContent>
                             <Typography variant="subtitle2">
-                              {plan.change}
+                              {plan.change} · {plan.mvp_stage?.name ?? "未分配阶段"}
                             </Typography>
                             {plan.goal && (
                               <Typography sx={{ whiteSpace: "pre-wrap" }}>

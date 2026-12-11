@@ -18,6 +18,7 @@ const hubMCPPath = "/mcp"
 
 // Capabilities describes the installed Hub API and tools visible to a caller.
 type Capabilities struct {
+	MVPStages              bool     `json:"mvp_stages,omitempty"`
 	APIVersion             string   `json:"api_version"`
 	MCPPath                string   `json:"mcp_path"`
 	MCPTransports          []string `json:"mcp_transports"`
@@ -234,6 +235,7 @@ func registerHubTools(s *Store) *mcpRegistry {
 	tool(srv, ownerTool, "memory_file_resolution_receipt", "Read the original memory file decision receipt using its request ID and input digest.", s.ReadMemoryFileResolutionReceipt)
 	tool(srv, readerTool, "memory_search", "Search the latest visible memory entries.", s.SearchMemory)
 	tool(srv, readerTool, "memory_history", "Read the accessible versions of a memory key.", s.MemoryHistory)
+	tool(srv, readerTool, "list_mvp_stages", "Read project MVP phase progress. Reviewed completions and synced OpenSpec checkboxes are counted separately.", s.stageProgress)
 	tool(srv, readerTool, "list_plans", "List imported plans in one project.", func(ctx context.Context, a Actor, in Project) ([]Plan, error) { return s.Plans(ctx, a, in.ID) })
 	tool(srv, readerTool, "list_tasks", "List tasks in one project.", s.listTasks)
 	return srv

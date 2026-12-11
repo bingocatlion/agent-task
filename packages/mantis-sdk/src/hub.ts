@@ -3,6 +3,7 @@ import { readServerEvents } from "./sse.js";
 import type { CallOptions, HttpClient } from "./transport.js";
 
 export interface HubCapabilities {
+  mvp_stages?: boolean;
   api_version: string;
   mcp_path: string;
   mcp_transports: string[];
@@ -140,7 +141,10 @@ export interface HubTaskDependency {
   status: HubStatus;
   satisfied: boolean;
 }
+export interface HubMVPStage { id: string; name: string }
 export interface HubTask {
+  mvp_stage?: HubMVPStage;
+  reviewed_done?: boolean;
   id: string;
   change: string;
   spec_key: string;
@@ -317,6 +321,7 @@ export interface HubChecklistEntry {
 }
 
 export interface HubChecklistImport {
+  mvp_stage?: HubMVPStage;
   project: string;
   change: string;
   entries: HubChecklistEntry[];
@@ -327,6 +332,7 @@ export interface HubChecklistImport {
 }
 
 export interface HubPlan {
+  mvp_stage?: HubMVPStage;
   change: string;
   goal: string;
   updated_at: string;
@@ -692,6 +698,12 @@ async function* streamProjectEvents(http: HttpClient, project: string, after: nu
 
 export function createHubApi(http: HttpClient) {
   return {
+    mvpStages: (project:string, options?:CallOptions) => http.json<{stage:HubMVPStage|null;total:number;reviewed:number;doing:number;review:number;blocked:number;synced:number}[]>(`${projectPath(project)}/mvp-stages`,options),
+    previewMVPChecklist: (input:{project:string;change:string;request_id:string;files:{"tasks.md":string};mvp_stage?:HubMVPStage}) =>
+      http.json<{import_id:string;manifest_sha256:string;expected_plan_version:number;tasks:unknown[]}>(`${api}/openspec/import/preview`,{method:"POST",json:input}),
+    publishMVPChecklist: (input:{project:string;change:string;import_id:string;manifest_sha256:string;expected_plan_version:number}) =>
+      http.json<{tasks:HubTask[]}>(`${api}/openspec/import/apply`,{method:"POST",json:input}),
+    setMVPStage: (input: {project:string; change?:string; task_id?:string; stage?:HubMVPStage; inherit?:boolean}) => http.json<typeof input>(`${api}/mvp-stage`, {method:"POST",json:input}),
     capabilities: (options?: CallOptions) =>
       http.json<HubCapabilities>(`${api}/capabilities`, options),
     boardBootstrap: (options?: CallOptions) =>

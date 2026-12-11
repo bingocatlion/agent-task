@@ -4,7 +4,7 @@ package hub
 import "mantis.local/mantis/hub/storage"
 
 func runtimeTask(row storage.RuntimeTask) Task {
-	return Task{ID: row.ID, Project: row.Project, Change: row.Change, SpecKey: row.Key, Title: row.Title, Status: row.Status,
+	return Task{ReviewedDone: row.ReviewedDone, MVPStage: row.MVPStage, ID: row.ID, Project: row.Project, Change: row.Change, SpecKey: row.Key, Title: row.Title, Status: row.Status,
 		Version: row.Version, Source: row.Source, Description: row.Description, Priority: row.Priority, Attempt: int(row.Attempt),
 		SubmissionRevision: int(row.Revision), SpecSyncStatus: row.SyncStatus, ClaimedBy: row.Holder, LeaseUntil: row.LeaseUntil,
 		LeaseGeneration: row.Generation, Labels: row.Labels, HumanOnly: row.HumanOnly, Dependencies: runtimeTaskDependencies(row.Dependencies)}

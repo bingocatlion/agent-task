@@ -47,7 +47,7 @@ func (s *Store) Import(ctx context.Context, actor Actor, in ImportInput) ([]Task
 
 func runtimeChecklistImport(in ImportInput) storage.RuntimePlanImport {
 	return storage.RuntimePlanImport{ProjectKey: storage.ProjectKey{Project: in.Project}, RequestID: in.RequestID,
-		Change: in.Change, Goal: in.Goal, RepositoryID: in.RepositoryID, Digest: strings.ToLower(in.SourceSHA256), Entries: in.Entries}
+		MVPStage: in.MVPStage, Change: in.Change, Goal: in.Goal, RepositoryID: in.RepositoryID, Digest: strings.ToLower(in.SourceSHA256), Entries: in.Entries}
 }
 
 // importInTx shares validation and publication between legacy and staged imports.
@@ -58,6 +58,11 @@ func (s *Store) importInTx(ctx context.Context, tx *sql.Tx, actor Actor, in Impo
 	now := s.now().UnixMilli()
 	if err := sqlite.AdvancePlan(ctx, tx, in.Project, in.Change, in.Goal, now); err != nil {
 		return nil, err
+	}
+	if in.MVPStage != nil {
+		if err := assignStage(ctx, tx, in.Project, in.Change, "", *in.MVPStage, true); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]storage.RuntimeTask, 0, len(in.Entries))
 	ids := map[string]string{}

@@ -74,25 +74,27 @@ type IssuedAgent struct {
 	Expires time.Time `json:"expires_at"`
 }
 type Task struct {
-	ID                 string           `json:"id"`
-	Project            string           `json:"project"`
-	Change             string           `json:"change"`
-	SpecKey            string           `json:"spec_key"`
-	Title              string           `json:"title"`
-	Status             string           `json:"status"`
-	Attempt            int              `json:"attempt"`
-	SubmissionRevision int              `json:"submission_revision,omitempty"`
-	SpecSyncStatus     string           `json:"spec_sync_status,omitempty"`
-	Priority           int              `json:"priority"`
-	ClaimedBy          string           `json:"claimed_by,omitempty"`
-	LeaseUntil         *time.Time       `json:"lease_until,omitempty"`
-	LeaseGeneration    int64            `json:"lease_generation,omitempty"`
-	Dependencies       []TaskDependency `json:"dependencies,omitempty"`
-	Version            int64            `json:"version,omitempty"`
-	Source             string           `json:"source,omitempty"`
-	Description        string           `json:"description,omitempty"`
-	Labels             []string         `json:"labels,omitempty"`
-	HumanOnly          bool             `json:"human_only,omitempty"`
+	ReviewedDone       bool              `json:"reviewed_done,omitempty"`
+	MVPStage           *storage.MVPStage `json:"mvp_stage,omitempty"`
+	ID                 string            `json:"id"`
+	Project            string            `json:"project"`
+	Change             string            `json:"change"`
+	SpecKey            string            `json:"spec_key"`
+	Title              string            `json:"title"`
+	Status             string            `json:"status"`
+	Attempt            int               `json:"attempt"`
+	SubmissionRevision int               `json:"submission_revision,omitempty"`
+	SpecSyncStatus     string            `json:"spec_sync_status,omitempty"`
+	Priority           int               `json:"priority"`
+	ClaimedBy          string            `json:"claimed_by,omitempty"`
+	LeaseUntil         *time.Time        `json:"lease_until,omitempty"`
+	LeaseGeneration    int64             `json:"lease_generation,omitempty"`
+	Dependencies       []TaskDependency  `json:"dependencies,omitempty"`
+	Version            int64             `json:"version,omitempty"`
+	Source             string            `json:"source,omitempty"`
+	Description        string            `json:"description,omitempty"`
+	Labels             []string          `json:"labels,omitempty"`
+	HumanOnly          bool              `json:"human_only,omitempty"`
 }
 
 type TaskDependency struct {
@@ -165,13 +167,14 @@ type HandoffResult struct {
 type ReviewInput = storage.ReviewRequest
 type ImportEntry = codec.Entry
 type ImportInput struct {
-	Project          string        `json:"project"`
-	Change           string        `json:"change"`
-	Goal             string        `json:"goal,omitempty"`
-	Entries          []ImportEntry `json:"entries"`
-	RepositoryID     string        `json:"repository_id,omitempty"`
-	SourceSHA256     string        `json:"source_sha256,omitempty"`
-	RequestID        string        `json:"request_id,omitempty"`
+	MVPStage         *storage.MVPStage `json:"mvp_stage,omitempty"`
+	Project          string            `json:"project"`
+	Change           string            `json:"change"`
+	Goal             string            `json:"goal,omitempty"`
+	Entries          []ImportEntry     `json:"entries"`
+	RepositoryID     string            `json:"repository_id,omitempty"`
+	SourceSHA256     string            `json:"source_sha256,omitempty"`
+	RequestID        string            `json:"request_id,omitempty"`
 	allowCrossChange bool
 }
 type PendingTask = storage.PendingTask

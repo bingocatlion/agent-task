@@ -8,6 +8,9 @@ import (
 )
 
 func (s *PostgresRuntime) startPlanStage(ctx context.Context, actor Actor, in PlanStageInput) (PlanStage, error) {
+	if in.Bundle.MVPStage != nil {
+		return PlanStage{}, fault("VALIDATION", "MVP stage assignments currently require the SQLite Hub.")
+	}
 	if err := importAccess(actor, in.Bundle.Project); err != nil {
 		return PlanStage{}, err
 	}
@@ -46,6 +49,9 @@ func (s *PostgresRuntime) previewPlanStage(ctx context.Context, actor Actor, in 
 }
 
 func (s *PostgresRuntime) previewPlanBundle(ctx context.Context, actor Actor, in PlanBundleInput) (PlanImportPreview, error) {
+	if in.MVPStage != nil {
+		return PlanImportPreview{}, fault("VALIDATION", "MVP stage assignments currently require the SQLite Hub.")
+	}
 	if err := importAccess(actor, in.Project); err != nil {
 		return PlanImportPreview{}, err
 	}

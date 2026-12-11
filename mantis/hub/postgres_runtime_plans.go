@@ -56,6 +56,9 @@ func (s *PostgresRuntime) repository(ctx context.Context, actor Actor, project, 
 }
 
 func (s *PostgresRuntime) importPlan(ctx context.Context, actor Actor, in ImportInput) ([]Task, error) {
+	if in.MVPStage != nil {
+		return nil, fault("VALIDATION", "MVP stage assignments currently require the SQLite Hub.")
+	}
 	if err := ownerOnly(actor); err != nil {
 		return nil, err
 	}

@@ -12,7 +12,7 @@
     "Mongo Run details and live stream use the same batch timing reader. The fixture verifies multiple ID batches, long timing histories, equal-timestamp retries, scope isolation and correct errors.",
     "Five storage tests and one HTTP test passed without skips. The disposable container and its two volumes were removed."
   ],
-  "acceptanceScope": "MongoDB issue listing and timing plus compact project-scoped run and MR evidence. Full report, live provider polling and delivery reconciliation remain open.",
+  "acceptanceScope": "MongoDB issue listing, timing, MR ledger and a native delivery analytics snapshot. The existing SQL report uses the same calculation. Full MongoDB report publication and live provider polling remain open.",
   "evidenceSHA256": {
     "mongo-business-evidence-runstore-race.log": "c8e6f21ea8f1e4e4723d29ab273619d916c2bc4c09d177a442470f9a05a7ec34",
     "mongo-business-evidence-http-race.log": "d5c190f6cd9bc7052c17e4648c14385affbda19bce23b48b56147cb3644bfc0f",
@@ -130,6 +130,50 @@
         "mongodb-v24-access-contract-r2-test.log": "9b59c58e75b6e139fcc9a54d8fb4218e682191fb8df5ee4117a2781f73559a41",
         "mongodb-v24-access-contract-r2-cleanup.log": "9556e4bed99253191d4050636e79477b2a4b2bf546204b141fd0c55b0a45003b"
       }
+    },
+    "fullPackageRaceR2": {
+      "sourceCommit": "1fd9210610eac868ba349bdc06a9217cba60261e",
+      "workingDiffSHA256AtStart": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "command": "go test -race -p 1 -count=1 -timeout=4m -v ./internal/runstore/mongodb",
+      "fixture": "MongoDB 7.0.34 local isolated single-member replica set",
+      "elapsedSeconds": 206.485,
+      "passed": 155,
+      "failed": 0,
+      "skipped": [
+        "TestMongoAssets64MiBSkillPackage",
+        "TestMongoExecutionDispatchRetriesLostCommitReply",
+        "TestMongoExecutionDispatchSurvivesPrimaryChange",
+        "TestMongoExecutionDecisionSurvivesPrimaryChange",
+        "TestMongoRunnerTaskCompletionSurvivesPrimaryChange",
+        "TestMongoRunnerTaskFullSkillBudget"
+      ],
+      "raceWarnings": 0,
+      "exitCode": 0,
+      "evidenceSHA256": {
+        "mongodb-v24-full-race-r2-fixture.log": "cbcc622ada97b3e90425b8ef9809910112e948068d83c01a5f26864a1dce54b6",
+        "mongodb-v24-full-race-r2-test.log": "27b74cfb69459be67efab649c31d1abac693a8d9d7a0260b47883afab8a780ce",
+        "mongodb-v24-full-race-r2-cleanup.log": "87a50a54ac36684c76e66df8f1a47ef9e226bf1f3435abc795d84d76a1cbe132"
+      }
     }
+  },
+  "sharedReportAssembly": {
+    "sourceCommit": "7c1ecaa612847e2afc10b2fa1a04aa1f75947775",
+    "status": "native_snapshot_and_sql_business_report_parity_verified",
+    "verified": [
+      "The existing SQL BusinessDomainReport uses the common current-project grouping and delivery computation and still supplies its original usage and delivery summary.",
+      "A single MongoDB snapshot checks current project visibility through the authorized business domain or unclassified owner, then reads issue lifecycle, all relevant run attempts, timing, MR state and the original per-run artifacts.",
+      "The native fixture verified two merged MRs matched to their source run, historical tokens before the completion window, project reassignment, empty scope, and failure on corrupt selected evidence.",
+      "Seventeen top-level targeted cases passed under the Go race detector across MongoDB and SQLite. One nested MySQL case was skipped because no isolated MySQL DSN was provided. Seven SQLite report HTTP tests passed, covering 200, 403, 401 and 400."
+    ],
+    "skipped": [
+      "TestBusinessDeliveryMetrics/mysql"
+    ],
+    "evidenceSHA256": {
+      "mongodb-business-report-assembly-fixture.log": "a48bcef753fd05a6ecfdf482d7b512943534c419163ecd1e2b601b57076ac9cb",
+      "mongodb-business-report-assembly-test.log": "65d89dd65140651da5303d3a1ff93abd0dee70ae6847046b80981025db7e09f1",
+      "mongodb-business-report-assembly-cleanup.log": "3500964d15e44cfe3e07616ac213663b3f310f2876d6ef0af21be95dc2e1d505",
+      "business-report-sql-http-regression.log": "1a89c6346714a18033203a0e155321f9c43d647e644f009a70ae5334c74e3513"
+    },
+    "remaining": "Independent MySQL report regression, external InsightExecution ingestion and analytics, native price and interaction facts, full delivery classification and the fixed report route."
   }
 }

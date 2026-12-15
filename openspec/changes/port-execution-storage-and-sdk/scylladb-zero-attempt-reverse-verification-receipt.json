@@ -56,5 +56,31 @@
     "three-store/test.log": "063e96d13ee2af91decc24880494d7e18eb38cf1d1aa9828ad1b08fa8fbc03e4",
     "workload-tests.log": "e8e6d3b984157d437fcdaadd658c130db9faa531018c8da23de6173921e03858"
   },
-  "remaining": "Reconciliation and write activation for this recovered workload, post-activation recovery and target physical topology."
+  "remaining": "Reconciliation and write activation for this recovered workload, post-activation recovery and target physical topology.",
+  "runnerHistoryReturn": {
+    "sourceCommit": "b672530464e4001c7c5fc3c10b440fb61b1220bf",
+    "status": "local_regression_verified_authenticated_ci_running",
+    "ci": {
+      "runID": 49604319099,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49604319099",
+      "requiredMarkers": [
+        "REVERSE_CANCELLED_UNCLAIMED verified original cancellation and source-free MySQL candidate",
+        "REVERSE_CANCELLED_UNCLAIMED verified SQL 055 history and guarded 056 Worker readback",
+        "mysql_return_worker_process",
+        "mysql_return_repository"
+      ]
+    },
+    "localChecks": {
+      "targetedTestsPassed": 4,
+      "compiledAuthenticatedTest": true,
+      "authenticatedTestLocallySkipped": true,
+      "validatedShellSyntax": true
+    },
+    "evidenceSHA256": {
+      "scylla-zero-attempt-055-056-local-storage.log": "e7b72e44ed9e81b1dc27bf23feea621ada189459d1c471f959094a363550310e",
+      "scylla-zero-attempt-055-056-local-cli.log": "15025d5b68adf82a68bdd661e2671d2705c199c884f907a24f19fbfdf7e5e697",
+      "scylla-zero-attempt-055-056-local-shell.log": "2d81505b8e572ab322a27f88fbb647e8bf1ca2dba2381dbdb343e07c9eb7971d"
+    },
+    "requiredLiveProof": "Exact original run and dispatch, one zero-attempt task, no cleanup receipt or synthetic Runner event, source-free SQL 055 verification, separate guarded SQL 056 Worker process and repository readback."
+  }
 }

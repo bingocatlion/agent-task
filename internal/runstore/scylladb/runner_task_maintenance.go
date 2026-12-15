@@ -3,6 +3,7 @@
 package scylladb
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -175,6 +176,19 @@ func (r *RunnerTasksRepo) ExpireRunnerTasks(_ time.Time) ([]domain.RunnerTask, e
 }
 
 func (r *RunnerTasksRepo) ExpireRunnerTasksContext(ctx context.Context) ([]domain.RunnerTask, error) {
+	return r.expireRunnerTasks(ctx, nil)
+}
+
+// ExpireBoundedNativeTasks keeps stale lease recovery available to a guarded
+// Worker without publishing, expiring or cleaning unrelated queue entries.
+func (r *RunnerTasksRepo) ExpireBoundedNativeTasks(ctx context.Context, runs *RunsRepo) ([]domain.RunnerTask, error) {
+	if runs == nil || !runs.fixedAdmission || !runs.nativeScripts || runs.validateNativeCleanupTasks(r) != nil {
+		return nil, ErrFixedRunAdmissionConflict
+	}
+	return r.expireRunnerTasks(ctx, runs)
+}
+
+func (r *RunnerTasksRepo) expireRunnerTasks(ctx context.Context, bounded *RunsRepo) ([]domain.RunnerTask, error) {
 	// Each round advances one bounded page in each active bucket. No
 	// heartbeat or terminal history rewrites the expiration directory.
 	r.reaper.Lock()
@@ -197,7 +211,7 @@ func (r *RunnerTasksRepo) ExpireRunnerTasksContext(ctx context.Context) ([]domai
 			return recovered, err
 		}
 		for _, id := range ids {
-			task, err := r.recoverTask(ctx, id)
+			task, err := r.recoverTask(ctx, id, bounded)
 			if err != nil {
 				return recovered, err
 			}
@@ -213,11 +227,40 @@ func (r *RunnerTasksRepo) ExpireRunnerTasksContext(ctx context.Context) ([]domai
 	return recovered, nil
 }
 
-func (r *RunnerTasksRepo) recoverTask(ctx context.Context, id string) (domain.RunnerTask, error) {
+// The full command decoder has validated each persisted script or cleanup
+// intent. Match immutable input bytes as well as identifiers. A canceled
+// lease still needs expiry, so eligibility to start a new task is insufficient.
+func boundedNativeTaskMatches(command runCommand, row scyllaTaskRow) bool {
+	if command.run.ID != row.run || row.provider != "terminal" || validateBoundedAdmission(command, row.runner) != nil {
+		return false
+	}
+	if intent := command.nativeScript; intent != nil && intent.TaskID == row.id {
+		return row.node == intent.NodeID && row.runner == intent.RunnerID &&
+			row.maxAttempts == fixedNativeScriptAttempt && bytes.Equal(row.input, intent.Input)
+	}
+	if cleanup := command.workspaceCleanup; cleanup != nil && cleanup.TaskID == row.id {
+		task := cleanup.runnerTask()
+		input, err := encodeTaskInput(task)
+		return err == nil && row.node == task.NodeID && row.runner == task.RunnerID &&
+			row.maxAttempts == task.MaxAttempts && bytes.Equal(row.input, input)
+	}
+	return false
+}
+
+func (r *RunnerTasksRepo) recoverTask(ctx context.Context, id string, bounded *RunsRepo) (domain.RunnerTask, error) {
 	for range taskMutationLimit {
-		row, err := r.readTask(ctx, id, false)
+		row, err := r.readTask(ctx, id, bounded != nil)
 		if err != nil || row.version == 0 {
 			return domain.RunnerTask{}, err
+		}
+		if !row.terminal() && row.status != taskPreparing && (!row.leased() || row.lease > row.now.UnixMilli()) {
+			return domain.RunnerTask{}, nil
+		}
+		if bounded != nil {
+			command, found, err := bounded.readFixedRunCommand(ctx, row.run)
+			if err != nil || !found || !boundedNativeTaskMatches(command, row) {
+				return domain.RunnerTask{}, err
+			}
 		}
 		if row.terminal() {
 			return domain.RunnerTask{}, r.cleanTaskCandidates(ctx, row)
@@ -229,9 +272,6 @@ func (r *RunnerTasksRepo) recoverTask(ctx context.Context, id string) (domain.Ru
 				err = nil
 			}
 			return domain.RunnerTask{}, err
-		}
-		if !row.leased() || row.lease > row.now.UnixMilli() {
-			return domain.RunnerTask{}, nil
 		}
 		enabled, err := r.registry.RunnerQueueState(ctx, row.runner)
 		if err != nil {

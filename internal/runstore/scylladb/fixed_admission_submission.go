@@ -41,6 +41,10 @@ func (c *FixedAdmissionCoordinator) enqueueFixedRun(ctx context.Context, run dom
 // candidate. The list checks that the canonical run is still awaiting its
 // ticket. The queue assigns its durable order when Enqueue eventually commits.
 func (c *FixedAdmissionCoordinator) recoverPreparedRuns(ctx context.Context, runnerID string) error {
+	return c.recoverPreparedRunsInScope(ctx, runnerID, promoteAllFixed)
+}
+
+func (c *FixedAdmissionCoordinator) recoverPreparedRunsInScope(ctx context.Context, runnerID string, scope fixedPromotionScope) error {
 	if !validRunnerID(runnerID) {
 		return ErrFixedAdmissionConflict
 	}
@@ -50,6 +54,26 @@ func (c *FixedAdmissionCoordinator) recoverPreparedRuns(ctx context.Context, run
 		return err
 	}
 	for _, run := range slices.Backward(runs) {
+		if scope == promoteBoundedNative {
+			// The submission index returns headers, not the frozen workflow.
+			command, err := c.readBoundedAdmission(ctx, runnerID, run.ID)
+			if unsupportedNativeAdmission(err) {
+				// Do not enqueue younger submissions ahead of this one.
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if queued := command.fixedAdmission.Queued; queued != nil {
+				// The submitter attached after the index header read. Replay the
+				// immutable receipt to finish its idempotent index deletion.
+				if _, err := c.attachFixedTicket(ctx, *queued); err != nil {
+					return err
+				}
+				continue
+			}
+			run = command.run
+		}
 		ticket, err := c.enqueueFixedRun(ctx, run)
 		if errors.Is(err, errIssueDispatchProjectionPending) {
 			continue

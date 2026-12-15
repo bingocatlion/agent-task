@@ -1636,6 +1636,8 @@ GitHub Actions 在 ARM64 Runner 用 ScyllaDB 2026.2.12 和两套独立 MySQL 8.4
 
 ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上通过准入用例，耗时 25.29 秒。用已独立核验的 v28 决定校验新角色登录和限权，按物理表 ID 从 053 归档重建 v26 历史摘要，再两次核对恢复后的项目和原生行。角色未创建、决定摘要错误或候选 MySQL 失去持久停写时均拒绝并且不产生回执。新角色修改授权表被拒绝，普通运行入口仍受围栏约束。准入回执逐字节重放，测试与清理退出码均为 0。实际 Worker 进程首个心跳、固定 Runner 执行、清理和业务写入后的重启继续验收。 [Worker 准入三库回执](scylladb-worker-activation-v28-live-receipt.json) · [CI 作业](https://github.com/bingocatlion/agent-task/actions/runs/49513773738)。
 
+受限 Worker 的晋升、挂接恢复和过期任务回收现按固定 Runner 范围执行。队列回收核对原生脚本或清理任务的原始输入与权威 Run，自动调度及仓库作业由各自执行入口处理。定向单测通过，两项回环数据库测试因连接未配置而跳过。这组调度变更独立于上一轮准入 CI，后续与实际 Worker 执行同跑。
+
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 
 当前候选把 MongoDB 和 ScyllaDB 的 MCP 定义列表、保存、删除、批量导入与附件接到原有 HTTP 路由。列表按项目成员与个人归属裁剪，原有脱敏继续适用。删除在各后端同时核对已授权的定义快照。固定执行 MCP 的市场入口、Runner 工具运行与 Agent 网关仍按各自的能力范围推进。MongoDB 7.0.34 单成员副本集通过 2.96 秒，ScyllaDB 2025.1.17 单节点开发库通过 7.30 秒。两套真实 HTTP 用例覆盖项目、个人与平台配置，核对脱敏、批量导入回滚、附件字节、跨项目拒绝及陈旧快照删除。旧 SQL HTTP 的六项 MCP 竞态回归通过。实际工具执行仍按各自的能力范围验收。 [MCP 双后端真库回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。

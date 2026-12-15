@@ -96,18 +96,68 @@ func (c *FixedAdmissionCoordinator) Submit(ctx context.Context, proposed domain.
 // PromoteRunner reconciles unacknowledged decisions before advancing the
 // oldest queued task. Permanent denials are recorded without taking a slot.
 func (c *FixedAdmissionCoordinator) PromoteRunner(ctx context.Context, runnerID string) (runstore.FixedQueueChanges, error) {
-	return c.promoteRunner(ctx, runnerID, false)
+	return c.promoteRunner(ctx, runnerID, promoteAllFixed)
 }
 
 // PromoteNativeRunner preserves FIFO when the next run needs a workflow shape
 // outside the native script Worker's execution scope.
 func (c *FixedAdmissionCoordinator) PromoteNativeRunner(ctx context.Context, runnerID string) (runstore.FixedQueueChanges, error) {
-	return c.promoteRunner(ctx, runnerID, true)
+	return c.promoteRunner(ctx, runnerID, promoteNative)
 }
 
-func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID string, nativeOnly bool) (runstore.FixedQueueChanges, error) {
+// PromoteBoundedNativeRunner only reconciles repository-free, explicitly
+// pinned native runs. A foreign FIFO head remains in place for its owner.
+func (c *FixedAdmissionCoordinator) PromoteBoundedNativeRunner(ctx context.Context, runnerID string) (runstore.FixedQueueChanges, error) {
+	return c.promoteRunner(ctx, runnerID, promoteBoundedNative)
+}
+
+type fixedPromotionScope uint8
+
+const (
+	promoteAllFixed fixedPromotionScope = iota
+	promoteNative
+	promoteBoundedNative
+)
+
+// ValidateBoundedNativeRun also applies before terminal cleanup, where a
+// general Worker would no longer need to construct the original script.
+func ValidateBoundedNativeRun(run domain.Run) error {
+	if run.ExecutionContext.ExecutionPool != "" || len(run.RepositoryContexts()) != 0 {
+		return ErrFixedNativeScriptUnsupported
+	}
+	return ValidateFixedNativeWorkflow(run)
+}
+
+func validateBoundedAdmission(command runCommand, runnerID string) error {
+	e := command.fixedAdmission
+	if command.state != commandActive || e == nil || e.Auto != nil {
+		return ErrFixedNativeScriptUnsupported
+	}
+	if e.RunnerID != runnerID || command.run.ExecutionContext.ExecutionRunnerID != runnerID {
+		return ErrFixedRunAdmissionConflict
+	}
+	return ValidateBoundedNativeRun(command.run)
+}
+
+func (c *FixedAdmissionCoordinator) readBoundedAdmission(ctx context.Context, runnerID, runID string) (runCommand, error) {
+	command, found, err := c.runs.readFixedRunCommand(ctx, runID)
+	if err != nil {
+		return runCommand{}, err
+	}
+	if !found {
+		return runCommand{}, ErrFixedRunAdmissionConflict
+	}
+	return command, validateBoundedAdmission(command, runnerID)
+}
+
+func unsupportedNativeAdmission(err error) bool {
+	return errors.Is(err, ErrFixedNativeScriptUnsupported) || errors.Is(err, ErrRunnerTaskUnsupported)
+}
+
+func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID string, scope fixedPromotionScope) (runstore.FixedQueueChanges, error) {
+	nativeOnly := scope != promoteAllFixed
 	var changes runstore.FixedQueueChanges
-	if err := c.recoverPreparedRuns(ctx, runnerID); err != nil {
+	if err := c.recoverPreparedRunsInScope(ctx, runnerID, scope); err != nil {
 		return changes, err
 	}
 	pending, err := c.queue.Pending(ctx, runnerID, fixedAdmissionRecoveryLimit)
@@ -115,8 +165,8 @@ func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID 
 		return changes, err
 	}
 	for _, ticket := range pending {
-		_, changed, err := c.applyFixedAdmissionTicket(ctx, ticket)
-		if errors.Is(err, runstore.ErrRunTargetUnavailable) {
+		_, changed, err := c.applyFixedAdmissionTicketInScope(ctx, ticket, scope)
+		if errors.Is(err, runstore.ErrRunTargetUnavailable) || scope == promoteBoundedNative && unsupportedNativeAdmission(err) {
 			return changes, nil
 		}
 		if err != nil {
@@ -128,7 +178,7 @@ func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID 
 		return changes, nil
 	}
 	for range fixedAdmissionRecoveryLimit {
-		if nativeOnly {
+		if scope == promoteNative {
 			if err := c.promoteProjectAuto(ctx, runnerID); err != nil {
 				return changes, err
 			}
@@ -137,18 +187,27 @@ func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID 
 		if err != nil || !found {
 			return changes, err
 		}
+		if scope == promoteBoundedNative {
+			// decideFixedAdmissionHead attaches the ticket before validation.
+			// Inspect the frozen command first, even for terminal denials.
+			if _, err := c.readBoundedAdmission(ctx, runnerID, head.RunID); unsupportedNativeAdmission(err) {
+				return changes, nil
+			} else if err != nil {
+				return changes, err
+			}
+		}
 		resolved, err := c.decideFixedAdmissionHead(ctx, head, nativeOnly)
 		switch {
 		case errors.Is(err, runstore.ErrRunTargetUnavailable), errors.Is(err, ErrFixedAdmissionAtCapacity):
 			return changes, nil
-		case nativeOnly && (errors.Is(err, ErrFixedNativeScriptUnsupported) || errors.Is(err, ErrRunnerTaskUnsupported)):
+		case nativeOnly && unsupportedNativeAdmission(err):
 			return changes, nil
 		case errors.Is(err, ErrFixedAdmissionNotHead), errors.Is(err, ErrFixedAdmissionConflict):
 			continue
 		case err != nil:
 			return changes, err
 		}
-		_, changed, err := c.applyFixedAdmissionTicket(ctx, resolved)
+		_, changed, err := c.applyFixedAdmissionTicketInScope(ctx, resolved, scope)
 		if errors.Is(err, runstore.ErrRunTargetUnavailable) {
 			return changes, nil
 		}
@@ -265,6 +324,12 @@ func (c *FixedAdmissionCoordinator) CancelUnstarted(ctx context.Context, runID s
 }
 
 func (c *FixedAdmissionCoordinator) applyFixedAdmissionTicket(ctx context.Context, ticket FixedAdmissionTicket) (domain.Run, FixedAdmissionTicket, error) {
+	return c.applyFixedAdmissionTicketInScope(ctx, ticket, promoteAllFixed)
+}
+
+func (c *FixedAdmissionCoordinator) applyFixedAdmissionTicketInScope(ctx context.Context, ticket FixedAdmissionTicket,
+	scope fixedPromotionScope,
+) (domain.Run, FixedAdmissionTicket, error) {
 	actual, found, err := c.queue.ReadTicket(ctx, ticket.RunnerID, ticket.RunID)
 	if err != nil || !found {
 		if err == nil {
@@ -278,6 +343,11 @@ func (c *FixedAdmissionCoordinator) applyFixedAdmissionTicket(ctx context.Contex
 			err = ErrFixedAdmissionConflict
 		}
 		return domain.Run{}, FixedAdmissionTicket{}, err
+	}
+	if scope == promoteBoundedNative {
+		if err := validateBoundedAdmission(current, actual.RunnerID); err != nil {
+			return domain.Run{}, FixedAdmissionTicket{}, err
+		}
 	}
 	evidence := current.fixedAdmission
 	run := current.run

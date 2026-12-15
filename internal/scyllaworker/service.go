@@ -81,6 +81,10 @@ func (w Service) Run(ctx context.Context) error {
 	}
 	processes.Go(func() {
 		w.runPeriodic(ctx, time.Second, "reap Runner tasks", func(ctx context.Context) error {
+			if w.FixedRunnerOnly {
+				_, err := w.Tasks.ExpireBoundedNativeTasks(ctx, w.Runs)
+				return err
+			}
 			_, err := w.Tasks.ExpireRunnerTasksContext(ctx)
 			return err
 		})
@@ -123,11 +127,15 @@ func (w Service) schedule(ctx context.Context, scan *workerScan) {
 	// Complete this runner page even when all local execution seats are
 	// occupied. Queue receipts may need to be reconciled independently.
 	scan.runners = next
+	promote := w.Admission.PromoteNativeRunner
+	if w.FixedRunnerOnly {
+		promote = w.Admission.PromoteBoundedNativeRunner
+	}
 	for _, runnerID := range runnerIDs {
 		if ctx.Err() != nil {
 			return
 		}
-		if _, err := w.Admission.PromoteNativeRunner(ctx, runnerID); err != nil {
+		if _, err := promote(ctx, runnerID); err != nil {
 			logWorkerFailure("reconcile Runner queue "+runnerID, err)
 			continue
 		}
@@ -175,8 +183,10 @@ func (w Service) reconcile(ctx context.Context, ticket scylladb.FixedAdmissionTi
 	if err != nil || !found || current.State != scylladb.FixedAdmissionHeld || current.Ticket != ticket {
 		return err
 	}
-	if w.FixedRunnerOnly && len(current.Run.RepositoryContexts()) != 0 {
-		return scylladb.ErrFixedNativeScriptUnsupported
+	if w.FixedRunnerOnly {
+		if err := scylladb.ValidateBoundedNativeRun(current.Run); err != nil {
+			return err
+		}
 	}
 	if domain.TerminalRunStatus(current.Run.Status) {
 		return w.reconcileCleanup(ctx, current.Run.ID)
@@ -184,8 +194,10 @@ func (w Service) reconcile(ctx context.Context, ticket scylladb.FixedAdmissionTi
 	if current.Run.Status != "running" || current.Run.CancelRequested || current.Run.PauseRequested {
 		return nil
 	}
-	if _, err := scylladb.BuildFixedNativeScriptTask(current.Run); err != nil {
-		return err
+	if !w.FixedRunnerOnly {
+		if _, err := scylladb.BuildFixedNativeScriptTask(current.Run); err != nil {
+			return err
+		}
 	}
 	lease, acquired, err := w.acquire(ctx, ticket)
 	if err != nil || !acquired {

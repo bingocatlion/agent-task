@@ -406,3 +406,76 @@ func TestScyllaExecutionFixedAdmissionCoordinatorRecoversAckAfterRunDeletion(t *
 		t.Fatalf("settled evidence exposed the deleted run as active: %v", err)
 	}
 }
+
+func TestScyllaExecutionBoundedAdmissionRecoversOnlyFixedNative(t *testing.T) {
+	f := testFixedAdmissionCoordinator(t)
+	auto, _ := projectAutoSubmit(t, f, "bounded-automatic", true)
+	if changes, err := f.peer.PromoteBoundedNativeRunner(f.ctx, coordinatorRunner); err != nil ||
+		len(changes.Promoted)+len(changes.Settled) != 0 {
+		t.Fatalf("bounded promotion reached the automatic queue: %+v %v", changes, err)
+	}
+	if current, found, err := f.peer.runs.ReadFixedRunAdmission(f.ctx, auto.ID); err != nil || !found || current.RunnerID != "" {
+		t.Fatalf("bounded scheduler touched automatic placement: %+v %v", current.Ticket, err)
+	}
+	proposed, dispatch := projectAutoProposal("bounded-prepared", f.actor, false)
+	run, created, err := f.first.runs.CreateFixedAdmissionRun(f.ctx, proposed, dispatch)
+	if err != nil || !created {
+		t.Fatalf("prepare native run: %t %v", created, err)
+	}
+	changes, err := f.peer.PromoteBoundedNativeRunner(f.ctx, coordinatorRunner)
+	if err != nil || !slices.Equal(changes.Promoted, []string{run.ID}) || len(changes.Settled) != 0 {
+		t.Fatalf("bounded prepared recovery: %+v %v", changes, err)
+	}
+	f.state(t, run.ID, FixedAdmissionHeld, "running")
+	if current, found, err := f.peer.runs.ReadFixedRunAdmission(f.ctx, auto.ID); err != nil || !found || current.RunnerID != "" {
+		t.Fatalf("bounded scheduler touched automatic placement: %+v %v", current.Ticket, err)
+	}
+}
+
+func TestScyllaExecutionBoundedAdmissionLeavesForeignWorkUntouched(t *testing.T) {
+	f := testFixedAdmissionCoordinator(t)
+	// The approval-only command must neither acquire a new queue entry nor
+	// be attached from a queue hint if the submitter died between writes.
+	proposed, dispatch := coordinatorRun("bounded-foreign", f.actor)
+	foreign, created, err := f.first.runs.CreateFixedAdmissionRun(f.ctx, proposed, dispatch)
+	if err != nil || !created {
+		t.Fatalf("prepare foreign run: %t %v", created, err)
+	}
+	guarded := func() {
+		t.Helper()
+		changes, err := f.peer.PromoteBoundedNativeRunner(f.ctx, coordinatorRunner)
+		if err != nil || len(changes.Promoted)+len(changes.Settled) != 0 {
+			t.Fatalf("bounded scheduler changed protected work: %+v %v", changes, err)
+		}
+	}
+	guarded()
+	if _, found, err := f.peer.queue.ReadTicket(f.ctx, coordinatorRunner, foreign.ID); err != nil || found {
+		t.Fatalf("foreign preparation enqueued: found=%t %v", found, err)
+	}
+	head, err := f.first.enqueueFixedRun(f.ctx, foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tail, _ := projectAutoSubmit(t, f, "bounded-behind-foreign", false)
+	guarded()
+	f.state(t, foreign.ID, FixedRunAwaitingTicket, "queued")
+	f.ticket(t, tail, FixedAdmissionQueued)
+	if _, err := f.first.attachFixedTicket(f.ctx, head); err != nil {
+		t.Fatal(err)
+	}
+	held, err := f.first.queue.Reserve(f.ctx, head, 1, admissionOperation(foreign.ID, head.Epoch, "reserve"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guarded()
+	f.state(t, foreign.ID, FixedAdmissionQueued, "queued")
+	pending, err := f.peer.queue.Pending(f.ctx, coordinatorRunner, 8)
+	if err != nil || len(pending) != 1 || pending[0] != held {
+		t.Fatalf("foreign pending receipt changed: %+v %v", pending, err)
+	}
+	f.ticket(t, tail, FixedAdmissionQueued)
+	changes, err := f.first.PromoteRunner(f.ctx, coordinatorRunner)
+	if err != nil || !slices.Equal(changes.Promoted, []string{foreign.ID}) {
+		t.Fatalf("general scheduler lost pending work: %+v %v", changes, err)
+	}
+}

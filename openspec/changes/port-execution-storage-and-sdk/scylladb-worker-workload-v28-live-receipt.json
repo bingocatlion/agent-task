@@ -39,6 +39,43 @@
     "three-store/cleanup.log": "5aac02ac16ae170c729f31e93925e989eb06055cc82d8a9ee31919bb648c64ec",
     "three-store/fixture.log": "ee98f0cd6a24462ec972598059846f8059b8b1eac04bfa58817c0f0319133639"
   },
+  "pinnedScopeVerification": {
+    "status": "authenticated_v28_pinned_scope_and_runner_diagnostics_verified",
+    "sourceCommit": "26fe8ee50c937832a404e2b163d81945947d7226",
+    "workflow": {
+      "runID": 49523575130,
+      "attempt": 1,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49523575130",
+      "artifactID": 16870767749,
+      "artifactSHA256": "c80ea9417bbb6b2d4f8aee746055f6664214273aafc0ada4532135b1a54dda31"
+    },
+    "seconds": {
+      "workflow": 459,
+      "v3Test": 229.41,
+      "workerProcess": 71.0,
+      "businessWorkload": 54.44
+    },
+    "scopeTests": [
+      "TestCommissionedWorkerOnlyReconcilesPinnedRun",
+      "TestPinnedNativeWorkerRejectsMissingOrInvalidRunID",
+      "TestPinnedNativeWorkerPreservesForeignClaimGuard",
+      "TestRecommissionWorkloadTaskDiagnostics"
+    ],
+    "fixtureAssertions": [
+      "dedicated Worker completes one authorized Run while both MySQL stores remain fenced",
+      "script stdout and the standard workspace cleanup event persist on the expected native task attempts",
+      "the restarted Worker verifies finalized workload and cleanup evidence without mutating it",
+      "all owned fixtures removed"
+    ],
+    "evidenceSHA256": {
+      "cli-tests.log": "e6650fa5933cfd49270eb7593767fe756f0a94eb4e8b434aa5829914b1d69489",
+      "heartbeat-tests.log": "c8c5088b5408128e861bd5e84010b04d2bdb645f23641c330d32c0f04b7e0206",
+      "workload-tests.log": "7e0f2fdce176e74a729e94243cb3803353f4c3d708a398d09fc57f351b8f955e",
+      "three-store/test.log": "97691cb5f41341528c6372f2d9186c6c5d3549d78b6b4f81fd8e1d3509071f2a",
+      "three-store/cleanup.log": "ebf509e6d7363c78887a1043569f6eca58f36f29c06a954581cf8887f19aefee",
+      "three-store/fixture.log": "608261fcb9f232bb6d538a531f7b3d9906a43725e92fece8f7cdd34b39d05dd1"
+    }
+  },
   "openScope": [
     "ordinary execution API cutover and public Runner daemon transport",
     "ongoing multi-Run operation after target write authority transfer"

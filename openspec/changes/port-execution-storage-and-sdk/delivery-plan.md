@@ -1646,7 +1646,7 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 提交 `29189c81` 在 ARM64 GitHub Actions 的三库夹具通过，作业总耗时 8 分 43 秒，业务子用例耗时 53.29 秒。隔离夹具通过固定 Runner 的既有接收接口准备一项无仓库依赖的 shell Run，封存后启动真实 Worker，核对两端 MySQL 写入围栏和恢复历史。真实 Worker 晋升这项 Run。测试驱动通过原生任务仓储模拟 Runner 传输，领取任务、执行 shell、提交结果并移除工作区。Worker 持久化终态并释放 Runner 名额。重启发布新实例身份，已完成的运行、脚本任务、清理与接收证据逐字节读回一致。测试、夹具和清理退出码均为 0。 [固定工作负载三库回执](scylladb-worker-workload-v28-live-receipt.json) · [CI 作业](https://github.com/bingocatlion/agent-task/actions/runs/49521627849)。
 
-后续提交 `26fe8ee5` 将晋升、恢复、过期回收和共享锁清理限制于已核验的 Run。无工作负载输入时，Worker 只发布与续期心跳。固定脚本输出、清理事件与标准任务回执可以纳入重启校验。该提交的隔离复验已启动。4.4 仍需普通执行 API 与 Runner 守护进程的接入验收，以及接管后的持续运行。 [范围复验](https://github.com/bingocatlion/agent-task/actions/runs/49523575130)。
+后续提交 `26fe8ee5` 将晋升、恢复、过期回收和共享锁清理限制于已核验的 Run。无工作负载输入时，Worker 只发布与续期心跳。ARM64 CI 同一三库夹具复验通过，作业耗时 7 分 39 秒，业务用例耗时 54.44 秒。真库核对脚本输出和清理事件随任务持久化并在 Worker 重启后保持一致。定向单测验证其他 Run 的共享锁保持原状。普通执行 API、Runner 守护进程和接管后的持续运行仍按 4.4 验收。 [范围复验](https://github.com/bingocatlion/agent-task/actions/runs/49523575130)。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

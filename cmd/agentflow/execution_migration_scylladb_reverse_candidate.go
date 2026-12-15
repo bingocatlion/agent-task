@@ -50,7 +50,7 @@ func registerScyllaReverseCandidateFlags(fs *flag.FlagSet, settings *mysqlScylla
 	fs.StringVar(&settings.keyspace, scyllaReverseKeyspaceFlag, "", "exact ScyllaDB execution source keyspace from the reverse plan")
 	fs.StringVar(&settings.typedSHA, scyllaReverseTypedSHAFlag, "", "typed source SHA-256 from migration-scylladb-reverse-plan")
 	fs.StringVar(&settings.nativeSHA, scyllaReverseArchiveSHAFlag, "", "required native evidence SHA-256 from migration-scylladb-reverse-plan")
-	fs.IntVar(&settings.format, scyllaReverseFormatFlag, 0, "offline reverse format 2 for original Issue dispatch or 3 for native Issue dispatch")
+	fs.IntVar(&settings.format, scyllaReverseFormatFlag, 0, "return format 2 for original Issue dispatch staging or 3 for native Issue dispatch")
 	fs.StringVar(&settings.verifiedCandidate, scyllaReconcileVerifiedCandidateFlag, "", "independently verified MySQL offline candidate stage receipt SHA-256 including newline")
 	registerScyllaReturnFlags(fs, &settings.returnHandoff)
 }
@@ -77,7 +77,7 @@ func isScyllaReverseCandidateFlag(name, action string) bool {
 			migrationScyllaReconciliationStage, migrationScyllaReconciliationVerify:
 			return true
 		default:
-			return isScyllaReturnAction(action) && !isScyllaRestoreAction(action)
+			return isScyllaReturnAction(action)
 		}
 	case scyllaReconcileVerifiedCandidateFlag:
 		return action == migrationScyllaReconciliationPlan || action == migrationScyllaRunnerHistoryCatalog ||

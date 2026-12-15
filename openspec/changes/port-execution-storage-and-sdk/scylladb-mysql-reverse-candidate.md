@@ -197,6 +197,30 @@ v3 在隔离三库通过 054/055 对账、056 授权及写后审计，耗时 55.
 
 v25 反向源封存会禁用原 Worker 写入并清退其连接。随后执行 056 时，最后一个管理连接也会退出，所有可写登录均禁用，只有精确绑定的只读审计账号可登录，维护 socket 必须关闭。已发布的封存与授权检查继续要求这些条件。候选 MySQL 完成写后审计和持久停写后，如何从这个终态受理原 ScyllaDB 的短时恢复权限，仍需单独验收。
 
+原生 Issue v3 使用已封存的 v26 Issue 目录和独立的 027 恢复发行版。027 新增专用项目恢复账本，原 Issue 派发目录和记录仍纳入原快照复核。旧 v25 源继续使用原 026 恢复发行版。两条路径都要求精确绑定原 MySQL、候选 MySQL、056 授权及写后审计。候选只读账号必须具备写后审计所需的读取和锁权限。恢复期间两个 MySQL 保持持久停写。
+
+通过隔离管理连接受理恢复角色后，依次运行以下命令。v3 从 `return_args` 继承 `-db-scylladb-reverse-format=3`。只有安装目录阶段使用原绑定管理员。安装后清退管理员，启用仅能操作项目表和恢复账本的独立恢复账号。应用使用 `MANTIS_EXECUTION_SCYLLADB_RETURN_RESTORER_PASSWORD`。完成后禁用该账号并排空连接，再用原审计账号独立复核。
+
+```bash
+restore_args=(
+  "${return_args[@]}"
+  -db-scylladb-return-verified-authorization-sha256 "$RETURN_AUTHORIZATION_SHA256"
+  -db-scylladb-return-post-write-audit-sha256 "$(jq -er .auditSha256 mysql-candidate-post-write-audit.json)"
+  -db-scylladb-return-restorer "$SCYLLA_RESTORER"
+)
+./mantis-execution -db-driver mysql -db-action migration-scylladb-return-restore-catalog \
+  "${restore_args[@]}" > scylla-restore-catalog.json
+./mantis-execution -db-driver mysql -db-action migration-scylladb-return-restore-project \
+  "${restore_args[@]}" > scylla-restore-project.json
+./mantis-execution -db-driver mysql -db-action migration-scylladb-return-restore-verify \
+  "${restore_args[@]}" > scylla-restore-project-verified.json
+cmp scylla-restore-project.json scylla-restore-project-verified.json
+```
+
+核对目录回执版本、发行摘要和恢复账本表 ID，核对恢复回执中的项目版本只增加一次。恢复范围是本次已审计的项目名称变更。独立复核后原 Worker 继续封存，恢复接管需单独的终态决定。
+
+v27 已在隔离的回环 ScyllaDB 开发节点通过目录续跑、封存和 Issue 资料保全、普通运行时拒绝等组件用例。认证权限受理与实际三库回写仍待验收。 [v27 组件回执](scylladb-native-issue-project-restore-v27-component-receipt.json)。
+
 当前单机隔离组件使用已验证的 2025.1.17 TLS 镜像和一个预先存在的夹具管理员。组件用独立的账号复核 v26 安装后的项目版本 CAS、恢复账本与旧围栏，实际恢复账号只有项目表和 v26 账本的 `SELECT`、`MODIFY`，验证前退役。该组件已在隔离认证 TLS 单节点通过，耗时 11.85 秒，同时核对原围栏和角色退役后的拒登。 [v26 TLS 组件回执](mantis-scylla-v26-tls-r5-verification-receipt.json)。056 的真实回执只覆盖候选 Worker 的授权与中止，原 056 终态到 v26 的权限受理、三库恢复和原 Worker 重启仍须验收。
 
 2025.1.17 的维护 socket 实现拒绝角色管理，重启也不会重新启用已经持久禁用的管理员。维持现有封存记录、角色状态和备份，原库恢复可沿以下任一路径另行取证。 [2025.1.17 维护 socket 角色实现](https://github.com/scylladb/scylladb/blob/scylla-2025.1.17/auth/maintenance_socket_role_manager.cc) [2025.1.17 默认角色初始化](https://github.com/scylladb/scylladb/blob/scylla-2025.1.17/auth/standard_role_manager.cc)

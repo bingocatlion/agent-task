@@ -186,7 +186,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 				})
 		})
 	}
-	if os.Getenv(scyllaProjectRestoreControlEnv) != "" && plan.Version != executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+	if os.Getenv(scyllaProjectRestoreControlEnv) != "" && decision.RuntimeWriterAuthorized {
 		t.Run("mysql_return_restore_project", func(t *testing.T) {
 			f.testScyllaProjectRestore(t, candidate, plan, intent, decision, terminal, operatorDSN, auditorPassword)
 		})

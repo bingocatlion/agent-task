@@ -72,11 +72,12 @@ func RestoreMySQLScyllaProject(ctx context.Context, candidate MySQLScyllaCandida
 		return zero, err
 	}
 	defer auditor.Close()
+	_, sourceCatalog := scyllaReturnSnapshotVersions(intent.Return.Stage.Source.Format)
 	target := mySQLScyllaTarget{candidate: candidate, admin: auditor, identity: handoff.Stage.TargetIdentitySHA256,
-		runs: versionedRunsRepo(auditor, cfg.Keyspace, catalogMySQLHandoffVersion),
+		runs: versionedRunsRepo(auditor, cfg.Keyspace, sourceCatalog),
 		handoff: &mySQLScyllaHandoffRoles{runtime: handoff.RuntimeRole, retiredRuntime: true, returnAuditor: intent.Return.ScyllaAuditor,
 			returnRestorer: intent.Restorer, restorerWritable: apply}}
-	if err := target.loadProjectRestoreCatalog(ctx, false); err != nil {
+	if err := target.loadProjectRestoreCatalog(ctx, false, intent.Return.Stage.Source.Format); err != nil {
 		return zero, err
 	}
 	if err := target.expectMySQLScyllaReturnBinding(ctx, handoff, intent.Return, true); err != nil {
@@ -91,10 +92,8 @@ func RestoreMySQLScyllaProject(ctx context.Context, candidate MySQLScyllaCandida
 		}
 		defer writer.Close()
 	}
-	err = executionstorage.WithMySQLMongoReverseBaselineIdentity(ctx, original, handoff.sourceBinding(),
-		func(originalUUID string, _ executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow,
-			recheckOriginal func(context.Context) error,
-		) error {
+	err = intent.withOriginalBaseline(ctx, original, handoff,
+		func(originalUUID string, baseline []executionstorage.MySQLReverseStageRow, recheckOriginal func(context.Context) error) error {
 			return executionstorage.WithScyllaMySQLRestoreProjectEvidence(ctx, returned, intent.Return, intent.AuthorizationSHA256,
 				intent.AuditSHA256, originalUUID, baseline,
 				func(evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, recheckCandidate func(context.Context) error) error {
@@ -104,6 +103,9 @@ func RestoreMySQLScyllaProject(ctx context.Context, candidate MySQLScyllaCandida
 							return err
 						}
 						if err := recheckCandidate(ctx); err != nil {
+							return err
+						}
+						if err := target.checkReturnAuditor(ctx); err != nil {
 							return err
 						}
 						if writer != nil {
@@ -118,6 +120,26 @@ func RestoreMySQLScyllaProject(ctx context.Context, candidate MySQLScyllaCandida
 		return zero, err
 	}
 	return result, nil
+}
+
+func (intent MySQLScyllaProjectRestoreIntent) withOriginalBaseline(ctx context.Context, original *sql.DB, handoff MySQLScyllaHandoffIntent,
+	consume func(string, []executionstorage.MySQLReverseStageRow, func(context.Context) error) error,
+) error {
+	read := executionstorage.WithMySQLMongoReverseBaselineIdentity
+	version := executionstorage.MySQLMongoProjectExportVersion
+	if intent.Return.Stage.Source.Format == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+		read = executionstorage.WithMySQLMongoReverseBaselineWithIssueDispatch
+		version = executionstorage.MySQLMongoIssueDispatchExportVersion
+	}
+	return read(ctx, original, handoff.sourceBinding(),
+		func(uuid string, snapshot executionstorage.MySQLMongoProjectSnapshot, rows []executionstorage.MySQLReverseStageRow,
+			recheck func(context.Context) error,
+		) error {
+			if snapshot.Plan.Version != version {
+				return errors.New("ScyllaDB project restore original MySQL export does not match the sealed source format")
+			}
+			return consume(uuid, rows, recheck)
+		})
 }
 
 func validScyllaProjectRestoreIntent(candidate MySQLScyllaCandidate, handoff MySQLScyllaHandoffIntent, intent MySQLScyllaProjectRestoreIntent) bool {
@@ -146,7 +168,7 @@ func (target *mySQLScyllaTarget) restoreMySQLProject(ctx context.Context, writer
 		return zero, err
 	}
 	projectID := audit.Binding.Source.ProjectID
-	tables, err := reverseSourceTables()
+	tables, err := reverseSourceTablesForCatalog(target.restoreCatalog.sourceCatalog)
 	if err != nil {
 		return zero, err
 	}
@@ -267,34 +289,35 @@ func (target *mySQLScyllaTarget) verifyRestoreNativeSnapshot(ctx context.Context
 	var lastState int
 	for range 2 {
 		state := 0
-		digest, err := target.digestReverseSnapshot(ctx, tables, func(table string, columns []string, cells []reverseSourceCell) error {
-			if table != projectTable {
-				return nil
-			}
-			if state != 0 || !slices.Equal(columns, image.old.Columns) || len(cells) != len(image.old.Cells) {
-				return errors.New("ScyllaDB project restore encountered project coordinates outside its exact archived row")
-			}
-			same := func(expected [][]byte) bool {
-				for i, cell := range cells {
-					if (cell.data == nil) != (expected[i] == nil) || !bytes.Equal(cell.data, expected[i]) {
-						return false
+		digest, err := target.digestReverseSnapshotForFormat(ctx, target.restoreCatalog.sourceCatalog, target.restoreCatalog.sourceFormat,
+			tables, func(table string, columns []string, cells []reverseSourceCell) error {
+				if table != projectTable {
+					return nil
+				}
+				if state != 0 || !slices.Equal(columns, image.old.Columns) || len(cells) != len(image.old.Cells) {
+					return errors.New("ScyllaDB project restore encountered project coordinates outside its exact archived row")
+				}
+				same := func(expected [][]byte) bool {
+					for i, cell := range cells {
+						if (cell.data == nil) != (expected[i] == nil) || !bytes.Equal(cell.data, expected[i]) {
+							return false
+						}
 					}
+					return true
 				}
-				return true
-			}
-			switch {
-			case same(image.old.Cells):
-				state = 1
-			case same(image.new.Cells):
-				state = 2
-				for i := range cells {
-					cells[i].data = image.old.Cells[i]
+				switch {
+				case same(image.old.Cells):
+					state = 1
+				case same(image.new.Cells):
+					state = 2
+					for i := range cells {
+						cells[i].data = image.old.Cells[i]
+					}
+				default:
+					return errors.New("ScyllaDB project restore found a project that differs from both the exact before-image and restored row")
 				}
-			default:
-				return errors.New("ScyllaDB project restore found a project that differs from both the exact before-image and restored row")
-			}
-			return nil
-		})
+				return nil
+			})
 		if err != nil {
 			return false, err
 		}

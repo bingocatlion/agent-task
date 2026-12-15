@@ -1,0 +1,42 @@
+{
+  "status": "native_issue_restore_catalog_component_verified",
+  "baseCommit": "cf994d35",
+  "codeAndTestPatchSHA256": "8d2819a46b083fdf3188a7bc6fc41677fab162cbfa4f1866cbfa2bc654fcb6ac",
+  "catalog": {
+    "sourceVersion": 26,
+    "sourceProofFormat": 3,
+    "restoreVersion": 27,
+    "release": "027_execution_mysql_native_issue_project_restore.cql",
+    "releaseSHA256": "2db9cbb51866732ab1f39a21f1ee11e174eed16bcd95107be71f1013d1545598",
+    "legacyRestoreReleaseSHA256": "7f7c6aa518675bd51391f3f3245fabb3ef4485c0876590e9c2b80f013ab85d76"
+  },
+  "goPackages": {
+    "command": "go test -p 1 -ldflags='-s -w' ./internal/executionstorage ./internal/runstore/scylladb ./cmd/agentflow",
+    "exitStatus": 0,
+    "log": "scylla-native-issue-restore-integration-go.log",
+    "logSHA256": "b5f73c1237041672219e3b895aaa95363abc1b7311e07db85c5412abcdaf25df"
+  },
+  "nativeComponent": {
+    "topology": "disposable single loopback development-mode node without authentication or TLS",
+    "scyllaDB": "2025.1.17-0.20261111.ba0acfcb6d74",
+    "exitStatus": 0,
+    "tests": {
+      "TestScyllaNativeIssueProjectRestoreCatalogPreservesSealedSnapshot": 4.74,
+      "TestScyllaIssueDispatchImportCatalogPreservesV25AndResumesPreparedRelease": 4.86,
+      "TestScyllaIssueDispatchImportCatalogRejectsLegacyRestoreReceipt": 3.89
+    },
+    "verified": [
+      "prepared v27 catalog can resume before and after CQL DDL",
+      "original v26 Issue rows and digest are preserved",
+      "changed source fence, return binding, native archive and catalog records are detected",
+      "ordinary catalog audit and Runs startup reject the dedicated v27 restore schema"
+    ],
+    "log": "scylla-native-issue-restore-catalog-live.log",
+    "logSHA256": "536cf8cec90505f01cd695307992084c4becc05959e9cb61356d2b5d748db84a"
+  },
+  "pending": [
+    "authenticated post-056 maintenance admission from the exact auditor-only role inventory",
+    "real MySQL-origin three-store v3 delta application and independent readback",
+    "source Worker recommission and ordinary API cutover"
+  ]
+}

@@ -44,6 +44,22 @@ func TestMySQLScyllaReverseSourceFlags(t *testing.T) {
 	}
 }
 
+func TestMySQLScyllaNativeRestoreFormatFlag(t *testing.T) {
+	for _, action := range []string{migrationScyllaRestoreCatalog, migrationScyllaRestoreApply, migrationScyllaRestoreVerify} {
+		t.Run(action, func(t *testing.T) {
+			fs := flag.NewFlagSet(action, flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			registerMySQLScyllaMigrationFlags(fs)
+			if err := fs.Parse([]string{"-" + scyllaReverseFormatFlag + "=3"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := validateMySQLScyllaCommandFlags(fs, action); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestMySQLScyllaProjectReverseSourceFence(t *testing.T) {
 	if os.Getenv(scyllaReverseSourceFixtureEnv) != "1" {
 		t.Skip("requires fresh loopback MySQL and authenticated TLS ScyllaDB")

@@ -65,10 +65,14 @@ func (target *mySQLScyllaTarget) expectMySQLScyllaReturnBinding(ctx context.Cont
 		return err
 	}
 	expectation := &mySQLScyllaReturnExpectation{binding: binding, required: required}
-	if binding.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
-		if target.restoreCatalog != nil || target.handoff != nil && target.handoff.returnRestorer != "" {
-			return errors.New("ScyllaDB native Issue return does not authorize the separate project restore")
+	if target.restoreCatalog != nil || target.handoff != nil && target.handoff.returnRestorer != "" {
+		format, catalog := scyllaReturnSnapshotVersions(binding.Target.Source.Format)
+		if !required || target.restoreCatalog == nil || !target.restoreCatalog.matchesSnapshot(catalog, format) ||
+			target.handoff == nil || target.handoff.returnRestorer == "" {
+			return errors.New("ScyllaDB project restore does not match the exact source binding and audited catalog")
 		}
+	}
+	if binding.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
 		expectation.sealedFence = bytes.Clone(raw)
 	}
 	target.returnBinding = expectation

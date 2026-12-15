@@ -101,7 +101,7 @@ func TestScyllaProjectRestoreV26CASPersistsOneVersionAndOldFence(t *testing.T) {
 	if err := db.seal(ctx, prepared); err != nil {
 		t.Fatal(err)
 	}
-	if err := target.loadProjectRestoreCatalog(ctx, false); err != nil {
+	if err := target.loadProjectRestoreCatalog(ctx, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	digestAfterCatalog, err := target.digestReverseSnapshot(ctx, tables, nil)

@@ -1614,6 +1614,12 @@ R1 在封存前发现两条 Run 的审批产物内容相同，导致原 SQL 全�
 
 在全新三库中，中止用例通过，耗时 41.09 秒。即使测试解锁候选账号，进程在监听或提交心跳前仍被拒绝。独立读回复现中止回执，候选的 `engine_instances` 保持空表。同一二进制在第三套隔离三库通过 v1 授权兼容回归，耗时 39.11 秒。 [v3 授权、中止与写后审计回执](scylladb-mysql-native-issue-return-live-verification-receipt.json)。
 
+#### ScyllaDB v3 写后变更恢复目录
+
+027 将项目恢复账本追加到原生 Issue v26 目录。SQL 侧使用带 Run 坐标的产物键及精确的 Issue 派发代次重建基线，核对 053、055、056 和 059 后，只接受已审计的项目名称变更。旧 v25 恢复仍采用原 026 发行版。
+
+ScyllaDB 2025.1.17 回环开发节点通过 v27 CQL 组件用例，耗时 4.74 秒。组件核对 DDL 前后续跑、原 v26 目录和 Issue 归档、封存与回迁绑定的原始字节，并验证普通运行时拒绝恢复目录。该节点未启用认证和 TLS。原 056 终态的短时权限受理、三库实际回写、原 Worker 接管及普通 API 回切继续验收。 [v27 CQL 组件回执](scylladb-native-issue-project-restore-v27-component-receipt.json)。
+
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 
 当前候选把 MongoDB 和 ScyllaDB 的 MCP 定义列表、保存、删除、批量导入与附件接到原有 HTTP 路由。列表按项目成员与个人归属裁剪，原有脱敏继续适用。删除在各后端同时核对已授权的定义快照。固定执行 MCP 的市场入口、Runner 工具运行与 Agent 网关仍按各自的能力范围推进。MongoDB 7.0.34 单成员副本集通过 2.96 秒，ScyllaDB 2025.1.17 单节点开发库通过 7.30 秒。两套真实 HTTP 用例覆盖项目、个人与平台配置，核对脱敏、批量导入回滚、附件字节、跨项目拒绝及陈旧快照删除。旧 SQL HTTP 的六项 MCP 竞态回归通过。实际工具执行仍按各自的能力范围验收。 [MCP 双后端真库回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。

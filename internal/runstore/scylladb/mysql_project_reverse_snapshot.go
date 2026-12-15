@@ -28,8 +28,7 @@ type reverseSourceSnapshot struct {
 	digest string
 }
 
-// The restore codec asks for the original v25 snapshot even when its own
-// orthogonal v26 journal is installed.
+// reverseSourceTables describes the legacy v25 snapshot.
 func reverseSourceTables() ([]catalogTable, error) {
 	return reverseSourceTablesForCatalog(mySQLReverseSourceCatalog)
 }
@@ -180,16 +179,24 @@ func (target *mySQLScyllaTarget) digestReverseSnapshotForFormat(ctx context.Cont
 	capture scyllaReverseRowCapture,
 ) (reverseSourceSnapshot, error) {
 	var zero reverseSourceSnapshot
-	if target.restoreCatalog != nil && version != mySQLReverseSourceCatalog {
-		return zero, errors.New("ScyllaDB project restore requires the original v25 snapshot")
+	restoring := target.restoreCatalog != nil
+	if restoring && !target.restoreCatalog.matchesSnapshot(version, format) {
+		return zero, errors.New("ScyllaDB project restore requires its exact original snapshot catalog and format")
 	}
-	if want := target.returnBinding; want != nil {
+	want := target.returnBinding
+	nativeIssue := format == executionstorage.ScyllaMySQLReverseNativeIssueFormat
+	if restoring && nativeIssue && (want == nil || !want.required) {
+		return zero, errors.New("ScyllaDB native Issue project restore requires its exact immutable return binding")
+	}
+	if want != nil {
 		if !want.binding.matchesSnapshot(version, format) {
 			return zero, errors.New("ScyllaDB reverse source snapshot does not match its exact return format")
 		}
-		if format == executionstorage.ScyllaMySQLReverseNativeIssueFormat &&
-			(len(want.sealedFence) == 0 || target.handoff != nil && target.handoff.returnRestorer != "") {
-			return zero, errors.New("ScyllaDB native Issue return requires its exact sealed fence and no project restore role")
+		if nativeIssue && len(want.sealedFence) == 0 {
+			return zero, errors.New("ScyllaDB native Issue return requires its exact sealed fence")
+		}
+		if nativeIssue && !restoring && target.handoff != nil && target.handoff.returnRestorer != "" {
+			return zero, errors.New("ScyllaDB native Issue return rejects a project restore role outside its restore catalog")
 		}
 	}
 	keyspace := target.candidate.Administrator.Keyspace
@@ -294,6 +301,9 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 				return nil, errors.Join(err, iter.Close())
 			}
 			if extra {
+				if restoreCatalogSeen {
+					return nil, errors.Join(errors.New("ScyllaDB project restore catalog row occurred more than once in the snapshot"), iter.Close())
+				}
 				restoreCatalogSeen = true
 				continue
 			}

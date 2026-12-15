@@ -78,8 +78,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 	control("catalog")
 	catalogBody, err := invoke(migrationScyllaRestoreCatalog, args...)
 	var catalog scylladb.MySQLScyllaProjectRestoreCatalogReceipt
-	if err != nil || json.Unmarshal(catalogBody, &catalog) != nil || catalog.Version != 26 || catalog.AuditSHA256 != audit.AuditSHA256 {
-		t.Fatalf("exact isolated v26 project restore catalog did not complete: %v", err)
+	if err != nil || json.Unmarshal(catalogBody, &catalog) != nil || catalog.Version != plan.CatalogVersion+1 ||
+		catalog.AuditSHA256 != audit.AuditSHA256 {
+		t.Fatalf("project restore catalog did not extend the exact sealed source catalog: %v", err)
 	}
 	if replay, err := invoke(migrationScyllaRestoreCatalog, args...); err != nil || !bytes.Equal(replay, catalogBody) {
 		t.Fatalf("the same catalog action changed its bound receipt: %v", err)

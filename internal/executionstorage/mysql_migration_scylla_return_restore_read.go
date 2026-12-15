@@ -25,9 +25,6 @@ func WithScyllaMySQLRestoreProjectEvidence(ctx context.Context, candidate *sql.D
 	if err := intent.Validate(); err != nil {
 		return err
 	}
-	if intent.Stage.Source.Format != 0 {
-		return errors.New("ScyllaDB project restore requires the legacy v25 source seal")
-	}
 	if candidate == nil || consume == nil || !migrationDigestPattern.MatchString(authorization) ||
 		!migrationDigestPattern.MatchString(auditSHA) || !mysqlReverseServerUUID.MatchString(originalUUID) ||
 		intent.Stage.Candidate.ServerUUID == originalUUID {
@@ -80,24 +77,11 @@ func readScyllaMySQLRestoreProjectEvidence(ctx context.Context, tx *sql.Tx, inte
 	if receipt.OriginalMySQLServerSHA256 != mysqlReverseHash(originalUUID) {
 		return evidence, errors.New("ScyllaDB project restore original MySQL differs from its exact pinned server")
 	}
-	name, err := scyllaMySQLPostWriteBaselineProjectName(original, stage.Source.ProjectID)
+	rows, err := reconstructScyllaMySQLRestoreBaseline(stage.Source, original, func(relation mysqlReverseRelation) ([]MySQLReverseStageRow, error) {
+		return readMySQLReverseBaselineRelation(ctx, tx, relation)
+	})
 	if err != nil {
 		return evidence, err
-	}
-	rows, err := readMySQLReverseBaseline(ctx, tx)
-	if err != nil {
-		return evidence, err
-	}
-	// Only this cell is allowed to differ from 053. The same audit checks
-	// the complete normalized digest before accepting the post-write data.
-	for _, row := range rows {
-		if row.Table == "projects" && row.Values[slices.Index(row.Columns, "id")] == stage.Source.ProjectID {
-			column := slices.Index(row.Columns, "name")
-			row.Values[column] = nil
-			if name.Valid {
-				row.Values[column] = name.String
-			}
-		}
 	}
 	evidence.Audit, err = inspectScyllaMySQLPostWrite(ctx, tx, rows, receipt, stage, history, authorization)
 	if err != nil {
@@ -111,6 +95,10 @@ func readScyllaMySQLRestoreProjectEvidence(ctx context.Context, tx *sql.Tx, inte
 			if evidence.NativeProject.Table != "" {
 				return errors.New("ScyllaDB project restore archive contains more than one project")
 			}
+			column := slices.Index(row.Columns, `"project_id"`)
+			if column < 0 || string(row.Cells[column]) != stage.Source.ProjectID {
+				return errors.New("ScyllaDB project restore archive contains a project outside the exact baseline scope")
+			}
 			evidence.NativeProject = row
 		}
 		return nil
@@ -119,4 +107,36 @@ func readScyllaMySQLRestoreProjectEvidence(ctx context.Context, tx *sql.Tx, inte
 		return evidence, errors.New("ScyllaDB project restore lacks the exact committed native project backup")
 	}
 	return evidence, nil
+}
+
+func reconstructScyllaMySQLRestoreBaseline(source ScyllaMySQLReverseSourceProof, original []MySQLReverseStageRow,
+	read func(mysqlReverseRelation) ([]MySQLReverseStageRow, error),
+) ([]MySQLReverseStageRow, error) {
+	name, err := scyllaMySQLPostWriteBaselineProjectName(original, source.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	var baseline []MySQLReverseStageRow
+	for _, relation := range scyllaMySQLReverseRelations(source.Format) {
+		rows, err := read(relation)
+		if err != nil {
+			return nil, err
+		}
+		if relation.name == "projects" {
+			if len(rows) != 1 {
+				return nil, errors.New("ScyllaDB project restore requires exactly one candidate project row")
+			}
+			if _, err := scyllaMySQLPostWriteBaselineProjectName(rows, source.ProjectID); err != nil {
+				return nil, err
+			}
+			// The audit rebinds the complete normalized digest to 053.
+			column := slices.Index(rows[0].Columns, "name")
+			rows[0].Values[column] = nil
+			if name.Valid {
+				rows[0].Values[column] = name.String
+			}
+		}
+		baseline = append(baseline, rows...)
+	}
+	return baseline, nil
 }
